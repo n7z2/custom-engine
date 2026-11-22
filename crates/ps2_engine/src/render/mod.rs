@@ -19,7 +19,7 @@ use bevy::{
     render::{
         camera::RenderTarget,
         render_resource::{
-            AsBindGroup, Extent3d, ShaderRef, ShaderType, TextureDimension, TextureFormat,
+            AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat,
             TextureUsages,
         },
     },
@@ -170,21 +170,31 @@ fn linear_vec4(c: Color) -> Vec4 {
 // Material
 // ---------------------------------------------------------------------------
 
-/// GPU side layout; must match `Ps2Material` in `ps2_vertex_lit.wgsl`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
-pub struct Ps2MaterialUniform {
-    pub base_color: Vec4,
-    pub ambient: Vec4,
-    pub sun_dir: Vec4,
-    pub sun_color: Vec4,
-    pub fog_color: Vec4,
-    pub fog_params: Vec4,
-    pub point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
-    pub point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
-    pub light_count: u32,
-    pub flags: u32,
-    pub color_levels: f32,
-    pub dither: f32,
+pub use uniform::Ps2MaterialUniform;
+
+mod uniform {
+    // The ShaderType derive generates per-field `check` helpers that newer
+    // rustc flags as dead code.
+    #![allow(dead_code)]
+    use super::MAX_DYNAMIC_LIGHTS;
+    use bevy::{math::Vec4, render::render_resource::ShaderType};
+
+    /// GPU side layout; must match `Ps2Material` in `ps2_vertex_lit.wgsl`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
+    pub struct Ps2MaterialUniform {
+        pub base_color: Vec4,
+        pub ambient: Vec4,
+        pub sun_dir: Vec4,
+        pub sun_color: Vec4,
+        pub fog_color: Vec4,
+        pub fog_params: Vec4,
+        pub point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
+        pub point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+        pub light_count: u32,
+        pub flags: u32,
+        pub color_levels: f32,
+        pub dither: f32,
+    }
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]

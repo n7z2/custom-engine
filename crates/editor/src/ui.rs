@@ -73,12 +73,12 @@ pub fn ui_menu_bar(
         egui::menu::bar(ui, |ui| {
             ui.menu_button("File", |ui| {
                 if ui.button("Exit").clicked() {
-                    exit.send(AppExit::Success);
+                    exit.write(AppExit::Success);
                 }
             });
             ui.menu_button("Build", |ui| {
                 if ui.button("Bake Vertex Lighting").clicked() {
-                    bake.send(BakeLightingRequest);
+                    bake.write(BakeLightingRequest);
                     ui.close_menu();
                 }
             });
@@ -104,7 +104,7 @@ pub fn ui_menu_bar(
             }
             ui.separator();
             if ui.button("Bake Lighting").clicked() {
-                bake.send(BakeLightingRequest);
+                bake.write(BakeLightingRequest);
             }
             ui.label(format!(
                 "last bake: {} meshes · {} verts · {:.0} ms",
@@ -717,7 +717,7 @@ fn sequencer(
             let major = i % 4 == 0;
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(1.0, egui::Color32::from_gray(if major { 60 } else { 38 })),
+                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(if major { 60 } else { 38 })),
             );
             if major {
                 painter.text(
@@ -776,7 +776,7 @@ fn sequencer(
         let x = x_of(active.time);
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 80, 40)),
+            egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(255, 80, 40)),
         );
     });
 }

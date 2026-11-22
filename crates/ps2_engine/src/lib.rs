@@ -62,7 +62,7 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: title.to_string(),
-                resolution: (1600.0, 900.0).into(),
+                resolution: (1600.0_f32, 900.0_f32).into(),
                 ..default()
             }),
             ..default()

@@ -114,7 +114,7 @@ fn bake_on_startup(
     }
     *frames += 1;
     if *frames == 3 {
-        requests.send(BakeLightingRequest);
+        requests.write(BakeLightingRequest);
     }
 }
 
