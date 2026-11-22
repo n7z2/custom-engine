@@ -119,6 +119,49 @@ Bevy 0.16. The likely places for a mismatch are the newest APIs:
 `EguiContextPass`, and the curve/`animated_field!` APIs in `sequence.rs`.
 Compiler errors there should all be quick renames.
 
+## Long-term plan
+
+This is a **multi-month project**, built up in small, steady steps rather
+than in one big push. The full feature list lives in
+[`docs/ROADMAP.md`](docs/ROADMAP.md); progress is tracked there by ticking
+checkboxes.
+
+### How work is paced
+
+* **One small, self-contained task per session.** Pick the next unticked
+  item in the roadmap (or a piece of one), finish it, commit it.
+* **Keep each session light.** Aim to use well under half of a day's
+  AI-assistant budget (around 40%) per day, so there's always room for
+  follow-ups, bug fixes and questions.
+* **Leave the repo working at the end of every session.** It should build,
+  and the roadmap and session log should be updated, so the next session can
+  start cold without re-reading everything.
+* **Prefer depth over breadth.** Finishing one feature properly beats
+  starting three.
+
+### Upcoming milestones (optional, in suggested order)
+
+| # | Milestone | Size |
+|---|---|---|
+| 1 | First successful build + fix Bevy API drift | 1 session |
+| 2 | Click-to-select in the viewport + move/rotate/scale gizmo | 1–2 sessions |
+| 3 | Save / load levels (`.scn.ron`) | 1–2 sessions |
+| 4 | Undo / redo in the editor | 1 session |
+| 5 | Physics + proper character controller (`avian3d`) | 2 sessions |
+| 6 | Two-bone IK + control rig controls in the sequencer | 2–3 sessions |
+| 7 | Bezier curve editor for keys | 2 sessions |
+| 8 | Animation state machine (idle / walk / run blending) | 2 sessions |
+| 9 | Projected character shadows | 1–2 sessions |
+| 10 | PS2 look toggles (bloom, interlace, palettes, vertex jitter) | 1 session each |
+| 11 | Fixed / rail cameras + trigger volumes | 2 sessions |
+| 12 | Video audio + faster frame upload | 1–2 sessions |
+| 13 | Level streaming / texture streaming | 2–3 sessions |
+| 14 | Packaging a standalone game build | 1 session |
+
+Everything past milestone 1 is optional and can be reordered.
+[`docs/SESSION_LOG.md`](docs/SESSION_LOG.md) records what each session did
+and what's next.
+
 ## Why Bevy (and alternatives)
 
 **Bevy (chosen):** Rust ECS that is fast and modular. It has a strong renderer
