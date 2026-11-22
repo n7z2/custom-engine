@@ -1,0 +1,23 @@
+[package]
+name = "ps2_engine"
+description = "Runtime for PS2-styled first/third person games: vertex lighting, baked vertex colour lighting, blob shadows, video textures, glTF animation and a keyframe sequencer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Decode real video files (mp4/mkv/webm...) onto in-game screens.
+# Needs the FFmpeg dev libraries installed (see README).
+video-ffmpeg = ["dep:ffmpeg-next"]
+
+[dependencies]
+bevy = { workspace = true }
+crossbeam-channel = "0.5"
+serde = { version = "1", features = ["derive"] }
+ron = "0.8"
+uuid = "1"
+ffmpeg-next = { version = "7", optional = true }
+
+[[example]]
+name = "third_person"

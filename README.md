@@ -1,0 +1,148 @@
+# custom-engine (working title)
+
+A game engine for **PS2-era looking first / third person games**, built on
+[Bevy](https://bevyengine.org) (Rust), with an **Unreal-style editor**.
+
+> Status: day-one scaffold. It is written against **Bevy 0.16 / bevy_egui 0.34**
+> but has **not been compiled yet**. Expect a round of small API fixes on the
+> first `cargo build` (see "First build" below).
+
+## What's in it
+
+| Feature | Where | Notes |
+|---|---|---|
+| Per-vertex (Gouraud) lighting | `ps2_engine/src/render/` | Custom WGSL material; up to 8 dynamic point lights + sun + ambient evaluated per vertex |
+| Baked lighting in vertex colours | `render/` + `bake.rs` | Uses `COLOR_0` from Blender **or** the in-engine baker (sun + point light shadows + AO via ray casts) |
+| Dynamic shadows | `shadows.rs` | Blob shadows ray-cast to the ground and aligned to its normal (the classic PS2 approach) |
+| PS2 framebuffer look | `render/` | 640x448 render target, nearest upscale, RGB555 colour quantisation, 4x4 Bayer dither, per-vertex fog, no MSAA, no tonemapping |
+| Blender import | glTF (`.glb`) | `StandardMaterial`s are auto-converted to the PS2 material, textures forced to nearest |
+| Skeletal animation | `anim/mod.rs` | `AnimatedModel` loads every clip in a glTF by name; `PlayAnimation` cross-fades |
+| Mixamo import | `tools/blender/mixamo_to_glb.py` | Merges a character + any number of animation FBXs into one `.glb` with named clips |
+| Sequencer | `anim/sequence.rs` + editor | Object & bone transform tracks, keyframes, scrub/play, save/load RON, convert to `AnimationClip` |
+| Bake clip → editable keys | `SkeletonBakeJob` | "Bake to control rig": samples a clip per frame into one track per bone, then you hand-edit on the timeline |
+| Video textures | `video.rs` | `VideoScreen` on any mesh (e.g. a TV). Test pattern built in; real files with `--features video-ffmpeg` |
+| First / third person controller | `player.rs` | V toggles view, camera boom pulls in on walls |
+| Editor | `crates/editor` | Toolbar (Play/Stop/Bake), Outliner, Details / World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
+
+## Layout
+
+```
+Cargo.toml                 workspace
+crates/ps2_engine/         runtime (use this from your game)
+  src/render/              PS2 material + shader, render target, glTF conversion
+  src/bake.rs              vertex light baker
+  src/shadows.rs           blob shadows
+  src/video.rs             video textures
+  src/anim/                glTF/Mixamo animation, sequencer, clip baking
+  src/player.rs            FPS / TPS controller
+  src/demo.rs              test level
+  examples/third_person.rs standalone game (no editor)
+crates/editor/             the editor app
+assets/                    models/ videos/ textures/ sequences/
+tools/blender/             Blender helper scripts
+docs/ROADMAP.md            what to build next + extra feature ideas
+```
+
+## Getting started
+
+### 1. Install Rust and system deps
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+# Debian/Ubuntu (WSL included):
+sudo apt install pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+```
+
+**WSL note:** WSLg works, but GPU support is hit and miss and you may end up
+on a software renderer. For day-to-day engine work, building natively on
+Windows (`rustup` + Visual Studio Build Tools) is usually much smoother. The
+code is cross-platform.
+
+### 2. Run
+
+```bash
+cargo run -p editor                             # the editor
+cargo run -p ps2_engine --example third_person  # the game, no editor
+```
+
+The first build takes a few minutes (Bevy is big); after that it's quick.
+
+### 3. Import from Blender
+
+1. Model low-poly, with **enough vertices where you want lighting detail**.
+   Vertex lighting can only change at vertices.
+2. Optional: bake lighting into a **Color Attribute** in Blender (Cycles →
+   Bake → target *Active Color Attribute*). The engine treats vertex colours
+   as baked light. Or just mark the object *Static* in the editor and press
+   **Bake Lighting**.
+3. File → Export → glTF 2.0 (`.glb`) into `assets/models/`.
+4. In the editor: Content Browser → Refresh → **Place static** (level) or
+   **Place animated** (characters).
+
+### 4. Mixamo
+
+```bash
+blender --background --python tools/blender/mixamo_to_glb.py -- \
+  ~/Downloads/ybot.fbx ~/Downloads/idle.fbx ~/Downloads/run.fbx \
+  -o assets/models/ybot.glb
+```
+
+Place it as *animated*. Its clips show up in the Details panel with **Play**
+and **Bake → Sequencer** buttons.
+
+### 5. Video on a TV
+
+The demo level has a TV showing a test pattern. For real video:
+
+```bash
+sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libavdevice-dev clang
+cargo run -p editor --features video-ffmpeg
+```
+
+Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV**.
+
+## Editor controls
+
+| | |
+|---|---|
+| RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
+| F | focus selection |
+| Delete | delete selection |
+| ▶ Play | play in the editor viewport. WASD, Shift, mouse, **V** first/third person, **Esc** stop |
+| Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
+
+## First build: expect small fixes
+
+Without a compiler on hand, the code was written against the APIs as of
+Bevy 0.16. The likely places for a mismatch are the newest APIs:
+`MeshRayCast` settings, `ChildOf` / `Children` helpers, `bevy_egui` 0.34's
+`EguiContextPass`, and the curve/`animated_field!` APIs in `sequence.rs`.
+Compiler errors there should all be quick renames.
+
+## Why Bevy (and alternatives)
+
+**Bevy (chosen):** Rust ECS that is fast and modular. It has a strong renderer
+you can fully override (custom WGSL materials, render graph), glTF + skeletal
+animation built in, hot reloading and good docs. The catch is that it has
+**no official editor yet**, which is why this repo builds one with egui. Bevy
+also makes breaking API changes every ~3 months, so pin versions and upgrade
+on purpose.
+
+Alternatives worth knowing:
+
+* **Fyrox** (Rust) already ships an editor with an animation editor and
+  scene tools. It's closer to "Unity in Rust" out of the box, but has a
+  smaller community.
+* **Godot 4** (C++/GDScript/C#) gives you a mature editor, animation tracks
+  and good FBX/glTF import today. It's a great choice if the editor matters
+  more than owning the engine. A PS2 look is a shader away (vertex lighting is
+  a built-in material option).
+* **C++ custom** (SDL3 + bgfx or Vulkan, Dear ImGui docking, ozz-animation,
+  ufbx for direct FBX/Mixamo import) gives total control and is closest to
+  Unreal's architecture, but takes far more work.
+
+Useful Bevy crates to add as the project grows: `avian3d` (physics +
+character controller), `bevy-inspector-egui` (reflection-driven Details
+panel), `egui_dock` (dockable/tabbed panels like UE), `transform-gizmo-bevy`
+(viewport move/rotate/scale gizmo), `bevy_kira_audio` (audio), `leafwing-input-manager`
+(input mapping and gamepads).

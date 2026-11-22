@@ -1,0 +1,488 @@
+//! PS2-style rendering.
+//!
+//! * [`Ps2Material`] – Gouraud (per-vertex) lighting, baked vertex colour
+//!   lighting, per-vertex fog, 16-bit colour quantisation and ordered dither.
+//! * [`Ps2RenderTarget`] – the scene renders into a low resolution image
+//!   (640x448 by default, the PS2 NTSC framebuffer) that is upscaled with
+//!   nearest filtering, either in the editor viewport or full screen via
+//!   [`Ps2PresentPlugin`].
+//! * glTF imports from Blender automatically have their `StandardMaterial`
+//!   swapped for a [`Ps2Material`].
+
+use std::collections::HashMap;
+
+use bevy::{
+    asset::{embedded_asset, RenderAssetUsages},
+    core_pipeline::tonemapping::Tonemapping,
+    image::ImageSampler,
+    prelude::*,
+    render::{
+        camera::RenderTarget,
+        render_resource::{
+            AsBindGroup, Extent3d, ShaderRef, ShaderType, TextureDimension, TextureFormat,
+            TextureUsages,
+        },
+    },
+    transform::TransformSystem,
+    ui::IsDefaultUiCamera,
+};
+
+/// Max number of dynamic point lights evaluated per vertex.
+pub const MAX_DYNAMIC_LIGHTS: usize = 8;
+
+const SHADER_PATH: &str = "embedded://ps2_engine/render/ps2_vertex_lit.wgsl";
+
+const FLAG_UNLIT: u32 = 1;
+const FLAG_VCOL_IS_LIGHTING: u32 = 2;
+const FLAG_ALPHA_MASK: u32 = 4;
+
+pub struct Ps2RenderPlugin;
+
+impl Plugin for Ps2RenderPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "ps2_vertex_lit.wgsl");
+
+        app.add_plugins(MaterialPlugin::<Ps2Material> {
+            // We don't use Bevy's shadow maps or prepasses: shadows are
+            // baked into vertex colours or drawn as blobs.
+            prepass_enabled: false,
+            shadows_enabled: false,
+            ..default()
+        })
+        .init_resource::<Ps2Environment>()
+        .init_resource::<Ps2RenderSettings>()
+        .register_type::<Ps2PointLight>()
+        .add_systems(PreStartup, create_render_target)
+        .add_systems(Update, (convert_gltf_materials, sync_clear_color))
+        .add_systems(
+            PostUpdate,
+            sync_material_uniforms.after(TransformSystem::TransformPropagate),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings / environment
+// ---------------------------------------------------------------------------
+
+#[derive(Resource, Clone, Debug)]
+pub struct Ps2RenderSettings {
+    /// Internal render resolution. 640x448 = PS2 NTSC, 512x448 is also common.
+    pub resolution: UVec2,
+    /// Replace `StandardMaterial`s spawned from glTF scenes with `Ps2Material`.
+    pub convert_gltf_materials: bool,
+    /// Force nearest-neighbour filtering on imported textures.
+    pub force_nearest_textures: bool,
+}
+
+impl Default for Ps2RenderSettings {
+    fn default() -> Self {
+        Self {
+            resolution: UVec2::new(640, 448),
+            convert_gltf_materials: true,
+            force_nearest_textures: true,
+        }
+    }
+}
+
+/// World lighting / fog / colour depth. Think "World Settings" in Unreal.
+#[derive(Resource, Clone, Debug)]
+pub struct Ps2Environment {
+    pub ambient_color: Color,
+    pub ambient_intensity: f32,
+    /// Direction the sunlight travels (pointing away from the sun).
+    pub sun_direction: Vec3,
+    pub sun_color: Color,
+    pub sun_intensity: f32,
+    pub fog_enabled: bool,
+    pub fog_color: Color,
+    pub fog_start: f32,
+    pub fog_end: f32,
+    /// Levels per colour channel. 31 = RGB555 (16-bit), 0 = disabled.
+    pub color_levels: f32,
+    pub dither: bool,
+}
+
+impl Default for Ps2Environment {
+    fn default() -> Self {
+        Self {
+            ambient_color: Color::srgb(0.45, 0.48, 0.6),
+            ambient_intensity: 0.35,
+            sun_direction: Vec3::new(-0.4, -1.0, -0.3),
+            sun_color: Color::srgb(1.0, 0.9, 0.75),
+            sun_intensity: 0.9,
+            fog_enabled: true,
+            fog_color: Color::srgb(0.32, 0.36, 0.45),
+            fog_start: 12.0,
+            fog_end: 55.0,
+            color_levels: 31.0,
+            dither: true,
+        }
+    }
+}
+
+/// Is a light used at runtime, by the baker, or both
+/// (roughly Unreal's Movable / Static / Stationary).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
+pub enum LightMobility {
+    /// Only evaluated at runtime (per vertex). Moves, flickers, etc.
+    #[default]
+    Dynamic,
+    /// Only baked into vertex colours of [`crate::bake::StaticGeometry`].
+    Baked,
+    /// Baked AND evaluated at runtime (lights static geometry twice;
+    /// use for lights that must also light characters).
+    Both,
+}
+
+/// A point light evaluated per vertex by [`Ps2Material`].
+#[derive(Component, Clone, Debug, Reflect)]
+#[require(Transform, Visibility)]
+pub struct Ps2PointLight {
+    pub color: Color,
+    pub intensity: f32,
+    pub range: f32,
+    pub mode: LightMobility,
+}
+
+impl Default for Ps2PointLight {
+    fn default() -> Self {
+        Self {
+            color: Color::srgb(1.0, 0.8, 0.5),
+            intensity: 1.5,
+            range: 8.0,
+            mode: LightMobility::Dynamic,
+        }
+    }
+}
+
+pub fn linear_rgb(c: Color) -> Vec3 {
+    let l = c.to_linear();
+    Vec3::new(l.red, l.green, l.blue)
+}
+
+fn linear_vec4(c: Color) -> Vec4 {
+    let l = c.to_linear();
+    Vec4::new(l.red, l.green, l.blue, l.alpha)
+}
+
+// ---------------------------------------------------------------------------
+// Material
+// ---------------------------------------------------------------------------
+
+/// GPU side layout; must match `Ps2Material` in `ps2_vertex_lit.wgsl`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
+pub struct Ps2MaterialUniform {
+    pub base_color: Vec4,
+    pub ambient: Vec4,
+    pub sun_dir: Vec4,
+    pub sun_color: Vec4,
+    pub fog_color: Vec4,
+    pub fog_params: Vec4,
+    pub point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
+    pub point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+    pub light_count: u32,
+    pub flags: u32,
+    pub color_levels: f32,
+    pub dither: f32,
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct Ps2Material {
+    /// Filled in automatically every frame from the material fields below,
+    /// [`Ps2Environment`] and the active [`Ps2PointLight`]s.
+    #[uniform(0)]
+    pub uniform: Ps2MaterialUniform,
+    #[texture(1)]
+    #[sampler(2)]
+    pub texture: Option<Handle<Image>>,
+    pub base_color: Color,
+    /// Ignore all lighting (screens, skyboxes, emissive signs).
+    pub unlit: bool,
+    /// Treat vertex colours as baked lighting (replaces ambient + sun) rather
+    /// than as a tint. Meshes without vertex colours are lit by ambient + sun.
+    pub vertex_color_is_lighting: bool,
+    pub alpha_mode: AlphaMode,
+}
+
+impl Default for Ps2Material {
+    fn default() -> Self {
+        Self {
+            uniform: Ps2MaterialUniform::default(),
+            texture: None,
+            base_color: Color::WHITE,
+            unlit: false,
+            vertex_color_is_lighting: true,
+            alpha_mode: AlphaMode::Opaque,
+        }
+    }
+}
+
+impl Material for Ps2Material {
+    fn vertex_shader() -> ShaderRef {
+        SHADER_PATH.into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        SHADER_PATH.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.alpha_mode
+    }
+}
+
+/// Lighting shared by every material this frame.
+struct FrameLighting {
+    ambient: Vec4,
+    sun_dir: Vec4,
+    sun_color: Vec4,
+    fog_color: Vec4,
+    fog_params: Vec4,
+    point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
+    point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+    light_count: u32,
+    color_levels: f32,
+    dither: f32,
+}
+
+fn build_uniform(frame: &FrameLighting, mat: &Ps2Material) -> Ps2MaterialUniform {
+    let mut flags = 0;
+    if mat.unlit {
+        flags |= FLAG_UNLIT;
+    }
+    if mat.vertex_color_is_lighting {
+        flags |= FLAG_VCOL_IS_LIGHTING;
+    }
+    if matches!(mat.alpha_mode, AlphaMode::Mask(_)) {
+        flags |= FLAG_ALPHA_MASK;
+    }
+    Ps2MaterialUniform {
+        base_color: linear_vec4(mat.base_color),
+        ambient: frame.ambient,
+        sun_dir: frame.sun_dir,
+        sun_color: frame.sun_color,
+        fog_color: frame.fog_color,
+        fog_params: frame.fog_params,
+        point_pos: frame.point_pos,
+        point_color: frame.point_color,
+        light_count: frame.light_count,
+        flags,
+        color_levels: frame.color_levels,
+        dither: frame.dither,
+    }
+}
+
+/// Pushes environment + dynamic lights into every material's uniform.
+///
+/// NOTE: lights are global (the first 8 visible dynamic lights). For big
+/// levels, replace this with per-object nearest-light selection – see
+/// docs/ROADMAP.md.
+fn sync_material_uniforms(
+    env: Res<Ps2Environment>,
+    lights: Query<(&Ps2PointLight, &GlobalTransform, &InheritedVisibility)>,
+    mut materials: ResMut<Assets<Ps2Material>>,
+) {
+    let mut point_pos = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
+    let mut point_color = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
+    let mut count = 0usize;
+    for (light, transform, visibility) in &lights {
+        if !visibility.get() || light.mode == LightMobility::Baked {
+            continue;
+        }
+        if count >= MAX_DYNAMIC_LIGHTS {
+            break;
+        }
+        point_pos[count] = transform.translation().extend(light.range);
+        point_color[count] = (linear_rgb(light.color) * light.intensity).extend(1.0);
+        count += 1;
+    }
+
+    let sun_dir = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
+    let frame = FrameLighting {
+        ambient: (linear_rgb(env.ambient_color) * env.ambient_intensity).extend(1.0),
+        sun_dir: sun_dir.extend(0.0),
+        sun_color: (linear_rgb(env.sun_color) * env.sun_intensity).extend(1.0),
+        fog_color: linear_vec4(env.fog_color),
+        fog_params: Vec4::new(
+            env.fog_start,
+            env.fog_end,
+            if env.fog_enabled { 1.0 } else { 0.0 },
+            0.0,
+        ),
+        point_pos,
+        point_color,
+        light_count: count as u32,
+        color_levels: env.color_levels,
+        dither: if env.dither { 1.0 } else { 0.0 },
+    };
+
+    // Only touch materials whose uniform actually changed (get_mut marks the
+    // asset as modified and triggers a GPU re-upload).
+    let stale: Vec<AssetId<Ps2Material>> = materials
+        .iter()
+        .filter(|(_, m)| m.uniform != build_uniform(&frame, m))
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(mat) = materials.get_mut(id) {
+            mat.uniform = build_uniform(&frame, mat);
+        }
+    }
+}
+
+/// Add to an entity to stop its `StandardMaterial` being converted.
+#[derive(Component, Default, Clone, Copy)]
+pub struct KeepStandardMaterial;
+
+fn convert_gltf_materials(
+    mut commands: Commands,
+    settings: Res<Ps2RenderSettings>,
+    query: Query<
+        (Entity, &MeshMaterial3d<StandardMaterial>),
+        (
+            Added<MeshMaterial3d<StandardMaterial>>,
+            Without<KeepStandardMaterial>,
+        ),
+    >,
+    std_materials: Res<Assets<StandardMaterial>>,
+    mut ps2_materials: ResMut<Assets<Ps2Material>>,
+    mut images: ResMut<Assets<Image>>,
+    mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<Ps2Material>>>,
+) {
+    if !settings.convert_gltf_materials {
+        return;
+    }
+    for (entity, std_handle) in &query {
+        let id = std_handle.0.id();
+        let handle = if let Some(h) = cache.get(&id) {
+            h.clone()
+        } else {
+            let Some(std) = std_materials.get(id) else {
+                continue;
+            };
+            if settings.force_nearest_textures {
+                if let Some(tex) = &std.base_color_texture {
+                    if let Some(img) = images.get_mut(tex) {
+                        img.sampler = ImageSampler::nearest();
+                    }
+                }
+            }
+            let h = ps2_materials.add(Ps2Material {
+                texture: std.base_color_texture.clone(),
+                base_color: std.base_color,
+                unlit: std.unlit,
+                alpha_mode: std.alpha_mode,
+                ..default()
+            });
+            cache.insert(id, h.clone());
+            h
+        };
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(MeshMaterial3d(handle));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Low resolution render target + camera
+// ---------------------------------------------------------------------------
+
+/// The low-res image the game camera renders into.
+#[derive(Resource, Clone, Debug)]
+pub struct Ps2RenderTarget {
+    pub image: Handle<Image>,
+    pub size: UVec2,
+}
+
+/// Marker for cameras rendering the PS2 scene.
+#[derive(Component, Default, Clone, Copy)]
+pub struct Ps2Camera;
+
+fn create_render_target(
+    mut commands: Commands,
+    settings: Res<Ps2RenderSettings>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let size = Extent3d {
+        width: settings.resolution.x,
+        height: settings.resolution.y,
+        depth_or_array_layers: 1,
+    };
+    let mut image = Image::new_fill(
+        size,
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Bgra8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.texture_descriptor.usage =
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+    image.sampler = ImageSampler::nearest();
+    commands.insert_resource(Ps2RenderTarget {
+        image: images.add(image),
+        size: settings.resolution,
+    });
+}
+
+/// Components for a camera that renders the PS2 scene into the low-res target.
+pub fn ps2_camera(target: &Ps2RenderTarget, env: &Ps2Environment) -> impl Bundle {
+    (
+        Ps2Camera,
+        Camera3d::default(),
+        Camera {
+            target: RenderTarget::Image(target.image.clone().into()),
+            clear_color: ClearColorConfig::Custom(env.fog_color),
+            ..default()
+        },
+        Projection::from(PerspectiveProjection {
+            fov: 60f32.to_radians(),
+            near: 0.1,
+            far: 500.0,
+            ..default()
+        }),
+        Msaa::Off,
+        Tonemapping::None,
+    )
+}
+
+fn sync_clear_color(env: Res<Ps2Environment>, mut cameras: Query<&mut Camera, With<Ps2Camera>>) {
+    if !env.is_changed() {
+        return;
+    }
+    for mut camera in &mut cameras {
+        camera.clear_color = ClearColorConfig::Custom(env.fog_color);
+    }
+}
+
+/// For standalone games: shows the low-res target full screen.
+/// (The editor shows it inside its viewport panel instead.)
+pub struct Ps2PresentPlugin;
+
+impl Plugin for Ps2PresentPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, spawn_present_camera);
+    }
+}
+
+fn spawn_present_camera(mut commands: Commands, target: Res<Ps2RenderTarget>) {
+    commands.spawn((
+        Name::new("Present Camera"),
+        Camera2d,
+        Camera {
+            order: 10,
+            ..default()
+        },
+        IsDefaultUiCamera,
+    ));
+    commands.spawn((
+        Name::new("Present Image"),
+        ImageNode::new(target.image.clone()),
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        },
+    ));
+}

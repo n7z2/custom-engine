@@ -1,0 +1,346 @@
+//! Animation.
+//!
+//! * [`AnimatedModel`] – spawn a skinned glTF (Blender or Mixamo-converted),
+//!   every animation in the file becomes a named clip in an
+//!   [`AnimationLibrary`]. Play clips with [`PlayAnimation`].
+//! * [`sequence`] – a keyframe sequencer (UE "Level Sequence" style): object
+//!   and bone transform tracks, saved as RON, convertible to an
+//!   `AnimationClip`.
+//! * [`SkeletonBakeJob`] – "bake to control rig": samples a playing clip
+//!   frame by frame into a [`sequence::Sequence`] with one track per bone,
+//!   so it can be hand-edited on the timeline.
+
+pub mod sequence;
+
+use std::{collections::HashMap, time::Duration};
+
+use bevy::{animation::AnimationTarget, gltf::Gltf, prelude::*};
+
+use sequence::{ActiveSequence, Sequence};
+
+pub struct AnimPlugin;
+
+impl Plugin for AnimPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ActiveSequence>().add_systems(
+            Update,
+            (
+                instantiate_animated_models,
+                attach_animation_players,
+                handle_play_requests,
+                run_skeleton_bake_job,
+                sequence::drive_active_sequence,
+            )
+                .chain(),
+        );
+    }
+}
+
+/// Spawn with a glTF handle; the scene and its animations are set up for you.
+#[derive(Component, Clone, Debug)]
+pub struct AnimatedModel {
+    pub gltf: Handle<Gltf>,
+    /// Clip to loop once loaded (defaults to the first clip alphabetically).
+    pub autoplay: Option<String>,
+}
+
+impl AnimatedModel {
+    pub fn new(gltf: Handle<Gltf>) -> Self {
+        Self {
+            gltf,
+            autoplay: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ClipEntry {
+    pub node: AnimationNodeIndex,
+    pub clip: Handle<AnimationClip>,
+}
+
+/// Inserted on the [`AnimatedModel`] root once the glTF is loaded.
+#[derive(Component, Clone, Debug)]
+pub struct AnimationLibrary {
+    pub graph: Handle<AnimationGraph>,
+    pub clips: HashMap<String, ClipEntry>,
+    /// The entity holding the `AnimationPlayer` (set once the scene spawned).
+    pub player: Option<Entity>,
+}
+
+impl AnimationLibrary {
+    pub fn clip_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.clips.keys().cloned().collect();
+        names.sort();
+        names
+    }
+}
+
+/// Insert on an [`AnimatedModel`] root to cross-fade to a clip.
+#[derive(Component, Clone, Debug)]
+pub struct PlayAnimation {
+    pub name: String,
+    pub blend: Duration,
+    pub repeat: bool,
+}
+
+impl PlayAnimation {
+    pub fn looping(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            blend: Duration::from_millis(200),
+            repeat: true,
+        }
+    }
+}
+
+fn instantiate_animated_models(
+    mut commands: Commands,
+    models: Query<(Entity, &AnimatedModel), Without<AnimationLibrary>>,
+    gltfs: Res<Assets<Gltf>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+) {
+    for (entity, model) in &models {
+        let Some(gltf) = gltfs.get(&model.gltf) else {
+            continue; // still loading
+        };
+        let Some(scene) = gltf
+            .default_scene
+            .clone()
+            .or_else(|| gltf.scenes.first().cloned())
+        else {
+            warn!("glTF has no scenes");
+            continue;
+        };
+
+        let mut named: Vec<(String, Handle<AnimationClip>)> = gltf
+            .named_animations
+            .iter()
+            .map(|(name, clip)| (name.to_string(), clip.clone()))
+            .collect();
+        if named.is_empty() {
+            named = gltf
+                .animations
+                .iter()
+                .enumerate()
+                .map(|(i, clip)| (format!("Anim{i}"), clip.clone()))
+                .collect();
+        }
+        named.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mut graph = AnimationGraph::new();
+        let mut clips = HashMap::new();
+        for (name, clip) in named {
+            let node = graph.add_clip(clip.clone(), 1.0, graph.root);
+            clips.insert(name, ClipEntry { node, clip });
+        }
+
+        commands.entity(entity).insert((
+            SceneRoot(scene),
+            AnimationLibrary {
+                graph: graphs.add(graph),
+                clips,
+                player: None,
+            },
+        ));
+    }
+}
+
+fn attach_animation_players(
+    mut commands: Commands,
+    mut players: Query<(Entity, &mut AnimationPlayer), Added<AnimationPlayer>>,
+    parents: Query<&ChildOf>,
+    mut libraries: Query<(&mut AnimationLibrary, &AnimatedModel)>,
+) {
+    for (player_entity, mut player) in &mut players {
+        // Walk up to the AnimatedModel root.
+        let mut current = player_entity;
+        let mut found = None;
+        loop {
+            if libraries.contains(current) {
+                found = Some(current);
+                break;
+            }
+            match parents.get(current) {
+                Ok(parent) => current = parent.parent(),
+                Err(_) => break,
+            }
+        }
+        let Some(root) = found else { continue };
+        let Ok((mut library, model)) = libraries.get_mut(root) else {
+            continue;
+        };
+        library.player = Some(player_entity);
+
+        let mut transitions = AnimationTransitions::new();
+        let first = library.clip_names().into_iter().next();
+        if let Some(name) = model.autoplay.clone().or(first) {
+            if let Some(entry) = library.clips.get(&name) {
+                transitions
+                    .play(&mut player, entry.node, Duration::ZERO)
+                    .repeat();
+            }
+        }
+        commands
+            .entity(player_entity)
+            .insert((AnimationGraphHandle(library.graph.clone()), transitions));
+    }
+}
+
+fn handle_play_requests(
+    mut commands: Commands,
+    requests: Query<(Entity, &PlayAnimation, &AnimationLibrary)>,
+    mut players: Query<(&mut AnimationPlayer, &mut AnimationTransitions)>,
+) {
+    for (entity, request, library) in &requests {
+        let Some(player_entity) = library.player else {
+            continue; // scene not spawned yet, try next frame
+        };
+        if let (Some(entry), Ok((mut player, mut transitions))) = (
+            library.clips.get(&request.name),
+            players.get_mut(player_entity),
+        ) {
+            let active = transitions.play(&mut player, entry.node, request.blend);
+            if request.repeat {
+                active.repeat();
+            }
+        } else {
+            warn!("No animation clip named {:?}", request.name);
+        }
+        commands.entity(entity).remove::<PlayAnimation>();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Bake a clip into an editable sequence ("bake to control rig")
+// ---------------------------------------------------------------------------
+
+/// Insert this resource to sample a clip into [`ActiveSequence`], one
+/// transform track per bone. Use [`SkeletonBakeJob::start`].
+#[derive(Resource, Debug)]
+pub struct SkeletonBakeJob {
+    pub player: Entity,
+    pub node: AnimationNodeIndex,
+    pub duration: f32,
+    pub fps: f32,
+    pub frame: u32,
+    pub sequence: Sequence,
+    track_of: HashMap<u128, usize>,
+}
+
+impl SkeletonBakeJob {
+    /// Returns `None` if the model / clip isn't ready.
+    pub fn start(
+        library: &AnimationLibrary,
+        clip_name: &str,
+        clips: &Assets<AnimationClip>,
+        fps: f32,
+    ) -> Option<Self> {
+        let player = library.player?;
+        let entry = library.clips.get(clip_name)?;
+        let duration = clips.get(&entry.clip)?.duration();
+        Some(Self {
+            player,
+            node: entry.node,
+            duration,
+            fps,
+            frame: 0,
+            sequence: Sequence {
+                name: format!("{clip_name}_baked"),
+                length: duration,
+                fps,
+                tracks: Vec::new(),
+            },
+            track_of: HashMap::new(),
+        })
+    }
+}
+
+fn bone_path(entity: Entity, stop_at: Entity, names: &Query<&Name>, parents: &Query<&ChildOf>) -> Vec<String> {
+    let mut path = Vec::new();
+    let mut current = entity;
+    loop {
+        if let Ok(name) = names.get(current) {
+            path.push(name.as_str().to_owned());
+        }
+        if current == stop_at {
+            break;
+        }
+        match parents.get(current) {
+            Ok(p) => current = p.parent(),
+            Err(_) => break,
+        }
+    }
+    path.reverse();
+    path
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_skeleton_bake_job(
+    mut commands: Commands,
+    job: Option<ResMut<SkeletonBakeJob>>,
+    mut players: Query<&mut AnimationPlayer>,
+    targets: Query<(Entity, &AnimationTarget, &Transform)>,
+    names: Query<&Name>,
+    parents: Query<&ChildOf>,
+    mut active: ResMut<ActiveSequence>,
+) {
+    let Some(mut job) = job else { return };
+    let Ok(mut player) = players.get_mut(job.player) else {
+        commands.remove_resource::<SkeletonBakeJob>();
+        return;
+    };
+
+    // Transforms now reflect the seek done last frame (animation is applied
+    // in PostUpdate) – record them.
+    if job.frame > 0 {
+        let t = (job.frame - 1) as f32 / job.fps;
+        let job = &mut *job;
+        for (entity, target, transform) in &targets {
+            if target.player != job.player {
+                continue;
+            }
+            let id = target.id.0.as_u128();
+            let index = *job.track_of.entry(id).or_insert_with(|| {
+                job.sequence.tracks.push(sequence::TransformTrack {
+                    target: bone_path(entity, job.player, &names, &parents),
+                    target_id: Some(id),
+                    keys: Vec::new(),
+                });
+                job.sequence.tracks.len() - 1
+            });
+            job.sequence.tracks[index].set_key(sequence::TransformKey::from_transform(
+                t,
+                transform,
+                sequence::Interp::Linear,
+            ));
+        }
+    }
+
+    let t = job.frame as f32 / job.fps;
+    if t > job.duration + 0.5 / job.fps {
+        // Done – hand the sequence to the sequencer and stop the clip so
+        // the sequence (not the player) drives the bones.
+        player.stop_all();
+        let mut baked = std::mem::take(&mut job.sequence);
+        baked.length = job.duration;
+        *active = ActiveSequence {
+            sequence: baked,
+            binding: Some(job.player),
+            ..default()
+        };
+        active.scrubbed = true;
+        info!("Baked clip into {} bone tracks", active.sequence.tracks.len());
+        commands.remove_resource::<SkeletonBakeJob>();
+        return;
+    }
+
+    if !player.is_playing_animation(job.node) {
+        player.play(job.node);
+    }
+    if let Some(anim) = player.animation_mut(job.node) {
+        anim.seek_to(t.min(job.duration));
+        anim.pause();
+    }
+    job.frame += 1;
+}

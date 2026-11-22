@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/ps2_engine", "crates/editor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+bevy = "0.16"
+bevy_egui = "0.34"
+ps2_engine = { path = "crates/ps2_engine" }
+
+# Bevy is slow in pure debug builds. Optimise dependencies, keep our own
+# code quick to compile.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

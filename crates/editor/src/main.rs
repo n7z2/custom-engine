@@ -1,0 +1,82 @@
+//! Unreal-style editor for ps2_engine.
+//!
+//!     cargo run -p editor
+//!
+//! Layout: toolbar (Play / Stop / Bake) · Outliner (left) · Viewport
+//! (centre, the real 640x448 game image) · Details / World Settings (right) ·
+//! Content Browser + Sequencer (bottom).
+
+mod camera;
+mod ui;
+
+use bevy::prelude::*;
+use bevy_egui::{EguiContextPass, EguiContexts, EguiPlugin};
+use ps2_engine::prelude::*;
+
+use camera::{EditorCamera, EditorCameraPose, SavedEditorCamera};
+use ui::{EditorHidden, EditorState, ViewportTexture};
+
+fn main() {
+    App::new()
+        .add_plugins(default_plugins("PS2 Engine Editor"))
+        .add_plugins(EguiPlugin {
+            enable_multipass_for_primary_context: true,
+        })
+        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin))
+        .init_resource::<EditorState>()
+        .init_resource::<EditorCameraPose>()
+        .init_resource::<SavedEditorCamera>()
+        .add_systems(Startup, setup_editor)
+        .add_systems(
+            EguiContextPass,
+            (
+                ui::ui_menu_bar,
+                ui::ui_outliner,
+                ui::ui_details,
+                ui::ui_bottom_panel,
+                ui::ui_viewport,
+            )
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                camera::editor_fly_camera,
+                camera::editor_shortcuts,
+            )
+                .run_if(in_state(EngineMode::Editing)),
+        )
+        .add_systems(Update, camera::stop_play_on_escape.run_if(in_state(EngineMode::Playing)))
+        .add_systems(OnEnter(EngineMode::Playing), camera::save_editor_camera)
+        .add_systems(OnExit(EngineMode::Playing), camera::restore_editor_camera)
+        .run();
+}
+
+fn setup_editor(
+    mut commands: Commands,
+    target: Res<Ps2RenderTarget>,
+    env: Res<Ps2Environment>,
+    mut contexts: EguiContexts,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<Ps2Material>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    // Window camera: clears the window; egui draws on top of it.
+    commands.spawn((Name::new("Editor UI Camera"), Camera2d, EditorHidden));
+
+    // The game camera, rendering into the low-res target shown in the viewport.
+    let transform = Transform::from_xyz(0.0, 6.0, 16.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
+    commands.spawn((
+        Name::new("Editor Camera"),
+        ps2_camera(&target, &env),
+        EditorCamera::from_transform(&transform),
+        PlayerCamera,
+        EditorHidden,
+        transform,
+    ));
+
+    let texture = contexts.add_image(target.image.clone_weak());
+    commands.insert_resource(ViewportTexture(texture));
+
+    spawn_demo_level(&mut commands, &mut meshes, &mut materials, &mut images);
+}

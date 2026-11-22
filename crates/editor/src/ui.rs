@@ -1,0 +1,828 @@
+//! Editor panels (egui). Each panel is its own system, chained so the
+//! central viewport is laid out last.
+
+use std::path::{Path, PathBuf};
+
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts};
+use ps2_engine::{anim::SkeletonBakeJob, prelude::*};
+
+use crate::camera::EditorCameraPose;
+
+/// Entities hidden from the outliner (editor cameras etc.).
+#[derive(Component, Default, Clone, Copy)]
+pub struct EditorHidden;
+
+#[derive(Resource)]
+pub struct ViewportTexture(pub egui::TextureId);
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum BottomTab {
+    #[default]
+    Content,
+    Sequencer,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ContentKind {
+    Model,
+    Video,
+    Sequence,
+    Image,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub struct ContentEntry {
+    /// Path relative to `assets/`, forward slashes.
+    pub path: String,
+    pub kind: ContentKind,
+}
+
+#[derive(Resource, Default)]
+pub struct EditorState {
+    pub selected: Option<Entity>,
+    pub viewport_hovered: bool,
+    pub bottom_tab: BottomTab,
+    pub content: Vec<ContentEntry>,
+    pub content_scanned: bool,
+    pub status: String,
+}
+
+pub fn assets_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(ASSET_DIR)
+}
+
+// ---------------------------------------------------------------------------
+// Menu + toolbar
+// ---------------------------------------------------------------------------
+
+pub fn ui_menu_bar(
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mode: Res<State<EngineMode>>,
+    mut next_mode: ResMut<NextState<EngineMode>>,
+    mut bake: EventWriter<BakeLightingRequest>,
+    report: Res<BakeReport>,
+    mut exit: EventWriter<AppExit>,
+) {
+    let ctx = contexts.ctx_mut();
+    let playing = *mode.get() == EngineMode::Playing;
+
+    egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
+        egui::menu::bar(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                if ui.button("Exit").clicked() {
+                    exit.send(AppExit::Success);
+                }
+            });
+            ui.menu_button("Build", |ui| {
+                if ui.button("Bake Vertex Lighting").clicked() {
+                    bake.send(BakeLightingRequest);
+                    ui.close_menu();
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                ui.label(
+                    "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
+                     F: focus selected   Delete: delete selected\n\
+                     Play: WASD, Shift run, mouse look, V first/third person, Esc stop",
+                );
+            });
+        });
+    });
+
+    egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!playing, egui::Button::new("▶ Play")).clicked() {
+                next_mode.set(EngineMode::Playing);
+                state.status = "Playing - press Esc to stop".into();
+            }
+            if ui.add_enabled(playing, egui::Button::new("⏹ Stop")).clicked() {
+                next_mode.set(EngineMode::Editing);
+                state.status.clear();
+            }
+            ui.separator();
+            if ui.button("Bake Lighting").clicked() {
+                bake.send(BakeLightingRequest);
+            }
+            ui.label(format!(
+                "last bake: {} meshes · {} verts · {:.0} ms",
+                report.meshes, report.vertices, report.millis
+            ));
+            ui.separator();
+            ui.label(&state.status);
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Outliner
+// ---------------------------------------------------------------------------
+
+pub fn ui_outliner(
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    roots: Query<
+        Entity,
+        (
+            With<Name>,
+            Without<ChildOf>,
+            Without<EditorHidden>,
+            Without<BlobShadowDecal>,
+        ),
+    >,
+    names: Query<Option<&Name>>,
+    children: Query<&Children>,
+) {
+    let ctx = contexts.ctx_mut();
+    let mut roots: Vec<Entity> = roots.iter().collect();
+    roots.sort();
+
+    egui::SidePanel::left("outliner")
+        .default_width(230.0)
+        .resizable(true)
+        .show(ctx, |ui| {
+            ui.heading("Outliner");
+            ui.separator();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for root in roots {
+                    draw_entity_tree(ui, root, &names, &children, &mut state.selected);
+                }
+            });
+        });
+}
+
+fn draw_entity_tree(
+    ui: &mut egui::Ui,
+    entity: Entity,
+    names: &Query<Option<&Name>>,
+    children: &Query<&Children>,
+    selected: &mut Option<Entity>,
+) {
+    let label = match names.get(entity) {
+        Ok(Some(n)) => n.as_str().to_owned(),
+        _ => format!("Entity {}", entity.index()),
+    };
+    let is_selected = *selected == Some(entity);
+    match children.get(entity) {
+        Ok(kids) if !kids.is_empty() => {
+            let kids = kids.to_vec();
+            let id = ui.make_persistent_id(entity);
+            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
+                .show_header(ui, |ui| {
+                    if ui.selectable_label(is_selected, label).clicked() {
+                        *selected = Some(entity);
+                    }
+                })
+                .body(|ui| {
+                    for kid in kids {
+                        draw_entity_tree(ui, kid, names, children, selected);
+                    }
+                });
+        }
+        _ => {
+            if ui.selectable_label(is_selected, label).clicked() {
+                *selected = Some(entity);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Details / World Settings
+// ---------------------------------------------------------------------------
+
+fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64) -> bool {
+    let mut changed = false;
+    ui.label(label);
+    ui.horizontal(|ui| {
+        changed |= ui.add(egui::DragValue::new(&mut v.x).speed(speed).prefix("X ")).changed();
+        changed |= ui.add(egui::DragValue::new(&mut v.y).speed(speed).prefix("Y ")).changed();
+        changed |= ui.add(egui::DragValue::new(&mut v.z).speed(speed).prefix("Z ")).changed();
+    });
+    ui.end_row();
+    changed
+}
+
+fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color) {
+    let s = color.to_srgba();
+    let mut rgb = [s.red, s.green, s.blue];
+    ui.label(label);
+    if ui.color_edit_button_rgb(&mut rgb).changed() {
+        *color = Color::srgb(rgb[0], rgb[1], rgb[2]);
+    }
+    ui.end_row();
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn ui_details(
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mut commands: Commands,
+    mut transforms: Query<&mut Transform>,
+    flags: Query<(Has<StaticGeometry>, Has<BlobShadow>)>,
+    mut lights: Query<&mut Ps2PointLight>,
+    mut env: ResMut<Ps2Environment>,
+    children: Query<&Children>,
+    libraries: Query<&AnimationLibrary>,
+    clips: Res<Assets<AnimationClip>>,
+    bake_job: Option<Res<SkeletonBakeJob>>,
+) {
+    let ctx = contexts.ctx_mut();
+
+    // Drop a selection whose entity was despawned.
+    if let Some(e) = state.selected {
+        if flags.get(e).is_err() {
+            state.selected = None;
+        }
+    }
+
+    egui::SidePanel::right("details")
+        .default_width(310.0)
+        .resizable(true)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let Some(entity) = state.selected else {
+                    world_settings(ui, &mut env);
+                    return;
+                };
+
+                ui.horizontal(|ui| {
+                    ui.heading("Details");
+                    if ui.button("Deselect").clicked() {
+                        state.selected = None;
+                    }
+                    if ui.button("Delete").clicked() {
+                        commands.entity(entity).despawn();
+                        state.selected = None;
+                    }
+                });
+                ui.separator();
+
+                // Transform
+                if let Ok(mut tf) = transforms.get_mut(entity) {
+                    let mut t = tf.translation;
+                    let (ry, rx, rz) = tf.rotation.to_euler(EulerRot::YXZ);
+                    let mut r = Vec3::new(rx.to_degrees(), ry.to_degrees(), rz.to_degrees());
+                    let mut s = tf.scale;
+                    let mut changed = false;
+                    egui::CollapsingHeader::new("Transform")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            egui::Grid::new("transform_grid").num_columns(2).show(ui, |ui| {
+                                changed |= vec3_row(ui, "Location", &mut t, 0.05);
+                                changed |= vec3_row(ui, "Rotation", &mut r, 0.5);
+                                changed |= vec3_row(ui, "Scale", &mut s, 0.01);
+                            });
+                        });
+                    if changed {
+                        tf.translation = t;
+                        tf.rotation = Quat::from_euler(
+                            EulerRot::YXZ,
+                            r.y.to_radians(),
+                            r.x.to_radians(),
+                            r.z.to_radians(),
+                        );
+                        tf.scale = s;
+                    }
+                }
+
+                // Flags
+                if let Ok((is_static, has_blob)) = flags.get(entity) {
+                    egui::CollapsingHeader::new("Rendering")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            let mut s = is_static;
+                            if ui
+                                .checkbox(&mut s, "Static (receives / casts baked lighting)")
+                                .changed()
+                            {
+                                if s {
+                                    commands.entity(entity).insert(StaticGeometry);
+                                } else {
+                                    commands.entity(entity).remove::<StaticGeometry>();
+                                    for d in children.iter_descendants(entity) {
+                                        commands.entity(d).remove::<StaticGeometry>();
+                                    }
+                                }
+                            }
+                            let mut b = has_blob;
+                            if ui.checkbox(&mut b, "Blob shadow (dynamic)").changed() {
+                                if b {
+                                    commands.entity(entity).insert(BlobShadow::default());
+                                } else {
+                                    commands.entity(entity).remove::<BlobShadow>();
+                                }
+                            }
+                        });
+                }
+
+                // Light
+                if let Ok(mut light) = lights.get_mut(entity) {
+                    egui::CollapsingHeader::new("Point Light (per-vertex)")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            egui::Grid::new("light_grid").num_columns(2).show(ui, |ui| {
+                                color_row(ui, "Color", &mut light.color);
+                                ui.label("Intensity");
+                                ui.add(egui::DragValue::new(&mut light.intensity).speed(0.05).range(0.0..=50.0));
+                                ui.end_row();
+                                ui.label("Range");
+                                ui.add(egui::DragValue::new(&mut light.range).speed(0.1).range(0.1..=500.0));
+                                ui.end_row();
+                                ui.label("Mobility");
+                                let current = light.mode;
+                                egui::ComboBox::from_id_salt("light_mode")
+                                    .selected_text(format!("{current:?}"))
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut light.mode, LightMobility::Dynamic, "Dynamic");
+                                        ui.selectable_value(&mut light.mode, LightMobility::Baked, "Baked");
+                                        ui.selectable_value(&mut light.mode, LightMobility::Both, "Both");
+                                    });
+                                ui.end_row();
+                            });
+                            ui.small("Baked lights need a re-bake (Build > Bake Vertex Lighting).");
+                        });
+                }
+
+                // Animation
+                if let Ok(library) = libraries.get(entity) {
+                    egui::CollapsingHeader::new("Animation")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            if library.player.is_none() {
+                                ui.label("Waiting for the skeleton to spawn...");
+                            }
+                            for name in library.clip_names() {
+                                ui.horizontal(|ui| {
+                                    ui.label(&name);
+                                    if ui.button("Play").clicked() {
+                                        commands.entity(entity).insert(PlayAnimation::looping(name.clone()));
+                                    }
+                                    let busy = bake_job.is_some();
+                                    if ui
+                                        .add_enabled(!busy, egui::Button::new("Bake → Sequencer"))
+                                        .on_hover_text("Sample this clip into editable per-bone keyframes")
+                                        .clicked()
+                                    {
+                                        match SkeletonBakeJob::start(library, &name, &clips, 30.0) {
+                                            Some(job) => {
+                                                commands.insert_resource(job);
+                                                state.bottom_tab = BottomTab::Sequencer;
+                                                state.status = format!("Baking {name}...");
+                                            }
+                                            None => state.status = "Clip not ready yet".into(),
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                }
+            });
+        });
+}
+
+fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
+    ui.heading("World Settings");
+    ui.small("Select something in the Outliner to edit it.");
+    ui.separator();
+    egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
+        color_row(ui, "Ambient", &mut env.ambient_color);
+        ui.label("Ambient intensity");
+        ui.add(egui::Slider::new(&mut env.ambient_intensity, 0.0..=2.0));
+        ui.end_row();
+
+        color_row(ui, "Sun", &mut env.sun_color);
+        ui.label("Sun intensity");
+        ui.add(egui::Slider::new(&mut env.sun_intensity, 0.0..=3.0));
+        ui.end_row();
+        let mut dir = env.sun_direction;
+        if vec3_row(ui, "Sun direction", &mut dir, 0.01) {
+            env.sun_direction = dir;
+        }
+
+        ui.label("Fog");
+        ui.checkbox(&mut env.fog_enabled, "enabled");
+        ui.end_row();
+        color_row(ui, "Fog colour", &mut env.fog_color);
+        ui.label("Fog start / end");
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut env.fog_start).speed(0.2));
+            ui.add(egui::DragValue::new(&mut env.fog_end).speed(0.2));
+        });
+        ui.end_row();
+
+        ui.label("Colour levels");
+        ui.add(egui::Slider::new(&mut env.color_levels, 0.0..=255.0))
+            .on_hover_text("31 = 16-bit RGB555 like the PS2 framebuffer, 0 = off");
+        ui.end_row();
+        ui.label("Dither");
+        ui.checkbox(&mut env.dither, "4x4 ordered");
+        ui.end_row();
+    });
+    ui.small("Sun / ambient changes affect baked meshes after a re-bake.");
+}
+
+// ---------------------------------------------------------------------------
+// Bottom panel: Content Browser + Sequencer
+// ---------------------------------------------------------------------------
+
+fn scan_assets(root: &Path) -> Vec<ContentEntry> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<ContentEntry>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let kind = match ext.as_str() {
+                "glb" | "gltf" => ContentKind::Model,
+                "mp4" | "mkv" | "webm" | "mov" | "avi" | "mpg" | "mpeg" => ContentKind::Video,
+                "ron" => ContentKind::Sequence,
+                "png" | "jpg" | "jpeg" | "tga" | "bmp" | "ktx2" => ContentKind::Image,
+                "gitkeep" => continue,
+                _ => ContentKind::Other,
+            };
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            out.push(ContentEntry {
+                path: rel.to_string_lossy().replace('\\', "/"),
+                kind,
+            });
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn ui_bottom_panel(
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    pose: Res<EditorCameraPose>,
+    mut active: ResMut<ActiveSequence>,
+    named: Query<(&Name, &Transform)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<Ps2Material>>,
+) {
+    let ctx = contexts.ctx_mut();
+    egui::TopBottomPanel::bottom("bottom_panel")
+        .resizable(true)
+        .default_height(230.0)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut state.bottom_tab, BottomTab::Content, "Content Browser");
+                ui.selectable_value(&mut state.bottom_tab, BottomTab::Sequencer, "Sequencer");
+            });
+            ui.separator();
+            let tab = state.bottom_tab;
+            match tab {
+                BottomTab::Content => {
+                    let mut spawn_at = pose.0.translation + pose.0.forward() * 6.0;
+                    spawn_at.y = 0.0;
+                    content_browser(
+                        ui,
+                        &mut state,
+                        &mut commands,
+                        &asset_server,
+                        spawn_at,
+                        &mut active,
+                        &mut meshes,
+                        &mut materials,
+                    );
+                }
+                BottomTab::Sequencer => {
+                    let selected = state.selected;
+                    sequencer(ui, &mut active, selected, &named, &mut state.status);
+                }
+            }
+        });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn content_browser(
+    ui: &mut egui::Ui,
+    state: &mut EditorState,
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    spawn_at: Vec3,
+    active: &mut ActiveSequence,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<Ps2Material>,
+) {
+    let root = assets_root();
+    ui.horizontal(|ui| {
+        if ui.button("⟳ Refresh").clicked() || !state.content_scanned {
+            state.content = scan_assets(&root);
+            state.content_scanned = true;
+        }
+        ui.label(format!(
+            "{} — drop .glb/.gltf (Blender, Mixamo via tools/blender), videos, textures here",
+            root.display()
+        ));
+    });
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        if state.content.is_empty() {
+            ui.label("No assets yet. Export a .glb from Blender into assets/models/ and press Refresh.");
+        }
+        egui::Grid::new("content_grid").striped(true).num_columns(3).show(ui, |ui| {
+            for entry in state.content.clone() {
+                let stem = Path::new(&entry.path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Asset")
+                    .to_owned();
+                ui.label(format!("{:?}", entry.kind));
+                ui.label(&entry.path);
+                ui.horizontal(|ui| match entry.kind {
+                    ContentKind::Model => {
+                        if ui
+                            .button("Place static")
+                            .on_hover_text("Level geometry: gets baked lighting")
+                            .clicked()
+                        {
+                            let id = commands
+                                .spawn((
+                                    Name::new(stem.clone()),
+                                    SceneRoot(asset_server.load(
+                                        GltfAssetLabel::Scene(0).from_asset(entry.path.clone()),
+                                    )),
+                                    Transform::from_translation(spawn_at),
+                                    StaticGeometry,
+                                ))
+                                .id();
+                            state.selected = Some(id);
+                        }
+                        if ui
+                            .button("Place animated")
+                            .on_hover_text("Skinned character / prop: plays its animations")
+                            .clicked()
+                        {
+                            let id = commands
+                                .spawn((
+                                    Name::new(stem.clone()),
+                                    AnimatedModel::new(asset_server.load(entry.path.clone())),
+                                    Transform::from_translation(spawn_at),
+                                    BlobShadow::default(),
+                                ))
+                                .id();
+                            state.selected = Some(id);
+                        }
+                    }
+                    ContentKind::Video => {
+                        if ui.button("Place TV").clicked() {
+                            let id = spawn_tv(
+                                commands,
+                                meshes,
+                                materials,
+                                Transform::from_translation(spawn_at),
+                                VideoSource::File(root.join(&entry.path)),
+                            );
+                            state.selected = Some(id);
+                        }
+                    }
+                    ContentKind::Sequence => {
+                        if ui.button("Open in Sequencer").clicked() {
+                            match Sequence::load_ron(&root.join(&entry.path)) {
+                                Ok(seq) => {
+                                    *active = ActiveSequence {
+                                        sequence: seq,
+                                        scrubbed: true,
+                                        ..default()
+                                    };
+                                    state.bottom_tab = BottomTab::Sequencer;
+                                }
+                                Err(e) => state.status = format!("Load failed: {e}"),
+                            }
+                        }
+                    }
+                    _ => {}
+                });
+                ui.end_row();
+            }
+        });
+    });
+}
+
+fn sequencer(
+    ui: &mut egui::Ui,
+    active: &mut ActiveSequence,
+    selected: Option<Entity>,
+    named: &Query<(&Name, &Transform)>,
+    status: &mut String,
+) {
+    // Transport + actions
+    ui.horizontal(|ui| {
+        ui.label("Name");
+        ui.add(egui::TextEdit::singleline(&mut active.sequence.name).desired_width(140.0));
+        if ui.button(if active.playing { "⏸" } else { "▶" }).clicked() {
+            active.playing = !active.playing;
+        }
+        if ui.button("⏮").clicked() {
+            active.time = 0.0;
+            active.playing = false;
+            active.scrubbed = true;
+        }
+        ui.checkbox(&mut active.looping, "Loop");
+        ui.separator();
+        ui.label("Time");
+        let length = active.sequence.length;
+        if ui
+            .add(egui::DragValue::new(&mut active.time).speed(0.01).range(0.0..=length).suffix(" s"))
+            .changed()
+        {
+            active.scrubbed = true;
+        }
+        ui.label("Length");
+        ui.add(egui::DragValue::new(&mut active.sequence.length).speed(0.05).range(0.1..=600.0));
+        ui.separator();
+
+        let selected_named = selected.and_then(|e| named.get(e).ok());
+        if ui
+            .add_enabled(selected_named.is_some(), egui::Button::new("◆ Key selected"))
+            .on_hover_text("Record the selected object's / bone's transform at the playhead")
+            .clicked()
+        {
+            if let Some((name, transform)) = selected_named {
+                let t = active.time;
+                active.sequence.key_transform(name.as_str(), t, transform);
+            }
+        }
+        if ui
+            .add_enabled(selected_named.is_some(), egui::Button::new("✖ Delete key"))
+            .clicked()
+        {
+            if let Some((name, _)) = selected_named {
+                let t = active.time;
+                let tol = 0.5 / active.sequence.fps.max(1.0);
+                for track in &mut active.sequence.tracks {
+                    if track.target.last().map(String::as_str) == Some(name.as_str()) {
+                        track.remove_key_near(t, tol);
+                    }
+                }
+            }
+        }
+        if ui.button("Save").clicked() {
+            let path = assets_root()
+                .join("sequences")
+                .join(format!("{}.ron", active.sequence.name));
+            *status = match active.sequence.save_ron(&path) {
+                Ok(()) => format!("Saved {}", path.display()),
+                Err(e) => format!("Save failed: {e}"),
+            };
+        }
+        if ui.button("New").clicked() {
+            *active = ActiveSequence::default();
+        }
+    });
+
+    // Timeline
+    let row_h = 18.0;
+    let label_w = 170.0;
+    let track_count = active.sequence.tracks.len();
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        let height = row_h * (track_count.max(1) as f32 + 1.0);
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::click_and_drag(),
+        );
+        let painter = ui.painter_at(rect);
+        let timeline = egui::Rect::from_min_max(egui::pos2(rect.left() + label_w, rect.top()), rect.max);
+        let length = active.sequence.length.max(0.01);
+        let x_of = |t: f32| timeline.left() + t / length * timeline.width();
+
+        painter.rect_filled(rect, 0.0, egui::Color32::from_gray(26));
+        painter.rect_filled(
+            egui::Rect::from_min_max(rect.min, egui::pos2(timeline.left(), rect.bottom())),
+            0.0,
+            egui::Color32::from_gray(34),
+        );
+
+        // Ruler: a tick per second, minor ticks per 0.25 s.
+        let steps = (length * 4.0).ceil() as i32;
+        for i in 0..=steps {
+            let t = i as f32 * 0.25;
+            let x = x_of(t);
+            let major = i % 4 == 0;
+            painter.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(1.0, egui::Color32::from_gray(if major { 60 } else { 38 })),
+            );
+            if major {
+                painter.text(
+                    egui::pos2(x + 3.0, rect.top() + 2.0),
+                    egui::Align2::LEFT_TOP,
+                    format!("{}s", i / 4),
+                    egui::FontId::monospace(10.0),
+                    egui::Color32::GRAY,
+                );
+            }
+        }
+
+        if track_count == 0 {
+            painter.text(
+                egui::pos2(rect.left() + 6.0, rect.top() + row_h * 1.5),
+                egui::Align2::LEFT_CENTER,
+                "No tracks: select an object, move it, and press ◆ Key selected. \
+                 Or bake a clip from an animated model's Details panel.",
+                egui::FontId::proportional(12.0),
+                egui::Color32::LIGHT_GRAY,
+            );
+        }
+
+        for (i, track) in active.sequence.tracks.iter().enumerate() {
+            let y = rect.top() + row_h * (i as f32 + 1.0) + row_h * 0.5;
+            painter.text(
+                egui::pos2(rect.left() + 6.0, y),
+                egui::Align2::LEFT_CENTER,
+                track.label(),
+                egui::FontId::proportional(12.0),
+                egui::Color32::LIGHT_GRAY,
+            );
+            for key in &track.keys {
+                let x = x_of(key.time);
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        egui::pos2(x, y - 5.0),
+                        egui::pos2(x + 5.0, y),
+                        egui::pos2(x, y + 5.0),
+                        egui::pos2(x - 5.0, y),
+                    ],
+                    egui::Color32::from_rgb(240, 190, 60),
+                    egui::Stroke::NONE,
+                ));
+            }
+        }
+
+        // Scrub by clicking / dragging on the timeline.
+        if let Some(p) = response.interact_pointer_pos() {
+            if p.x >= timeline.left() {
+                active.time = ((p.x - timeline.left()) / timeline.width() * length).clamp(0.0, length);
+                active.scrubbed = true;
+            }
+        }
+
+        let x = x_of(active.time);
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 80, 40)),
+        );
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Viewport
+// ---------------------------------------------------------------------------
+
+pub fn ui_viewport(
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    texture: Res<ViewportTexture>,
+    target: Res<Ps2RenderTarget>,
+    mode: Res<State<EngineMode>>,
+) {
+    let ctx = contexts.ctx_mut();
+    egui::CentralPanel::default()
+        .frame(egui::Frame::default().fill(egui::Color32::from_gray(12)))
+        .show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+            let aspect = target.size.x as f32 / target.size.y as f32;
+            let mut size = rect.size();
+            if size.x / size.y.max(1.0) > aspect {
+                size.x = size.y * aspect;
+            } else {
+                size.y = size.x / aspect;
+            }
+            let image_rect = egui::Rect::from_center_size(rect.center(), size);
+            ui.painter().image(
+                texture.0,
+                image_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            ui.painter().text(
+                image_rect.left_top() + egui::vec2(8.0, 6.0),
+                egui::Align2::LEFT_TOP,
+                format!(
+                    "Perspective · {}x{} · {:?}",
+                    target.size.x,
+                    target.size.y,
+                    mode.get()
+                ),
+                egui::FontId::monospace(12.0),
+                egui::Color32::from_rgb(230, 220, 120),
+            );
+            state.viewport_hovered = response.hovered();
+        });
+}
