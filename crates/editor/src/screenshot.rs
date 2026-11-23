@@ -5,6 +5,8 @@
 //! * `cargo run -p editor -- --screenshot out.png [--frames N]` waits N frames
 //!   (default 90, so baking and the scene can settle), saves, and quits.
 //!   Handy for checking visuals from a terminal or in CI.
+//! * `--pick X,Y` simulates a viewport click at render-target pixel X,Y
+//!   (at frame 60), to test selection without a mouse.
 //!
 //! The egui panels are drawn after Bevy captures the frame, so captures
 //! contain the 3D game view, not the editor UI.
@@ -33,6 +35,7 @@ struct AutoScreenshot {
     frames: u32,
     elapsed: u32,
     requested: bool,
+    pick: Option<Vec2>,
 }
 
 impl AutoScreenshot {
@@ -46,6 +49,10 @@ impl AutoScreenshot {
         };
         Self {
             path: value_after("--screenshot").map(PathBuf::from),
+            pick: value_after("--pick").and_then(|v| {
+                let (x, y) = v.split_once(',')?;
+                Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+            }),
             frames: value_after("--frames")
                 .and_then(|f| f.parse().ok())
                 .unwrap_or(90),
@@ -90,8 +97,16 @@ fn auto_screenshot(
     mut commands: Commands,
     mut auto: ResMut<AutoScreenshot>,
     target: Res<Ps2RenderTarget>,
+    mut state: ResMut<crate::ui::EditorState>,
 ) {
+    if auto.elapsed == 60 {
+        if let Some(pick) = auto.pick {
+            info!("Simulated viewport click at {pick}");
+            state.pending_pick = Some(pick);
+        }
+    }
     let Some(path) = auto.path.clone() else {
+        auto.elapsed += 1;
         return;
     };
     auto.elapsed += 1;

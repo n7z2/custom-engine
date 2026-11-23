@@ -7,6 +7,7 @@
 //! Content Browser + Sequencer (bottom).
 
 mod camera;
+mod gizmo;
 mod screenshot;
 mod theme;
 mod ui;
@@ -28,6 +29,7 @@ fn main() {
         .init_resource::<EditorState>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
+        .init_resource::<gizmo::GizmoSettings>()
         .add_systems(Startup, setup_editor)
         .add_systems(
             EguiContextPass,
@@ -46,6 +48,9 @@ fn main() {
             (
                 camera::editor_fly_camera,
                 camera::editor_shortcuts,
+                gizmo::gizmo_hotkeys,
+                gizmo::process_viewport_pick,
+                gizmo::draw_selection_bounds,
             )
                 .run_if(in_state(EngineMode::Editing)),
         )

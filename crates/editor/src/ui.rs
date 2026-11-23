@@ -7,7 +7,13 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::{anim::SkeletonBakeJob, prelude::*};
 
-use crate::{camera::EditorCameraPose, theme};
+use transform_gizmo_egui::{config::GizmoModeKind, Gizmo, GizmoOrientation};
+
+use crate::{
+    camera::{EditorCamera, EditorCameraPose},
+    gizmo::{self, GizmoSettings},
+    theme,
+};
 
 /// Entities hidden from the outliner (editor cameras etc.).
 #[derive(Component, Default, Clone, Copy)]
@@ -48,6 +54,8 @@ pub struct EditorState {
     pub content_scanned: bool,
     pub status: String,
     pub outliner_filter: String,
+    /// Viewport click (render-target pixels) waiting to be ray-cast.
+    pub pending_pick: Option<Vec2>,
 }
 
 pub fn assets_root() -> PathBuf {
@@ -67,6 +75,7 @@ pub fn ui_menu_bar(
     report: Res<BakeReport>,
     mut exit: EventWriter<AppExit>,
     time: Res<Time>,
+    mut gizmo_settings: ResMut<GizmoSettings>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -89,7 +98,8 @@ pub fn ui_menu_bar(
             ui.menu_button("Help", |ui| {
                 ui.label(
                     "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
-                     F: focus selected   Delete: delete selected\n\
+                     Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
+                     F: focus selected   Delete: delete selected   F12: screenshot\n\
                      Play: WASD, Shift run, mouse look, V first/third person, Esc stop",
                 );
             });
@@ -113,6 +123,37 @@ pub fn ui_menu_bar(
                     state.status.clear();
                 }
                 ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(4.0);
+                // Gizmo mode (W / E / R), space and snapping.
+                for (kind, label, key) in [
+                    (GizmoModeKind::Translate, "✥ Move", "W"),
+                    (GizmoModeKind::Rotate, "⟳ Rotate", "E"),
+                    (GizmoModeKind::Scale, "⤢ Scale", "R"),
+                ] {
+                    if ui
+                        .selectable_label(gizmo_settings.kind == kind, label)
+                        .on_hover_text(format!("{label} ({key})"))
+                        .clicked()
+                    {
+                        gizmo_settings.kind = kind;
+                    }
+                }
+                let world = gizmo_settings.orientation == GizmoOrientation::Global;
+                if ui
+                    .selectable_label(false, if world { "🌐 World" } else { "📦 Local" })
+                    .on_hover_text("Toggle world / local axes")
+                    .clicked()
+                {
+                    gizmo_settings.orientation = if world {
+                        GizmoOrientation::Local
+                    } else {
+                        GizmoOrientation::Global
+                    };
+                }
+                ui.checkbox(&mut gizmo_settings.snapping, "Snap")
+                    .on_hover_text("0.5 m / 15° / 0.25 steps");
+                ui.add_space(4.0);
                 ui.separator();
                 ui.add_space(4.0);
                 if theme::tool_button(ui, "💡  Bake Lighting", egui::Color32::from_gray(52), true)
@@ -849,16 +890,24 @@ fn sequencer(
 // Viewport
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::too_many_arguments)]
 pub fn ui_viewport(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
     texture: Res<ViewportTexture>,
     target: Res<Ps2RenderTarget>,
     mode: Res<State<EngineMode>>,
+    gizmo_settings: Res<GizmoSettings>,
+    mut gizmo: Local<Gizmo>,
+    cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+    mut transforms: Query<&mut Transform>,
+    globals: Query<&GlobalTransform>,
+    parents: Query<&ChildOf>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
     };
+    let editing = *mode.get() == EngineMode::Editing;
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(egui::Color32::from_gray(12)))
         .show(ctx, |ui| {
@@ -890,5 +939,37 @@ pub fn ui_viewport(
                 egui::Color32::from_rgb(230, 220, 120),
             );
             state.viewport_hovered = response.hovered();
+
+            if !editing {
+                return;
+            }
+
+            // Transform gizmo for the selection.
+            let mut over_gizmo = false;
+            if let (Some(selected), Ok(camera)) = (state.selected, cameras.single()) {
+                let ui = ui.new_child(egui::UiBuilder::new().max_rect(image_rect));
+                over_gizmo = gizmo::viewport_gizmo(
+                    &ui,
+                    &mut gizmo,
+                    &gizmo_settings,
+                    image_rect,
+                    camera,
+                    selected,
+                    &mut transforms,
+                    &globals,
+                    &parents,
+                );
+            }
+
+            // Click to select (queued, resolved by `process_viewport_pick`).
+            if response.clicked() && !over_gizmo {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    if image_rect.contains(pos) {
+                        let uv = (pos - image_rect.min) / image_rect.size();
+                        state.pending_pick =
+                            Some(Vec2::new(uv.x * target.size.x as f32, uv.y * target.size.y as f32));
+                    }
+                }
+            }
         });
 }

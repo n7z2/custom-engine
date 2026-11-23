@@ -5,6 +5,25 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-11-23: Session 4, milestone 2 (select + gizmo)
+
+**Done**
+- Click in the viewport to select (ray cast; selects the root, Alt = exact mesh).
+- Yellow bounding boxes on the selection.
+- `transform-gizmo-egui` 0.6 (egui 0.31) gizmo drawn over the viewport image:
+  W/E/R modes, World/Local toggle, Snap (0.5 m / 15° / 0.25) in the toolbar.
+- `--pick X,Y` test option; verified picking the TV via screenshot.
+
+**Unverified**
+- Gizmo dragging by hand (egui overlay isn't in captures); test on Windows.
+- Child objects: gizmo converts world → parent space (`reparented_to`).
+
+**Next**
+- User tests the gizmo on Windows.
+- Milestone 3: save / load levels.
+
+---
+
 ## 2026-11-23: Session 3, Windows GPU build
 
 **Done**
