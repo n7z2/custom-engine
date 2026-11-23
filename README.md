@@ -53,10 +53,29 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 sudo apt install pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
 ```
 
-**WSL note:** WSLg works, but GPU support is hit and miss and you may end up
-on a software renderer. For day-to-day engine work, building natively on
-Windows (`rustup` + Visual Studio Build Tools) is usually much smoother. The
-code is cross-platform.
+**WSL note:** under WSL the editor renders on the **CPU** (llvmpipe): Ubuntu's
+Mesa has no Vulkan-on-D3D12 driver. Use WSL for coding, Windows for testing.
+
+### Windows (real GPU)
+
+1. `winget install Rustlang.Rustup` (or rustup-init.exe from rustup.rs).
+2. Visual Studio (Build Tools or Community) with **Desktop development with
+   C++**, including the **MSVC x64/x86 build tools** and a **Windows SDK**.
+3. Clone and run:
+   ```powershell
+   git clone https://github.com/n7z2/custom-engine.git
+   cd custom-engine
+   cargo run -p editor
+   ```
+   The first build takes about 15 minutes.
+
+If linking fails with `LNK1104: cannot open file 'msvcrt.lib'`, either add
+the MSVC build tools and Windows SDK components in the Visual Studio
+Installer, or run cargo from **Developer PowerShell for VS**. The second fix
+covers Visual Studio versions newer than Rust's auto-detection.
+
+Day to day: code and commit in WSL, `git push`, then `git pull` and
+`cargo run -p editor` on Windows to play-test.
 
 ### 2. Run
 

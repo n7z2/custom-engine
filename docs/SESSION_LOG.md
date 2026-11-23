@@ -5,6 +5,25 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-11-23: Session 3, Windows GPU build
+
+**Done**
+- Rust + MSVC on Windows; repo cloned to `F:\code\custom-engine`.
+- Editor runs natively on **RTX 4070 Ti (Vulkan)**; bake 377 ms (vs 1.3 s CPU).
+- README: Windows setup + `msvcrt.lib` fix (use Developer PowerShell for VS).
+- Mouse look now falls back to cursor deltas when there's no raw motion (WSL Wayland).
+
+**Unverified**
+- Mouse look / title bar buttons / UI look on the Windows build.
+- Overwolf leaves dead Vulkan layer entries (harmless log errors).
+
+**Next**
+- Confirm editor controls on Windows.
+- Screenshot key / `--screenshot` flag.
+- Milestone 2: viewport click-select + gizmo.
+
+---
+
 ## 2026-11-23: Session 2, first build
 
 **Done**
