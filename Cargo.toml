@@ -8,7 +8,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-bevy = "0.16"
+bevy = { version = "0.16", features = ["wayland"] }
 bevy_egui = "0.34"
 ps2_engine = { path = "crates/ps2_engine" }
 

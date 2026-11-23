@@ -73,8 +73,9 @@ pub fn editor_fly_camera(
     };
 
     if *flying {
-        cam.yaw -= motion.delta.x * 0.003;
-        cam.pitch = (cam.pitch - motion.delta.y * 0.003).clamp(-1.54, 1.54);
+        let delta = ps2_engine::player::sanitize_mouse_delta(motion.delta);
+        cam.yaw -= delta.x * 0.0025;
+        cam.pitch = (cam.pitch - delta.y * 0.0025).clamp(-1.54, 1.54);
         transform.rotation = Quat::from_euler(EulerRot::YXZ, cam.yaw, cam.pitch, 0.0);
 
         if scroll.delta.y != 0.0 {
@@ -117,7 +118,7 @@ pub fn editor_shortcuts(
     targets: Query<&GlobalTransform, Without<EditorCamera>>,
     mut cameras: Query<(&mut Transform, &mut EditorCamera)>,
 ) {
-    if contexts.ctx_mut().wants_keyboard_input() {
+    if contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input()) {
         return;
     }
     let Some(selected) = state.selected else { return };

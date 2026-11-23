@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::{anim::SkeletonBakeJob, prelude::*};
 
-use crate::camera::EditorCameraPose;
+use crate::{camera::EditorCameraPose, theme};
 
 /// Entities hidden from the outliner (editor cameras etc.).
 #[derive(Component, Default, Clone, Copy)]
@@ -47,6 +47,7 @@ pub struct EditorState {
     pub content: Vec<ContentEntry>,
     pub content_scanned: bool,
     pub status: String,
+    pub outliner_filter: String,
 }
 
 pub fn assets_root() -> PathBuf {
@@ -65,8 +66,11 @@ pub fn ui_menu_bar(
     mut bake: EventWriter<BakeLightingRequest>,
     report: Res<BakeReport>,
     mut exit: EventWriter<AppExit>,
+    time: Res<Time>,
 ) {
-    let ctx = contexts.ctx_mut();
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return; // window closed / not ready
+    };
     let playing = *mode.get() == EngineMode::Playing;
 
     egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
@@ -92,28 +96,70 @@ pub fn ui_menu_bar(
         });
     });
 
-    egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!playing, egui::Button::new("▶ Play")).clicked() {
-                next_mode.set(EngineMode::Playing);
-                state.status = "Playing - press Esc to stop".into();
-            }
-            if ui.add_enabled(playing, egui::Button::new("⏹ Stop")).clicked() {
-                next_mode.set(EngineMode::Editing);
-                state.status.clear();
-            }
-            ui.separator();
-            if ui.button("Bake Lighting").clicked() {
-                bake.write(BakeLightingRequest);
-            }
-            ui.label(format!(
-                "last bake: {} meshes · {} verts · {:.0} ms",
-                report.meshes, report.vertices, report.millis
-            ));
-            ui.separator();
-            ui.label(&state.status);
+    egui::TopBottomPanel::top("toolbar")
+        .frame(
+            egui::Frame::default()
+                .fill(egui::Color32::from_gray(20))
+                .inner_margin(egui::Margin::symmetric(8, 6)),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if theme::tool_button(ui, "▶  Play", theme::PLAY, !playing).clicked() {
+                    next_mode.set(EngineMode::Playing);
+                    state.status = "Playing — press Esc to stop".into();
+                }
+                if theme::tool_button(ui, "⏹  Stop", theme::STOP, playing).clicked() {
+                    next_mode.set(EngineMode::Editing);
+                    state.status.clear();
+                }
+                ui.add_space(12.0);
+                ui.separator();
+                ui.add_space(4.0);
+                if theme::tool_button(ui, "💡  Bake Lighting", egui::Color32::from_gray(52), true)
+                    .on_hover_text("Bake vertex lighting into all Static geometry")
+                    .clicked()
+                {
+                    bake.write(BakeLightingRequest);
+                    state.status = "Baking lighting…".into();
+                }
+            });
         });
-    });
+
+    // Status bar (declared before the content bottom panel so it sits below it).
+    egui::TopBottomPanel::bottom("status_bar")
+        .exact_height(22.0)
+        .frame(
+            egui::Frame::default()
+                .fill(egui::Color32::from_gray(18))
+                .inner_margin(egui::Margin::symmetric(8, 3)),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                let (dot, label) = if playing {
+                    (theme::PLAY, "PLAYING")
+                } else {
+                    (theme::ACCENT, "EDITING")
+                };
+                ui.label(egui::RichText::new("●").color(dot));
+                ui.label(egui::RichText::new(label).small().strong());
+                ui.separator();
+                let fps = 1.0 / time.delta_secs().max(1e-4);
+                ui.label(egui::RichText::new(format!("{fps:.0} fps")).small().color(theme::TEXT_DIM));
+                ui.separator();
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Last bake: {} meshes · {} verts · {:.0} ms",
+                        report.meshes, report.vertices, report.millis
+                    ))
+                    .small()
+                    .color(theme::TEXT_DIM),
+                );
+                if !state.status.is_empty() {
+                    ui.separator();
+                    ui.label(egui::RichText::new(&state.status).small());
+                }
+            });
+        });
 }
 
 // ---------------------------------------------------------------------------
@@ -135,7 +181,9 @@ pub fn ui_outliner(
     names: Query<Option<&Name>>,
     children: Query<&Children>,
 ) {
-    let ctx = contexts.ctx_mut();
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return; // window closed / not ready
+    };
     let mut roots: Vec<Entity> = roots.iter().collect();
     roots.sort();
 
@@ -143,10 +191,22 @@ pub fn ui_outliner(
         .default_width(230.0)
         .resizable(true)
         .show(ctx, |ui| {
-            ui.heading("Outliner");
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            theme::panel_title(ui, "Outliner");
+            ui.add(
+                egui::TextEdit::singleline(&mut state.outliner_filter)
+                    .hint_text("🔍 Search…")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(4.0);
+            let filter = state.outliner_filter.to_lowercase();
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 for root in roots {
+                    if !filter.is_empty() {
+                        let name = names.get(root).ok().flatten().map(|n| n.as_str().to_lowercase());
+                        if !name.is_some_and(|n| n.contains(&filter)) {
+                            continue;
+                        }
+                    }
                     draw_entity_tree(ui, root, &names, &children, &mut state.selected);
                 }
             });
@@ -229,7 +289,9 @@ pub fn ui_details(
     clips: Res<Assets<AnimationClip>>,
     bake_job: Option<Res<SkeletonBakeJob>>,
 ) {
-    let ctx = contexts.ctx_mut();
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return; // window closed / not ready
+    };
 
     // Drop a selection whose entity was despawned.
     if let Some(e) = state.selected {
@@ -249,7 +311,7 @@ pub fn ui_details(
                 };
 
                 ui.horizontal(|ui| {
-                    ui.heading("Details");
+                    theme::panel_title(ui, "Details");
                     if ui.button("Deselect").clicked() {
                         state.selected = None;
                     }
@@ -384,7 +446,7 @@ pub fn ui_details(
 }
 
 fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
-    ui.heading("World Settings");
+    theme::panel_title(ui, "World Settings");
     ui.small("Select something in the Outliner to edit it.");
     ui.separator();
     egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
@@ -475,7 +537,9 @@ pub fn ui_bottom_panel(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Ps2Material>>,
 ) {
-    let ctx = contexts.ctx_mut();
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return; // window closed / not ready
+    };
     egui::TopBottomPanel::bottom("bottom_panel")
         .resizable(true)
         .default_height(230.0)
@@ -792,7 +856,9 @@ pub fn ui_viewport(
     target: Res<Ps2RenderTarget>,
     mode: Res<State<EngineMode>>,
 ) {
-    let ctx = contexts.ctx_mut();
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return; // window closed / not ready
+    };
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(egui::Color32::from_gray(12)))
         .show(ctx, |ui| {

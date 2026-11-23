@@ -69,6 +69,20 @@ impl Default for PlayerController {
     }
 }
 
+/// Mouse look delta for this frame, made safe for WSL/X11.
+///
+/// Some X11 setups (notably WSLg/XWayland) report raw mouse motion as huge
+/// absolute values, which snaps cameras to straight up/down. Real per-frame
+/// movement is rarely over ~150 px, so anything bigger is treated as bogus.
+pub fn sanitize_mouse_delta(delta: Vec2) -> Vec2 {
+    const MAX: f32 = 150.0;
+    if !delta.is_finite() || delta.length() > MAX * 4.0 {
+        Vec2::ZERO
+    } else {
+        delta.clamp_length_max(MAX)
+    }
+}
+
 /// The camera the player controller drives while playing.
 #[derive(Component, Default, Clone, Copy)]
 pub struct PlayerCamera;
@@ -99,10 +113,11 @@ fn player_look(
     keys: Res<ButtonInput<KeyCode>>,
     mut players: Query<&mut PlayerController>,
 ) {
+    let delta = sanitize_mouse_delta(motion.delta);
     for mut p in &mut players {
         let sens = p.mouse_sensitivity;
-        p.yaw -= motion.delta.x * sens;
-        p.pitch = (p.pitch - motion.delta.y * sens).clamp(-1.45, 1.45);
+        p.yaw -= delta.x * sens;
+        p.pitch = (p.pitch - delta.y * sens).clamp(-1.45, 1.45);
         if keys.just_pressed(KeyCode::KeyV) {
             p.view = match p.view {
                 ViewMode::FirstPerson => ViewMode::ThirdPerson,

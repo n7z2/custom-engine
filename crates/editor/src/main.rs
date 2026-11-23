@@ -7,6 +7,7 @@
 //! Content Browser + Sequencer (bottom).
 
 mod camera;
+mod theme;
 mod ui;
 
 use bevy::prelude::*;
@@ -30,6 +31,7 @@ fn main() {
         .add_systems(
             EguiContextPass,
             (
+                theme::apply_theme,
                 ui::ui_menu_bar,
                 ui::ui_outliner,
                 ui::ui_details,
