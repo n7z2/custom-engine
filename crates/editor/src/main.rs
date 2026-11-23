@@ -7,6 +7,7 @@
 //! Content Browser + Sequencer (bottom).
 
 mod camera;
+mod screenshot;
 mod theme;
 mod ui;
 
@@ -23,7 +24,7 @@ fn main() {
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
         })
-        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin))
+        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin))
         .init_resource::<EditorState>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()

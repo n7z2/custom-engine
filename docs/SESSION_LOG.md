@@ -17,9 +17,15 @@ lines: what was done, what's broken or unverified, and the next step.
 - Mouse look / title bar buttons / UI look on the Windows build.
 - Overwolf leaves dead Vulkan layer entries (harmless log errors).
 
+**Screenshots (same session)**
+- F12 saves the game view to `screenshots/`; `cargo run -p editor --
+  --screenshot out.png [--frames N]` captures and quits (works in WSL).
+- First self-check of the visuals: baked sun shadows, AO, TV, blue baked lamp
+  and fog all render correctly. Shadow edges are blocky (vertex density).
+- Captures exclude the egui panels (drawn after Bevy's capture).
+
 **Next**
 - Confirm editor controls on Windows.
-- Screenshot key / `--screenshot` flag.
 - Milestone 2: viewport click-select + gizmo.
 
 ---
