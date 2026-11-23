@@ -10,7 +10,7 @@ use bevy::{
     input::mouse::AccumulatedMouseMotion,
     picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings},
     prelude::*,
-    window::{CursorGrabMode, PrimaryWindow},
+    window::{CursorGrabMode, CursorMoved, PrimaryWindow},
 };
 
 use crate::{shadows::BlobShadowDecal, EngineMode};
@@ -20,6 +20,8 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PlayerController>()
+            .init_resource::<LookDelta>()
+            .add_systems(PreUpdate, update_look_delta)
             .add_systems(OnEnter(EngineMode::Playing), grab_cursor)
             .add_systems(OnExit(EngineMode::Playing), release_cursor)
             .add_systems(
@@ -83,6 +85,22 @@ pub fn sanitize_mouse_delta(delta: Vec2) -> Vec2 {
     }
 }
 
+/// This frame's mouse-look delta in pixels, from raw motion when the
+/// platform provides it, otherwise from cursor movement (WSLg/Wayland
+/// sends no raw motion). Read this instead of `AccumulatedMouseMotion`.
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct LookDelta(pub Vec2);
+
+fn update_look_delta(
+    raw: Res<AccumulatedMouseMotion>,
+    mut cursor: EventReader<CursorMoved>,
+    mut look: ResMut<LookDelta>,
+) {
+    let from_cursor: Vec2 = cursor.read().filter_map(|e| e.delta).sum();
+    let delta = if raw.delta != Vec2::ZERO { raw.delta } else { from_cursor };
+    look.0 = sanitize_mouse_delta(delta);
+}
+
 /// The camera the player controller drives while playing.
 #[derive(Component, Default, Clone, Copy)]
 pub struct PlayerCamera;
@@ -109,11 +127,11 @@ fn release_cursor(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
 }
 
 fn player_look(
-    motion: Res<AccumulatedMouseMotion>,
+    look: Res<LookDelta>,
     keys: Res<ButtonInput<KeyCode>>,
     mut players: Query<&mut PlayerController>,
 ) {
-    let delta = sanitize_mouse_delta(motion.delta);
+    let delta = look.0;
     for mut p in &mut players {
         let sens = p.mouse_sensitivity;
         p.yaw -= delta.x * sens;

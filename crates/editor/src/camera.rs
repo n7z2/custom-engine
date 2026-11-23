@@ -2,12 +2,12 @@
 //! WASD / Q E to fly (scroll to change speed), like Unreal.
 
 use bevy::{
-    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
+    input::mouse::AccumulatedMouseScroll,
     prelude::*,
     window::{CursorGrabMode, PrimaryWindow},
 };
 use bevy_egui::EguiContexts;
-use ps2_engine::prelude::*;
+use ps2_engine::{player::LookDelta, prelude::*};
 
 use crate::ui::EditorState;
 
@@ -43,7 +43,7 @@ pub fn editor_fly_camera(
     state: Res<EditorState>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
-    motion: Res<AccumulatedMouseMotion>,
+    look: Res<LookDelta>,
     scroll: Res<AccumulatedMouseScroll>,
     time: Res<Time>,
     mut cameras: Query<(&mut Transform, &mut EditorCamera)>,
@@ -73,7 +73,7 @@ pub fn editor_fly_camera(
     };
 
     if *flying {
-        let delta = ps2_engine::player::sanitize_mouse_delta(motion.delta);
+        let delta = look.0;
         cam.yaw -= delta.x * 0.0025;
         cam.pitch = (cam.pitch - delta.y * 0.0025).clamp(-1.54, 1.54);
         transform.rotation = Quat::from_euler(EulerRot::YXZ, cam.yaw, cam.pitch, 0.0);
