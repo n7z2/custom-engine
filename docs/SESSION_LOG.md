@@ -21,10 +21,17 @@ lines: what was done, what's broken or unverified, and the next step.
 - Visual output not yet checked by eye (lighting, dither, fog, TV, blob shadow).
 - No audio device in WSL (harmless warning).
 
+**Later in session 2 (editor fixes)**
+- Switched to Wayland (bevy `wayland` feature): native WSLg window.
+- Fixed panic on window close (`try_ctx_mut`).
+- Mouse delta clamp for the camera snapping to look straight down.
+- UI theme, coloured toolbar, status bar, outliner search.
+- Unverified by the user: mouse look, title bar buttons, new look.
+
 **Next**
-- Decide GPU route: build natively on Windows (recommended for real GPU)
-  or keep WSL + CPU rendering for now.
-- Visually check the demo level; add a screenshot key / `--screenshot` flag.
+- Confirm mouse look and title bar buttons work on Wayland.
+- Decide GPU route: native Windows build (recommended) or keep WSL + CPU.
+- Screenshot key / `--screenshot` flag so visuals can be checked from the terminal.
 - Then milestone 2: viewport click-select + gizmo.
 
 ---
