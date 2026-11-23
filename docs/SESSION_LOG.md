@@ -5,6 +5,33 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-11-23: Session 5, milestone 3 (save / load levels)
+
+**Done**
+- `ps2_engine::level`: RON level format (`assets/levels/*.level.ron`). Objects
+  store how to rebuild themselves (model / primitive / light / TV / player /
+  empty) plus transform, static, blob shadow, orbit/flicker; environment saved.
+- `LevelCommand` (Save / Load / Replace) + `CurrentLevel`; bake after load.
+- Demo level is now data (`demo_level()`), spawned through the same path.
+- Editor: File menu (New Empty, New Demo, Open, Save/Ctrl+S, Save As), Add
+  menu, content browser places via level objects, `.level.ron` opens from
+  the browser, status bar shows level name, last level reopens on startup
+  (`.editor/last_level`), `--level FILE`, `--save-level FILE` test option.
+- Example game: `-- --level FILE` plays a saved level.
+- Verified: unit test (RON round trip) + live save → reload screenshot diff
+  (11 / 286,720 pixels differ, all from torch flicker / TV noise).
+
+**Unverified / limits**
+- Menus and Save As dialog by hand on Windows.
+- Only root objects are saved (child edits inside models are lost).
+- No "unsaved changes" warning yet.
+
+**Next**
+- User tests on Windows.
+- Milestone 4: undo / redo.
+
+---
+
 ## 2026-11-23: Session 4, milestone 2 (select + gizmo)
 
 **Done**

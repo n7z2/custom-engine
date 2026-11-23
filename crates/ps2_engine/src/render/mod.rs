@@ -123,7 +123,7 @@ impl Default for Ps2Environment {
 
 /// Is a light used at runtime, by the baker, or both
 /// (roughly Unreal's Movable / Static / Stationary).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect, serde::Serialize, serde::Deserialize)]
 pub enum LightMobility {
     /// Only evaluated at runtime (per vertex). Moves, flickers, etc.
     #[default]

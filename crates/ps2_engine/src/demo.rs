@@ -1,5 +1,6 @@
 //! A small test level built from primitives, so the engine shows something
-//! before you've imported any assets.
+//! before you've imported any assets. It's defined as a [`Level`], so it goes
+//! through the same spawn path as saved levels.
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -8,11 +9,11 @@ use bevy::{
 };
 
 use crate::{
-    bake::StaticGeometry,
-    player::PlayerController,
-    render::{LightMobility, Ps2Material, Ps2PointLight},
-    shadows::BlobShadow,
-    video::{VideoScreen, VideoSource},
+    level::{
+        EnvironmentData, Level, LevelCommand, LevelObjectData, ObjectKind, OrbitData, Shape,
+        BUILTIN_CHECKER,
+    },
+    render::{LightMobility, Ps2PointLight},
 };
 
 pub struct DemoPlugin;
@@ -51,7 +52,7 @@ fn flicker(time: Res<Time>, mut q: Query<(&mut Ps2PointLight, &DemoFlicker)>) {
     }
 }
 
-fn checker_image(size: u32, cells: u32, a: [u8; 3], b: [u8; 3]) -> Image {
+pub(crate) fn checker_image(size: u32, cells: u32, a: [u8; 3], b: [u8; 3]) -> Image {
     let mut data = Vec::with_capacity((size * size * 4) as usize);
     let cell = (size / cells).max(1);
     for y in 0..size {
@@ -73,160 +74,110 @@ fn checker_image(size: u32, cells: u32, a: [u8; 3], b: [u8; 3]) -> Image {
     )
 }
 
-/// Spawn a TV whose screen plays `source`. Returns the TV root.
-pub fn spawn_tv(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<Ps2Material>,
-    transform: Transform,
-    source: VideoSource,
-) -> Entity {
-    let body = materials.add(Ps2Material {
-        base_color: Color::srgb(0.15, 0.14, 0.13),
-        ..default()
-    });
-    commands
-        .spawn((Name::new("TV"), transform, Visibility::default()))
-        .with_children(|tv| {
-            tv.spawn((
-                Name::new("TV Stand"),
-                Mesh3d(meshes.add(Cuboid::new(2.2, 0.8, 0.8))),
-                MeshMaterial3d(body.clone()),
-                Transform::from_xyz(0.0, 0.4, 0.0),
-            ));
-            tv.spawn((
-                Name::new("TV Body"),
-                Mesh3d(meshes.add(Cuboid::new(1.8, 1.15, 0.6))),
-                MeshMaterial3d(body),
-                Transform::from_xyz(0.0, 1.4, 0.0),
-            ));
-            tv.spawn((
-                Name::new("TV Screen"),
-                Mesh3d(meshes.add(Rectangle::new(1.55, 0.95))),
-                VideoScreen {
-                    source,
-                    brightness: 1.2,
-                    ..default()
-                },
-                Transform::from_xyz(0.0, 1.4, 0.305),
-            ));
-        })
-        .id()
+fn primitive(shape: Shape, color: [f32; 3]) -> ObjectKind {
+    ObjectKind::Primitive {
+        shape,
+        color: [color[0], color[1], color[2], 1.0],
+        texture: None,
+        vertex_color_is_lighting: true,
+    }
 }
 
-pub fn spawn_demo_level(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<Ps2Material>,
-    images: &mut Assets<Image>,
-) {
-    let checker = images.add(checker_image(256, 16, [150, 140, 120], [100, 94, 84]));
-    let ground = materials.add(Ps2Material {
-        texture: Some(checker),
-        ..default()
-    });
-    let stone = materials.add(Ps2Material {
-        base_color: Color::srgb(0.7, 0.68, 0.62),
-        ..default()
-    });
-    let brick = materials.add(Ps2Material {
-        base_color: Color::srgb(0.65, 0.4, 0.32),
-        ..default()
-    });
+/// The demo level as data.
+pub fn demo_level() -> Level {
+    let mut objects = vec![LevelObjectData::new(
+        "Ground",
+        Transform::IDENTITY,
+        ObjectKind::Primitive {
+            shape: Shape::Plane {
+                size: [40.0, 40.0],
+                subdivisions: 59,
+            },
+            color: [1.0; 4],
+            texture: Some(BUILTIN_CHECKER.into()),
+            vertex_color_is_lighting: true,
+        },
+    )
+    .with_static()];
 
-    // Ground: subdivided so vertex lighting and baked shadows have detail.
-    commands.spawn((
-        Name::new("Ground"),
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(40.0, 40.0).subdivisions(59))),
-        MeshMaterial3d(ground),
-        StaticGeometry,
-    ));
-
-    // A ring of pillars.
-    let pillar = meshes.add(Cuboid::new(1.0, 4.0, 1.0));
+    let stone = [0.7, 0.68, 0.62];
+    let brick = [0.65, 0.4, 0.32];
     for i in 0..8 {
         let a = i as f32 / 8.0 * std::f32::consts::TAU;
-        commands.spawn((
-            Name::new(format!("Pillar {i}")),
-            Mesh3d(pillar.clone()),
-            MeshMaterial3d(stone.clone()),
-            Transform::from_xyz(a.cos() * 9.0, 2.0, a.sin() * 9.0),
-            StaticGeometry,
-        ));
+        objects.push(
+            LevelObjectData::new(
+                format!("Pillar {i}"),
+                Transform::from_xyz(a.cos() * 9.0, 2.0, a.sin() * 9.0),
+                primitive(Shape::Cuboid { size: [1.0, 4.0, 1.0] }, stone),
+            )
+            .with_static(),
+        );
     }
+    objects.push(
+        LevelObjectData::new(
+            "Wall A",
+            Transform::from_xyz(-3.0, 1.5, -5.0),
+            primitive(Shape::Cuboid { size: [8.0, 3.0, 0.6] }, brick),
+        )
+        .with_static(),
+    );
+    objects.push(
+        LevelObjectData::new(
+            "Wall B",
+            Transform::from_xyz(0.7, 1.5, -2.8),
+            primitive(Shape::Cuboid { size: [0.6, 3.0, 5.0] }, brick),
+        )
+        .with_static(),
+    );
 
-    // An L-shaped wall to throw a long baked shadow.
-    commands.spawn((
-        Name::new("Wall A"),
-        Mesh3d(meshes.add(Cuboid::new(8.0, 3.0, 0.6))),
-        MeshMaterial3d(brick.clone()),
-        Transform::from_xyz(-3.0, 1.5, -5.0),
-        StaticGeometry,
-    ));
-    commands.spawn((
-        Name::new("Wall B"),
-        Mesh3d(meshes.add(Cuboid::new(0.6, 3.0, 5.0))),
-        MeshMaterial3d(brick),
-        Transform::from_xyz(0.7, 1.5, -2.8),
-        StaticGeometry,
-    ));
-
-    // Lights.
-    commands.spawn((
-        Name::new("Torch (dynamic)"),
-        Ps2PointLight {
-            color: Color::srgb(1.0, 0.55, 0.2),
+    let mut torch = LevelObjectData::new(
+        "Torch (dynamic)",
+        Transform::from_xyz(6.0, 1.2, 0.0),
+        ObjectKind::PointLight {
+            color: [1.0, 0.55, 0.2],
             intensity: 2.5,
             range: 9.0,
             mode: LightMobility::Dynamic,
         },
-        DemoOrbit {
-            center: Vec3::new(0.0, 1.2, 0.0),
-            radius: 6.0,
-            speed: 0.6,
-        },
-        DemoFlicker { base_intensity: 2.5 },
-        Transform::from_xyz(6.0, 1.2, 0.0),
-    ));
-    commands.spawn((
-        Name::new("Blue Lamp (baked)"),
-        Ps2PointLight {
-            color: Color::srgb(0.3, 0.5, 1.0),
+    );
+    torch.orbit = Some(OrbitData {
+        center: [0.0, 1.2, 0.0],
+        radius: 6.0,
+        speed: 0.6,
+    });
+    torch.flicker = true;
+    objects.push(torch);
+
+    objects.push(LevelObjectData::new(
+        "Blue Lamp (baked)",
+        Transform::from_xyz(-6.0, 2.5, -2.0),
+        ObjectKind::PointLight {
+            color: [0.3, 0.5, 1.0],
             intensity: 2.0,
             range: 10.0,
             mode: LightMobility::Baked,
         },
-        Transform::from_xyz(-6.0, 2.5, -2.0),
     ));
 
-    // Player with a blob shadow.
-    let body = materials.add(Ps2Material {
-        base_color: Color::srgb(0.85, 0.75, 0.3),
-        vertex_color_is_lighting: false,
-        ..default()
-    });
-    commands
-        .spawn((
-            Name::new("Player"),
-            PlayerController::default(),
-            BlobShadow::default(),
-            Transform::from_xyz(0.0, 0.0, 5.0),
-        ))
-        .with_children(|p| {
-            p.spawn((
-                Name::new("Player Mesh"),
-                Mesh3d(meshes.add(Capsule3d::new(0.4, 1.0))),
-                MeshMaterial3d(body),
-                Transform::from_xyz(0.0, 0.9, 0.0),
-            ));
-        });
-
-    // TV playing a test pattern (or a video file, with `video-ffmpeg`).
-    spawn_tv(
-        commands,
-        meshes,
-        materials,
-        Transform::from_xyz(4.0, 0.0, -3.0).with_rotation(Quat::from_rotation_y(-0.5)),
-        VideoSource::TestPattern,
+    objects.push(
+        LevelObjectData::new("Player", Transform::from_xyz(0.0, 0.0, 5.0), ObjectKind::Player)
+            .with_blob_shadow(),
     );
+
+    objects.push(LevelObjectData::new(
+        "TV",
+        Transform::from_xyz(4.0, 0.0, -3.0).with_rotation(Quat::from_rotation_y(-0.5)),
+        ObjectKind::Tv { video: None },
+    ));
+
+    Level {
+        name: "Demo".into(),
+        environment: EnvironmentData::default(),
+        objects,
+    }
+}
+
+/// Replaces the current world with the demo level.
+pub fn spawn_demo_level(events: &mut EventWriter<LevelCommand>) {
+    events.write(LevelCommand::Replace(demo_level()));
 }

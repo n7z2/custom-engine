@@ -125,6 +125,8 @@ Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV*
 | | |
 |---|---|
 | RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
+| File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup |
+| Add menu | cube, plane, sphere, point light, TV, player, empty |
 | Click / Alt+click | select object / exact mesh |
 | W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |
 | F | focus selection |

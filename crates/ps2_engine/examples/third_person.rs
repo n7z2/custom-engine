@@ -26,10 +26,15 @@ fn setup(
     mut commands: Commands,
     target: Res<Ps2RenderTarget>,
     env: Res<Ps2Environment>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<Ps2Material>>,
-    mut images: ResMut<Assets<Image>>,
+    mut levels: EventWriter<LevelCommand>,
 ) {
     commands.spawn((Name::new("Game Camera"), ps2_camera(&target, &env), PlayerCamera));
-    spawn_demo_level(&mut commands, &mut meshes, &mut materials, &mut images);
+    // Play a saved level if one is given: `-- --level assets/levels/x.level.ron`
+    let args: Vec<String> = std::env::args().collect();
+    match args.iter().position(|a| a == "--level").and_then(|i| args.get(i + 1)) {
+        Some(path) => {
+            levels.write(LevelCommand::Load(path.into()));
+        }
+        None => spawn_demo_level(&mut levels),
+    }
 }

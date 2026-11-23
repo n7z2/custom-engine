@@ -5,6 +5,7 @@
 //! * `cargo run -p editor -- --screenshot out.png [--frames N]` waits N frames
 //!   (default 90, so baking and the scene can settle), saves, and quits.
 //!   Handy for checking visuals from a terminal or in CI.
+//! * `--save-level FILE` saves the current level at frame 60 (testing).
 //! * `--pick X,Y` simulates a viewport click at render-target pixel X,Y
 //!   (at frame 60), to test selection without a mouse.
 //!
@@ -36,6 +37,7 @@ struct AutoScreenshot {
     elapsed: u32,
     requested: bool,
     pick: Option<Vec2>,
+    save_level: Option<PathBuf>,
 }
 
 impl AutoScreenshot {
@@ -49,6 +51,7 @@ impl AutoScreenshot {
         };
         Self {
             path: value_after("--screenshot").map(PathBuf::from),
+            save_level: value_after("--save-level").map(PathBuf::from),
             pick: value_after("--pick").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -98,15 +101,21 @@ fn auto_screenshot(
     mut auto: ResMut<AutoScreenshot>,
     target: Res<Ps2RenderTarget>,
     mut state: ResMut<crate::ui::EditorState>,
+    mut levels: EventWriter<ps2_engine::prelude::LevelCommand>,
 ) {
     if auto.elapsed == 60 {
+        if let Some(path) = auto.save_level.clone() {
+            levels.write(ps2_engine::prelude::LevelCommand::Save(path));
+        }
         if let Some(pick) = auto.pick {
             info!("Simulated viewport click at {pick}");
             state.pending_pick = Some(pick);
         }
     }
     let Some(path) = auto.path.clone() else {
-        auto.elapsed += 1;
+        if auto.elapsed <= 60 {
+            auto.elapsed += 1;
+        }
         return;
     };
     auto.elapsed += 1;

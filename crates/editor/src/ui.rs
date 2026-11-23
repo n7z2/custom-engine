@@ -31,6 +31,7 @@ pub enum BottomTab {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ContentKind {
+    Level,
     Model,
     Video,
     Sequence,
@@ -56,6 +57,82 @@ pub struct EditorState {
     pub outliner_filter: String,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
     pub pending_pick: Option<Vec2>,
+    pub show_save_as: bool,
+    pub save_as_name: String,
+}
+
+/// Spawns a level object next frame and selects it.
+pub fn place_object(commands: &mut Commands, data: LevelObjectData) {
+    commands.queue(move |world: &mut World| {
+        let id = spawn_object(world, &data);
+        world.resource_mut::<EditorState>().selected = Some(id);
+    });
+}
+
+fn last_level_file() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.editor/last_level")
+}
+
+/// The level the editor should open on startup (from the previous session).
+pub fn last_level() -> Option<PathBuf> {
+    let path = PathBuf::from(std::fs::read_to_string(last_level_file()).ok()?.trim());
+    path.exists().then_some(path)
+}
+
+pub fn remember_last_level(current: Res<CurrentLevel>) {
+    if !current.is_changed() {
+        return;
+    }
+    if let Some(path) = &current.path {
+        let file = last_level_file();
+        if let Some(dir) = file.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(file, path.to_string_lossy().as_bytes());
+    }
+}
+
+/// Ctrl+S saves (asks for a name the first time).
+pub fn save_shortcut(
+    keys: Res<ButtonInput<KeyCode>>,
+    current: Res<CurrentLevel>,
+    mut state: ResMut<EditorState>,
+    mut levels: EventWriter<LevelCommand>,
+) {
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    if ctrl && keys.just_pressed(KeyCode::KeyS) {
+        match &current.path {
+            Some(path) => {
+                levels.write(LevelCommand::Save(path.clone()));
+            }
+            None => open_save_as(&mut state, &current),
+        }
+    }
+}
+
+fn open_save_as(state: &mut EditorState, current: &CurrentLevel) {
+    state.show_save_as = true;
+    state.save_as_name = if current.name.is_empty() {
+        "NewLevel".into()
+    } else {
+        current.name.clone()
+    };
+}
+
+fn level_files() -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(assets_root().join("levels"))
+        .map(|dir| {
+            dir.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.to_str()
+                        .is_some_and(|s| s.ends_with(&format!(".{LEVEL_EXTENSION}")))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
 }
 
 pub fn assets_root() -> PathBuf {
@@ -76,6 +153,10 @@ pub fn ui_menu_bar(
     mut exit: EventWriter<AppExit>,
     time: Res<Time>,
     mut gizmo_settings: ResMut<GizmoSettings>,
+    current: Res<CurrentLevel>,
+    mut levels: EventWriter<LevelCommand>,
+    mut commands: Commands,
+    pose: Res<EditorCameraPose>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -85,8 +166,79 @@ pub fn ui_menu_bar(
     egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
         egui::menu::bar(ui, |ui| {
             ui.menu_button("File", |ui| {
+                if ui.button("New Empty Level").clicked() {
+                    levels.write(LevelCommand::Replace(Level::empty("Untitled")));
+                    state.selected = None;
+                    ui.close_menu();
+                }
+                if ui.button("New Demo Level").clicked() {
+                    levels.write(LevelCommand::Replace(demo_level()));
+                    state.selected = None;
+                    ui.close_menu();
+                }
+                ui.menu_button("Open Level", |ui| {
+                    let files = level_files();
+                    if files.is_empty() {
+                        ui.label("No levels in assets/levels yet");
+                    }
+                    for file in files {
+                        let label = file
+                            .file_name()
+                            .and_then(|f| f.to_str())
+                            .unwrap_or("?")
+                            .trim_end_matches(&format!(".{LEVEL_EXTENSION}"))
+                            .to_owned();
+                        if ui.button(label).clicked() {
+                            levels.write(LevelCommand::Load(file));
+                            state.selected = None;
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.button("Save            Ctrl+S").clicked() {
+                    match &current.path {
+                        Some(path) => {
+                            levels.write(LevelCommand::Save(path.clone()));
+                        }
+                        None => open_save_as(&mut state, &current),
+                    }
+                    ui.close_menu();
+                }
+                if ui.button("Save As…").clicked() {
+                    open_save_as(&mut state, &current);
+                    ui.close_menu();
+                }
+                ui.separator();
                 if ui.button("Exit").clicked() {
                     exit.write(AppExit::Success);
+                }
+            });
+            ui.menu_button("Add", |ui| {
+                let mut at = pose.0.translation + pose.0.forward() * 6.0;
+                at.y = 0.0;
+                let tf = Transform::from_translation(at);
+                let grey = [0.7, 0.7, 0.7, 1.0];
+                let prim = |shape| ObjectKind::Primitive {
+                    shape,
+                    color: grey,
+                    texture: None,
+                    vertex_color_is_lighting: true,
+                };
+                let items: [(&str, LevelObjectData); 7] = [
+                    ("Cube", LevelObjectData::new("Cube", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Cuboid { size: [1.0; 3] })).with_static()),
+                    ("Plane (subdivided)", LevelObjectData::new("Plane", tf, prim(Shape::Plane { size: [10.0, 10.0], subdivisions: 19 })).with_static()),
+                    ("Sphere", LevelObjectData::new("Sphere", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Sphere { radius: 0.5 })).with_static()),
+                    ("Point Light", LevelObjectData::new("Point Light", tf.with_translation(at + Vec3::Y * 2.0), ObjectKind::PointLight { color: [1.0, 0.85, 0.6], intensity: 1.5, range: 8.0, mode: LightMobility::Dynamic })),
+                    ("TV (test pattern)", LevelObjectData::new("TV", tf, ObjectKind::Tv { video: None })),
+                    ("Player", LevelObjectData::new("Player", tf, ObjectKind::Player).with_blob_shadow()),
+                    ("Empty", LevelObjectData::new("Empty", tf, ObjectKind::Empty)),
+                ];
+                for (label, data) in items {
+                    if ui.button(label).clicked() {
+                        place_object(&mut commands, data);
+                        ui.close_menu();
+                    }
                 }
             });
             ui.menu_button("Build", |ui| {
@@ -166,6 +318,39 @@ pub fn ui_menu_bar(
             });
         });
 
+    if state.show_save_as {
+        let mut open = true;
+        let mut save = false;
+        egui::Window::new("Save Level As")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label("Name (saved to assets/levels/<name>.level.ron):");
+                let edit = ui.text_edit_singleline(&mut state.save_as_name);
+                edit.request_focus();
+                if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    save = true;
+                }
+                if ui.button("Save").clicked() {
+                    save = true;
+                }
+            });
+        let name: String = state
+            .save_as_name
+            .trim()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | ' '))
+            .collect();
+        if save && !name.is_empty() {
+            levels.write(LevelCommand::Save(level_path(&name)));
+            state.show_save_as = false;
+        } else if !open {
+            state.show_save_as = false;
+        }
+    }
+
     // Status bar (declared before the content bottom panel so it sits below it).
     egui::TopBottomPanel::bottom("status_bar")
         .exact_height(22.0)
@@ -183,6 +368,13 @@ pub fn ui_menu_bar(
                 };
                 ui.label(egui::RichText::new("●").color(dot));
                 ui.label(egui::RichText::new(label).small().strong());
+                ui.separator();
+                let level = if current.name.is_empty() { "Untitled" } else { &current.name };
+                let saved = if current.path.is_some() { "" } else { " (unsaved)" };
+                ui.label(egui::RichText::new(format!("Level: {level}{saved}")).small());
+                if let Some(message) = &current.message {
+                    ui.label(egui::RichText::new(message).small().color(theme::TEXT_DIM));
+                }
                 ui.separator();
                 let fps = 1.0 / time.delta_secs().max(1e-4);
                 ui.label(egui::RichText::new(format!("{fps:.0} fps")).small().color(theme::TEXT_DIM));
@@ -545,7 +737,11 @@ fn scan_assets(root: &Path) -> Vec<ContentEntry> {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
+            let is_level = path
+                .to_str()
+                .is_some_and(|p| p.ends_with(&format!(".{LEVEL_EXTENSION}")));
             let kind = match ext.as_str() {
+                _ if is_level => ContentKind::Level,
                 "glb" | "gltf" => ContentKind::Model,
                 "mp4" | "mkv" | "webm" | "mov" | "avi" | "mpg" | "mpeg" => ContentKind::Video,
                 "ron" => ContentKind::Sequence,
@@ -571,12 +767,10 @@ pub fn ui_bottom_panel(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
     mut commands: Commands,
-    asset_server: Res<AssetServer>,
     pose: Res<EditorCameraPose>,
     mut active: ResMut<ActiveSequence>,
     named: Query<(&Name, &Transform)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<Ps2Material>>,
+    mut levels: EventWriter<LevelCommand>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -599,11 +793,9 @@ pub fn ui_bottom_panel(
                         ui,
                         &mut state,
                         &mut commands,
-                        &asset_server,
                         spawn_at,
                         &mut active,
-                        &mut meshes,
-                        &mut materials,
+                        &mut levels,
                     );
                 }
                 BottomTab::Sequencer => {
@@ -619,11 +811,9 @@ fn content_browser(
     ui: &mut egui::Ui,
     state: &mut EditorState,
     commands: &mut Commands,
-    asset_server: &AssetServer,
     spawn_at: Vec3,
     active: &mut ActiveSequence,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<Ps2Material>,
+    levels: &mut EventWriter<LevelCommand>,
 ) {
     let root = assets_root();
     ui.horizontal(|ui| {
@@ -657,44 +847,58 @@ fn content_browser(
                             .on_hover_text("Level geometry: gets baked lighting")
                             .clicked()
                         {
-                            let id = commands
-                                .spawn((
-                                    Name::new(stem.clone()),
-                                    SceneRoot(asset_server.load(
-                                        GltfAssetLabel::Scene(0).from_asset(entry.path.clone()),
-                                    )),
+                            place_object(
+                                commands,
+                                LevelObjectData::new(
+                                    stem.clone(),
                                     Transform::from_translation(spawn_at),
-                                    StaticGeometry,
-                                ))
-                                .id();
-                            state.selected = Some(id);
+                                    ObjectKind::Model {
+                                        path: entry.path.clone(),
+                                        animated: false,
+                                        autoplay: None,
+                                    },
+                                )
+                                .with_static(),
+                            );
                         }
                         if ui
                             .button("Place animated")
                             .on_hover_text("Skinned character / prop: plays its animations")
                             .clicked()
                         {
-                            let id = commands
-                                .spawn((
-                                    Name::new(stem.clone()),
-                                    AnimatedModel::new(asset_server.load(entry.path.clone())),
+                            place_object(
+                                commands,
+                                LevelObjectData::new(
+                                    stem.clone(),
                                     Transform::from_translation(spawn_at),
-                                    BlobShadow::default(),
-                                ))
-                                .id();
-                            state.selected = Some(id);
+                                    ObjectKind::Model {
+                                        path: entry.path.clone(),
+                                        animated: true,
+                                        autoplay: None,
+                                    },
+                                )
+                                .with_blob_shadow(),
+                            );
                         }
                     }
                     ContentKind::Video => {
                         if ui.button("Place TV").clicked() {
-                            let id = spawn_tv(
+                            place_object(
                                 commands,
-                                meshes,
-                                materials,
-                                Transform::from_translation(spawn_at),
-                                VideoSource::File(root.join(&entry.path)),
+                                LevelObjectData::new(
+                                    stem.clone(),
+                                    Transform::from_translation(spawn_at),
+                                    ObjectKind::Tv {
+                                        video: Some(entry.path.clone()),
+                                    },
+                                ),
                             );
-                            state.selected = Some(id);
+                        }
+                    }
+                    ContentKind::Level => {
+                        if ui.button("Open").clicked() {
+                            levels.write(LevelCommand::Load(root.join(&entry.path)));
+                            state.selected = None;
                         }
                     }
                     ContentKind::Sequence => {

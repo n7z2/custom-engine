@@ -27,10 +27,12 @@ impl Plugin for BakePlugin {
         app.add_event::<BakeLightingRequest>()
             .init_resource::<BakeSettings>()
             .init_resource::<BakeReport>()
+            .init_resource::<BakeCountdown>()
+            .add_systems(Startup, bake_on_startup)
             .register_type::<StaticGeometry>()
             .add_systems(
                 Update,
-                (propagate_static_flag, bake_on_startup, bake_vertex_lighting).chain(),
+                (propagate_static_flag, bake_countdown, bake_vertex_lighting).chain(),
             );
     }
 }
@@ -103,18 +105,29 @@ fn propagate_static_flag(
     }
 }
 
-/// Bake a few frames after startup, once transforms / AABBs exist.
-fn bake_on_startup(
-    settings: Res<BakeSettings>,
-    mut frames: Local<u32>,
+/// Requests a bake after N frames (transforms and AABBs of freshly spawned
+/// geometry need a couple of frames to exist). Set by startup and by the
+/// level loader.
+#[derive(Resource, Default, Debug)]
+pub struct BakeCountdown(pub Option<u32>);
+
+fn bake_on_startup(settings: Res<BakeSettings>, mut countdown: ResMut<BakeCountdown>) {
+    if settings.bake_on_startup {
+        countdown.0 = Some(3);
+    }
+}
+
+fn bake_countdown(
+    mut countdown: ResMut<BakeCountdown>,
     mut requests: EventWriter<BakeLightingRequest>,
 ) {
-    if !settings.bake_on_startup || *frames > 3 {
-        return;
-    }
-    *frames += 1;
-    if *frames == 3 {
-        requests.write(BakeLightingRequest);
+    match countdown.0 {
+        Some(0) => {
+            requests.write(BakeLightingRequest);
+            countdown.0 = None;
+        }
+        Some(n) => countdown.0 = Some(n - 1),
+        None => {}
     }
 }
 

@@ -13,6 +13,7 @@
 pub mod anim;
 pub mod bake;
 pub mod demo;
+pub mod level;
 pub mod player;
 pub mod render;
 pub mod shadows;
@@ -46,8 +47,24 @@ impl Plugin for Ps2EnginePlugin {
             video::VideoTexturePlugin,
             anim::AnimPlugin,
             player::PlayerPlugin,
+            level::LevelPlugin,
         ));
     }
+}
+
+/// Absolute path of the `assets/` folder, resolved the same way Bevy's asset
+/// server does (`BEVY_ASSET_ROOT`, else `CARGO_MANIFEST_DIR`, else the exe dir).
+pub fn asset_root() -> std::path::PathBuf {
+    std::env::var_os("BEVY_ASSET_ROOT")
+        .or_else(|| std::env::var_os("CARGO_MANIFEST_DIR"))
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        })
+        .unwrap_or_default()
+        .join(ASSET_DIR)
 }
 
 /// Bevy's default plugins configured for the PS2 look (nearest filtering)
@@ -75,7 +92,11 @@ pub mod prelude {
         AnimatedModel, AnimationLibrary, PlayAnimation, SkeletonBakeJob,
     };
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
-    pub use crate::demo::{spawn_demo_level, spawn_tv, DemoPlugin};
+    pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
+    pub use crate::level::{
+        level_path, spawn_object, CurrentLevel, Level, LevelCommand, LevelObject, LevelObjectData,
+        ObjectKind, Shape, LEVEL_EXTENSION,
+    };
     pub use crate::player::{PlayerCamera, PlayerController, ViewMode};
     pub use crate::render::{
         ps2_camera, KeepStandardMaterial, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,
@@ -83,5 +104,5 @@ pub mod prelude {
     };
     pub use crate::shadows::{BlobShadow, BlobShadowDecal};
     pub use crate::video::{VideoScreen, VideoSource};
-    pub use crate::{default_plugins, EngineMode, Ps2EnginePlugin, ASSET_DIR};
+    pub use crate::{asset_root, default_plugins, EngineMode, Ps2EnginePlugin, ASSET_DIR};
 }

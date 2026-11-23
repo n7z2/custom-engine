@@ -8,7 +8,7 @@ Rough order. Each item says where it plugs in.
       viewport image, or ray-cast from the egui click position through the
       game camera).
 - [x] Move/rotate/scale gizmo (`transform-gizmo-bevy`).
-- [ ] Save / load levels: Bevy `DynamicScene` (`.scn.ron`) of everything
+- [x] Save / load levels: Bevy `DynamicScene` (`.scn.ron`) of everything
       with `Name` + `Reflect` components. Add `#[reflect(Component)]` to the
       engine components.
 - [ ] Undo/redo: a command stack in the editor (`EditorCommand` trait).

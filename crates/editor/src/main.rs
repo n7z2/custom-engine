@@ -31,6 +31,7 @@ fn main() {
         .init_resource::<SavedEditorCamera>()
         .init_resource::<gizmo::GizmoSettings>()
         .add_systems(Startup, setup_editor)
+        .add_systems(Update, ui::remember_last_level)
         .add_systems(
             EguiContextPass,
             (
@@ -51,6 +52,7 @@ fn main() {
                 gizmo::gizmo_hotkeys,
                 gizmo::process_viewport_pick,
                 gizmo::draw_selection_bounds,
+                ui::save_shortcut,
             )
                 .run_if(in_state(EngineMode::Editing)),
         )
@@ -65,9 +67,7 @@ fn setup_editor(
     target: Res<Ps2RenderTarget>,
     env: Res<Ps2Environment>,
     mut contexts: EguiContexts,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<Ps2Material>>,
-    mut images: ResMut<Assets<Image>>,
+    mut levels: EventWriter<LevelCommand>,
 ) {
     // Window camera: clears the window; egui draws on top of it.
     commands.spawn((Name::new("Editor UI Camera"), Camera2d, EditorHidden));
@@ -86,5 +86,17 @@ fn setup_editor(
     let texture = contexts.add_image(target.image.clone_weak());
     commands.insert_resource(ViewportTexture(texture));
 
-    spawn_demo_level(&mut commands, &mut meshes, &mut materials, &mut images);
+    // Open `--level <file>`, else the level from last session, else the demo.
+    let args: Vec<String> = std::env::args().collect();
+    let from_args = args
+        .iter()
+        .position(|a| a == "--level")
+        .and_then(|i| args.get(i + 1))
+        .map(std::path::PathBuf::from);
+    match from_args.or_else(ui::last_level) {
+        Some(path) => {
+            levels.write(LevelCommand::Load(path));
+        }
+        None => spawn_demo_level(&mut levels),
+    }
 }
