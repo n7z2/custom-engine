@@ -911,7 +911,7 @@ pub fn ui_viewport(
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(egui::Color32::from_gray(12)))
         .show(ctx, |ui| {
-            let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+            let (rect, _response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
             let aspect = target.size.x as f32 / target.size.y as f32;
             let mut size = rect.size();
             if size.x / size.y.max(1.0) > aspect {
@@ -938,7 +938,15 @@ pub fn ui_viewport(
                 egui::FontId::monospace(12.0),
                 egui::Color32::from_rgb(230, 220, 120),
             );
-            state.viewport_hovered = response.hovered();
+            // Hover / click are read from raw pointer state rather than the
+            // egui response: the gizmo places its own widget under the cursor,
+            // which would otherwise steal hover and clicks from the viewport.
+            let pointer = ui.input(|i| i.pointer.hover_pos());
+            let over_viewport = pointer.is_some_and(|p| {
+                rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+            });
+            state.viewport_hovered = over_viewport;
+            let clicked = over_viewport && ui.input(|i| i.pointer.primary_clicked());
 
             if !editing {
                 return;
@@ -962,8 +970,8 @@ pub fn ui_viewport(
             }
 
             // Click to select (queued, resolved by `process_viewport_pick`).
-            if response.clicked() && !over_gizmo {
-                if let Some(pos) = response.interact_pointer_pos() {
+            if clicked && !over_gizmo {
+                if let Some(pos) = pointer {
                     if image_rect.contains(pos) {
                         let uv = (pos - image_rect.min) / image_rect.size();
                         state.pending_pick =
