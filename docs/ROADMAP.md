@@ -3,7 +3,7 @@
 Rough order. Each item says where it plugs in.
 
 ## Phase 0: make it build and feel right
-- [ ] First `cargo build`: fix any Bevy 0.16 API drift (see README).
+- [x] First `cargo build`: fix any Bevy 0.16 API drift (see README).
 - [ ] Viewport picking: click to select (Bevy `MeshPickingPlugin` on the
       viewport image, or ray-cast from the egui click position through the
       game camera).
