@@ -10,10 +10,15 @@
 //! Tip: vertex lighting needs vertices! Subdivide floors / walls in Blender
 //! (or use `.subdivisions()` on primitives) where you want shadow detail.
 
-use std::{collections::HashSet, time::Instant};
+use std::time::Instant;
 
+use avian3d::parry::{
+    math::Point,
+    query::{Ray, RayCast},
+    shape::TriMesh,
+};
 use bevy::{
-    picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility},
+    math::Affine3A,
     prelude::*,
     render::mesh::VertexAttributeValues,
 };
@@ -120,7 +125,8 @@ fn propagate_static_flag(
 }
 
 /// Requests a bake after N frames (transforms and AABBs of freshly spawned
-/// geometry need a couple of frames to exist). Set by startup and by the
+/// geometry need a couple of frames to exist), counted from when all static
+/// models have loaded. Set by startup and by the
 /// level loader.
 #[derive(Resource, Default, Debug)]
 pub struct BakeCountdown(pub Option<u32>);
@@ -134,7 +140,15 @@ fn bake_on_startup(settings: Res<BakeSettings>, mut countdown: ResMut<BakeCountd
 fn bake_countdown(
     mut countdown: ResMut<BakeCountdown>,
     mut requests: EventWriter<BakeLightingRequest>,
+    models: Query<&SceneRoot, (With<StaticGeometry>, Without<Children>)>,
+    server: Res<AssetServer>,
 ) {
+    let failed = |model: &SceneRoot| {
+        server.get_load_state(&model.0).is_some_and(|s| s.is_failed())
+    };
+    if countdown.0.is_some() && models.iter().any(|model| !failed(model)) {
+        return;
+    }
     match countdown.0 {
         Some(0) => {
             requests.write(BakeLightingRequest);
@@ -145,20 +159,63 @@ fn bake_countdown(
     }
 }
 
-fn hit_within(
-    ray_cast: &mut MeshRayCast,
-    origin: Vec3,
-    dir: Vec3,
-    max_distance: f32,
-    settings: &MeshRayCastSettings,
-) -> bool {
-    let Ok(dir) = Dir3::new(dir) else {
-        return false;
+/// Every static triangle in the level, for asking whether something is in the way.
+struct Occluders(Option<TriMesh>);
+
+impl Occluders {
+    fn new<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A)>) -> Self {
+        let (mut points, mut triangles) = (vec![], vec![]);
+        for (mesh, affine) in objects {
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                continue;
+            };
+            let first = points.len() as u32;
+            points.extend(
+                positions
+                    .iter()
+                    .map(|p| Point::from(affine.transform_point3(Vec3::from(*p)).to_array())),
+            );
+            triangles.extend(triangles_of(mesh, positions.len()).map(|t| t.map(|i| i + first)));
+        }
+        // `TriMesh` doesn't allow an empty one.
+        Self((!triangles.is_empty()).then(|| TriMesh::new(points, triangles)))
+    }
+
+    fn hit_within(&self, origin: Vec3, dir: Vec3, max_distance: f32) -> bool {
+        let ray = Ray::new(origin.to_array().into(), dir.to_array().into());
+        self.0
+            .as_ref()
+            .is_some_and(|mesh| mesh.intersects_local_ray(&ray, max_distance))
+    }
+}
+
+fn triangles_of(mesh: &Mesh, vertices: usize) -> impl Iterator<Item = [u32; 3]> {
+    let indices: Vec<u32> = match mesh.indices() {
+        Some(indices) => indices.iter().map(|i| i as u32).collect(),
+        None => (0..vertices as u32).collect(),
     };
-    ray_cast
-        .cast_ray(Ray3d::new(origin, dir), settings)
-        .first()
-        .is_some_and(|(_, hit)| hit.distance < max_distance)
+    (0..indices.len() / 3).map(move |t| [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]])
+}
+
+/// For each vertex, a small step towards the middle of its triangles. Vertices
+/// on the rim of a wall touch the ceiling, or lie inside it, and would see
+/// light from the other side.
+fn steps_inward(positions: &[Vec3], triangles: impl Iterator<Item = [u32; 3]>) -> Vec<Vec3> {
+    let mut steps = vec![(Vec3::ZERO, 0.0); positions.len()];
+    for triangle in triangles {
+        let corners = triangle.map(|i| positions[i as usize]);
+        let middle = (corners[0] + corners[1] + corners[2]) / 3.0;
+        for (i, corner) in triangle.into_iter().zip(corners) {
+            let step = &mut steps[i as usize];
+            *step = (step.0 + middle - corner, step.1 + 1.0);
+        }
+    }
+    steps
+        .into_iter()
+        .map(|(sum, count)| (sum / f32::max(count, 1.0)).clamp_length_max(0.04))
+        .collect()
 }
 
 /// Cosine-weighted hemisphere directions (z = up) on a Fibonacci spiral.
@@ -177,7 +234,6 @@ fn hemisphere_dirs(n: u32) -> Vec<Vec3> {
 fn bake_vertex_lighting(
     mut commands: Commands,
     mut requests: EventReader<BakeLightingRequest>,
-    mut ray_cast: MeshRayCast,
     meshes: Res<Assets<Mesh>>,
     statics: Query<(Entity, &Mesh3d, &GlobalTransform), With<StaticGeometry>>,
     lights: Query<(&Ps2PointLight, &GlobalTransform)>,
@@ -192,11 +248,11 @@ fn bake_vertex_lighting(
     let start = Instant::now();
 
     // Only static geometry occludes.
-    let static_set: HashSet<Entity> = statics.iter().map(|(e, ..)| e).collect();
-    let filter = |e: Entity| static_set.contains(&e);
-    let rc_settings = MeshRayCastSettings::default()
-        .with_filter(&filter)
-        .with_visibility(RayCastVisibility::Any);
+    let occluders = Occluders::new(
+        statics
+            .iter()
+            .filter_map(|(_, mesh, transform)| Some((meshes.get(&mesh.0)?, transform.affine()))),
+    );
 
     let baked_lights: Vec<(Vec3, Vec3, f32)> = lights
         .iter()
@@ -227,15 +283,20 @@ fn bake_vertex_lighting(
         };
         let affine = transform.affine();
 
+        let world: Vec<Vec3> = positions
+            .iter()
+            .map(|p| affine.transform_point3(Vec3::from(*p)))
+            .collect();
+        let steps = steps_inward(&world, triangles_of(mesh, world.len()));
+
         let mut colors: Vec<[f32; 4]> = Vec::with_capacity(positions.len());
-        for (p, n) in positions.iter().zip(normals.iter()) {
-            let wp = affine.transform_point3(Vec3::from(*p));
+        for ((wp, step), n) in world.into_iter().zip(steps).zip(normals.iter()) {
             let wn = affine
                 .matrix3
                 .mul_vec3(Vec3::from(*n))
                 .try_normalize()
                 .unwrap_or(Vec3::Y);
-            let origin = wp + wn * bias;
+            let origin = wp + step + wn * bias;
 
             // Ambient occlusion.
             let mut ao = 1.0;
@@ -245,7 +306,7 @@ fn bake_vertex_lighting(
                     .iter()
                     .filter(|d| {
                         let dir = t * d.x + b * d.y + wn * d.z;
-                        hit_within(&mut ray_cast, origin, dir, settings.ao_distance, &rc_settings)
+                        occluders.hit_within(origin, dir, settings.ao_distance)
                     })
                     .count();
                 ao = 1.0 - settings.ao_strength * occluded as f32 / ao_dirs.len() as f32;
@@ -254,20 +315,20 @@ fn bake_vertex_lighting(
 
             // Sun.
             let ndl = wn.dot(to_sun);
-            if ndl > 0.0 && !hit_within(&mut ray_cast, origin, to_sun, 1.0e4, &rc_settings) {
+            if ndl > 0.0 && !occluders.hit_within(origin, to_sun, 1.0e4) {
                 light += sun * ndl;
             }
 
             // Baked point lights.
             for (lp, lc, range) in &baked_lights {
-                let to_light = *lp - wp;
+                let to_light = *lp - origin;
                 let d = to_light.length();
                 if d >= *range || d < 1e-4 {
                     continue;
                 }
                 let dir = to_light / d;
                 let ndl = wn.dot(dir);
-                if ndl <= 0.0 || hit_within(&mut ray_cast, origin, dir, d - bias, &rc_settings) {
+                if ndl <= 0.0 || occluders.hit_within(origin, dir, d - bias) {
                     continue;
                 }
                 let atten = (1.0 - d / range).clamp(0.0, 1.0);
@@ -301,4 +362,30 @@ fn bake_vertex_lighting(
         "Baked vertex lighting: {} meshes, {} vertices in {:.1} ms",
         report.meshes, report.vertices, report.millis
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_light_leaks_where_walls_meet_the_ceiling() {
+        // A wall whose top edge is exactly at the ceiling's underside.
+        let wall = Mesh::from(Cuboid::new(4.0, 2.0, 0.2));
+        let ceiling = Mesh::from(Cuboid::new(8.0, 0.2, 8.0));
+        let objects = [
+            (&wall, Affine3A::from_translation(Vec3::Y)),
+            (&ceiling, Affine3A::from_translation(Vec3::Y * 2.1)),
+        ];
+        let occluders = Occluders::new(objects.into_iter());
+        let corners = [Vec3::new(-2.0, 2.0, 0.1), Vec3::new(2.0, 2.0, 0.1), Vec3::new(0.0, 0.0, 0.1)];
+        let steps = steps_inward(&corners, [[0, 1, 2]].into_iter());
+        for (corner, step) in corners.into_iter().zip(steps) {
+            let origin = corner + step + Vec3::Z * 0.02;
+            assert!(occluders.hit_within(origin, Vec3::Y, 10.0), "{corner}");
+            assert!(!occluders.hit_within(origin, Vec3::Z, 10.0), "{corner}");
+        }
+        let nothing = Occluders::new(std::iter::empty());
+        assert!(!nothing.hit_within(Vec3::ZERO, Vec3::Y, 10.0));
+    }
 }

@@ -8,20 +8,29 @@
 //! * [`video`]   – video textures: play a video on any mesh (e.g. a TV).
 //! * [`anim`]    – glTF / Mixamo animation playback and a keyframe sequencer.
 //! * [`physics`] – collision for level geometry (`avian3d`).
+//! * [`actor`]   – game code: actor classes with begin_play / tick / interact.
+//! * [`character`] – pawns and walking characters, for players and AI.
 //! * [`player`]  – first / third person controller.
 //! * [`demo`]    – a test level built from primitives.
 
+pub mod actor;
 pub mod anim;
 pub mod bake;
+pub mod character;
 pub mod demo;
 pub mod level;
 pub mod physics;
 pub mod player;
 pub mod render;
 pub mod shadows;
+pub mod testing;
 pub mod video;
 
-use bevy::{app::PluginGroupBuilder, prelude::*};
+use bevy::{
+    app::PluginGroupBuilder,
+    image::{ImageAddressMode, ImageSamplerDescriptor},
+    prelude::*,
+};
 
 /// Asset folder, relative to the crate running (`crates/<name>/`).
 pub const ASSET_DIR: &str = "../../assets";
@@ -49,6 +58,8 @@ impl Plugin for Ps2EnginePlugin {
             video::VideoTexturePlugin,
             anim::AnimPlugin,
             physics::PhysicsPlugin,
+            actor::ActorPlugin,
+            character::CharacterPlugin,
             player::PlayerPlugin,
             level::LevelPlugin,
         ));
@@ -74,7 +85,14 @@ pub fn asset_root() -> std::path::PathBuf {
 /// and the shared `assets/` folder at the repo root.
 pub fn default_plugins(title: &str) -> PluginGroupBuilder {
     DefaultPlugins
-        .set(ImagePlugin::default_nearest())
+        .set(ImagePlugin {
+            // Textures repeat, so walls and floors can tile them.
+            default_sampler: ImageSamplerDescriptor {
+                address_mode_u: ImageAddressMode::Repeat,
+                address_mode_v: ImageAddressMode::Repeat,
+                ..ImageSamplerDescriptor::nearest()
+            },
+        })
         .set(AssetPlugin {
             file_path: ASSET_DIR.to_string(),
             ..default()
@@ -90,6 +108,8 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
 }
 
 pub mod prelude {
+    pub use crate::actor::{Actor, ActorAppExt, ActorContext, ActorData, ActorRegistry};
+    pub use crate::character::{Character, Pawn};
     pub use crate::anim::{
         sequence::{ActiveSequence, Interp, Sequence, TransformKey, TransformTrack},
         AnimatedModel, AnimationLibrary, PlayAnimation, SkeletonBakeJob,

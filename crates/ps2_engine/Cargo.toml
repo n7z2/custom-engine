@@ -15,10 +15,7 @@ video-ffmpeg = ["dep:ffmpeg-next"]
 bevy = { workspace = true }
 avian3d = { workspace = true }
 crossbeam-channel = "0.5"
-serde = { version = "1", features = ["derive"] }
-ron = "0.8"
+serde = { workspace = true }
+ron = { workspace = true }
 uuid = "1"
 ffmpeg-next = { version = "7", optional = true }
-
-[[example]]
-name = "third_person"

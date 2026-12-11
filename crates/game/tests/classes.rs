@@ -1,0 +1,174 @@
+//! Plays small levels without a window to check the game's classes.
+
+use bevy::{input::ButtonState, prelude::*};
+use game::GamePlugin;
+use ps2_engine::{
+    level::{collect_level, replace_level},
+    prelude::*,
+    testing::{floor, key, run, solid, stop, test_app_with},
+};
+
+fn app(objects: &[LevelObjectData]) -> App {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.world_mut().spawn((Transform::default(), PlayerCamera));
+    for object in objects {
+        spawn_object(app.world_mut(), object);
+    }
+    run(&mut app, 0.3);
+    app
+}
+
+fn player(at: Vec3) -> LevelObjectData {
+    LevelObjectData::new("Player", Transform::from_translation(at), ObjectKind::Player)
+}
+
+fn actor(class: &str, fields: &[(&str, &str)]) -> ActorData {
+    let mut actor = ActorData::new(class);
+    for (name, value) in fields {
+        actor.set(name, value).unwrap();
+    }
+    actor
+}
+
+/// A door across the way, 2 m in front of the origin.
+fn door(fields: &[(&str, &str)]) -> LevelObjectData {
+    let shape = Shape::Cuboid { size: [1.0, 2.2, 0.1] };
+    let mut door = solid(shape, Transform::from_xyz(0.0, 1.1, -2.0));
+    door.name = "Door".into();
+    door.with_actor(actor("Door", fields))
+}
+
+fn position(app: &mut App, name: &str) -> Vec3 {
+    let mut query = app.world_mut().query_filtered::<(&Name, &Transform), With<LevelObject>>();
+    let found = query.iter(app.world()).find(|(n, _)| n.as_str() == name);
+    found.unwrap().1.translation
+}
+
+fn tap(app: &mut App, code: KeyCode) {
+    key(app, code, ButtonState::Pressed);
+    run(app, 0.05);
+    key(app, code, ButtonState::Released);
+    run(app, 0.05);
+}
+
+fn walk(app: &mut App, seconds: f32) {
+    key(app, KeyCode::KeyW, ButtonState::Pressed);
+    run(app, seconds);
+    key(app, KeyCode::KeyW, ButtonState::Released);
+    run(app, 0.05);
+}
+
+#[test]
+fn door_blocks_until_used() {
+    let mut app = app(&[floor(), player(Vec3::ZERO), door(&[])]);
+    walk(&mut app, 1.0);
+    let z = position(&mut app, "Player").z;
+    assert!((z + 1.55).abs() < 0.05, "stopped by the closed door: {z}");
+
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    let open = position(&mut app, "Door");
+    assert!((open.x - 0.54).abs() < 0.05 && (open.z + 2.5).abs() < 0.05, "{open}");
+
+    stop(&mut app);
+    assert_eq!(position(&mut app, "Door"), Vec3::new(0.0, 1.1, -2.0));
+}
+
+#[test]
+fn locked_door_ignores_the_player_but_not_events() {
+    let zone = LevelObjectData::new("Zone", Transform::from_xyz(0.0, 1.0, 3.0), ObjectKind::Empty)
+        .with_actor(actor(
+            "EventZone",
+            &[("target", "\"Door\""), ("event", "\"open\""), ("delay", "0.5")],
+        ));
+    let objects = [floor(), player(Vec3::ZERO), door(&[("locked", "true")]), zone];
+    let mut app = app(&objects);
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 0.5);
+    assert_eq!(position(&mut app, "Door").x, 0.0);
+
+    // Walk back into the zone.
+    key(&mut app, KeyCode::KeyS, ButtonState::Pressed);
+    run(&mut app, 0.6);
+    key(&mut app, KeyCode::KeyS, ButtonState::Released);
+    assert_eq!(position(&mut app, "Door").x, 0.0, "waits for the delay");
+    run(&mut app, 1.5);
+    assert!(position(&mut app, "Door").x > 0.4);
+}
+
+#[test]
+fn stalker_only_moves_unseen() {
+    let at = |z| Transform::from_xyz(0.0, 0.0, z);
+    let stalker = |z| {
+        LevelObjectData::new("Stalker", at(z), ObjectKind::Mannequin)
+            .with_actor(actor("Stalker", &[]))
+    };
+    // In plain view.
+    let mut seen = app(&[floor(), player(Vec3::ZERO), stalker(-8.0)]);
+    run(&mut seen, 1.5);
+    assert!((position(&mut seen, "Stalker").z + 8.0).abs() < 0.2);
+
+    // Behind the player's back.
+    let mut behind = app(&[floor(), player(Vec3::ZERO), stalker(8.0)]);
+    run(&mut behind, 1.0);
+    let z = position(&mut behind, "Stalker").z;
+    assert!(z > 3.0 && z < 6.0, "{z}");
+
+    // In front, but hidden by a wall.
+    let wall = solid(Shape::Cuboid { size: [3.0, 3.0, 0.2] }, Transform::from_xyz(0.0, 1.5, -4.0));
+    let mut hidden = app(&[floor(), wall, player(Vec3::ZERO), stalker(-8.0)]);
+    run(&mut hidden, 1.0);
+    assert!(position(&mut hidden, "Stalker").z > -6.0);
+}
+
+/// The test level as saved by the editor. Models don't load here, so this is
+/// about the walls, doors and classes.
+#[test]
+fn apartment_plays() {
+    let mut level = Level::load(&level_path("Apartment")).unwrap();
+    let mut app = app(&[]);
+    let unknown: Vec<_> = {
+        let classes = &app.world().resource::<ActorRegistry>().0;
+        let actors = level.objects.iter().filter_map(|o| o.actor.as_ref());
+        actors.filter(|a| !classes.contains_key(&a.class)).map(|a| a.class.clone()).collect()
+    };
+    assert!(unknown.is_empty(), "classes that don't exist: {unknown:?}");
+
+    // Start in the kitchen, facing the storage room's door.
+    for object in &mut level.objects {
+        if object.name == "Player" {
+            let facing = Quat::from_rotation_y(-90f32.to_radians());
+            object.transform = (&Transform::from_xyz(-0.2, 0.0, -3.0).with_rotation(facing)).into();
+        }
+    }
+    app.init_resource::<ps2_engine::bake::BakeCountdown>()
+        .init_resource::<CurrentLevel>();
+    replace_level(app.world_mut(), &level);
+    run(&mut app, 11.0); // models that can't load are given up on after 10 s
+    let closed = position(&mut app, "Storage Door");
+    let stalker = position(&mut app, "Stalker");
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    assert!(position(&mut app, "Storage Door").distance(closed) > 0.4, "opens");
+
+    walk(&mut app, 0.9);
+    let player = position(&mut app, "Player");
+    assert!(player.x > 1.7 && player.y.abs() < 0.05, "went in: {player}");
+    run(&mut app, 2.0);
+    assert!(position(&mut app, "Storage Door").distance(closed) < 0.01, "slams shut");
+    assert!(position(&mut app, "Stalker").distance(stalker) < 0.1, "still asleep");
+    run(&mut app, 2.0);
+    let moved = position(&mut app, "Stalker").distance(stalker);
+    assert!(moved > 0.3, "awake: {moved}");
+
+    stop(&mut app);
+    let after = collect_level(app.world_mut(), "").objects;
+    assert_eq!(after.len(), level.objects.len());
+    for (after, before) in after.iter().zip(&level.objects) {
+        // Loading normalises rotations, which can change the last digit.
+        let (a, b): (Transform, Transform) = ((&after.transform).into(), (&before.transform).into());
+        assert!(a.translation.distance(b.translation) < 1e-4, "{} moved", after.name);
+        assert!(a.rotation.angle_between(b.rotation) < 1e-2, "{} turned", after.name);
+        assert_eq!((&after.kind, &after.actor), (&before.kind, &before.actor));
+    }
+}

@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::{anim::SkeletonBakeJob, bake::clear_static, prelude::*};
 
+use ron::{Number, Value};
 use transform_gizmo_egui::{config::GizmoModeKind, Gizmo, GizmoOrientation};
 
 use crate::{
@@ -240,14 +241,16 @@ pub fn ui_menu_bar(
                     color: grey,
                     texture: None,
                     vertex_color_is_lighting: true,
+                    glow: false,
                 };
                 let wood = ObjectKind::Primitive {
                     shape: Shape::Cuboid { size: [0.8; 3] },
                     color: [0.6, 0.42, 0.22, 1.0],
                     texture: None,
                     vertex_color_is_lighting: true,
+                    glow: false,
                 };
-                let items: [(&str, LevelObjectData); 9] = [
+                let items: [(&str, LevelObjectData); 10] = [
                     ("Cube", LevelObjectData::new("Cube", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Cuboid { size: [1.0; 3] })).with_static()),
                     ("Plane (subdivided)", LevelObjectData::new("Plane", tf, prim(Shape::Plane { size: [10.0, 10.0], subdivisions: 19 })).with_static()),
                     ("Sphere", LevelObjectData::new("Sphere", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Sphere { radius: 0.5 })).with_static()),
@@ -255,6 +258,7 @@ pub fn ui_menu_bar(
                     ("Barrel (physics)", LevelObjectData::new("Barrel", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Cylinder { radius: 0.35, height: 1.0 })).with_blob_shadow().with_physics(40.0)),
                     ("Point Light", LevelObjectData::new("Point Light", tf.with_translation(at + Vec3::Y * 2.0), ObjectKind::PointLight { color: [1.0, 0.85, 0.6], intensity: 1.5, range: 8.0, mode: LightMobility::Dynamic })),
                     ("TV (test pattern)", LevelObjectData::new("TV", tf, ObjectKind::Tv { video: None })),
+                    ("Person (placeholder)", LevelObjectData::new("Person", tf, ObjectKind::Mannequin).with_blob_shadow()),
                     ("Player", LevelObjectData::new("Player", tf, ObjectKind::Player).with_blob_shadow()),
                     ("Empty", LevelObjectData::new("Empty", tf, ObjectKind::Empty)),
                 ];
@@ -277,7 +281,7 @@ pub fn ui_menu_bar(
                      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
                      F: focus selected   Delete: delete selected   F12: screenshot\n\
                      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
-                     Play: WASD, Shift run, Space jump, mouse look, V first/third person, Esc stop",
+                     Play: WASD, Shift run, Space jump, E use, mouse look, V first/third person, Esc stop",
                 );
             });
         });
@@ -541,7 +545,8 @@ pub fn ui_details(
     mut transforms: Query<&mut Transform>,
     flags: Query<(Has<StaticGeometry>, Has<BlobShadow>)>,
     mut lights: Query<&mut Ps2PointLight>,
-    objects: Query<(&LevelObject, Option<&PhysicsProp>)>,
+    objects: Query<(&LevelObject, Option<&PhysicsProp>, Option<&ActorData>)>,
+    classes: Res<ActorRegistry>,
     mut env: ResMut<Ps2Environment>,
     libraries: Query<&AnimationLibrary>,
     clips: Res<Assets<AnimationClip>>,
@@ -645,6 +650,7 @@ pub fn ui_details(
                         ObjectKind::Primitive { .. } | ObjectKind::Model { .. } | ObjectKind::Tv { .. },
                     ),
                     prop,
+                    _,
                 )) = objects.get(entity)
                 {
                     egui::CollapsingHeader::new("Physics")
@@ -675,6 +681,22 @@ pub fn ui_details(
                                         commands.entity(entity).insert(PhysicsProp { mass });
                                     }
                                 });
+                            }
+                        });
+                }
+
+                // Game code
+                if let Ok((_, _, actor)) = objects.get(entity) {
+                    egui::CollapsingHeader::new("Actor class")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            let mut edited = actor.cloned();
+                            actor_settings(ui, &classes, &mut edited);
+                            if edited.as_ref() != actor {
+                                match edited {
+                                    Some(actor) => commands.entity(entity).insert(actor),
+                                    None => commands.entity(entity).remove::<ActorData>(),
+                                };
                             }
                         });
                 }
@@ -742,6 +764,69 @@ pub fn ui_details(
                 }
             });
         });
+}
+
+/// Class picker and the class's fields. Only fields that differ from the
+/// defaults are stored; the arrow resets one.
+fn actor_settings(ui: &mut egui::Ui, classes: &ActorRegistry, actor: &mut Option<ActorData>) {
+    let current = actor.as_ref().map_or("None", |a| a.class.as_str()).to_owned();
+    egui::ComboBox::from_id_salt("actor_class")
+        .selected_text(&current)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(actor.is_none(), "None").clicked() {
+                *actor = None;
+            }
+            for name in classes.0.keys() {
+                if ui.selectable_label(*name == current, name).clicked() && *name != current {
+                    *actor = Some(ActorData::new(name));
+                }
+            }
+        });
+    let Some(actor) = actor else { return };
+    let Some(class) = classes.0.get(&actor.class) else {
+        ui.colored_label(
+            egui::Color32::from_rgb(230, 120, 90),
+            "This class doesn't exist. Was it renamed, or not registered with add_actor?",
+        );
+        return;
+    };
+    egui::Grid::new("actor_fields").num_columns(3).show(ui, |ui| {
+        for (name, default) in &class.defaults {
+            let mut value = actor.fields.get(name).unwrap_or(default).clone();
+            ui.label(name.replace('_', " "));
+            let changed = match &mut value {
+                Value::Bool(b) => ui.checkbox(b, "").changed(),
+                Value::String(text) => {
+                    ui.add(egui::TextEdit::singleline(text).desired_width(130.0)).changed()
+                }
+                Value::Number(number) => {
+                    // Keep whole numbers whole: the field may be an integer.
+                    let is_whole = matches!(default, Value::Number(Number::Integer(_)));
+                    let mut n = number.into_f64();
+                    let field = egui::DragValue::new(&mut n);
+                    let field = if is_whole { field.fixed_decimals(0) } else { field.speed(0.05) };
+                    let changed = ui.add(field).changed();
+                    *number = if is_whole {
+                        Number::Integer(n.round() as i64)
+                    } else {
+                        Number::new((n * 1000.0).round() / 1000.0)
+                    };
+                    changed
+                }
+                _ => {
+                    ui.weak("set in code");
+                    false
+                }
+            };
+            if changed {
+                actor.fields.insert(name.clone(), value);
+            }
+            if actor.fields.contains_key(name) && ui.small_button("↺").clicked() {
+                actor.fields.remove(name);
+            }
+            ui.end_row();
+        }
+    });
 }
 
 fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {

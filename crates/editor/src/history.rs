@@ -352,6 +352,7 @@ mod tests {
             color: [1.0; 4],
             texture: None,
             vertex_color_is_lighting: true,
+            glow: false,
         };
         LevelObjectData::new("Cube", Transform::IDENTITY, kind).with_static()
     }
@@ -459,6 +460,33 @@ mod tests {
         undo(&mut world);
         assert_eq!(objects(&mut world), vec![data]);
         assert_eq!(steps(&world), (0, 3));
+    }
+
+    #[test]
+    fn actor_settings_undo_in_place() {
+        let mut world = test_world();
+        let e = spawn_object(&mut world, &cube());
+        update_history(&mut world);
+        world.entity_mut(e).insert(ActorData::new("Door"));
+        update_history(&mut world);
+        world.get_mut::<ActorData>(e).unwrap().set("locked", "true").unwrap();
+        update_history(&mut world);
+        assert_eq!(steps(&world), (2, 0));
+        undo(&mut world);
+        assert_eq!(world.get::<ActorData>(e), Some(&ActorData::new("Door")));
+        undo(&mut world);
+        assert_eq!(objects(&mut world), vec![cube()]);
+    }
+
+    #[test]
+    fn every_game_class_has_editable_fields() {
+        let mut app = App::new();
+        app.add_plugins(game::GamePlugin);
+        let registry = app.world().resource::<ActorRegistry>();
+        let door = &registry.0["Door"].defaults;
+        let names: Vec<_> = door.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["angle", "hinge", "locked", "speed"]);
+        assert!(registry.0.values().all(|class| !class.defaults.is_empty()));
     }
 
     #[test]

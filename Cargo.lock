@@ -2246,7 +2246,9 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_egui",
+ "game",
  "ps2_engine",
+ "ron",
  "transform-gizmo-egui",
 ]
 
@@ -2679,6 +2681,15 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "game"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "ps2_engine",
+ "serde",
 ]
 
 [[package]]

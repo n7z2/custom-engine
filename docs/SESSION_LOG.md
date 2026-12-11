@@ -5,6 +5,30 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 9, actor classes and the apartment
+
+**Done**
+- `actor.rs`: classes in code with `begin_play`, `tick`, `interact`, `on_event`,
+  `end_play`, timers and events. `Pawn` and `Character` split out of the player.
+  Fields are edited under Details > Actor class. Stop undoes everything.
+- `crates/game`: `Door`, `EventZone`, `Stalker`, and the standalone game.
+- Test level `Apartment`, now the default: 13 models exported from Blender 5.0
+  (`tools/blender/make_furniture.py`), tiling textures, neon, dark storage room.
+- Baker: 10.9 s to 0.2 s for the apartment, no more light leaks along ceilings,
+  waits for models to load. Boxes are subdivided so walls can show light.
+- Fixed: tiling textures in Blender models were clamped; the player ignored
+  which way it faced in the level.
+- Docs: CODING.md, FEATURE_COMPLETE.md, roadmap reordered around that goal.
+
+**Unverified / limits**
+- The class picker by hand, and how the level feels to play.
+- On Windows the engine and editor tests pass, but the new game tests and the
+  apartment itself have only run in WSL.
+- Baked light doesn't reach doors, characters or physics props.
+- The stalker walks straight at the player: no path finding.
+
+**Next:** flashlight (spot light) and baked light on moving objects.
+
 ## 2026-12-11: Session 8, milestone 5 part 2 (physics props)
 
 **Done**

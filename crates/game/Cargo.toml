@@ -1,0 +1,11 @@
+[package]
+name = "game"
+description = "Your game: actor classes used by the editor and the standalone build."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true }
+ps2_engine = { workspace = true }
+serde = { workspace = true }

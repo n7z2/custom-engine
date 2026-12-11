@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ps2_engine", "crates/editor"]
+members = ["crates/ps2_engine", "crates/game", "crates/editor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,9 @@ avian3d = { version = "0.3", default-features = false, features = [
     "3d", "f32", "parry-f32", "collider-from-mesh", "parallel",
 ] }
 ps2_engine = { path = "crates/ps2_engine" }
+game = { path = "crates/game" }
+ron = "0.8"
+serde = { version = "1", features = ["derive"] }
 
 # Bevy is slow in pure debug builds. Optimise dependencies, keep our own
 # code quick to compile.

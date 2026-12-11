@@ -3,9 +3,13 @@
 A game engine for **PS2-era looking first / third person games**, built on
 [Bevy](https://bevyengine.org) (Rust), with an **Unreal-style editor**.
 
-> Status: day-one scaffold. It is written against **Bevy 0.16 / bevy_egui 0.34**
-> but has **not been compiled yet**. Expect a round of small API fixes on the
-> first `cargo build` (see "First build" below).
+The goal: short first-person horror games in the style of *Alternate Watch* and
+*The Gretlow Tapes*, with an old school look.
+
+* **[`docs/CODING.md`](docs/CODING.md)**: how to write your game's classes
+* **[`docs/FEATURE_COMPLETE.md`](docs/FEATURE_COMPLETE.md)**: what's done and
+  what's missing for such a game
+* **[`docs/ROADMAP.md`](docs/ROADMAP.md)**: what's next
 
 ## What's in it
 
@@ -23,6 +27,7 @@ A game engine for **PS2-era looking first / third person games**, built on
 | Video textures | `video.rs` | `VideoScreen` on any mesh (e.g. a TV). Test pattern built in; real files with `--features video-ffmpeg` |
 | First / third person controller | `player.rs` | Capsule that slides along walls, walks slopes, climbs steps and jumps. V toggles view, camera boom pulls in on walls |
 | Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing. Crates, barrels and any object with **Physics** on fall and can be pushed |
+| Actor classes | `actor.rs` + `crates/game` | Write classes like in Unreal (`begin_play`, `tick`, `interact`, events, timers), built on `Pawn` / `Character`. Their fields are editable in Details |
 | Editor | `crates/editor` | Toolbar (Play/Stop/Bake), Outliner, Details / World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
 
 ## Layout
@@ -36,13 +41,16 @@ crates/ps2_engine/         runtime (use this from your game)
   src/video.rs             video textures
   src/anim/                glTF/Mixamo animation, sequencer, clip baking
   src/physics.rs           level collision (avian3d)
+  src/actor.rs             actor classes, events, timers
+  src/character.rs         Pawn and Character
   src/player.rs            FPS / TPS controller
+  src/testing.rs           play levels in tests, without a window
   src/demo.rs              test level
-  examples/third_person.rs standalone game (no editor)
+crates/game/               your game: its classes, and the standalone game
 crates/editor/             the editor app
 assets/                    models/ videos/ textures/ sequences/
 tools/blender/             Blender helper scripts
-docs/ROADMAP.md            what to build next + extra feature ideas
+docs/                      coding guide, goal, roadmap, session log
 ```
 
 ## Getting started
@@ -94,7 +102,7 @@ build goes to `~/.cargo-target`, apart from the Windows one.
 
 ```bash
 cargo run -p editor                             # the editor
-cargo run --example third_person                # the game, no editor
+cargo run --bin game                            # the game, no editor
 ```
 
 The first build takes a few minutes (Bevy is big); after that it's quick.
@@ -124,7 +132,7 @@ and **Bake → Sequencer** buttons.
 
 ### 5. Video on a TV
 
-The demo level has a TV showing a test pattern. For real video:
+The demo level (File → New Demo) has a TV showing a test pattern. For real video:
 
 ```bash
 sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libavdevice-dev clang
@@ -139,23 +147,16 @@ Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV*
 |---|---|
 | RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
 | File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup |
+| Details → Actor class | attach a class from `crates/game` and set its fields |
 | Details → Physics | make an object fall and be pushable while playing, and set its mass. Stop puts it back |
-| Add menu | cube, plane, sphere, crate, barrel, point light, TV, player, empty |
+| Add menu | cube, plane, sphere, crate, barrel, point light, TV, person, player, empty |
 | Click / Alt+click | select object / exact mesh |
 | W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |
 | F | focus selection |
 | Delete | delete selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
-| ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, mouse, **V** first/third person, **Esc** stop |
+| ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, **E** use, mouse, **V** first/third person, **Esc** stop |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
-
-## First build: expect small fixes
-
-Without a compiler on hand, the code was written against the APIs as of
-Bevy 0.16. The likely places for a mismatch are the newest APIs:
-`MeshRayCast` settings, `ChildOf` / `Children` helpers, `bevy_egui` 0.34's
-`EguiContextPass`, and the curve/`animated_field!` APIs in `sequence.rs`.
-Compiler errors there should all be quick renames.
 
 ## Long-term plan
 
@@ -177,28 +178,8 @@ checkboxes.
 * **Prefer depth over breadth.** Finishing one feature properly beats
   starting three.
 
-### Upcoming milestones (optional, in suggested order)
-
-| # | Milestone | Size |
-|---|---|---|
-| 1 | First successful build + fix Bevy API drift | 1 session |
-| 2 | Click-to-select in the viewport + move/rotate/scale gizmo | 1–2 sessions |
-| 3 | Save / load levels (`.scn.ron`) | 1–2 sessions |
-| 4 | Undo / redo in the editor (done) | 1 session |
-| 5 | Physics + proper character controller (`avian3d`) (done) | 2 sessions |
-| 6 | Two-bone IK + control rig controls in the sequencer | 2–3 sessions |
-| 7 | Bezier curve editor for keys | 2 sessions |
-| 8 | Animation state machine (idle / walk / run blending) | 2 sessions |
-| 9 | Projected character shadows | 1–2 sessions |
-| 10 | PS2 look toggles (bloom, interlace, palettes, vertex jitter) | 1 session each |
-| 11 | Fixed / rail cameras + trigger volumes | 2 sessions |
-| 12 | Video audio + faster frame upload | 1–2 sessions |
-| 13 | Level streaming / texture streaming | 2–3 sessions |
-| 14 | Packaging a standalone game build | 1 session |
-
-Everything past milestone 1 is optional and can be reordered.
-[`docs/SESSION_LOG.md`](docs/SESSION_LOG.md) records what each session did
-and what's next.
+The order of the next steps is at the top of the roadmap.
+[`docs/SESSION_LOG.md`](docs/SESSION_LOG.md) records what each session did.
 
 ## Why Bevy (and alternatives)
 

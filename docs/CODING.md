@@ -1,0 +1,160 @@
+# Coding a game in this engine
+
+Your game's code lives in **`crates/game`**. The editor and the standalone game
+both use it, so a class you write shows up in the editor after a rebuild.
+
+## Coming from Unreal
+
+| Unreal | Here |
+|---|---|
+| `AActor` | a struct with `impl Actor` |
+| `APawn` | `Pawn`: something that can be told to move (`movement`, `run`, `jump`, `yaw`, `pitch`) |
+| `ACharacter` | `Character`: a pawn with a capsule that walks, jumps, climbs steps and pushes props |
+| `APlayerController` + camera | `PlayerController`: reads the keyboard and mouse, writes to its `Pawn` |
+| `UActorComponent` | a Bevy `Component` |
+| `class AStalker : public ACharacter` | `#[require(Character)]` on your struct |
+| `UPROPERTY(EditAnywhere)` | any field of the struct |
+| `BeginPlay`, `Tick`, `EndPlay` | `begin_play`, `tick`, `end_play` |
+| Interact interface | `interact` |
+| `SetTimer`, custom events | `ctx.after(...)`, `ctx.send(...)`, `on_event` |
+| `SpawnActor`, `Destroy` | `ctx.spawn(...)`, `ctx.destroy(...)` |
+| Trigger Volume | an Empty with the class `EventZone` |
+| Level blueprint | `EventZone`s that send events to objects by name |
+
+Rust has no class inheritance. A class is *built on* others instead: a `Stalker`
+requires `Character`, which requires `Pawn`. You get everything they do, and can
+read or change them with `ctx.get` and `ctx.get_mut`.
+
+## Your first actor
+
+1. Make `crates/game/src/spinner.rs`:
+
+   ```rust
+   use bevy::prelude::*;
+   use ps2_engine::prelude::*;
+   use serde::{Deserialize, Serialize};
+
+   /// Turns around. E switches it on and off.
+   #[derive(Component, Serialize, Deserialize)]
+   #[serde(default)]
+   pub struct Spinner {
+       /// Degrees per second. Editable in Details.
+       speed: f32,
+       /// Skipped fields are not shown or saved: use them for play state.
+       #[serde(skip)]
+       stopped: bool,
+   }
+
+   impl Default for Spinner {
+       fn default() -> Self {
+           Self { speed: 90.0, stopped: false }
+       }
+   }
+
+   impl Actor for Spinner {
+       fn tick(&mut self, ctx: &mut ActorContext) {
+           if self.stopped {
+               return;
+           }
+           let mut transform = ctx.transform();
+           transform.rotate_y(self.speed.to_radians() * ctx.dt());
+           ctx.set_transform(transform);
+       }
+
+       fn interact(&mut self, _ctx: &mut ActorContext, _by: Entity) {
+           self.stopped = !self.stopped;
+       }
+   }
+   ```
+
+2. Register it in `crates/game/src/lib.rs`: add `mod spinner;`,
+   `pub use spinner::Spinner;` and `.add_actor::<Spinner>()`.
+3. Rebuild and start the editor (`.\run`). Select an object, choose **Spinner**
+   under **Details > Actor class**, set its fields and press Play.
+
+The struct only exists between Play and Stop. The level file stores the class
+name and the fields you changed, so a new default in code reaches every object
+that didn't override it. Stop puts everything back: moved, destroyed and spawned
+objects.
+
+## What an actor can do
+
+All of it goes through `ctx`:
+
+| | |
+|---|---|
+| `dt()`, `time()` | seconds since the last frame / since the start |
+| `key_pressed(key)`, `key_just_pressed(key)` | keyboard |
+| `transform()`, `set_transform(t)`, `position()` | this object |
+| `player()`, `find("Name")` | get another object, by its Outliner name |
+| `position_of(e)`, `distance_to(e)` | where another object is |
+| `get::<C>(e)`, `get_mut::<C>(e)` | another object's components, or your own |
+| `walk(direction)`, `walk_to(point, stop_distance)` | move, if built on `Character` |
+| `can_see(e)`, `seen_by_player()` | line of sight through the level's collision |
+| `send(e, "event")` | call `on_event` of another actor, next frame |
+| `after(seconds, "event")` | call your own `on_event` later |
+| `spawn(&data)`, `destroy(e)` | add or remove objects while playing |
+| `world` | the whole Bevy world, when the rest isn't enough |
+
+Set `const TICKS: bool = false;` in a class that only reacts to events.
+
+## Events: scares without code
+
+`EventZone` sends an event when the player walks in. With it and the classes'
+events you build a scare in the editor. The storage room in the Apartment level:
+
+| Object | Class | Fields |
+|---|---|---|
+| Storage Door | `Door` | |
+| Zone: slam storage door | `EventZone` | target `Storage Door`, event `close`, delay 0.6 |
+| Stalker | `Stalker` | asleep |
+| Zone: wake stalker | `EventZone` | target `Stalker`, event `wake`, delay 3 |
+
+| Class | Events |
+|---|---|
+| `Door` | `open`, `close`, `lock`, `unlock` |
+| `Stalker` | `wake`, `sleep` |
+
+Give your own classes an `on_event` and they work with zones too.
+
+## Actor, component or system?
+
+- **Actor**: things there are a few of, with their own behaviour. Doors,
+  monsters, puzzles, a TV.
+- **Component**: data several classes share, such as `Health`. Add it with
+  `#[require(Health)]`, reach it with `ctx.get_mut::<Health>(e)`.
+- **System** (a normal Bevy system in your plugin): the same simple thing for
+  hundreds of objects, such as dust, rain or insects. Actors run one at a time;
+  a system goes through all of them in one fast loop.
+
+## Props from Blender
+
+1. Model at real size (1 unit = 1 metre), origin on the floor, front facing -Y.
+2. **Light is worked out per vertex**, so cut long edges: about one vertex every
+   30 cm. A wall of two triangles can't show a shadow.
+3. Material: Principled BSDF with an Image Texture in Base Color. 128x128 is
+   plenty. Tiling textures work. An **Emission** colour with strength above 0
+   makes it glow, for neon and screens.
+4. Export glTF 2.0 (`.glb`) into `assets/models/`. Textures are packed into it.
+5. Editor: Content Browser > Refresh > **Place static**.
+   - Furniture: keep it **Static** for baked light and shadows.
+   - Something to push over: turn on **Physics**.
+   - Something that does things: pick an **Actor class** and turn Static off.
+
+`tools/blender/make_furniture.py` builds and exports all the furniture in the
+Apartment level, and shows the settings.
+
+## Lighting a room
+
+- **Baked** lights are free at runtime and cast shadows. Use many.
+- **Dynamic** lights can flicker or move, but there can only be 8, and they
+  shine through walls. Keep their range short.
+- A glowing object doesn't light the room. Put a Baked light next to it.
+- Baked light only reaches static objects. Doors, characters and physics props
+  get the ambient and sun light plus the dynamic lights.
+
+## Testing without opening the editor
+
+`ps2_engine::testing` plays a level without a window. `crates/game/tests/`
+shows how: it opens doors, walks into zones and checks where the stalker went.
+Run everything with `.\run test`.

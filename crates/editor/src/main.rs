@@ -26,7 +26,7 @@ fn main() {
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
         })
-        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin))
+        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, game::GamePlugin))
         .init_resource::<EditorState>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
@@ -98,6 +98,8 @@ fn setup_editor(
         Some(path) => {
             levels.write(LevelCommand::Load(path));
         }
-        None => spawn_demo_level(&mut levels),
+        None => {
+            levels.write(LevelCommand::Load(level_path("Apartment")));
+        }
     }
 }

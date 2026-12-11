@@ -13,10 +13,15 @@
 
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy::{
+    asset::RenderAssetUsages,
+    prelude::*,
+    render::mesh::{Indices, PrimitiveTopology},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    actor::ActorData,
     anim::AnimatedModel,
     asset_root,
     bake::{clear_static, BakeCountdown, StaticGeometry},
@@ -70,6 +75,7 @@ impl Level {
                     color: [1.0; 4],
                     texture: Some(BUILTIN_CHECKER.into()),
                     vertex_color_is_lighting: true,
+                    glow: false,
                 },
             )
             .with_static()],
@@ -196,7 +202,7 @@ pub enum Shape {
 impl Shape {
     pub fn mesh(&self) -> Mesh {
         match *self {
-            Shape::Cuboid { size } => Cuboid::new(size[0], size[1], size[2]).into(),
+            Shape::Cuboid { size } => box_mesh(size.into()),
             Shape::Plane { size, subdivisions } => Plane3d::default()
                 .mesh()
                 .size(size[0], size[1])
@@ -209,6 +215,52 @@ impl Shape {
             }
         }
     }
+}
+
+/// Largest gap between the points of a box, in metres. Lighting is worked out
+/// at the points, so walls need plenty of them.
+const BOX_CELL: f32 = 0.4;
+
+/// A box with a grid of points on each side, and textures that repeat every
+/// metre instead of stretching.
+fn box_mesh(size: Vec3) -> Mesh {
+    let (mut positions, mut normals, mut uvs, mut indices) = (vec![], vec![], vec![], vec![]);
+    let half = size / 2.0;
+    for (normal, right) in [
+        (Vec3::X, Vec3::NEG_Z),
+        (Vec3::NEG_X, Vec3::Z),
+        (Vec3::Y, Vec3::X),
+        (Vec3::NEG_Y, Vec3::X),
+        (Vec3::Z, Vec3::X),
+        (Vec3::NEG_Z, Vec3::NEG_X),
+    ] {
+        let up = normal.cross(right);
+        let (width, height) = ((right * size).length(), (up * size).length());
+        let cells = |length: f32| ((length / BOX_CELL).ceil() as u32).clamp(1, 64);
+        let (columns, rows) = (cells(width), cells(height));
+        let first = positions.len() as u32;
+        for row in 0..=rows {
+            for column in 0..=columns {
+                let (u, v) = (column as f32 / columns as f32, row as f32 / rows as f32);
+                let at = normal * half + right * (u - 0.5) * width + up * (v - 0.5) * height;
+                positions.push(at.to_array());
+                normals.push(normal.to_array());
+                uvs.push([u * width, (1.0 - v) * height]);
+            }
+        }
+        for row in 0..rows {
+            for column in 0..columns {
+                let a = first + row * (columns + 1) + column;
+                let b = a + columns + 1;
+                indices.extend([a, a + 1, b + 1, a, b + 1, b]);
+            }
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
 }
 
 /// How to rebuild an object.
@@ -231,6 +283,10 @@ pub enum ObjectKind {
         texture: Option<String>,
         #[serde(default = "default_true")]
         vertex_color_is_lighting: bool,
+        /// Shows its full colour whatever the lighting: neon tubes, screens.
+        /// Place a light next to it to light the room.
+        #[serde(default)]
+        glow: bool,
     },
     PointLight {
         color: [f32; 3],
@@ -242,6 +298,8 @@ pub enum ObjectKind {
     Tv { video: Option<String> },
     /// The player (controller + capsule).
     Player,
+    /// A stand-in person, to attach character classes to before there's a model.
+    Mannequin,
     Empty,
 }
 
@@ -289,6 +347,9 @@ pub struct LevelObjectData {
     /// Moves physically while playing.
     #[serde(default)]
     pub physics: Option<PhysicsProp>,
+    /// Game code attached to it.
+    #[serde(default)]
+    pub actor: Option<ActorData>,
 }
 
 impl LevelObjectData {
@@ -302,7 +363,13 @@ impl LevelObjectData {
             orbit: None,
             flicker: false,
             physics: None,
+            actor: None,
         }
+    }
+
+    pub fn with_actor(mut self, actor: ActorData) -> Self {
+        self.actor = Some(actor);
+        self
     }
 
     pub fn with_physics(mut self, mass: f32) -> Self {
@@ -395,6 +462,7 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
             color,
             texture,
             vertex_color_is_lighting,
+            glow,
         } => {
             let texture = match texture.as_deref() {
                 None => None,
@@ -408,6 +476,7 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
                 texture,
                 base_color: Color::srgba(color[0], color[1], color[2], color[3]),
                 vertex_color_is_lighting: *vertex_color_is_lighting,
+                unlit: *glow,
                 ..default()
             });
             world
@@ -440,26 +509,10 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
             build_tv(world, id, source);
         }
         ObjectKind::Player => {
-            let body = world.resource_mut::<Assets<Ps2Material>>().add(Ps2Material {
-                base_color: Color::srgb(0.85, 0.75, 0.3),
-                vertex_color_is_lighting: false,
-                ..default()
-            });
-            let capsule = world
-                .resource_mut::<Assets<Mesh>>()
-                .add(Capsule3d::new(0.4, 1.0));
-            world
-                .entity_mut(id)
-                .insert(PlayerController::default())
-                .with_children(|p| {
-                    p.spawn((
-                        Name::new("Player Mesh"),
-                        Mesh3d(capsule),
-                        MeshMaterial3d(body),
-                        Transform::from_xyz(0.0, 0.9, 0.0),
-                    ));
-                });
+            build_mannequin(world, id, Color::srgb(0.85, 0.75, 0.3));
+            world.entity_mut(id).insert(PlayerController::default());
         }
+        ObjectKind::Mannequin => build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65)),
         ObjectKind::Empty => {}
     }
 
@@ -473,6 +526,9 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     if let Some(prop) = data.physics {
         entity.insert(prop);
     }
+    if let Some(actor) = &data.actor {
+        entity.insert(actor.clone());
+    }
     if let Some(o) = data.orbit {
         entity.insert(DemoOrbit {
             center: Vec3::from_array(o.center),
@@ -481,6 +537,26 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         });
     }
     id
+}
+
+/// A person-sized capsule standing on the object's position.
+fn build_mannequin(world: &mut World, id: Entity, color: Color) {
+    let material = world.resource_mut::<Assets<Ps2Material>>().add(Ps2Material {
+        base_color: color,
+        vertex_color_is_lighting: false,
+        ..default()
+    });
+    let capsule = world
+        .resource_mut::<Assets<Mesh>>()
+        .add(Capsule3d::new(0.4, 1.0));
+    world.entity_mut(id).with_children(|p| {
+        p.spawn((
+            Name::new("Body"),
+            Mesh3d(capsule),
+            MeshMaterial3d(material),
+            Transform::from_xyz(0.0, 0.9, 0.0),
+        ));
+    });
 }
 
 fn build_tv(world: &mut World, id: Entity, source: VideoSource) {
@@ -586,6 +662,7 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         }),
         flicker: flicker.is_some(),
         physics: entity.get::<PhysicsProp>().copied(),
+        actor: entity.get::<ActorData>().cloned(),
     })
 }
 
@@ -625,6 +702,10 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     match data.physics {
         Some(prop) => entity.insert(prop),
         None => entity.remove::<PhysicsProp>(),
+    };
+    match &data.actor {
+        Some(actor) => entity.insert(actor.clone()),
+        None => entity.remove::<ActorData>(),
     };
     if let ObjectKind::PointLight {
         color,

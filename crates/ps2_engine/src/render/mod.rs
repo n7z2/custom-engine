@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use bevy::{
     asset::{embedded_asset, RenderAssetUsages},
     core_pipeline::tonemapping::Tonemapping,
-    image::ImageSampler,
+    image::{ImageFilterMode, ImageSampler},
     prelude::*,
     render::{
         camera::RenderTarget,
@@ -374,14 +374,28 @@ fn convert_gltf_materials(
             if settings.force_nearest_textures {
                 if let Some(tex) = &std.base_color_texture {
                     if let Some(img) = images.get_mut(tex) {
-                        img.sampler = ImageSampler::nearest();
+                        // Keep how it repeats, as set in Blender.
+                        match &mut img.sampler {
+                            ImageSampler::Descriptor(sampler) => {
+                                sampler.mag_filter = ImageFilterMode::Nearest;
+                                sampler.min_filter = ImageFilterMode::Nearest;
+                                sampler.mipmap_filter = ImageFilterMode::Nearest;
+                            }
+                            ImageSampler::Default => {} // the engine's: nearest, repeating
+                        }
                     }
                 }
             }
+            // Emission in Blender means it glows: neon, screens, lamp shades.
+            let glow = LinearRgba {
+                alpha: 1.0,
+                ..std.emissive
+            };
+            let glows = glow != LinearRgba::BLACK;
             let h = ps2_materials.add(Ps2Material {
                 texture: std.base_color_texture.clone(),
-                base_color: std.base_color,
-                unlit: std.unlit,
+                base_color: if glows { glow.into() } else { std.base_color },
+                unlit: std.unlit || glows,
                 alpha_mode: std.alpha_mode,
                 ..default()
             });

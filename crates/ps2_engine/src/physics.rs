@@ -26,9 +26,10 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    actor::StopSet,
     anim::AnimatedModel,
+    character::Character,
     level::{LevelObject, ObjectKind, Shape},
-    player::PlayerController,
     shadows::BlobShadowDecal,
     EngineMode,
 };
@@ -40,7 +41,7 @@ impl Plugin for PhysicsPlugin {
         app.add_plugins(PhysicsPlugins::default())
             .init_resource::<CollisionReady>()
             .add_systems(OnEnter(EngineMode::Playing), start_physics)
-            .add_systems(OnExit(EngineMode::Playing), stop_physics)
+            .add_systems(OnExit(EngineMode::Playing), stop_physics.in_set(StopSet::Cleanup))
             .add_systems(FixedLast, count_physics_steps)
             .add_systems(
                 PostUpdate,
@@ -61,6 +62,11 @@ impl Plugin for PhysicsPlugin {
 pub struct WorldCollider {
     pub source: Entity,
 }
+
+/// On every collider: the mesh, prop or character it stands for. Query this with
+/// the entity a `SpatialQuery` hit.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ColliderOwner(pub Entity);
 
 /// Falling this far below its start puts an object (or the player) back there.
 pub const FALL_LIMIT: f32 = 50.0;
@@ -194,7 +200,7 @@ fn build_colliders(
     >,
     parents: Query<&ChildOf>,
     level_objects: Query<(), With<LevelObject>>,
-    players: Query<(), With<PlayerController>>,
+    players: Query<(), With<Character>>,
     props: Query<Option<&PropState>, With<PhysicsProp>>,
 ) {
     for (source, mesh, global) in &new {
@@ -223,6 +229,7 @@ fn build_colliders(
         };
         commands.spawn((
             WorldCollider { source },
+            ColliderOwner(source),
             RigidBody::Static,
             collider,
             global.compute_transform(),
@@ -329,6 +336,7 @@ fn build_props(
                 source,
                 start: *start,
             },
+            ColliderOwner(source),
             RigidBody::Dynamic,
             collider,
             ColliderDensity(prop.mass.max(0.01) / volume),

@@ -9,9 +9,9 @@ set "CARGO=%USERPROFILE%\.cargo\bin\cargo.exe"
 if not exist "%CARGO%" set "CARGO=cargo"
 
 if /i "%~1"=="game" (
-    "%CARGO%" run --example third_person -- %2 %3 %4 %5 %6 %7 %8 %9
+    "%CARGO%" run --bin game -- %2 %3 %4 %5 %6 %7 %8 %9
 ) else if /i "%~1"=="test" (
-    "%CARGO%" test --workspace --lib --bins
+    "%CARGO%" test --workspace --lib --bins --tests
 ) else (
     "%CARGO%" run -p editor -- %*
 )

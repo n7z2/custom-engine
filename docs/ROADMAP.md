@@ -1,6 +1,24 @@
 # Roadmap
 
-Rough order. Each item says where it plugs in.
+## Next up
+
+The goal is in [`FEATURE_COMPLETE.md`](FEATURE_COMPLETE.md). This is the order;
+each is one or two sessions, and each gets a place in the Apartment level.
+
+- [x] Actor classes in code, events, timers, Details class picker
+- [x] Test apartment with real Blender models
+1. [ ] **Flashlight**: spot light, plus baked light on moving objects
+2. [ ] **Sound**: 3D sounds, ambience, sounds on events, footsteps
+3. [ ] **Camera monitors and VHS/CCTV overlay**
+4. [ ] **Use prompt, text on screen, notes**
+5. [ ] **Pick up, inspect, inventory, keys**
+6. [ ] **More event types and conditions**
+7. [ ] **Animated characters** (Mixamo, idle/walk/run)
+8. [ ] **Enemy AI**: navigation, hearing, chase, getting caught
+9. [ ] **Menus, saving, switching levels**
+10. [ ] **Standalone build**
+
+The phases below hold the details and everything beyond that.
 
 ## Phase 0: make it build and feel right
 - [x] First `cargo build`: fix any Bevy 0.16 API drift (see README).
@@ -24,7 +42,7 @@ Rough order. Each item says where it plugs in.
         sun into a small texture and project it onto the ground (MGS2 / SH2);
       - optional stencil shadow volumes for hero characters.
 - [ ] Bake improvements: bounce light (1 bounce from vertex colours), area
-      lights, sky occlusion, multithreaded baking (`bevy::tasks` / rayon),
+      lights, sky occlusion, multithreaded baking,
       bake per level and save colours alongside the level.
 - [ ] Lightmap UV2 option for big flat surfaces where vertex lighting is too
       coarse (some PS2 games mixed both).
@@ -68,8 +86,9 @@ Rough order. Each item says where it plugs in.
 - [ ] Ledge grab.
 - [ ] Lock-on targeting and fixed / rail cameras (Silent Hill, RE, God of War),
       with camera volumes placed in the editor.
-- [ ] Trigger volumes + simple visual scripting or Lua (`mlua`) for events.
-- [ ] Interaction system (doors, pickups, levers), inventory.
+- [x] Trigger volumes and events (`EventZone`), doors.
+- [ ] Lua (`mlua`) scripting.
+- [ ] Pickups, levers, inventory.
 - [ ] Save points / memory-card style save UI.
 - [ ] Dialogue boxes, subtitles, FMV cutscenes (reuse `video.rs` full screen).
 - [ ] Audio: positional SFX, reverb zones, music crossfade (`bevy_kira_audio`).

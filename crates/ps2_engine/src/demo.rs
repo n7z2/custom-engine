@@ -80,6 +80,7 @@ fn primitive(shape: Shape, color: [f32; 3]) -> ObjectKind {
         color: [color[0], color[1], color[2], 1.0],
         texture: None,
         vertex_color_is_lighting: true,
+        glow: false,
     }
 }
 
@@ -96,6 +97,7 @@ pub fn demo_level() -> Level {
             color: [1.0; 4],
             texture: Some(BUILTIN_CHECKER.into()),
             vertex_color_is_lighting: true,
+            glow: false,
         },
     )
     .with_static()];
