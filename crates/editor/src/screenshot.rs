@@ -9,6 +9,8 @@
 //! * `--pick X,Y` simulates a viewport click at render-target pixel X,Y
 //!   (at frame 60), to test selection without a mouse.
 //!
+//! * `--light-shapes` keeps the shapes of lights in the picture.
+//!
 //! The egui panels are drawn after Bevy captures the frame, so captures
 //! contain the 3D game view, not the editor UI.
 
@@ -118,6 +120,7 @@ fn auto_screenshot(
         }
         return;
     };
+    state.game_view = !std::env::args().any(|a| a == "--light-shapes");
     auto.elapsed += 1;
     if auto.requested || auto.elapsed < auto.frames {
         return;

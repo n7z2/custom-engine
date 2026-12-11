@@ -5,6 +5,23 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 12, lights placed in the level
+
+**Done**
+- Tube and spot lights next to point lights, baked or dynamic, with a shadow
+  switch. The editor draws their shapes, a click selects one, G hides them.
+- Baked light bounces once, using each surface's average colour.
+- Apartment: ambient and sun are 0. Each neon bar has one tube light, the
+  moonlight is a spot outside the window, and each room has a weak fill light.
+  Looks nearly the same as before, with lighter shadows from the bounce.
+- Baking takes 0.8 s.
+
+**Unverified / limits**
+- Not run on Windows or by hand; checked with screenshots and tests.
+- Dynamic lights don't cast shadows or bounce (the flickering kitchen tube, TV).
+
+**Next:** sound.
+
 ## 2026-12-11: Session 11, texture sharpness test
 
 **Done**

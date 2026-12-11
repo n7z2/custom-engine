@@ -50,6 +50,8 @@ pub struct ContentEntry {
 
 #[derive(Resource, Default)]
 pub struct EditorState {
+    /// Draw only what the game draws, without the shapes of lights (G).
+    pub game_view: bool,
     pub selected: Option<Entity>,
     pub viewport_hovered: bool,
     pub bottom_tab: BottomTab,
@@ -250,13 +252,33 @@ pub fn ui_menu_bar(
                     vertex_color_is_lighting: true,
                     glow: false,
                 };
-                let items: [(&str, LevelObjectData); 10] = [
+                let lamp = |length| ObjectKind::PointLight {
+                    color: [1.0, 0.85, 0.6],
+                    intensity: 1.5,
+                    range: 6.0,
+                    mode: LightMobility::Baked,
+                    length,
+                    shadows: true,
+                };
+                let spot = ObjectKind::SpotLight {
+                    color: [1.0, 0.85, 0.6],
+                    intensity: 3.0,
+                    range: 8.0,
+                    angle: 35.0,
+                    mode: LightMobility::Baked,
+                    shadows: true,
+                };
+                let down = Transform::from_translation(at + Vec3::Y * 2.5)
+                    .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+                let items: [(&str, LevelObjectData); 12] = [
                     ("Cube", LevelObjectData::new("Cube", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Cuboid { size: [1.0; 3] })).with_static()),
                     ("Plane (subdivided)", LevelObjectData::new("Plane", tf, prim(Shape::Plane { size: [10.0, 10.0], subdivisions: 19 })).with_static()),
                     ("Sphere", LevelObjectData::new("Sphere", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Sphere { radius: 0.5 })).with_static()),
                     ("Crate (physics)", LevelObjectData::new("Crate", tf.with_translation(at + Vec3::Y * 0.4), wood).with_blob_shadow().with_physics(30.0)),
                     ("Barrel (physics)", LevelObjectData::new("Barrel", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Cylinder { radius: 0.35, height: 1.0 })).with_blob_shadow().with_physics(40.0)),
-                    ("Point Light", LevelObjectData::new("Point Light", tf.with_translation(at + Vec3::Y * 2.0), ObjectKind::PointLight { color: [1.0, 0.85, 0.6], intensity: 1.5, range: 8.0, mode: LightMobility::Dynamic })),
+                    ("Point Light", LevelObjectData::new("Point Light", tf.with_translation(at + Vec3::Y * 2.0), lamp(0.0))),
+                    ("Tube Light (light bar, neon)", LevelObjectData::new("Tube Light", tf.with_translation(at + Vec3::Y * 2.0), lamp(1.2))),
+                    ("Spot Light", LevelObjectData::new("Spot Light", down, spot)),
                     ("TV (test pattern)", LevelObjectData::new("TV", tf, ObjectKind::Tv { video: None })),
                     ("Person (placeholder)", LevelObjectData::new("Person", tf, ObjectKind::Mannequin).with_blob_shadow()),
                     ("Player", LevelObjectData::new("Player", tf, ObjectKind::Player).with_blob_shadow()),
@@ -279,7 +301,7 @@ pub fn ui_menu_bar(
                 ui.label(
                     "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
                      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
-                     F: focus selected   Delete: delete selected   F12: screenshot\n\
+                     F: focus selected   G: hide light shapes   Delete: delete selected   F12: screenshot\n\
                      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
                      Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop",
                 );
@@ -702,8 +724,10 @@ pub fn ui_details(
                 }
 
                 // Light
-                if let Ok(mut light) = lights.get_mut(entity) {
-                    egui::CollapsingHeader::new("Point Light (per-vertex)")
+                if let Ok(mut placed) = lights.get_mut(entity) {
+                    let mut light = placed.clone();
+                    egui::CollapsingHeader::new(if light.angle.is_some() { "Spot Light" } else { "Point / Tube Light" })
+                        .id_salt("light")
                         .default_open(true)
                         .show(ui, |ui| {
                             egui::Grid::new("light_grid").num_columns(2).show(ui, |ui| {
@@ -713,6 +737,19 @@ pub fn ui_details(
                                 ui.end_row();
                                 ui.label("Range");
                                 ui.add(egui::DragValue::new(&mut light.range).speed(0.1).range(0.1..=500.0));
+                                ui.end_row();
+                                // A light is a bulb, a tube or a cone.
+                                if let Some(angle) = &mut light.angle {
+                                    ui.label("Cone angle");
+                                    ui.add(egui::DragValue::new(angle).speed(0.5).range(1.0..=89.0).suffix("°"));
+                                } else {
+                                    ui.label("Tube length").on_hover_text("0 = a bulb. Along the X axis.");
+                                    ui.add(egui::DragValue::new(&mut light.length).speed(0.02).range(0.0..=50.0).suffix(" m"));
+                                }
+                                ui.end_row();
+                                ui.label("Shadows");
+                                ui.checkbox(&mut light.shadows, "baked only")
+                                    .on_hover_text("Off: a soft fill light that goes through everything");
                                 ui.end_row();
                                 ui.label("Mobility");
                                 let current = light.mode;
@@ -727,6 +764,7 @@ pub fn ui_details(
                             });
                             ui.small("Baked lights need a re-bake (Build > Bake Vertex Lighting).");
                         });
+                    placed.set_if_neq(light);
                 }
 
                 // Animation
@@ -867,7 +905,8 @@ fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
         ui.checkbox(&mut env.dither, "4x4 ordered");
         ui.end_row();
     });
-    ui.small("Sun / ambient changes affect baked meshes after a re-bake.");
+    ui.small("Sun and ambient light everything at once. For full control set both to 0 and place lights.");
+    ui.small("Changes affect baked meshes after a re-bake.");
 }
 
 // ---------------------------------------------------------------------------

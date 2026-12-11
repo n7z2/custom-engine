@@ -31,7 +31,8 @@ fn main() {
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
         .init_resource::<gizmo::GizmoSettings>()
-        .add_systems(Startup, setup_editor)
+        .init_gizmo_group::<gizmo::LightShapes>()
+        .add_systems(Startup, (setup_editor, gizmo::setup_light_shapes))
         .add_systems(Update, ui::remember_last_level)
         .add_systems(
             EguiContextPass,
@@ -53,6 +54,7 @@ fn main() {
                 gizmo::gizmo_hotkeys,
                 gizmo::process_viewport_pick,
                 gizmo::draw_selection_bounds,
+                gizmo::draw_lights,
                 ui::save_shortcut,
             )
                 .run_if(in_state(EngineMode::Editing)),

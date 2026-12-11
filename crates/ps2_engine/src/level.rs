@@ -293,6 +293,22 @@ pub enum ObjectKind {
         intensity: f32,
         range: f32,
         mode: LightMobility,
+        /// Metres along X, for light bars and neon tubes.
+        #[serde(default)]
+        length: f32,
+        #[serde(default = "default_true")]
+        shadows: bool,
+    },
+    /// Shines along the object's forward direction (-Z).
+    SpotLight {
+        color: [f32; 3],
+        intensity: f32,
+        range: f32,
+        /// Degrees from the middle of the cone to its edge.
+        angle: f32,
+        mode: LightMobility,
+        #[serde(default = "default_true")]
+        shadows: bool,
     },
     /// A TV; `video` is a path relative to `assets/` or `None` for the test pattern.
     Tv { video: Option<String> },
@@ -483,23 +499,14 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
                 .entity_mut(id)
                 .insert((Mesh3d(mesh), MeshMaterial3d(material)));
         }
-        ObjectKind::PointLight {
-            color,
-            intensity,
-            range,
-            mode,
-        } => {
-            world.entity_mut(id).insert(Ps2PointLight {
-                color: from_srgb3(*color),
-                intensity: *intensity,
-                range: *range,
-                mode: *mode,
-            });
+        ObjectKind::PointLight { .. } | ObjectKind::SpotLight { .. } => {
+            let light = light_from_kind(&data.kind).unwrap_or_default();
             if data.flicker {
                 world.entity_mut(id).insert(DemoFlicker {
-                    base_intensity: *intensity,
+                    base_intensity: light.intensity,
                 });
             }
+            world.entity_mut(id).insert(light);
         }
         ObjectKind::Tv { video } => {
             let source = match video {
@@ -621,6 +628,29 @@ pub fn replace_level(world: &mut World, level: &Level) {
     }
 }
 
+fn light_from_kind(kind: &ObjectKind) -> Option<Ps2PointLight> {
+    match *kind {
+        ObjectKind::PointLight { color, intensity, range, mode, length, shadows } => {
+            let color = from_srgb3(color);
+            Some(Ps2PointLight { color, intensity, range, mode, length, angle: None, shadows })
+        }
+        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows } => {
+            let (color, angle) = (from_srgb3(color), Some(angle));
+            Some(Ps2PointLight { color, intensity, range, mode, length: 0.0, angle, shadows })
+        }
+        _ => None,
+    }
+}
+
+fn light_to_kind(light: &Ps2PointLight, intensity: f32) -> ObjectKind {
+    let Ps2PointLight { range, mode, length, shadows, .. } = *light;
+    let color = srgb3(light.color);
+    match light.angle {
+        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows },
+        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows },
+    }
+}
+
 /// Current state of one level object, or `None` if it isn't one.
 pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
     let mut kind = entity.get::<LevelObject>()?.0.clone();
@@ -629,14 +659,10 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
     let flicker = entity.get::<DemoFlicker>();
 
     // Lights may have been edited in the Details panel.
-    if let (ObjectKind::PointLight { .. }, Some(l)) = (&kind, entity.get::<Ps2PointLight>()) {
-        kind = ObjectKind::PointLight {
-            color: srgb3(l.color),
-            // The flicker animates `intensity`; store the steady value.
-            intensity: flicker.map_or(l.intensity, |f| f.base_intensity),
-            range: l.range,
-            mode: l.mode,
-        };
+    if let Some(light) = entity.get::<Ps2PointLight>() {
+        // The flicker animates `intensity`; store the steady value.
+        let intensity = flicker.map_or(light.intensity, |f| f.base_intensity);
+        kind = light_to_kind(light, intensity);
     }
     // Same for orbiting objects: the position is animated.
     if let Some(o) = orbit {
@@ -673,10 +699,8 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     let Some(current) = world.get_entity(id).ok().and_then(object_data) else {
         return false;
     };
-    let both_lights = matches!(
-        (&current.kind, &data.kind),
-        (ObjectKind::PointLight { .. }, ObjectKind::PointLight { .. })
-    );
+    let both_lights =
+        light_from_kind(&current.kind).is_some() && light_from_kind(&data.kind).is_some();
     if !(both_lights || current.kind == data.kind)
         || current.orbit != data.orbit
         || current.flicker != data.flicker
@@ -707,19 +731,8 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
         Some(actor) => entity.insert(actor.clone()),
         None => entity.remove::<ActorData>(),
     };
-    if let ObjectKind::PointLight {
-        color,
-        intensity,
-        range,
-        mode,
-    } = data.kind
-    {
-        entity.insert(Ps2PointLight {
-            color: from_srgb3(color),
-            intensity,
-            range,
-            mode,
-        });
+    if let Some(light) = light_from_kind(&data.kind) {
+        entity.insert(light);
     }
     true
 }
@@ -817,6 +830,26 @@ mod tests {
             assert_eq!(a.kind, b.kind);
             assert_eq!(a.static_geometry, b.static_geometry);
             assert_eq!(a.transform.translation, b.transform.translation);
+        }
+    }
+
+    #[test]
+    fn lights_keep_their_settings() {
+        // Written before lights had a length and a shadow switch.
+        let old = "PointLight(color: (1.0, 1.0, 1.0), intensity: 1.0, range: 5.0, mode: Baked)";
+        let mut kind: ObjectKind = ron::from_str(old).unwrap();
+        let ObjectKind::PointLight { length, shadows, .. } = &mut kind else {
+            panic!("{kind:?}");
+        };
+        assert_eq!((*length, *shadows), (0.0, true));
+        (*length, *shadows) = (2.0, false);
+
+        let spot = "SpotLight(color: (0.0, 0.0, 1.0), intensity: 2.0, range: 5.0, angle: 30.0, mode: Dynamic)";
+        for kind in [kind, ron::from_str(spot).unwrap()] {
+            let mut world = World::new();
+            let id = world.spawn(light_from_kind(&kind).unwrap()).id();
+            let light = world.get::<Ps2PointLight>(id).unwrap();
+            assert_eq!(light_to_kind(light, light.intensity), kind);
         }
     }
 }

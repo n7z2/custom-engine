@@ -154,14 +154,68 @@ pub enum LightMobility {
     Both,
 }
 
-/// A point light evaluated per vertex by [`Ps2Material`].
-#[derive(Component, Clone, Debug, Reflect)]
+/// A light placed in the level: a bulb, a tube (`length`) or a spot (`angle`).
+/// Baked into static geometry, or evaluated per vertex by [`Ps2Material`].
+#[derive(Component, Clone, Debug, PartialEq, Reflect)]
 #[require(Transform, Visibility)]
 pub struct Ps2PointLight {
     pub color: Color,
     pub intensity: f32,
     pub range: f32,
     pub mode: LightMobility,
+    /// Metres along the object's X axis, for light bars and neon tubes.
+    pub length: f32,
+    /// A spot light shines along the object's forward direction (-Z). Degrees
+    /// from the middle of the cone to its edge; `None` shines all around.
+    pub angle: Option<f32>,
+    /// Whether things cast shadows in it. Only for baked lights: dynamic ones
+    /// never do.
+    pub shadows: bool,
+}
+
+/// [`Ps2PointLight`] ready for calculations.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lamp {
+    pub position: Vec3,
+    /// From the middle to one end.
+    pub axis: Vec3,
+    pub forward: Vec3,
+    /// Linear, times intensity.
+    pub color: Vec3,
+    pub range: f32,
+    /// Cosine of the cone's edge; below -1 for no cone.
+    pub edge: f32,
+    pub shadows: bool,
+}
+
+impl Lamp {
+    pub fn new(light: &Ps2PointLight, transform: &GlobalTransform) -> Self {
+        let (_, rotation, position) = transform.to_scale_rotation_translation();
+        Self {
+            position,
+            axis: rotation * Vec3::X * light.length / 2.0,
+            forward: rotation * Vec3::NEG_Z,
+            color: linear_rgb(light.color) * light.intensity,
+            range: light.range,
+            edge: light.angle.map_or(-2.0, |angle| angle.to_radians().cos()),
+            shadows: light.shadows,
+        }
+    }
+
+    /// Light that reaches a point `offset` away from the lamp, if nothing is in
+    /// the way. Same as in `ps2_vertex_lit.wgsl`.
+    pub fn reaching(&self, offset: Vec3) -> Vec3 {
+        let distance = offset.length();
+        let fade = (1.0 - distance / self.range).max(0.0);
+        let mut cone = 1.0;
+        if self.edge >= -1.0 {
+            let along = offset.dot(self.forward) / distance.max(1e-4);
+            let inside = ((along - self.edge) / (1.0 - self.edge).max(1e-4)).clamp(0.0, 1.0);
+            let t = (inside / 0.7).min(1.0);
+            cone = t * t * (3.0 - 2.0 * t);
+        }
+        self.color * fade * fade * cone
+    }
 }
 
 impl Default for Ps2PointLight {
@@ -171,11 +225,15 @@ impl Default for Ps2PointLight {
             intensity: 1.5,
             range: 8.0,
             mode: LightMobility::Dynamic,
+            length: 0.0,
+            angle: None,
+            shadows: true,
         }
     }
 }
 
-/// A cone of light along the object's forward direction (-Z), evaluated per
+/// The player's flashlight; for lamps in a level use [`Ps2PointLight`]. A cone
+/// of light along the object's forward direction (-Z), evaluated per
 /// pixel so its edge stays round on big triangles. Only one is drawn at a time.
 /// Like the dynamic point lights it shines through walls.
 #[derive(Component, Clone, Debug, Reflect)]
@@ -233,6 +291,8 @@ mod uniform {
         pub fog_params: Vec4,
         pub point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
         pub point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+        pub point_axis: [Vec4; MAX_DYNAMIC_LIGHTS],
+        pub point_dir: [Vec4; MAX_DYNAMIC_LIGHTS],
         /// Position, range.
         pub spot_pos: Vec4,
         /// Direction it shines, cosine of the cone's edge.
@@ -300,6 +360,8 @@ struct FrameLighting {
     fog_params: Vec4,
     point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
     point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+    point_axis: [Vec4; MAX_DYNAMIC_LIGHTS],
+    point_dir: [Vec4; MAX_DYNAMIC_LIGHTS],
     spot_pos: Vec4,
     spot_dir: Vec4,
     spot_color: Vec4,
@@ -328,6 +390,8 @@ fn build_uniform(frame: &FrameLighting, mat: &Ps2Material) -> Ps2MaterialUniform
         fog_params: frame.fog_params,
         point_pos: frame.point_pos,
         point_color: frame.point_color,
+        point_axis: frame.point_axis,
+        point_dir: frame.point_dir,
         spot_pos: frame.spot_pos,
         spot_dir: frame.spot_dir,
         spot_color: frame.spot_color,
@@ -357,6 +421,8 @@ fn sync_material_uniforms(
     }
     let mut point_pos = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut point_color = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
+    let mut point_axis = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
+    let mut point_dir = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut count = 0usize;
     for (light, transform, visibility) in &lights {
         if !visibility.get() || light.mode == LightMobility::Baked {
@@ -365,8 +431,11 @@ fn sync_material_uniforms(
         if count >= MAX_DYNAMIC_LIGHTS {
             break;
         }
-        point_pos[count] = transform.translation().extend(light.range);
-        point_color[count] = (linear_rgb(light.color) * light.intensity).extend(1.0);
+        let lamp = Lamp::new(light, transform);
+        point_pos[count] = lamp.position.extend(lamp.range);
+        point_color[count] = lamp.color.extend(1.0);
+        point_axis[count] = lamp.axis.extend(0.0);
+        point_dir[count] = lamp.forward.extend(lamp.edge);
         count += 1;
     }
 
@@ -384,6 +453,8 @@ fn sync_material_uniforms(
         ),
         point_pos,
         point_color,
+        point_axis,
+        point_dir,
         spot_pos,
         spot_dir,
         spot_color,
@@ -617,5 +688,18 @@ mod tests {
         assert_eq!(read(&["game", "--res", "640x448"]), UVec2::new(640, 448));
         assert_eq!(read(&["game", "--res", "big"]), usual);
         assert_eq!(read(&["game", "--res", "0x0"]), usual);
+    }
+
+    #[test]
+    fn spot_lights_shine_forward_only() {
+        let spot = Ps2PointLight { angle: Some(30.0), intensity: 1.0, ..default() };
+        let lamp = Lamp::new(&spot, &GlobalTransform::IDENTITY);
+        assert!(lamp.reaching(Vec3::NEG_Z).x > 0.5);
+        assert_eq!(lamp.reaching(Vec3::Z), Vec3::ZERO);
+        assert_eq!(lamp.reaching(Vec3::new(1.0, 0.0, -1.0)), Vec3::ZERO, "45 degrees off");
+        assert_eq!(lamp.reaching(Vec3::NEG_Z * 100.0), Vec3::ZERO, "too far");
+
+        let bulb = Lamp::new(&default(), &GlobalTransform::IDENTITY);
+        assert_eq!(bulb.reaching(Vec3::Z), bulb.reaching(Vec3::NEG_Z));
     }
 }

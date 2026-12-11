@@ -15,7 +15,7 @@ use std::time::Instant;
 use avian3d::parry::{
     math::Point,
     query::{Ray, RayCast},
-    shape::TriMesh,
+    shape::{FeatureId, TriMesh},
 };
 use bevy::{
     math::Affine3A,
@@ -24,7 +24,9 @@ use bevy::{
     tasks::{ComputeTaskPool, ParallelSlice},
 };
 
-use crate::render::{linear_rgb, LightMobility, Ps2Environment, Ps2PointLight};
+use crate::render::{
+    linear_rgb, Lamp, LightMobility, Ps2Environment, Ps2Material, Ps2PointLight,
+};
 
 pub struct BakePlugin;
 
@@ -66,6 +68,10 @@ pub struct BakeSettings {
     /// How far around a vertex they start, in metres: about the distance
     /// between vertices.
     pub shadow_spread: f32,
+    /// Rays per vertex to collect light reflected by other surfaces (0 = off).
+    pub bounce_samples: u32,
+    /// 1 is realistic; more fills dark corners.
+    pub bounce_strength: f32,
     /// Size of the lamps, in metres. Larger is softer.
     pub light_radius: f32,
     pub bake_on_startup: bool,
@@ -81,6 +87,8 @@ impl Default for BakeSettings {
             shadow_samples: 24,
             shadow_spread: 0.18,
             light_radius: 0.1,
+            bounce_samples: 64,
+            bounce_strength: 1.0,
             bake_on_startup: true,
         }
     }
@@ -153,12 +161,22 @@ fn bake_countdown(
     mut countdown: ResMut<BakeCountdown>,
     mut requests: EventWriter<BakeLightingRequest>,
     models: Query<&SceneRoot, (With<StaticGeometry>, Without<Children>)>,
+    materials: Query<&MeshMaterial3d<Ps2Material>, With<StaticGeometry>>,
+    assets: Res<Assets<Ps2Material>>,
     server: Res<AssetServer>,
 ) {
     let failed = |model: &SceneRoot| {
         server.get_load_state(&model.0).is_some_and(|s| s.is_failed())
     };
     if countdown.0.is_some() && models.iter().any(|model| !failed(model)) {
+        return;
+    }
+    // Their colour is needed for reflected light.
+    let texture_loading = |material: &MeshMaterial3d<Ps2Material>| {
+        let texture = assets.get(&material.0).and_then(|m| m.texture.as_ref());
+        texture.is_some_and(|t| server.get_load_state(t).is_some_and(|s| s.is_loading()))
+    };
+    if countdown.0.is_some() && materials.iter().any(texture_loading) {
         return;
     }
     match countdown.0 {
@@ -174,7 +192,11 @@ fn bake_countdown(
 /// Every static triangle in the level, for asking whether something is in the
 /// way. Exists after the first bake.
 #[derive(Resource)]
-pub struct StaticOccluders(Option<TriMesh>);
+pub struct StaticOccluders {
+    mesh: Option<TriMesh>,
+    /// Light each vertex gives off again, in the order of `mesh`.
+    bounced: Vec<Vec3>,
+}
 
 impl StaticOccluders {
     pub(crate) fn new<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A)>) -> Self {
@@ -194,14 +216,34 @@ impl StaticOccluders {
             triangles.extend(triangles_of(mesh, positions.len()).map(|t| t.map(|i| i + first)));
         }
         // `TriMesh` doesn't allow an empty one.
-        Self((!triangles.is_empty()).then(|| TriMesh::new(points, triangles)))
+        Self {
+            mesh: (!triangles.is_empty()).then(|| TriMesh::new(points, triangles)),
+            bounced: Vec::new(),
+        }
     }
 
     pub fn hit_within(&self, origin: Vec3, dir: Vec3, max_distance: f32) -> bool {
         let ray = Ray::new(origin.to_array().into(), dir.to_array().into());
-        self.0
+        self.mesh
             .as_ref()
             .is_some_and(|mesh| mesh.intersects_local_ray(&ray, max_distance))
+    }
+
+    /// Light coming from direction `dir` off the first surface there, or `None`
+    /// if there's only sky.
+    pub fn bounced_light(&self, origin: Vec3, dir: Vec3) -> Option<Vec3> {
+        let mesh = self.mesh.as_ref()?;
+        let ray = Ray::new(origin.to_array().into(), dir.to_array().into());
+        let hit = mesh.cast_local_ray_and_get_normal(&ray, 1.0e4, false)?;
+        let FeatureId::Face(face) = hit.feature else {
+            return Some(Vec3::ZERO);
+        };
+        // Back sides are numbered after all the front ones: nothing to see.
+        let Some(triangle) = mesh.indices().get(face as usize) else {
+            return Some(Vec3::ZERO);
+        };
+        let at = |i: u32| self.bounced.get(i as usize).copied().unwrap_or_default();
+        Some((at(triangle[0]) + at(triangle[1]) + at(triangle[2])) / 3.0)
     }
 }
 
@@ -273,12 +315,51 @@ fn turn_diagonals(mesh: &mut Mesh, light: &[f32], normals: &[[f32; 3]]) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Average colour of a material, linear.
+fn average_color(material: &Ps2Material, images: &Assets<Image>) -> Vec3 {
+    // The last mipmap is a single pixel.
+    let texture = material
+        .texture
+        .as_ref()
+        .and_then(|texture| images.get(texture))
+        .filter(|image| image.texture_descriptor.mip_level_count > 1)
+        .and_then(|image| image.data.as_ref()?.last_chunk::<4>())
+        .map_or(Vec3::ONE, |p| linear_rgb(Color::srgb_u8(p[0], p[1], p[2])));
+    linear_rgb(material.base_color) * texture
+}
+
+/// One mesh on its way through the baker.
+struct Surface {
+    entity: Entity,
+    mesh: Handle<Mesh>,
+    normals: Vec<[f32; 3]>,
+    /// Where rays start, and the normal there, in the world.
+    vertices: Vec<(Vec3, Vec3)>,
+    color: Vec3,
+}
+
+/// Spreads work over all processor cores.
+fn per_vertex(surface: &Surface, light: impl Fn(Vec3, Vec3) -> Vec3 + Sync) -> Vec<Vec3> {
+    let pool = ComputeTaskPool::get_or_init(Default::default);
+    surface
+        .vertices
+        .par_chunk_map(pool, 64, |_, chunk| {
+            chunk.iter().map(|(at, normal)| light(*at, *normal)).collect::<Vec<_>>()
+        })
+        .concat()
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn bake_vertex_lighting(
     mut commands: Commands,
     mut requests: EventReader<BakeLightingRequest>,
     meshes: Res<Assets<Mesh>>,
-    statics: Query<(Entity, &Mesh3d, &GlobalTransform), With<StaticGeometry>>,
+    materials: Res<Assets<Ps2Material>>,
+    images: Res<Assets<Image>>,
+    statics: Query<
+        (Entity, &Mesh3d, &GlobalTransform, Option<&MeshMaterial3d<Ps2Material>>),
+        With<StaticGeometry>,
+    >,
     lights: Query<(&Ps2PointLight, &GlobalTransform)>,
     env: Res<Ps2Environment>,
     settings: Res<BakeSettings>,
@@ -289,146 +370,161 @@ fn bake_vertex_lighting(
     }
     requests.clear();
     let start = Instant::now();
+    let bias = settings.shadow_bias;
 
     // Only static geometry occludes.
-    let occluders = StaticOccluders::new(
+    let mut occluders = StaticOccluders::new(
         statics
             .iter()
-            .filter_map(|(_, mesh, transform)| Some((meshes.get(&mesh.0)?, transform.affine()))),
+            .filter_map(|(_, mesh, transform, _)| Some((meshes.get(&mesh.0)?, transform.affine()))),
     );
+    // The same meshes in the same order.
+    let surfaces: Vec<Surface> = statics
+        .iter()
+        .filter_map(|(entity, mesh3d, transform, material)| {
+            let mesh = meshes.get(&mesh3d.0)?;
+            let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            else {
+                return None;
+            };
+            let normals = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+                Some(VertexAttributeValues::Float32x3(n)) => n.clone(),
+                _ => vec![[0.0, 1.0, 0.0]; positions.len()],
+            };
+            let affine = transform.affine();
+            let world: Vec<Vec3> = positions
+                .iter()
+                .map(|p| affine.transform_point3(Vec3::from(*p)))
+                .collect();
+            let steps = steps_inward(&world, triangles_of(mesh, world.len()));
+            let vertices = world
+                .into_iter()
+                .zip(steps)
+                .zip(&normals)
+                .map(|((at, step), n)| {
+                    let normal = affine.matrix3.mul_vec3(Vec3::from(*n));
+                    let normal = normal.try_normalize().unwrap_or(Vec3::Y);
+                    (at + step + normal * bias, normal)
+                })
+                .collect();
+            let color = material
+                .and_then(|m| materials.get(&m.0))
+                .map_or(Vec3::ONE, |m| average_color(m, &images));
+            Some(Surface { entity, mesh: mesh3d.0.clone(), normals, vertices, color })
+        })
+        .collect();
 
-    let baked_lights: Vec<(Vec3, Vec3, f32)> = lights
+    let lamps: Vec<Lamp> = lights
         .iter()
         .filter(|(l, _)| l.mode != LightMobility::Dynamic)
-        .map(|(l, t)| (t.translation(), linear_rgb(l.color) * l.intensity, l.range))
+        .map(|(l, t)| Lamp::new(l, t))
         .collect();
     let to_sun = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
     let sun = linear_rgb(env.sun_color) * env.sun_intensity;
     let ambient = linear_rgb(env.ambient_color) * env.ambient_intensity;
-    let ao_dirs = hemisphere_dirs(settings.ao_samples);
-    let bias = settings.shadow_bias;
+    let ao_dirs = hemisphere_dirs(if ambient == Vec3::ZERO { 0 } else { settings.ao_samples });
     let spread = disc(settings.shadow_samples.max(1));
+    let samples = spread.len() as f32;
 
-    let mut mesh_count = 0;
-    let mut vertex_count = 0;
+    // Light straight from the lamps and the sun.
+    let direct: Vec<Vec<Vec3>> = surfaces
+        .iter()
+        .map(|surface| {
+            per_vertex(surface, |origin, normal| {
+                // Where shadow rays start: around the vertex, but not past a
+                // wall it touches.
+                let (t, b) = normal.any_orthonormal_pair();
+                let starts: Vec<Vec3> = spread
+                    .iter()
+                    .map(|p| {
+                        let offset = (t * p.x + b * p.y) * settings.shadow_spread;
+                        let length = offset.length();
+                        if occluders.hit_within(origin, offset / length, length + bias) {
+                            origin
+                        } else {
+                            origin + offset
+                        }
+                    })
+                    .collect();
 
-    for (entity, mesh3d, transform) in &statics {
-        let Some(mesh) = meshes.get(&mesh3d.0) else {
-            continue;
-        };
-        let Some(VertexAttributeValues::Float32x3(positions)) =
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-        else {
-            continue;
-        };
-        let normals: Vec<[f32; 3]> = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
-            Some(VertexAttributeValues::Float32x3(n)) => n.clone(),
-            _ => vec![[0.0, 1.0, 0.0]; positions.len()],
-        };
-        let affine = transform.affine();
+                let mut light = Vec3::ZERO;
+                let facing = normal.dot(to_sun);
+                if facing > 0.0 && sun != Vec3::ZERO {
+                    let blocked =
+                        starts.iter().filter(|s| occluders.hit_within(**s, to_sun, 1.0e4)).count();
+                    light += sun * facing * (1.0 - blocked as f32 / samples);
+                }
+                for lamp in &lamps {
+                    if (lamp.position - origin).length() > lamp.range + lamp.axis.length() {
+                        continue;
+                    }
+                    let (lt, lb) =
+                        (lamp.position - origin).normalize_or(Vec3::Y).any_orthonormal_pair();
+                    for (i, start) in starts.iter().enumerate() {
+                        // Spread over the lamp, in another order than the starts
+                        // so the two don't line up.
+                        let j = (i * 7 + 3) % starts.len();
+                        let p = spread[j] * settings.light_radius;
+                        let along = (j as f32 + 0.5) / samples * 2.0 - 1.0;
+                        let source = lamp.position + lamp.axis * along + lt * p.x + lb * p.y;
 
-        let world: Vec<Vec3> = positions
-            .iter()
-            .map(|p| affine.transform_point3(Vec3::from(*p)))
-            .collect();
-        let steps = steps_inward(&world, triangles_of(mesh, world.len()));
+                        let facing = normal.dot((source - origin).normalize_or_zero());
+                        if facing <= 0.0 {
+                            continue;
+                        }
+                        let way = source - *start;
+                        let length = way.length().max(1e-4);
+                        if lamp.shadows && occluders.hit_within(*start, way / length, length - bias) {
+                            continue;
+                        }
+                        light += lamp.reaching(origin - source) * facing / samples;
+                    }
+                }
+                light
+            })
+        })
+        .collect();
 
-        let vertices: Vec<_> = world.into_iter().zip(steps).zip(normals.iter()).collect();
-        let light_at = |((wp, step), n): &((Vec3, Vec3), &[f32; 3])| {
-            let wn = affine
-                .matrix3
-                .mul_vec3(Vec3::from(**n))
-                .try_normalize()
-                .unwrap_or(Vec3::Y);
-            let origin = *wp + *step + wn * bias;
-
-            // Ambient occlusion.
-            let mut ao = 1.0;
+    // Light reflected once by everything else, and what's left of the ambient.
+    occluders.bounced = surfaces
+        .iter()
+        .zip(&direct)
+        .flat_map(|(surface, light)| light.iter().map(|l| *l * surface.color))
+        .collect();
+    let bounce_dirs = hemisphere_dirs(settings.bounce_samples);
+    for (surface, direct) in surfaces.iter().zip(&direct) {
+        let indirect = per_vertex(surface, |origin, normal| {
+            let (t, b) = normal.any_orthonormal_pair();
+            let turn = |d: &Vec3| t * d.x + b * d.y + normal * d.z;
+            let mut light = ambient;
             if !ao_dirs.is_empty() {
-                let (t, b) = wn.any_orthonormal_pair();
                 let occluded = ao_dirs
                     .iter()
-                    .filter(|d| {
-                        let dir = t * d.x + b * d.y + wn * d.z;
-                        occluders.hit_within(origin, dir, settings.ao_distance)
-                    })
+                    .filter(|d| occluders.hit_within(origin, turn(d), settings.ao_distance))
                     .count();
-                ao = 1.0 - settings.ao_strength * occluded as f32 / ao_dirs.len() as f32;
+                light *= 1.0 - settings.ao_strength * occluded as f32 / ao_dirs.len() as f32;
             }
-            let mut light = ambient * ao;
-
-            // Where shadow rays start: around the vertex, but not past a
-            // wall it touches.
-            let (t, b) = wn.any_orthonormal_pair();
-            let starts: Vec<Vec3> = spread
-                .iter()
-                .map(|p| {
-                    let offset = (t * p.x + b * p.y) * settings.shadow_spread;
-                    let length = offset.length();
-                    if occluders.hit_within(origin, offset / length, length + bias) {
-                        origin
-                    } else {
-                        origin + offset
-                    }
-                })
-                .collect();
-            // Share of rays that arrive; `end` gives a ray's direction and length.
-            let visible = |end: &dyn Fn(usize, Vec3) -> (Vec3, f32)| {
-                let arrived = starts.iter().enumerate().filter(|(i, start)| {
-                    let (dir, length) = end(*i, **start);
-                    !occluders.hit_within(**start, dir, length)
-                });
-                arrived.count() as f32 / starts.len() as f32
-            };
-
-            // Sun.
-            let ndl = wn.dot(to_sun);
-            if ndl > 0.0 {
-                light += sun * ndl * visible(&|_, _| (to_sun, 1.0e4));
-            }
-
-            // Baked point lights.
-            for (lp, lc, range) in &baked_lights {
-                let to_light = *lp - origin;
-                let d = to_light.length();
-                if d >= *range || d < 1e-4 {
-                    continue;
-                }
-                let dir = to_light / d;
-                let ndl = wn.dot(dir);
-                if ndl <= 0.0 {
-                    continue;
-                }
-                let atten = (1.0 - d / range).clamp(0.0, 1.0);
-                // The lamp as a disc facing the vertex. Another order than the
-                // starts, so the two don't line up.
-                let (lt, lb) = dir.any_orthonormal_pair();
-                let seen = visible(&|i, start| {
-                    let p = spread[(i * 7 + 3) % spread.len()] * settings.light_radius;
-                    let way = *lp + lt * p.x + lb * p.y - start;
-                    let length = way.length().max(1e-4);
-                    (way / length, length - bias)
-                });
-                light += *lc * ndl * atten * atten * seen;
-            }
-
-            let light = light.min(Vec3::splat(2.0));
-            [light.x, light.y, light.z, 1.0]
-        };
-        // On all processor cores.
-        let pool = ComputeTaskPool::get_or_init(Default::default);
-        let colors: Vec<[f32; 4]> = vertices
-            .par_chunk_map(pool, 64, |_, chunk| chunk.iter().map(light_at).collect::<Vec<_>>())
-            .concat();
-
-        vertex_count += colors.len();
-        mesh_count += 1;
+            let reflected: Vec3 =
+                bounce_dirs.iter().filter_map(|d| occluders.bounced_light(origin, turn(d))).sum();
+            light + reflected * settings.bounce_strength / bounce_dirs.len().max(1) as f32
+        });
+        let colors: Vec<[f32; 4]> = direct
+            .iter()
+            .zip(indirect)
+            .map(|(direct, indirect)| {
+                (*direct + indirect).min(Vec3::splat(2.0)).extend(1.0).to_array()
+            })
+            .collect();
 
         // Meshes are often shared (instanced) – give each baked entity its own copy.
-        let mut baked = mesh.clone();
+        let Some(mut baked) = meshes.get(&surface.mesh).cloned() else {
+            continue;
+        };
         let brightness: Vec<f32> = colors.iter().map(|c| c[0] + c[1] + c[2]).collect();
-        turn_diagonals(&mut baked, &brightness, &normals);
+        turn_diagonals(&mut baked, &brightness, &surface.normals);
         baked.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+        let entity = surface.entity;
         commands.queue(move |world: &mut World| {
             let handle = world.resource_mut::<Assets<Mesh>>().add(baked);
             if let Ok(mut e) = world.get_entity_mut(entity) {
@@ -436,6 +532,8 @@ fn bake_vertex_lighting(
             }
         });
     }
+    let mesh_count = surfaces.len();
+    let vertex_count = surfaces.iter().map(|s| s.vertices.len()).sum();
 
     commands.insert_resource(occluders);
 
@@ -486,5 +584,16 @@ mod tests {
         };
         assert_eq!(square([0.0, 1.0, 1.0, 1.0]), [0, 1, 3, 1, 2, 3], "corner 0 in shadow");
         assert_eq!(square([1.0, 0.0, 1.0, 1.0]), [0, 1, 2, 0, 2, 3], "corner 1 in shadow");
+    }
+
+    #[test]
+    fn light_bounces_off_front_sides_only() {
+        let floor = Mesh::from(Plane3d::default().mesh().size(4.0, 4.0));
+        let mut world = StaticOccluders::new([(&floor, Affine3A::IDENTITY)].into_iter());
+        world.bounced = vec![Vec3::X; 4];
+        let off = |y: f32, dir| world.bounced_light(Vec3::new(0.3, y, 0.2), dir);
+        assert!(off(1.0, Vec3::NEG_Y).unwrap().abs_diff_eq(Vec3::X, 1e-5));
+        assert_eq!(off(-1.0, Vec3::Y), Some(Vec3::ZERO), "from below");
+        assert_eq!(off(1.0, Vec3::Y), None, "sky");
     }
 }

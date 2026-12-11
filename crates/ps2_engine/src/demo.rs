@@ -140,6 +140,8 @@ pub fn demo_level() -> Level {
             intensity: 2.5,
             range: 9.0,
             mode: LightMobility::Dynamic,
+            length: 0.0,
+            shadows: true,
         },
     );
     torch.orbit = Some(OrbitData {
@@ -158,6 +160,8 @@ pub fn demo_level() -> Level {
             intensity: 2.0,
             range: 10.0,
             mode: LightMobility::Baked,
+            length: 0.0,
+            shadows: true,
         },
     ));
 

@@ -41,9 +41,8 @@ The phases below hold the details and everything beyond that.
       - projected texture shadows: render the character's silhouette from the
         sun into a small texture and project it onto the ground (MGS2 / SH2);
       - optional stencil shadow volumes for hero characters.
-- [ ] Bake improvements: bounce light (1 bounce from vertex colours), area
-      lights, sky occlusion, multithreaded baking,
-      bake per level and save colours alongside the level.
+- [x] Tube and spot lights, bounce light, soft shadows, multithreaded baking.
+- [ ] Bake per level and save the colours alongside the level.
 - [ ] Lightmap UV2 option for big flat surfaces where vertex lighting is too
       coarse (some PS2 games mixed both).
 - [ ] PS2-specific look switches (per material or global):

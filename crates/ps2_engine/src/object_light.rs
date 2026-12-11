@@ -16,7 +16,7 @@ use bevy::{
 use crate::{
     bake::{StaticGeometry, StaticOccluders},
     level::LevelObject,
-    render::{linear_rgb, LightMobility, Ps2Environment, Ps2Material, Ps2PointLight},
+    render::{linear_rgb, Lamp, LightMobility, Ps2Environment, Ps2Material, Ps2PointLight},
     EngineMode,
 };
 
@@ -87,33 +87,39 @@ fn all_around(count: u32) -> impl Iterator<Item = Vec3> {
     })
 }
 
-/// Lights as (position, colour * intensity, range).
 fn sample(
     at: Vec3,
     occluders: &StaticOccluders,
     env: &Ps2Environment,
-    lights: &[(Vec3, Vec3, f32)],
+    lamps: &[Lamp],
 ) -> ObjectLight {
-    const RAYS: u32 = 14;
-    let blocked = all_around(RAYS).filter(|d| occluders.hit_within(at, *d, 2.0)).count();
-    let open = 1.0 - 0.8 * blocked as f32 / RAYS as f32;
-    let ambient = linear_rgb(env.ambient_color) * env.ambient_intensity * open;
+    // From all around: reflected by surfaces, or the sky's.
+    const RAYS: u32 = 24;
+    let sky = linear_rgb(env.ambient_color) * env.ambient_intensity;
+    let mut ambient = Vec3::ZERO;
+    for direction in all_around(RAYS) {
+        ambient += occluders.bounced_light(at, direction).map_or(sky, |light| light + sky * 0.3);
+    }
+    ambient /= RAYS as f32;
 
     let mut arriving: Vec<(Vec3, Vec3)> = Vec::new(); // colour, direction
     let to_sun = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
     if env.sun_intensity > 0.0 && !occluders.hit_within(at, to_sun, 1.0e4) {
         arriving.push((linear_rgb(env.sun_color) * env.sun_intensity, to_sun));
     }
-    for (position, color, range) in lights {
-        let offset = *position - at;
-        let distance = offset.length();
-        if distance >= *range {
-            continue;
-        }
-        let direction = offset.try_normalize().unwrap_or(Vec3::Y);
-        if !occluders.hit_within(at, direction, distance - 0.02) {
-            let fade = 1.0 - distance / range;
-            arriving.push((*color * fade * fade, direction));
+    for lamp in lamps {
+        // A few places along a tube.
+        let places: &[f32] = if lamp.axis == Vec3::ZERO { &[0.0] } else { &[-0.8, -0.4, 0.0, 0.4, 0.8] };
+        for place in places {
+            let offset = lamp.position + lamp.axis * *place - at;
+            let light = lamp.reaching(-offset) / places.len() as f32;
+            if light == Vec3::ZERO {
+                continue;
+            }
+            let (direction, distance) = (offset.normalize_or(Vec3::Y), offset.length());
+            if !(lamp.shadows && occluders.hit_within(at, direction, distance - 0.02)) {
+                arriving.push((light, direction));
+            }
         }
     }
 
@@ -144,10 +150,10 @@ fn light_moving_objects(
     current: Query<&ObjectLight>,
 ) {
     // `Both` lights reach moving objects as dynamic lights already.
-    let lights: Vec<_> = lights
+    let lights: Vec<Lamp> = lights
         .iter()
         .filter(|(light, _)| light.mode == LightMobility::Baked)
-        .map(|(light, t)| (t.translation(), linear_rgb(light.color) * light.intensity, light.range))
+        .map(|(light, transform)| Lamp::new(light, transform))
         .collect();
 
     // All parts of one object get the same light, or they'd show seams.
@@ -202,7 +208,8 @@ mod tests {
         let occluders =
             StaticOccluders::new([(&wall, Affine3A::from_translation(Vec3::X * 2.0))].into_iter());
         let env = Ps2Environment { sun_intensity: 0.0, ambient_intensity: 0.0, ..default() };
-        let red = [(Vec3::ZERO, Vec3::X, 8.0)];
+        let red = Ps2PointLight { color: Color::srgb(1.0, 0.0, 0.0), intensity: 1.0, ..default() };
+        let red = [Lamp::new(&red, &GlobalTransform::IDENTITY)];
         let near = sample(Vec3::X, &occluders, &env, &red);
         assert!(near.color.x > 0.5 && near.color.y == 0.0, "{near:?}");
         assert!(near.direction.distance(Vec3::NEG_X) < 0.01, "{near:?}");

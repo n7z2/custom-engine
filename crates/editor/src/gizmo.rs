@@ -113,6 +113,7 @@ pub fn process_viewport_pick(
     mut ray_cast: MeshRayCast,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     parents: Query<&ChildOf>,
+    lights: Query<(Entity, &GlobalTransform), With<Ps2PointLight>>,
     keys: Res<ButtonInput<KeyCode>>,
     ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
 ) {
@@ -122,6 +123,20 @@ pub fn process_viewport_pick(
     let Ok((camera, cam_global)) = cameras.single() else {
         return;
     };
+    // Lights have no mesh: click their shape.
+    let light = lights
+        .iter()
+        .filter(|_| !state.game_view)
+        .filter_map(|(light, at)| {
+            let on_screen = camera.world_to_viewport(cam_global, at.translation()).ok()?;
+            Some((light, on_screen.distance(pixel)))
+        })
+        .filter(|(_, distance)| *distance < 12.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((light, _)) = light {
+        state.selected = Some(light);
+        return;
+    }
     let Ok(ray) = camera.viewport_to_world(cam_global, pixel) else {
         return;
     };
@@ -142,17 +157,63 @@ pub fn process_viewport_pick(
     });
 }
 
+/// Lines that show where lights are, drawn over everything.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct LightShapes;
+
+pub fn setup_light_shapes(mut store: ResMut<GizmoConfigStore>) {
+    store.config_mut::<LightShapes>().0.depth_bias = -1.0;
+}
+
+/// Shape of every light; the selected one also shows how far it reaches.
+pub fn draw_lights(
+    state: Res<EditorState>,
+    mut gizmos: Gizmos<LightShapes>,
+    lights: Query<(Entity, &Ps2PointLight, &GlobalTransform)>,
+) {
+    if state.game_view {
+        return;
+    }
+    for (entity, light, global) in &lights {
+        let (_, rotation, at) = global.to_scale_rotation_translation();
+        let selected = state.selected == Some(entity);
+        let color = light.color.with_alpha(if selected { 1.0 } else { 0.6 });
+        let end = rotation * Vec3::X * light.length / 2.0;
+        gizmos.sphere(Isometry3d::from_translation(at), 0.06, color);
+        if light.length > 0.0 {
+            gizmos.line(at - end, at + end, color);
+        }
+        if let Some(angle) = light.angle {
+            let reach = if selected { light.range } else { 0.4 };
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let middle = at + rotation * Vec3::NEG_Z * reach * cos;
+            gizmos.circle(Isometry3d::new(middle, rotation), reach * sin, color);
+            for side in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y] {
+                gizmos.line(at, middle + rotation * side * reach * sin, color);
+            }
+        } else if selected {
+            for place in [at - end, at + end] {
+                gizmos.sphere(Isometry3d::from_translation(place), light.range, color.with_alpha(0.25));
+            }
+        }
+    }
+}
+
 /// W / E / R switch gizmo mode (when not flying the camera or typing).
 pub fn gizmo_hotkeys(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut contexts: bevy_egui::EguiContexts,
     mut settings: ResMut<GizmoSettings>,
+    mut state: ResMut<EditorState>,
 ) {
     if mouse.pressed(MouseButton::Right)
         || contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input())
     {
         return;
+    }
+    if keys.just_pressed(KeyCode::KeyG) {
+        state.game_view = !state.game_view;
     }
     if keys.just_pressed(KeyCode::KeyW) {
         settings.kind = GizmoModeKind::Translate;

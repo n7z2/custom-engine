@@ -441,6 +441,8 @@ mod tests {
             intensity: 1.5,
             range: 8.0,
             mode: LightMobility::Dynamic,
+            length: 0.0,
+            shadows: true,
         };
         let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
         let e = spawn_object(&mut world, &data);

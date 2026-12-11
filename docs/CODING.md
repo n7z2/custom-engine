@@ -147,6 +147,17 @@ Apartment level, and shows the settings.
 
 ## Lighting a room
 
+- All light comes from lights you place: **Add > Point Light**, **Tube Light** or
+  **Spot Light**. Their shapes are visible in the viewport: click one to select
+  it, **G** hides them. Press **Bake Lighting** after changing a baked one.
+- **Tube**: light bars and neon. Give it the length of the lamp and put it just
+  in front. It runs along the X axis.
+- **Spot**: shines along its -Z axis (a new one points down). For ceiling lamps,
+  or moonlight from outside a window.
+- **Fill**: a weak point light with *Shadows* off, for the darkest a room gets.
+- Baked light bounces once, so a red wall colours the floor next to it.
+- *World Settings* still has Ambient and Sun, which light everything at once.
+  They are 0 in the Apartment; new levels start with some so they aren't black.
 - **Baked** lights are free at runtime and cast shadows. Use many.
 - **Dynamic** lights can flicker or move, but there can only be 8, and they
   shine through walls. Keep their range short.

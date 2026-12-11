@@ -36,6 +36,10 @@ struct Ps2Material {
     point_pos: array<vec4<f32>, 8>,
     // rgb: colour * intensity
     point_color: array<vec4<f32>, 8>,
+    // xyz: from the middle of a tube light to its end
+    point_axis: array<vec4<f32>, 8>,
+    // xyz: direction a spot light shines, w: cosine of its edge, below -1 for none
+    point_dir: array<vec4<f32>, 8>,
     // xyz: world position, w: range
     spot_pos: vec4<f32>,
     // xyz: direction it shines, w: cosine of the cone's edge
@@ -130,12 +134,22 @@ fn vertex(vertex: Vertex) -> Ps2VertexOutput {
         // Dynamic point lights.
         var dynamic_light = vec3<f32>(0.0, 0.0, 0.0);
         for (var i = 0u; i < material.light_count; i = i + 1u) {
-            let to_light = material.point_pos[i].xyz - world_position.xyz;
+            let axis = material.point_axis[i].xyz;
+            let middle = material.point_pos[i].xyz;
+            // The nearest point of a tube.
+            let along = clamp(dot(world_position.xyz - middle, axis) / max(dot(axis, axis), 0.0001), -1.0, 1.0);
+            let to_light = middle + axis * along - world_position.xyz;
             let dist = length(to_light);
             let range = max(material.point_pos[i].w, 0.001);
             let atten = clamp(1.0 - dist / range, 0.0, 1.0);
             let ndl = max(dot(n, to_light / max(dist, 0.0001)), 0.0);
-            dynamic_light = dynamic_light + material.point_color[i].rgb * ndl * atten * atten;
+            let edge = material.point_dir[i].w;
+            var cone = 1.0;
+            if edge >= -1.0 {
+                let inside = (dot(-to_light / max(dist, 0.0001), material.point_dir[i].xyz) - edge) / max(1.0 - edge, 0.0001);
+                cone = smoothstep(0.0, 0.7, inside);
+            }
+            dynamic_light = dynamic_light + material.point_color[i].rgb * ndl * atten * atten * cone;
         }
         // PS2 vertex colours are 2x overbright (0x80 == 1.0), so allow up to 2.
         light = min(static_light + dynamic_light, vec3<f32>(2.0, 2.0, 2.0));
