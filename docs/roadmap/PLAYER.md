@@ -4,7 +4,8 @@ Goal: walking around, using and carrying things feels as good as in the games in
 [FEATURE_COMPLETE.md](../FEATURE_COMPLETE.md).
 
 ## 1. Seeing what you can use
-- [ ] "E: open" prompt with a text per object, crosshair
+- [x] "E: open" prompt with a text per class (`Actor::prompt`), crosshair
+- [ ] Change the text per object in Details
 - [ ] Outline or glint on things you can use
 ## 2. Picking up
 - [ ] Pick up, turn around and look at, put back

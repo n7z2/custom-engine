@@ -16,17 +16,20 @@ lines: what was done, what's broken or unverified, and the next step.
   shapes that can be changed after placing. New shapes, also stairs and walls with an
   opening.
 - `render/sky.rs`: sky and volumetric clouds. `particles.rs`: smoke, fire, rain…
+- `sound/zone.rs`: Sound Zone objects with echo; sounds from outside can be quieter in
+  them. `hud.rs`: crosshair and "[E] Open", the text comes from `Actor::prompt`.
+- Apartment: echo per room; night sky, clouds and rain outside the window.
 - `add.rs`: the Add menu, also in the toolbar. `--camera x,y,z,turn,tilt` for pictures.
 
 **Unverified / limits**
 - Checked in WSL with pictures and a simulated mouse, not by hand on Windows. Speed of
   clouds on a real graphics card not measured; Clouds > Quality lowers it.
-- Hit sounds were never listened to.
+- Hit sounds and echo were never listened to, only measured in tests.
 - Rain falls through roofs. The sky's moon gives no light; that's the Sun in the world
   settings.
 
 **Next**
-- Sound 3: reverb and ambience zones.
+- Cameras 1 and 2: a camera on a monitor, VHS overlay.
 
 ## 2026-12-11: Session 16, several objects, hide and lock, unsaved work
 

@@ -75,6 +75,18 @@ fn door_blocks_until_used() {
 }
 
 #[test]
+fn says_what_e_does() {
+    let mut app = app(&[floor(), player(Vec3::Z * 2.0), door(&[])]);
+    let prompt = |app: &App| app.world().resource::<LookedAt>().prompt.clone();
+    run(&mut app, 0.2);
+    assert_eq!(prompt(&app), "", "too far away");
+    walk(&mut app, 1.5);
+    assert_eq!(prompt(&app), "Open");
+    tap(&mut app, KeyCode::KeyE);
+    assert_eq!(prompt(&app), "Close");
+}
+
+#[test]
 fn locked_door_ignores_the_player_but_not_events() {
     let zone = LevelObjectData::new("Zone", Transform::from_xyz(0.0, 1.0, 3.0), ObjectKind::Empty)
         .with_actor(actor(

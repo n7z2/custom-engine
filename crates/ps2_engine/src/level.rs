@@ -33,7 +33,7 @@ use crate::{
     player::PlayerController,
     render::{LightMobility, Ps2Environment, Ps2Material, Ps2PointLight},
     shadows::BlobShadow,
-    sound::{Footsteps, SoundSource},
+    sound::{Footsteps, zone::SoundZone, SoundSource},
     video::{VideoScreen, VideoSource},
     EngineMode,
 };
@@ -477,6 +477,8 @@ pub enum ObjectKind {
     Tv { video: Option<String> },
     /// A sound that comes from here.
     Sound(SoundSource),
+    /// A box with its own echo.
+    SoundZone(SoundZone),
     Sky(Sky),
     Clouds(Clouds),
     Particles(Particles),
@@ -802,8 +804,8 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
             world.entity_mut(id).insert(PlayerController::default());
         }
         ObjectKind::Mannequin => build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65)),
-        // `render::sky` and `particles` look at the kind.
-        ObjectKind::Empty | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
+        // `render::sky`, `particles` and `sound::zone` look at the kind.
+        ObjectKind::Empty | ObjectKind::SoundZone(_) | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
     }
 
     let mut entity = world.entity_mut(id);
@@ -1044,6 +1046,7 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     let follows = matches!(
         (&current.kind, &data.kind),
         (ObjectKind::Primitive { .. }, ObjectKind::Primitive { .. })
+            | (ObjectKind::SoundZone(_), ObjectKind::SoundZone(_))
             | (ObjectKind::Sky(_), ObjectKind::Sky(_))
             | (ObjectKind::Clouds(_), ObjectKind::Clouds(_))
             | (ObjectKind::Particles(_), ObjectKind::Particles(_))

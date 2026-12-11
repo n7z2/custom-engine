@@ -7,7 +7,7 @@ use kira::{
     AudioManagerSettings, Frame,
 };
 
-use super::{mixer::Mixer, *};
+use super::{mixer::Mixer, zone::SoundZone, *};
 use crate::{
     level::{spawn_object, LevelObjectData, ObjectKind, Shape},
     player::PlayerController,
@@ -275,4 +275,25 @@ fn every_sound_in_the_assets_can_be_played() {
         count
     }
     assert!(check(&asset_root().join("Sounds")) > 20);
+}
+
+#[test]
+fn rooms_echo() {
+    let tail = |zone: Option<SoundZone>| {
+        let mut app = listening();
+        with_speakers(&mut app);
+        if let Some(zone) = zone {
+            let data = LevelObjectData::new("Z", Transform::IDENTITY, ObjectKind::SoundZone(zone));
+            spawn_object(app.world_mut(), &data);
+        }
+        place(&mut app, SoundSource { looping: false, fade: 0.0, ..SoundSource::ambient("tone.wav") }, Vec3::ZERO);
+        let (during, _) = record(&mut app, 30);
+        assert!(during > 0.05, "{during}");
+        // The tone lasts half a second.
+        record(&mut app, 6);
+        record(&mut app, 20).0
+    };
+    let (none, bathroom, hall) = (tail(None), tail(Some(SoundZone::bathroom())), tail(Some(SoundZone::hall())));
+    assert!(none < 1e-4, "{none}");
+    assert!(bathroom > 1e-4 && hall > bathroom * 1.5, "{bathroom} {hall}");
 }

@@ -16,6 +16,7 @@ use crate::{
     actor::{Interactions, PlaySet},
     character::{Character, CharacterMotion, Pawn},
     flashlight::Flashlight,
+    hud::LookedAt,
     physics::ColliderOwner,
     shadows::Effect,
     EngineMode,
@@ -180,6 +181,7 @@ fn player_input(
     keys: Res<ButtonInput<KeyCode>>,
     query: SpatialQuery,
     mut interactions: ResMut<Interactions>,
+    mut looked_at: ResMut<LookedAt>,
     mut players: Query<(
         Entity,
         &Transform,
@@ -202,19 +204,20 @@ fn player_input(
         pawn.run = keys.pressed(KeyCode::ShiftLeft);
         pawn.jump = keys.just_pressed(KeyCode::Space);
 
-        // E: use what's in front of the eyes.
-        if keys.just_pressed(KeyCode::KeyE) {
-            let own_body = motion.map(|m| m.body);
-            let filter = SpatialQueryFilter::from_excluded_entities(own_body);
-            let eye = transform.translation + Vec3::Y * character.eye_height;
-            let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
-            let forward = Dir3::new(look * Vec3::NEG_Z).unwrap_or(Dir3::NEG_Z);
-            if let Some(hit) = query.cast_ray(eye, forward, player.reach, true, &filter) {
-                if let Ok(owner) = owners.get(hit.entity) {
-                    let target = parents.root_ancestor(owner.0);
-                    interactions.0.push((target, entity));
-                }
-            }
+        // What's in front of the eyes; E uses it.
+        let own_body = motion.map(|m| m.body);
+        let filter = SpatialQueryFilter::from_excluded_entities(own_body);
+        let eye = transform.translation + Vec3::Y * character.eye_height;
+        let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
+        let forward = Dir3::new(look * Vec3::NEG_Z).unwrap_or(Dir3::NEG_Z);
+        let object = query
+            .cast_ray(eye, forward, player.reach, true, &filter)
+            .and_then(|hit| owners.get(hit.entity).ok())
+            .map(|owner| parents.root_ancestor(owner.0));
+        // Its class fills in the prompt.
+        *looked_at = LookedAt { object, prompt: String::new() };
+        if let Some(object) = object.filter(|_| keys.just_pressed(KeyCode::KeyE)) {
+            interactions.0.push((object, entity));
         }
     }
 }

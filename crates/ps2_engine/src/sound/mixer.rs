@@ -7,13 +7,16 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use kira::{
     backend::Backend,
-    effect::filter::{FilterBuilder, FilterHandle},
+    effect::{
+        filter::{FilterBuilder, FilterHandle},
+        reverb::{ReverbBuilder, ReverbHandle},
+    },
     sound::static_sound::StaticSoundHandle,
-    track::{TrackBuilder, TrackHandle},
-    AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Tween,
+    track::{SendTrackBuilder, SendTrackHandle, TrackBuilder, TrackHandle},
+    AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Mix, Tween,
 };
 
-use super::{update_voices, SoundBus, SoundFile, SoundVolumes, Voice};
+use super::{zone::Acoustics, update_voices, SoundBus, SoundFile, SoundVolumes, Voice};
 
 /// More than this at once can't be told apart.
 const MAX_AUDIBLE: usize = 32;
@@ -38,6 +41,10 @@ pub(super) struct Mixer<B: Backend> {
     buses: Vec<TrackHandle>,
     playing: HashMap<Entity, Playing>,
     volumes: Option<SoundVolumes>,
+    /// Only the echo of what's sent to it.
+    echo: SendTrackHandle,
+    room: ReverbHandle,
+    acoustics: Acoustics,
 }
 
 struct Playing {
@@ -45,7 +52,9 @@ struct Playing {
     sound: StaticSoundHandle,
     filter: FilterHandle,
     /// Dropping it removes the track, once the sound is done.
-    _track: TrackHandle,
+    track: TrackHandle,
+    /// Last sent to the echo.
+    reverb: f32,
 }
 
 impl<B: Backend> Mixer<B> {
@@ -59,7 +68,11 @@ impl<B: Backend> Mixer<B> {
             let track = manager.add_sub_track(TrackBuilder::new()).map_err(|e| e.to_string())?;
             buses.push(track);
         }
-        Ok(Self { manager, buses, playing: default(), volumes: None })
+        let mut echo = SendTrackBuilder::new();
+        let room = echo.add_effect(ReverbBuilder::new().mix(Mix::WET));
+        let echo = manager.add_send_track(echo).map_err(|e| e.to_string())?;
+        let (playing, acoustics) = (default(), default());
+        Ok(Self { manager, buses, playing, volumes: None, echo, room, acoustics })
     }
 }
 
@@ -81,6 +94,7 @@ pub(super) fn mix<B: Backend>(
     volumes: Res<SoundVolumes>,
     voices: Query<(Entity, &Voice)>,
     files: Res<Assets<SoundFile>>,
+    acoustics: Res<Acoustics>,
 ) {
     let mixer = &mut *mixer;
     if mixer.volumes.as_ref() != Some(&*volumes) {
@@ -89,6 +103,15 @@ pub(super) fn mix<B: Backend>(
             track.set_volume(decibels(volume), smooth());
         }
         mixer.volumes = Some(volumes.clone());
+    }
+
+    if mixer.acoustics != *acoustics {
+        if acoustics.reverb > 0.0 {
+            // At 1 it would never end.
+            mixer.room.set_feedback(f64::from(acoustics.room.clamp(0.0, 0.97)), smooth());
+            mixer.room.set_damping(f64::from(acoustics.soft.clamp(0.0, 1.0)), smooth());
+        }
+        mixer.acoustics = acoustics.clone();
     }
 
     let mut audible: Vec<(Entity, &Voice, &SoundFile)> = voices
@@ -109,15 +132,24 @@ pub(super) fn mix<B: Backend>(
 
     for (entity, voice, SoundFile(data)) in audible {
         let heard = voice.heard;
+        let reverb = match voice.sound.bus {
+            SoundBus::Effects | SoundBus::Ambience | SoundBus::Voice => acoustics.reverb,
+            SoundBus::Music | SoundBus::Interface => 0.0,
+        };
         if let Some(playing) = mixer.playing.get_mut(&entity) {
             playing.sound.set_volume(decibels(heard.gain), smooth());
             playing.sound.set_panning(heard.pan, smooth());
             playing.sound.set_playback_rate(f64::from(voice.speed()), smooth());
             playing.filter.set_cutoff(f64::from(heard.cutoff), smooth());
+            if playing.reverb != reverb {
+                // Fails only if the voice wasn't made with it, and all are.
+                let _ = playing.track.set_send(&mixer.echo, decibels(reverb), smooth());
+                playing.reverb = reverb;
+            }
             continue;
         }
         // New, or it came back within earshot: then not from the beginning.
-        let mut builder = TrackBuilder::new().persist_until_sounds_finish(true);
+        let mut builder = TrackBuilder::new().persist_until_sounds_finish(true).with_send(&mixer.echo, decibels(reverb));
         let filter = builder.add_effect(FilterBuilder::new().cutoff(f64::from(heard.cutoff)));
         let bus = SoundBus::ALL.iter().position(|b| *b == voice.sound.bus).unwrap_or(0);
         let Ok(mut track) = mixer.buses[bus].add_sub_track(builder) else {
@@ -136,7 +168,7 @@ pub(super) fn mix<B: Backend>(
         if let Ok(sound) = track.play(data) {
             mixer.playing.insert(
                 entity,
-                Playing { round: voice.round, sound, filter, _track: track },
+                Playing { round: voice.round, sound, filter, track, reverb },
             );
         }
     }

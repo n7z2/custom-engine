@@ -84,6 +84,7 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
             panel.material(object);
             panel.light(object);
             panel.sound(object, entity, &mut commands);
+            panel.sound_zone(object);
             panel.tv(object);
             panel.sky(object);
             panel.clouds(object);
@@ -476,6 +477,30 @@ impl Panel<'_> {
         let ObjectKind::Sound(source) = &mut object.kind else { return };
         self.section("Sound", "volume pitch loop attenuation fade group", |ui, files| {
             sound_settings(ui, source, &files.sounds, entity, commands);
+        });
+    }
+
+    fn sound_zone(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::SoundZone(zone) = &mut object.kind else { return };
+        self.section("Sound zone", "reverb echo room size ambience outside", |ui, _| {
+            let size = zone.size;
+            presets(ui, zone, &[
+                ("Living room", SoundZone::living_room), ("Bathroom", SoundZone::bathroom),
+                ("Corridor", SoundZone::corridor), ("Cellar", SoundZone::cellar), ("Hall", SoundZone::hall),
+            ]);
+            // That's about the room, not how it sounds.
+            zone.size = size;
+            let normal = SoundZone::default();
+            grid(ui, "sound_zone", |ui| {
+                field(ui, "Size", "The box; make it as big as the room", &mut zone.size, &normal.size, |ui, v| xyz(ui, v, 0.02, 0.1..=500.0));
+                field(ui, "Edge", "Fades in over this distance outside the box", &mut zone.edge, &normal.edge, |ui, v| {
+                    ui.add(number(v, 0.02, 0.01..=50.0).suffix(" m"));
+                });
+                field(ui, "Echo", "How loud it is", &mut zone.reverb, &normal.reverb, part);
+                field(ui, "Length", "How long it lasts: a cupboard or a church", &mut zone.room, &normal.room, part);
+                field(ui, "Softness", "0 is tiles, 1 is carpet and curtains", &mut zone.soft, &normal.soft, part);
+                field(ui, "From outside", "How loud sounds outside the box are when you're in it: rain and wind", &mut zone.outside, &normal.outside, part);
+            });
         });
     }
 
@@ -934,6 +959,9 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
             Primitive { shape: s0, color: c0, texture: t0, glow: g0, .. },
             Primitive { shape: s1, color: c1, texture: t1, glow: g1, .. },
         ) => copy!(s s0 s1, c c0 c1, t t0 t1, g g0 g1),
+        (SoundZone(to), SoundZone(before), SoundZone(after)) => {
+            copy_changes!(to, before, after, size edge reverb room soft outside)
+        }
         (Sky(to), Sky(before), Sky(after)) => copy_changes!(
             to, before, after,
             top horizon ground texture turn_speed stars disc_color disc_size disc_glow disc_height disc_direction

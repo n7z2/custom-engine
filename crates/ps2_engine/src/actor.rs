@@ -23,6 +23,7 @@ use ron::Value;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::{
+    hud::LookedAt,
     character::{Character, CharacterMotion, Pawn},
     level::{apply_object, object_data, spawn_object, LevelObject, LevelObjectData},
     player::{PlayerCamera, PlayerController},
@@ -37,6 +38,7 @@ impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActorRegistry>()
             .init_resource::<Interactions>()
+            .init_resource::<LookedAt>()
             .init_resource::<ActorEvents>()
             .configure_sets(
                 Update,
@@ -118,6 +120,10 @@ pub trait Actor:
     fn tick(&mut self, ctx: &mut ActorContext) {}
     /// The player looked at it and pressed E. `by` is the player.
     fn interact(&mut self, ctx: &mut ActorContext, by: Entity) {}
+    /// What E does with it, shown when the player looks at it: "Open".
+    fn prompt(&self) -> Option<String> {
+        None
+    }
     /// Something called [`ActorContext::send`] on it, or a timer it set with
     /// [`ActorContext::after`] ran out (then `from` is itself).
     fn on_event(&mut self, ctx: &mut ActorContext, event: &str, from: Entity) {}
@@ -416,6 +422,11 @@ fn run_actors<T: Actor>(world: &mut World, actors: &mut QueryState<(Entity, Has<
         }
         if T::TICKS {
             with_actor::<T>(world, e, |actor, ctx| actor.tick(ctx));
+        }
+        if world.resource::<LookedAt>().object == Some(e) {
+            if let Some(prompt) = world.get::<T>(e).and_then(|actor| actor.prompt()) {
+                world.resource_mut::<LookedAt>().prompt = prompt;
+            }
         }
     }
 }

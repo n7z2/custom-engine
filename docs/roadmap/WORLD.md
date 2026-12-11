@@ -44,7 +44,8 @@ as in Unreal's Place Actors or Unity's GameObject menu. The list is in
 - [ ] Roads along a line
 
 ## 7. Volumes
-- [ ] Box zones drawn in the viewport: trigger, hurt, reverb, fog, music, camera
+- [x] Sound zones: echo, and outside sounds muffled inside
+- [ ] Box zones drawn in the viewport: trigger, hurt, fog, music, camera
 - [ ] Ladders, climbing, water
 - [ ] Where enemies can and can't go
 

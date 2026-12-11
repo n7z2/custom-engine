@@ -20,6 +20,7 @@ pub mod bake;
 pub mod character;
 pub mod demo;
 pub mod flashlight;
+pub mod hud;
 pub mod level;
 pub mod look;
 pub mod object_light;
@@ -72,7 +73,7 @@ impl Plugin for Ps2EnginePlugin {
             object_light::ObjectLightPlugin,
             (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin),
         ))
-        .add_plugins(sound::SoundPlugin::default());
+        .add_plugins((sound::SoundPlugin::default(), hud::HudPlugin));
     }
 }
 
@@ -133,6 +134,7 @@ pub mod prelude {
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
     pub use crate::flashlight::Flashlight;
+    pub use crate::hud::{HudSettings, LookedAt};
     pub use crate::look::Look;
     pub use crate::prefab::{Prefab, PREFAB_EXTENSION};
     pub use crate::level::{
@@ -150,7 +152,7 @@ pub mod prelude {
     pub use crate::render::sky::{Clouds, Sky};
     pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};
     pub use crate::sound::{
-        Attenuation, FalloffCurve, Footsteps, SoundBus, SoundPlace, SoundShape, SoundSource, SoundVolumes,
+        zone::SoundZone, Attenuation, FalloffCurve, Footsteps, SoundBus, SoundPlace, SoundShape, SoundSource, SoundVolumes,
     };
     pub use crate::video::{VideoScreen, VideoSource};
     pub use crate::{asset_root, default_plugins, EngineMode, Ps2EnginePlugin, ASSET_DIR};

@@ -66,6 +66,10 @@ impl Actor for Door {
         }
     }
 
+    fn prompt(&self) -> Option<String> {
+        Some(if self.open { "Close" } else { "Open" }.into())
+    }
+
     fn on_event(&mut self, _ctx: &mut ActorContext, event: &str, _from: Entity) {
         match event {
             "open" => self.open = true,

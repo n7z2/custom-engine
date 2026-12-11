@@ -5,7 +5,7 @@ plan with numbered steps:
 
 | Area | Where it stands |
 |---|---|
-| [Sound](roadmap/SOUND.md) | step 1 done |
+| [Sound](roadmap/SOUND.md) | step 1 done, echo zones |
 | [Player and interaction](roadmap/PLAYER.md) | walking, flashlight, using things |
 | [Events and story](roadmap/EVENTS.md) | zones and events |
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
@@ -23,8 +23,8 @@ level. Tick it here and in its plan.
 
 1. [x] Flashlight, lights placed in the level
 2. [x] Sound 1: foundation, ambience, footsteps
-3. [ ] Sound 3: reverb and ambience zones
-4. [ ] Player 1: "press E" prompt, crosshair
+3. [x] Sound 3: reverb and ambience zones
+4. [x] Player 1: "press E" prompt, crosshair
 5. [ ] Cameras 1 and 2: a camera on a monitor, VHS overlay
 6. [ ] Player 2: pick up, inspect, inventory, keys
 7. [ ] Events 1 and 2: more events, conditions

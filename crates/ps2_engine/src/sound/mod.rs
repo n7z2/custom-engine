@@ -10,6 +10,7 @@
 //! * [`mixer`]: makes the loudest voices audible.
 
 pub mod mixer;
+pub mod zone;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +25,7 @@ use bevy::{
 use kira::sound::static_sound::StaticSoundData;
 use serde::{Deserialize, Serialize};
 
+use self::zone::{update_acoustics, Acoustics};
 use crate::{
     actor::{due_events, PlaySet, StopSet},
     asset_root,
@@ -48,6 +50,7 @@ impl Plugin for SoundPlugin {
             .register_asset_loader(SoundLoader)
             .init_resource::<SoundVolumes>()
             .init_resource::<SoundPicker>()
+            .init_resource::<Acoustics>()
             .add_systems(
                 Update,
                 (
@@ -57,7 +60,7 @@ impl Plugin for SoundPlugin {
             )
             .add_systems(
                 PostUpdate,
-                update_voices.after(TransformSystem::TransformPropagate),
+                (update_acoustics, update_voices).chain().after(TransformSystem::TransformPropagate),
             )
             .add_systems(OnEnter(EngineMode::Playing), (stop_everything, forget_folders))
             .add_systems(
@@ -553,6 +556,7 @@ fn update_voices(
     listeners: Query<&GlobalTransform, With<PlayerCamera>>,
     characters: Query<&CharacterMotion>,
     solid: SpatialQuery,
+    acoustics: Res<Acoustics>,
 ) {
     let dt = time.delta_secs();
     let ears = listeners.iter().next().copied().unwrap_or_default();
@@ -657,6 +661,12 @@ fn update_voices(
                 heard.cutoff = ALL_TONES * (BEHIND_WALL / ALL_TONES).powf(walls);
             }
         }
+        // Music and the like aren't in the world.
+        heard.gain *= match (voice.place, voice.sound.bus) {
+            (SoundPlace::Everywhere, SoundBus::Ambience) => acoustics.from_outside(None),
+            (SoundPlace::Everywhere, _) => 1.0,
+            _ => acoustics.from_outside(Some(voice.last_place.translation.into())),
+        };
         voice.heard = heard;
     }
 }

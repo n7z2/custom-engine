@@ -126,6 +126,11 @@ fn groups() -> Vec<Group> {
     let mut blocker = item("Invisible Wall", 1.5, shape(Shape::Cuboid { size: [2.0, 3.0, 0.2] }, [0.9, 0.3, 0.3, 0.35]), "Only shows in the editor; stops the player");
     blocker.object.hidden_in_game = true;
 
+    let zone = |name, zone: SoundZone| {
+        let height = zone.size[1] / 2.0;
+        item(name, height, ObjectKind::SoundZone(zone), "A box in which everything echoes. Set its size under Details")
+    };
+
     vec![
         Group { name: "Shapes", icon: icons::SHAPES, items: basic.collect() },
         Group { name: "Things", icon: icons::CUBE, items: things },
@@ -134,6 +139,11 @@ fn groups() -> Vec<Group> {
         Group { name: "Effects", icon: icons::SPARKLE, items: effects },
         Group { name: "Sounds", icon: icons::SPEAKER_HIGH, items: vec![
             item("Sound", 1.0, ObjectKind::Sound(SoundSource::ambient("")), "Choose its file under Details, or drag one in from the Content Browser"),
+            zone("Sound Zone", SoundZone::living_room()),
+            zone("Bathroom Echo", SoundZone::bathroom()),
+            zone("Corridor Echo", SoundZone::corridor()),
+            zone("Cellar Echo", SoundZone::cellar()),
+            zone("Hall Echo", SoundZone::hall()),
         ] },
         Group { name: "Characters", icon: icons::PERSON, items: vec![player, person] },
         Group { name: "Gameplay", icon: icons::LIGHTNING, items: vec![

@@ -40,8 +40,8 @@ placed sound, on a floor, or in a field of a class.
 - [ ] Sound of a video on its TV
 
 ## 3. Rooms
-- [ ] Reverb zones: a box with presets (bathroom, hall, cellar), blended at the edges
-- [ ] Ambience zones: wind and rain change when you go inside
+- [x] Reverb zones: a box with presets (bathroom, hall, cellar), blended at the edges
+- [x] Ambience zones: wind and rain change when you go inside
 - [ ] Sound comes through the open door, not straight through the wall
 - [ ] Quieter behind you, and duller far away
 

@@ -2190,5 +2190,75 @@
             footsteps: "",
             actor: None,
         ),
+        (
+            name: "Echo: Living",
+            folder: "Sounds/Echo",
+            transform: (
+                translation: (-2.0, 1.35, 1.7),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: SoundZone((size: (5.6, 2.7, 6.2), edge: 0.6, reverb: 0.1, room: 0.25, soft: 0.75, outside: 1.0)),
+        ),
+        (
+            name: "Echo: Kitchen",
+            folder: "Sounds/Echo",
+            transform: (
+                translation: (-2.0, 1.35, -3.3),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: SoundZone((size: (5.6, 2.7, 3.0), edge: 0.6, reverb: 0.28, room: 0.42, soft: 0.2, outside: 1.0)),
+        ),
+        (
+            name: "Echo: Bedroom",
+            folder: "Sounds/Echo",
+            transform: (
+                translation: (3.0, 1.35, 2.2),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: SoundZone((size: (3.6, 2.7, 5.2), edge: 0.6, reverb: 0.07, room: 0.2, soft: 0.9, outside: 1.0)),
+        ),
+        (
+            name: "Echo: Storage",
+            folder: "Sounds/Echo",
+            transform: (
+                translation: (3.0, 1.35, -2.8),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: SoundZone((size: (3.6, 2.7, 4.0), edge: 0.6, reverb: 0.4, room: 0.65, soft: 0.4, outside: 1.0)),
+        ),
+        (
+            name: "Night Sky",
+            folder: "Outside",
+            transform: (
+                translation: (0.0, 0.0, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Sky((haze: 0.2, disc_direction: 180.0, disc_height: 14.0)),
+        ),
+        (
+            name: "Clouds",
+            folder: "Outside",
+            transform: (
+                translation: (0.0, 0.0, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Clouds((cover: 0.55)),
+        ),
+        (
+            name: "Rain",
+            folder: "Outside",
+            transform: (
+                translation: (-2.5, 6.0, 10.7),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Particles((rate: 450.0, life: (0.9, 1.0), area: (10.0, 0.5, 10.0), speed: (0.6, -9.0, 0.0), spread: 0.3, gravity: 0.0, drag: 0.0, wander: 0.0, size: (0.012, 0.012), color: (0.65, 0.72, 0.85, 0.35), end_color: (0.65, 0.72, 0.85, 0.35), texture: None, glow: true, add: false, streak: 0.05)),
+        ),
     ],
 )

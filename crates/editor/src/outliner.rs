@@ -71,6 +71,7 @@ pub fn look_of(kind: &ObjectKind, has_actor: bool) -> (&'static str, egui::Color
         ObjectKind::PointLight { .. } => (icons::LIGHTBULB, kind::LIGHT),
         ObjectKind::SpotLight { .. } => (icons::FLASHLIGHT, kind::LIGHT),
         ObjectKind::Sound(_) => (icons::SPEAKER_HIGH, kind::SOUND),
+        ObjectKind::SoundZone(_) => (icons::WAVES, kind::SOUND),
         ObjectKind::Sky(_) => (icons::MOON, kind::SKY),
         ObjectKind::Clouds(_) => (icons::CLOUD, kind::SKY),
         ObjectKind::Particles(_) => (icons::SPARKLE, kind::EFFECT),
@@ -88,7 +89,7 @@ pub fn look_of(kind: &ObjectKind, has_actor: bool) -> (&'static str, egui::Color
 pub fn group_of(data: &LevelObjectData) -> &'static str {
     match &data.kind {
         ObjectKind::PointLight { .. } | ObjectKind::SpotLight { .. } => "Lights",
-        ObjectKind::Sound(_) => "Sounds",
+        ObjectKind::Sound(_) | ObjectKind::SoundZone(_) => "Sounds",
         ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => "Sky and effects",
         ObjectKind::Player | ObjectKind::Mannequin => "Characters",
         ObjectKind::Empty => "Events",

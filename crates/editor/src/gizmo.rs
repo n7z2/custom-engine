@@ -388,6 +388,7 @@ fn only_lines(kind: &ObjectKind) -> bool {
         ObjectKind::PointLight { .. }
             | ObjectKind::SpotLight { .. }
             | ObjectKind::Sound(_)
+            | ObjectKind::SoundZone(_)
             | ObjectKind::Particles(_)
             | ObjectKind::Empty
     )
@@ -407,6 +408,7 @@ pub fn draw_markers(
         let alpha = if selected { 1.0 } else { 0.5 };
         let (color, area) = match &object.0 {
             ObjectKind::Particles(particles) => (Color::srgba(0.93, 0.67, 0.86, alpha), Some(particles.area)),
+            ObjectKind::SoundZone(zone) => (Color::srgba(0.3, 0.78, 0.67, alpha), Some(zone.size)),
             ObjectKind::Empty => (Color::srgba(0.77, 0.53, 0.94, alpha), None),
             _ => continue,
         };

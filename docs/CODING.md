@@ -16,6 +16,7 @@ both use it, so a class you write shows up in the editor after a rebuild.
 | `UPROPERTY(EditAnywhere)` | any field of the struct |
 | `BeginPlay`, `Tick`, `EndPlay` | `begin_play`, `tick`, `end_play` |
 | Interact interface | `interact` |
+| Text of the "press E" widget | `prompt`: return `Some("Open".into())` |
 | `SetTimer`, custom events | `ctx.after(...)`, `ctx.send(...)`, `on_event` |
 | `SpawnActor`, `Destroy` | `ctx.spawn(...)`, `ctx.destroy(...)` |
 | Trigger Volume | an Empty with the class `EventZone` |

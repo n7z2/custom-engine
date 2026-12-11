@@ -33,6 +33,7 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 | Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing. Crates, barrels and any object with **Physics** on fall and can be pushed |
 | Actor classes | `actor.rs` + `crates/game` | Write classes like in Unreal (`begin_play`, `tick`, `interact`, events, timers), built on `Pawn` / `Character`. Their fields are editable in Details |
 | Sky and clouds | `render/sky.rs` | Objects in the level: gradient or panorama, stars, moon or sun, lightning, volumetric clouds, in PS2 colours |
+| Crosshair and prompt | `hud.rs` | A dot, and "[E] Open" when you look at something you can use |
 | Particles | `particles.rs` | Emitters as objects in the level; they also run while editing |
 | Editor | `crates/editor` | Toolbar (Play/Stop/Bake), Outliner, Details / World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
 
