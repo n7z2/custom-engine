@@ -1,7 +1,7 @@
 //! Standalone game build (no editor): the demo level in play mode,
 //! rendered at 640x448 and shown full screen.
 //!
-//!     cargo run -p ps2_engine --example third_person
+//!     cargo run --example third_person
 //!
 //! WASD move, Shift run, mouse look, V toggles first/third person.
 

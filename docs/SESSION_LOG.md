@@ -18,6 +18,9 @@ lines: what was done, what's broken or unverified, and the next step.
 - Verified: 9 controller tests running the real physics (10 to 400 fps) +
   live Play / walk into Wall A / Stop in the editor.
 
+- Windows on the laptop: Rust installed; `run.cmd` / `run.sh` (from WSL) start
+  the native build. Editor + game run on the RTX 4070 (Vulkan), tests pass.
+
 **Unverified / limits**
 - How it feels by hand (speed, jump, gravity are fields on `PlayerController`).
 - Collision against imported glTF levels. Skinned characters have no collider.
