@@ -1,0 +1,29 @@
+(
+    objects: [
+        (
+            name: "Floor",
+            folder: "",
+            transform: (
+                translation: (0.0, -0.05, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (4.0, 0.1, 4.4),
+                ),
+                color: (0.8, 0.8, 0.8, 1.0),
+                texture: Some("Textures/Shared/concrete.png"),
+                vertex_color_is_lighting: true,
+                glow: false,
+            ),
+            static_geometry: true,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "Sounds/Footsteps/Tile",
+            actor: None,
+        ),
+    ],
+)

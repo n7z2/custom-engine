@@ -1,0 +1,29 @@
+(
+    objects: [
+        (
+            name: "Rug",
+            folder: "",
+            transform: (
+                translation: (0.0, 0.007, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (1.8, 0.015, 2.2),
+                ),
+                color: (0.8, 0.55, 0.6, 1.0),
+                texture: Some("Textures/Living Room/fabric_sofa.png"),
+                vertex_color_is_lighting: true,
+                glow: false,
+            ),
+            static_geometry: true,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "Sounds/Footsteps/Carpet",
+            actor: None,
+        ),
+    ],
+)

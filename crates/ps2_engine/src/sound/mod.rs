@@ -78,6 +78,23 @@ impl Plugin for SoundPlugin {
 #[derive(Asset, TypePath, Clone)]
 pub struct SoundFile(pub StaticSoundData);
 
+impl SoundFile {
+    pub fn seconds(&self) -> f32 {
+        self.0.duration().as_secs_f32()
+    }
+
+    /// The loudest sample in each of `count` equal parts, 0 to 1, for a picture.
+    pub fn peaks(&self, count: usize) -> Vec<f32> {
+        let frames = &self.0.frames;
+        (0..count)
+            .map(|i| {
+                let part = i * frames.len() / count..(i + 1) * frames.len() / count;
+                frames[part].iter().fold(0.0f32, |p, f| p.max(f.left.abs()).max(f.right.abs()))
+            })
+            .collect()
+    }
+}
+
 struct SoundLoader;
 
 impl AssetLoader for SoundLoader {

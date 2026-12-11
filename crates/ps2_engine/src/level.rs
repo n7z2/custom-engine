@@ -57,6 +57,9 @@ pub struct Level {
     pub name: String,
     #[serde(default)]
     pub environment: EnvironmentData,
+    /// Folders in the editor's list, so empty ones are kept. "A/B" is B in A.
+    #[serde(default)]
+    pub folders: Vec<String>,
     pub objects: Vec<LevelObjectData>,
 }
 
@@ -65,6 +68,7 @@ impl Level {
         Self {
             name: name.into(),
             environment: EnvironmentData::default(),
+            folders: Vec::new(),
             objects: vec![LevelObjectData::new(
                 "Ground",
                 Transform::IDENTITY,
@@ -366,6 +370,9 @@ pub struct OrbitData {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LevelObjectData {
     pub name: String,
+    /// Where it is in the editor's list: "Kitchen/Lights", or empty.
+    #[serde(default)]
+    pub folder: String,
     pub transform: TransformData,
     pub kind: ObjectKind,
     #[serde(default)]
@@ -401,6 +408,7 @@ impl LevelObjectData {
     pub fn new(name: impl Into<String>, transform: Transform, kind: ObjectKind) -> Self {
         Self {
             name: name.into(),
+            folder: String::new(),
             transform: (&transform).into(),
             kind,
             static_geometry: false,
@@ -411,6 +419,11 @@ impl LevelObjectData {
             footsteps: String::new(),
             actor: None,
         }
+    }
+
+    pub fn in_folder(mut self, folder: &str) -> Self {
+        self.folder = folder.into();
+        self
     }
 
     pub fn with_actor(mut self, actor: ActorData) -> Self {
@@ -447,6 +460,21 @@ impl LevelObjectData {
 #[derive(Component, Clone, Debug)]
 pub struct LevelObject(pub ObjectKind);
 
+/// [`LevelObjectData::folder`] of an object that's in one.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct Folder(pub String);
+
+/// [`Level::folders`] of the open level.
+#[derive(Resource, Default, Clone, Debug, PartialEq, Eq)]
+pub struct LevelFolders(pub Vec<String>);
+
+/// Position in the level's list. Later objects get higher numbers.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ListOrder(pub u64);
+
+#[derive(Resource, Default)]
+struct NextListOrder(u64);
+
 #[derive(Event, Clone, Debug)]
 pub enum LevelCommand {
     Save(PathBuf),
@@ -476,12 +504,16 @@ pub fn level_path(name: &str) -> PathBuf {
 /// Spawns one object (and its children) into the world.
 pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     let transform = Transform::from(&data.transform);
+    let mut next = world.get_resource_or_init::<NextListOrder>();
+    let order = ListOrder(next.0);
+    next.0 += 1;
     let id = world
         .spawn((
             Name::new(data.name.clone()),
             transform,
             Visibility::default(),
             LevelObject(data.kind.clone()),
+            order,
         ))
         .id();
 
@@ -557,6 +589,9 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     }
 
     let mut entity = world.entity_mut(id);
+    if !data.folder.is_empty() {
+        entity.insert(Folder(data.folder.clone()));
+    }
     if data.static_geometry {
         entity.insert(StaticGeometry);
     }
@@ -653,6 +688,7 @@ pub fn replace_level(world: &mut World, level: &Level) {
         }
     }
     *world.resource_mut::<Ps2Environment>() = (&level.environment).into();
+    world.insert_resource(LevelFolders(level.folders.clone()));
     for object in &level.objects {
         spawn_object(world, object);
     }
@@ -712,6 +748,7 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         name: entity
             .get::<Name>()
             .map_or_else(|| "Object".into(), |n| n.as_str().to_owned()),
+        folder: entity.get::<Folder>().map(|f| f.0.clone()).unwrap_or_default(),
         transform,
         kind,
         static_geometry: entity.contains::<StaticGeometry>(),
@@ -779,6 +816,11 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     if let ObjectKind::Sound(source) = &data.kind {
         entity.insert(source.clone());
     }
+    if data.folder.is_empty() {
+        entity.remove::<Folder>();
+    } else {
+        entity.insert(Folder(data.folder.clone()));
+    }
     if data.footsteps.is_empty() {
         entity.remove::<Footsteps>();
     } else {
@@ -790,17 +832,19 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
 /// Snapshot of the current world as a [`Level`].
 pub fn collect_level(world: &mut World, name: &str) -> Level {
     let environment = EnvironmentData::from(world.resource::<Ps2Environment>());
-    let mut ids: Vec<Entity> = world
-        .query_filtered::<Entity, (With<LevelObject>, Without<ChildOf>)>()
+    let mut ids: Vec<(Option<ListOrder>, Entity)> = world
+        .query_filtered::<(Option<&ListOrder>, Entity), (With<LevelObject>, Without<ChildOf>)>()
         .iter(world)
+        .map(|(order, id)| (order.copied(), id))
         .collect();
     ids.sort();
     Level {
         name: name.into(),
         environment,
+        folders: world.get_resource::<LevelFolders>().cloned().unwrap_or_default().0,
         objects: ids
             .into_iter()
-            .filter_map(|id| object_data(world.entity(id)))
+            .filter_map(|(_, id)| object_data(world.entity(id)))
             .collect(),
     }
 }

@@ -1,0 +1,25 @@
+(
+    objects: [
+        (
+            name: "Player",
+            folder: "",
+            transform: (
+                translation: (0.0, 0.0, 0.0),
+                rotation: (0.0, -0.17364796, 0.0, 0.9848078),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Player,
+            static_geometry: false,
+            blob_shadow: Some((
+                radius: 0.6,
+                opacity: 0.6,
+                max_distance: 4.0,
+            )),
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

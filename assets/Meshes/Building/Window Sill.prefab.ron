@@ -1,0 +1,29 @@
+(
+    objects: [
+        (
+            name: "Window Sill",
+            folder: "",
+            transform: (
+                translation: (0.0, 0.88, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (2.0, 0.04, 0.22),
+                ),
+                color: (1.0, 1.0, 1.0, 1.0),
+                texture: Some("Textures/Shared/wood_dark.png"),
+                vertex_color_is_lighting: true,
+                glow: false,
+            ),
+            static_geometry: true,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

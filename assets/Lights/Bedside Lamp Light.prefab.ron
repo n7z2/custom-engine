@@ -1,0 +1,28 @@
+(
+    objects: [
+        (
+            name: "Bedside Lamp Light",
+            folder: "",
+            transform: (
+                translation: (0.0, 1.0, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: PointLight(
+                color: (1.0, 0.65, 0.35),
+                intensity: 1.3,
+                range: 2.8,
+                mode: Baked,
+                length: 0.0,
+                shadows: true,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

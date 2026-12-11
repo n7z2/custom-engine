@@ -1,0 +1,29 @@
+(
+    objects: [
+        (
+            name: "Wall",
+            folder: "",
+            transform: (
+                translation: (0.0, 1.35, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (0.1, 2.7, 3.4),
+                ),
+                color: (1.0, 1.0, 1.0, 1.0),
+                texture: Some("Textures/Kitchen/tile_wall.png"),
+                vertex_color_is_lighting: true,
+                glow: false,
+            ),
+            static_geometry: true,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

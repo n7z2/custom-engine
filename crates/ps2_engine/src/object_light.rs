@@ -57,7 +57,7 @@ impl ObjectLight {
     /// Everything in 32 bits, as that's what Bevy passes per object: colour
     /// 3x5, direction 2x6 (octahedral), share of directional light 5. Never 0,
     /// which means "not set". Unpacked in `ps2_vertex_lit.wgsl`.
-    fn pack(self) -> u32 {
+    pub fn pack(self) -> u32 {
         let channel = |c: f32| ((c / 2.0).clamp(0.0, 1.0).sqrt() * 31.0).round() as u32;
         let share = self.direction.length().min(1.0);
         let d = self.direction.try_normalize().unwrap_or(Vec3::Y);

@@ -11,16 +11,30 @@
 //!
 //! * `--light-shapes` keeps the shapes of lights in the picture.
 //!
-//! The egui panels are drawn after Bevy captures the frame, so captures
-//! contain the 3D game view, not the editor UI.
+//! * `--ui-screenshot out.png [--frames N]` saves the whole editor window
+//!   instead, panels included.
+//!
+//! * `--folder "Meshes/Kitchen"` opens a folder in the Content Browser, and
+//!   `--select "Bedroom Door"` selects an object by name (both at frame 60).
+//!
+//! Bevy captures a frame before egui draws the panels. So for the whole window,
+//! what egui is about to draw is copied to a second target, which is captured.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bevy::{
+    asset::RenderAssetUsages,
     prelude::*,
-    render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured},
+    render::{
+        gpu_readback::{Readback, ReadbackComplete},
+        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+        view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured},
+    },
+    window::PrimaryWindow,
 };
-use bevy_egui::EguiContexts;
+use bevy_egui::{
+    EguiContexts, EguiPostUpdateSet, EguiRenderOutput, EguiRenderToImage,
+};
 use ps2_engine::prelude::Ps2RenderTarget;
 
 pub struct ScreenshotPlugin;
@@ -29,7 +43,67 @@ impl Plugin for ScreenshotPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(AutoScreenshot::from_args())
             .add_systems(Update, (screenshot_hotkey, auto_screenshot));
+        if std::env::args().any(|a| a == "--ui-screenshot") {
+            app.add_systems(Startup, set_up_mirror).add_systems(
+                PostUpdate,
+                mirror_panels
+                    .after(EguiPostUpdateSet::ProcessOutput)
+                    .before(EguiPostUpdateSet::PostProcessOutput),
+            );
+        }
     }
+}
+
+/// A picture the panels are drawn into as well.
+#[derive(Component)]
+struct Mirror;
+
+fn set_up_mirror(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+) {
+    let Ok(window) = windows.single() else { return };
+    let size = Extent3d {
+        width: window.physical_width(),
+        height: window.physical_height(),
+        depth_or_array_layers: 1,
+    };
+    let mut image = Image::new_fill(
+        size,
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Bgra8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.texture_descriptor.usage =
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::RENDER_ATTACHMENT;
+    commands.spawn((Mirror, EguiRenderToImage::new(images.add(image))));
+}
+
+fn mirror_panels(
+    window: Query<&EguiRenderOutput, (With<PrimaryWindow>, Without<Mirror>)>,
+    mut mirror: Query<&mut EguiRenderOutput, With<Mirror>>,
+) {
+    if let (Ok(window), Ok(mut mirror)) = (window.single(), mirror.single_mut()) {
+        *mirror = window.clone();
+    }
+}
+
+fn save_pixels(data: &[u8], size: UVec2, path: &Path) -> Result<(), String> {
+    // Rows may have padding at the end.
+    let row = data.len() / size.y.max(1) as usize;
+    let pixels = data.chunks(row).flat_map(|row| &row[..size.x as usize * 4]).copied().collect();
+    let size = Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 };
+    let image = Image::new(
+        size,
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Bgra8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    let image = image.try_into_dynamic().map_err(|e| e.to_string())?;
+    image.to_rgb8().save(path).map_err(|e| e.to_string())
 }
 
 #[derive(Resource, Debug, Default)]
@@ -40,6 +114,8 @@ struct AutoScreenshot {
     requested: bool,
     pick: Option<Vec2>,
     save_level: Option<PathBuf>,
+    folder: Option<String>,
+    select: Option<String>,
 }
 
 impl AutoScreenshot {
@@ -52,7 +128,9 @@ impl AutoScreenshot {
                 .cloned()
         };
         Self {
-            path: value_after("--screenshot").map(PathBuf::from),
+            path: value_after("--ui-screenshot").or(value_after("--screenshot")).map(PathBuf::from),
+            folder: value_after("--folder"),
+            select: value_after("--select"),
             save_level: value_after("--save-level").map(PathBuf::from),
             pick: value_after("--pick").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
@@ -104,8 +182,16 @@ fn auto_screenshot(
     target: Res<Ps2RenderTarget>,
     mut state: ResMut<crate::ui::EditorState>,
     mut levels: EventWriter<ps2_engine::prelude::LevelCommand>,
+    mirror: Query<&EguiRenderToImage, With<Mirror>>,
+    objects: Query<(Entity, &Name), With<ps2_engine::prelude::LevelObject>>,
 ) {
     if auto.elapsed == 60 {
+        if let Some(folder) = &auto.folder {
+            state.content.show(folder);
+        }
+        if let Some(name) = &auto.select {
+            state.selected = objects.iter().find(|(_, n)| n.as_str() == name).map(|(e, _)| e);
+        }
         if let Some(path) = auto.save_level.clone() {
             levels.write(ps2_engine::prelude::LevelCommand::Save(path));
         }
@@ -120,7 +206,7 @@ fn auto_screenshot(
         }
         return;
     };
-    state.game_view = !std::env::args().any(|a| a == "--light-shapes");
+    state.game_view = mirror.is_empty() && !std::env::args().any(|a| a == "--light-shapes");
     auto.elapsed += 1;
     if auto.requested || auto.elapsed < auto.frames {
         return;
@@ -130,6 +216,23 @@ fn auto_screenshot(
         let _ = std::fs::create_dir_all(dir);
     }
     info!("Auto screenshot → {}", path.display());
+    if let Ok(mirror) = mirror.single() {
+        commands.spawn(Readback::texture(mirror.handle.clone())).observe(
+            move |done: Trigger<ReadbackComplete>,
+                  windows: Query<&Window, With<PrimaryWindow>>,
+                  mut exit: EventWriter<AppExit>| {
+                let Ok(window) = windows.single() else { return };
+                match save_pixels(&done.0, window.physical_size(), &path) {
+                    Ok(()) => exit.write(AppExit::Success),
+                    Err(e) => {
+                        error!("Can't save {}: {e}", path.display());
+                        exit.write(AppExit::error())
+                    }
+                };
+            },
+        );
+        return;
+    }
     commands
         .spawn(Screenshot::image(target.image.clone()))
         .observe(save_to_disk(path))

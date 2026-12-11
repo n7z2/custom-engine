@@ -1,0 +1,28 @@
+(
+    objects: [
+        (
+            name: "TV Light",
+            folder: "",
+            transform: (
+                translation: (0.0, 0.9, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: PointLight(
+                color: (0.4, 0.6, 1.0),
+                intensity: 0.8,
+                range: 3.6,
+                mode: Dynamic,
+                length: 0.0,
+                shadows: true,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: true,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

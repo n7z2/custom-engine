@@ -1,0 +1,53 @@
+(
+    objects: [
+        (
+            name: "Standby Lamp",
+            folder: "",
+            transform: (
+                translation: (0.0, 2.2, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (0.04, 0.05, 0.12),
+                ),
+                color: (1.0, 0.1, 0.06, 1.0),
+                texture: None,
+                vertex_color_is_lighting: true,
+                glow: true,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+        (
+            name: "Standby Light",
+            folder: "",
+            transform: (
+                translation: (-0.19000006, 2.2, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: PointLight(
+                color: (1.0, 0.1, 0.06),
+                intensity: 0.8,
+                range: 3.4,
+                mode: Baked,
+                length: 0.0,
+                shadows: true,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

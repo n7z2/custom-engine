@@ -1,0 +1,32 @@
+(
+    objects: [
+        (
+            name: "Barrel",
+            folder: "",
+            transform: (
+                translation: (0.0, 0.5, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cylinder(
+                    radius: 0.3,
+                    height: 1.0,
+                ),
+                color: (0.6, 0.7, 0.6, 1.0),
+                texture: Some("Textures/Shared/metal.png"),
+                vertex_color_is_lighting: true,
+                glow: false,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: Some((
+                mass: 30.0,
+            )),
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

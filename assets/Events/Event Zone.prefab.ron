@@ -1,0 +1,31 @@
+(
+    objects: [
+        (
+            name: "Event Zone",
+            folder: "",
+            transform: (
+                translation: (0.0, 1.35, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Empty,
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: Some((
+                class: "EventZone",
+                fields: {
+                    "delay": 0.0,
+                    "depth": 3.5,
+                    "event": "",
+                    "height": 2.7,
+                    "target": "",
+                    "width": 2.0,
+                },
+            )),
+        ),
+    ],
+)

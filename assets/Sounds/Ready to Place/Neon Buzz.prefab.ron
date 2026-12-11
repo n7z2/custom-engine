@@ -1,0 +1,40 @@
+(
+    objects: [
+        (
+            name: "Neon Buzz",
+            folder: "",
+            transform: (
+                translation: (0.0, 1.75, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Sound((
+                sound: "Sounds/Electric/neon_buzz.wav",
+                volume: 0.3,
+                pitch: 1.0,
+                vary_volume: 0.0,
+                vary_pitch: 0.0,
+                looping: true,
+                pause: (0.0, 0.0),
+                auto_play: true,
+                fade: 0.5,
+                bus: Ambience,
+                attenuation: Some((
+                    shape: Sphere(
+                        radius: 0.4,
+                    ),
+                    falloff: 3.0,
+                    curve: Natural,
+                    through_walls: 0.35,
+                )),
+            )),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

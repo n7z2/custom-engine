@@ -57,8 +57,8 @@ placed sound, on a floor, or in a field of a class.
 - [ ] Voice lines with subtitles
 
 ## 6. Editor
-- [ ] Waveform and length in the Content Browser
-- [ ] Drag a sound into the viewport
+- [x] Waveform and length in the Content Browser
+- [x] Drag a sound into the viewport
 - [ ] Attenuation presets shared by many sounds
 - [ ] See while playing which sounds are heard, and why not
 - [ ] Sounds on the sequencer's timeline

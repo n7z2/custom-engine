@@ -1,0 +1,53 @@
+(
+    objects: [
+        (
+            name: "Neon Strip",
+            folder: "",
+            transform: (
+                translation: (0.0, 1.75, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (2.6, 0.04, 0.04),
+                ),
+                color: (0.75, 0.35, 1.0, 1.0),
+                texture: None,
+                vertex_color_is_lighting: true,
+                glow: true,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+        (
+            name: "Neon Strip Light",
+            folder: "",
+            transform: (
+                translation: (0.0, 1.75, 0.24000001),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: PointLight(
+                color: (0.6, 0.2, 1.0),
+                intensity: 3.0,
+                range: 4.2,
+                mode: Baked,
+                length: 2.6,
+                shadows: true,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

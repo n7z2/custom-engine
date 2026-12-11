@@ -5,6 +5,23 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 15, editor look, folders and prefabs
+
+**Done**
+- `docs/roadmap/EDITOR.md` split into nine areas.
+- Outliner (`outliner.rs`): folders, saved in the level (`folder`, `folders`). Objects
+  have a `ListOrder`, so undoing a delete puts them back in the same place.
+- Content Browser: pictures (`thumbs.rs`), waveforms, path, filters, drag into the level.
+- Prefabs (`ps2_engine/src/prefab.rs`, `*.prefab.ron`); 36 made from the Apartment.
+- Assets sorted into Meshes, Textures, Lights, Sounds, Characters, Events.
+- Theme: Inter font, Phosphor icons. `--ui-screenshot` photographs the whole window.
+
+**Unverified / limits**
+- Checked in WSL with pictures and a simulated mouse, not by hand on Windows.
+- A placed prefab is a copy: changing the file doesn't change placed ones.
+
+**Next:** Editor 2, select several objects and hide them. Sounds still need tuning by ear.
+
 ## 2026-12-11: Session 14, sound foundation and a plan per area
 
 **Done**

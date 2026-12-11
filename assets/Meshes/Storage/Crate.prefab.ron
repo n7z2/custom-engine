@@ -1,0 +1,31 @@
+(
+    objects: [
+        (
+            name: "Crate",
+            folder: "",
+            transform: (
+                translation: (0.0, 0.35, 0.0),
+                rotation: (0.0, 0.034898996, 0.0, 0.9993909),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (0.7, 0.7, 0.7),
+                ),
+                color: (1.0, 1.0, 1.0, 1.0),
+                texture: Some("Textures/Shared/wood_dark.png"),
+                vertex_color_is_lighting: true,
+                glow: false,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: Some((
+                mass: 25.0,
+            )),
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

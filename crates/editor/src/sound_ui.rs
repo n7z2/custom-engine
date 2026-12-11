@@ -9,7 +9,7 @@ use ps2_engine::{
     sound::{self, Voice},
 };
 
-use crate::{gizmo::LightShapes, ui::EditorState};
+use crate::{gizmo::LightShapes, theme::icons, ui::EditorState};
 
 /// Plays a sound in the editor, instead of the one playing now.
 pub fn listen(commands: &mut Commands, sound: SoundSource, place: SoundPlace) {
@@ -44,8 +44,7 @@ pub fn sound_picker(
     ui.horizontal(|ui| {
         let show = |path: &str| {
             let short = path.strip_prefix("Sounds/").unwrap_or(path).to_owned();
-            let folder = if sound::is_sound_file(path) { "" } else { "📁 " };
-            format!("{folder}{short}")
+            if sound::is_sound_file(path) { short } else { format!("{}  {short}", icons::FOLDER) }
         };
         let text = if sound.is_empty() { "None".to_owned() } else { show(sound) };
         let missing = !sound.is_empty() && !sounds.contains(sound);

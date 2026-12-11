@@ -24,6 +24,7 @@ pub mod level;
 pub mod object_light;
 pub mod physics;
 pub mod player;
+pub mod prefab;
 pub mod render;
 pub mod shadows;
 pub mod sound;
@@ -126,7 +127,9 @@ pub mod prelude {
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
     pub use crate::flashlight::Flashlight;
+    pub use crate::prefab::{Prefab, PREFAB_EXTENSION};
     pub use crate::level::{
+        Folder, LevelFolders, ListOrder,
         level_path, spawn_object, CurrentLevel, Level, LevelCommand, LevelObject, LevelObjectData,
         ObjectKind, Shape, LEVEL_EXTENSION,
     };

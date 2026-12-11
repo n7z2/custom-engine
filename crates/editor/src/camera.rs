@@ -134,6 +134,9 @@ pub fn editor_shortcuts(
             };
         }
     }
+    if keys.just_pressed(KeyCode::KeyD) && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+        commands.queue(move |world: &mut World| crate::outliner::duplicate(world, selected));
+    }
     if keys.just_pressed(KeyCode::Delete) {
         commands.entity(selected).despawn();
         state.selected = None;

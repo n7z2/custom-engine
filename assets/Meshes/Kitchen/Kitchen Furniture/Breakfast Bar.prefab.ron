@@ -1,0 +1,54 @@
+(
+    objects: [
+        (
+            name: "Breakfast Bar",
+            folder: "",
+            transform: (
+                translation: (0.0, 0.5, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (2.8, 1.0, 0.2),
+                ),
+                color: (1.0, 1.0, 1.0, 1.0),
+                texture: Some("Textures/Shared/plaster.png"),
+                vertex_color_is_lighting: true,
+                glow: false,
+            ),
+            static_geometry: true,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+        (
+            name: "Breakfast Bar Top",
+            folder: "",
+            transform: (
+                translation: (0.049999952, 1.025, 0.024999976),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Primitive(
+                shape: Cuboid(
+                    size: (2.9, 0.05, 0.55),
+                ),
+                color: (1.0, 1.0, 1.0, 1.0),
+                texture: Some("Textures/Shared/wood_dark.png"),
+                vertex_color_is_lighting: true,
+                glow: false,
+            ),
+            static_geometry: true,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

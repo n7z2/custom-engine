@@ -4,16 +4,20 @@
 //! renaming here also corrects the saved levels, the open one and undo steps.
 //! (Doing it in Windows Explorer doesn't.)
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
 use ps2_engine::{prelude::*, sound::is_sound_file};
 
 use crate::{
+    camera::EditorCamera,
     history::EditorHistory,
+    outliner::add_objects,
     sound_ui::listen_to_file,
-    ui::{assets_root, place_object, BottomTab, EditorState},
+    theme::{self, icons, Row},
+    thumbs::{Picture, Thumbnails},
+    ui::{assets_root, BottomTab, EditorHidden, EditorState},
 };
 
 /// The engine looks for these files in a fixed place.
@@ -22,12 +26,56 @@ const FIXED: [&str; 2] = ["levels", "sequences"];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ContentKind {
     Level,
+    Prefab,
     Model,
     Sound,
     Video,
     Sequence,
     Image,
     Other,
+}
+
+impl ContentKind {
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Level => icons::MAP_TRIFOLD,
+            Self::Prefab => icons::PACKAGE,
+            Self::Model => icons::CUBE,
+            Self::Sound => icons::SPEAKER_HIGH,
+            Self::Video => icons::TELEVISION,
+            Self::Sequence => icons::FILM_STRIP,
+            Self::Image => icons::IMAGE,
+            Self::Other => icons::FILE,
+        }
+    }
+
+    pub fn color(self) -> egui::Color32 {
+        match self {
+            Self::Level | Self::Sequence => theme::kind::LEVEL,
+            Self::Prefab => theme::kind::PREFAB,
+            Self::Model | Self::Video => theme::kind::MODEL,
+            Self::Sound => theme::kind::SOUND,
+            Self::Image => theme::kind::IMAGE,
+            Self::Other => theme::TEXT_DIM,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Image => "Texture",
+            Self::Level => "Level",
+            Self::Prefab => "Prefab",
+            Self::Model => "Model",
+            Self::Sound => "Sound",
+            Self::Video => "Video",
+            Self::Sequence => "Sequence",
+            Self::Other => "File",
+        }
+    }
+
+    pub fn can_place(self) -> bool {
+        matches!(self, Self::Prefab | Self::Model | Self::Sound | Self::Video)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -37,7 +85,6 @@ pub struct ContentEntry {
     pub kind: ContentKind,
 }
 
-#[derive(Default)]
 pub struct Content {
     files: Vec<ContentEntry>,
     /// Like the files' paths; `assets/` itself is "".
@@ -46,20 +93,47 @@ pub struct Content {
     /// The folder on show.
     folder: String,
     search: String,
+    /// Show only this kind, from all folders inside the one on show.
+    only: Option<ContentKind>,
+    /// Width of a picture.
+    tile: f32,
+    /// File or folder that was clicked last.
+    selected: Option<String>,
+    scroll_to_selected: bool,
+    /// Folders that are folded out in the tree.
+    open: HashSet<String>,
     /// The name being typed for a new folder (`None`) or an existing path.
     naming: Option<(Option<String>, String)>,
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            folders: Vec::new(),
+            scanned: false,
+            folder: String::new(),
+            search: String::new(),
+            only: None,
+            tile: 96.0,
+            selected: None,
+            scroll_to_selected: false,
+            open: HashSet::from([String::new()]),
+            naming: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 enum Action {
     Show(String),
+    /// Ask for the name of a new folder in this one.
+    AskFolder(String),
     NewFolder(String),
     Delete(String),
     Move { from: String, to: String },
-    PlaceStatic(String),
+    Place(String),
     PlaceAnimated(String),
-    PlaceTv(String),
-    PlaceSound(String),
     Listen(String),
     OpenLevel(String),
     OpenSequence(String),
@@ -69,15 +143,15 @@ enum Action {
 // Files
 // ---------------------------------------------------------------------------
 
-fn file_name(path: &str) -> &str {
+pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-fn parent(path: &str) -> &str {
+pub fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
-fn join(folder: &str, name: &str) -> String {
+pub fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() {
         name.to_owned()
     } else {
@@ -89,10 +163,13 @@ fn is_fixed(path: &str) -> bool {
     FIXED.contains(&path.split('/').next().unwrap_or(""))
 }
 
-fn kind_of(name: &str) -> ContentKind {
+pub fn kind_of(name: &str) -> ContentKind {
     let name = name.to_ascii_lowercase();
     if name.ends_with(&format!(".{LEVEL_EXTENSION}")) {
         return ContentKind::Level;
+    }
+    if name.ends_with(&format!(".{PREFAB_EXTENSION}")) {
+        return ContentKind::Prefab;
     }
     match name.rsplit('.').next().unwrap_or("") {
         "glb" | "gltf" => ContentKind::Model,
@@ -104,7 +181,41 @@ fn kind_of(name: &str) -> ContentKind {
     }
 }
 
+/// The first sound file in a folder.
+pub fn sounds_in(root: &Path, folder: &str) -> Option<String> {
+    let files = std::fs::read_dir(root.join(folder)).ok()?.flatten();
+    files.map(|f| join(folder, &f.file_name().to_string_lossy())).filter(|f| is_sound_file(f)).min()
+}
+
 impl Content {
+    pub fn show(&mut self, folder: &str) {
+        self.folder = folder.to_owned();
+        self.search.clear();
+        self.only = None;
+        self.selected = None;
+        let mut around = folder;
+        while !around.is_empty() {
+            around = parent(around);
+            self.open.insert(around.to_owned());
+        }
+    }
+
+    /// Shows a file that was just made.
+    pub fn reveal(&mut self, path: &str) {
+        self.show(parent(path));
+        self.selected = Some(path.to_owned());
+        self.scroll_to_selected = true;
+        self.scanned = false;
+    }
+
+    pub fn folder_for_new_files(&self) -> String {
+        if self.folder.is_empty() || is_fixed(&self.folder) {
+            "Prefabs".into()
+        } else {
+            self.folder.clone()
+        }
+    }
+
     /// Sound files, and folders with some in them, for choosing one.
     pub fn sounds(&mut self) -> Vec<String> {
         if !self.scanned {
@@ -150,7 +261,7 @@ impl Content {
 }
 
 /// What `path` is called after `from` became `to`, if that affects it.
-fn after_move(path: &str, from: &str, to: &str) -> Option<String> {
+pub fn after_move(path: &str, from: &str, to: &str) -> Option<String> {
     let rest = path.strip_prefix(from)?;
     (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
 }
@@ -191,6 +302,22 @@ fn delete_folder(root: &Path, path: &str) -> Result<(), String> {
     std::fs::remove_dir(&dir).map_err(|e| format!("Can't delete {path}: {e}"))
 }
 
+/// Levels and prefabs, which refer to other files.
+fn files_with_paths(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            found.extend(files_with_paths(&entry.path()));
+        } else if matches!(
+            kind_of(&entry.file_name().to_string_lossy()),
+            ContentKind::Level | ContentKind::Prefab
+        ) {
+            found.push(entry.path());
+        }
+    }
+    found
+}
+
 /// Moves or renames a file or folder and corrects all saved levels. Returns how
 /// many levels that were.
 fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
@@ -217,11 +344,7 @@ fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
 
     // Prepare everything that can fail before touching a file.
     let mut levels = Vec::new();
-    for entry in std::fs::read_dir(root.join("levels")).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if kind_of(&entry.file_name().to_string_lossy()) != ContentKind::Level {
-            continue;
-        }
+    for path in files_with_paths(root) {
         let text = std::fs::read_to_string(&path)
             .map_err(|e| format!("Nothing moved, can't read {}: {e}", path.display()))?;
         let corrected = text
@@ -233,7 +356,13 @@ fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
     }
     std::fs::rename(&source, &target).map_err(|e| format!("Can't move {from}: {e}"))?;
     for (path, text) in &levels {
-        std::fs::write(path, text)
+        // It may be inside what just moved.
+        let path = match path.strip_prefix(&source) {
+            Ok(rest) if rest.as_os_str().is_empty() => target.clone(),
+            Ok(rest) => target.join(rest),
+            Err(_) => path.clone(),
+        };
+        std::fs::write(&path, text)
             .map_err(|e| format!("Moved, but couldn't correct {}: {e}", path.display()))?;
     }
     Ok(levels.len())
@@ -273,62 +402,33 @@ pub fn follow_move(world: &mut World, from: &str, to: &str) {
 // Panel
 // ---------------------------------------------------------------------------
 
-/// Shared by folders and files: drag it, drop on it (folders), right-click it.
-fn item(ui: &mut egui::Ui, content: &mut Content, path: &str, folder: bool) -> Option<Action> {
-    let mut action = None;
-    let label = match (path, folder) {
-        ("", _) => "📁 assets".to_owned(),
-        (_, true) => format!("📁 {}", file_name(path)),
-        (_, false) => file_name(path).to_owned(),
-    };
-    let selected = folder && content.folder == path;
-    let button = egui::Button::new(label)
-        .frame(selected)
-        .fill(ui.visuals().selection.bg_fill)
-        .sense(egui::Sense::click_and_drag());
-    let response = ui.add(button);
-    let movable = !path.is_empty() && !is_fixed(path);
+/// Dragged out of the Content Browser: the path of a file or folder.
+#[derive(Clone)]
+pub struct DraggedAsset(pub String);
 
-    if movable {
-        response.dnd_set_drag_payload(path.to_owned());
-        if response.dragged() {
-            response.show_tooltip_text(format!("Move {} to…", file_name(path)));
-        }
-    }
-    if folder {
-        if response.clicked() {
-            action = Some(Action::Show(path.to_owned()));
-        }
-        if response.dnd_hover_payload::<String>().is_some() {
-            let stroke = ui.visuals().selection.stroke;
-            ui.painter().rect_stroke(response.rect, 2.0, stroke, egui::StrokeKind::Outside);
-        }
-        if let Some(dragged) = response.dnd_release_payload::<String>() {
-            action = into_folder(&dragged, path);
-        }
-    }
-    if movable {
-        response.context_menu(|ui| {
-            if ui.button("Rename…").clicked() {
-                content.naming = Some((Some(path.to_owned()), file_name(path).to_owned()));
-                ui.close_menu();
-            }
-            ui.menu_button("Move to", |ui| {
-                for target in std::iter::once(&String::new()).chain(&content.folders) {
-                    let name = if target.is_empty() { "assets" } else { target };
-                    if !is_fixed(target) && ui.button(name).clicked() {
-                        action = into_folder(path, target);
-                        ui.close_menu();
-                    }
-                }
-            });
-            if folder && ui.button("Delete empty folder").clicked() {
-                action = Some(Action::Delete(path.to_owned()));
-                ui.close_menu();
-            }
-        });
-    }
-    action
+/// An asset on its way into the level. See [`place_assets`].
+pub struct Placing {
+    pub path: String,
+    /// Where in the viewport (render-target pixels); the middle if `None`.
+    pub pixel: Option<Vec2>,
+    pub animated: bool,
+}
+
+type Pictures<'a> = &'a mut dyn FnMut(&str, ContentKind) -> Picture;
+
+fn shown_name(path: &str, kind: Option<ContentKind>) -> String {
+    let name = file_name(path);
+    let name = match kind {
+        _ if path.is_empty() => "Assets",
+        Some(ContentKind::Prefab) => name.strip_suffix(&format!(".{PREFAB_EXTENSION}")).unwrap_or(name),
+        Some(ContentKind::Level) => name.strip_suffix(&format!(".{LEVEL_EXTENSION}")).unwrap_or(name),
+        Some(_) => name.rsplit_once('.').map_or(name, |(stem, _)| stem),
+        None => name,
+    };
+    // "coffee_table" next to "Breakfast Bar".
+    let name = name.replace('_', " ");
+    let mut letters = name.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
 
 fn into_folder(path: &str, folder: &str) -> Option<Action> {
@@ -338,73 +438,218 @@ fn into_folder(path: &str, folder: &str) -> Option<Action> {
     })
 }
 
-fn folder_tree(ui: &mut egui::Ui, content: &mut Content, at: &str) -> Option<Action> {
-    let inside: Vec<String> =
-        content.folders.iter().filter(|f| parent(f) == at).cloned().collect();
-    if inside.is_empty() {
-        return ui
-            .horizontal(|ui| {
-                ui.add_space(ui.spacing().indent);
-                item(ui, content, at, true)
-            })
-            .inner;
+/// Dragging it, dropping on it (folders), and its right-click menu.
+fn handle(
+    ui: &egui::Ui,
+    content: &mut Content,
+    response: &egui::Response,
+    path: &str,
+    kind: Option<ContentKind>,
+) -> Option<Action> {
+    let mut action = None;
+    let folder = kind.is_none();
+    let movable = !path.is_empty() && !is_fixed(path);
+    if movable || kind.is_some_and(ContentKind::can_place) {
+        response.dnd_set_drag_payload(DraggedAsset(path.to_owned()));
+        if response.dragged() {
+            let icon = kind.map_or(icons::FOLDER, ContentKind::icon);
+            theme::drag_label(ui, icon, &shown_name(path, kind));
+        }
     }
-    let id = ui.make_persistent_id(("content_folder", at));
-    let (_, header, body) =
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
-            .show_header(ui, |ui| item(ui, content, at, true))
-            .body(|ui| {
-                let mut action = None;
-                for folder in &inside {
-                    action = folder_tree(ui, content, folder).or(action);
+    if folder {
+        if response.dnd_hover_payload::<DraggedAsset>().is_some() {
+            theme::drop_mark(ui, response.rect);
+        }
+        if let Some(dragged) = response.dnd_release_payload::<DraggedAsset>() {
+            action = into_folder(&dragged.0, path);
+        }
+    }
+    response.context_menu(|ui| {
+        let mut button = |ui: &mut egui::Ui, icon: &str, label: &str, hint: &str, then: Action| {
+            let mut response = ui.button(format!("{icon}  {label}"));
+            if !hint.is_empty() {
+                response = response.on_hover_text(hint);
+            }
+            if response.clicked() {
+                action = Some(then);
+                ui.close_menu();
+            }
+        };
+        let own = || path.to_owned();
+        if let Some(kind) = kind {
+            if kind == ContentKind::Sound {
+                button(ui, icons::PLAY, "Listen", "", Action::Listen(own()));
+            }
+            match kind {
+                ContentKind::Level => button(ui, icons::FOLDER_OPEN, "Open", "", Action::OpenLevel(own())),
+                ContentKind::Sequence => {
+                    button(ui, icons::FILM_STRIP, "Open in Sequencer", "", Action::OpenSequence(own()));
                 }
-                action
+                _ if kind.can_place() => {
+                    let hint = "In the middle of the view. Or drag it there.";
+                    button(ui, icons::PLUS, "Place in the level", hint, Action::Place(own()));
+                }
+                _ => {}
+            }
+            if kind == ContentKind::Model {
+                let hint = "A character or prop that plays its animations";
+                button(ui, icons::PERSON, "Place animated", hint, Action::PlaceAnimated(own()));
+            }
+        } else if !is_fixed(path) {
+            button(ui, icons::FOLDER_PLUS, "New folder in it", "", Action::AskFolder(own()));
+        }
+        if !movable {
+            return;
+        }
+        ui.separator();
+        if ui.button(format!("{}  Rename", icons::PENCIL_SIMPLE)).clicked() {
+            content.naming = Some((Some(path.to_owned()), file_name(path).to_owned()));
+            ui.close_menu();
+        }
+        ui.menu_button(format!("{}  Move to", icons::FOLDER), |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for target in std::iter::once(&String::new()).chain(&content.folders) {
+                    let name = if target.is_empty() { "Assets" } else { target };
+                    if !is_fixed(target) && ui.button(name).clicked() {
+                        action = into_folder(path, target);
+                        ui.close_menu();
+                    }
+                }
             });
-    header.inner.or(body.and_then(|body| body.inner))
+        });
+        if folder && ui.button(format!("{}  Delete empty folder", icons::TRASH)).clicked() {
+            action = Some(Action::Delete(path.to_owned()));
+            ui.close_menu();
+        }
+    });
+    action
 }
 
-fn file_buttons(ui: &mut egui::Ui, entry: &ContentEntry) -> Option<Action> {
-    let path = || entry.path.clone();
-    let mut action = None;
-    let mut button = |label: &str, hint: &str, then: Action| {
-        let response = ui.button(label);
-        if response.clicked() {
-            action = Some(then);
-        }
-        if !hint.is_empty() {
-            response.on_hover_text(hint);
-        }
+fn folder_tree(ui: &mut egui::Ui, content: &mut Content, at: &str, depth: usize) -> Option<Action> {
+    let inside: Vec<String> =
+        content.folders.iter().filter(|f| parent(f) == at).cloned().collect();
+    let open = content.open.contains(at);
+    let row = Row {
+        depth,
+        open: (!inside.is_empty()).then_some(open),
+        icon: if open && !inside.is_empty() { icons::FOLDER_OPEN } else { icons::FOLDER },
+        color: theme::kind::FOLDER,
+        text: &shown_name(at, None),
+        note: "",
+        selected: content.folder == at,
     };
-    match entry.kind {
-        ContentKind::Model => {
-            let hint = "Level geometry: gets baked lighting";
-            button("Place static", hint, Action::PlaceStatic(path()));
-            let hint = "Skinned character / prop: plays its animations";
-            button("Place animated", hint, Action::PlaceAnimated(path()));
+    let (response, arrow) = row.show(ui, egui::Id::new(("content_folder", at)));
+    if arrow || response.double_clicked() {
+        if !content.open.remove(at) {
+            content.open.insert(at.to_owned());
         }
-        ContentKind::Sound => {
-            button("▶", "Listen", Action::Listen(path()));
-            button("Place sound", "A looping sound with a place in the level", Action::PlaceSound(path()));
+    }
+    let mut action = handle(ui, content, &response, at, None);
+    if response.clicked() && !arrow {
+        action = Some(Action::Show(at.to_owned()));
+    }
+    if open {
+        for folder in &inside {
+            action = folder_tree(ui, content, folder, depth + 1).or(action);
         }
-        ContentKind::Video => button("Place TV", "", Action::PlaceTv(path())),
-        ContentKind::Level => button("Open", "", Action::OpenLevel(path())),
-        ContentKind::Sequence => button("Open in Sequencer", "", Action::OpenSequence(path())),
-        ContentKind::Image | ContentKind::Other => {}
     }
     action
+}
+
+/// A card with a picture and a name.
+fn tile(
+    ui: &mut egui::Ui,
+    path: &str,
+    kind: Option<ContentKind>,
+    size: f32,
+    selected: bool,
+    pictures: Pictures,
+) -> egui::Response {
+    let (_, rect) = ui.allocate_space(egui::vec2(size, size + 40.0));
+    let id = egui::Id::new(("content_tile", path));
+    let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+    let name = shown_name(path, kind);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let picture = match kind {
+        Some(kind) => pictures(path, kind),
+        None => Picture::Icon(icons::FOLDER, theme::kind::FOLDER),
+    };
+    let painter = ui.painter();
+    let color = kind.map_or(theme::kind::FOLDER, ContentKind::color);
+    let fill = if selected {
+        theme::ACCENT.gamma_multiply(0.4)
+    } else if response.hovered() {
+        theme::BG_HOVER
+    } else if kind.is_some() {
+        theme::BG_WIDGET
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    painter.rect_filled(rect, 6.0, fill);
+    let top = egui::Rect::from_min_size(rect.min, egui::vec2(size, size)).shrink(4.0);
+    if kind.is_some() {
+        painter.rect_filled(top, 4.0, egui::Color32::from_rgb(37, 38, 46));
+        let line = egui::Rect::from_min_max(top.left_bottom() - egui::vec2(0.0, 2.0), top.right_bottom());
+        painter.rect_filled(line, 1.0, color);
+    }
+    match picture {
+        Picture::Image(texture, aspect) => {
+            let fit = egui::vec2(aspect.min(1.0), (1.0 / aspect).min(1.0)) * (top.width() - 2.0);
+            let at = egui::Rect::from_center_size(top.center() - egui::vec2(0.0, 1.0), fit);
+            let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+            painter.image(texture, at, all, egui::Color32::WHITE);
+        }
+        Picture::Wave(peaks, seconds) => {
+            let step = (top.width() - 12.0) / peaks.len().max(1) as f32;
+            let loudest = peaks.iter().copied().fold(0.01, f32::max);
+            for (i, peak) in peaks.iter().enumerate() {
+                let half = (peak / loudest * top.height() * 0.3).max(0.5);
+                let x = top.left() + 6.0 + (i as f32 + 0.5) * step;
+                let y = egui::Rangef::new(top.center().y - half, top.center().y + half);
+                painter.vline(x, y, egui::Stroke::new((step * 0.6).max(1.0), theme::kind::SOUND));
+            }
+            let text = if seconds < 10.0 { format!("{seconds:.1} s") } else { format!("{seconds:.0} s") };
+            let at = top.right_top() + egui::vec2(-5.0, 4.0);
+            let font = egui::FontId::proportional(10.5);
+            painter.text(at, egui::Align2::RIGHT_TOP, text, font, theme::TEXT_DIM);
+        }
+        Picture::Icon(icon, color) => {
+            let font = egui::FontId::proportional(size * if kind.is_some() { 0.42 } else { 0.72 });
+            painter.text(top.center(), egui::Align2::CENTER_CENTER, icon, font, color);
+        }
+    }
+    let font = egui::FontId::proportional(12.0);
+    let galley = theme::fitted(ui, &name, font, theme::TEXT, size - 10.0, 2);
+    let at = rect.left_top() + egui::vec2(6.0, size + 2.0);
+    ui.painter().galley(at, galley, theme::TEXT);
+    match kind {
+        Some(kind) if !ui.ctx().dragged_id().is_some_and(|d| d == id) => response.on_hover_ui(|ui| {
+            ui.label(egui::RichText::new(&name).strong());
+            ui.weak(format!("{} · {path}", kind.label()));
+            match kind {
+                ContentKind::Level | ContentKind::Sequence => ui.weak("Double-click to open"),
+                _ if kind.can_place() => ui.weak("Drag into the level, or double-click"),
+                _ => ui.weak("Choose it in the settings of an object"),
+            };
+        }),
+        _ => response,
+    }
 }
 
 fn naming_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
     let (existing, mut name) = content.naming.take()?;
     let (mut open, mut done) = (true, false);
-    egui::Window::new(if existing.is_some() { "Rename" } else { "New Folder" })
+    egui::Window::new(if existing.is_some() { "Rename" } else { "New folder" })
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
             let place = existing.as_deref().map_or(content.folder.as_str(), parent);
-            ui.label(format!("In {}", join("assets", place).trim_end_matches('/')));
+            ui.label(format!("In {}", join("Assets", place).trim_end_matches('/')));
             let edit = ui.text_edit_singleline(&mut name);
             done = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             edit.request_focus();
@@ -423,7 +668,11 @@ fn naming_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
     };
     // Keep the ending, which says what kind of file it is.
     let is_file = content.files.iter().any(|f| f.path == from);
-    let ending = file_name(&from).rsplit_once('.').map(|(_, ending)| format!(".{ending}"));
+    let ending = if from.ends_with(&format!(".{PREFAB_EXTENSION}")) {
+        Some(format!(".{PREFAB_EXTENSION}"))
+    } else {
+        file_name(&from).rsplit_once('.').map(|(_, ending)| format!(".{ending}"))
+    };
     let name = match ending {
         Some(ending) if is_file && !name.ends_with(&ending) => format!("{name}{ending}"),
         _ => name.to_owned(),
@@ -432,64 +681,148 @@ fn naming_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
     (to != from).then_some(Action::Move { from, to })
 }
 
-fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool) -> Option<Action> {
+/// Assets > Meshes > Kitchen
+fn breadcrumbs(ui: &mut egui::Ui, content: &mut Content) -> Option<Action> {
+    let mut steps = vec![String::new()];
+    for part in content.folder.split('/').filter(|p| !p.is_empty()) {
+        steps.push(join(steps.last().map_or("", String::as_str), part));
+    }
+    let mut action = None;
+    ui.spacing_mut().item_spacing.x = 2.0;
+    for (i, step) in steps.iter().enumerate() {
+        if i > 0 {
+            ui.label(egui::RichText::new(icons::CARET_RIGHT).size(11.0).color(theme::TEXT_DIM));
+        }
+        let last = i + 1 == steps.len();
+        let color = if last { egui::Color32::WHITE } else { theme::TEXT_DIM };
+        let text = egui::RichText::new(shown_name(step, None)).color(color);
+        let response = ui.add(egui::Button::new(text).fill(egui::Color32::TRANSPARENT));
+        if response.clicked() {
+            action = Some(Action::Show(step.clone()));
+        }
+        if response.dnd_hover_payload::<DraggedAsset>().is_some() {
+            theme::drop_mark(ui, response.rect);
+        }
+        if let Some(dragged) = response.dnd_release_payload::<DraggedAsset>() {
+            action = into_folder(&dragged.0, step);
+        }
+    }
+    action
+}
+
+fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pictures) -> Option<Action> {
     let mut action = naming_window(ui.ctx(), content);
     ui.horizontal(|ui| {
-        if ui.button("⟳ Refresh").clicked() {
-            content.scanned = false;
-        }
         let allowed = editing && !is_fixed(&content.folder);
-        if ui
-            .add_enabled(allowed, egui::Button::new("➕ New Folder"))
-            .on_hover_text("Inside the folder that's open")
-            .clicked()
-        {
+        let button = egui::Button::new(format!("{}  New folder", icons::FOLDER_PLUS));
+        if ui.add_enabled(allowed, button).on_hover_text("Inside the folder that's open").clicked() {
             content.naming = Some((None, String::new()));
         }
-        ui.add(
-            egui::TextEdit::singleline(&mut content.search)
-                .hint_text("Search all folders")
-                .desired_width(160.0),
-        );
-        ui.small("Drag onto a folder to move, right-click to rename");
+        if theme::icon_button(ui, icons::ARROWS_CLOCKWISE, "Look for new files").clicked() {
+            content.scanned = false;
+        }
+        ui.separator();
+        // Scrolls if it's long, so that searching stays within reach.
+        let width = (ui.available_width() - 440.0).max(80.0);
+        egui::ScrollArea::horizontal()
+            .id_salt("breadcrumbs")
+            .max_width(width)
+            .stick_to_right(true)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                action = ui.horizontal(|ui| breadcrumbs(ui, content)).inner.or(action.take());
+            });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().slider_width = 70.0;
+            ui.add(egui::Slider::new(&mut content.tile, 64.0..=168.0).show_value(false))
+                .on_hover_text("Size of the pictures");
+            theme::search_field(ui, &mut content.search, "Search", 170.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for kind in [
+                ContentKind::Level,
+                ContentKind::Image,
+                ContentKind::Sound,
+                ContentKind::Prefab,
+                ContentKind::Model,
+            ] {
+                let on = content.only == Some(kind);
+                let hint = format!("Only {}s, also from the folders inside this one", kind.label().to_lowercase());
+                if theme::toggle(ui, on, kind.icon(), &hint).clicked() {
+                    content.only = (!on).then_some(kind);
+                }
+            }
+        });
     });
+    ui.add_space(2.0);
     egui::SidePanel::left("content_folders")
         .default_width(230.0)
+        .frame(egui::Frame::default().inner_margin(egui::Margin { right: 6, ..default() }))
         .show_inside(ui, |ui| {
-            egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-                action = folder_tree(ui, content, "").or(action.take());
+            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                action = folder_tree(ui, content, "", 0).or(action.take());
             });
         });
-    egui::CentralPanel::default().show_inside(ui, |ui| {
+    let frame = egui::Frame::default().inner_margin(egui::Margin { left: 8, ..default() });
+    egui::CentralPanel::default().frame(frame).show_inside(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let search = content.search.trim().to_lowercase();
-            let shown = |path: &str| match search.as_str() {
-                "" => parent(path) == content.folder,
-                search => file_name(path).to_lowercase().contains(search),
-            };
-            let folders: Vec<String> =
-                content.folders.iter().filter(|f| shown(f)).cloned().collect();
-            let files: Vec<ContentEntry> =
-                content.files.iter().filter(|f| shown(&f.path)).cloned().collect();
-            if folders.is_empty() && files.is_empty() {
-                ui.label("Nothing here. Put .glb models, textures, sounds or videos in this folder and press Refresh.");
-            }
-            egui::Grid::new("content_grid").striped(true).num_columns(4).show(ui, |ui| {
-                for folder in &folders {
-                    action = item(ui, content, folder, true).or(action.take());
-                    ui.weak("Folder");
-                    ui.end_row();
+            let deep = !search.is_empty() || content.only.is_some();
+            let shown = |path: &str| match deep {
+                false => parent(path) == content.folder,
+                true => {
+                    let inside = content.folder.is_empty()
+                        || after_move(path, &content.folder, "").is_some_and(|rest| !rest.is_empty());
+                    inside && file_name(path).to_lowercase().contains(&search)
                 }
-                for file in &files {
-                    action = item(ui, content, &file.path, false).or(action.take());
-                    ui.weak(format!("{:?}", file.kind));
-                    action = ui.horizontal(|ui| file_buttons(ui, file)).inner.or(action.take());
-                    if !search.is_empty() {
-                        ui.weak(parent(&file.path));
+            };
+            let only = content.only;
+            let folders: Vec<String> =
+                content.folders.iter().filter(|f| only.is_none() && shown(f)).cloned().collect();
+            let files: Vec<ContentEntry> = content
+                .files
+                .iter()
+                .filter(|f| only.is_none_or(|only| only == f.kind) && shown(&f.path))
+                .cloned()
+                .collect();
+            if folders.is_empty() && files.is_empty() {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new(if deep {
+                        "Nothing found in this folder"
+                    } else {
+                        "This folder is empty.\nPut .glb models, textures, sounds or videos in it, or save objects from the Outliner as assets."
+                    }).color(theme::TEXT_DIM));
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                for (path, kind) in folders
+                    .iter()
+                    .map(|f| (f, None))
+                    .chain(files.iter().map(|f| (&f.path, Some(f.kind))))
+                {
+                    let selected = content.selected.as_ref() == Some(path);
+                    let response = tile(ui, path, kind, content.tile, selected, pictures);
+                    if response.clicked() || response.secondary_clicked() {
+                        content.selected = Some(path.clone());
                     }
-                    ui.end_row();
+                    if std::mem::take(&mut content.scroll_to_selected) {
+                        if selected { response.scroll_to_me(None) } else { content.scroll_to_selected = true }
+                    }
+                    action = handle(ui, content, &response, path, kind).or(action.take());
+                    if response.double_clicked() {
+                        action = match kind {
+                            None => Some(Action::Show(path.clone())),
+                            Some(ContentKind::Level) => Some(Action::OpenLevel(path.clone())),
+                            Some(ContentKind::Sequence) => Some(Action::OpenSequence(path.clone())),
+                            Some(ContentKind::Sound) => Some(Action::Listen(path.clone())),
+                            Some(kind) if kind.can_place() => Some(Action::Place(path.clone())),
+                            _ => None,
+                        };
+                    }
                 }
             });
+            content.scroll_to_selected = false;
         });
     });
     action
@@ -499,60 +832,54 @@ pub fn content_browser(
     ui: &mut egui::Ui,
     state: &mut EditorState,
     commands: &mut Commands,
-    spawn_at: Vec3,
     active: &mut ActiveSequence,
     levels: &mut EventWriter<LevelCommand>,
+    (thumbs, images): (&mut Thumbnails, &Assets<Image>),
     editing: bool,
 ) {
     let root = assets_root();
     if !state.content.scanned {
         state.content.scan(&root);
     }
-    let Some(action) = panel(ui, &mut state.content, editing) else {
+    let mut pictures = |path: &str, kind| thumbs.picture(path, kind, images);
+    let Some(action) = panel(ui, &mut state.content, editing, &mut pictures) else {
         return;
     };
-    let place = |path: &str, kind| {
-        let name = file_name(path).rsplit_once('.').map_or("Asset", |(stem, _)| stem);
-        LevelObjectData::new(name, Transform::from_translation(spawn_at), kind)
-    };
-    let model = |path: &str, animated| ObjectKind::Model {
-        path: path.to_owned(),
-        animated,
-        autoplay: None,
-    };
     let result = match action {
-        Action::NewFolder(_) | Action::Delete(_) | Action::Move { .. } if !editing => {
+        Action::NewFolder(_) | Action::Delete(_) | Action::Move { .. } | Action::Place(_) | Action::PlaceAnimated(_)
+            if !editing =>
+        {
             Err("Stop playing first".to_owned())
         }
         Action::Show(folder) => {
-            state.content.folder = folder;
-            state.content.search.clear();
+            state.content.show(&folder);
             return;
         }
-        Action::NewFolder(path) => create_folder(&root, &path).map(|()| format!("Created {path}")),
+        Action::AskFolder(folder) => {
+            state.content.show(&folder);
+            state.content.naming = Some((None, String::new()));
+            return;
+        }
+        Action::NewFolder(path) => create_folder(&root, &path).map(|()| {
+            state.content.show(parent(&path));
+            format!("Created {path}")
+        }),
         Action::Delete(path) => delete_folder(&root, &path).map(|()| format!("Deleted {path}")),
         Action::Move { from, to } => move_asset(&root, &from, &to).map(|count| {
             if let Some(folder) = after_move(&state.content.folder, &from, &to) {
                 state.content.folder = folder;
             }
-            let status = format!("Moved {from} to {to} (levels corrected: {count})");
+            let status = format!("Moved {from} to {to} (files corrected: {count})");
             commands.queue(move |world: &mut World| follow_move(world, &from, &to));
             status
         }),
-        Action::PlaceStatic(path) => {
-            return place_object(commands, place(&path, model(&path, false)).with_static());
+        Action::Place(path) => {
+            state.placing = Some(Placing { path, pixel: None, animated: false });
+            return;
         }
         Action::PlaceAnimated(path) => {
-            return place_object(commands, place(&path, model(&path, true)).with_blob_shadow());
-        }
-        Action::PlaceTv(path) => {
-            let kind = ObjectKind::Tv { video: Some(path.clone()) };
-            return place_object(commands, place(&path, kind));
-        }
-        Action::PlaceSound(path) => {
-            let mut sound = place(&path, ObjectKind::Sound(SoundSource::ambient(path.clone())));
-            sound.transform.translation[1] += 1.0;
-            return place_object(commands, sound);
+            state.placing = Some(Placing { path, pixel: None, animated: true });
+            return;
         }
         Action::Listen(path) => return listen_to_file(commands, &path),
         Action::OpenLevel(path) => {
@@ -571,6 +898,87 @@ pub fn content_browser(
     };
     state.content.scanned = false;
     state.status = result.unwrap_or_else(|e| e);
+}
+
+/// New files can arrive while the window is in the background.
+pub fn look_for_new_files(
+    mut focus: EventReader<bevy::window::WindowFocused>,
+    mut state: ResMut<EditorState>,
+) {
+    if focus.read().any(|event| event.focused) {
+        state.content.scanned = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Into the level
+// ---------------------------------------------------------------------------
+
+/// What placing this file adds, around 0, 0, 0 on the floor.
+fn objects_of(path: &str, animated: bool) -> Result<Vec<LevelObjectData>, String> {
+    let kind = kind_of(file_name(path));
+    let one = |kind, height: f32| {
+        let name = shown_name(path, Some(kind_of(file_name(path))));
+        LevelObjectData::new(name, Transform::from_xyz(0.0, height, 0.0), kind)
+    };
+    Ok(match kind {
+        ContentKind::Prefab => Prefab::load(&assets_root().join(path))?.objects,
+        ContentKind::Model => {
+            let model = ObjectKind::Model { path: path.to_owned(), animated, autoplay: None };
+            let model = one(model, 0.0);
+            vec![if animated { model.with_blob_shadow() } else { model.with_static() }]
+        }
+        ContentKind::Sound => vec![one(ObjectKind::Sound(SoundSource::ambient(path)), 1.0)],
+        ContentKind::Video => vec![one(ObjectKind::Tv { video: Some(path.to_owned()) }, 0.0)],
+        _ => return Err(format!("{} can't be placed in a level", file_name(path))),
+    })
+}
+
+/// Puts objects made around 0, 0, 0 where the mouse points. On a wall or
+/// ceiling the lowest one's middle goes there.
+fn move_to(objects: &mut [LevelObjectData], point: Vec3, normal: Vec3) {
+    let on_floor = normal.y > 0.5;
+    let lowest = objects.iter().map(|o| o.transform.translation[1]).fold(f32::INFINITY, f32::min);
+    let up = if on_floor { 0.0 } else { -lowest };
+    for object in objects {
+        let at = Vec3::from_array(object.transform.translation) + point + Vec3::Y * up;
+        object.transform.translation = at.to_array();
+    }
+}
+
+/// Puts what was dropped in the viewport on the surface under the mouse.
+pub fn place_assets(
+    mut state: ResMut<EditorState>,
+    mut commands: Commands,
+    mut ray_cast: MeshRayCast,
+    target: Res<Ps2RenderTarget>,
+    cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+    ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
+) {
+    let Some(placing) = state.placing.take() else { return };
+    let mut objects = match objects_of(&placing.path, placing.animated) {
+        Ok(objects) => objects,
+        Err(e) => {
+            state.status = e;
+            return;
+        }
+    };
+    let pixel = placing.pixel.unwrap_or(target.size.as_vec2() / 2.0);
+    let Ok((camera, at)) = cameras.single() else { return };
+    let Ok(ray) = camera.viewport_to_world(at, pixel) else { return };
+    let filter = |e: Entity| !ignore.contains(e);
+    let settings = MeshRayCastSettings::default().with_filter(&filter);
+    let hit = ray_cast.cast_ray(ray, &settings).first().map(|(_, hit)| (hit.point, hit.normal));
+    let (point, normal) = hit.filter(|(point, _)| point.distance(ray.origin) < 60.0).unwrap_or_else(|| {
+        // Nothing there: on the ground, not too far away.
+        let reach = if ray.direction.y < -0.1 { -ray.origin.y / ray.direction.y } else { 5.0 };
+        let point = ray.origin + ray.direction * reach.clamp(1.0, 15.0);
+        (point.with_y(point.y.min(0.0)), Vec3::Y)
+    });
+    move_to(&mut objects, point, normal);
+    let name = shown_name(&placing.path, Some(kind_of(file_name(&placing.path))));
+    state.status = format!("Placed {name}");
+    commands.queue(move |world: &mut World| add_objects(world, objects, &name));
 }
 
 #[cfg(test)]
@@ -679,7 +1087,8 @@ mod tests {
         let mut action = None;
         let output = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                action = panel(ui, content, true).or(action.take());
+                let mut pictures = |_: &str, kind: ContentKind| Picture::Icon(kind.icon(), kind.color());
+                action = panel(ui, content, true, &mut pictures).or(action.take());
             });
         });
         let texts = output
@@ -697,11 +1106,58 @@ mod tests {
     }
 
     #[test]
+    fn moving_corrects_prefabs_even_inside_what_moves() {
+        let root = assets("prefab");
+        let model = ObjectKind::Model { path: "models/sofa.glb".into(), animated: false, autoplay: None };
+        let sofa = LevelObjectData::new("Sofa", Transform::from_xyz(4.0, 0.5, 2.0), model);
+        let prefab = Prefab::new(vec![sofa]);
+        assert_eq!(prefab.objects[0].transform.translation, [0.0, 0.5, 0.0]);
+        prefab.save(&root.join("models/Sofa.prefab.ron")).unwrap();
+        assert_eq!(kind_of("Sofa.prefab.ron"), ContentKind::Prefab);
+
+        assert_eq!(move_asset(&root, "models", "Meshes"), Ok(2));
+        let mut moved = Prefab::load(&root.join("Meshes/Sofa.prefab.ron")).unwrap();
+        assert_eq!(moved.objects[0].kind.asset_path_mut().unwrap(), "Meshes/sofa.glb");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn placed_where_the_mouse_points() {
+        let lamp = |y| LevelObjectData::new("Lamp", Transform::from_xyz(0.0, y, 0.0), ObjectKind::Empty);
+        let mut objects = [lamp(2.5), lamp(2.0)];
+        move_to(&mut objects, Vec3::new(1.0, 0.2, 3.0), Vec3::Y);
+        assert_eq!(objects[0].transform.translation, [1.0, 2.7, 3.0]);
+        let mut objects = [lamp(2.5), lamp(2.0)];
+        move_to(&mut objects, Vec3::new(1.0, 1.5, 3.0), Vec3::X);
+        assert_eq!(objects[1].transform.translation, [1.0, 1.5, 3.0]);
+    }
+
+    #[test]
+    fn every_prefab_can_be_placed() {
+        let root = assets_root();
+        let mut count = 0;
+        for file in files_with_paths(&root) {
+            if kind_of(&file.to_string_lossy()) != ContentKind::Prefab {
+                continue;
+            }
+            for object in &mut Prefab::load(&file).unwrap().objects {
+                for path in object.asset_paths_mut() {
+                    let exists = !path.contains('/') || root.join(&*path).exists();
+                    assert!(exists, "{} uses {path}", file.display());
+                }
+            }
+            count += 1;
+        }
+        assert!(count > 20);
+    }
+
+    #[test]
     fn click_and_drag_in_the_panel() {
         let root = assets("panel");
         let mut content = Content::default();
         content.scan(&root);
         let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -712,14 +1168,12 @@ mod tests {
         for _ in 0..3 {
             texts = frame(&ctx, &mut content, vec![]).1;
         }
-        let font = egui::FontId::proportional(13.0);
-        assert!(ctx.fonts(|fonts| fonts.has_glyphs(&font, "📁➕⟳…")), "icons in the font");
         // The first one is in the tree.
         let find = |texts: &[(String, egui::Pos2)], text: &str| {
             texts.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text} in {texts:?}")).1
         };
 
-        let models = find(&texts, "📁 models");
+        let models = find(&texts, "Models");
         frame(&ctx, &mut content, vec![egui::Event::PointerMoved(models)]);
         frame(&ctx, &mut content, vec![button(models, true)]);
         let (action, _) = frame(&ctx, &mut content, vec![button(models, false)]);
@@ -727,7 +1181,7 @@ mod tests {
 
         content.folder = "models".into();
         let (_, texts) = frame(&ctx, &mut content, vec![]);
-        let (sofa, kitchen) = (find(&texts, "sofa.glb"), find(&texts, "📁 Kitchen"));
+        let (sofa, kitchen) = (find(&texts, "Sofa"), find(&texts, "Kitchen"));
         frame(&ctx, &mut content, vec![egui::Event::PointerMoved(sofa)]);
         frame(&ctx, &mut content, vec![button(sofa, true)]);
         for step in [0.3, 0.7, 1.0] {

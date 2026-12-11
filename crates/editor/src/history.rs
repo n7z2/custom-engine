@@ -72,11 +72,20 @@ struct Step {
     /// `None` = the object doesn't exist on that side of the step.
     objects: Vec<(HistoryId, Change<Option<LevelObjectData>>)>,
     environment: Option<Change<EnvironmentData>>,
+    folders: Option<Change<LevelFolders>>,
 }
 
 struct Snapshot {
     objects: BTreeMap<HistoryId, LevelObjectData>,
     environment: EnvironmentData,
+    folders: LevelFolders,
+}
+
+#[derive(Default)]
+struct Ids {
+    next: u64,
+    /// Where each object was in the list, to put it back there.
+    order: BTreeMap<HistoryId, ListOrder>,
 }
 
 #[derive(Resource, Default)]
@@ -86,7 +95,7 @@ pub struct EditorHistory {
     undo: Vec<Step>,
     redo: Vec<Step>,
     baseline: Option<Snapshot>,
-    next_id: u64,
+    ids: Ids,
     generation: u32,
     /// The user is mid-edit; wait so a whole drag becomes one step.
     busy: bool,
@@ -192,18 +201,22 @@ fn accept_sequence_pose(world: &mut World, history: &mut EditorHistory) {
     }
 }
 
-fn take_snapshot(world: &mut World, next_id: &mut u64) -> Snapshot {
+fn take_snapshot(world: &mut World, ids: &mut Ids) -> Snapshot {
+    let folders = world.get_resource::<LevelFolders>().cloned().unwrap_or_default();
     let mut query = world
         .query_filtered::<(Entity, Option<&HistoryId>), (With<LevelObject>, Without<ChildOf>)>();
     let found: Vec<_> = query.iter(world).map(|(e, id)| (e, id.copied())).collect();
     let mut objects = BTreeMap::new();
     for (entity, id) in found {
         let id = id.unwrap_or_else(|| {
-            let id = HistoryId(*next_id);
-            *next_id += 1;
+            let id = HistoryId(ids.next);
+            ids.next += 1;
             world.entity_mut(entity).insert(id);
             id
         });
+        if let Some(order) = world.get::<ListOrder>(entity) {
+            ids.order.insert(id, *order);
+        }
         if let Some(data) = object_data(world.entity(entity)) {
             objects.insert(id, data);
         }
@@ -211,12 +224,13 @@ fn take_snapshot(world: &mut World, next_id: &mut u64) -> Snapshot {
     Snapshot {
         objects,
         environment: world.resource::<Ps2Environment>().into(),
+        folders,
     }
 }
 
 /// Turns everything that changed since the last call into one undo step.
 fn record_changes(world: &mut World, history: &mut EditorHistory) {
-    let now = take_snapshot(world, &mut history.next_id);
+    let now = take_snapshot(world, &mut history.ids);
     let Some(old) = history.baseline.take() else {
         history.baseline = Some(now);
         return;
@@ -250,18 +264,26 @@ fn record_changes(world: &mut World, history: &mut EditorHistory) {
         before: old.environment,
         after: now.environment.clone(),
     });
+    let folders = (old.folders != now.folders).then(|| Change {
+        before: old.folders,
+        after: now.folders.clone(),
+    });
     history.baseline = Some(now);
 
-    if objects.is_empty() && environment.is_none() {
+    if objects.is_empty() && environment.is_none() && folders.is_none() {
         return;
     }
-    let label = step_label(&objects);
+    let label = match &folders {
+        Some(_) => "Change folders".into(),
+        None => step_label(&objects),
+    };
     debug!("Undo step: {label}");
     history.redo.clear();
     history.undo.push(Step {
         label,
         objects,
         environment,
+        folders,
     });
     if history.undo.len() > MAX_STEPS {
         history.undo.remove(0);
@@ -274,6 +296,11 @@ fn step_label(objects: &[(HistoryId, Change<Option<LevelObjectData>>)]) -> Strin
         [(_, change)] => match (&change.before, &change.after) {
             (None, Some(o)) => format!("Add {}", o.name),
             (Some(o), None) => format!("Delete {}", o.name),
+            (Some(a), Some(b)) if a.name != b.name => format!("Rename {}", a.name),
+            (Some(a), Some(b)) if a.folder != b.folder => match b.folder.as_str() {
+                "" => format!("Move {} out of its folder", b.name),
+                folder => format!("Move {} to {folder}", b.name),
+            },
             (Some(a), Some(b)) if a.transform != b.transform => format!("Move {}", b.name),
             (_, Some(o)) => format!("Edit {}", o.name),
             (None, None) => "Edit".into(),
@@ -294,6 +321,10 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
 
     if let Some(change) = &step.environment {
         *world.resource_mut::<Ps2Environment>() = change.target(request).into();
+    }
+
+    if let Some(change) = &step.folders {
+        world.insert_resource(change.target(request).clone());
     }
 
     let entities: BTreeMap<HistoryId, Entity> = world
@@ -323,6 +354,9 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
         }
         let e = spawn_object(world, data);
         world.entity_mut(e).insert(*id);
+        if let Some(order) = history.ids.order.get(id) {
+            world.entity_mut(e).insert(*order);
+        }
         world.resource_mut::<EditorState>().selected = Some(e);
         // A fresh mesh has no baked lighting yet.
         rebake |= data.static_geometry;
@@ -337,7 +371,7 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
         HistoryRequest::Redo => history.undo.push(step),
     }
     // What we just did isn't a new edit.
-    history.baseline = Some(take_snapshot(world, &mut history.next_id));
+    history.baseline = Some(take_snapshot(world, &mut history.ids));
 }
 
 #[cfg(test)]
@@ -421,6 +455,31 @@ mod tests {
         redo(&mut world);
         assert!(objects(&mut world).is_empty());
         assert_eq!(steps(&world), (3, 0));
+    }
+
+    #[test]
+    fn undo_puts_objects_back_in_their_folder_and_place() {
+        let mut world = test_world();
+        let lamp = |name: &str| LevelObjectData { name: name.into(), ..cube() }.in_folder("Kitchen");
+        let ids = ["A", "B", "C"].map(|name| spawn_object(&mut world, &lamp(name)));
+        update_history(&mut world);
+        let before = objects(&mut world);
+        world.entity_mut(ids[1]).despawn();
+        update_history(&mut world);
+        // Something that takes the freed place in memory.
+        spawn_object(&mut world, &lamp("D"));
+        update_history(&mut world);
+        undo(&mut world);
+        undo(&mut world);
+        assert_eq!(objects(&mut world), before);
+
+        // Folders themselves are undone too.
+        world.insert_resource(LevelFolders(vec!["Attic".into()]));
+        update_history(&mut world);
+        undo(&mut world);
+        assert!(world.resource::<LevelFolders>().0.is_empty());
+        redo(&mut world);
+        assert_eq!(world.resource::<LevelFolders>().0, ["Attic"]);
     }
 
     #[test]

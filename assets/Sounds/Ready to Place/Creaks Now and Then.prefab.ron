@@ -1,0 +1,40 @@
+(
+    objects: [
+        (
+            name: "Creaks Now and Then",
+            folder: "",
+            transform: (
+                translation: (0.0, 2.5, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Sound((
+                sound: "Sounds/Creaks",
+                volume: 0.8,
+                pitch: 1.0,
+                vary_volume: 0.15,
+                vary_pitch: 0.15,
+                looping: true,
+                pause: (15.0, 45.0),
+                auto_play: true,
+                fade: 0.5,
+                bus: Ambience,
+                attenuation: Some((
+                    shape: Sphere(
+                        radius: 1.0,
+                    ),
+                    falloff: 12.0,
+                    curve: Natural,
+                    through_walls: 0.5,
+                )),
+            )),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+        ),
+    ],
+)

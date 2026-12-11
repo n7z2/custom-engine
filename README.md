@@ -54,7 +54,7 @@ crates/ps2_engine/         runtime (use this from your game)
   src/demo.rs              test level
 crates/game/               your game: its classes, and the standalone game
 crates/editor/             the editor app
-assets/                    a folder per room (Kitchen/Kitchen Furniture, …), Shared/, levels/ videos/ sequences/
+assets/                    Meshes/ and Textures/ per room, Lights/ Sounds/ Characters/ Events/, levels/ videos/ sequences/
 tools/blender/             Blender helper scripts
 docs/                      coding guide, goal, roadmap, session log
 ```
@@ -122,8 +122,8 @@ The first build takes a few minutes (Bevy is big); after that it's quick.
    as baked light. Or just mark the object *Static* in the editor and press
    **Bake Lighting**.
 3. File → Export → glTF 2.0 (`.glb`) into a folder in `assets/`.
-4. In the editor: Content Browser → Refresh → **Place static** (level) or
-   **Place animated** (characters).
+4. In the editor: drag it from the Content Browser into the level. For characters,
+   right-click it → **Place animated**.
 
 ### 4. Mixamo
 
@@ -145,7 +145,7 @@ sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev lib
 cargo run -p editor --features video-ffmpeg
 ```
 
-Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV**.
+Drop an `.mp4`/`.webm` in `assets/videos/`, then drag it from the Content Browser into the level.
 
 ### 6. Compare texture sharpness
 
@@ -166,13 +166,15 @@ rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
 | File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup |
 | Details → Actor class | attach a class from `crates/game` and set its fields |
 | Details → Physics | make an object fall and be pushable while playing, and set its mass. Stop puts it back |
-| Content Browser | Folders on the left, what is in them on the right. **New Folder**, drag onto a folder to move, right-click to rename. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
+| Outliner | Everything in the level, in folders. Folder button or right-click: new folder; drag things in. F2 or double-click renames. **⋮ > Sort loose objects** files the rest by kind |
+| Content Browser | Ctrl+Space shows or hides it. Drag a model, prefab, sound or video into the level, or double-click it (sounds play). Right-click to rename, move or place animated. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
+| Prefabs | Right-click an object or folder in the Outliner > **Save as asset**. It goes into the folder the Content Browser shows, with all settings, lights and sounds. Placing it makes a copy |
 | Add menu | cube, plane, sphere, crate, barrel, point / tube / spot light, TV, person, player, sound, empty |
 | Click / Alt+click | select object / exact mesh |
 | W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |
 | F | focus selection |
-| Delete | delete selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
+| Ctrl+D / Delete / F2 | duplicate / delete / rename |
 | ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, **E** use, **F** flashlight, mouse, **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 

@@ -12,11 +12,13 @@ use transform_gizmo_egui::{config::GizmoModeKind, Gizmo, GizmoOrientation};
 
 use crate::{
     camera::{EditorCamera, EditorCameraPose},
-    content::{content_browser, Content},
+    content::{content_browser, Content, DraggedAsset, Placing},
     gizmo::{self, GizmoSettings},
     history::{EditorHistory, HistoryRequest},
+    outliner::Outliner,
     sound_ui::{sound_picker, sound_settings, volume_menu},
-    theme,
+    theme::{self, icons},
+    thumbs::Thumbnails,
 };
 
 /// Entities hidden from the outliner (editor cameras etc.).
@@ -42,7 +44,11 @@ pub struct EditorState {
     pub bottom_tab: BottomTab,
     pub content: Content,
     pub status: String,
-    pub outliner_filter: String,
+    pub outliner: Outliner,
+    /// An asset to put in the level next frame.
+    pub placing: Option<Placing>,
+    /// The Content Browser and Sequencer are folded away (Ctrl+Space).
+    pub bottom_hidden: bool,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
     pub pending_pick: Option<Vec2>,
     pub show_save_as: bool,
@@ -292,7 +298,8 @@ pub fn ui_menu_bar(
                 ui.label(
                     "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
                      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
-                     F: focus selected   G: hide light and sound shapes   Delete: delete selected   F12: screenshot\n\
+                     F: focus selected   G: hide light and sound shapes   F12: screenshot\n\
+                     F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Content Browser on / off\n\
                      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
                      Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop",
                 );
@@ -303,57 +310,56 @@ pub fn ui_menu_bar(
     egui::TopBottomPanel::top("toolbar")
         .frame(
             egui::Frame::default()
-                .fill(egui::Color32::from_gray(20))
+                .fill(theme::BG_BAR)
                 .inner_margin(egui::Margin::symmetric(8, 6)),
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if theme::tool_button(ui, "▶  Play", theme::PLAY, !playing).clicked() {
-                    next_mode.set(EngineMode::Playing);
-                    state.status = "Playing — press Esc to stop".into();
+                if playing {
+                    let stop = format!("{}  Stop", icons::STOP);
+                    if theme::tool_button(ui, &stop, theme::STOP, true).on_hover_text("Esc").clicked() {
+                        next_mode.set(EngineMode::Editing);
+                        state.status.clear();
+                    }
+                } else {
+                    let play = format!("{}  Play", icons::PLAY);
+                    if theme::tool_button(ui, &play, theme::PLAY, true).clicked() {
+                        next_mode.set(EngineMode::Playing);
+                        state.status = "Press Esc to stop".into();
+                    }
                 }
-                if theme::tool_button(ui, "⏹  Stop", theme::STOP, playing).clicked() {
-                    next_mode.set(EngineMode::Editing);
-                    state.status.clear();
-                }
-                ui.add_space(12.0);
                 ui.separator();
-                ui.add_space(4.0);
+                ui.spacing_mut().item_spacing.x = 4.0;
                 // Gizmo mode (W / E / R), space and snapping.
-                for (kind, label, key) in [
-                    (GizmoModeKind::Translate, "✥ Move", "W"),
-                    (GizmoModeKind::Rotate, "⟳ Rotate", "E"),
-                    (GizmoModeKind::Scale, "⤢ Scale", "R"),
+                for (kind, icon, hint) in [
+                    (GizmoModeKind::Translate, icons::ARROWS_OUT_CARDINAL, "Move (W)"),
+                    (GizmoModeKind::Rotate, icons::ARROW_CLOCKWISE, "Rotate (E)"),
+                    (GizmoModeKind::Scale, icons::RESIZE, "Scale (R)"),
                 ] {
-                    if ui
-                        .selectable_label(gizmo_settings.kind == kind, label)
-                        .on_hover_text(format!("{label} ({key})"))
-                        .clicked()
-                    {
+                    let icon = egui::RichText::new(icon).size(17.0);
+                    let on = gizmo_settings.kind == kind;
+                    if theme::toggle(ui, on, icon, hint).clicked() {
                         gizmo_settings.kind = kind;
                     }
                 }
-                let world = gizmo_settings.orientation == GizmoOrientation::Global;
-                if ui
-                    .selectable_label(false, if world { "🌐 World" } else { "📦 Local" })
-                    .on_hover_text("Toggle world / local axes")
-                    .clicked()
-                {
-                    gizmo_settings.orientation = if world {
-                        GizmoOrientation::Local
-                    } else {
-                        GizmoOrientation::Global
-                    };
-                }
-                ui.checkbox(&mut gizmo_settings.snapping, "Snap")
-                    .on_hover_text("0.5 m / 15° / 0.25 steps");
-                ui.add_space(4.0);
                 ui.separator();
-                ui.add_space(4.0);
-                if theme::tool_button(ui, "💡  Bake Lighting", egui::Color32::from_gray(52), true)
-                    .on_hover_text("Bake vertex lighting into all Static geometry")
-                    .clicked()
-                {
+                let world = gizmo_settings.orientation == GizmoOrientation::Global;
+                let axes = if world {
+                    format!("{}  World", icons::GLOBE)
+                } else {
+                    format!("{}  Local", icons::CUBE)
+                };
+                if theme::toggle(ui, false, axes, "Along the axes of the world or of the object").clicked() {
+                    gizmo_settings.orientation =
+                        if world { GizmoOrientation::Local } else { GizmoOrientation::Global };
+                }
+                let snap = format!("{}  Snap", icons::MAGNET);
+                if theme::toggle(ui, gizmo_settings.snapping, snap, "Steps of 0.5 m, 15° and 0.25").clicked() {
+                    gizmo_settings.snapping = !gizmo_settings.snapping;
+                }
+                ui.separator();
+                let bake_button = format!("{}  Bake lighting", icons::LIGHTBULB);
+                if theme::toggle(ui, false, bake_button, "Work out the light of Baked lights on Static objects").clicked() {
                     bake.write(BakeLightingRequest);
                     state.status = "Baking lighting…".into();
                 }
@@ -395,20 +401,27 @@ pub fn ui_menu_bar(
 
     // Status bar (declared before the content bottom panel so it sits below it).
     egui::TopBottomPanel::bottom("status_bar")
-        .exact_height(22.0)
+        .exact_height(26.0)
         .frame(
             egui::Frame::default()
-                .fill(egui::Color32::from_gray(18))
+                .fill(theme::BG_DARKEST)
                 .inner_margin(egui::Margin::symmetric(8, 3)),
         )
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
+                let open = !state.bottom_hidden;
+                let drawer = egui::RichText::new(format!("{}  Content Browser", icons::FOLDERS)).size(12.0);
+                if theme::toggle(ui, open, drawer, "Show or hide the panel (Ctrl+Space)").clicked() {
+                    state.bottom_hidden = open;
+                }
+                ui.separator();
                 let (dot, label) = if playing {
                     (theme::PLAY, "PLAYING")
                 } else {
                     (theme::ACCENT, "EDITING")
                 };
-                ui.label(egui::RichText::new("●").color(dot));
+                let (_, at) = ui.allocate_space(egui::vec2(8.0, 8.0));
+                ui.painter().circle_filled(at.center(), 4.0, dot);
                 ui.label(egui::RichText::new(label).small().strong());
                 ui.separator();
                 let level = if current.name.is_empty() { "Untitled" } else { &current.name };
@@ -423,8 +436,8 @@ pub fn ui_menu_bar(
                 ui.separator();
                 ui.label(
                     egui::RichText::new(format!(
-                        "Last bake: {} meshes · {} verts · {:.0} ms",
-                        report.meshes, report.vertices, report.millis
+                        "Light baked in {:.0} ms",
+                        report.millis
                     ))
                     .small()
                     .color(theme::TEXT_DIM),
@@ -438,93 +451,6 @@ pub fn ui_menu_bar(
 }
 
 // ---------------------------------------------------------------------------
-// Outliner
-// ---------------------------------------------------------------------------
-
-pub fn ui_outliner(
-    mut contexts: EguiContexts,
-    mut state: ResMut<EditorState>,
-    roots: Query<
-        Entity,
-        (
-            With<Name>,
-            Without<ChildOf>,
-            Without<EditorHidden>,
-            Without<BlobShadowDecal>,
-        ),
-    >,
-    names: Query<Option<&Name>>,
-    children: Query<&Children>,
-) {
-    let Some(ctx) = contexts.try_ctx_mut() else {
-        return; // window closed / not ready
-    };
-    let mut roots: Vec<Entity> = roots.iter().collect();
-    roots.sort();
-
-    egui::SidePanel::left("outliner")
-        .default_width(230.0)
-        .resizable(true)
-        .show(ctx, |ui| {
-            theme::panel_title(ui, "Outliner");
-            ui.add(
-                egui::TextEdit::singleline(&mut state.outliner_filter)
-                    .hint_text("🔍 Search…")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(4.0);
-            let filter = state.outliner_filter.to_lowercase();
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                for root in roots {
-                    if !filter.is_empty() {
-                        let name = names.get(root).ok().flatten().map(|n| n.as_str().to_lowercase());
-                        if !name.is_some_and(|n| n.contains(&filter)) {
-                            continue;
-                        }
-                    }
-                    draw_entity_tree(ui, root, &names, &children, &mut state.selected);
-                }
-            });
-        });
-}
-
-fn draw_entity_tree(
-    ui: &mut egui::Ui,
-    entity: Entity,
-    names: &Query<Option<&Name>>,
-    children: &Query<&Children>,
-    selected: &mut Option<Entity>,
-) {
-    let label = match names.get(entity) {
-        Ok(Some(n)) => n.as_str().to_owned(),
-        _ => format!("Entity {}", entity.index()),
-    };
-    let is_selected = *selected == Some(entity);
-    match children.get(entity) {
-        Ok(kids) if !kids.is_empty() => {
-            let kids = kids.to_vec();
-            let id = ui.make_persistent_id(entity);
-            egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false)
-                .show_header(ui, |ui| {
-                    if ui.selectable_label(is_selected, label).clicked() {
-                        *selected = Some(entity);
-                    }
-                })
-                .body(|ui| {
-                    for kid in kids {
-                        draw_entity_tree(ui, kid, names, children, selected);
-                    }
-                });
-        }
-        _ => {
-            if ui.selectable_label(is_selected, label).clicked() {
-                *selected = Some(entity);
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Details / World Settings
 // ---------------------------------------------------------------------------
 
@@ -532,9 +458,9 @@ fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64) -> bool {
     let mut changed = false;
     ui.label(label);
     ui.horizontal(|ui| {
-        changed |= ui.add(egui::DragValue::new(&mut v.x).speed(speed).prefix("X ")).changed();
-        changed |= ui.add(egui::DragValue::new(&mut v.y).speed(speed).prefix("Y ")).changed();
-        changed |= ui.add(egui::DragValue::new(&mut v.z).speed(speed).prefix("Z ")).changed();
+        changed |= ui.add(egui::DragValue::new(&mut v.x).speed(speed).max_decimals(2).prefix("X ")).changed();
+        changed |= ui.add(egui::DragValue::new(&mut v.y).speed(speed).max_decimals(2).prefix("Y ")).changed();
+        changed |= ui.add(egui::DragValue::new(&mut v.z).speed(speed).max_decimals(2).prefix("Z ")).changed();
     });
     ui.end_row();
     changed
@@ -565,6 +491,7 @@ pub fn ui_details(
     libraries: Query<&AnimationLibrary>,
     clips: Res<Assets<AnimationClip>>,
     bake_job: Option<Res<SkeletonBakeJob>>,
+    names: Query<&Name>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -588,17 +515,26 @@ pub fn ui_details(
                 };
                 let sounds = state.content.sounds();
 
-                ui.horizontal(|ui| {
-                    theme::panel_title(ui, "Details");
-                    if ui.button("Deselect").clicked() {
+                theme::panel_title(ui, "Details", |ui| {
+                    if theme::icon_button(ui, icons::X, "Deselect").clicked() {
                         state.selected = None;
                     }
-                    if ui.button("Delete").clicked() {
+                    if theme::icon_button(ui, icons::TRASH, "Delete (Del)").clicked() {
                         commands.entity(entity).despawn();
                         state.selected = None;
                     }
                 });
-                ui.separator();
+                if let Ok(name) = names.get(entity) {
+                    let mut text = name.to_string();
+                    let field = egui::TextEdit::singleline(&mut text)
+                        .font(theme::bold(13.5))
+                        .margin(egui::Margin::symmetric(8, 5))
+                        .desired_width(f32::INFINITY);
+                    if ui.add(field).changed() {
+                        commands.entity(entity).insert(Name::new(text));
+                    }
+                    ui.add_space(4.0);
+                }
 
                 // Transform
                 if let Ok(mut tf) = transforms.get_mut(entity) {
@@ -607,9 +543,7 @@ pub fn ui_details(
                     let mut r = Vec3::new(rx.to_degrees(), ry.to_degrees(), rz.to_degrees());
                     let mut s = tf.scale;
                     let mut changed = false;
-                    egui::CollapsingHeader::new("Transform")
-                        .default_open(true)
-                        .show(ui, |ui| {
+                    theme::section(ui, "Transform", |ui| {
                             egui::Grid::new("transform_grid").num_columns(2).show(ui, |ui| {
                                 changed |= vec3_row(ui, "Location", &mut t, 0.05);
                                 changed |= vec3_row(ui, "Rotation", &mut r, 0.5);
@@ -630,9 +564,7 @@ pub fn ui_details(
 
                 // Flags
                 if let Ok((is_static, has_blob)) = flags.get(entity) {
-                    egui::CollapsingHeader::new("Rendering")
-                        .default_open(true)
-                        .show(ui, |ui| {
+                    theme::section(ui, "Rendering", |ui| {
                             let mut s = is_static;
                             if ui
                                 .checkbox(&mut s, "Static (receives / casts baked lighting)")
@@ -669,9 +601,7 @@ pub fn ui_details(
                     footsteps,
                 )) = objects.get(entity)
                 {
-                    egui::CollapsingHeader::new("Physics")
-                        .default_open(true)
-                        .show(ui, |ui| {
+                    theme::section(ui, "Physics", |ui| {
                             let mut on = prop.is_some();
                             if ui
                                 .checkbox(&mut on, "Simulate (falls, can be pushed)")
@@ -715,7 +645,7 @@ pub fn ui_details(
                 // Sound
                 if let Ok(mut placed) = sources.get_mut(entity) {
                     let mut source = placed.clone();
-                    egui::CollapsingHeader::new("Sound").default_open(true).show(ui, |ui| {
+                    theme::section(ui, "Sound", |ui| {
                         sound_settings(ui, &mut source, &sounds, entity, &mut commands);
                     });
                     placed.set_if_neq(source);
@@ -723,9 +653,7 @@ pub fn ui_details(
 
                 // Game code
                 if let Ok((_, _, actor, _)) = objects.get(entity) {
-                    egui::CollapsingHeader::new("Actor class")
-                        .default_open(true)
-                        .show(ui, |ui| {
+                    theme::section(ui, "Actor class", |ui| {
                             let mut edited = actor.cloned();
                             actor_settings(ui, &classes, &mut edited, &sounds, &mut commands);
                             if edited.as_ref() != actor {
@@ -740,10 +668,7 @@ pub fn ui_details(
                 // Light
                 if let Ok(mut placed) = lights.get_mut(entity) {
                     let mut light = placed.clone();
-                    egui::CollapsingHeader::new(if light.angle.is_some() { "Spot Light" } else { "Point / Tube Light" })
-                        .id_salt("light")
-                        .default_open(true)
-                        .show(ui, |ui| {
+                    theme::section(ui, if light.angle.is_some() { "Spot Light" } else { "Point / Tube Light" }, |ui| {
                             egui::Grid::new("light_grid").num_columns(2).show(ui, |ui| {
                                 color_row(ui, "Color", &mut light.color);
                                 ui.label("Intensity");
@@ -783,9 +708,7 @@ pub fn ui_details(
 
                 // Animation
                 if let Ok(library) = libraries.get(entity) {
-                    egui::CollapsingHeader::new("Animation")
-                        .default_open(true)
-                        .show(ui, |ui| {
+                    theme::section(ui, "Animation", |ui| {
                             if library.player.is_none() {
                                 ui.label("Waiting for the skeleton to spawn...");
                             }
@@ -893,7 +816,7 @@ fn actor_settings(
 }
 
 fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
-    theme::panel_title(ui, "World Settings");
+    theme::panel_title(ui, "World Settings", |_| ());
     ui.small("Select something in the Outliner to edit it.");
     ui.separator();
     egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
@@ -943,7 +866,8 @@ pub fn ui_bottom_panel(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
     mut commands: Commands,
-    pose: Res<EditorCameraPose>,
+    mut thumbs: ResMut<Thumbnails>,
+    images: Res<Assets<Image>>,
     mut active: ResMut<ActiveSequence>,
     named: Query<(&Name, &Transform)>,
     mut levels: EventWriter<LevelCommand>,
@@ -952,27 +876,43 @@ pub fn ui_bottom_panel(
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
     };
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)) {
+        state.bottom_hidden = !state.bottom_hidden;
+    }
     egui::TopBottomPanel::bottom("bottom_panel")
         .resizable(true)
-        .default_height(230.0)
-        .show(ctx, |ui| {
+        .default_height(290.0)
+        .min_height(140.0)
+        .show_animated(ctx, !state.bottom_hidden, |ui| {
+            ui.add_space(2.0);
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut state.bottom_tab, BottomTab::Content, "Content Browser");
-                ui.selectable_value(&mut state.bottom_tab, BottomTab::Sequencer, "Sequencer");
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (tab, icon, name) in [
+                    (BottomTab::Content, icons::FOLDERS, "Content Browser"),
+                    (BottomTab::Sequencer, icons::FILM_STRIP, "Sequencer"),
+                ] {
+                    let on = state.bottom_tab == tab;
+                    if theme::toggle(ui, on, format!("{icon}  {name}"), "").clicked() {
+                        state.bottom_tab = tab;
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::icon_button(ui, icons::CARET_DOWN, "Hide (Ctrl+Space)").clicked() {
+                        state.bottom_hidden = true;
+                    }
+                });
             });
             ui.separator();
             let tab = state.bottom_tab;
             match tab {
                 BottomTab::Content => {
-                    let mut spawn_at = pose.0.translation + pose.0.forward() * 6.0;
-                    spawn_at.y = 0.0;
                     content_browser(
                         ui,
                         &mut state,
                         &mut commands,
-                        spawn_at,
                         &mut active,
                         &mut levels,
+                        (&mut thumbs, &images),
                         *mode.get() == EngineMode::Editing,
                     );
                 }
@@ -1173,7 +1113,7 @@ pub fn ui_viewport(
     };
     let editing = *mode.get() == EngineMode::Editing;
     egui::CentralPanel::default()
-        .frame(egui::Frame::default().fill(egui::Color32::from_gray(12)))
+        .frame(egui::Frame::default().fill(theme::BG_DARKEST))
         .show(ctx, |ui| {
             let (rect, _response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
             let aspect = target.size.x as f32 / target.size.y as f32;
@@ -1191,16 +1131,11 @@ pub fn ui_viewport(
                 egui::Color32::WHITE,
             );
             ui.painter().text(
-                image_rect.left_top() + egui::vec2(8.0, 6.0),
+                image_rect.left_top() + egui::vec2(10.0, 8.0),
                 egui::Align2::LEFT_TOP,
-                format!(
-                    "Perspective · {}x{} · {:?}",
-                    target.size.x,
-                    target.size.y,
-                    mode.get()
-                ),
-                egui::FontId::monospace(12.0),
-                egui::Color32::from_rgb(230, 220, 120),
+                format!("{} × {}", target.size.x, target.size.y),
+                egui::FontId::proportional(11.5),
+                egui::Color32::from_white_alpha(110),
             );
             // Hover / click are read from raw pointer state rather than the
             // egui response: the gizmo places its own widget under the cursor,
@@ -1213,6 +1148,24 @@ pub fn ui_viewport(
             let clicked = over_viewport && ui.input(|i| i.pointer.primary_clicked());
 
             if !editing {
+                return;
+            }
+
+            let on_target = |pos: egui::Pos2| {
+                let uv = (pos - image_rect.min) / image_rect.size();
+                Vec2::new(uv.x * target.size.x as f32, uv.y * target.size.y as f32)
+            };
+            // Something from the Content Browser.
+            if egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(ui.ctx()) {
+                if let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| image_rect.contains(*p)) {
+                    theme::drop_mark(ui, image_rect);
+                    if ui.input(|i| i.pointer.any_released()) {
+                        if let Some(asset) = egui::DragAndDrop::take_payload::<DraggedAsset>(ui.ctx()) {
+                            let (path, pixel) = (asset.0.clone(), Some(on_target(pos)));
+                            state.placing = Some(Placing { path, pixel, animated: false });
+                        }
+                    }
+                }
                 return;
             }
 
@@ -1237,9 +1190,7 @@ pub fn ui_viewport(
             if clicked && !over_gizmo {
                 if let Some(pos) = pointer {
                     if image_rect.contains(pos) {
-                        let uv = (pos - image_rect.min) / image_rect.size();
-                        state.pending_pick =
-                            Some(Vec2::new(uv.x * target.size.x as f32, uv.y * target.size.y as f32));
+                        state.pending_pick = Some(on_target(pos));
                     }
                 }
             }

@@ -13,9 +13,11 @@
         color_levels: 31.0,
         dither: true,
     ),
+    folders: [],
     objects: [
         (
             name: "Floor: Living",
+            folder: "Building/Floors and Ceilings",
             transform: (
                 translation: (-2.0, -0.05, 1.7),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -26,7 +28,7 @@
                     size: (6.0, 0.1, 6.6),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/floor_wood.png"),
+                texture: Some("Textures/Shared/floor_wood.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -40,6 +42,7 @@
         ),
         (
             name: "Floor: Kitchen",
+            folder: "Building/Floors and Ceilings",
             transform: (
                 translation: (-2.0, -0.05, -3.3),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -50,7 +53,7 @@
                     size: (6.0, 0.1, 3.4),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Kitchen/Kitchen Textures/tile_kitchen.png"),
+                texture: Some("Textures/Kitchen/tile_kitchen.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -64,6 +67,7 @@
         ),
         (
             name: "Floor: Bedroom",
+            folder: "Building/Floors and Ceilings",
             transform: (
                 translation: (3.0, -0.05, 2.2),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -74,7 +78,7 @@
                     size: (4.0, 0.1, 5.6),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/carpet.png"),
+                texture: Some("Textures/Bedroom/carpet.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -88,6 +92,7 @@
         ),
         (
             name: "Floor: Storage",
+            folder: "Building/Floors and Ceilings",
             transform: (
                 translation: (3.0, -0.05, -2.8),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -98,7 +103,7 @@
                     size: (4.0, 0.1, 4.4),
                 ),
                 color: (0.8, 0.8, 0.8, 1.0),
-                texture: Some("Shared/Shared Textures/concrete.png"),
+                texture: Some("Textures/Shared/concrete.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -112,6 +117,7 @@
         ),
         (
             name: "Ceiling Left",
+            folder: "Building/Floors and Ceilings",
             transform: (
                 translation: (-2.0, 2.75, 0.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -122,7 +128,7 @@
                     size: (6.0, 0.1, 10.0),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/plaster.png"),
+                texture: Some("Textures/Shared/plaster.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -131,10 +137,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Ceiling Right",
+            folder: "Building/Floors and Ceilings",
             transform: (
                 translation: (3.0, 2.75, 0.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -145,7 +153,7 @@
                     size: (4.0, 0.1, 10.0),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/plaster.png"),
+                texture: Some("Textures/Shared/plaster.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -154,10 +162,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Living Left",
+            folder: "Building/Walls",
             transform: (
                 translation: (-5.05, 1.35, 1.7),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -168,7 +178,7 @@
                     size: (0.1, 2.7, 6.6),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -177,10 +187,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Kitchen Left",
+            folder: "Building/Walls",
             transform: (
                 translation: (-5.05, 1.35, -3.3),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -191,7 +203,7 @@
                     size: (0.1, 2.7, 3.4),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Kitchen/Kitchen Textures/tile_wall.png"),
+                texture: Some("Textures/Kitchen/tile_wall.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -200,10 +212,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Kitchen Back",
+            folder: "Building/Walls",
             transform: (
                 translation: (-2.0, 1.35, -5.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -214,7 +228,7 @@
                     size: (6.0, 2.7, 0.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Kitchen/Kitchen Textures/tile_wall.png"),
+                texture: Some("Textures/Kitchen/tile_wall.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -223,10 +237,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Storage Back",
+            folder: "Building/Walls",
             transform: (
                 translation: (3.0, 1.35, -5.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -237,7 +253,7 @@
                     size: (4.0, 2.7, 0.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/concrete.png"),
+                texture: Some("Textures/Shared/concrete.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -246,10 +262,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Storage Right",
+            folder: "Building/Walls",
             transform: (
                 translation: (5.05, 1.35, -2.8),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -260,7 +278,7 @@
                     size: (0.1, 2.7, 4.4),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/concrete.png"),
+                texture: Some("Textures/Shared/concrete.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -269,10 +287,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Bedroom Right",
+            folder: "Building/Walls",
             transform: (
                 translation: (5.05, 1.35, 2.2),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -283,7 +303,7 @@
                     size: (0.1, 2.7, 5.6),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Living Room/Living Room Textures/wallpaper_red.png"),
+                texture: Some("Textures/Living Room/wallpaper_red.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -292,10 +312,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Bedroom Front",
+            folder: "Building/Walls",
             transform: (
                 translation: (3.0, 1.35, 5.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -306,7 +328,7 @@
                     size: (4.0, 2.7, 0.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Living Room/Living Room Textures/wallpaper_red.png"),
+                texture: Some("Textures/Living Room/wallpaper_red.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -315,10 +337,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Window Left",
+            folder: "Building/Window",
             transform: (
                 translation: (-4.2, 1.35, 5.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -329,7 +353,7 @@
                     size: (1.6, 2.7, 0.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -338,10 +362,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Window Right",
+            folder: "Building/Window",
             transform: (
                 translation: (-0.3, 1.35, 5.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -352,7 +378,7 @@
                     size: (2.6, 2.7, 0.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -361,10 +387,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Window Below",
+            folder: "Building/Window",
             transform: (
                 translation: (-2.5, 0.45, 5.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -375,7 +403,7 @@
                     size: (1.8, 0.9, 0.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -384,10 +412,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Window Above",
+            folder: "Building/Window",
             transform: (
                 translation: (-2.5, 2.4, 5.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -398,7 +428,7 @@
                     size: (1.8, 0.6, 0.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -407,10 +437,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Window Bar",
+            folder: "Building/Window",
             transform: (
                 translation: (-2.5, 1.5, 5.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -421,7 +453,7 @@
                     size: (0.06, 1.2, 0.06),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/wood_dark.png"),
+                texture: Some("Textures/Shared/wood_dark.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -430,10 +462,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Window Sill",
+            folder: "Building/Window",
             transform: (
                 translation: (-2.5, 0.88, 4.99),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -444,7 +478,7 @@
                     size: (2.0, 0.04, 0.22),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/wood_dark.png"),
+                texture: Some("Textures/Shared/wood_dark.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -453,10 +487,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 1 (left)",
+            folder: "Building/Walls",
             transform: (
                 translation: (0.965, 1.35, -4.25),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -467,7 +503,7 @@
                     size: (0.07, 2.7, 1.5),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Kitchen/Kitchen Textures/tile_wall.png"),
+                texture: Some("Textures/Kitchen/tile_wall.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -476,10 +512,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 1 (right)",
+            folder: "Building/Walls",
             transform: (
                 translation: (1.035, 1.35, -4.25),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -490,7 +528,7 @@
                     size: (0.07, 2.7, 1.5),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/concrete.png"),
+                texture: Some("Textures/Shared/concrete.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -499,10 +537,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Over Storage Door (left)",
+            folder: "Building/Walls",
             transform: (
                 translation: (0.965, 2.4, -3.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -513,7 +553,7 @@
                     size: (0.07, 0.6, 1.0),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Kitchen/Kitchen Textures/tile_wall.png"),
+                texture: Some("Textures/Kitchen/tile_wall.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -522,10 +562,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Over Storage Door (right)",
+            folder: "Building/Walls",
             transform: (
                 translation: (1.035, 2.4, -3.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -536,7 +578,7 @@
                     size: (0.07, 0.6, 1.0),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/concrete.png"),
+                texture: Some("Textures/Shared/concrete.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -545,10 +587,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 2 (left)",
+            folder: "Building/Walls",
             transform: (
                 translation: (0.965, 1.35, -2.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -559,7 +603,7 @@
                     size: (0.07, 2.7, 0.9),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Kitchen/Kitchen Textures/tile_wall.png"),
+                texture: Some("Textures/Kitchen/tile_wall.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -568,10 +612,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 2 (right)",
+            folder: "Building/Walls",
             transform: (
                 translation: (1.035, 1.35, -2.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -582,7 +628,7 @@
                     size: (0.07, 2.7, 0.9),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/concrete.png"),
+                texture: Some("Textures/Shared/concrete.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -591,10 +637,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 3 (left)",
+            folder: "Building/Walls",
             transform: (
                 translation: (0.965, 1.35, -1.1),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -605,7 +653,7 @@
                     size: (0.07, 2.7, 1.0),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -614,10 +662,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 3 (right)",
+            folder: "Building/Walls",
             transform: (
                 translation: (1.035, 1.35, -1.1),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -628,7 +678,7 @@
                     size: (0.07, 2.7, 1.0),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/concrete.png"),
+                texture: Some("Textures/Shared/concrete.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -637,10 +687,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 4 (left)",
+            folder: "Building/Walls",
             transform: (
                 translation: (0.965, 1.35, 1.45),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -651,7 +703,7 @@
                     size: (0.07, 2.7, 4.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -660,10 +712,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 4 (right)",
+            folder: "Building/Walls",
             transform: (
                 translation: (1.035, 1.35, 1.45),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -674,7 +728,7 @@
                     size: (0.07, 2.7, 4.1),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Living Room/Living Room Textures/wallpaper_red.png"),
+                texture: Some("Textures/Living Room/wallpaper_red.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -683,10 +737,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Over Bedroom Door (left)",
+            folder: "Building/Walls",
             transform: (
                 translation: (0.965, 2.4, 4.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -697,7 +753,7 @@
                     size: (0.07, 0.6, 1.0),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -706,10 +762,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Over Bedroom Door (right)",
+            folder: "Building/Walls",
             transform: (
                 translation: (1.035, 2.4, 4.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -720,7 +778,7 @@
                     size: (0.07, 0.6, 1.0),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Living Room/Living Room Textures/wallpaper_red.png"),
+                texture: Some("Textures/Living Room/wallpaper_red.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -729,10 +787,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 5 (left)",
+            folder: "Building/Walls",
             transform: (
                 translation: (0.965, 1.35, 4.75),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -743,7 +803,7 @@
                     size: (0.07, 2.7, 0.5),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Bedroom/Bedroom Textures/wallpaper_green.png"),
+                texture: Some("Textures/Bedroom/wallpaper_green.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -752,10 +812,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Middle 5 (right)",
+            folder: "Building/Walls",
             transform: (
                 translation: (1.035, 1.35, 4.75),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -766,7 +828,7 @@
                     size: (0.07, 2.7, 0.5),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Living Room/Living Room Textures/wallpaper_red.png"),
+                texture: Some("Textures/Living Room/wallpaper_red.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -775,10 +837,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Bedroom Back",
+            folder: "Building/Walls",
             transform: (
                 translation: (3.035, 1.35, -0.565),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -789,7 +853,7 @@
                     size: (3.93, 2.7, 0.07),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Living Room/Living Room Textures/wallpaper_red.png"),
+                texture: Some("Textures/Living Room/wallpaper_red.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -798,10 +862,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wall: Storage Front",
+            folder: "Building/Walls",
             transform: (
                 translation: (3.035, 1.35, -0.635),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -812,7 +878,7 @@
                     size: (3.93, 2.7, 0.07),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/concrete.png"),
+                texture: Some("Textures/Shared/concrete.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -821,10 +887,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Bedroom Door",
+            folder: "Building/Doors",
             transform: (
                 translation: (1.0, 1.05, 4.0),
                 rotation: (0.0, 0.7071068, 0.0, 0.7071068),
@@ -835,7 +903,7 @@
                     size: (0.98, 2.08, 0.06),
                 ),
                 color: (1.3, 1.3, 1.3, 1.0),
-                texture: Some("Shared/Shared Textures/wood_dark.png"),
+                texture: Some("Textures/Shared/wood_dark.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -844,6 +912,7 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: Some((
                 class: "Door",
                 fields: {
@@ -856,6 +925,7 @@
         ),
         (
             name: "Storage Door",
+            folder: "Building/Doors",
             transform: (
                 translation: (1.0, 1.05, -3.0),
                 rotation: (0.0, 0.7071068, 0.0, 0.7071068),
@@ -866,7 +936,7 @@
                     size: (0.98, 2.08, 0.06),
                 ),
                 color: (1.3, 1.3, 1.3, 1.0),
-                texture: Some("Shared/Shared Textures/wood_dark.png"),
+                texture: Some("Textures/Shared/wood_dark.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -875,6 +945,7 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: Some((
                 class: "Door",
                 fields: {
@@ -887,6 +958,7 @@
         ),
         (
             name: "Breakfast Bar",
+            folder: "Kitchen",
             transform: (
                 translation: (-3.6, 0.5, -1.6),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -897,7 +969,7 @@
                     size: (2.8, 1.0, 0.2),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/plaster.png"),
+                texture: Some("Textures/Shared/plaster.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -906,10 +978,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Breakfast Bar Top",
+            folder: "Kitchen",
             transform: (
                 translation: (-3.55, 1.025, -1.575),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -920,7 +994,7 @@
                     size: (2.9, 0.05, 0.55),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/wood_dark.png"),
+                texture: Some("Textures/Shared/wood_dark.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -929,17 +1003,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Counter",
+            folder: "Kitchen",
             transform: (
                 translation: (-2.2, 0.0, -4.66),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Kitchen/Kitchen Furniture/counter.glb",
+                path: "Meshes/Kitchen/Kitchen Furniture/counter.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -948,17 +1024,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Stove",
+            folder: "Kitchen",
             transform: (
                 translation: (-3.8, 0.0, -4.67),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Kitchen/Kitchen Furniture/stove.glb",
+                path: "Meshes/Kitchen/Kitchen Furniture/stove.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -967,17 +1045,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Fridge",
+            folder: "Kitchen",
             transform: (
                 translation: (-4.55, 0.0, -4.62),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Kitchen/Kitchen Furniture/fridge.glb",
+                path: "Meshes/Kitchen/Kitchen Furniture/fridge.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -986,17 +1066,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Cabinets",
+            folder: "Kitchen",
             transform: (
                 translation: (-2.2, 1.55, -4.82),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Kitchen/Kitchen Furniture/cabinets.glb",
+                path: "Meshes/Kitchen/Kitchen Furniture/cabinets.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1005,17 +1087,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Stool 1",
+            folder: "Kitchen",
             transform: (
                 translation: (-4.2, 0.0, -1.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Kitchen/Kitchen Furniture/stool.glb",
+                path: "Meshes/Kitchen/Kitchen Furniture/stool.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1024,17 +1108,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Stool 2",
+            folder: "Kitchen",
             transform: (
                 translation: (-3.1, 0.0, -1.05),
                 rotation: (0.0, 0.21643998, 0.0, 0.9762959),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Kitchen/Kitchen Furniture/stool.glb",
+                path: "Meshes/Kitchen/Kitchen Furniture/stool.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1043,10 +1129,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Neon Strip Kitchen",
+            folder: "Kitchen",
             transform: (
                 translation: (-2.2, 1.53, -4.68),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1066,10 +1154,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Neon Tube Light Kitchen",
+            folder: "Kitchen",
             transform: (
                 translation: (-2.2, 1.45, -4.5),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1088,10 +1178,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Ceiling Tube",
+            folder: "Kitchen",
             transform: (
                 translation: (-2.0, 2.66, -2.9),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1111,10 +1203,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Ceiling Tube Light",
+            folder: "Kitchen",
             transform: (
                 translation: (-2.0, 2.5, -2.9),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1133,10 +1227,12 @@
             orbit: None,
             flicker: true,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Rug",
+            folder: "Living Room",
             transform: (
                 translation: (-1.3, 0.007, 1.6),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1147,7 +1243,7 @@
                     size: (1.8, 0.015, 2.2),
                 ),
                 color: (0.8, 0.55, 0.6, 1.0),
-                texture: Some("Living Room/Living Room Textures/fabric_sofa.png"),
+                texture: Some("Textures/Living Room/fabric_sofa.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -1161,13 +1257,14 @@
         ),
         (
             name: "TV Stand",
+            folder: "Living Room",
             transform: (
                 translation: (-4.72, 0.0, 1.6),
                 rotation: (0.0, 0.7071068, 0.0, 0.7071068),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Living Room/Living Room Furniture/tv_stand.glb",
+                path: "Meshes/Living Room/Living Room Furniture/tv_stand.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1176,17 +1273,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Sofa",
+            folder: "Living Room",
             transform: (
                 translation: (0.45, 0.0, 1.6),
                 rotation: (0.0, -0.7071068, 0.0, 0.7071068),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Living Room/Living Room Furniture/sofa.glb",
+                path: "Meshes/Living Room/Living Room Furniture/sofa.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1195,17 +1294,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Coffee Table",
+            folder: "Living Room",
             transform: (
                 translation: (-1.2, 0.015, 1.6),
                 rotation: (0.0, 0.7071068, 0.0, 0.7071068),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Living Room/Living Room Furniture/coffee_table.glb",
+                path: "Meshes/Living Room/Living Room Furniture/coffee_table.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1214,17 +1315,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Plant",
+            folder: "Living Room",
             transform: (
                 translation: (-4.55, 0.0, 4.5),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Living Room/Living Room Props/plant.glb",
+                path: "Meshes/Living Room/Living Room Props/plant.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1233,17 +1336,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Neon Sign",
+            folder: "Living Room",
             transform: (
                 translation: (0.93, 1.75, 1.6),
                 rotation: (0.0, -0.7071068, 0.0, 0.7071068),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Living Room/Living Room Props/neon_vhs.glb",
+                path: "Meshes/Living Room/Living Room Props/neon_vhs.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1252,10 +1357,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Neon Sign Light",
+            folder: "Living Room",
             transform: (
                 translation: (0.55, 1.75, 1.6),
                 rotation: (0.0, -0.7071068, 0.0, 0.7071068),
@@ -1274,10 +1381,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "TV Light",
+            folder: "Living Room",
             transform: (
                 translation: (-3.9, 0.9, 1.6),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1288,23 +1397,27 @@
                 intensity: 0.8,
                 range: 3.6,
                 mode: Dynamic,
+                length: 0.0,
+                shadows: true,
             ),
             static_geometry: false,
             blob_shadow: None,
             orbit: None,
             flicker: true,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Bed",
+            folder: "Bedroom",
             transform: (
                 translation: (3.0, 0.0, 0.62),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Bedroom/Bedroom Furniture/bed.glb",
+                path: "Meshes/Bedroom/Bedroom Furniture/bed.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1313,17 +1426,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Nightstand",
+            folder: "Bedroom",
             transform: (
                 translation: (4.2, 0.0, -0.3),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Bedroom/Bedroom Furniture/nightstand.glb",
+                path: "Meshes/Bedroom/Bedroom Furniture/nightstand.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1332,17 +1447,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Wardrobe",
+            folder: "Bedroom",
             transform: (
                 translation: (4.69, 0.0, 3.2),
                 rotation: (0.0, -0.7071068, 0.0, 0.7071068),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Bedroom/Bedroom Furniture/wardrobe.glb",
+                path: "Meshes/Bedroom/Bedroom Furniture/wardrobe.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1351,10 +1468,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Neon Strip Bedroom",
+            folder: "Bedroom",
             transform: (
                 translation: (3.0, 1.75, -0.49),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1374,10 +1493,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Neon Tube Light Bedroom",
+            folder: "Bedroom",
             transform: (
                 translation: (3.0, 1.75, -0.25),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1396,10 +1517,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Bedside Lamp",
+            folder: "Bedroom",
             transform: (
                 translation: (4.2, 1.0, -0.05),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1410,16 +1533,20 @@
                 intensity: 1.3,
                 range: 2.8,
                 mode: Baked,
+                length: 0.0,
+                shadows: true,
             ),
             static_geometry: false,
             blob_shadow: None,
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Standby Lamp",
+            folder: "Storage",
             transform: (
                 translation: (4.94, 2.2, -2.8),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1439,10 +1566,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Standby Light",
+            folder: "Storage",
             transform: (
                 translation: (4.75, 2.2, -2.8),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1453,16 +1582,20 @@
                 intensity: 0.8,
                 range: 3.4,
                 mode: Baked,
+                length: 0.0,
+                shadows: true,
             ),
             static_geometry: false,
             blob_shadow: None,
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Crate 1",
+            folder: "Storage",
             transform: (
                 translation: (4.4, 0.35, -4.4),
                 rotation: (0.0, 0.034898996, 0.0, 0.9993909),
@@ -1473,7 +1606,7 @@
                     size: (0.7, 0.7, 0.7),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/wood_dark.png"),
+                texture: Some("Textures/Shared/wood_dark.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -1484,10 +1617,12 @@
             physics: Some((
                 mass: 25.0,
             )),
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Crate 2",
+            folder: "Storage",
             transform: (
                 translation: (3.6, 0.35, -4.5),
                 rotation: (0.0, -0.07845903, 0.0, 0.99691737),
@@ -1498,7 +1633,7 @@
                     size: (0.7, 0.7, 0.7),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/wood_dark.png"),
+                texture: Some("Textures/Shared/wood_dark.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -1509,10 +1644,12 @@
             physics: Some((
                 mass: 25.0,
             )),
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Crate 3",
+            folder: "Storage",
             transform: (
                 translation: (4.2, 1.05, -4.45),
                 rotation: (0.0, 0.104528, 0.0, 0.994522),
@@ -1523,7 +1660,7 @@
                     size: (0.7, 0.7, 0.7),
                 ),
                 color: (1.0, 1.0, 1.0, 1.0),
-                texture: Some("Shared/Shared Textures/wood_dark.png"),
+                texture: Some("Textures/Shared/wood_dark.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -1534,10 +1671,12 @@
             physics: Some((
                 mass: 25.0,
             )),
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Barrel",
+            folder: "Storage",
             transform: (
                 translation: (1.6, 0.5, -1.2),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1549,7 +1688,7 @@
                     height: 1.0,
                 ),
                 color: (0.6, 0.7, 0.6, 1.0),
-                texture: Some("Shared/Shared Textures/metal.png"),
+                texture: Some("Textures/Shared/metal.png"),
                 vertex_color_is_lighting: true,
                 glow: false,
             ),
@@ -1560,10 +1699,12 @@
             physics: Some((
                 mass: 30.0,
             )),
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Stalker",
+            folder: "Characters",
             transform: (
                 translation: (4.3, 0.0, -1.3),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1579,6 +1720,7 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: Some((
                 class: "Stalker",
                 fields: {
@@ -1589,6 +1731,7 @@
         ),
         (
             name: "Zone: slam storage door",
+            folder: "Events",
             transform: (
                 translation: (2.6, 1.35, -2.9),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1600,6 +1743,7 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: Some((
                 class: "EventZone",
                 fields: {
@@ -1614,6 +1758,7 @@
         ),
         (
             name: "Zone: wake stalker",
+            folder: "Events",
             transform: (
                 translation: (2.6, 1.35, -2.9),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1625,6 +1770,7 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: Some((
                 class: "EventZone",
                 fields: {
@@ -1639,6 +1785,7 @@
         ),
         (
             name: "Player",
+            folder: "Characters",
             transform: (
                 translation: (-3.2, 0.0, 4.1),
                 rotation: (0.0, -0.17364796, 0.0, 0.9848078),
@@ -1654,17 +1801,19 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Tape",
+            folder: "Living Room",
             transform: (
                 translation: (-1.05, 0.459, 1.6),
                 rotation: (-0.5, 0.5, 0.5, 0.5),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Model(
-                path: "Living Room/Living Room Props/vhs_tape.glb",
+                path: "Meshes/Living Room/Living Room Props/vhs_tape.glb",
                 animated: false,
                 autoplay: None,
             ),
@@ -1673,13 +1822,15 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Moonlight",
+            folder: "Lights",
             transform: (
                 translation: (-4.06893, 6.20679, 11.32572),
-                rotation: (-0.30703, -0.11619, -0.03780, 0.94382),
+                rotation: (-0.30703, -0.11619, -0.0378, 0.94382),
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: SpotLight(
@@ -1695,10 +1846,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Fill Light Living",
+            folder: "Lights",
             transform: (
                 translation: (-2.0, 1.5, 1.7),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1717,10 +1870,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Fill Light Kitchen",
+            folder: "Lights",
             transform: (
                 translation: (-2.0, 1.5, -3.2),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1739,10 +1894,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Fill Light Bedroom",
+            folder: "Lights",
             transform: (
                 translation: (3.0, 1.5, 2.2),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1761,10 +1918,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Fill Light Storage",
+            folder: "Lights",
             transform: (
                 translation: (3.0, 1.5, -2.8),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1783,10 +1942,12 @@
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: "",
             actor: None,
         ),
         (
             name: "Sound: Rain",
+            folder: "Sounds",
             transform: (
                 translation: (-2.5, 1.5, 4.8),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1804,7 +1965,9 @@
                 fade: 0.5,
                 bus: Ambience,
                 attenuation: Some((
-                    shape: Box(size: (1.8, 1.2, 0.2)),
+                    shape: Box(
+                        size: (1.8, 1.2, 0.2),
+                    ),
                     falloff: 10.0,
                     curve: Natural,
                     through_walls: 0.35,
@@ -1820,6 +1983,7 @@
         ),
         (
             name: "Sound: Night Wind",
+            folder: "Sounds",
             transform: (
                 translation: (0.0, 2.0, 0.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1848,6 +2012,7 @@
         ),
         (
             name: "Sound: TV Static",
+            folder: "Sounds",
             transform: (
                 translation: (-4.5, 0.9, 1.6),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1865,7 +2030,9 @@
                 fade: 0.5,
                 bus: Ambience,
                 attenuation: Some((
-                    shape: Sphere(radius: 0.5),
+                    shape: Sphere(
+                        radius: 0.5,
+                    ),
                     falloff: 6.0,
                     curve: Natural,
                     through_walls: 0.35,
@@ -1881,6 +2048,7 @@
         ),
         (
             name: "Sound: Fridge",
+            folder: "Sounds",
             transform: (
                 translation: (-4.55, 0.9, -4.4),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1898,7 +2066,9 @@
                 fade: 0.5,
                 bus: Ambience,
                 attenuation: Some((
-                    shape: Sphere(radius: 0.5),
+                    shape: Sphere(
+                        radius: 0.5,
+                    ),
                     falloff: 5.0,
                     curve: Natural,
                     through_walls: 0.35,
@@ -1914,6 +2084,7 @@
         ),
         (
             name: "Sound: Ceiling Tube",
+            folder: "Sounds",
             transform: (
                 translation: (-2.0, 2.6, -2.9),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1931,7 +2102,9 @@
                 fade: 0.5,
                 bus: Ambience,
                 attenuation: Some((
-                    shape: Box(size: (1.2, 0.1, 0.1)),
+                    shape: Box(
+                        size: (1.2, 0.1, 0.1),
+                    ),
                     falloff: 3.5,
                     curve: Natural,
                     through_walls: 0.35,
@@ -1947,6 +2120,7 @@
         ),
         (
             name: "Sound: Neon Sign",
+            folder: "Sounds",
             transform: (
                 translation: (0.85, 1.75, 1.6),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1964,7 +2138,9 @@
                 fade: 0.5,
                 bus: Ambience,
                 attenuation: Some((
-                    shape: Sphere(radius: 0.4),
+                    shape: Sphere(
+                        radius: 0.4,
+                    ),
                     falloff: 3.0,
                     curve: Natural,
                     through_walls: 0.35,
@@ -1980,6 +2156,7 @@
         ),
         (
             name: "Sound: Creaks",
+            folder: "Sounds",
             transform: (
                 translation: (3.0, 2.5, -2.8),
                 rotation: (0.0, 0.0, 0.0, 1.0),
@@ -1997,7 +2174,9 @@
                 fade: 0.5,
                 bus: Ambience,
                 attenuation: Some((
-                    shape: Sphere(radius: 1.0),
+                    shape: Sphere(
+                        radius: 1.0,
+                    ),
                     falloff: 12.0,
                     curve: Natural,
                     through_walls: 0.5,

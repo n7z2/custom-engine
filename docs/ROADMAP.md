@@ -11,7 +11,7 @@ plan with numbered steps:
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
 | [Cameras and video](roadmap/CAMERAS.md) | video on a TV |
 | [Rendering](roadmap/RENDERING.md) | light and PS2 look |
-| [Editor](roadmap/EDITOR.md) | placing, undo, folders |
+| [Editor](roadmap/EDITOR.md) | folders, prefabs, pictures; steps 1 to 4 started |
 | [A finished game](roadmap/SHIPPING.md) | nothing yet |
 
 ## Next up
@@ -26,7 +26,7 @@ level. Tick it here and in its plan.
 5. [ ] Cameras 1 and 2: a camera on a monitor, VHS overlay
 6. [ ] Player 2: pick up, inspect, inventory, keys
 7. [ ] Events 1 and 2: more events, conditions
-8. [ ] Editor 1: duplicate, multi-select
+8. [ ] Editor 2 and 7: select several, hide, warning before losing work
 9. [ ] Enemies 1 and 2: animation, finding the way
 10. [ ] Sound 4 and 5: music, stingers, monsters that hear
 11. [ ] Enemies 3 and 4: senses, chase, getting caught

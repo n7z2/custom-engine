@@ -1,0 +1,31 @@
+(
+    objects: [
+        (
+            name: "Stalker",
+            folder: "",
+            transform: (
+                translation: (0.0, 0.0, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Mannequin,
+            static_geometry: false,
+            blob_shadow: Some((
+                radius: 0.6,
+                opacity: 0.6,
+                max_distance: 4.0,
+            )),
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: Some((
+                class: "Stalker",
+                fields: {
+                    "asleep": true,
+                    "speed": 1.6,
+                },
+            )),
+        ),
+    ],
+)

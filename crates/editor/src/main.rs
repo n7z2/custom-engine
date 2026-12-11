@@ -10,9 +10,11 @@ mod camera;
 mod content;
 mod gizmo;
 mod history;
+mod outliner;
 mod screenshot;
 mod sound_ui;
 mod theme;
+mod thumbs;
 mod ui;
 
 use bevy::prelude::*;
@@ -28,23 +30,28 @@ fn main() {
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
         })
-        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, game::GamePlugin))
+        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, thumbs::ThumbnailPlugin, game::GamePlugin))
         .init_resource::<EditorState>()
+        .init_resource::<theme::ThemeReady>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
         .init_resource::<gizmo::GizmoSettings>()
         .init_gizmo_group::<gizmo::LightShapes>()
         .add_systems(Startup, (setup_editor, gizmo::setup_light_shapes))
-        .add_systems(Update, ui::remember_last_level)
+        .add_systems(Update, (ui::remember_last_level, content::look_for_new_files))
         .add_systems(
             EguiContextPass,
             (
                 theme::apply_theme,
-                ui::ui_menu_bar,
-                ui::ui_outliner,
-                ui::ui_details,
-                ui::ui_bottom_panel,
-                ui::ui_viewport,
+                (
+                    ui::ui_menu_bar,
+                    outliner::ui_outliner,
+                    ui::ui_details,
+                    ui::ui_bottom_panel,
+                    ui::ui_viewport,
+                )
+                    .chain()
+                    .run_if(theme::ready),
             )
                 .chain(),
         )
@@ -55,6 +62,7 @@ fn main() {
                 camera::editor_shortcuts,
                 gizmo::gizmo_hotkeys,
                 gizmo::process_viewport_pick,
+                content::place_assets,
                 gizmo::draw_selection_bounds,
                 gizmo::draw_lights,
                 sound_ui::draw_sounds,

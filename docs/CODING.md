@@ -140,8 +140,8 @@ Give your own classes an `on_event` and they work with zones too.
    holds or reads. Tiling textures work. An **Emission** colour with strength above 0
    makes it glow, for neon and screens.
 4. Export glTF 2.0 (`.glb`) into a folder in `assets/`, for example
-   `assets/Kitchen/Kitchen Props/`. Textures are packed into it.
-5. Editor: Content Browser > Refresh > **Place static**.
+   `assets/Meshes/Kitchen/Kitchen Props/`. Textures are packed into it.
+5. Editor: drag it from the Content Browser into the level.
    - Furniture: keep it **Static** for baked light and shadows.
    - Something to push over: turn on **Physics**.
    - Something that does things: pick an **Actor class** and turn Static off.
@@ -151,10 +151,12 @@ Apartment level, and shows the settings.
 
 ## Folders
 
-Each room has a folder with sub folders: `Kitchen/Kitchen Furniture`, `Kitchen/Kitchen Props`,
-`Kitchen/Kitchen Textures`. Things used everywhere are in `Shared`. Any other layout works.
+By kind, then by room: `Meshes/Kitchen/Kitchen Furniture`, `Textures/Kitchen`,
+`Sounds/Doors`. `Lights`, `Characters`, `Events` and `Sounds/Ready to Place` have
+prefabs: objects with all their settings. Any other layout works.
 
-- Add files in Windows Explorer, then press **Refresh**.
+- Add files in Windows Explorer; they show up when you come back to the editor.
+- Make a prefab: right-click an object or folder in the Outliner > **Save as asset**.
 - Move and rename in the Content Browser, not in Explorer: levels refer to
   assets by path and only the editor corrects them. Paths written in Rust code
   have to be changed by hand.
@@ -164,14 +166,14 @@ Each room has a folder with sub folders: `Kitchen/Kitchen Furniture`, `Kitchen/K
 
 ## Sound
 
-Put files (.wav, .ogg, .mp3, .flac) in a folder in `assets/Sounds` and press
-**Refresh** in the Content Browser. **▶** plays one. Mono files work best for sounds
+Put files (.wav, .ogg, .mp3, .flac) in a folder in `assets/Sounds` and go
+back to the editor. Double-click one in the Content Browser to hear it. Mono files work best for sounds
 with a place. Note where you got them in `assets/Sounds/CREDITS.md`.
 
 **Anywhere you choose a sound you can choose a folder**: then a random file from it
 plays each time, never the same twice in a row.
 
-- **Ambience** (rain, fridge, TV static): **Place sound** in the Content Browser or
+- **Ambience** (rain, fridge, TV static): drag a file into the level, or
   **Add > Sound**. In Details:
   - *Shape*: full volume inside it. A sphere for things, a box for a window or room.
   - *Falloff*: metres from its edge to silence. Select it to see both in the viewport.
