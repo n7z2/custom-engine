@@ -17,7 +17,8 @@ lines: what was done, what's broken or unverified, and the next step.
 - Baker: 10.9 s to 0.2 s for the apartment, no more light leaks along ceilings,
   waits for models to load. Boxes are subdivided so walls can show light.
 - Fixed: tiling textures in Blender models were clamped; the player ignored
-  which way it faced in the level.
+  which way it faced in the level; the standalone game never let go of the
+  mouse (now Esc frees it, a click takes it back).
 - Docs: CODING.md, FEATURE_COMPLETE.md, roadmap reordered around that goal.
 
 **Unverified / limits**

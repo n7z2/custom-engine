@@ -155,7 +155,7 @@ Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV*
 | F | focus selection |
 | Delete | delete selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
-| ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, **E** use, mouse, **V** first/third person, **Esc** stop |
+| ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, **E** use, mouse, **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 
 ## Long-term plan

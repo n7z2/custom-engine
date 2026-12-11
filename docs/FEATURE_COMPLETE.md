@@ -9,10 +9,6 @@ behaviour in `crates/game`.
 to an ending, quit, and continue.** When that works, the engine is feature
 complete. Everything after it is polish.
 
-The gameplay part takes its feature list from Horror Engine SE, the Unreal kit:
-its horror events, doors with locks, light sources, inventory with inspection,
-diary, and holding and throwing objects. None of its code or assets are used.
-
 ## The list
 
 **Make a place**

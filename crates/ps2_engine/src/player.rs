@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::{
-    input::mouse::AccumulatedMouseMotion,
+    input::{common_conditions::input_just_pressed, mouse::AccumulatedMouseMotion, InputSystem},
     picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings},
     prelude::*,
     window::{CursorGrabMode, CursorMoved, PrimaryWindow},
@@ -26,9 +26,23 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<PlayerController>()
             .init_resource::<LookDelta>()
-            .add_systems(PreUpdate, update_look_delta)
-            .add_systems(OnEnter(EngineMode::Playing), grab_cursor)
-            .add_systems(OnExit(EngineMode::Playing), release_cursor)
+            .init_resource::<MouseCaptured>()
+            .add_systems(
+                PreUpdate,
+                (
+                    release_mouse.run_if(
+                        in_state(EngineMode::Playing).and(input_just_pressed(KeyCode::Escape)),
+                    ),
+                    capture_mouse.run_if(
+                        in_state(EngineMode::Playing).and(input_just_pressed(MouseButton::Left)),
+                    ),
+                    update_look_delta,
+                )
+                    .chain()
+                    .after(InputSystem),
+            )
+            .add_systems(OnEnter(EngineMode::Playing), capture_mouse)
+            .add_systems(OnExit(EngineMode::Playing), release_mouse)
             .add_systems(
                 Update,
                 (
@@ -89,14 +103,24 @@ pub fn sanitize_mouse_delta(delta: Vec2) -> Vec2 {
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct LookDelta(pub Vec2);
 
+/// Whether the mouse turns the view while playing. Esc frees it, a click takes
+/// it back.
+#[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MouseCaptured(pub bool);
+
 fn update_look_delta(
     raw: Res<AccumulatedMouseMotion>,
     mut cursor: EventReader<CursorMoved>,
     mut look: ResMut<LookDelta>,
+    captured: Res<MouseCaptured>,
+    mode: Res<State<EngineMode>>,
 ) {
     let from_cursor: Vec2 = cursor.read().filter_map(|e| e.delta).sum();
     let delta = if raw.delta != Vec2::ZERO { raw.delta } else { from_cursor };
     look.0 = sanitize_mouse_delta(delta);
+    if *mode.get() == EngineMode::Playing && !captured.0 {
+        look.0 = Vec2::ZERO;
+    }
 }
 
 /// The camera the player controller drives while playing.
@@ -116,11 +140,19 @@ fn set_cursor(windows: &mut Query<&mut Window, With<PrimaryWindow>>, grab: bool)
     window.cursor_options.visible = !grab;
 }
 
-fn grab_cursor(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+fn capture_mouse(
+    mut captured: ResMut<MouseCaptured>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+) {
+    captured.0 = true;
     set_cursor(&mut windows, true);
 }
 
-fn release_cursor(mut windows: Query<&mut Window, With<PrimaryWindow>>) {
+fn release_mouse(
+    mut captured: ResMut<MouseCaptured>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+) {
+    captured.0 = false;
     set_cursor(&mut windows, false);
 }
 
@@ -220,5 +252,61 @@ fn player_camera(
 
     for mut cam in &mut cameras {
         *cam = camera_transform;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::input::{mouse::MouseMotion, ButtonState};
+
+    use super::*;
+    use crate::{
+        level::{spawn_object, LevelObjectData, ObjectKind},
+        testing::{floor, key, run, stop, test_app},
+    };
+
+    fn app() -> (App, Entity, Entity) {
+        let mut app = test_app(60.0);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        spawn_object(app.world_mut(), &floor());
+        let player = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player);
+        let player = spawn_object(app.world_mut(), &player);
+        run(&mut app, 0.2);
+        (app, window, player)
+    }
+
+    fn yaw(app: &App, player: Entity) -> f32 {
+        app.world().get::<Pawn>(player).unwrap().yaw
+    }
+
+    fn grab(app: &App, window: Entity) -> CursorGrabMode {
+        app.world().get::<Window>(window).unwrap().cursor_options.grab_mode
+    }
+
+    #[test]
+    fn esc_frees_the_mouse_and_a_click_takes_it_back() {
+        let (mut app, window, player) = app();
+        assert_ne!(grab(&app, window), CursorGrabMode::None);
+        key(&mut app, KeyCode::Escape, ButtonState::Pressed);
+        app.update();
+        assert_eq!(grab(&app, window), CursorGrabMode::None);
+        app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
+        app.update();
+        assert_eq!(yaw(&app, player), 0.0);
+
+        let click = bevy::input::mouse::MouseButtonInput {
+            button: MouseButton::Left,
+            state: ButtonState::Pressed,
+            window,
+        };
+        app.world_mut().send_event(click);
+        app.update();
+        assert_ne!(grab(&app, window), CursorGrabMode::None);
+        app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
+        app.update();
+        assert!(yaw(&app, player) < -0.1);
+
+        stop(&mut app);
+        assert!(app.world().get::<Window>(window).unwrap().cursor_options.visible);
     }
 }
