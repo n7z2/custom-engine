@@ -113,6 +113,8 @@ pub struct EditorHistory {
     saves: u32,
     /// Look for changes now, even in the middle of an edit.
     pub look_now: bool,
+    /// The level opened now has changes its file doesn't have.
+    pub opens_unsaved: bool,
 }
 
 impl EditorHistory {
@@ -128,12 +130,21 @@ impl EditorHistory {
     /// Whether the level differs from its file. Undoing back to what was saved
     /// counts as saved.
     pub fn unsaved(&self) -> bool {
-        self.undo.last().map_or(self.base, |step| step.id) != self.saved
+        self.step() != self.saved
+    }
+
+    /// Which state the level is in: the last step done.
+    pub fn step(&self) -> u64 {
+        self.undo.last().map_or(self.base, |step| step.id)
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
     }
 
     /// "Don't save": what changed may be lost.
     pub fn forget_changes(&mut self) {
-        self.saved = self.undo.last().map_or(self.base, |step| step.id);
+        self.saved = self.step();
     }
 
     fn new_id(&mut self) -> u64 {
@@ -186,7 +197,9 @@ fn update_history(world: &mut World) {
             history.baseline = None;
             history.request = None;
             history.base = history.new_id();
-            history.saved = history.base;
+            // 0 is never the id of a step.
+            let unsaved = std::mem::take(&mut history.opens_unsaved);
+            history.saved = if unsaved { 0 } else { history.base };
             history.saves = world.resource::<CurrentLevel>().saves;
         }
         let saves = world.resource::<CurrentLevel>().saves;
@@ -210,7 +223,7 @@ fn update_history(world: &mut World) {
         }
         record_changes(world, history);
         if just_saved {
-            history.saved = history.undo.last().map_or(history.base, |step| step.id);
+            history.saved = history.step();
         }
         if let Some(request) = request {
             apply_step(world, history, request);

@@ -55,8 +55,10 @@ it: [README, Editor](../../README.md#editor).
 - [x] Move, rotate, scale, snapping, fly camera, focus (F)
 - [x] Duplicate (Ctrl+D)
 - [ ] Alt+drag duplicates; copy and paste between levels
-- [ ] See the object while dragging it in; turn it to face out of a wall
-- [ ] Snap to the floor (End) and to surfaces; choose the size of the steps
+- [x] See the object while dragging it in
+- [ ] Turn a dragged object to face out of a wall
+- [x] Drop to the floor (End)
+- [ ] Snap to surfaces; choose the size of the steps
 - [ ] Drag a texture onto a wall
 - [ ] View from above and the side, wireframe, light only
 - [ ] Measure distances
@@ -71,7 +73,7 @@ it: [README, Editor](../../README.md#editor).
 ## 7. Safety
 - [x] Undo and redo, also for folders
 - [x] Warning before unsaved work is lost
-- [ ] Autosave and recovery after a crash
+- [x] Autosave and recovery after a crash
 
 ## 8. Animation
 - [x] Sequencer with keys for objects and bones

@@ -2318,6 +2318,7 @@ dependencies = [
  "game",
  "ps2_engine",
  "ron",
+ "serde",
  "transform-gizmo-egui",
 ]
 

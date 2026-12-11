@@ -6,6 +6,7 @@
 //! (centre, the real game image) · Details / World Settings (right) ·
 //! Content Browser + Sequencer (bottom).
 
+mod autosave;
 mod camera;
 mod content;
 mod gizmo;
@@ -35,7 +36,7 @@ fn main() {
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
         })
-        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, thumbs::ThumbnailPlugin, game::GamePlugin))
+        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin, game::GamePlugin))
         .init_resource::<EditorState>()
         .init_resource::<theme::ThemeReady>()
         .init_resource::<EditorCameraPose>()
@@ -55,6 +56,7 @@ fn main() {
                     ui::ui_bottom_panel,
                     ui::ui_viewport,
                     ui::ui_unsaved,
+                    autosave::ui_recover,
                 )
                     .chain()
                     .run_if(theme::ready),
@@ -69,6 +71,7 @@ fn main() {
                 gizmo::gizmo_hotkeys,
                 gizmo::process_viewport_pick,
                 gizmo::process_viewport_box,
+                gizmo::drop_to_floor,
                 content::place_assets,
                 gizmo::draw_selection_bounds,
                 gizmo::draw_lights,

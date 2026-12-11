@@ -250,6 +250,77 @@ pub fn process_viewport_box(
     state.selected.add(found);
 }
 
+/// Moves the selection down, or up out of the floor, until it stands on what's
+/// below it. Everything stays in the same place to each other, so a lamp stays
+/// on its table.
+pub fn drop_to_floor(
+    mut state: ResMut<EditorState>,
+    mut ray_cast: MeshRayCast,
+    mut transforms: Query<&mut Transform>,
+    globals: Query<&GlobalTransform>,
+    locked: Query<(), With<Locked>>,
+    children: Query<&Children>,
+    parents: Query<&ChildOf>,
+    bounds: Query<(&Aabb, &GlobalTransform)>,
+    ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
+) {
+    if !std::mem::take(&mut state.drop_to_floor) {
+        return;
+    }
+    let objects = movable(&state.selected, &locked, &parents);
+    let filter = |e: Entity| {
+        !ignore.contains(e)
+            && !objects.contains(&e)
+            && !parents.iter_ancestors(e).any(|parent| objects.contains(&parent))
+    };
+    let settings =
+        MeshRayCastSettings::default().with_filter(&filter).with_visibility(RayCastVisibility::Any);
+    let mut gap = f32::INFINITY;
+    for &object in &objects {
+        let mut corners = corners_of(object, &children, &bounds);
+        if corners.is_empty() {
+            // Lights and sounds only come along, unless there's nothing else.
+            if objects.iter().any(|o| !corners_of(*o, &children, &bounds).is_empty()) {
+                continue;
+            }
+            corners.extend(globals.get(object).map(|at| at.translation()));
+        }
+        let Some((low, high)) = corners.iter().fold(None, |range: Option<(Vec3, Vec3)>, p| {
+            let (low, high) = range.unwrap_or((*p, *p));
+            Some((low.min(*p), high.max(*p)))
+        }) else {
+            continue;
+        };
+        // From its middle, so it's also found if the object is partly in it. Not
+        // quite from the sides, where it may touch a wall.
+        let (middle, side) = ((low + high) / 2.0, (high - low) * 0.4);
+        for (x, z) in [(0.0, 0.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let from = middle + Vec3::new(x * side.x, 0.001, z * side.z);
+            let hit = ray_cast.cast_ray(Ray3d::new(from, Dir3::NEG_Y), &settings).first();
+            gap = hit.map_or(gap, |(_, hit)| gap.min(low.y - hit.point.y));
+        }
+    }
+    if !gap.is_finite() {
+        state.status = "Nothing to stand on below it".into();
+        return;
+    }
+    if gap.abs() < 1e-3 {
+        return;
+    }
+    for object in objects {
+        let Ok(global) = globals.get(object) else { continue };
+        let world = global.compute_transform();
+        let world = world.with_translation(world.translation - Vec3::Y * gap);
+        let parent = parents.get(object).ok().and_then(|p| globals.get(p.parent()).ok());
+        if let Ok(mut transform) = transforms.get_mut(object) {
+            transform.translation = match parent {
+                Some(parent) => GlobalTransform::from(world).reparented_to(parent).translation,
+                None => transform.translation - Vec3::Y * gap,
+            };
+        }
+    }
+}
+
 /// Corners of the boxes around everything that's drawn of an object.
 fn corners_of(
     entity: Entity,
@@ -355,5 +426,48 @@ pub fn draw_selection_bounds(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::render::mesh::MeshAabb;
+
+    #[test]
+    fn drops_to_the_floor_together() {
+        let mut app = App::new();
+        app.add_plugins((bevy::asset::AssetPlugin::default(), bevy::transform::TransformPlugin))
+            .init_asset::<Mesh>()
+            .init_resource::<EditorState>()
+            .add_systems(Update, drop_to_floor);
+        let cube = |app: &mut App, at: Vec3, size: Vec3| {
+            let mesh = Mesh::from(Cuboid::from_size(size));
+            let aabb = mesh.compute_aabb().unwrap();
+            let mesh = Mesh3d(app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh));
+            app.world_mut().spawn((mesh, aabb, Transform::from_translation(at), Visibility::default())).id()
+        };
+        cube(&mut app, Vec3::new(0.0, -0.5, 0.0), Vec3::new(10.0, 1.0, 10.0));
+        let table = cube(&mut app, Vec3::new(1.0, 2.0, 0.0), Vec3::ONE);
+        let vase = cube(&mut app, Vec3::new(1.0, 2.6, 0.0), Vec3::splat(0.2));
+        let lamp = app.world_mut().spawn(Transform::from_xyz(1.0, 3.0, 0.0)).id();
+        let drop = |app: &mut App, objects: &[Entity]| {
+            app.update();
+            let mut state = app.world_mut().resource_mut::<EditorState>();
+            state.selected.set(objects.iter().copied());
+            state.drop_to_floor = true;
+            app.update();
+            [table, vase, lamp].map(|e| (app.world().get::<Transform>(e).unwrap().translation.y * 100.0).round())
+        };
+        assert_eq!(drop(&mut app, &[table, vase, lamp]), [50.0, 110.0, 150.0]);
+        // Out of the floor, and onto something else.
+        app.world_mut().get_mut::<Transform>(table).unwrap().translation.y = 0.2;
+        assert_eq!(drop(&mut app, &[table]), [50.0, 110.0, 150.0]);
+        app.world_mut().get_mut::<Transform>(vase).unwrap().translation.y = 1.9;
+        assert_eq!(drop(&mut app, &[vase]), [50.0, 110.0, 150.0]);
+        assert_eq!(drop(&mut app, &[lamp]), [50.0, 110.0, 120.0]);
+        app.world_mut().entity_mut(table).insert(Locked);
+        app.world_mut().get_mut::<Transform>(table).unwrap().translation.y = 2.0;
+        assert_eq!(drop(&mut app, &[table])[0], 200.0);
     }
 }

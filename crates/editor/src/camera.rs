@@ -151,6 +151,9 @@ pub fn editor_shortcuts(
             };
         }
     }
+    if keys.just_pressed(KeyCode::End) {
+        state.drop_to_floor = true;
+    }
     if keys.just_pressed(KeyCode::Delete) {
         commands.queue(move |world: &mut World| crate::outliner::delete(world, &selected));
     } else if ctrl && keys.just_pressed(KeyCode::KeyD) {

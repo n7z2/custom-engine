@@ -19,9 +19,9 @@ lines: what was done, what's broken or unverified, and the next step.
 **Unverified / limits**
 - Box, moving three objects, hiding and the question checked in WSL with a simulated
   mouse; not by hand on Windows. Rotating several turns them around their middle.
-- If the editor crashes, unsaved work is still lost (no autosave yet).
-
-**Next:** Editor 7 autosave, or Editor 5 (snap to the floor, preview while dragging in).
+- Autosave (`autosave.rs`): a copy in `.editor/` within a minute of a change and before
+  playing; offered after a crash. Tried by killing the editor.
+- End drops the selection to the floor; a dragged asset shows where it will go.
 
 ## 2026-12-11: Session 15, editor look, folders and prefabs
 

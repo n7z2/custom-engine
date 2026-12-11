@@ -40,9 +40,6 @@ impl Prefab {
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let config = ron::ser::PrettyConfig::default().struct_names(false);
         let text = ron::ser::to_string_pretty(self, config).map_err(|e| e.to_string())?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+        crate::level::write_safely(path, &text)
     }
 }

@@ -16,4 +16,5 @@ transform-gizmo-egui = "0.6"
 ps2_engine = { workspace = true }
 game = { workspace = true }
 ron = { workspace = true }
+serde = { workspace = true }
 egui-phosphor = "0.9"

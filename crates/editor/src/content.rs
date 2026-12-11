@@ -934,15 +934,32 @@ fn objects_of(path: &str, animated: bool) -> Result<Vec<LevelObjectData>, String
     })
 }
 
-/// Puts objects made around 0, 0, 0 where the mouse points. On a wall or
-/// ceiling the lowest one's middle goes there.
-fn move_to(objects: &mut [LevelObjectData], point: Vec3, normal: Vec3) {
+/// How far objects made around 0, 0, 0 have to move to be where the mouse
+/// points. On a wall or ceiling the lowest one's middle goes there.
+fn way_to(objects: &[LevelObjectData], point: Vec3, normal: Vec3) -> Vec3 {
     let on_floor = normal.y > 0.5;
     let lowest = objects.iter().map(|o| o.transform.translation[1]).fold(f32::INFINITY, f32::min);
     let up = if on_floor { 0.0 } else { -lowest };
-    for object in objects {
-        let at = Vec3::from_array(object.transform.translation) + point + Vec3::Y * up;
-        object.transform.translation = at.to_array();
+    point + Vec3::Y * up
+}
+
+/// What's being dragged into the viewport, shown where it would go.
+#[derive(Component)]
+pub struct Preview(String);
+
+fn show_preview(world: &mut World, path: String, objects: Vec<LevelObjectData>, at: Vec3) {
+    let root = world
+        .spawn((Name::new("Preview"), Preview(path), EditorHidden, Transform::from_translation(at), Visibility::default()))
+        .id();
+    // Horror levels are dark; what's in your hand shouldn't be.
+    let lamp = Ps2PointLight { intensity: 1.2, range: 4.0, mode: LightMobility::Dynamic, ..default() };
+    world.spawn((lamp, Transform::from_xyz(0.0, 2.2, 0.0), Visibility::default(), ChildOf(root)));
+    for mut object in objects {
+        // Only its looks. It isn't part of the level yet.
+        object.static_geometry = false;
+        (object.blob_shadow, object.physics, object.actor) = (None, None, None);
+        let id = spawn_object(world, &object);
+        world.entity_mut(id).remove::<(LevelObject, ListOrder)>().insert(ChildOf(root));
     }
 }
 
@@ -954,8 +971,17 @@ pub fn place_assets(
     target: Res<Ps2RenderTarget>,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
+    parents: Query<&ChildOf>,
+    mut previews: Query<(Entity, &Preview, &mut Transform)>,
 ) {
-    let Some(placing) = state.placing.take() else { return };
+    let dragged = state.dragged_in.take();
+    for (entity, preview, _) in &previews {
+        if state.placing.is_some() || dragged.as_ref().is_none_or(|d| d.path != preview.0) {
+            commands.entity(entity).despawn();
+        }
+    }
+    let is_preview = state.placing.is_none();
+    let Some(placing) = state.placing.take().or(dragged) else { return };
     let mut objects = match objects_of(&placing.path, placing.animated) {
         Ok(objects) => objects,
         Err(e) => {
@@ -966,7 +992,7 @@ pub fn place_assets(
     let pixel = placing.pixel.unwrap_or(target.size.as_vec2() / 2.0);
     let Ok((camera, at)) = cameras.single() else { return };
     let Ok(ray) = camera.viewport_to_world(at, pixel) else { return };
-    let filter = |e: Entity| !ignore.contains(e);
+    let filter = |e: Entity| !ignore.contains(e) && !previews.contains(parents.root_ancestor(e));
     let settings = MeshRayCastSettings::default().with_filter(&filter);
     let hit = ray_cast.cast_ray(ray, &settings).first().map(|(_, hit)| (hit.point, hit.normal));
     let (point, normal) = hit.filter(|(point, _)| point.distance(ray.origin) < 60.0).unwrap_or_else(|| {
@@ -975,7 +1001,18 @@ pub fn place_assets(
         let point = ray.origin + ray.direction * reach.clamp(1.0, 15.0);
         (point.with_y(point.y.min(0.0)), Vec3::Y)
     });
-    move_to(&mut objects, point, normal);
+    let way = way_to(&objects, point, normal);
+    if is_preview {
+        match previews.iter_mut().find(|(_, preview, _)| preview.0 == placing.path) {
+            Some((.., mut transform)) => transform.translation = way,
+            None => commands.queue(move |world: &mut World| show_preview(world, placing.path, objects, way)),
+        }
+        return;
+    }
+    for object in &mut objects {
+        let at = Vec3::from_array(object.transform.translation) + way;
+        object.transform.translation = at.to_array();
+    }
     let name = shown_name(&placing.path, Some(kind_of(file_name(&placing.path))));
     state.status = format!("Placed {name}");
     commands.queue(move |world: &mut World| add_objects(world, objects, &name));
@@ -1124,12 +1161,12 @@ mod tests {
     #[test]
     fn placed_where_the_mouse_points() {
         let lamp = |y| LevelObjectData::new("Lamp", Transform::from_xyz(0.0, y, 0.0), ObjectKind::Empty);
-        let mut objects = [lamp(2.5), lamp(2.0)];
-        move_to(&mut objects, Vec3::new(1.0, 0.2, 3.0), Vec3::Y);
-        assert_eq!(objects[0].transform.translation, [1.0, 2.7, 3.0]);
-        let mut objects = [lamp(2.5), lamp(2.0)];
-        move_to(&mut objects, Vec3::new(1.0, 1.5, 3.0), Vec3::X);
-        assert_eq!(objects[1].transform.translation, [1.0, 1.5, 3.0]);
+        let objects = [lamp(2.5), lamp(2.0)];
+        let on_floor = Vec3::new(1.0, 0.2, 3.0);
+        assert_eq!(way_to(&objects, on_floor, Vec3::Y), on_floor);
+        // The lowest one goes exactly there.
+        let on_wall = way_to(&objects, Vec3::new(1.0, 1.5, 3.0), Vec3::X);
+        assert_eq!(on_wall, Vec3::new(1.0, -0.5, 3.0));
     }
 
     #[test]

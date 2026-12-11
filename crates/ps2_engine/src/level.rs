@@ -95,11 +95,21 @@ impl Level {
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let config = ron::ser::PrettyConfig::default().struct_names(false);
         let text = ron::ser::to_string_pretty(self, config).map_err(|e| e.to_string())?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+        write_safely(path, &text)
     }
+}
+
+/// Writes a file next to it first, so that a crash halfway doesn't leave half a
+/// level.
+pub fn write_safely(path: &Path, text: &str) -> Result<(), String> {
+    let error = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(error)?;
+    }
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    std::fs::write(&new, text).map_err(error)?;
+    std::fs::rename(&new, path).map_err(error)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -48,6 +48,10 @@ pub struct EditorState {
     pub outliner: Outliner,
     /// An asset to put in the level next frame.
     pub placing: Option<Placing>,
+    /// An asset held over the viewport, shown where it would go.
+    pub dragged_in: Option<Placing>,
+    /// Put the selection on what's below it next frame (End).
+    pub drop_to_floor: bool,
     /// The Content Browser and Sequencer are folded away (Ctrl+Space).
     pub bottom_hidden: bool,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
@@ -355,6 +359,12 @@ pub fn ui_menu_bar(
                         ui.close_menu();
                     }
                 }
+                ui.separator();
+                let drop = egui::Button::new("Drop to the floor").shortcut_text("End");
+                if ui.add_enabled(!playing && !state.selected.all().is_empty(), drop).clicked() {
+                    state.drop_to_floor = true;
+                    ui.close_menu();
+                }
             });
             ui.menu_button("Add", |ui| {
                 let mut at = pose.0.translation + pose.0.forward() * 6.0;
@@ -431,7 +441,8 @@ pub fn ui_menu_bar(
                     "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
                      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
                      Ctrl or Shift+click: several   Drag over the view: everything in the box   Ctrl+A: all\n\
-                     H: hide   Ctrl+H: show all hidden   F: focus selected   G: hide light and sound shapes   F12: screenshot\n\
+                     H: hide   Ctrl+H: show all hidden   F: focus selected   End: drop to the floor\n\
+                     G: hide light and sound shapes   F12: screenshot\n\
                      F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Content Browser on / off\n\
                      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
                      Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop",
@@ -1434,6 +1445,10 @@ pub fn ui_viewport(
             if egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(ui.ctx()) {
                 if let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| image_rect.contains(*p)) {
                     theme::drop_mark(ui, image_rect);
+                    if let Some(asset) = egui::DragAndDrop::payload::<DraggedAsset>(ui.ctx()) {
+                        let (path, pixel) = (asset.0.clone(), Some(on_target(pos)));
+                        state.dragged_in = Some(Placing { path, pixel, animated: false });
+                    }
                     if ui.input(|i| i.pointer.any_released()) {
                         if let Some(asset) = egui::DragAndDrop::take_payload::<DraggedAsset>(ui.ctx()) {
                             let (path, pixel) = (asset.0.clone(), Some(on_target(pos)));
