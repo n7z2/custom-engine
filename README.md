@@ -131,6 +131,7 @@ Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV*
 | W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |
 | F | focus selection |
 | Delete | delete selection |
+| Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
 | ▶ Play | play in the editor viewport. WASD, Shift, mouse, **V** first/third person, **Esc** stop |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 
@@ -169,7 +170,7 @@ checkboxes.
 | 1 | First successful build + fix Bevy API drift | 1 session |
 | 2 | Click-to-select in the viewport + move/rotate/scale gizmo | 1–2 sessions |
 | 3 | Save / load levels (`.scn.ron`) | 1–2 sessions |
-| 4 | Undo / redo in the editor | 1 session |
+| 4 | Undo / redo in the editor (done) | 1 session |
 | 5 | Physics + proper character controller (`avian3d`) | 2 sessions |
 | 6 | Two-bone IK + control rig controls in the sequencer | 2–3 sessions |
 | 7 | Bezier curve editor for keys | 2 sessions |

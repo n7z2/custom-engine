@@ -1,0 +1,464 @@
+//! Undo / redo.
+//!
+//! Nothing registers its edits here. Whenever the user isn't in the middle of
+//! one (mouse button down, typing in a field), the level objects and world
+//! settings are compared with the last known state, and any difference becomes
+//! one undo step. Gizmo drags, Details edits, adding and deleting all work the
+//! same way, and so will new tools.
+//!
+//! Like level files, this only covers root objects: edits to a model's
+//! children can't be undone. Sequencer playback and Play mode aren't recorded.
+
+use std::collections::BTreeMap;
+
+use bevy::{input::InputSystem, prelude::*};
+use bevy_egui::EguiContexts;
+use ps2_engine::{
+    bake::BakeCountdown,
+    level::{apply_object, object_data, EnvironmentData},
+    prelude::*,
+};
+
+use crate::ui::EditorState;
+
+const MAX_STEPS: usize = 200;
+
+pub struct HistoryPlugin;
+
+impl Plugin for HistoryPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<EditorHistory>()
+            .add_systems(
+                PreUpdate,
+                (read_input, update_history)
+                    .chain()
+                    .after(InputSystem)
+                    .run_if(in_state(EngineMode::Editing)),
+            )
+            .add_systems(OnExit(EngineMode::Playing), |mut h: ResMut<EditorHistory>| {
+                h.ignore_changes = true;
+            });
+    }
+}
+
+/// Identifies an object across delete + undo, where its `Entity` changes.
+#[derive(Component, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct HistoryId(u64);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HistoryRequest {
+    Undo,
+    Redo,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Change<T> {
+    before: T,
+    after: T,
+}
+
+impl<T> Change<T> {
+    fn target(&self, request: HistoryRequest) -> &T {
+        match request {
+            HistoryRequest::Undo => &self.before,
+            HistoryRequest::Redo => &self.after,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Step {
+    label: String,
+    /// `None` = the object doesn't exist on that side of the step.
+    objects: Vec<(HistoryId, Change<Option<LevelObjectData>>)>,
+    environment: Option<Change<EnvironmentData>>,
+}
+
+struct Snapshot {
+    objects: BTreeMap<HistoryId, LevelObjectData>,
+    environment: EnvironmentData,
+}
+
+#[derive(Resource, Default)]
+pub struct EditorHistory {
+    /// Set by the menu or hotkeys, handled next frame.
+    pub request: Option<HistoryRequest>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    baseline: Option<Snapshot>,
+    next_id: u64,
+    generation: u32,
+    /// The user is mid-edit; wait so a whole drag becomes one step.
+    busy: bool,
+    /// Something other than the user moved objects; don't record it.
+    ignore_changes: bool,
+}
+
+impl EditorHistory {
+    /// What the next undo / redo would affect, e.g. "Move TV".
+    pub fn next_label(&self, request: HistoryRequest) -> Option<&str> {
+        let stack = match request {
+            HistoryRequest::Undo => &self.undo,
+            HistoryRequest::Redo => &self.redo,
+        };
+        stack.last().map(|s| s.label.as_str())
+    }
+}
+
+fn read_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut contexts: EguiContexts,
+    mut history: ResMut<EditorHistory>,
+) {
+    let typing = contexts.try_ctx_mut().is_some_and(|c| c.wants_keyboard_input());
+    history.busy = typing || mouse.get_pressed().next().is_some();
+    if history.busy || !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+        return;
+    }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if keys.just_pressed(KeyCode::KeyY) || (shift && keys.just_pressed(KeyCode::KeyZ)) {
+        history.request = Some(HistoryRequest::Redo);
+    } else if keys.just_pressed(KeyCode::KeyZ) {
+        history.request = Some(HistoryRequest::Undo);
+    }
+}
+
+fn update_history(world: &mut World) {
+    world.resource_scope(|world, mut history: Mut<EditorHistory>| {
+        let history = &mut *history;
+
+        // A different level was opened: old steps no longer apply.
+        let generation = world.resource::<CurrentLevel>().generation;
+        if generation != history.generation {
+            history.generation = generation;
+            history.undo.clear();
+            history.redo.clear();
+            history.baseline = None;
+            history.request = None;
+        }
+
+        // The sequencer poses objects later this frame (in `Update`), so what
+        // it changes shows up, and is ignored, on the next run.
+        let sequence = world.resource::<ActiveSequence>();
+        let animating = sequence.playing || sequence.scrubbed;
+        let ignore = std::mem::replace(&mut history.ignore_changes, animating);
+        if ignore {
+            history.baseline = None;
+        }
+
+        let request = history.request.take();
+        if history.busy && request.is_none() && history.baseline.is_some() && !animating {
+            return;
+        }
+        record_changes(world, history);
+        if let Some(request) = request {
+            apply_step(world, history, request);
+        }
+    });
+}
+
+fn take_snapshot(world: &mut World, next_id: &mut u64) -> Snapshot {
+    let mut query = world
+        .query_filtered::<(Entity, Option<&HistoryId>), (With<LevelObject>, Without<ChildOf>)>();
+    let found: Vec<_> = query.iter(world).map(|(e, id)| (e, id.copied())).collect();
+    let mut objects = BTreeMap::new();
+    for (entity, id) in found {
+        let id = id.unwrap_or_else(|| {
+            let id = HistoryId(*next_id);
+            *next_id += 1;
+            world.entity_mut(entity).insert(id);
+            id
+        });
+        if let Some(data) = object_data(world.entity(entity)) {
+            objects.insert(id, data);
+        }
+    }
+    Snapshot {
+        objects,
+        environment: world.resource::<Ps2Environment>().into(),
+    }
+}
+
+/// Turns everything that changed since the last call into one undo step.
+fn record_changes(world: &mut World, history: &mut EditorHistory) {
+    let now = take_snapshot(world, &mut history.next_id);
+    let Some(old) = history.baseline.take() else {
+        history.baseline = Some(now);
+        return;
+    };
+
+    let mut objects = Vec::new();
+    for (id, before) in &old.objects {
+        let after = now.objects.get(id);
+        if after != Some(before) {
+            objects.push((
+                *id,
+                Change {
+                    before: Some(before.clone()),
+                    after: after.cloned(),
+                },
+            ));
+        }
+    }
+    for (id, after) in &now.objects {
+        if !old.objects.contains_key(id) {
+            objects.push((
+                *id,
+                Change {
+                    before: None,
+                    after: Some(after.clone()),
+                },
+            ));
+        }
+    }
+    let environment = (old.environment != now.environment).then(|| Change {
+        before: old.environment,
+        after: now.environment.clone(),
+    });
+    history.baseline = Some(now);
+
+    if objects.is_empty() && environment.is_none() {
+        return;
+    }
+    let label = step_label(&objects);
+    debug!("Undo step: {label}");
+    history.redo.clear();
+    history.undo.push(Step {
+        label,
+        objects,
+        environment,
+    });
+    if history.undo.len() > MAX_STEPS {
+        history.undo.remove(0);
+    }
+}
+
+fn step_label(objects: &[(HistoryId, Change<Option<LevelObjectData>>)]) -> String {
+    match objects {
+        [] => "World Settings".into(),
+        [(_, change)] => match (&change.before, &change.after) {
+            (None, Some(o)) => format!("Add {}", o.name),
+            (Some(o), None) => format!("Delete {}", o.name),
+            (Some(a), Some(b)) if a.transform != b.transform => format!("Move {}", b.name),
+            (_, Some(o)) => format!("Edit {}", o.name),
+            (None, None) => "Edit".into(),
+        },
+        many => format!("Edit {} objects", many.len()),
+    }
+}
+
+fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRequest) {
+    let (verb, step) = match request {
+        HistoryRequest::Undo => ("Undo", history.undo.pop()),
+        HistoryRequest::Redo => ("Redo", history.redo.pop()),
+    };
+    let Some(step) = step else {
+        world.resource_mut::<EditorState>().status = format!("Nothing to {}", verb.to_lowercase());
+        return;
+    };
+
+    if let Some(change) = &step.environment {
+        *world.resource_mut::<Ps2Environment>() = change.target(request).into();
+    }
+
+    let entities: BTreeMap<HistoryId, Entity> = world
+        .query::<(&HistoryId, Entity)>()
+        .iter(world)
+        .map(|(id, e)| (*id, e))
+        .collect();
+    let mut rebake = false;
+    for (id, change) in &step.objects {
+        let existing = entities.get(id).copied();
+        let selected = world.resource::<EditorState>().selected;
+        let Some(data) = change.target(request) else {
+            if let Some(e) = existing {
+                world.entity_mut(e).despawn();
+                if selected == Some(e) {
+                    world.resource_mut::<EditorState>().selected = None;
+                }
+            }
+            continue;
+        };
+        if existing.is_some_and(|e| apply_object(world, e, data)) {
+            continue;
+        }
+        // Deleted (or has to be rebuilt): spawn it again under the same id.
+        if let Some(e) = existing {
+            world.entity_mut(e).despawn();
+        }
+        let e = spawn_object(world, data);
+        world.entity_mut(e).insert(*id);
+        world.resource_mut::<EditorState>().selected = Some(e);
+        // A fresh mesh has no baked lighting yet.
+        rebake |= data.static_geometry;
+    }
+    if rebake {
+        world.resource_mut::<BakeCountdown>().0 = Some(3);
+    }
+
+    world.resource_mut::<EditorState>().status = format!("{verb}: {}", step.label);
+    match request {
+        HistoryRequest::Undo => history.redo.push(step),
+        HistoryRequest::Redo => history.undo.push(step),
+    }
+    // What we just did isn't a new edit.
+    history.baseline = Some(take_snapshot(world, &mut history.next_id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_world() -> World {
+        let mut world = World::new();
+        world.init_resource::<EditorHistory>();
+        world.init_resource::<EditorState>();
+        world.init_resource::<CurrentLevel>();
+        world.init_resource::<ActiveSequence>();
+        world.init_resource::<Ps2Environment>();
+        world.init_resource::<BakeCountdown>();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<Assets<Ps2Material>>();
+        world
+    }
+
+    fn cube() -> LevelObjectData {
+        let kind = ObjectKind::Primitive {
+            shape: Shape::Cuboid { size: [1.0; 3] },
+            color: [1.0; 4],
+            texture: None,
+            vertex_color_is_lighting: true,
+        };
+        LevelObjectData::new("Cube", Transform::IDENTITY, kind).with_static()
+    }
+
+    fn request(world: &mut World, request: HistoryRequest) {
+        world.resource_mut::<EditorHistory>().request = Some(request);
+        update_history(world);
+    }
+    fn undo(world: &mut World) {
+        request(world, HistoryRequest::Undo);
+    }
+    fn redo(world: &mut World) {
+        request(world, HistoryRequest::Redo);
+    }
+    fn steps(world: &World) -> (usize, usize) {
+        let h = world.resource::<EditorHistory>();
+        (h.undo.len(), h.redo.len())
+    }
+    fn objects(world: &mut World) -> Vec<LevelObjectData> {
+        ps2_engine::level::collect_level(world, "test").objects
+    }
+    fn set_x(world: &mut World, e: Entity, x: f32) {
+        world.get_mut::<Transform>(e).unwrap().translation.x = x;
+    }
+
+    #[test]
+    fn add_move_delete_round_trip() {
+        let mut world = test_world();
+        update_history(&mut world);
+        let e = spawn_object(&mut world, &cube());
+        update_history(&mut world);
+        set_x(&mut world, e, 5.0);
+        update_history(&mut world);
+        let moved = objects(&mut world);
+        world.entity_mut(e).despawn();
+        update_history(&mut world);
+        update_history(&mut world); // idle frames add nothing
+        assert_eq!(steps(&world), (3, 0));
+
+        undo(&mut world); // delete: comes back as a new entity, and re-bakes
+        assert_eq!(objects(&mut world), moved);
+        assert!(world.resource::<BakeCountdown>().0.is_some());
+        undo(&mut world); // move: still finds the respawned object
+        assert_eq!(objects(&mut world), vec![cube()]);
+        undo(&mut world); // add
+        assert!(objects(&mut world).is_empty());
+        assert_eq!(world.resource::<EditorState>().selected, None);
+        undo(&mut world); // nothing left
+        assert_eq!(steps(&world), (0, 3));
+
+        redo(&mut world);
+        redo(&mut world);
+        assert_eq!(objects(&mut world), moved);
+        redo(&mut world);
+        assert!(objects(&mut world).is_empty());
+        assert_eq!(steps(&world), (3, 0));
+    }
+
+    #[test]
+    fn a_drag_is_one_step_and_a_new_edit_clears_redo() {
+        let mut world = test_world();
+        let e = spawn_object(&mut world, &cube());
+        update_history(&mut world);
+        world.resource_mut::<EditorHistory>().busy = true;
+        for x in 1..10 {
+            set_x(&mut world, e, x as f32);
+            update_history(&mut world);
+        }
+        world.resource_mut::<EditorHistory>().busy = false;
+        update_history(&mut world);
+        assert_eq!(steps(&world), (1, 0));
+
+        undo(&mut world);
+        assert_eq!(objects(&mut world), vec![cube()]);
+        assert!(world.get_entity(e).is_ok(), "moved in place, not respawned");
+        set_x(&mut world, e, 2.0);
+        update_history(&mut world);
+        assert_eq!(steps(&world), (1, 0));
+    }
+
+    #[test]
+    fn details_edits_and_world_settings() {
+        let mut world = test_world();
+        let light = ObjectKind::PointLight {
+            color: [1.0, 0.5, 0.2],
+            intensity: 1.5,
+            range: 8.0,
+            mode: LightMobility::Dynamic,
+        };
+        let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
+        let e = spawn_object(&mut world, &data);
+        update_history(&mut world);
+        world.get_mut::<Ps2PointLight>(e).unwrap().intensity = 4.0;
+        update_history(&mut world);
+        world.entity_mut(e).insert((StaticGeometry, BlobShadow::default()));
+        update_history(&mut world);
+        let fog = world.resource::<Ps2Environment>().fog_end;
+        world.resource_mut::<Ps2Environment>().fog_end = fog + 10.0;
+        update_history(&mut world);
+        assert_eq!(steps(&world), (3, 0));
+
+        undo(&mut world);
+        assert_eq!(world.resource::<Ps2Environment>().fog_end, fog);
+        undo(&mut world);
+        undo(&mut world);
+        assert_eq!(objects(&mut world), vec![data]);
+        assert_eq!(steps(&world), (0, 3));
+    }
+
+    #[test]
+    fn sequencer_and_level_changes_are_not_recorded() {
+        let mut world = test_world();
+        let e = spawn_object(&mut world, &cube());
+        update_history(&mut world);
+        world.resource_mut::<ActiveSequence>().playing = true;
+        for x in 1..4 {
+            update_history(&mut world);
+            set_x(&mut world, e, x as f32); // sequencer runs after history
+        }
+        world.resource_mut::<ActiveSequence>().playing = false;
+        update_history(&mut world);
+        update_history(&mut world);
+        assert_eq!(steps(&world), (0, 0));
+
+        set_x(&mut world, e, 9.0);
+        update_history(&mut world);
+        assert_eq!(steps(&world), (1, 0));
+        ps2_engine::level::replace_level(&mut world, &Level::empty("New"));
+        update_history(&mut world);
+        assert_eq!(steps(&world), (0, 0));
+    }
+}

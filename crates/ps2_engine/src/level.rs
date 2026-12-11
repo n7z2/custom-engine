@@ -90,7 +90,7 @@ impl Level {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EnvironmentData {
     pub ambient_color: [f32; 3],
     pub ambient_intensity: f32,
@@ -156,7 +156,7 @@ impl Default for EnvironmentData {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TransformData {
     pub translation: [f32; 3],
     pub rotation: [f32; 4],
@@ -244,21 +244,31 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BlobShadowData {
     pub radius: f32,
     pub opacity: f32,
     pub max_distance: f32,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+impl From<BlobShadowData> for BlobShadow {
+    fn from(b: BlobShadowData) -> Self {
+        Self {
+            radius: b.radius,
+            opacity: b.opacity,
+            max_distance: b.max_distance,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OrbitData {
     pub center: [f32; 3],
     pub radius: f32,
     pub speed: f32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LevelObjectData {
     pub name: String,
     pub transform: TransformData,
@@ -325,6 +335,8 @@ pub struct CurrentLevel {
     pub path: Option<PathBuf>,
     /// Result of the last save / load, for the UI.
     pub message: Option<String>,
+    /// Goes up every time the world is replaced (load / new level).
+    pub generation: u32,
 }
 
 /// `assets/levels/<name>.level.ron`
@@ -442,11 +454,7 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         entity.insert(StaticGeometry);
     }
     if let Some(b) = data.blob_shadow {
-        entity.insert(BlobShadow {
-            radius: b.radius,
-            opacity: b.opacity,
-            max_distance: b.max_distance,
-        });
+        entity.insert(BlobShadow::from(b));
     }
     if let Some(o) = data.orbit {
         entity.insert(DemoOrbit {
@@ -513,62 +521,124 @@ pub fn replace_level(world: &mut World, level: &Level) {
         spawn_object(world, object);
     }
     world.resource_mut::<BakeCountdown>().0 = Some(3);
+    world.resource_mut::<CurrentLevel>().generation += 1;
+}
+
+/// Current state of one level object, or `None` if it isn't one.
+pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
+    let mut kind = entity.get::<LevelObject>()?.0.clone();
+    let mut transform = TransformData::from(entity.get::<Transform>()?);
+    let orbit = entity.get::<DemoOrbit>();
+    let flicker = entity.get::<DemoFlicker>();
+
+    // Lights may have been edited in the Details panel.
+    if let (ObjectKind::PointLight { .. }, Some(l)) = (&kind, entity.get::<Ps2PointLight>()) {
+        kind = ObjectKind::PointLight {
+            color: srgb3(l.color),
+            // The flicker animates `intensity`; store the steady value.
+            intensity: flicker.map_or(l.intensity, |f| f.base_intensity),
+            range: l.range,
+            mode: l.mode,
+        };
+    }
+    // Same for orbiting objects: the position is animated.
+    if let Some(o) = orbit {
+        transform.translation = o.center.to_array();
+    }
+
+    Some(LevelObjectData {
+        name: entity
+            .get::<Name>()
+            .map_or_else(|| "Object".into(), |n| n.as_str().to_owned()),
+        transform,
+        kind,
+        static_geometry: entity.contains::<StaticGeometry>(),
+        blob_shadow: entity.get::<BlobShadow>().map(|b| BlobShadowData {
+            radius: b.radius,
+            opacity: b.opacity,
+            max_distance: b.max_distance,
+        }),
+        orbit: orbit.map(|o| OrbitData {
+            center: o.center.to_array(),
+            radius: o.radius,
+            speed: o.speed,
+        }),
+        flicker: flicker.is_some(),
+    })
+}
+
+/// Puts an existing object back to `data` without respawning it, so baked
+/// lighting and loaded models survive. Returns false (and does nothing) if
+/// the object has to be rebuilt instead.
+pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bool {
+    let Some(current) = world.get_entity(id).ok().and_then(object_data) else {
+        return false;
+    };
+    let both_lights = matches!(
+        (&current.kind, &data.kind),
+        (ObjectKind::PointLight { .. }, ObjectKind::PointLight { .. })
+    );
+    if !(both_lights || current.kind == data.kind)
+        || current.orbit != data.orbit
+        || current.flicker != data.flicker
+    {
+        return false;
+    }
+
+    if current.static_geometry && !data.static_geometry {
+        // The flag was propagated to the children, so clear those too.
+        let mut stack = vec![id];
+        while let Some(e) = stack.pop() {
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+            world.entity_mut(e).remove::<StaticGeometry>();
+        }
+    }
+
+    let mut entity = world.entity_mut(id);
+    entity.insert((Name::new(data.name.clone()), Transform::from(&data.transform)));
+    if data.static_geometry && !current.static_geometry {
+        entity.insert(StaticGeometry);
+    }
+    if data.blob_shadow != current.blob_shadow {
+        match data.blob_shadow {
+            Some(b) => entity.insert(BlobShadow::from(b)),
+            None => entity.remove::<BlobShadow>(),
+        };
+    }
+    if let ObjectKind::PointLight {
+        color,
+        intensity,
+        range,
+        mode,
+    } = data.kind
+    {
+        entity.insert(Ps2PointLight {
+            color: from_srgb3(color),
+            intensity,
+            range,
+            mode,
+        });
+    }
+    true
 }
 
 /// Snapshot of the current world as a [`Level`].
 pub fn collect_level(world: &mut World, name: &str) -> Level {
     let environment = EnvironmentData::from(world.resource::<Ps2Environment>());
-    let mut query = world.query_filtered::<(
-        Entity,
-        &LevelObject,
-        &Transform,
-        Option<&Name>,
-        Has<StaticGeometry>,
-        Option<&BlobShadow>,
-        Option<&Ps2PointLight>,
-        Option<&DemoOrbit>,
-        Has<DemoFlicker>,
-    ), Without<ChildOf>>();
-
-    let mut rows: Vec<_> = query.iter(world).collect();
-    rows.sort_by_key(|row| row.0);
-    let objects = rows
-        .into_iter()
-        .map(|(_, object, transform, name, is_static, blob, light, orbit, flicker)| {
-            let mut kind = object.0.clone();
-            // Lights may have been edited in the Details panel.
-            if let (ObjectKind::PointLight { .. }, Some(l)) = (&kind, light) {
-                kind = ObjectKind::PointLight {
-                    color: srgb3(l.color),
-                    intensity: l.intensity,
-                    range: l.range,
-                    mode: l.mode,
-                };
-            }
-            LevelObjectData {
-                name: name.map(|n| n.as_str().to_owned()).unwrap_or_else(|| "Object".into()),
-                transform: transform.into(),
-                kind,
-                static_geometry: is_static,
-                blob_shadow: blob.map(|b| BlobShadowData {
-                    radius: b.radius,
-                    opacity: b.opacity,
-                    max_distance: b.max_distance,
-                }),
-                orbit: orbit.map(|o| OrbitData {
-                    center: o.center.to_array(),
-                    radius: o.radius,
-                    speed: o.speed,
-                }),
-                flicker,
-            }
-        })
+    let mut ids: Vec<Entity> = world
+        .query_filtered::<Entity, (With<LevelObject>, Without<ChildOf>)>()
+        .iter(world)
         .collect();
-
+    ids.sort();
     Level {
         name: name.into(),
         environment,
-        objects,
+        objects: ids
+            .into_iter()
+            .filter_map(|id| object_data(world.entity(id)))
+            .collect(),
     }
 }
 

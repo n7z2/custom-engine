@@ -11,7 +11,8 @@ Rough order. Each item says where it plugs in.
 - [x] Save / load levels: Bevy `DynamicScene` (`.scn.ron`) of everything
       with `Name` + `Reflect` components. Add `#[reflect(Component)]` to the
       engine components.
-- [ ] Undo/redo: a command stack in the editor (`EditorCommand` trait).
+- [x] Undo/redo: snapshot diffs of level objects (`editor/src/history.rs`), so
+      tools need no undo code of their own.
 - [ ] Dockable panels with `egui_dock` (tabs like UE: Outliner | Layers, etc.).
 
 ## Phase 1: rendering

@@ -12,6 +12,7 @@ use transform_gizmo_egui::{config::GizmoModeKind, Gizmo, GizmoOrientation};
 use crate::{
     camera::{EditorCamera, EditorCameraPose},
     gizmo::{self, GizmoSettings},
+    history::{EditorHistory, HistoryRequest},
     theme,
 };
 
@@ -157,6 +158,7 @@ pub fn ui_menu_bar(
     mut levels: EventWriter<LevelCommand>,
     mut commands: Commands,
     pose: Res<EditorCameraPose>,
+    mut history: ResMut<EditorHistory>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -214,6 +216,20 @@ pub fn ui_menu_bar(
                     exit.write(AppExit::Success);
                 }
             });
+            ui.menu_button("Edit", |ui| {
+                for (verb, keys, request) in [
+                    ("Undo", "Ctrl+Z", HistoryRequest::Undo),
+                    ("Redo", "Ctrl+Y", HistoryRequest::Redo),
+                ] {
+                    let step = history.next_label(request);
+                    let text = format!("{verb} {}", step.unwrap_or_default());
+                    let button = egui::Button::new(text.trim_end()).shortcut_text(keys);
+                    if ui.add_enabled(!playing && step.is_some(), button).clicked() {
+                        history.request = Some(request);
+                        ui.close_menu();
+                    }
+                }
+            });
             ui.menu_button("Add", |ui| {
                 let mut at = pose.0.translation + pose.0.forward() * 6.0;
                 at.y = 0.0;
@@ -252,6 +268,7 @@ pub fn ui_menu_bar(
                     "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
                      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
                      F: focus selected   Delete: delete selected   F12: screenshot\n\
+                     Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
                      Play: WASD, Shift run, mouse look, V first/third person, Esc stop",
                 );
             });

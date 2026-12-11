@@ -5,6 +5,30 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 6, milestone 4 (undo / redo)
+
+**Done**
+- Laptop set up (Mint WSL, repo on `D:`). `.gitattributes` forces LF, so
+  Windows clones no longer show every file as modified.
+- `editor/src/history.rs`: Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z + Edit menu. Covers
+  gizmo, Details, add, delete and World Settings; 200 steps; a drag is one
+  step; opening another level clears it. Undoing a delete of a static object
+  re-bakes.
+- Fixed: saving stored the torch's momentary flicker brightness (and the
+  orbiting lamp's momentary position) instead of the base values.
+- Verified: 4 unit tests + live delete → undo of 11 objects in the demo level
+  (screenshot matches apart from 293 / 286,720 pixels, mostly the selection box).
+
+**Unverified / limits**
+- Hotkeys, Edit menu and gizmo drags by hand.
+- Edits to a model's children can't be undone (levels don't save them either).
+- Sequencer key edits aren't covered. Play mode changes aren't recorded.
+
+**Next**
+- Milestone 5: physics + character controller (`avian3d`).
+
+---
+
 ## 2026-11-23: Session 5, milestone 3 (save / load levels)
 
 **Done**

@@ -1,0 +1,9 @@
+# Same line endings on every machine (Windows, WSL, Linux).
+* text=auto eol=lf
+*.glb binary
+*.fbx binary
+*.blend binary
+*.png binary
+*.jpg binary
+*.mp4 binary
+*.webm binary

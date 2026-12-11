@@ -8,6 +8,7 @@
 
 mod camera;
 mod gizmo;
+mod history;
 mod screenshot;
 mod theme;
 mod ui;
@@ -25,7 +26,7 @@ fn main() {
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
         })
-        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin))
+        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin))
         .init_resource::<EditorState>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
