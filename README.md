@@ -86,9 +86,9 @@ files, so there's nothing to push or pull between coding and testing:
 | Game, no editor | `.\run game` | `./run.sh game` |
 | Unit tests | `.\run test` | `./run.sh test` |
 
-`./run.sh` starts the *Windows* build from WSL. If you also build inside WSL,
-set `CARGO_TARGET_DIR` there to a folder on the Linux disk: it's much faster
-and keeps the two builds apart.
+`./run.sh` starts the *Windows* build from WSL. `./run.sh wsl` builds and runs
+the editor inside WSL instead (CPU rendering, needs the apt packages above); its
+build goes to `~/.cargo-target`, apart from the Windows one.
 
 ### 2. Run
 

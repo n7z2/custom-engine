@@ -1,8 +1,22 @@
 #!/bin/sh
-# From WSL: build and run the Windows version (real GPU). Same arguments as
-# run.cmd: nothing = editor, "game", "test".
+# Build and run from a WSL terminal.
+#   ./run.sh [game|test]   the Windows build (real GPU), same as run.cmd
+#   ./run.sh wsl           the editor inside WSL (slow: renders on the CPU)
 cd "$(dirname "$0")" || exit 1
+
+if [ "$1" = wsl ]; then
+    shift
+    if ! command -v pkg-config >/dev/null || ! pkg-config --exists alsa libudev; then
+        echo "error: WSL libraries missing. Run: sudo apt install -y pkg-config libasound2-dev libudev-dev" >&2
+        exit 1
+    fi
+    [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+    # On the Linux disk: faster, and apart from the Windows build in target/.
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cargo-target/custom-engine}"
+    exec cargo run -p editor -- "$@"
+fi
+
 case "$(pwd -P)" in
     /mnt/?/*) exec cmd.exe /c run.cmd "$@" ;;
-    *) echo "The repo must be on a Windows drive (/mnt/c, /mnt/d...) for this." >&2; exit 1 ;;
+    *) echo "error: the repo must be on a Windows drive (/mnt/c, /mnt/d...) for this." >&2; exit 1 ;;
 esac
