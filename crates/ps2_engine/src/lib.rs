@@ -107,14 +107,18 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
             file_path: ASSET_DIR.to_string(),
             ..default()
         })
-        .set(WindowPlugin {
-            primary_window: Some(Window {
-                title: title.to_string(),
-                resolution: (1600.0_f32, 900.0_f32).into(),
-                ..default()
-            }),
+        .set(window_plugin(title))
+}
+
+pub fn window_plugin(title: &str) -> WindowPlugin {
+    WindowPlugin {
+        primary_window: Some(Window {
+            title: title.to_string(),
+            resolution: (1600.0_f32, 900.0_f32).into(),
             ..default()
-        })
+        }),
+        ..default()
+    }
 }
 
 pub mod prelude {
@@ -129,7 +133,7 @@ pub mod prelude {
     pub use crate::flashlight::Flashlight;
     pub use crate::prefab::{Prefab, PREFAB_EXTENSION};
     pub use crate::level::{
-        Folder, LevelFolders, ListOrder,
+        Folder, HiddenInEditor, LevelFolders, ListOrder, Locked,
         level_path, spawn_object, CurrentLevel, Level, LevelCommand, LevelObject, LevelObjectData,
         ObjectKind, Shape, LEVEL_EXTENSION,
     };

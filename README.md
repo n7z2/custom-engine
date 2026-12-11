@@ -163,7 +163,7 @@ rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
 | | |
 |---|---|
 | RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
-| File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup |
+| File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup. Opening another one or closing asks about unsaved changes |
 | Details → Actor class | attach a class from `crates/game` and set its fields |
 | Details → Physics | make an object fall and be pushable while playing, and set its mass. Stop puts it back |
 | Outliner | Everything in the level, in folders. Folder button or right-click: new folder; drag things in. F2 or double-click renames. **⋮ > Sort loose objects** files the rest by kind |
@@ -171,6 +171,9 @@ rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
 | Prefabs | Right-click an object or folder in the Outliner > **Save as asset**. It goes into the folder the Content Browser shows, with all settings, lights and sounds. Placing it makes a copy |
 | Add menu | cube, plane, sphere, crate, barrel, point / tube / spot light, TV, person, player, sound, empty |
 | Click / Alt+click | select object / exact mesh |
+| Ctrl or Shift+click | select several, also in the Outliner (Shift: everything in between). Drag over the viewport: everything that fits in the box and isn't behind something. Ctrl+A: all. Move, delete, duplicate and Details then work on all of them |
+| H / Ctrl+H | hide the selection while editing / show everything. The game and the baked light aren't affected. Also the eye in the Outliner, for whole folders too |
+| Lock (Outliner) | can't be clicked in the viewport, moved or deleted. Good for walls and floors |
 | W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |
 | F | focus selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |

@@ -220,6 +220,10 @@ pub struct Row<'a> {
     /// Small text at the right end.
     pub note: &'a str,
     pub selected: bool,
+    /// Greyed out.
+    pub faded: bool,
+    /// Room kept free at the right end.
+    pub room: f32,
 }
 
 pub const ROW_HEIGHT: f32 = 24.0;
@@ -264,21 +268,53 @@ impl Row<'_> {
         if let Some(open) = self.open {
             icon(start - 30.0, if open { icons::CARET_DOWN } else { icons::CARET_RIGHT }, 12.0, TEXT_DIM);
         }
-        icon(start - 12.0, self.icon, 15.0, self.color);
+        let color = if self.faded { self.color.gamma_multiply(0.4) } else { self.color };
+        icon(start - 12.0, self.icon, 15.0, color);
 
-        let mut end = rect.right() - 6.0;
+        let mut end = rect.right() - 6.0 - self.room;
         if !self.note.is_empty() {
             let at = egui::pos2(end, rect.center().y);
             let font = FontId::proportional(11.0);
             let drawn = painter.text(at, egui::Align2::RIGHT_CENTER, self.note, font, TEXT_DIM);
             end = drawn.left() - 6.0;
         }
-        let color = if self.selected { Color32::WHITE } else { TEXT };
+        let color = match (self.faded, self.selected) {
+            (true, _) => TEXT_DIM.gamma_multiply(0.7),
+            (_, true) => Color32::WHITE,
+            _ => TEXT,
+        };
         let galley = fitted(ui, self.text, FontId::proportional(13.0), color, end - start, 1);
         let at = egui::pos2(start, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, color);
         (response, arrow)
     }
+}
+
+/// Width of one [`row_switch`].
+pub const SWITCH_WIDTH: f32 = 20.0;
+
+/// A small icon at the right end of a row that can be clicked, the first one
+/// furthest to the right. Drawn while the mouse is over the row, or always if
+/// `on`. Comes after the row, so that it gets the click.
+pub fn row_switch(ui: &egui::Ui, row: egui::Rect, place: usize, icon: &str, on: bool, hint: &str) -> bool {
+    let middle = row.right() - 4.0 - SWITCH_WIDTH * (place as f32 + 0.5);
+    let rect = egui::Rect::from_center_size(
+        egui::pos2(middle, row.center().y),
+        egui::vec2(SWITCH_WIDTH, row.height()),
+    );
+    if !(on || ui.rect_contains_pointer(row)) || !ui.is_rect_visible(row) {
+        return false;
+    }
+    let id = ui.id().with((row.top() as i32, place, hint));
+    let response = ui.interact(rect, id, egui::Sense::click()).on_hover_text(hint);
+    let color = match (response.hovered(), on) {
+        (true, _) => Color32::WHITE,
+        (_, true) => TEXT,
+        _ => TEXT_DIM.gamma_multiply(0.7),
+    };
+    let font = FontId::proportional(14.0);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icon, font, color);
+    response.clicked()
 }
 
 /// Text in at most `rows` lines, ending in … if it doesn't fit.

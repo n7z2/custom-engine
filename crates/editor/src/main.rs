@@ -12,6 +12,7 @@ mod gizmo;
 mod history;
 mod outliner;
 mod screenshot;
+mod selection;
 mod sound_ui;
 mod theme;
 mod thumbs;
@@ -19,14 +20,18 @@ mod ui;
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContextPass, EguiContexts, EguiPlugin};
-use ps2_engine::prelude::*;
+use ps2_engine::{prelude::*, window_plugin};
 
 use camera::{EditorCamera, EditorCameraPose, SavedEditorCamera};
 use ui::{EditorHidden, EditorState, ViewportTexture};
 
 fn main() {
     App::new()
-        .add_plugins(default_plugins("PS2 Engine Editor"))
+        .add_plugins(default_plugins("PS2 Engine Editor").set(WindowPlugin {
+            // `ui::leave_level` asks about unsaved work first.
+            close_when_requested: false,
+            ..window_plugin("PS2 Engine Editor")
+        }))
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
         })
@@ -38,7 +43,7 @@ fn main() {
         .init_resource::<gizmo::GizmoSettings>()
         .init_gizmo_group::<gizmo::LightShapes>()
         .add_systems(Startup, (setup_editor, gizmo::setup_light_shapes))
-        .add_systems(Update, (ui::remember_last_level, content::look_for_new_files))
+        .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files, selection::show_or_hide))
         .add_systems(
             EguiContextPass,
             (
@@ -49,6 +54,7 @@ fn main() {
                     ui::ui_details,
                     ui::ui_bottom_panel,
                     ui::ui_viewport,
+                    ui::ui_unsaved,
                 )
                     .chain()
                     .run_if(theme::ready),
@@ -62,6 +68,7 @@ fn main() {
                 camera::editor_shortcuts,
                 gizmo::gizmo_hotkeys,
                 gizmo::process_viewport_pick,
+                gizmo::process_viewport_box,
                 content::place_assets,
                 gizmo::draw_selection_bounds,
                 gizmo::draw_lights,

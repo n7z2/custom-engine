@@ -17,7 +17,7 @@ use crate::{
     sound_ui::listen_to_file,
     theme::{self, icons, Row},
     thumbs::{Picture, Thumbnails},
-    ui::{assets_root, BottomTab, EditorHidden, EditorState},
+    ui::{assets_root, BottomTab, EditorHidden, EditorState, Leave, Leaving},
 };
 
 /// The engine looks for these files in a fixed place.
@@ -537,6 +537,8 @@ fn folder_tree(ui: &mut egui::Ui, content: &mut Content, at: &str, depth: usize)
         text: &shown_name(at, None),
         note: "",
         selected: content.folder == at,
+        faded: false,
+        room: 0.0,
     };
     let (response, arrow) = row.show(ui, egui::Id::new(("content_folder", at)));
     if arrow || response.double_clicked() {
@@ -833,7 +835,6 @@ pub fn content_browser(
     state: &mut EditorState,
     commands: &mut Commands,
     active: &mut ActiveSequence,
-    levels: &mut EventWriter<LevelCommand>,
     (thumbs, images): (&mut Thumbnails, &Assets<Image>),
     editing: bool,
 ) {
@@ -883,8 +884,7 @@ pub fn content_browser(
         }
         Action::Listen(path) => return listen_to_file(commands, &path),
         Action::OpenLevel(path) => {
-            levels.write(LevelCommand::Load(root.join(path)));
-            state.selected = None;
+            state.leaving = Some(Leaving::new(Leave::Open(root.join(path))));
             return;
         }
         Action::OpenSequence(path) => match Sequence::load_ron(&root.join(path)) {

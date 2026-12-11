@@ -25,6 +25,7 @@ impl Prefab {
         let middle = objects.first().map_or([0.0; 3], |o| o.transform.translation);
         for object in &mut objects {
             object.folder.clear();
+            (object.hidden_in_editor, object.locked) = (false, false);
             object.transform.translation[0] -= middle[0];
             object.transform.translation[2] -= middle[2];
         }

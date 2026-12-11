@@ -28,8 +28,8 @@ it: [README, Editor](../../README.md#editor).
 - [x] Icons, counts, rename with F2 or double-click, right-click menu
 - [x] Selecting in the viewport opens the folder and scrolls to it
 - [x] Sort loose objects into folders by kind
-- [ ] Select several (Ctrl, Shift, a box in the viewport) and move or edit them together
-- [ ] Hide and lock objects while editing, for example the ceiling
+- [x] Select several (Ctrl, Shift, a box in the viewport) and move or edit them together
+- [x] Hide and lock objects while editing, for example the ceiling
 - [ ] Drag to change the order
 
 ## 3. Content Browser
@@ -70,7 +70,7 @@ it: [README, Editor](../../README.md#editor).
 
 ## 7. Safety
 - [x] Undo and redo, also for folders
-- [ ] Warning before unsaved work is lost
+- [x] Warning before unsaved work is lost
 - [ ] Autosave and recovery after a crash
 
 ## 8. Animation

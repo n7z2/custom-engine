@@ -1,7 +1,8 @@
 //! Viewport selection and transform gizmo (Unreal style).
 //!
 //! * Left-click in the viewport selects the clicked object's root (hold
-//!   **Alt** to select the exact mesh). Clicking empty space deselects.
+//!   **Alt** to select the exact mesh). Clicking empty space deselects. With
+//!   **Ctrl** or **Shift** it adds. Dragging selects everything in a box.
 //! * **W / E / R**: move / rotate / scale. Toolbar has world/local + snapping.
 //! * The gizmo is drawn by egui on top of the viewport image
 //!   (`transform-gizmo-egui`), and the selection gets a yellow bounding box.
@@ -18,7 +19,11 @@ use transform_gizmo_egui::{
     config::GizmoModeKind, Gizmo, GizmoConfig, GizmoExt, GizmoMode, GizmoOrientation,
 };
 
-use crate::{camera::EditorCamera, ui::EditorHidden, ui::EditorState};
+use crate::{
+    camera::EditorCamera,
+    selection::{adding, Selection},
+    ui::{EditorHidden, EditorState},
+};
 
 #[derive(Resource, Clone, Copy)]
 pub struct GizmoSettings {
@@ -41,7 +46,20 @@ fn to_dmat4(m: Mat4) -> DMat4 {
     DMat4::from_cols_array(&m.to_cols_array().map(f64::from))
 }
 
-/// Draws the gizmo for the selection inside `viewport` and applies any drag.
+/// What moving the selection moves: not the locked ones, and not the parts of a
+/// selected object, which follow it anyway.
+pub fn movable(
+    selection: &Selection,
+    locked: &Query<(), With<Locked>>,
+    parents: &Query<&ChildOf>,
+) -> Vec<Entity> {
+    let moves = |e: &Entity| {
+        !locked.contains(*e) && !parents.iter_ancestors(*e).any(|parent| selection.contains(parent))
+    };
+    selection.all().iter().copied().filter(moves).collect()
+}
+
+/// Draws the gizmo for `objects` inside `viewport` and applies any drag.
 /// Returns true if the gizmo is under the mouse / being dragged.
 #[allow(clippy::too_many_arguments)]
 pub fn viewport_gizmo(
@@ -50,14 +68,16 @@ pub fn viewport_gizmo(
     settings: &GizmoSettings,
     viewport: egui::Rect,
     camera: (&Camera, &GlobalTransform),
-    selected: Entity,
+    objects: &[Entity],
     transforms: &mut Query<&mut Transform>,
     globals: &Query<&GlobalTransform>,
     parents: &Query<&ChildOf>,
 ) -> bool {
-    let Ok(global) = globals.get(selected) else {
+    let placed = |e: &Entity| Some((*e, globals.get(*e).ok()?));
+    let objects: Vec<(Entity, &GlobalTransform)> = objects.iter().filter_map(placed).collect();
+    if objects.is_empty() {
         return false;
-    };
+    }
     let (cam, cam_global) = camera;
 
     let (snap_angle, snap_distance, snap_scale) = (15f32.to_radians(), 0.5, 0.25);
@@ -77,15 +97,18 @@ pub fn viewport_gizmo(
         ..*gizmo.config()
     });
 
-    let (s, r, t) = global.to_scale_rotation_translation();
-    let current = GizmoTransform::from_scale_rotation_translation(
-        DVec3::new(s.x as f64, s.y as f64, s.z as f64),
-        DQuat::from_xyzw(r.x as f64, r.y as f64, r.z as f64, r.w as f64),
-        DVec3::new(t.x as f64, t.y as f64, t.z as f64),
-    );
+    let current = |(_, global): &(Entity, &GlobalTransform)| {
+        let (s, r, t) = global.to_scale_rotation_translation();
+        GizmoTransform::from_scale_rotation_translation(
+            DVec3::new(s.x as f64, s.y as f64, s.z as f64),
+            DQuat::from_xyzw(r.x as f64, r.y as f64, r.z as f64, r.w as f64),
+            DVec3::new(t.x as f64, t.y as f64, t.z as f64),
+        )
+    };
+    let current: Vec<GizmoTransform> = objects.iter().map(current).collect();
 
-    if let Some((_, new)) = gizmo.interact(ui, &[current]) {
-        if let Some(new) = new.first() {
+    if let Some((_, moved)) = gizmo.interact(ui, &current) {
+        for ((entity, _), new) in objects.iter().zip(moved) {
             let t = DVec3::from(new.translation);
             let r = DQuat::from(new.rotation);
             let s = DVec3::from(new.scale);
@@ -95,11 +118,11 @@ pub fn viewport_gizmo(
                 scale: Vec3::new(s.x as f32, s.y as f32, s.z as f32),
             };
             // Gizmo works in world space; convert back to the parent's space.
-            let local = match parents.get(selected).ok().and_then(|p| globals.get(p.parent()).ok()) {
+            let local = match parents.get(*entity).ok().and_then(|p| globals.get(p.parent()).ok()) {
                 Some(parent) => GlobalTransform::from(world).reparented_to(parent),
                 None => world,
             };
-            if let Ok(mut tf) = transforms.get_mut(selected) {
+            if let Ok(mut tf) = transforms.get_mut(*entity) {
                 *tf = local;
             }
         }
@@ -113,7 +136,11 @@ pub fn process_viewport_pick(
     mut ray_cast: MeshRayCast,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     parents: Query<&ChildOf>,
-    lights: Query<(Entity, &GlobalTransform), Or<(With<Ps2PointLight>, With<SoundSource>)>>,
+    lights: Query<
+        (Entity, &GlobalTransform),
+        (Or<(With<Ps2PointLight>, With<SoundSource>)>, Without<HiddenInEditor>, Without<Locked>),
+    >,
+    locked: Query<&Name, With<Locked>>,
     keys: Res<ButtonInput<KeyCode>>,
     ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
 ) {
@@ -122,6 +149,11 @@ pub fn process_viewport_pick(
     };
     let Ok((camera, cam_global)) = cameras.single() else {
         return;
+    };
+    let select = |state: &mut EditorState, entity: Option<Entity>| match entity {
+        Some(entity) if adding(&keys) => state.selected.toggle(entity),
+        None if adding(&keys) => {}
+        entity => state.selected.set(entity),
     };
     // Lights and sounds have no mesh: click their shape.
     let light = lights
@@ -134,7 +166,7 @@ pub fn process_viewport_pick(
         .filter(|(_, distance)| *distance < 12.0)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((light, _)) = light {
-        state.selected = Some(light);
+        select(&mut state, Some(light));
         return;
     }
     let Ok(ray) = camera.viewport_to_world(cam_global, pixel) else {
@@ -143,10 +175,10 @@ pub fn process_viewport_pick(
     let filter = |e: Entity| !ignore.contains(e);
     let settings = MeshRayCastSettings::default()
         .with_filter(&filter)
-        .with_visibility(RayCastVisibility::Any);
+        .with_visibility(RayCastVisibility::Visible);
 
     let hit = ray_cast.cast_ray(ray, &settings).first().map(|(e, _)| *e);
-    state.selected = hit.map(|mut entity| {
+    let hit = hit.map(|mut entity| {
         let exact = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
         if !exact {
             while let Ok(parent) = parents.get(entity) {
@@ -155,6 +187,84 @@ pub fn process_viewport_pick(
         }
         entity
     });
+    // A locked wall isn't selected, and neither is what's behind it.
+    let blocked = hit.map(|hit| parents.root_ancestor(hit)).and_then(|root| locked.get(root).ok());
+    if let Some(name) = blocked {
+        state.status = format!("{name} is locked");
+    }
+    select(&mut state, hit.filter(|_| blocked.is_none()));
+}
+
+/// Selects what fits in the box that was dragged in the viewport and isn't
+/// behind something else. Only touching it isn't enough: indoors there's always
+/// a wall behind things.
+#[allow(clippy::type_complexity)]
+pub fn process_viewport_box(
+    mut state: ResMut<EditorState>,
+    mut ray_cast: MeshRayCast,
+    cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+    objects: Query<
+        (Entity, &GlobalTransform, Has<Ps2PointLight>, Has<SoundSource>),
+        (With<LevelObject>, Without<ChildOf>, Without<HiddenInEditor>, Without<Locked>),
+    >,
+    children: Query<&Children>,
+    parents: Query<&ChildOf>,
+    bounds: Query<(&Aabb, &GlobalTransform)>,
+    keys: Res<ButtonInput<KeyCode>>,
+    ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
+) {
+    let Some(area) = state.pending_box.take() else { return };
+    let Ok((camera, cam_global)) = cameras.single() else { return };
+    let filter = |e: Entity| !ignore.contains(e);
+    let settings =
+        MeshRayCastSettings::default().with_filter(&filter).with_visibility(RayCastVisibility::Visible);
+    let mut found = Vec::new();
+    for (entity, at, light, sound) in &objects {
+        let mut corners = corners_of(entity, &children, &bounds);
+        if corners.is_empty() {
+            if !(light || sound) || state.game_view {
+                continue; // nothing to see
+            }
+            corners.push(at.translation());
+        }
+        let inside =
+            |p: &Vec3| camera.world_to_viewport(cam_global, *p).is_ok_and(|p| area.contains(p));
+        if !corners.iter().all(inside) {
+            continue;
+        }
+        let middle = corners.iter().sum::<Vec3>() / corners.len() as f32;
+        let eye = cam_global.translation();
+        let (Ok(direction), distance) = (Dir3::new(middle - eye), eye.distance(middle)) else { continue };
+        let hit = ray_cast.cast_ray(Ray3d::new(eye, direction), &settings).first();
+        // A lamp is inside its shade, and a cup leans on the wall: allow a bit.
+        let in_front = hit.is_some_and(|(mesh, hit)| {
+            hit.distance < distance - 0.3 && parents.root_ancestor(*mesh) != entity
+        });
+        if !in_front {
+            found.push(entity);
+        }
+    }
+    if !adding(&keys) {
+        state.selected.clear();
+    }
+    state.selected.add(found);
+}
+
+/// Corners of the boxes around everything that's drawn of an object.
+fn corners_of(
+    entity: Entity,
+    children: &Query<&Children>,
+    bounds: &Query<(&Aabb, &GlobalTransform)>,
+) -> Vec<Vec3> {
+    let parts = std::iter::once(entity).chain(children.iter_descendants(entity));
+    let corners = |(aabb, global): (&Aabb, &GlobalTransform)| {
+        let (middle, half, global) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents), *global);
+        (0..8).map(move |i| {
+            let side = |bit: usize| if i >> bit & 1 == 0 { -1.0 } else { 1.0 };
+            global.transform_point(middle + half * Vec3::new(side(0), side(1), side(2)))
+        })
+    };
+    parts.filter_map(|part| bounds.get(part).ok()).flat_map(corners).collect()
 }
 
 /// Lines that show where lights and sounds are, drawn over everything.
@@ -169,15 +279,16 @@ pub fn setup_light_shapes(mut store: ResMut<GizmoConfigStore>) {
 pub fn draw_lights(
     state: Res<EditorState>,
     mut gizmos: Gizmos<LightShapes>,
-    lights: Query<(Entity, &Ps2PointLight, &GlobalTransform)>,
+    lights: Query<(Entity, &Ps2PointLight, &GlobalTransform), Without<HiddenInEditor>>,
 ) {
     if state.game_view {
         return;
     }
     for (entity, light, global) in &lights {
         let (_, rotation, at) = global.to_scale_rotation_translation();
-        let selected = state.selected == Some(entity);
-        let color = light.color.with_alpha(if selected { 1.0 } else { 0.6 });
+        let alpha = if state.selected.contains(entity) { 1.0 } else { 0.6 };
+        let selected = state.selected.main() == Some(entity);
+        let color = light.color.with_alpha(alpha);
         let end = rotation * Vec3::X * light.length / 2.0;
         gizmos.sphere(Isometry3d::from_translation(at), 0.06, color);
         if light.length > 0.0 {
@@ -231,18 +342,18 @@ pub fn draw_selection_bounds(
     children: Query<&Children>,
     bounds: Query<(&Aabb, &GlobalTransform)>,
 ) {
-    let Some(selected) = state.selected else {
-        return;
-    };
-    let color = Color::srgb(1.0, 0.8, 0.1);
-    for entity in std::iter::once(selected).chain(children.iter_descendants(selected)) {
-        if let Ok((aabb, global)) = bounds.get(entity) {
-            let local = Transform::from_translation(Vec3::from(aabb.center))
-                .with_scale(Vec3::from(aabb.half_extents) * 2.0);
-            gizmos.cuboid(
-                GlobalTransform::from(global.compute_matrix() * local.compute_matrix()),
-                color,
-            );
+    for &selected in state.selected.all() {
+        let main = state.selected.main() == Some(selected);
+        let color = if main { Color::srgb(1.0, 0.8, 0.1) } else { Color::srgb(0.85, 0.5, 0.1) };
+        for entity in std::iter::once(selected).chain(children.iter_descendants(selected)) {
+            if let Ok((aabb, global)) = bounds.get(entity) {
+                let local = Transform::from_translation(Vec3::from(aabb.center))
+                    .with_scale(Vec3::from(aabb.half_extents) * 2.0);
+                gizmos.cuboid(
+                    GlobalTransform::from(global.compute_matrix() * local.compute_matrix()),
+                    color,
+                );
+            }
         }
     }
 }

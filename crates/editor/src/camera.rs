@@ -9,7 +9,7 @@ use bevy::{
 use bevy_egui::EguiContexts;
 use ps2_engine::{player::LookDelta, prelude::*};
 
-use crate::ui::EditorState;
+use crate::{selection, ui::EditorState};
 
 #[derive(Component, Clone, Debug)]
 pub struct EditorCamera {
@@ -109,24 +109,41 @@ pub fn editor_fly_camera(
     pose.0 = *transform;
 }
 
-/// F = focus selected, Delete = delete selected.
+/// F = focus, Delete, Ctrl+D = duplicate, H = hide, Ctrl+H = show all, Ctrl+A = all.
 pub fn editor_shortcuts(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<EditorState>,
     mut commands: Commands,
     targets: Query<&GlobalTransform, Without<EditorCamera>>,
+    selectable: Query<Entity, (With<LevelObject>, Without<HiddenInEditor>, Without<Locked>)>,
     mut cameras: Query<(&mut Transform, &mut EditorCamera)>,
 ) {
     if contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input()) {
         return;
     }
-    let Some(selected) = state.selected else { return };
+    if state.leaving.is_some() {
+        return; // the question about saving is open
+    }
+    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let selected = state.selected.all().to_vec();
 
+    if ctrl && keys.just_pressed(KeyCode::KeyH) {
+        commands.queue(selection::show_all);
+    }
+    if ctrl && keys.just_pressed(KeyCode::KeyA) {
+        state.selected.set(&selectable);
+    }
+    if selected.is_empty() {
+        return;
+    }
     if keys.just_pressed(KeyCode::KeyF) {
-        if let (Ok(target), Ok((mut transform, mut cam))) = (targets.get(selected), cameras.single_mut()) {
-            let focus = target.translation();
-            let offset = transform.back() * 6.0 + Vec3::Y * 1.0;
+        let places: Vec<Vec3> =
+            selected.iter().filter_map(|e| Some(targets.get(*e).ok()?.translation())).collect();
+        if let (false, Ok((mut transform, mut cam))) = (places.is_empty(), cameras.single_mut()) {
+            let focus = places.iter().sum::<Vec3>() / places.len() as f32;
+            let spread = places.iter().map(|p| p.distance(focus)).fold(0.0, f32::max);
+            let offset = transform.back() * (6.0 + spread * 1.5) + Vec3::Y * 1.0;
             *transform = Transform::from_translation(focus + offset).looking_at(focus, Vec3::Y);
             *cam = EditorCamera {
                 speed: cam.speed,
@@ -134,12 +151,12 @@ pub fn editor_shortcuts(
             };
         }
     }
-    if keys.just_pressed(KeyCode::KeyD) && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
-        commands.queue(move |world: &mut World| crate::outliner::duplicate(world, selected));
-    }
     if keys.just_pressed(KeyCode::Delete) {
-        commands.entity(selected).despawn();
-        state.selected = None;
+        commands.queue(move |world: &mut World| crate::outliner::delete(world, &selected));
+    } else if ctrl && keys.just_pressed(KeyCode::KeyD) {
+        commands.queue(move |world: &mut World| crate::outliner::duplicate(world, &selected));
+    } else if !ctrl && keys.just_pressed(KeyCode::KeyH) {
+        commands.queue(move |world: &mut World| selection::set_hidden(world, &selected, true));
     }
 }
 

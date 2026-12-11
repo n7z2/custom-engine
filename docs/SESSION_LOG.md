@@ -5,6 +5,24 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 16, several objects, hide and lock, unsaved work
+
+**Done**
+- `selection.rs`: `EditorState::selected` is a list; the last one is the main one, shown
+  in Details. Edits there are copied to the others field by field.
+- Ctrl / Shift in Outliner and viewport, box in the viewport, gizmo for all.
+- `hidden_in_editor` and `locked` are saved with the level and can be undone. Playing
+  shows hidden objects.
+- "Save the changes?" before opening, New, Exit and closing the window. Undoing back to
+  what was saved counts as saved. Saving is off while playing.
+
+**Unverified / limits**
+- Box, moving three objects, hiding and the question checked in WSL with a simulated
+  mouse; not by hand on Windows. Rotating several turns them around their middle.
+- If the editor crashes, unsaved work is still lost (no autosave yet).
+
+**Next:** Editor 7 autosave, or Editor 5 (snap to the floor, preview while dragging in).
+
 ## 2026-12-11: Session 15, editor look, folders and prefabs
 
 **Done**

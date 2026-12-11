@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy::{prelude::*, window::WindowCloseRequested};
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::{anim::SkeletonBakeJob, bake::clear_static, prelude::*};
 
@@ -15,7 +15,8 @@ use crate::{
     content::{content_browser, Content, DraggedAsset, Placing},
     gizmo::{self, GizmoSettings},
     history::{EditorHistory, HistoryRequest},
-    outliner::Outliner,
+    outliner::{self, Outliner},
+    selection::Selection,
     sound_ui::{sound_picker, sound_settings, volume_menu},
     theme::{self, icons},
     thumbs::Thumbnails,
@@ -39,7 +40,7 @@ pub enum BottomTab {
 pub struct EditorState {
     /// Draw only what the game draws, without the shapes of lights (G).
     pub game_view: bool,
-    pub selected: Option<Entity>,
+    pub selected: Selection,
     pub viewport_hovered: bool,
     pub bottom_tab: BottomTab,
     pub content: Content,
@@ -51,15 +52,148 @@ pub struct EditorState {
     pub bottom_hidden: bool,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
     pub pending_pick: Option<Vec2>,
+    /// Box dragged in the viewport (render-target pixels).
+    pub pending_box: Option<Rect>,
+    /// About to open something else or exit.
+    pub leaving: Option<Leaving>,
     pub show_save_as: bool,
     pub save_as_name: String,
+}
+
+/// What happens to the open level next.
+#[derive(Clone)]
+pub enum Leave {
+    New(Box<Level>),
+    Open(PathBuf),
+    Exit,
+}
+
+pub struct Leaving {
+    to: Leave,
+    /// Frames since it was asked for or since saving started.
+    age: u32,
+    saving: bool,
+}
+
+impl Leaving {
+    pub fn new(to: Leave) -> Self {
+        Self { to, age: 0, saving: false }
+    }
+}
+
+/// Opens another level or exits, as soon as nothing unsaved would be lost.
+#[allow(clippy::too_many_arguments)]
+pub fn leave_level(
+    mut state: ResMut<EditorState>,
+    mut history: ResMut<EditorHistory>,
+    mode: Res<State<EngineMode>>,
+    mut next_mode: ResMut<NextState<EngineMode>>,
+    mut close: EventReader<WindowCloseRequested>,
+    mut levels: EventWriter<LevelCommand>,
+    mut exit: EventWriter<AppExit>,
+) {
+    if close.read().count() > 0 && state.leaving.is_none() {
+        state.leaving = Some(Leaving::new(Leave::Exit));
+    }
+    let naming = state.show_save_as;
+    let Some(leaving) = &mut state.leaving else { return };
+    if *mode.get() == EngineMode::Playing {
+        // Saving now would save where things were pushed to.
+        next_mode.set(EngineMode::Editing);
+        return;
+    }
+    if leaving.age == 0 {
+        history.look_now = true; // also what's still being typed
+    }
+    if !(leaving.saving && naming) {
+        leaving.age += 1;
+    }
+    if leaving.age < 3 {
+        return;
+    }
+    if history.unsaved() {
+        // Saving failed, or no name was chosen: ask again.
+        leaving.saving = false;
+        return;
+    }
+    match leaving.to.clone() {
+        Leave::New(level) => {
+            levels.write(LevelCommand::Replace(*level));
+        }
+        Leave::Open(path) => {
+            levels.write(LevelCommand::Load(path));
+        }
+        Leave::Exit => {
+            exit.write(AppExit::Success);
+        }
+    }
+    state.leaving = None;
+    state.selected.clear();
+}
+
+/// "Save the changes?"
+pub fn ui_unsaved(
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mut history: ResMut<EditorHistory>,
+    current: Res<CurrentLevel>,
+    mut levels: EventWriter<LevelCommand>,
+) {
+    let Some(ctx) = contexts.try_ctx_mut() else { return };
+    let asking = |l: &Leaving| l.age >= 3 && !l.saving;
+    if !state.leaving.as_ref().is_some_and(asking) || !history.unsaved() {
+        return;
+    }
+    let mut answer = None;
+    let modal = egui::Modal::new("unsaved".into()).show(ctx, |ui| {
+        ui.set_width(340.0);
+        let name = if current.name.is_empty() { "Untitled" } else { &current.name };
+        ui.label(egui::RichText::new(format!("Save the changes to {name}?")).font(theme::bold(15.0)));
+        ui.add_space(4.0);
+        ui.label("They're lost if you don't.");
+        if let Some(message) = current.message.as_ref().filter(|m| m.starts_with("Save failed")) {
+            ui.colored_label(theme::STOP, message);
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if theme::tool_button(ui, "Save", theme::ACCENT, true).clicked() {
+                answer = Some(Answer::Save);
+            }
+            if ui.button("Don't save").clicked() {
+                answer = Some(Answer::Discard);
+            }
+            if ui.button("Cancel").clicked() {
+                answer = Some(Answer::Cancel);
+            }
+        });
+    });
+    if modal.should_close() {
+        answer = Some(Answer::Cancel);
+    }
+    match answer {
+        Some(Answer::Save) => {
+            save_level(&mut state, &current, &mut levels);
+            if let Some(leaving) = &mut state.leaving {
+                (leaving.age, leaving.saving) = (0, true);
+            }
+        }
+        Some(Answer::Discard) => history.forget_changes(),
+        Some(Answer::Cancel) => state.leaving = None,
+        None => {}
+    }
+}
+
+enum Answer {
+    Save,
+    Discard,
+    Cancel,
 }
 
 /// Spawns a level object next frame and selects it.
 pub fn place_object(commands: &mut Commands, data: LevelObjectData) {
     commands.queue(move |world: &mut World| {
         let id = spawn_object(world, &data);
-        world.resource_mut::<EditorState>().selected = Some(id);
+        world.resource_mut::<EditorState>().selected.set([id]);
     });
 }
 
@@ -95,12 +229,16 @@ pub fn save_shortcut(
 ) {
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     if ctrl && keys.just_pressed(KeyCode::KeyS) {
-        match &current.path {
-            Some(path) => {
-                levels.write(LevelCommand::Save(path.clone()));
-            }
-            None => open_save_as(&mut state, &current),
+        save_level(&mut state, &current, &mut levels);
+    }
+}
+
+fn save_level(state: &mut EditorState, current: &CurrentLevel, levels: &mut EventWriter<LevelCommand>) {
+    match &current.path {
+        Some(path) => {
+            levels.write(LevelCommand::Save(path.clone()));
         }
+        None => open_save_as(state, current),
     }
 }
 
@@ -144,7 +282,6 @@ pub fn ui_menu_bar(
     mut next_mode: ResMut<NextState<EngineMode>>,
     mut bake: EventWriter<BakeLightingRequest>,
     report: Res<BakeReport>,
-    mut exit: EventWriter<AppExit>,
     time: Res<Time>,
     mut gizmo_settings: ResMut<GizmoSettings>,
     current: Res<CurrentLevel>,
@@ -163,13 +300,11 @@ pub fn ui_menu_bar(
         egui::menu::bar(ui, |ui| {
             ui.menu_button("File", |ui| {
                 if ui.button("New Empty Level").clicked() {
-                    levels.write(LevelCommand::Replace(Level::empty("Untitled")));
-                    state.selected = None;
+                    state.leaving = Some(Leaving::new(Leave::New(Level::empty("Untitled").into())));
                     ui.close_menu();
                 }
                 if ui.button("New Demo Level").clicked() {
-                    levels.write(LevelCommand::Replace(demo_level()));
-                    state.selected = None;
+                    state.leaving = Some(Leaving::new(Leave::New(demo_level().into())));
                     ui.close_menu();
                 }
                 ui.menu_button("Open Level", |ui| {
@@ -185,29 +320,26 @@ pub fn ui_menu_bar(
                             .trim_end_matches(&format!(".{LEVEL_EXTENSION}"))
                             .to_owned();
                         if ui.button(label).clicked() {
-                            levels.write(LevelCommand::Load(file));
-                            state.selected = None;
+                            state.leaving = Some(Leaving::new(Leave::Open(file)));
                             ui.close_menu();
                         }
                     }
                 });
                 ui.separator();
-                if ui.button("Save            Ctrl+S").clicked() {
-                    match &current.path {
-                        Some(path) => {
-                            levels.write(LevelCommand::Save(path.clone()));
-                        }
-                        None => open_save_as(&mut state, &current),
-                    }
+                // While playing, things aren't where they belong.
+                let save = egui::Button::new("Save").shortcut_text("Ctrl+S");
+                if ui.add_enabled(!playing, save).clicked() {
+                    save_level(&mut state, &current, &mut levels);
                     ui.close_menu();
                 }
-                if ui.button("Save As…").clicked() {
+                if ui.add_enabled(!playing, egui::Button::new("Save As…")).clicked() {
                     open_save_as(&mut state, &current);
                     ui.close_menu();
                 }
                 ui.separator();
                 if ui.button("Exit").clicked() {
-                    exit.write(AppExit::Success);
+                    state.leaving = Some(Leaving::new(Leave::Exit));
+                    ui.close_menu();
                 }
             });
             ui.menu_button("Edit", |ui| {
@@ -298,7 +430,8 @@ pub fn ui_menu_bar(
                 ui.label(
                     "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
                      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
-                     F: focus selected   G: hide light and sound shapes   F12: screenshot\n\
+                     Ctrl or Shift+click: several   Drag over the view: everything in the box   Ctrl+A: all\n\
+                     H: hide   Ctrl+H: show all hidden   F: focus selected   G: hide light and sound shapes   F12: screenshot\n\
                      F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Content Browser on / off\n\
                      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
                      Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop",
@@ -425,8 +558,11 @@ pub fn ui_menu_bar(
                 ui.label(egui::RichText::new(label).small().strong());
                 ui.separator();
                 let level = if current.name.is_empty() { "Untitled" } else { &current.name };
-                let saved = if current.path.is_some() { "" } else { " (unsaved)" };
-                ui.label(egui::RichText::new(format!("Level: {level}{saved}")).small());
+                ui.label(egui::RichText::new(format!("Level: {level}")).small());
+                if history.unsaved() {
+                    ui.label(egui::RichText::new("Not saved").small().color(theme::kind::LEVEL))
+                        .on_hover_text("Ctrl+S saves");
+                }
                 if let Some(message) = &current.message {
                     ui.label(egui::RichText::new(message).small().color(theme::TEXT_DIM));
                 }
@@ -492,16 +628,26 @@ pub fn ui_details(
     clips: Res<Assets<AnimationClip>>,
     bake_job: Option<Res<SkeletonBakeJob>>,
     names: Query<&Name>,
+    locked: Query<(), With<Locked>>,
+    parents: Query<&ChildOf>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
     };
+    let kind = |e: Entity| objects.get(e).ok().map(|o| &o.0 .0);
+    let is_solid = |e: Entity| {
+        use ObjectKind::*;
+        matches!(kind(e), Some(Primitive { .. } | Model { .. } | Tv { .. }))
+    };
+    // Also parts of models, people and the player, but not lights and sounds.
+    let has_surface = |e: Entity| {
+        use ObjectKind::*;
+        !matches!(kind(e), Some(PointLight { .. } | SpotLight { .. } | Sound(_) | Empty))
+    };
 
     // Drop a selection whose entity was despawned.
-    if let Some(e) = state.selected {
-        if flags.get(e).is_err() {
-            state.selected = None;
-        }
+    if state.selected.all().iter().any(|e| flags.get(*e).is_err()) {
+        state.selected.retain(|e| flags.contains(e));
     }
 
     egui::SidePanel::right("details")
@@ -509,22 +655,33 @@ pub fn ui_details(
         .resizable(true)
         .show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let Some(entity) = state.selected else {
+                let Some(entity) = state.selected.main() else {
                     world_settings(ui, &mut env);
                     return;
                 };
                 let sounds = state.content.sounds();
+                let all = state.selected.all().to_vec();
+                let others: Vec<Entity> = all.iter().copied().filter(|e| *e != entity).collect();
 
                 theme::panel_title(ui, "Details", |ui| {
                     if theme::icon_button(ui, icons::X, "Deselect").clicked() {
-                        state.selected = None;
+                        state.selected.clear();
                     }
                     if theme::icon_button(ui, icons::TRASH, "Delete (Del)").clicked() {
-                        commands.entity(entity).despawn();
-                        state.selected = None;
+                        let all = all.clone();
+                        commands.queue(move |world: &mut World| outliner::delete(world, &all));
                     }
                 });
-                if let Ok(name) = names.get(entity) {
+                if !others.is_empty() {
+                    ui.label(egui::RichText::new(format!("{} objects", all.len())).font(theme::bold(15.0)));
+                    let shown = names.get(entity).map_or("the last one", Name::as_str);
+                    ui.label(
+                        egui::RichText::new(format!("Showing {shown}. What you change here changes in all of them."))
+                            .size(11.5)
+                            .color(theme::TEXT_DIM),
+                    );
+                    ui.add_space(4.0);
+                } else if let Ok(name) = names.get(entity) {
                     let mut text = name.to_string();
                     let field = egui::TextEdit::singleline(&mut text)
                         .font(theme::bold(13.5))
@@ -537,6 +694,9 @@ pub fn ui_details(
                 }
 
                 // Transform
+                let is_locked = locked.contains(entity);
+                let moved_too = gizmo::movable(&state.selected, &locked, &parents);
+                let mut moved = None;
                 if let Ok(mut tf) = transforms.get_mut(entity) {
                     let mut t = tf.translation;
                     let (ry, rx, rz) = tf.rotation.to_euler(EulerRot::YXZ);
@@ -544,6 +704,10 @@ pub fn ui_details(
                     let mut s = tf.scale;
                     let mut changed = false;
                     theme::section(ui, "Transform", |ui| {
+                            if is_locked {
+                                ui.weak(format!("{}  Locked. Unlock it in the Outliner.", icons::LOCK_SIMPLE));
+                                ui.disable();
+                            }
                             egui::Grid::new("transform_grid").num_columns(2).show(ui, |ui| {
                                 changed |= vec3_row(ui, "Location", &mut t, 0.05);
                                 changed |= vec3_row(ui, "Rotation", &mut r, 0.5);
@@ -551,6 +715,7 @@ pub fn ui_details(
                             });
                         });
                     if changed {
+                        let before = *tf;
                         tf.translation = t;
                         tf.rotation = Quat::from_euler(
                             EulerRot::YXZ,
@@ -559,6 +724,14 @@ pub fn ui_details(
                             r.z.to_radians(),
                         );
                         tf.scale = s;
+                        moved = Some((before, *tf));
+                    }
+                }
+                if let Some((before, after)) = moved {
+                    for other in moved_too.iter().filter(|e| **e != entity) {
+                        if let Ok(mut tf) = transforms.get_mut(*other) {
+                            *tf = move_along(*tf, before, after);
+                        }
                     }
                 }
 
@@ -570,22 +743,26 @@ pub fn ui_details(
                                 .checkbox(&mut s, "Static (receives / casts baked lighting)")
                                 .changed()
                             {
-                                if s {
-                                    // Baked light would stay behind if it moved.
-                                    commands
-                                        .entity(entity)
-                                        .insert(StaticGeometry)
-                                        .remove::<PhysicsProp>();
-                                } else {
-                                    commands.queue(move |world: &mut World| clear_static(world, entity));
+                                for &entity in all.iter().filter(|e| has_surface(**e)) {
+                                    if s {
+                                        // Baked light would stay behind if it moved.
+                                        commands
+                                            .entity(entity)
+                                            .insert(StaticGeometry)
+                                            .remove::<PhysicsProp>();
+                                    } else {
+                                        commands.queue(move |world: &mut World| clear_static(world, entity));
+                                    }
                                 }
                             }
                             let mut b = has_blob;
                             if ui.checkbox(&mut b, "Blob shadow (dynamic)").changed() {
-                                if b {
-                                    commands.entity(entity).insert(BlobShadow::default());
-                                } else {
-                                    commands.entity(entity).remove::<BlobShadow>();
+                                for &entity in all.iter().filter(|e| has_surface(**e)) {
+                                    if b {
+                                        commands.entity(entity).insert(BlobShadow::default());
+                                    } else {
+                                        commands.entity(entity).remove::<BlobShadow>();
+                                    }
                                 }
                             }
                         });
@@ -608,11 +785,13 @@ pub fn ui_details(
                                 .on_hover_text("While playing. Turns off Static.")
                                 .changed()
                             {
-                                if on {
-                                    commands.queue(move |world: &mut World| clear_static(world, entity));
-                                    commands.entity(entity).insert(PhysicsProp::default());
-                                } else {
-                                    commands.entity(entity).remove::<PhysicsProp>();
+                                for &entity in all.iter().filter(|e| is_solid(**e)) {
+                                    if on {
+                                        commands.queue(move |world: &mut World| clear_static(world, entity));
+                                        commands.entity(entity).insert(PhysicsProp::default());
+                                    } else {
+                                        commands.entity(entity).remove::<PhysicsProp>();
+                                    }
                                 }
                             }
                             if let Some(prop) = prop {
@@ -624,7 +803,10 @@ pub fn ui_details(
                                         .range(0.1..=10_000.0)
                                         .suffix(" kg");
                                     if ui.add(field).changed() {
-                                        commands.entity(entity).insert(PhysicsProp { mass });
+                                        let simulated = |e: &Entity| objects.get(*e).is_ok_and(|o| o.1.is_some());
+                                        for entity in all.iter().copied().filter(simulated) {
+                                            commands.entity(entity).insert(PhysicsProp { mass });
+                                        }
                                     }
                                 });
                             }
@@ -632,10 +814,12 @@ pub fn ui_details(
                                 ui.label("Footsteps").on_hover_text("The sound of walking on it");
                                 let mut sound = footsteps.map(|f| f.0.clone()).unwrap_or_default();
                                 if sound_picker(ui, "footsteps", &mut sound, &sounds, &mut commands) {
-                                    if sound.is_empty() {
-                                        commands.entity(entity).remove::<Footsteps>();
-                                    } else {
-                                        commands.entity(entity).insert(Footsteps(sound));
+                                    for &entity in all.iter().filter(|e| is_solid(**e)) {
+                                        if sound.is_empty() {
+                                            commands.entity(entity).remove::<Footsteps>();
+                                        } else {
+                                            commands.entity(entity).insert(Footsteps(sound.clone()));
+                                        }
                                     }
                                 }
                             });
@@ -643,12 +827,23 @@ pub fn ui_details(
                 }
 
                 // Sound
+                let mut edited_sound = None;
                 if let Ok(mut placed) = sources.get_mut(entity) {
                     let mut source = placed.clone();
                     theme::section(ui, "Sound", |ui| {
                         sound_settings(ui, &mut source, &sounds, entity, &mut commands);
                     });
-                    placed.set_if_neq(source);
+                    if *placed != source {
+                        edited_sound = Some((placed.clone(), source.clone()));
+                        *placed = source;
+                    }
+                }
+                if let Some((before, after)) = edited_sound {
+                    for other in &others {
+                        if let Ok(mut source) = sources.get_mut(*other) {
+                            copy_sound_changes(&mut source, &before, &after);
+                        }
+                    }
                 }
 
                 // Game code
@@ -657,15 +852,19 @@ pub fn ui_details(
                             let mut edited = actor.cloned();
                             actor_settings(ui, &classes, &mut edited, &sounds, &mut commands);
                             if edited.as_ref() != actor {
-                                match edited {
-                                    Some(actor) => commands.entity(entity).insert(actor),
-                                    None => commands.entity(entity).remove::<ActorData>(),
-                                };
+                                for &other in all.iter().filter(|e| objects.contains(**e)) {
+                                    let old = objects.get(other).ok().and_then(|o| o.2);
+                                    match actor_changes(old, actor, edited.as_ref()) {
+                                        Some(actor) => commands.entity(other).insert(actor),
+                                        None => commands.entity(other).remove::<ActorData>(),
+                                    };
+                                }
                             }
                         });
                 }
 
                 // Light
+                let mut edited_light = None;
                 if let Ok(mut placed) = lights.get_mut(entity) {
                     let mut light = placed.clone();
                     theme::section(ui, if light.angle.is_some() { "Spot Light" } else { "Point / Tube Light" }, |ui| {
@@ -703,7 +902,17 @@ pub fn ui_details(
                             });
                             ui.small("Baked lights need a re-bake (Build > Bake Vertex Lighting).");
                         });
-                    placed.set_if_neq(light);
+                    if *placed != light {
+                        edited_light = Some((placed.clone(), light.clone()));
+                        *placed = light;
+                    }
+                }
+                if let Some((before, after)) = edited_light {
+                    for other in &others {
+                        if let Ok(mut light) = lights.get_mut(*other) {
+                            copy_light_changes(&mut light, &before, &after);
+                        }
+                    }
                 }
 
                 // Animation
@@ -739,6 +948,69 @@ pub fn ui_details(
                 }
             });
         });
+}
+
+/// Does to `other` what was done to the main object: moves it just as far, and
+/// sets the turn and size that were edited.
+fn move_along(mut other: Transform, before: Transform, after: Transform) -> Transform {
+    other.translation += after.translation - before.translation;
+    if after.rotation != before.rotation {
+        other.rotation = after.rotation;
+    }
+    for axis in 0..3 {
+        if after.scale[axis] != before.scale[axis] {
+            other.scale[axis] = after.scale[axis];
+        }
+    }
+    other
+}
+
+/// Copies each of these fields that was edited.
+macro_rules! copy_changes {
+    ($to:expr, $before:expr, $after:expr, $($field:ident)*) => {
+        $(if $before.$field != $after.$field {
+            $to.$field = $after.$field.clone();
+        })*
+    };
+}
+
+fn copy_light_changes(to: &mut Ps2PointLight, before: &Ps2PointLight, after: &Ps2PointLight) {
+    copy_changes!(to, before, after, color intensity range mode length shadows);
+    // Only between spots: it's what makes a light one.
+    if to.angle.is_some() && after.angle.is_some() {
+        copy_changes!(to, before, after, angle);
+    }
+}
+
+fn copy_sound_changes(to: &mut SoundSource, before: &SoundSource, after: &SoundSource) {
+    copy_changes!(to, before, after, sound volume pitch vary_volume vary_pitch looping pause auto_play fade bus attenuation);
+}
+
+/// What another object's class becomes after editing the main one's from
+/// `before` to `after`. Objects of a different class keep it, unless the class
+/// itself was changed.
+fn actor_changes(
+    old: Option<&ActorData>,
+    before: Option<&ActorData>,
+    after: Option<&ActorData>,
+) -> Option<ActorData> {
+    let class = |actor: Option<&ActorData>| actor.map(|a| a.class.clone());
+    let (Some(before), Some(after)) = (before, after.filter(|_| class(before) == class(after))) else {
+        return after.cloned();
+    };
+    let mut new = old.cloned()?;
+    if new.class != after.class {
+        return Some(new);
+    }
+    for name in before.fields.keys().chain(after.fields.keys()) {
+        if before.fields.get(name) != after.fields.get(name) {
+            match after.fields.get(name) {
+                Some(value) => new.fields.insert(name.clone(), value.clone()),
+                None => new.fields.remove(name),
+            };
+        }
+    }
+    Some(new)
 }
 
 /// Class picker and the class's fields. Only fields that differ from the
@@ -870,7 +1142,6 @@ pub fn ui_bottom_panel(
     images: Res<Assets<Image>>,
     mut active: ResMut<ActiveSequence>,
     named: Query<(&Name, &Transform)>,
-    mut levels: EventWriter<LevelCommand>,
     mode: Res<State<EngineMode>>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
@@ -911,13 +1182,12 @@ pub fn ui_bottom_panel(
                         &mut state,
                         &mut commands,
                         &mut active,
-                        &mut levels,
                         (&mut thumbs, &images),
                         *mode.get() == EngineMode::Editing,
                     );
                 }
                 BottomTab::Sequencer => {
-                    let selected = state.selected;
+                    let selected = state.selected.main();
                     sequencer(ui, &mut active, selected, &named, &mut state.status);
                 }
             }
@@ -1107,6 +1377,9 @@ pub fn ui_viewport(
     mut transforms: Query<&mut Transform>,
     globals: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
+    locked: Query<(), With<Locked>>,
+    // Where the mouse went down to drag a box.
+    mut box_start: Local<Option<egui::Pos2>>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -1145,9 +1418,11 @@ pub fn ui_viewport(
                 rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
             });
             state.viewport_hovered = over_viewport;
-            let clicked = over_viewport && ui.input(|i| i.pointer.primary_clicked());
+            let (pressed, down) =
+                ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
 
             if !editing {
+                *box_start = None;
                 return;
             }
 
@@ -1171,7 +1446,8 @@ pub fn ui_viewport(
 
             // Transform gizmo for the selection.
             let mut over_gizmo = false;
-            if let (Some(selected), Ok(camera)) = (state.selected, cameras.single()) {
+            if let Ok(camera) = cameras.single() {
+                let objects = gizmo::movable(&state.selected, &locked, &parents);
                 let ui = ui.new_child(egui::UiBuilder::new().max_rect(image_rect));
                 over_gizmo = gizmo::viewport_gizmo(
                     &ui,
@@ -1179,20 +1455,77 @@ pub fn ui_viewport(
                     &gizmo_settings,
                     image_rect,
                     camera,
-                    selected,
+                    &objects,
                     &mut transforms,
                     &globals,
                     &parents,
                 );
             }
 
-            // Click to select (queued, resolved by `process_viewport_pick`).
-            if clicked && !over_gizmo {
-                if let Some(pos) = pointer {
-                    if image_rect.contains(pos) {
-                        state.pending_pick = Some(on_target(pos));
-                    }
+            // Click to select, or drag a box (queued, resolved by
+            // `process_viewport_pick` and `process_viewport_box`).
+            if pressed {
+                let start = pointer.filter(|p| over_viewport && !over_gizmo && image_rect.contains(*p));
+                *box_start = start;
+            }
+            let (Some(start), Some(now)) = (*box_start, ui.ctx().pointer_latest_pos()) else { return };
+            let now = now.clamp(image_rect.min, image_rect.max);
+            let is_box = start.distance(now) > 6.0;
+            if down {
+                if is_box {
+                    let area = egui::Rect::from_two_pos(start, now);
+                    let stroke = egui::Stroke::new(1.0_f32, theme::ACCENT);
+                    ui.painter().rect_filled(area, 0.0, theme::ACCENT.gamma_multiply(0.12));
+                    ui.painter().rect_stroke(area, 0.0, stroke, egui::StrokeKind::Inside);
                 }
+                return;
+            }
+            *box_start = None;
+            if is_box {
+                state.pending_box = Some(Rect::from_corners(on_target(start), on_target(now)));
+            } else {
+                state.pending_pick = Some(on_target(start));
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn others_only_take_over_what_was_edited() {
+        let lamp = |intensity, range| Ps2PointLight { intensity, range, ..default() };
+        let (before, after) = (lamp(1.0, 5.0), lamp(2.0, 5.0));
+        let mut other = Ps2PointLight { angle: Some(30.0), ..lamp(7.0, 9.0) };
+        copy_light_changes(&mut other, &before, &after);
+        assert_eq!((other.intensity, other.range, other.angle), (2.0, 9.0, Some(30.0)));
+
+        let at = Transform::from_xyz;
+        let mut edited = at(1.0, 3.0, 0.0);
+        edited.scale.y = 2.0;
+        let moved = move_along(at(5.0, 1.0, 0.0).with_scale(Vec3::splat(4.0)), at(1.0, 0.0, 0.0), edited);
+        assert_eq!(moved.translation, Vec3::new(5.0, 4.0, 0.0));
+        assert_eq!(moved.scale, Vec3::new(4.0, 2.0, 4.0));
+    }
+
+    #[test]
+    fn classes_of_others() {
+        let door = |fields: &[(&str, &str)]| {
+            let mut door = ActorData::new("Door");
+            fields.iter().for_each(|(name, value)| door.set(name, value).unwrap());
+            door
+        };
+        let (before, after) = (door(&[("speed", "1")]), door(&[("speed", "2")]));
+        let edit = |old: Option<&ActorData>| actor_changes(old, Some(&before), Some(&after));
+        // The other door stays locked, and a switch stays a switch.
+        let expected = door(&[("locked", "true"), ("speed", "2")]);
+        assert_eq!(edit(Some(&door(&[("locked", "true")]))), Some(expected));
+        let switch = ActorData::new("Switch");
+        assert_eq!(edit(Some(&switch)), Some(switch.clone()));
+        assert_eq!(edit(None), None);
+        // Choosing or removing a class does it to all.
+        assert_eq!(actor_changes(None, None, Some(&after)), Some(after.clone()));
+        assert_eq!(actor_changes(Some(&switch), Some(&before), None), None);
+    }
 }

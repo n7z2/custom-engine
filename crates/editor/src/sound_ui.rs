@@ -227,15 +227,16 @@ pub fn volume_menu(ui: &mut egui::Ui, volumes: &mut SoundVolumes, commands: &mut
 pub fn draw_sounds(
     state: Res<EditorState>,
     mut gizmos: Gizmos<LightShapes>,
-    sounds: Query<(Entity, &SoundSource, &GlobalTransform)>,
+    sounds: Query<(Entity, &SoundSource, &GlobalTransform), Without<HiddenInEditor>>,
 ) {
     if state.game_view {
         return;
     }
     for (entity, source, global) in &sounds {
         let place = global.to_isometry();
-        let selected = state.selected == Some(entity);
-        let color = Color::srgba(0.3, 0.9, 1.0, if selected { 1.0 } else { 0.6 });
+        let alpha = if state.selected.contains(entity) { 1.0 } else { 0.6 };
+        let selected = state.selected.main() == Some(entity);
+        let color = Color::srgba(0.3, 0.9, 1.0, alpha);
         gizmos.cross(place, 0.12, color);
         gizmos.sphere(place, 0.05, color);
         let (true, Some(attenuation)) = (selected, source.attenuation) else {

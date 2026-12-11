@@ -392,6 +392,12 @@ pub struct LevelObjectData {
     /// Game code attached to it.
     #[serde(default)]
     pub actor: Option<ActorData>,
+    /// Not shown in the editor. The game does show it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_in_editor: bool,
+    /// Can't be selected in the viewport, moved or deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 impl LevelObjectData {
@@ -418,6 +424,8 @@ impl LevelObjectData {
             physics: None,
             footsteps: String::new(),
             actor: None,
+            hidden_in_editor: false,
+            locked: false,
         }
     }
 
@@ -464,6 +472,14 @@ pub struct LevelObject(pub ObjectKind);
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct Folder(pub String);
 
+/// [`LevelObjectData::hidden_in_editor`].
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct HiddenInEditor;
+
+/// [`LevelObjectData::locked`].
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Locked;
+
 /// [`Level::folders`] of the open level.
 #[derive(Resource, Default, Clone, Debug, PartialEq, Eq)]
 pub struct LevelFolders(pub Vec<String>);
@@ -492,6 +508,8 @@ pub struct CurrentLevel {
     pub message: Option<String>,
     /// Goes up every time the world is replaced (load / new level).
     pub generation: u32,
+    /// Goes up every time it's saved.
+    pub saves: u32,
 }
 
 /// `assets/levels/<name>.level.ron`
@@ -606,6 +624,12 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     }
     if let Some(actor) = &data.actor {
         entity.insert(actor.clone());
+    }
+    if data.hidden_in_editor {
+        entity.insert(HiddenInEditor);
+    }
+    if data.locked {
+        entity.insert(Locked);
     }
     if let Some(o) = data.orbit {
         entity.insert(DemoOrbit {
@@ -766,6 +790,8 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         physics: entity.get::<PhysicsProp>().copied(),
         footsteps: entity.get::<Footsteps>().map(|f| f.0.clone()).unwrap_or_default(),
         actor: entity.get::<ActorData>().cloned(),
+        hidden_in_editor: entity.contains::<HiddenInEditor>(),
+        locked: entity.contains::<Locked>(),
     })
 }
 
@@ -826,6 +852,16 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     } else {
         entity.insert(Footsteps(data.footsteps.clone()));
     }
+    if data.hidden_in_editor {
+        entity.insert(HiddenInEditor);
+    } else {
+        entity.remove::<HiddenInEditor>();
+    }
+    if data.locked {
+        entity.insert(Locked);
+    } else {
+        entity.remove::<Locked>();
+    }
     true
 }
 
@@ -874,6 +910,7 @@ fn handle_level_commands(world: &mut World) {
                     Ok(()) => {
                         current.name = name;
                         current.path = Some(path.clone());
+                        current.saves += 1;
                         info!("Saved {count} objects to {}", path.display());
                         format!("Saved {count} objects")
                     }

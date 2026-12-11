@@ -8,8 +8,9 @@ use ps2_engine::{level::object_data, prelude::*};
 
 use crate::{
     content::{after_move, file_name, join, parent},
+    selection::{set_hidden, set_locked, show_all, Selection},
     theme::{self, icons, Row},
-    ui::{assets_root, place_object, EditorHidden, EditorState},
+    ui::{assets_root, EditorHidden, EditorState},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -41,14 +42,19 @@ struct Item {
     has_parts: bool,
     /// Parts of a model and things that only exist while playing aren't.
     in_level: bool,
+    hidden: bool,
+    locked: bool,
 }
 
 #[derive(Debug, PartialEq)]
 enum Action {
     Rename(Entity, String),
-    Duplicate(Entity),
-    Delete(Entity),
-    MoveObject(Entity, String),
+    Duplicate(Vec<Entity>),
+    Delete(Vec<Entity>),
+    MoveObjects(Vec<Entity>, String),
+    Hide(Vec<Entity>, bool),
+    Lock(Vec<Entity>, bool),
+    ShowAll,
     /// Also how folders are renamed.
     MoveFolder { from: String, to: String },
     NewFolder(String),
@@ -123,6 +129,19 @@ struct View<'a> {
     /// Lowercase; while searching, every folder with a match is open.
     search: String,
     action: Option<Action>,
+    /// The objects in the order they're shown, for selecting with Shift.
+    rows: Vec<Entity>,
+    /// A clicked object, and what it does to the selection.
+    clicked: Option<(Entity, Click)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Click {
+    Only,
+    /// Ctrl
+    Toggle,
+    /// Shift: everything from the main one to here.
+    UpTo,
 }
 
 fn check_folder(name: &str) -> Option<String> {
@@ -159,7 +178,7 @@ fn rename_field(ui: &mut egui::Ui, depth: usize, text: &mut String) -> Option<bo
     None
 }
 
-impl View<'_> {
+impl<'v> View<'v> {
     fn matches(&self, item: &Item) -> bool {
         self.search.is_empty()
             || item.name.to_lowercase().contains(&self.search)
@@ -171,8 +190,36 @@ impl View<'_> {
         self.items.iter().filter(|i| inside(&i.folder) && self.matches(i)).count()
     }
 
+    /// Everything in a folder and the folders in it.
+    fn inside(&self, folder: &str) -> Vec<&'v Item> {
+        self.items.iter().filter(|i| after_move(&i.folder, folder, "").is_some()).collect()
+    }
+
+    /// The whole selection if this object is in it, otherwise only this one.
+    fn together(&self, entity: Entity, selected: &Selection) -> Vec<Entity> {
+        if !selected.contains(entity) {
+            return vec![entity];
+        }
+        // In the order of the list.
+        self.items.iter().filter(|i| i.in_level && selected.contains(i.entity)).map(|i| i.entity).collect()
+    }
+
+    /// The eye and the lock at the end of a row.
+    fn switches(&mut self, ui: &egui::Ui, row: egui::Rect, hidden: bool, locked: bool, entities: impl Fn(&Self) -> Vec<Entity>) {
+        let eye = if hidden { icons::EYE_SLASH } else { icons::EYE };
+        let hint = if hidden { "Show" } else { "Hide while editing (H)" };
+        if theme::row_switch(ui, row, 0, eye, hidden, hint) {
+            self.action = Some(Action::Hide(entities(self), !hidden));
+        }
+        let lock = if locked { icons::LOCK_SIMPLE } else { icons::LOCK_SIMPLE_OPEN };
+        let hint = if locked { "Unlock" } else { "Lock: can't be clicked in the viewport, moved or deleted" };
+        if theme::row_switch(ui, row, 1, lock, locked, hint) {
+            self.action = Some(Action::Lock(entities(self), !locked));
+        }
+    }
+
     /// What was dropped on this folder ("" is the top).
-    fn take_drop(&mut self, ui: &egui::Ui, response: &egui::Response, folder: &str) {
+    fn take_drop(&mut self, ui: &egui::Ui, response: &egui::Response, folder: &str, selected: &Selection) {
         if !self.editing {
             return;
         }
@@ -182,7 +229,8 @@ impl View<'_> {
         if let Some(node) = response.dnd_release_payload::<Node>() {
             match &*node {
                 Node::Object(entity) => {
-                    self.action = Some(Action::MoveObject(*entity, folder.to_owned()));
+                    let objects = self.together(*entity, selected);
+                    self.action = Some(Action::MoveObjects(objects, folder.to_owned()));
                 }
                 Node::Folder(from) if after_move(folder, from, "").is_none() && parent(from) != folder => {
                     let to = join(folder, file_name(from));
@@ -199,7 +247,7 @@ impl View<'_> {
         outliner: &mut Outliner,
         at: &str,
         depth: usize,
-        selected: &mut Option<Entity>,
+        selected: &mut Selection,
     ) {
         for folder in self.folders.iter().filter(|f| parent(f) == at) {
             self.folder(ui, outliner, folder, depth, selected);
@@ -217,7 +265,7 @@ impl View<'_> {
         outliner: &mut Outliner,
         folder: &str,
         depth: usize,
-        selected: &mut Option<Entity>,
+        selected: &mut Selection,
     ) {
         let count = self.count(folder);
         if !self.search.is_empty() && count == 0 {
@@ -236,6 +284,10 @@ impl View<'_> {
             return;
         }
         let open = !self.search.is_empty() || outliner.open.contains(&node);
+        // The eye and lock show if it's so for anything in it.
+        let inside = self.inside(folder);
+        let hidden = inside.iter().any(|i| i.hidden);
+        let locked = inside.iter().any(|i| i.locked);
         let row = Row {
             depth,
             open: Some(open),
@@ -243,23 +295,30 @@ impl View<'_> {
             color: theme::kind::FOLDER,
             text: file_name(folder),
             note: &count.to_string(),
-            selected: outliner.folder.as_deref() == Some(folder) && selected.is_none(),
+            selected: outliner.folder.as_deref() == Some(folder) && selected.all().is_empty(),
+            faded: hidden && inside.iter().all(|i| i.hidden),
+            room: theme::SWITCH_WIDTH * 2.0,
         };
         let (response, arrow) = row.show(ui, egui::Id::new(("outliner", &node)));
+        if self.editing && count > 0 {
+            self.switches(ui, response.rect, hidden, locked, |view| {
+                view.inside(folder).iter().map(|i| i.entity).collect()
+            });
+        }
         if arrow || response.double_clicked() {
             if !outliner.open.remove(&node) {
                 outliner.open.insert(node.clone());
             }
         } else if response.clicked() {
             outliner.folder = Some(folder.to_owned());
-            *selected = None;
+            selected.clear();
         }
         if self.editing {
             response.dnd_set_drag_payload(node.clone());
             if response.dragged() {
                 theme::drag_label(ui, icons::FOLDER, file_name(folder));
             }
-            self.take_drop(ui, &response, folder);
+            self.take_drop(ui, &response, folder, selected);
             response.context_menu(|ui| {
                 if ui.button(format!("{}  New folder in it", icons::FOLDER_PLUS)).clicked() {
                     self.new_folder(outliner, folder);
@@ -269,11 +328,16 @@ impl View<'_> {
                     outliner.renaming = Some((node.clone(), file_name(folder).to_owned()));
                     ui.close_menu();
                 }
+                let select = egui::Button::new(format!("{}  Select everything in it", icons::SELECTION_ALL));
+                if ui.add_enabled(count > 0, select).clicked() {
+                    selected.set(self.inside(folder).iter().map(|i| i.entity));
+                    outliner.shown = selected.main();
+                    ui.close_menu();
+                }
                 let save = egui::Button::new(format!("{}  Save as asset", icons::PACKAGE));
                 let hint = "Everything in it, to place again from the Content Browser";
                 if ui.add_enabled(count > 0, save).on_hover_text(hint).clicked() {
-                    let inside = |i: &&Item| after_move(&i.folder, folder, "").is_some();
-                    let entities = self.items.iter().filter(inside).map(|i| i.entity).collect();
+                    let entities = self.inside(folder).iter().map(|i| i.entity).collect();
                     self.action = Some(Action::SaveAsset(entities, file_name(folder).to_owned()));
                     ui.close_menu();
                 }
@@ -312,7 +376,7 @@ impl View<'_> {
         outliner: &mut Outliner,
         item: &Item,
         depth: usize,
-        selected: &mut Option<Entity>,
+        selected: &mut Selection,
     ) {
         let node = Node::Object(item.entity);
         if let Some((_, text)) = outliner.renaming.as_mut().filter(|(n, _)| *n == node) {
@@ -333,10 +397,20 @@ impl View<'_> {
             color: item.color,
             text: &item.name,
             note: "",
-            selected: *selected == Some(item.entity),
+            selected: selected.contains(item.entity),
+            faded: item.hidden,
+            room: if item.in_level { theme::SWITCH_WIDTH * 2.0 } else { 0.0 },
         };
         let (response, arrow) = row.show(ui, egui::Id::new(("outliner", &node)));
-        if outliner.reveal && *selected == Some(item.entity) {
+        if item.in_level {
+            self.rows.push(item.entity);
+        }
+        if item.in_level && self.editing {
+            self.switches(ui, response.rect, item.hidden, item.locked, |view| {
+                view.together(item.entity, selected)
+            });
+        }
+        if outliner.reveal && selected.main() == Some(item.entity) {
             response.scroll_to_me(None);
             outliner.reveal = false;
         }
@@ -344,10 +418,17 @@ impl View<'_> {
             if !outliner.open.remove(&node) {
                 outliner.open.insert(node.clone());
             }
-        } else if response.clicked() || response.secondary_clicked() {
-            *selected = Some(item.entity);
-            outliner.shown = *selected;
-            outliner.folder = None;
+        } else if response.clicked() {
+            let keys = ui.input(|i| i.modifiers);
+            let click = match (keys.command, keys.shift) {
+                _ if !item.in_level => Click::Only,
+                (_, true) => Click::UpTo,
+                (true, _) => Click::Toggle,
+                _ => Click::Only,
+            };
+            self.clicked = Some((item.entity, click));
+        } else if response.secondary_clicked() && !selected.contains(item.entity) {
+            self.clicked = Some((item.entity, Click::Only));
         }
         if item.in_level && self.editing {
             if response.double_clicked() && !arrow {
@@ -355,9 +436,13 @@ impl View<'_> {
             }
             response.dnd_set_drag_payload(node.clone());
             if response.dragged() {
-                theme::drag_label(ui, item.icon, &item.name);
+                let label = match self.together(item.entity, selected).len() {
+                    1 => item.name.clone(),
+                    count => format!("{count} objects"),
+                };
+                theme::drag_label(ui, item.icon, &label);
             }
-            response.context_menu(|ui| self.object_menu(ui, outliner, item));
+            response.context_menu(|ui| self.object_menu(ui, outliner, item, selected));
         }
         if open == Some(true) {
             for part in (self.parts)(item.entity) {
@@ -366,7 +451,11 @@ impl View<'_> {
         }
     }
 
-    fn object_menu(&mut self, ui: &mut egui::Ui, outliner: &mut Outliner, item: &Item) {
+    fn object_menu(&mut self, ui: &mut egui::Ui, outliner: &mut Outliner, item: &Item, selected: &Selection) {
+        let objects = self.together(item.entity, selected);
+        if objects.len() > 1 {
+            ui.label(egui::RichText::new(format!("{} objects", objects.len())).color(theme::TEXT_DIM));
+        }
         let mut chosen = None;
         let mut entry = |ui: &mut egui::Ui, icon: &str, label: &str, keys: &str, action: Option<Action>| {
             let button = egui::Button::new(format!("{icon}  {label}")).shortcut_text(keys);
@@ -380,22 +469,30 @@ impl View<'_> {
         if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", None) {
             outliner.renaming = Some((Node::Object(item.entity), item.name.clone()));
         }
-        entry(ui, icons::COPY, "Duplicate", "Ctrl+D", Some(Action::Duplicate(item.entity)));
-        let save = Action::SaveAsset(vec![item.entity], item.name.clone());
+        entry(ui, icons::COPY, "Duplicate", "Ctrl+D", Some(Action::Duplicate(objects.clone())));
+        let save = Action::SaveAsset(objects.clone(), item.name.clone());
         entry(ui, icons::PACKAGE, "Save as asset", "", Some(save));
         ui.menu_button(format!("{}  Move to", icons::FOLDER), |ui| {
             egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                 for folder in std::iter::once("").chain(self.folders.iter().map(String::as_str)) {
                     let name = if folder.is_empty() { "No folder" } else { folder };
-                    if folder != item.folder && ui.button(name).clicked() {
-                        self.action = Some(Action::MoveObject(item.entity, folder.to_owned()));
+                    if (folder != item.folder || objects.len() > 1) && ui.button(name).clicked() {
+                        self.action = Some(Action::MoveObjects(objects.clone(), folder.to_owned()));
                         ui.close_menu();
                     }
                 }
             });
         });
         ui.separator();
-        entry(ui, icons::TRASH, "Delete", "Del", Some(Action::Delete(item.entity)));
+        let (icon, label) =
+            if item.hidden { (icons::EYE, "Show") } else { (icons::EYE_SLASH, "Hide while editing") };
+        let keys = if item.hidden { "" } else { "H" };
+        entry(ui, icon, label, keys, Some(Action::Hide(objects.clone(), !item.hidden)));
+        let (icon, label) =
+            if item.locked { (icons::LOCK_SIMPLE_OPEN, "Unlock") } else { (icons::LOCK_SIMPLE, "Lock") };
+        entry(ui, icon, label, "", Some(Action::Lock(objects.clone(), !item.locked)));
+        ui.separator();
+        entry(ui, icons::TRASH, "Delete", "Del", Some(Action::Delete(objects)));
         self.action = chosen.or(self.action.take());
     }
 }
@@ -406,15 +503,24 @@ fn panel(
     items: &[Item],
     folders: &[String],
     parts: &dyn Fn(Entity) -> Vec<Item>,
-    selected: &mut Option<Entity>,
+    selected: &mut Selection,
     editing: bool,
 ) -> Option<Action> {
-    let mut view = View { items, folders, parts, editing, search: String::new(), action: None };
+    let mut view = View {
+        items,
+        folders,
+        parts,
+        editing,
+        search: String::new(),
+        action: None,
+        rows: Vec::new(),
+        clicked: None,
+    };
 
     // Selected somewhere else: open its folders and show it.
-    if outliner.shown != *selected {
-        outliner.shown = *selected;
-        if let Some(item) = items.iter().find(|i| Some(i.entity) == *selected) {
+    if outliner.shown != selected.main() {
+        outliner.shown = selected.main();
+        if let Some(item) = items.iter().find(|i| Some(i.entity) == selected.main()) {
             let mut folder = item.folder.as_str();
             while !folder.is_empty() {
                 outliner.open.insert(Node::Folder(folder.to_owned()));
@@ -434,6 +540,13 @@ fn panel(
                 view.action = Some(Action::SortLoose);
                 ui.close_menu();
             }
+            let any_hidden = items.iter().any(|i| i.hidden);
+            let show = egui::Button::new("Show everything hidden").shortcut_text("Ctrl+H");
+            if ui.add_enabled(editing && any_hidden, show).clicked() {
+                view.action = Some(Action::ShowAll);
+                ui.close_menu();
+            }
+            ui.separator();
             if ui.button("Open all folders").clicked() {
                 outliner.open.extend(folders.iter().cloned().map(Node::Folder));
                 ui.close_menu();
@@ -464,18 +577,36 @@ fn panel(
             let rest = egui::vec2(ui.available_width(), (height - (ui.cursor().top() - top) - 8.0).max(32.0));
             let (_, space) = ui.allocate_exact_size(rest, egui::Sense::click());
             if space.clicked() {
-                *selected = None;
+                selected.clear();
                 outliner.folder = None;
             }
-            view.take_drop(ui, &space, "");
+            view.take_drop(ui, &space, "", selected);
         });
+    if let Some((entity, click)) = view.clicked {
+        let row = |e: Entity| view.rows.iter().position(|r| *r == e);
+        match (click, selected.main().and_then(row), row(entity)) {
+            (Click::Toggle, ..) => selected.toggle(entity),
+            (Click::UpTo, Some(from), Some(to)) => {
+                // The first one stays the main one, so a next Shift+click starts there too.
+                selected.add(view.rows[from.min(to)..=from.max(to)].iter().copied());
+                selected.add([view.rows[from]]);
+            }
+            _ => selected.set([entity]),
+        }
+        outliner.shown = selected.main();
+        outliner.folder = None;
+    }
     let total = items.iter().filter(|i| i.in_level).count();
     let shown = items.iter().filter(|i| i.in_level && view.matches(i)).count();
     let text = if shown == total { format!("{total} objects") } else { format!("{shown} of {total} objects") };
+    let text = match selected.all().len() {
+        0 | 1 => text,
+        count => format!("{text}, {count} selected"),
+    };
     ui.label(egui::RichText::new(text).size(11.5).color(theme::TEXT_DIM));
 
     if editing && !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F2)) {
-        if let Some(item) = items.iter().find(|i| Some(i.entity) == *selected && i.in_level) {
+        if let Some(item) = items.iter().find(|i| Some(i.entity) == selected.main() && i.in_level) {
             outliner.renaming = Some((Node::Object(item.entity), item.name.clone()));
         } else if let Some(folder) = outliner.folder.clone() {
             outliner.renaming = Some((Node::Folder(folder.clone()), file_name(&folder).to_owned()));
@@ -500,6 +631,7 @@ pub fn ui_outliner(
             Option<&ListOrder>,
             Has<ActorData>,
             Has<Children>,
+            (Has<HiddenInEditor>, Has<Locked>),
         ),
         (Without<ChildOf>, Without<EditorHidden>, Without<BlobShadowDecal>),
     >,
@@ -514,7 +646,7 @@ pub fn ui_outliner(
         .iter()
         // Helpers of the engine only get in the way while editing.
         .filter(|(_, _, object, ..)| object.is_some() || !editing)
-        .map(|(entity, name, object, folder, order, actor, has_parts)| {
+        .map(|(entity, name, object, folder, order, actor, has_parts, (hidden, locked))| {
             let (icon, color) = match object {
                 Some(object) => look_of(&object.0, actor),
                 None => (icons::CIRCLE_DASHED, theme::TEXT_DIM),
@@ -527,6 +659,8 @@ pub fn ui_outliner(
                 color,
                 has_parts,
                 in_level: object.is_some(),
+                hidden,
+                locked,
             };
             (object.is_none(), order.copied(), item)
         })
@@ -548,6 +682,8 @@ pub fn ui_outliner(
                 color: theme::TEXT_DIM,
                 has_parts,
                 in_level: false,
+                hidden: false,
+                locked: false,
             })
         };
         parts.into_iter().filter_map(item).collect()
@@ -601,28 +737,57 @@ pub fn add_objects(world: &mut World, mut objects: Vec<LevelObjectData>, group: 
             object.folder.clone_from(&folder);
         }
     }
-    let mut first = None;
+    let mut added = Vec::new();
     for object in &objects {
-        let entity = spawn_object(world, object);
-        first.get_or_insert(entity);
+        added.push(spawn_object(world, object));
         if object.static_geometry {
             // New geometry has no baked light yet.
             world.resource_mut::<ps2_engine::bake::BakeCountdown>().0 = Some(3);
         }
     }
-    world.resource_mut::<EditorState>().selected = first;
+    // The first one last, as the main one.
+    added.reverse();
+    world.resource_mut::<EditorState>().selected.set(added);
 }
 
-pub fn duplicate(world: &mut World, entity: Entity) {
-    let Some(mut data) = world.get_entity(entity).ok().and_then(object_data) else { return };
-    // Next to it, or it would look as if nothing happened.
-    data.transform.translation[0] += 0.5;
-    let taken = names_in(world);
-    data.name = free_name(&data.name, |name| taken.contains(name));
-    let static_geometry = data.static_geometry;
-    place_object(&mut world.commands(), data);
-    if static_geometry {
-        world.resource_mut::<ps2_engine::bake::BakeCountdown>().0 = Some(3);
+/// Copies next to the originals, which end up selected.
+pub fn duplicate(world: &mut World, entities: &[Entity]) {
+    let mut taken = names_in(world);
+    let mut copies = Vec::new();
+    for entity in entities {
+        let Some(mut data) = world.get_entity(*entity).ok().and_then(object_data) else { continue };
+        // Not in the same place, or it would look as if nothing happened.
+        data.transform.translation[0] += 0.5;
+        data.name = free_name(&data.name, |name| taken.contains(name));
+        taken.insert(data.name.clone());
+        (data.hidden_in_editor, data.locked) = (false, false);
+        copies.push(spawn_object(world, &data));
+        if data.static_geometry {
+            world.resource_mut::<ps2_engine::bake::BakeCountdown>().0 = Some(3);
+        }
+    }
+    if !copies.is_empty() {
+        world.resource_mut::<EditorState>().selected.set(copies);
+    }
+}
+
+/// All but the locked ones.
+pub fn delete(world: &mut World, entities: &[Entity]) {
+    let mut locked = 0;
+    for entity in entities {
+        // One may have been part of another.
+        let Ok(object) = world.get_entity_mut(*entity) else { continue };
+        if object.contains::<Locked>() {
+            locked += 1;
+            continue;
+        }
+        object.despawn();
+        world.resource_mut::<EditorState>().selected.remove(*entity);
+    }
+    if locked > 0 {
+        let what = if locked == 1 { "1 object is".into() } else { format!("{locked} objects are") };
+        world.resource_mut::<EditorState>().status =
+            format!("{what} locked. Unlock in the Outliner to delete");
     }
 }
 
@@ -633,14 +798,14 @@ fn apply(world: &mut World, action: Action) {
                 entity.insert(Name::new(name));
             }
         }
-        Action::Duplicate(entity) => duplicate(world, entity),
-        Action::Delete(entity) => {
-            if let Ok(entity) = world.get_entity_mut(entity) {
-                entity.despawn();
-            }
-            world.resource_mut::<EditorState>().selected = None;
+        Action::Duplicate(entities) => duplicate(world, &entities),
+        Action::Delete(entities) => delete(world, &entities),
+        Action::MoveObjects(entities, folder) => {
+            entities.iter().for_each(|entity| set_folder(world, *entity, &folder));
         }
-        Action::MoveObject(entity, folder) => set_folder(world, entity, &folder),
+        Action::Hide(entities, hidden) => set_hidden(world, &entities, hidden),
+        Action::Lock(entities, locked) => set_locked(world, &entities, locked),
+        Action::ShowAll => show_all(world),
         Action::NewFolder(path) => {
             world.resource_mut::<EditorState>().outliner.folder = Some(path.clone());
             world.resource_mut::<LevelFolders>().0.push(path);
@@ -762,12 +927,12 @@ mod tests {
         add(&mut world, "Lamp", "");
         let lamp = |name: &str| LevelObjectData::new(name, Transform::IDENTITY, ObjectKind::Empty);
         add_objects(&mut world, vec![lamp("Lamp")], "Lamp");
-        let first = world.resource::<EditorState>().selected.unwrap();
+        let first = world.resource::<EditorState>().selected.main().unwrap();
         assert_eq!(world.get::<Name>(first).unwrap().as_str(), "Lamp 2");
         assert_eq!(folder_of(&world, first), "");
         for expected in ["Neon", "Neon 2"] {
             add_objects(&mut world, vec![lamp("Tube"), lamp("Glow")], "Neon");
-            let first = world.resource::<EditorState>().selected.unwrap();
+            let first = world.resource::<EditorState>().selected.main().unwrap();
             assert_eq!(folder_of(&world, first), expected);
         }
     }
@@ -777,8 +942,9 @@ mod tests {
         outliner: Outliner,
         items: Vec<Item>,
         folders: Vec<String>,
-        selected: Option<Entity>,
+        selected: Selection,
         time: f64,
+        modifiers: egui::Modifiers,
     }
 
     impl Test {
@@ -791,6 +957,8 @@ mod tests {
                 color: theme::TEXT,
                 has_parts: false,
                 in_level: true,
+                hidden: false,
+                locked: false,
             };
             let ctx = egui::Context::default();
             ctx.set_fonts(theme::fonts());
@@ -799,8 +967,9 @@ mod tests {
                 outliner: Outliner::default(),
                 items: vec![item(1, "Fridge", "Kitchen"), item(2, "Loose", "")],
                 folders: vec!["Attic".into(), "Kitchen".into()],
-                selected: None,
+                selected: Selection::default(),
                 time: 0.0,
+                modifiers: default(),
             };
             (0..3).for_each(|_| drop(test.frame(vec![])));
             test
@@ -811,6 +980,7 @@ mod tests {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 600.0))),
                 time: Some(self.time),
+                modifiers: self.modifiers,
                 events,
                 ..Default::default()
             };
@@ -836,11 +1006,12 @@ mod tests {
         }
 
         fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) -> Option<Action> {
+            let modifiers = self.modifiers;
             let button = |pos, pressed| egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
                 pressed,
-                modifiers: default(),
+                modifiers,
             };
             self.frame(vec![egui::Event::PointerMoved(from)]);
             self.frame(vec![button(from, true)]);
@@ -865,22 +1036,71 @@ mod tests {
         test.click(egui::pos2(20.0, kitchen.y));
         let fridge = test.find("Fridge").unwrap();
         test.click(fridge);
-        assert_eq!(test.selected, Some(Entity::from_raw(1)));
+        assert_eq!(test.selected.all(), [Entity::from_raw(1)]);
 
         let (loose, attic) = (test.find("Loose").unwrap(), test.find("Attic").unwrap());
-        let moved = Action::MoveObject(Entity::from_raw(2), "Attic".into());
+        let moved = Action::MoveObjects(vec![Entity::from_raw(2)], "Attic".into());
         assert_eq!(test.drag(loose, attic), Some(moved));
         let moved = Action::MoveFolder { from: "Attic".into(), to: "Kitchen/Attic".into() };
         assert_eq!(test.drag(attic, kitchen), Some(moved));
         // Out of its folder, into the space below.
-        let moved = Action::MoveObject(Entity::from_raw(1), String::new());
+        let moved = Action::MoveObjects(vec![Entity::from_raw(1)], String::new());
         assert_eq!(test.drag(fridge, egui::pos2(150.0, 500.0)), Some(moved));
+    }
+
+    #[test]
+    fn several_with_ctrl_and_shift() {
+        let mut test = Test::new();
+        let [fridge, loose, oven] = [1, 2, 3].map(Entity::from_raw);
+        test.items.push(Item { entity: oven, name: "Oven".into(), ..test.items[0].clone() });
+        test.outliner.open.insert(Node::Folder("Kitchen".into()));
+        test.frame(vec![]);
+        let [on_fridge, on_oven, on_loose] = ["Fridge", "Oven", "Loose"].map(|name| test.find(name).unwrap());
+
+        test.click(on_fridge);
+        test.modifiers = egui::Modifiers::SHIFT;
+        test.click(on_loose);
+        // In the list: Fridge, Oven, Loose. Where it started stays the main one.
+        assert_eq!(test.selected.all(), [oven, loose, fridge]);
+        test.modifiers = egui::Modifiers::COMMAND | egui::Modifiers::CTRL;
+        test.click(on_oven);
+        assert_eq!(test.selected.all(), [loose, fridge]);
+
+        // Dragging one takes the others along.
+        test.modifiers = default();
+        let attic = test.find("Attic").unwrap();
+        let moved = Action::MoveObjects(vec![fridge, loose], "Attic".into());
+        assert_eq!(test.drag(on_loose, attic), Some(moved));
+        // The eye at the end of a row, for an object and for a folder.
+        let eye = |row: egui::Pos2| egui::pos2(278.0, row.y);
+        let hide = Action::Hide(vec![fridge, loose], true);
+        assert_eq!(test.click(eye(on_fridge)), Some(hide));
+        let kitchen = test.find("Kitchen").unwrap();
+        assert_eq!(test.click(eye(kitchen)), Some(Action::Hide(vec![fridge, oven], true)));
+        assert_eq!(test.selected.all(), [loose, fridge], "the eye doesn't select");
+        test.click(on_oven);
+        assert_eq!(test.selected.all(), [oven]);
+    }
+
+    #[test]
+    fn several_are_copied_and_deleted_but_not_locked_ones() {
+        let mut world = world();
+        let [a, b] = ["Lamp", "Lamp 2"].map(|name| add(&mut world, name, "Kitchen"));
+        set_locked(&mut world, &[b], true);
+        duplicate(&mut world, &[a, b]);
+        let copies = world.resource::<EditorState>().selected.all().to_vec();
+        let names = copies.iter().map(|e| world.get::<Name>(*e).unwrap().to_string());
+        assert_eq!(names.collect::<Vec<_>>(), ["Lamp 3", "Lamp 4"]);
+        delete(&mut world, &[a, b, copies[0], copies[1]]);
+        assert!(world.get_entity(b).is_ok(), "locked");
+        assert!(world.resource::<EditorState>().selected.all().is_empty());
+        assert_eq!(names_in(&mut world).len(), 1);
     }
 
     #[test]
     fn selecting_in_the_viewport_opens_the_folder() {
         let mut test = Test::new();
-        test.selected = Some(Entity::from_raw(1));
+        test.selected.set([Entity::from_raw(1)]);
         test.frame(vec![]);
         assert!(test.find("Fridge").is_some());
     }

@@ -190,7 +190,9 @@ fn auto_screenshot(
             state.content.show(folder);
         }
         if let Some(name) = &auto.select {
-            state.selected = objects.iter().find(|(_, n)| n.as_str() == name).map(|(e, _)| e);
+            // Several: "Fridge,Sofa".
+            let find = |name: &str| objects.iter().find(|(_, n)| n.as_str() == name.trim());
+            state.selected.set(name.split(',').filter_map(find).map(|(e, _)| e));
         }
         if let Some(path) = auto.save_level.clone() {
             levels.write(ps2_engine::prelude::LevelCommand::Save(path));

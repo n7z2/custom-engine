@@ -68,6 +68,7 @@ impl<T> Change<T> {
 
 #[derive(Debug)]
 struct Step {
+    id: u64,
     label: String,
     /// `None` = the object doesn't exist on that side of the step.
     objects: Vec<(HistoryId, Change<Option<LevelObjectData>>)>,
@@ -103,6 +104,15 @@ pub struct EditorHistory {
     ignore_changes: bool,
     /// The sequencer posed objects since the last run.
     posed: bool,
+    next_step: u64,
+    /// The state from before the first step that can still be undone.
+    base: u64,
+    /// The step after which the level was saved or opened.
+    saved: u64,
+    /// `CurrentLevel::saves` at that time.
+    saves: u32,
+    /// Look for changes now, even in the middle of an edit.
+    pub look_now: bool,
 }
 
 impl EditorHistory {
@@ -113,6 +123,22 @@ impl EditorHistory {
             HistoryRequest::Redo => &self.redo,
         };
         stack.last().map(|s| s.label.as_str())
+    }
+
+    /// Whether the level differs from its file. Undoing back to what was saved
+    /// counts as saved.
+    pub fn unsaved(&self) -> bool {
+        self.undo.last().map_or(self.base, |step| step.id) != self.saved
+    }
+
+    /// "Don't save": what changed may be lost.
+    pub fn forget_changes(&mut self) {
+        self.saved = self.undo.last().map_or(self.base, |step| step.id);
+    }
+
+    fn new_id(&mut self) -> u64 {
+        self.next_step += 1;
+        self.next_step
     }
 
     /// Changes every remembered object, without that becoming a step.
@@ -159,7 +185,13 @@ fn update_history(world: &mut World) {
             history.redo.clear();
             history.baseline = None;
             history.request = None;
+            history.base = history.new_id();
+            history.saved = history.base;
+            history.saves = world.resource::<CurrentLevel>().saves;
         }
+        let saves = world.resource::<CurrentLevel>().saves;
+        let just_saved = std::mem::replace(&mut history.saves, saves) != saves;
+        let look_now = std::mem::take(&mut history.look_now) || just_saved;
 
         // The sequencer poses objects later this frame (in `Update`), so what
         // it changes shows up, and is ignored, on the next run.
@@ -173,10 +205,13 @@ fn update_history(world: &mut World) {
         }
 
         let request = history.request.take();
-        if history.busy && request.is_none() && history.baseline.is_some() {
+        if history.busy && !look_now && request.is_none() && history.baseline.is_some() {
             return;
         }
         record_changes(world, history);
+        if just_saved {
+            history.saved = history.undo.last().map_or(history.base, |step| step.id);
+        }
         if let Some(request) = request {
             apply_step(world, history, request);
         }
@@ -279,14 +314,16 @@ fn record_changes(world: &mut World, history: &mut EditorHistory) {
     };
     debug!("Undo step: {label}");
     history.redo.clear();
+    let id = history.new_id();
     history.undo.push(Step {
+        id,
         label,
         objects,
         environment,
         folders,
     });
     if history.undo.len() > MAX_STEPS {
-        history.undo.remove(0);
+        history.base = history.undo.remove(0).id;
     }
 }
 
@@ -302,10 +339,25 @@ fn step_label(objects: &[(HistoryId, Change<Option<LevelObjectData>>)]) -> Strin
                 folder => format!("Move {} to {folder}", b.name),
             },
             (Some(a), Some(b)) if a.transform != b.transform => format!("Move {}", b.name),
+            (Some(a), Some(b)) if a.hidden_in_editor != b.hidden_in_editor => {
+                format!("{} {}", if b.hidden_in_editor { "Hide" } else { "Show" }, b.name)
+            }
+            (Some(a), Some(b)) if a.locked != b.locked => {
+                format!("{} {}", if b.locked { "Lock" } else { "Unlock" }, b.name)
+            }
             (_, Some(o)) => format!("Edit {}", o.name),
             (None, None) => "Edit".into(),
         },
-        many => format!("Edit {} objects", many.len()),
+        many => {
+            let verb = if many.iter().all(|(_, c)| c.before.is_none()) {
+                "Add"
+            } else if many.iter().all(|(_, c)| c.after.is_none()) {
+                "Delete"
+            } else {
+                "Edit"
+            };
+            format!("{verb} {} objects", many.len())
+        }
     }
 }
 
@@ -333,15 +385,13 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
         .map(|(id, e)| (*id, e))
         .collect();
     let mut rebake = false;
+    let mut returned = Vec::new();
     for (id, change) in &step.objects {
         let existing = entities.get(id).copied();
-        let selected = world.resource::<EditorState>().selected;
         let Some(data) = change.target(request) else {
             if let Some(e) = existing {
                 world.entity_mut(e).despawn();
-                if selected == Some(e) {
-                    world.resource_mut::<EditorState>().selected = None;
-                }
+                world.resource_mut::<EditorState>().selected.remove(e);
             }
             continue;
         };
@@ -357,9 +407,12 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
         if let Some(order) = history.ids.order.get(id) {
             world.entity_mut(e).insert(*order);
         }
-        world.resource_mut::<EditorState>().selected = Some(e);
+        returned.push(e);
         // A fresh mesh has no baked lighting yet.
         rebake |= data.static_geometry;
+    }
+    if !returned.is_empty() {
+        world.resource_mut::<EditorState>().selected.set(returned);
     }
     if rebake {
         world.resource_mut::<BakeCountdown>().0 = Some(3);
@@ -445,7 +498,7 @@ mod tests {
         assert_eq!(objects(&mut world), vec![cube()]);
         undo(&mut world); // add
         assert!(objects(&mut world).is_empty());
-        assert_eq!(world.resource::<EditorState>().selected, None);
+        assert_eq!(world.resource::<EditorState>().selected.main(), None);
         undo(&mut world); // nothing left
         assert_eq!(steps(&world), (0, 3));
 
@@ -455,6 +508,53 @@ mod tests {
         redo(&mut world);
         assert!(objects(&mut world).is_empty());
         assert_eq!(steps(&world), (3, 0));
+    }
+
+    #[test]
+    fn knows_when_there_is_something_to_save() {
+        let mut world = test_world();
+        update_history(&mut world);
+        let unsaved = |world: &World| world.resource::<EditorHistory>().unsaved();
+        assert!(!unsaved(&world));
+        let e = spawn_object(&mut world, &cube());
+        update_history(&mut world);
+        assert!(unsaved(&world));
+        world.resource_mut::<CurrentLevel>().saves += 1;
+        update_history(&mut world);
+        assert!(!unsaved(&world));
+
+        // Back to what was saved is saved, on both sides.
+        world.entity_mut(e).insert(Locked);
+        update_history(&mut world);
+        assert!(unsaved(&world));
+        undo(&mut world);
+        assert!(!unsaved(&world));
+        assert!(world.get::<Locked>(e).is_none());
+        undo(&mut world);
+        assert!(unsaved(&world));
+
+        // Even when so many steps followed that the oldest are gone.
+        redo(&mut world);
+        let e = world.query_filtered::<Entity, With<LevelObject>>().single(&world).unwrap();
+        for x in 1..=MAX_STEPS + 5 {
+            set_x(&mut world, e, x as f32);
+            update_history(&mut world);
+        }
+        for _ in 0..MAX_STEPS + 5 {
+            undo(&mut world);
+        }
+        assert!(unsaved(&world));
+
+        // In the middle of typing: only when asked to look.
+        world.resource_mut::<CurrentLevel>().saves += 1;
+        update_history(&mut world);
+        world.resource_mut::<EditorHistory>().busy = true;
+        set_x(&mut world, e, -1.0);
+        update_history(&mut world);
+        assert!(!unsaved(&world));
+        world.resource_mut::<EditorHistory>().look_now = true;
+        update_history(&mut world);
+        assert!(unsaved(&world));
     }
 
     #[test]
