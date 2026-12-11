@@ -18,6 +18,7 @@ use avian3d::prelude::{
     TransformInterpolation, TrimeshFlags,
 };
 use bevy::{
+    asset::UntypedAssetId,
     prelude::*,
     render::mesh::{skinning::SkinnedMesh, VertexAttributeValues},
     transform::TransformSystem,
@@ -25,6 +26,7 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    anim::AnimatedModel,
     level::{LevelObject, ObjectKind, Shape},
     player::PlayerController,
     shadows::BlobShadowDecal,
@@ -44,7 +46,7 @@ impl Plugin for PhysicsPlugin {
                 PostUpdate,
                 (
                     move_props.before(TransformSystem::TransformPropagate),
-                    (follow_sources, build_colliders, build_props)
+                    (follow_sources, check_loaded, build_props, build_colliders)
                         .chain()
                         .after(TransformSystem::TransformPropagate),
                 )
@@ -85,24 +87,39 @@ pub struct PropBody {
     pub start: Transform,
 }
 
-/// On meshes that were already turned into a collider (or can't be).
+/// On meshes that need no more attention: they got a collider, or never will.
 #[derive(Component)]
 struct ColliderBuilt;
 
-/// Physics steps since colliders were last added. New colliders can only be
-/// hit after a step, so wait for this before letting things fall.
+/// On [`PhysicsProp`] objects once their meshes are loaded.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum PropState {
+    Simulated,
+    /// Can't be simulated (flat, so no volume): stays solid like the rest of
+    /// the level.
+    Solid,
+}
+
+/// Whether the level can be walked on yet. Counts physics steps since colliders were last added. New colliders can only be
+/// hit after a step, and models may still be loading when play starts, so wait
+/// for this before letting things fall.
 #[derive(Resource, Default, Debug)]
 pub struct CollisionReady {
-    /// The level was turned into colliders at least once since Play started.
-    built: bool,
+    /// Everything in the level has loaded since Play started (or took longer
+    /// than [`MAX_LOADING_SECONDS`]).
+    loaded: bool,
+    waited: f32,
     steps: u32,
 }
 
 impl CollisionReady {
     pub fn is_ready(&self) -> bool {
-        self.built && self.steps >= 2
+        self.loaded && self.steps >= 2
     }
 }
+
+/// Play anyway after this long, in case something never loads.
+const MAX_LOADING_SECONDS: f32 = 10.0;
 
 fn start_physics(mut time: ResMut<Time<Physics>>, mut ready: ResMut<CollisionReady>) {
     time.unpause();
@@ -115,7 +132,7 @@ fn stop_physics(
     colliders: Query<Entity, Or<(With<WorldCollider>, With<PropBody>)>>,
     props: Query<&PropBody>,
     mut transforms: Query<&mut Transform>,
-    built: Query<Entity, With<ColliderBuilt>>,
+    built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>)>>,
 ) {
     time.pause();
     for prop in &props {
@@ -127,12 +144,43 @@ fn stop_physics(
         commands.entity(e).despawn();
     }
     for e in &built {
-        commands.entity(e).remove::<ColliderBuilt>();
+        commands.entity(e).remove::<(ColliderBuilt, PropState)>();
     }
 }
 
 fn count_physics_steps(mut ready: ResMut<CollisionReady>) {
     ready.steps = ready.steps.saturating_add(1);
+}
+
+/// Holds [`CollisionReady`] back until the level's models have appeared.
+fn check_loaded(
+    mut ready: ResMut<CollisionReady>,
+    time: Res<Time>,
+    server: Res<AssetServer>,
+    objects: Query<
+        (&LevelObject, Option<&Children>, Option<&SceneRoot>, Option<&AnimatedModel>),
+        Without<ChildOf>,
+    >,
+) {
+    if ready.loaded {
+        return;
+    }
+    let failed = |id: UntypedAssetId| server.get_load_state(id).is_some_and(|s| s.is_failed());
+    let loading = objects.iter().any(|(object, children, scene, animated)| {
+        matches!(object.0, ObjectKind::Model { .. })
+            // A model's meshes are its children, spawned once it's loaded.
+            && children.is_none_or(|c| c.is_empty())
+            && !scene.is_some_and(|s| failed(s.0.id().untyped()))
+            && !animated.is_some_and(|a| failed(a.gltf.id().untyped()))
+    });
+    ready.waited += time.delta_secs();
+    if !loading || ready.waited > MAX_LOADING_SECONDS {
+        if loading {
+            warn!("Some models are still loading; playing without them");
+        }
+        ready.loaded = true;
+        ready.steps = 0;
+    }
 }
 
 #[allow(clippy::type_complexity)]
@@ -146,15 +194,20 @@ fn build_colliders(
     >,
     parents: Query<&ChildOf>,
     level_objects: Query<(), With<LevelObject>>,
-    moving: Query<(), Or<(With<PlayerController>, With<PhysicsProp>)>>,
+    players: Query<(), With<PlayerController>>,
+    props: Query<Option<&PropState>, With<PhysicsProp>>,
 ) {
-    if !ready.built {
-        ready.built = true;
-        ready.steps = 0;
-    }
     for (source, mesh, global) in &new {
         let root = parents.root_ancestor(source);
-        if !level_objects.contains(root) || moving.contains(root) {
+        let prop = props.get(root);
+        if prop == Ok(None) {
+            continue; // `build_props` hasn't decided yet
+        }
+        if !level_objects.contains(root)
+            || players.contains(root)
+            || prop == Ok(Some(&PropState::Simulated))
+        {
+            commands.entity(source).insert(ColliderBuilt);
             continue;
         }
         // Still loading: try again next frame.
@@ -197,14 +250,19 @@ fn follow_sources(
 #[allow(clippy::type_complexity)]
 fn build_props(
     mut commands: Commands,
+    ready: Res<CollisionReady>,
     meshes: Res<Assets<Mesh>>,
     new: Query<
         (Entity, &PhysicsProp, &LevelObject, &Transform, &GlobalTransform),
-        (Without<ColliderBuilt>, Without<ChildOf>),
+        (Without<PropState>, Without<ChildOf>),
     >,
     parts: Query<(&Mesh3d, &GlobalTransform)>,
     children: Query<&Children>,
 ) {
+    // Nothing may fall before there is something to land on.
+    if !ready.loaded {
+        return;
+    }
     for (source, prop, object, start, global) in &new {
         // The body has no scale; it's applied to the collider's points.
         let (scale, rotation, translation) = global.to_scale_rotation_translation();
@@ -219,7 +277,6 @@ fn build_props(
         if parts.is_empty() || parts.iter().any(|(mesh, _)| meshes.get(&mesh.0).is_none()) {
             continue;
         }
-        commands.entity(source).insert(ColliderBuilt);
 
         // Round shapes exactly (a many-sided hull wobbles and falls over);
         // the convex hull of each mesh for everything else.
@@ -262,9 +319,11 @@ fn build_props(
         });
         let volume = collider.as_ref().map_or(0.0, |c| c.mass(1.0));
         let Some(collider) = collider.filter(|_| volume > 0.0) else {
-            warn!("No physics for {source}: its meshes have no volume");
+            warn!("No physics for {source}: its meshes have no volume, so it stays fixed");
+            commands.entity(source).insert(PropState::Solid);
             continue;
         };
+        commands.entity(source).insert(PropState::Simulated);
         commands.spawn((
             PropBody {
                 source,

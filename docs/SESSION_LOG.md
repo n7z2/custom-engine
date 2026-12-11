@@ -19,6 +19,11 @@ lines: what was done, what's broken or unverified, and the next step.
 - `run.sh wsl` runs the editor inside WSL.
 - Verified: 14 engine + 5 editor tests + live push of the demo crates.
 
+- Cloud review follow-up, each with a test: edits made during sequencer
+  playback are undoable; play waits for glTF models to load (max 10 s) before
+  anything falls; flat objects with Physics on stay solid; the player no
+  longer slows down below 20 fps. 18 engine + 6 editor tests.
+
 **Unverified / limits**
 - The Details section and Add menu by hand; feel of pushing.
 - Imported models use convex hulls: hollow ones act solid, and upright round

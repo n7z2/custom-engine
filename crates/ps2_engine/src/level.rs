@@ -19,9 +19,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     anim::AnimatedModel,
     asset_root,
-    bake::{BakeCountdown, StaticGeometry},
+    bake::{clear_static, BakeCountdown, StaticGeometry},
     demo::{checker_image, DemoFlicker, DemoOrbit},
-    physics::PhysicsProp,
+    physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
     render::{LightMobility, Ps2Environment, Ps2Material, Ps2PointLight},
     shadows::BlobShadow,
@@ -539,6 +539,10 @@ pub fn replace_level(world: &mut World, level: &Level) {
     }
     world.resource_mut::<BakeCountdown>().0 = Some(3);
     world.resource_mut::<CurrentLevel>().generation += 1;
+    // If this happens while playing, wait for the new level's collision.
+    if let Some(mut ready) = world.get_resource_mut::<CollisionReady>() {
+        *ready = default();
+    }
 }
 
 /// Current state of one level object, or `None` if it isn't one.
@@ -604,14 +608,7 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     }
 
     if current.static_geometry && !data.static_geometry {
-        // The flag was propagated to the children, so clear those too.
-        let mut stack = vec![id];
-        while let Some(e) = stack.pop() {
-            if let Some(children) = world.get::<Children>(e) {
-                stack.extend(children.iter());
-            }
-            world.entity_mut(e).remove::<StaticGeometry>();
-        }
+        clear_static(world, id);
     }
 
     let mut entity = world.entity_mut(id);

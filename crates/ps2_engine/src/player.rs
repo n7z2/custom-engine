@@ -306,8 +306,10 @@ fn player_move(
     if !ready.is_ready() {
         return;
     }
-    // A long hitch shouldn't turn into one huge step.
-    let dt = time.delta_secs().min(0.05);
+    // At low frame rates, move in several small steps instead of a huge one.
+    let frame = time.delta_secs();
+    let steps = (frame / MAX_STEP).ceil().max(1.0);
+    let dt = frame / steps;
     for (mut transform, p, mut motion) in &mut players {
         let yaw_rot = Quat::from_rotation_y(p.yaw);
         let forward = yaw_rot * Vec3::NEG_Z;
@@ -344,10 +346,11 @@ fn player_move(
             transform.translation = body.unstick(transform.translation);
             motion.placed = true;
         }
-        transform.translation = body.step(transform.translation, &mut motion, dt);
-
         let walking = Vec3::new(motion.velocity.x, 0.0, motion.velocity.z);
-        push_props(&mut props, &body.touched.take(), walking, p.push_force, dt);
+        for _ in 0..steps as u32 {
+            transform.translation = body.step(transform.translation, &mut motion, dt);
+            push_props(&mut props, &body.touched.take(), walking, p.push_force, dt);
+        }
 
         // Fell out of the level.
         if transform.translation.y < motion.start.translation.y - FALL_LIMIT {
@@ -361,7 +364,7 @@ fn player_move(
             ViewMode::ThirdPerson if dir != Vec3::ZERO => {
                 // Face the direction of travel.
                 let target = Transform::IDENTITY.looking_to(dir, Vec3::Y).rotation;
-                let s = (p.turn_speed * dt).min(1.0);
+                let s = (p.turn_speed * frame).min(1.0);
                 transform.rotation = transform.rotation.slerp(target, s);
             }
             _ => {}
@@ -372,6 +375,9 @@ fn player_move(
 /// Gap kept between the collision capsule and the world, so casts never start
 /// inside it.
 const SKIN: f32 = 0.015;
+
+/// Longest time, in seconds, the player moves in one go.
+const MAX_STEP: f32 = 0.05;
 
 struct Hit {
     entity: Entity,
@@ -622,8 +628,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        level::{spawn_object, LevelObjectData, ObjectKind, Shape},
-        physics::{PhysicsPlugin, WorldCollider},
+        level::{spawn_object, LevelObject, LevelObjectData, ObjectKind, Shape},
+        physics::{PhysicsPlugin, PhysicsProp, WorldCollider},
         render::Ps2Material,
     };
 
@@ -650,6 +656,7 @@ mod tests {
         ))
         .init_asset::<Mesh>()
         .init_asset::<Image>()
+        .init_asset::<Scene>()
         .init_asset::<Ps2Material>()
         .add_event::<CursorMoved>()
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / fps)))
@@ -906,6 +913,93 @@ mod tests {
             let t = *app.world().get::<Transform>(barrel).unwrap();
             assert!(t.up().y > 0.999 && (t.translation.y - 0.5).abs() < 0.02, "{t:?}");
             assert!((t.translation.x - x).abs() < 0.02, "{t:?}");
+        }
+    }
+
+    /// Swaps the floor for a glTF model that is still loading.
+    fn floor_still_loading(app: &mut App) -> Entity {
+        let world = app.world_mut();
+        // A handle whose scene is never filled in.
+        let scene = world.resource::<Assets<Scene>>().reserve_handle();
+        let floor = world
+            .query_filtered::<Entity, (With<Mesh3d>, With<LevelObject>)>()
+            .single(world)
+            .unwrap();
+        world.despawn(floor);
+        let kind = ObjectKind::Model {
+            path: "floor.glb".into(),
+            animated: false,
+            autoplay: None,
+        };
+        world
+            .spawn((Transform::default(), LevelObject(kind), SceneRoot(scene)))
+            .id()
+    }
+
+    #[test]
+    fn waits_for_models_that_are_still_loading() {
+        let (mut app, player) = build(60.0, 0.0, &[]);
+        let floor = floor_still_loading(&mut app);
+        let start = Vec3::new(3.0, 0.4, 0.0);
+        let crate_ = add_crate(&mut app, 0.8, 30.0, start);
+        run(&mut app, 1.0);
+        assert_eq!(feet(&app, player), Vec3::ZERO);
+        assert_eq!(feet(&app, crate_), start);
+
+        // The scene arrives.
+        let world = app.world_mut();
+        let mesh: Mesh = Shape::Plane { size: [40.0; 2], subdivisions: 9 }.mesh();
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
+        world.spawn((Mesh3d(mesh), ChildOf(floor)));
+        run(&mut app, 1.0);
+        assert!(grounded(&app, player) && feet(&app, player).y.abs() < 0.005);
+        assert!(feet(&app, crate_).distance(start) < 0.02);
+    }
+
+    #[test]
+    fn a_model_that_never_loads_does_not_block_play() {
+        let (mut app, player) = build(60.0, 0.5, &[]);
+        let kind = ObjectKind::Model {
+            path: "does_not_exist.glb".into(),
+            animated: false,
+            autoplay: None,
+        };
+        let data = LevelObjectData::new("Missing", Transform::IDENTITY, kind);
+        spawn_object(app.world_mut(), &data);
+        // Loading happens on other threads, in real time.
+        for _ in 0..200 {
+            app.update();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(grounded(&app, player));
+    }
+
+    #[test]
+    fn flat_objects_with_physics_stay_solid() {
+        let (mut app, player) = build(60.0, 0.0, &[]);
+        let world = app.world_mut();
+        let floor = world
+            .query_filtered::<Entity, (With<Mesh3d>, With<LevelObject>)>()
+            .single(world)
+            .unwrap();
+        world.entity_mut(floor).insert(PhysicsProp::default());
+        run(&mut app, 1.0);
+        assert!(grounded(&app, player) && feet(&app, player).y.abs() < 0.005);
+    }
+
+    #[test]
+    fn low_frame_rates_do_not_slow_the_player_down() {
+        for fps in [5.0, 10.0, 60.0] {
+            let (mut app, player) = build(fps, 0.0, &[]);
+            for _ in 0..(fps as u32) {
+                app.update();
+            }
+            key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+            for _ in 0..(fps as u32 * 2) {
+                app.update();
+            }
+            let z = feet(&app, player).z;
+            assert!((z + 8.0).abs() < 0.1, "{fps} fps: {z}");
         }
     }
 

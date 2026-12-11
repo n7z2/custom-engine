@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::{anim::SkeletonBakeJob, prelude::*};
+use ps2_engine::{anim::SkeletonBakeJob, bake::clear_static, prelude::*};
 
 use transform_gizmo_egui::{config::GizmoModeKind, Gizmo, GizmoOrientation};
 
@@ -543,7 +543,6 @@ pub fn ui_details(
     mut lights: Query<&mut Ps2PointLight>,
     objects: Query<(&LevelObject, Option<&PhysicsProp>)>,
     mut env: ResMut<Ps2Environment>,
-    children: Query<&Children>,
     libraries: Query<&AnimationLibrary>,
     clips: Res<Assets<AnimationClip>>,
     bake_job: Option<Res<SkeletonBakeJob>>,
@@ -626,7 +625,7 @@ pub fn ui_details(
                                         .insert(StaticGeometry)
                                         .remove::<PhysicsProp>();
                                 } else {
-                                    clear_static(&mut commands, &children, entity);
+                                    commands.queue(move |world: &mut World| clear_static(world, entity));
                                 }
                             }
                             let mut b = has_blob;
@@ -658,7 +657,7 @@ pub fn ui_details(
                                 .changed()
                             {
                                 if on {
-                                    clear_static(&mut commands, &children, entity);
+                                    commands.queue(move |world: &mut World| clear_static(world, entity));
                                     commands.entity(entity).insert(PhysicsProp::default());
                                 } else {
                                     commands.entity(entity).remove::<PhysicsProp>();
@@ -743,14 +742,6 @@ pub fn ui_details(
                 }
             });
         });
-}
-
-/// Removes the Static flag from an object and the children it spread to.
-fn clear_static(commands: &mut Commands, children: &Query<&Children>, entity: Entity) {
-    commands.entity(entity).remove::<StaticGeometry>();
-    for d in children.iter_descendants(entity) {
-        commands.entity(d).remove::<StaticGeometry>();
-    }
 }
 
 fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {

@@ -90,8 +90,10 @@ pub struct EditorHistory {
     generation: u32,
     /// The user is mid-edit; wait so a whole drag becomes one step.
     busy: bool,
-    /// Something other than the user moved objects; don't record it.
+    /// Something other than the user changed objects; don't record it.
     ignore_changes: bool,
+    /// The sequencer posed objects since the last run.
+    posed: bool,
 }
 
 impl EditorHistory {
@@ -142,13 +144,15 @@ fn update_history(world: &mut World) {
         // it changes shows up, and is ignored, on the next run.
         let sequence = world.resource::<ActiveSequence>();
         let animating = sequence.playing || sequence.scrubbed;
-        let ignore = std::mem::replace(&mut history.ignore_changes, animating);
-        if ignore {
+        if std::mem::take(&mut history.ignore_changes) {
             history.baseline = None;
+        }
+        if std::mem::replace(&mut history.posed, animating) {
+            accept_sequence_pose(world, history);
         }
 
         let request = history.request.take();
-        if history.busy && request.is_none() && history.baseline.is_some() && !animating {
+        if history.busy && request.is_none() && history.baseline.is_some() {
             return;
         }
         record_changes(world, history);
@@ -156,6 +160,24 @@ fn update_history(world: &mut World) {
             apply_step(world, history, request);
         }
     });
+}
+
+/// Takes over the transforms the sequencer set, so they aren't mistaken for
+/// edits. Anything else that changed meanwhile is still the user's doing.
+fn accept_sequence_pose(world: &mut World, history: &mut EditorHistory) {
+    let Some(baseline) = &mut history.baseline else {
+        return;
+    };
+    let mut query = world.query::<(&HistoryId, &Name, &Transform)>();
+    let tracks = &world.resource::<ActiveSequence>().sequence.tracks;
+    for (id, name, transform) in query.iter(world) {
+        let is_animated = tracks.iter().any(|track| {
+            track.target_id.is_none() && track.target.last().is_some_and(|t| t == name.as_str())
+        });
+        if let Some(object) = baseline.objects.get_mut(id).filter(|_| is_animated) {
+            object.transform = transform.into();
+        }
+    }
 }
 
 fn take_snapshot(world: &mut World, next_id: &mut u64) -> Snapshot {
@@ -454,11 +476,53 @@ mod tests {
     }
 
     #[test]
+    fn edits_during_sequencer_playback_are_recorded() {
+        let mut world = test_world();
+        let data = |name: &str| LevelObjectData { name: name.into(), ..cube() };
+        let animated = spawn_object(&mut world, &data("Animated"));
+        let other = spawn_object(&mut world, &data("Other"));
+        update_history(&mut world);
+        {
+            let mut active = world.resource_mut::<ActiveSequence>();
+            active.sequence.key_transform("Animated", 0.0, &Transform::IDENTITY);
+            active.playing = true;
+        }
+        for x in 1..4 {
+            update_history(&mut world);
+            set_x(&mut world, animated, x as f32);
+        }
+        assert_eq!(steps(&world), (0, 0));
+        world.entity_mut(other).despawn();
+        for x in 4..8 {
+            update_history(&mut world);
+            set_x(&mut world, animated, x as f32);
+        }
+        assert_eq!(steps(&world), (1, 0));
+        undo(&mut world);
+        assert_eq!(objects(&mut world).len(), 2);
+        // Dragging the timeline holds the mouse down; that isn't an edit either.
+        world.resource_mut::<EditorHistory>().busy = true;
+        for x in 8..12 {
+            update_history(&mut world);
+            set_x(&mut world, animated, x as f32);
+        }
+        world.resource_mut::<ActiveSequence>().playing = false;
+        world.resource_mut::<EditorHistory>().busy = false;
+        update_history(&mut world);
+        update_history(&mut world);
+        assert_eq!(steps(&world), (0, 1));
+    }
+
+    #[test]
     fn sequencer_and_level_changes_are_not_recorded() {
         let mut world = test_world();
         let e = spawn_object(&mut world, &cube());
         update_history(&mut world);
-        world.resource_mut::<ActiveSequence>().playing = true;
+        {
+            let mut active = world.resource_mut::<ActiveSequence>();
+            active.sequence.key_transform("Cube", 0.0, &Transform::IDENTITY);
+            active.playing = true;
+        }
         for x in 1..4 {
             update_history(&mut world);
             set_x(&mut world, e, x as f32); // sequencer runs after history

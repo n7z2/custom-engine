@@ -76,6 +76,20 @@ pub struct BakeReport {
     pub millis: f32,
 }
 
+/// Removes [`StaticGeometry`] from an object and everything it spread to.
+pub fn clear_static(world: &mut World, root: Entity) {
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        let Ok(mut entity) = world.get_entity_mut(e) else {
+            continue;
+        };
+        entity.remove::<StaticGeometry>();
+        if let Some(children) = entity.get::<Children>() {
+            stack.extend(children.iter());
+        }
+    }
+}
+
 fn propagate_static_flag(
     mut commands: Commands,
     new_static: Query<Entity, Added<StaticGeometry>>,
