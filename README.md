@@ -18,6 +18,7 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 | Per-vertex (Gouraud) lighting | `ps2_engine/src/render/` | Custom WGSL material; up to 8 dynamic lights evaluated per vertex |
 | Lights placed in the level | `render/` | Point, tube (light bars, neon) and spot lights, each baked or dynamic, with or without shadows |
 | Baked lighting in vertex colours | `render/` + `bake.rs` | Uses `COLOR_0` from Blender **or** the in-engine baker (soft shadows and one bounce of reflected light, via ray casts) |
+| Sound | `sound/` | Placed sounds with attenuation, muffled by walls, random variation, groups, footsteps by floor |
 | Flashlight | `flashlight.rs` | Per-pixel cone that follows the view, F switches it |
 | Baked light on moving objects | `object_light.rs` | Doors, characters and props pick up the room's light, with shadows |
 | Dynamic shadows | `shadows.rs` | Blob shadows ray-cast to the ground and aligned to its normal (the classic PS2 approach) |
@@ -166,7 +167,7 @@ rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
 | Details → Actor class | attach a class from `crates/game` and set its fields |
 | Details → Physics | make an object fall and be pushable while playing, and set its mass. Stop puts it back |
 | Content Browser | Folders on the left, what is in them on the right. **New Folder**, drag onto a folder to move, right-click to rename. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
-| Add menu | cube, plane, sphere, crate, barrel, point / tube / spot light, TV, person, player, empty |
+| Add menu | cube, plane, sphere, crate, barrel, point / tube / spot light, TV, person, player, sound, empty |
 | Click / Alt+click | select object / exact mesh |
 | W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |
 | F | focus selection |

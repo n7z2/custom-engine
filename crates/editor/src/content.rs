@@ -8,10 +8,11 @@ use std::path::Path;
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::prelude::*;
+use ps2_engine::{prelude::*, sound::is_sound_file};
 
 use crate::{
     history::EditorHistory,
+    sound_ui::listen_to_file,
     ui::{assets_root, place_object, BottomTab, EditorState},
 };
 
@@ -22,6 +23,7 @@ const FIXED: [&str; 2] = ["levels", "sequences"];
 pub enum ContentKind {
     Level,
     Model,
+    Sound,
     Video,
     Sequence,
     Image,
@@ -57,6 +59,8 @@ enum Action {
     PlaceStatic(String),
     PlaceAnimated(String),
     PlaceTv(String),
+    PlaceSound(String),
+    Listen(String),
     OpenLevel(String),
     OpenSequence(String),
 }
@@ -92,6 +96,7 @@ fn kind_of(name: &str) -> ContentKind {
     }
     match name.rsplit('.').next().unwrap_or("") {
         "glb" | "gltf" => ContentKind::Model,
+        _ if is_sound_file(&name) => ContentKind::Sound,
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "mpg" | "mpeg" => ContentKind::Video,
         "ron" => ContentKind::Sequence,
         "png" | "jpg" | "jpeg" | "tga" | "bmp" | "ktx2" => ContentKind::Image,
@@ -100,6 +105,20 @@ fn kind_of(name: &str) -> ContentKind {
 }
 
 impl Content {
+    /// Sound files, and folders with some in them, for choosing one.
+    pub fn sounds(&mut self) -> Vec<String> {
+        if !self.scanned {
+            self.scan(&assets_root());
+        }
+        let files = self.files.iter().filter(|f| f.kind == ContentKind::Sound);
+        let mut sounds: Vec<String> = files.map(|f| f.path.clone()).collect();
+        let mut folders: Vec<String> = sounds.iter().map(|f| parent(f).to_owned()).collect();
+        folders.dedup();
+        sounds.extend(folders);
+        sounds.sort_by_key(|path| path.to_lowercase());
+        sounds
+    }
+
     fn scan(&mut self, root: &Path) {
         fn walk(dir: &Path, at: &str, content: &mut Content) {
             let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -222,19 +241,31 @@ fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
 
 /// Corrects the open level and the undo steps after [`move_asset`].
 pub fn follow_move(world: &mut World, from: &str, to: &str) {
-    let correct = |kind: &mut ObjectKind| {
-        if let Some(path) = kind.asset_path_mut() {
-            if let Some(new) = after_move(path, from, to) {
-                *path = new;
-            }
+    let correct = |path: &mut String| {
+        if let Some(new) = after_move(path, from, to) {
+            *path = new;
         }
     };
-    let mut objects = world.query::<&mut LevelObject>();
-    for mut object in objects.iter_mut(world) {
-        correct(&mut object.0);
+    let mut objects = world.query::<(
+        &mut LevelObject,
+        Option<&mut SoundSource>,
+        Option<&mut Footsteps>,
+        Option<&mut ActorData>,
+    )>();
+    for (mut object, sound, footsteps, actor) in objects.iter_mut(world) {
+        object.0.asset_path_mut().map(correct);
+        if let Some(mut sound) = sound {
+            correct(&mut sound.sound);
+        }
+        if let Some(mut footsteps) = footsteps {
+            correct(&mut footsteps.0);
+        }
+        if let Some(mut actor) = actor {
+            actor.texts_mut().for_each(correct);
+        }
     }
     if let Some(mut history) = world.get_resource_mut::<EditorHistory>() {
-        history.for_each_object(|data| correct(&mut data.kind));
+        history.for_each_object(|data| data.asset_paths_mut().into_iter().for_each(correct));
     }
 }
 
@@ -351,6 +382,10 @@ fn file_buttons(ui: &mut egui::Ui, entry: &ContentEntry) -> Option<Action> {
             let hint = "Skinned character / prop: plays its animations";
             button("Place animated", hint, Action::PlaceAnimated(path()));
         }
+        ContentKind::Sound => {
+            button("▶", "Listen", Action::Listen(path()));
+            button("Place sound", "A looping sound with a place in the level", Action::PlaceSound(path()));
+        }
         ContentKind::Video => button("Place TV", "", Action::PlaceTv(path())),
         ContentKind::Level => button("Open", "", Action::OpenLevel(path())),
         ContentKind::Sequence => button("Open in Sequencer", "", Action::OpenSequence(path())),
@@ -437,7 +472,7 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool) -> Option<Acti
             let files: Vec<ContentEntry> =
                 content.files.iter().filter(|f| shown(&f.path)).cloned().collect();
             if folders.is_empty() && files.is_empty() {
-                ui.label("Nothing here. Put .glb models, textures or videos in this folder and press Refresh.");
+                ui.label("Nothing here. Put .glb models, textures, sounds or videos in this folder and press Refresh.");
             }
             egui::Grid::new("content_grid").striped(true).num_columns(4).show(ui, |ui| {
                 for folder in &folders {
@@ -514,6 +549,12 @@ pub fn content_browser(
             let kind = ObjectKind::Tv { video: Some(path.clone()) };
             return place_object(commands, place(&path, kind));
         }
+        Action::PlaceSound(path) => {
+            let mut sound = place(&path, ObjectKind::Sound(SoundSource::ambient(path.clone())));
+            sound.transform.translation[1] += 1.0;
+            return place_object(commands, sound);
+        }
+        Action::Listen(path) => return listen_to_file(commands, &path),
         Action::OpenLevel(path) => {
             levels.write(LevelCommand::Load(root.join(path)));
             state.selected = None;
@@ -605,6 +646,23 @@ mod tests {
         follow_move(&mut world, "videos", "Living Room/Tapes");
         assert_eq!(world.get::<LevelObject>(moved).unwrap().0, kind("Living Room/Tapes/a.mp4"));
         assert_eq!(world.get::<LevelObject>(other).unwrap().0, kind("videos2/a.mp4"));
+
+        // Sounds: placed, underfoot and in the fields of a class.
+        let mut actor = ActorData::new("Door");
+        actor.set("open_sound", "\"Sounds/Open\"").unwrap();
+        let object = world
+            .spawn((
+                LevelObject(ObjectKind::Empty),
+                SoundSource::ambient("Sounds/a.wav"),
+                Footsteps("Sounds/Wood".into()),
+                actor,
+            ))
+            .id();
+        follow_move(&mut world, "Sounds", "Shared/Audio");
+        assert_eq!(world.get::<SoundSource>(object).unwrap().sound, "Shared/Audio/a.wav");
+        assert_eq!(world.get::<Footsteps>(object).unwrap().0, "Shared/Audio/Wood");
+        let mut actor = world.get_mut::<ActorData>(object).unwrap();
+        assert_eq!(actor.texts_mut().next().unwrap(), "Shared/Audio/Open");
     }
 
     /// Draws the panel; returns what the user did and where each text is.

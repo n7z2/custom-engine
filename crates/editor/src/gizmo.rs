@@ -113,7 +113,7 @@ pub fn process_viewport_pick(
     mut ray_cast: MeshRayCast,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     parents: Query<&ChildOf>,
-    lights: Query<(Entity, &GlobalTransform), With<Ps2PointLight>>,
+    lights: Query<(Entity, &GlobalTransform), Or<(With<Ps2PointLight>, With<SoundSource>)>>,
     keys: Res<ButtonInput<KeyCode>>,
     ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
 ) {
@@ -123,7 +123,7 @@ pub fn process_viewport_pick(
     let Ok((camera, cam_global)) = cameras.single() else {
         return;
     };
-    // Lights have no mesh: click their shape.
+    // Lights and sounds have no mesh: click their shape.
     let light = lights
         .iter()
         .filter(|_| !state.game_view)
@@ -157,7 +157,7 @@ pub fn process_viewport_pick(
     });
 }
 
-/// Lines that show where lights are, drawn over everything.
+/// Lines that show where lights and sounds are, drawn over everything.
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct LightShapes;
 

@@ -5,6 +5,25 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 14, sound foundation and a plan per area
+
+**Done**
+- `docs/roadmap/`: a plan with steps for each area. ROADMAP.md is the order.
+- Sound step 1 (`sound/`, with the `kira` library instead of Bevy's audio):
+  placed sounds, attenuation, walls, random folders, groups, footsteps, events, code.
+- CC0 sounds in `assets/Sounds`, sources in CREDITS.md there. No sound is named in
+  Rust: they're chosen in the editor.
+- Apartment: rain at the window, wind, TV static, fridge, two buzzing lights, creaks
+  in the storage room, door sounds, steps on wood, tiles and carpet.
+
+**Unverified / limits**
+- Nobody has listened yet: WSL has no sound device. Tests check left, right, distance
+  and muffling in the samples that would go to the speakers. Volumes need tuning by ear.
+- Walls: one straight line from the ear to the sound. It doesn't go around corners
+  or through an open door at an angle.
+
+**Next:** tune the volumes by ear, then Sound step 3 (reverb zones).
+
 ## 2026-12-11: Session 13, asset folders
 
 **Done**

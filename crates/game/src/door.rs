@@ -14,6 +14,10 @@ pub struct Door {
     /// Where the hinge is, in metres to the side of the object's position.
     hinge: f32,
     locked: bool,
+    /// Sound files or folders.
+    open_sound: String,
+    close_sound: String,
+    locked_sound: String,
 
     // Skipped fields are only used while playing; the editor doesn't show them.
     #[serde(skip)]
@@ -33,6 +37,9 @@ impl Default for Door {
             speed: 140.0,
             hinge: 0.5,
             locked: false,
+            open_sound: String::new(),
+            close_sound: String::new(),
+            locked_sound: String::new(),
             open: false,
             backwards: false,
             current: 0.0,
@@ -48,6 +55,7 @@ impl Actor for Door {
 
     fn interact(&mut self, ctx: &mut ActorContext, by: Entity) {
         if self.locked {
+            ctx.play_sound(&self.locked_sound);
             return;
         }
         self.open = !self.open;
@@ -77,8 +85,15 @@ impl Actor for Door {
         if self.current == target {
             return;
         }
+        if self.current == 0.0 {
+            ctx.play_sound(&self.open_sound);
+        }
         let step = self.speed * ctx.dt();
         self.current += (target - self.current).clamp(-step, step);
+
+        if self.current == 0.0 {
+            ctx.play_sound(&self.close_sound);
+        }
 
         // Turn around the hinge instead of the middle.
         let hinge = Vec3::X * self.hinge;

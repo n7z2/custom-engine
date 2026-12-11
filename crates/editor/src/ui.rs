@@ -15,6 +15,7 @@ use crate::{
     content::{content_browser, Content},
     gizmo::{self, GizmoSettings},
     history::{EditorHistory, HistoryRequest},
+    sound_ui::{sound_picker, sound_settings, volume_menu},
     theme,
 };
 
@@ -145,6 +146,7 @@ pub fn ui_menu_bar(
     mut commands: Commands,
     pose: Res<EditorCameraPose>,
     mut history: ResMut<EditorHistory>,
+    mut volumes: ResMut<SoundVolumes>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -253,7 +255,7 @@ pub fn ui_menu_bar(
                 };
                 let down = Transform::from_translation(at + Vec3::Y * 2.5)
                     .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
-                let items: [(&str, LevelObjectData); 12] = [
+                let items: [(&str, LevelObjectData); 13] = [
                     ("Cube", LevelObjectData::new("Cube", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Cuboid { size: [1.0; 3] })).with_static()),
                     ("Plane (subdivided)", LevelObjectData::new("Plane", tf, prim(Shape::Plane { size: [10.0, 10.0], subdivisions: 19 })).with_static()),
                     ("Sphere", LevelObjectData::new("Sphere", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Sphere { radius: 0.5 })).with_static()),
@@ -262,6 +264,7 @@ pub fn ui_menu_bar(
                     ("Point Light", LevelObjectData::new("Point Light", tf.with_translation(at + Vec3::Y * 2.0), lamp(0.0))),
                     ("Tube Light (light bar, neon)", LevelObjectData::new("Tube Light", tf.with_translation(at + Vec3::Y * 2.0), lamp(1.2))),
                     ("Spot Light", LevelObjectData::new("Spot Light", down, spot)),
+                    ("Sound", LevelObjectData::new("Sound", tf.with_translation(at + Vec3::Y), ObjectKind::Sound(SoundSource::ambient("")))),
                     ("TV (test pattern)", LevelObjectData::new("TV", tf, ObjectKind::Tv { video: None })),
                     ("Person (placeholder)", LevelObjectData::new("Person", tf, ObjectKind::Mannequin).with_blob_shadow()),
                     ("Player", LevelObjectData::new("Player", tf, ObjectKind::Player).with_blob_shadow()),
@@ -280,11 +283,16 @@ pub fn ui_menu_bar(
                     ui.close_menu();
                 }
             });
+            ui.menu_button("Sound", |ui| {
+                let mut edited = volumes.clone();
+                volume_menu(ui, &mut edited, &mut commands);
+                volumes.set_if_neq(edited);
+            });
             ui.menu_button("Help", |ui| {
                 ui.label(
                     "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
                      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
-                     F: focus selected   G: hide light shapes   Delete: delete selected   F12: screenshot\n\
+                     F: focus selected   G: hide light and sound shapes   Delete: delete selected   F12: screenshot\n\
                      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
                      Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop",
                 );
@@ -550,7 +558,8 @@ pub fn ui_details(
     mut transforms: Query<&mut Transform>,
     flags: Query<(Has<StaticGeometry>, Has<BlobShadow>)>,
     mut lights: Query<&mut Ps2PointLight>,
-    objects: Query<(&LevelObject, Option<&PhysicsProp>, Option<&ActorData>)>,
+    mut sources: Query<&mut SoundSource>,
+    objects: Query<(&LevelObject, Option<&PhysicsProp>, Option<&ActorData>, Option<&Footsteps>)>,
     classes: Res<ActorRegistry>,
     mut env: ResMut<Ps2Environment>,
     libraries: Query<&AnimationLibrary>,
@@ -577,6 +586,7 @@ pub fn ui_details(
                     world_settings(ui, &mut env);
                     return;
                 };
+                let sounds = state.content.sounds();
 
                 ui.horizontal(|ui| {
                     theme::panel_title(ui, "Details");
@@ -656,6 +666,7 @@ pub fn ui_details(
                     ),
                     prop,
                     _,
+                    footsteps,
                 )) = objects.get(entity)
                 {
                     egui::CollapsingHeader::new("Physics")
@@ -687,16 +698,36 @@ pub fn ui_details(
                                     }
                                 });
                             }
+                            ui.horizontal(|ui| {
+                                ui.label("Footsteps").on_hover_text("The sound of walking on it");
+                                let mut sound = footsteps.map(|f| f.0.clone()).unwrap_or_default();
+                                if sound_picker(ui, "footsteps", &mut sound, &sounds, &mut commands) {
+                                    if sound.is_empty() {
+                                        commands.entity(entity).remove::<Footsteps>();
+                                    } else {
+                                        commands.entity(entity).insert(Footsteps(sound));
+                                    }
+                                }
+                            });
                         });
                 }
 
+                // Sound
+                if let Ok(mut placed) = sources.get_mut(entity) {
+                    let mut source = placed.clone();
+                    egui::CollapsingHeader::new("Sound").default_open(true).show(ui, |ui| {
+                        sound_settings(ui, &mut source, &sounds, entity, &mut commands);
+                    });
+                    placed.set_if_neq(source);
+                }
+
                 // Game code
-                if let Ok((_, _, actor)) = objects.get(entity) {
+                if let Ok((_, _, actor, _)) = objects.get(entity) {
                     egui::CollapsingHeader::new("Actor class")
                         .default_open(true)
                         .show(ui, |ui| {
                             let mut edited = actor.cloned();
-                            actor_settings(ui, &classes, &mut edited);
+                            actor_settings(ui, &classes, &mut edited, &sounds, &mut commands);
                             if edited.as_ref() != actor {
                                 match edited {
                                     Some(actor) => commands.entity(entity).insert(actor),
@@ -789,7 +820,15 @@ pub fn ui_details(
 
 /// Class picker and the class's fields. Only fields that differ from the
 /// defaults are stored; the arrow resets one.
-fn actor_settings(ui: &mut egui::Ui, classes: &ActorRegistry, actor: &mut Option<ActorData>) {
+///
+/// Text fields with "sound" in their name get a list of the sounds in `assets/`.
+fn actor_settings(
+    ui: &mut egui::Ui,
+    classes: &ActorRegistry,
+    actor: &mut Option<ActorData>,
+    sounds: &[String],
+    commands: &mut Commands,
+) {
     let current = actor.as_ref().map_or("None", |a| a.class.as_str()).to_owned();
     egui::ComboBox::from_id_salt("actor_class")
         .selected_text(&current)
@@ -817,6 +856,9 @@ fn actor_settings(ui: &mut egui::Ui, classes: &ActorRegistry, actor: &mut Option
             ui.label(name.replace('_', " "));
             let changed = match &mut value {
                 Value::Bool(b) => ui.checkbox(b, "").changed(),
+                Value::String(text) if name.contains("sound") => {
+                    sound_picker(ui, name, text, sounds, commands)
+                }
                 Value::String(text) => {
                     ui.add(egui::TextEdit::singleline(text).desired_width(130.0)).changed()
                 }

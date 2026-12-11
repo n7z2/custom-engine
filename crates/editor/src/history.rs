@@ -499,7 +499,7 @@ mod tests {
         let registry = app.world().resource::<ActorRegistry>();
         let door = &registry.0["Door"].defaults;
         let names: Vec<_> = door.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["angle", "hinge", "locked", "speed"]);
+        assert_eq!(names, ["angle", "close_sound", "hinge", "locked", "locked_sound", "open_sound", "speed"]);
         assert!(registry.0.values().all(|class| !class.defaults.is_empty()));
     }
 

@@ -121,6 +121,20 @@ fn stalker_only_moves_unseen() {
     assert!(position(&mut hidden, "Stalker").z > -6.0);
 }
 
+#[test]
+fn everything_in_the_apartment_exists() {
+    let mut level = Level::load(&level_path("Apartment")).unwrap();
+    for object in &mut level.objects {
+        let name = object.name.clone();
+        for path in object.asset_paths_mut() {
+            // Fields can hold other text, such as the name of an object.
+            if path.contains('/') {
+                assert!(asset_root().join(&*path).exists(), "{name} uses {path}");
+            }
+        }
+    }
+}
+
 /// The test level as saved by the editor. Models don't load here, so this is
 /// about the walls, doors and classes.
 #[test]
@@ -170,6 +184,7 @@ fn apartment_plays() {
         assert!(a.translation.distance(b.translation) < 1e-4, "{} moved", after.name);
         assert!(a.rotation.angle_between(b.rotation) < 1e-2, "{} turned", after.name);
         assert_eq!((&after.kind, &after.actor), (&before.kind, &before.actor));
+        assert_eq!(after.footsteps, before.footsteps);
     }
 }
 

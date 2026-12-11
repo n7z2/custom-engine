@@ -68,6 +68,8 @@ pub struct Character {
     pub gravity: f32,
     /// How hard it pushes physics props, in newtons.
     pub push_force: f32,
+    /// Loudness of its footsteps; what they sound like depends on the floor.
+    pub step_volume: f32,
 }
 
 impl Default for Character {
@@ -86,6 +88,7 @@ impl Default for Character {
             // Stronger than real gravity: floaty jumps feel bad.
             gravity: 20.0,
             push_force: 600.0,
+            step_volume: 1.0,
         }
     }
 }
@@ -95,6 +98,11 @@ impl Character {
     /// surfaces exactly.
     fn capsule(&self) -> Collider {
         Collider::capsule(self.radius - SKIN, (self.height - 2.0 * self.radius).max(0.01))
+    }
+
+    /// Metres per footstep: longer when faster.
+    pub(crate) fn step_length(&self, speed: f32) -> f32 {
+        0.8 + speed * 0.16
     }
 
     /// Middle of the capsule, from the feet.

@@ -14,6 +14,8 @@ video-ffmpeg = ["dep:ffmpeg-next"]
 [dependencies]
 bevy = { workspace = true }
 avian3d = { workspace = true }
+# Mixer tracks, filters and reverb, which Bevy's own audio doesn't have.
+kira = { version = "0.12", default-features = false, features = ["cpal", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
 crossbeam-channel = "0.5"
 serde = { workspace = true }
 ron = { workspace = true }

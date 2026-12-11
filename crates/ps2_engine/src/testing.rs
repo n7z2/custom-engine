@@ -21,6 +21,7 @@ use crate::{
     level::{LevelObjectData, ObjectKind, Shape},
     physics::PhysicsPlugin,
     player::PlayerPlugin,
+    sound::SoundPlugin,
     render::{Ps2Environment, Ps2Material},
     EngineMode,
 };
@@ -50,6 +51,7 @@ pub fn test_app_with<M>(fps: f64, plugins: impl Plugins<M>) -> App {
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / fps)))
     .insert_state(EngineMode::Playing)
     .add_plugins((ActorPlugin, PhysicsPlugin, CharacterPlugin, PlayerPlugin, FlashlightPlugin))
+    .add_plugins(SoundPlugin { silent: true })
     .add_plugins(plugins);
     app.finish();
     app.cleanup();

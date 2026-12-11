@@ -1,0 +1,723 @@
+//! Sound: ambience, effects and footsteps, with distance, direction and walls.
+//! Plan and status: `docs/roadmap/SOUND.md`.
+//!
+//! * [`SoundSource`]: a sound and how it plays. Placed in a level it's what
+//!   Unreal calls an Ambient Sound; code plays one with `ctx.play_sound`.
+//! * [`Attenuation`]: how far it carries.
+//! * [`Footsteps`]: what walking on an object sounds like.
+//! * [`Voice`]: a sound that is playing. Works without a sound card too, so
+//!   game code can be tested.
+//! * [`mixer`]: makes the loudest voices audible.
+
+pub mod mixer;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+
+use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
+use bevy::{
+    asset::{io::Reader, AssetLoader, LoadContext},
+    prelude::*,
+    transform::TransformSystem,
+};
+use kira::sound::static_sound::StaticSoundData;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    actor::{due_events, PlaySet, StopSet},
+    asset_root,
+    character::{Character, CharacterMotion},
+    physics::ColliderOwner,
+    player::PlayerCamera,
+    EngineMode,
+};
+
+/// Files that can be played.
+pub const SOUND_EXTENSIONS: [&str; 4] = ["wav", "ogg", "mp3", "flac"];
+
+#[derive(Default)]
+pub struct SoundPlugin {
+    /// Don't open a sound device (tests).
+    pub silent: bool,
+}
+
+impl Plugin for SoundPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_asset::<SoundFile>()
+            .register_asset_loader(SoundLoader)
+            .init_resource::<SoundVolumes>()
+            .init_resource::<SoundPicker>()
+            .add_systems(
+                Update,
+                (
+                    (start_sources, play_on_events).chain().in_set(PlaySet::Actors),
+                    footsteps.after(PlaySet::Movement).run_if(in_state(EngineMode::Playing)),
+                ),
+            )
+            .add_systems(
+                PostUpdate,
+                update_voices.after(TransformSystem::TransformPropagate),
+            )
+            .add_systems(OnEnter(EngineMode::Playing), (stop_everything, forget_folders))
+            .add_systems(
+                OnExit(EngineMode::Playing),
+                (stop_everything, forget_started).in_set(StopSet::Cleanup),
+            );
+        if !self.silent {
+            app.add_plugins(mixer::MixerPlugin);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+/// A loaded sound file.
+#[derive(Asset, TypePath, Clone)]
+pub struct SoundFile(pub StaticSoundData);
+
+struct SoundLoader;
+
+impl AssetLoader for SoundLoader {
+    type Asset = SoundFile;
+    type Settings = ();
+    type Error = std::io::Error;
+
+    async fn load(
+        &self,
+        reader: &mut dyn Reader,
+        _: &(),
+        _: &mut LoadContext<'_>,
+    ) -> Result<SoundFile, Self::Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        StaticSoundData::from_cursor(std::io::Cursor::new(bytes))
+            .map(SoundFile)
+            .map_err(std::io::Error::other)
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &SOUND_EXTENSIONS
+    }
+}
+
+pub fn is_sound_file(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ending)| SOUND_EXTENSIONS.iter().any(|e| ending.eq_ignore_ascii_case(e)))
+}
+
+/// Chooses files from folders, and other things that should vary.
+#[derive(Resource)]
+pub struct SoundPicker {
+    /// What's in each folder used, and the last one played.
+    folders: HashMap<String, (Vec<String>, usize)>,
+    random: u32,
+}
+
+impl Default for SoundPicker {
+    fn default() -> Self {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        Self { folders: default(), random: now.map_or(1, |n| n.subsec_nanos()) | 1 }
+    }
+}
+
+impl SoundPicker {
+    /// 0 to 1.
+    fn random(&mut self) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        (self.random >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// Around 1, at most `amount` away.
+    fn vary(&mut self, amount: f32) -> f32 {
+        (1.0 + (self.random() * 2.0 - 1.0) * amount).max(0.05)
+    }
+
+    /// `path` itself, or a file in that folder: a different one than last time.
+    fn file(&mut self, path: &str) -> Option<String> {
+        if path.is_empty() || is_sound_file(path) {
+            return (!path.is_empty()).then(|| path.to_owned());
+        }
+        if !self.folders.contains_key(path) {
+            let mut files: Vec<String> = std::fs::read_dir(asset_root().join(path))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| is_sound_file(name))
+                .map(|name| format!("{path}/{name}"))
+                .collect();
+            files.sort();
+            if files.is_empty() {
+                warn!("No sounds in assets/{path}");
+            }
+            self.folders.insert(path.to_owned(), (files, usize::MAX));
+        }
+        let random = self.random();
+        let (files, last) = self.folders.get_mut(path)?;
+        let others = if *last < files.len() && files.len() > 1 { files.len() - 1 } else { files.len() };
+        let mut choice = ((random * others as f32) as usize).min(others.checked_sub(1)?);
+        if others < files.len() && choice >= *last {
+            choice += 1;
+        }
+        *last = choice;
+        files.get(choice).cloned()
+    }
+}
+
+/// Files may have been added since.
+fn forget_folders(mut picker: ResMut<SoundPicker>) {
+    picker.folders.clear();
+}
+
+// ---------------------------------------------------------------------------
+// What a sound is
+// ---------------------------------------------------------------------------
+
+/// Groups with their own volume (Unreal: Sound Class).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SoundBus {
+    #[default]
+    Effects,
+    Ambience,
+    Music,
+    Voice,
+    Interface,
+}
+
+impl SoundBus {
+    pub const ALL: [Self; 5] =
+        [Self::Effects, Self::Ambience, Self::Music, Self::Voice, Self::Interface];
+}
+
+/// The player's volume settings, 0 to 1.
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct SoundVolumes {
+    pub master: f32,
+    /// In the order of [`SoundBus::ALL`].
+    pub buses: [f32; 5],
+}
+
+impl Default for SoundVolumes {
+    fn default() -> Self {
+        Self { master: 1.0, buses: [1.0; 5] }
+    }
+}
+
+/// Where a sound is at full volume.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum SoundShape {
+    /// Within this many metres.
+    Sphere { radius: f32 },
+    /// In a box of this size, for example a whole room. Turns with the object.
+    Box { size: [f32; 3] },
+}
+
+/// How the volume drops from the shape's edge to the end of the falloff.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FalloffCurve {
+    /// Evenly.
+    Linear,
+    /// Fast at first, then slowly. Right for most things.
+    #[default]
+    Natural,
+    /// Very fast at first: small sounds that are only clear up close.
+    Steep,
+}
+
+/// How far a sound carries (Unreal: Sound Attenuation).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Attenuation {
+    pub shape: SoundShape,
+    /// Metres from the shape's edge to silence.
+    pub falloff: f32,
+    pub curve: FalloffCurve,
+    /// How much gets through walls and closed doors: 0 nothing, 1 all of it.
+    pub through_walls: f32,
+}
+
+impl Default for Attenuation {
+    fn default() -> Self {
+        Self {
+            shape: SoundShape::Sphere { radius: 1.0 },
+            falloff: 12.0,
+            curve: FalloffCurve::Natural,
+            through_walls: 0.35,
+        }
+    }
+}
+
+impl Attenuation {
+    /// Volume at `listener`, and the nearest point of the shape.
+    pub fn at(&self, place: &Isometry3d, listener: Vec3) -> (f32, Vec3) {
+        let center = Vec3::from(place.translation);
+        let nearest = match self.shape {
+            SoundShape::Sphere { radius } => {
+                center + (listener - center).clamp_length_max(radius.max(0.0))
+            }
+            SoundShape::Box { size } => {
+                let half = Vec3::from(size).abs() / 2.0;
+                let local = place.rotation.inverse() * (listener - center);
+                center + place.rotation * local.clamp(-half, half)
+            }
+        };
+        let left = 1.0 - nearest.distance(listener) / self.falloff.max(0.01);
+        let left = left.clamp(0.0, 1.0);
+        let gain = match self.curve {
+            FalloffCurve::Linear => left,
+            FalloffCurve::Natural => left * left,
+            FalloffCurve::Steep => left.powi(4),
+        };
+        (gain, nearest)
+    }
+}
+
+/// A sound and how it plays. On a level object it starts with the game, and
+/// the events "play" and "stop" control it.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundSource {
+    /// A file in `assets/`, or a folder: then a random one from it each time.
+    pub sound: String,
+    /// 1 is as recorded.
+    pub volume: f32,
+    /// Also the speed.
+    pub pitch: f32,
+    /// Random difference each time: 0.1 is up to 10% more or less.
+    pub vary_volume: f32,
+    pub vary_pitch: f32,
+    pub looping: bool,
+    /// Silence between repeats if it loops: random between these, in seconds.
+    pub pause: [f32; 2],
+    /// Starts when play starts.
+    pub auto_play: bool,
+    /// Seconds to fade in and out.
+    pub fade: f32,
+    pub bus: SoundBus,
+    /// `None` is equally loud everywhere: music, wind outside.
+    pub attenuation: Option<Attenuation>,
+}
+
+impl Default for SoundSource {
+    fn default() -> Self {
+        Self {
+            sound: String::new(),
+            volume: 1.0,
+            pitch: 1.0,
+            vary_volume: 0.0,
+            vary_pitch: 0.0,
+            looping: false,
+            pause: [0.0; 2],
+            auto_play: true,
+            fade: 0.0,
+            bus: SoundBus::Effects,
+            attenuation: Some(Attenuation::default()),
+        }
+    }
+}
+
+impl SoundSource {
+    /// Once, with a little variation.
+    pub fn once(sound: impl Into<String>) -> Self {
+        Self { sound: sound.into(), vary_volume: 0.1, vary_pitch: 0.05, ..default() }
+    }
+
+    /// All the time, for placing in a level.
+    pub fn ambient(sound: impl Into<String>) -> Self {
+        Self {
+            sound: sound.into(),
+            looping: true,
+            fade: 0.5,
+            bus: SoundBus::Ambience,
+            ..default()
+        }
+    }
+
+    /// One file, over and over without a gap.
+    fn seamless(&self) -> bool {
+        self.looping && self.pause[1] <= 0.0 && is_sound_file(&self.sound)
+    }
+}
+
+/// What a character's steps on this object sound like: a sound file or, better,
+/// a folder of them.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Footsteps(pub String);
+
+// ---------------------------------------------------------------------------
+// Playing
+// ---------------------------------------------------------------------------
+
+/// Where a sound comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SoundPlace {
+    /// Nowhere in particular.
+    Everywhere,
+    At(Vec3),
+    /// Follows an object.
+    On(Entity),
+}
+
+/// What reaches the player's ears.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heard {
+    pub gain: f32,
+    /// -1 left, 1 right.
+    pub pan: f32,
+    /// Higher tones than this are gone, in hertz. Walls swallow them.
+    pub cutoff: f32,
+}
+
+const ALL_TONES: f32 = 20_000.0;
+const BEHIND_WALL: f32 = 700.0;
+
+/// A sound that is playing.
+#[derive(Component)]
+pub struct Voice {
+    sound: SoundSource,
+    place: SoundPlace,
+    /// Follows the settings of the [`SoundSource`] it came from.
+    placed: bool,
+    last_place: Isometry3d,
+    file: Handle<SoundFile>,
+    /// Seconds into the file.
+    age: f32,
+    /// Seconds until the next repeat.
+    wait: f32,
+    /// Goes up with every repeat.
+    round: u32,
+    vary_volume: f32,
+    vary_pitch: f32,
+    /// 0 to 1.
+    fade: f32,
+    /// Seconds to fade out in.
+    stopping: Option<f32>,
+    /// 0 to 1: a wall is in between. `None` until first checked.
+    walls: Option<f32>,
+    pub heard: Heard,
+}
+
+impl Voice {
+    fn speed(&self) -> f32 {
+        (self.sound.pitch * self.vary_pitch).max(0.01)
+    }
+
+    /// Fades out, then it's gone.
+    pub fn stop(&mut self, seconds: f32) {
+        self.stopping.get_or_insert(seconds);
+    }
+
+    /// The sound this plays (its file or folder).
+    pub fn sound(&self) -> &str {
+        &self.sound.sound
+    }
+}
+
+/// Starts a sound. `None` if there is no such file.
+pub fn play(world: &mut World, sound: SoundSource, place: SoundPlace) -> Option<Entity> {
+    let mut picker = world.resource_mut::<SoundPicker>();
+    let path = picker.file(&sound.sound)?;
+    let [min, max] = sound.pause;
+    // Something that only sounds now and then doesn't start with the game.
+    let wait = if sound.looping { min + (max - min).max(0.0) * picker.random() } else { 0.0 };
+    let (vary_volume, vary_pitch) = (picker.vary(sound.vary_volume), picker.vary(sound.vary_pitch));
+    let placed = match place {
+        SoundPlace::On(source) => world.get::<SoundSource>(source) == Some(&sound),
+        _ => false,
+    };
+    let voice = Voice {
+        file: world.resource::<AssetServer>().load(path),
+        fade: if sound.fade > 0.0 { 0.0 } else { 1.0 },
+        sound,
+        place,
+        placed,
+        last_place: Isometry3d::IDENTITY,
+        age: 0.0,
+        wait,
+        round: 0,
+        vary_volume,
+        vary_pitch,
+        stopping: None,
+        walls: None,
+        heard: Heard { gain: 0.0, pan: 0.0, cutoff: ALL_TONES },
+    };
+    Some(world.spawn((Name::new("Sound"), voice)).id())
+}
+
+/// Starts a placed sound, unless it's playing.
+pub fn start_source(world: &mut World, source: Entity) {
+    let Some(sound) = world.get::<SoundSource>(source).cloned() else {
+        return;
+    };
+    let mut voices = world.query::<&Voice>();
+    let playing = voices
+        .iter(world)
+        .any(|v| v.place == SoundPlace::On(source) && v.placed && v.stopping.is_none());
+    // One that doesn't loop can overlap itself.
+    if !(playing && sound.looping) {
+        play(world, sound, SoundPlace::On(source));
+    }
+}
+
+/// Stops everything that comes from an object.
+pub fn stop_source(world: &mut World, source: Entity, fade: Option<f32>) {
+    let mut voices = world.query::<&mut Voice>();
+    for mut voice in voices.iter_mut(world) {
+        if voice.place == SoundPlace::On(source) {
+            let fade = fade.unwrap_or(voice.sound.fade);
+            voice.stop(fade);
+        }
+    }
+}
+
+pub fn stop_everything(mut voices: Query<&mut Voice>) {
+    for mut voice in &mut voices {
+        // Also what was already fading out slowly.
+        voice.stopping = Some(0.1);
+    }
+}
+
+/// A placed sound had its chance to start by itself.
+#[derive(Component)]
+struct Started;
+
+fn start_sources(
+    world: &mut World,
+    new: &mut QueryState<(Entity, &SoundSource), Without<Started>>,
+) {
+    let new: Vec<_> = new.iter(world).map(|(e, s)| (e, s.auto_play)).collect();
+    for (source, auto_play) in new {
+        world.entity_mut(source).insert(Started);
+        if auto_play {
+            start_source(world, source);
+        }
+    }
+}
+
+fn forget_started(mut commands: Commands, started: Query<Entity, With<Started>>) {
+    for source in &started {
+        commands.entity(source).remove::<Started>();
+    }
+}
+
+fn play_on_events(world: &mut World) {
+    for (target, event) in due_events(world) {
+        if world.get::<SoundSource>(target).is_none() {
+            continue;
+        }
+        match event.as_str() {
+            "play" => start_source(world, target),
+            "stop" => stop_source(world, target, None),
+            _ => {}
+        }
+    }
+}
+
+/// Moves towards a value, never past it.
+fn approach(value: f32, target: f32, step: f32) -> f32 {
+    value + (target - value).clamp(-step, step)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_voices(
+    mut commands: Commands,
+    time: Res<Time>,
+    files: Res<Assets<SoundFile>>,
+    server: Res<AssetServer>,
+    mode: Res<State<EngineMode>>,
+    mut picker: ResMut<SoundPicker>,
+    mut voices: Query<(Entity, &mut Voice)>,
+    objects: Query<(&GlobalTransform, Option<&SoundSource>)>,
+    listeners: Query<&GlobalTransform, With<PlayerCamera>>,
+    characters: Query<&CharacterMotion>,
+    solid: SpatialQuery,
+) {
+    let dt = time.delta_secs();
+    let ears = listeners.iter().next().copied().unwrap_or_default();
+    let bodies = SpatialQueryFilter::from_excluded_entities(characters.iter().map(|c| c.body));
+    for (entity, mut voice) in &mut voices {
+        let voice = &mut *voice;
+        match voice.place {
+            SoundPlace::On(object) => match objects.get(object) {
+                Ok((transform, source)) => {
+                    voice.last_place = transform.to_isometry();
+                    if let (true, Some(source)) = (voice.placed, source) {
+                        // Another file: start over.
+                        if source.sound != voice.sound.sound {
+                            voice.stop(0.05);
+                        } else if voice.sound != *source {
+                            voice.sound = source.clone();
+                        }
+                    }
+                }
+                // Destroyed. A short sound it made can finish.
+                Err(_) if voice.placed || voice.sound.looping => voice.stop(0.1),
+                Err(_) => {}
+            },
+            SoundPlace::At(point) => voice.last_place = Isometry3d::from_translation(point),
+            SoundPlace::Everywhere => {}
+        }
+
+        // Time.
+        if let Some(seconds) = voice.stopping {
+            voice.fade = approach(voice.fade, 0.0, dt / seconds.max(1e-3));
+            if voice.fade <= 0.0 {
+                commands.entity(entity).despawn();
+                continue;
+            }
+        }
+        if voice.wait > 0.0 {
+            voice.wait -= dt;
+            voice.heard.gain = 0.0;
+            continue;
+        }
+        let Some(SoundFile(data)) = files.get(&voice.file) else {
+            if server.get_load_state(&voice.file).is_some_and(|s| s.is_failed()) {
+                commands.entity(entity).despawn();
+            }
+            continue;
+        };
+        if voice.stopping.is_none() {
+            voice.fade = approach(voice.fade, 1.0, dt / voice.sound.fade.max(1e-3));
+        }
+        voice.age += dt * voice.speed();
+        let length = data.duration().as_secs_f32().max(0.01);
+        if voice.age >= length {
+            if voice.sound.seamless() {
+                voice.age %= length;
+            } else if voice.sound.looping {
+                let Some(path) = picker.file(&voice.sound.sound) else {
+                    commands.entity(entity).despawn();
+                    continue;
+                };
+                let [min, max] = voice.sound.pause;
+                voice.file = server.load(path);
+                voice.wait = min + (max - min).max(0.0) * picker.random();
+                voice.vary_volume = picker.vary(voice.sound.vary_volume);
+                voice.vary_pitch = picker.vary(voice.sound.vary_pitch);
+                voice.age = 0.0;
+                voice.round += 1;
+            } else {
+                commands.entity(entity).despawn();
+                continue;
+            }
+        }
+
+        // Place.
+        let mut heard = Heard {
+            gain: voice.sound.volume * voice.vary_volume * voice.fade * voice.fade,
+            pan: 0.0,
+            cutoff: ALL_TONES,
+        };
+        let attenuation = voice.sound.attenuation.filter(|_| voice.place != SoundPlace::Everywhere);
+        if let Some(attenuation) = attenuation {
+            let (gain, nearest) = attenuation.at(&voice.last_place, ears.translation());
+            heard.gain *= gain;
+            let way = nearest - ears.translation();
+            let distance = way.length();
+            // Very close by it's all around.
+            heard.pan = ears.right().dot(way.normalize_or_zero()) * 0.8 * distance.min(1.0);
+
+            let through = attenuation.through_walls.clamp(0.0, 1.0);
+            if through < 1.0 && gain > 0.0 && *mode.get() == EngineMode::Playing {
+                // Not what it's inside of, like a fridge.
+                let reach = distance - 0.6;
+                let blocked = match Dir3::new(way) {
+                    Ok(direction) if reach > 0.0 => solid
+                        .cast_ray(ears.translation(), direction, reach, true, &bodies)
+                        .is_some(),
+                    _ => false,
+                };
+                let target = f32::from(blocked);
+                let walls = approach(voice.walls.unwrap_or(target), target, dt * 5.0);
+                voice.walls = Some(walls);
+                heard.gain *= 1.0 + (through - 1.0) * walls;
+                heard.cutoff = ALL_TONES * (BEHIND_WALL / ALL_TONES).powf(walls);
+            }
+        }
+        voice.heard = heard;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Footsteps
+// ---------------------------------------------------------------------------
+
+/// How far a character has walked since its last step.
+#[derive(Component)]
+struct Stride {
+    last: Vec3,
+    walked: f32,
+    in_air: bool,
+}
+
+#[allow(clippy::type_complexity)]
+fn footsteps(
+    mut commands: Commands,
+    solid: SpatialQuery,
+    mut characters: Query<(
+        Entity,
+        &Transform,
+        &Character,
+        &CharacterMotion,
+        Option<&mut Stride>,
+    )>,
+    owners: Query<&ColliderOwner>,
+    surfaces: Query<&Footsteps>,
+    parents: Query<&ChildOf>,
+) {
+    for (entity, transform, character, motion, stride) in &mut characters {
+        let feet = transform.translation;
+        let Some(mut stride) = stride else {
+            commands.entity(entity).insert(Stride { last: feet, walked: 0.0, in_air: true });
+            continue;
+        };
+        let moved = (feet - stride.last).with_y(0.0).length();
+        stride.last = feet;
+        if !motion.grounded {
+            stride.in_air = true;
+            continue;
+        }
+        let landed = std::mem::take(&mut stride.in_air);
+        let speed = motion.velocity.with_y(0.0).length();
+        if speed < 0.1 {
+            // The first step comes soon after starting to walk.
+            stride.walked = character.step_length(speed) * 0.6;
+        } else if moved < 1.0 {
+            stride.walked += moved; // more is a teleport
+        }
+        if !landed && stride.walked < character.step_length(speed) {
+            continue;
+        }
+        stride.walked = 0.0;
+
+        // What is it standing on?
+        let filter = SpatialQueryFilter::from_excluded_entities([motion.body]);
+        let Some(hit) = solid.cast_ray(feet + Vec3::Y * 0.3, Dir3::NEG_Y, 0.8, true, &filter) else {
+            continue;
+        };
+        let Ok(owner) = owners.get(hit.entity) else {
+            continue;
+        };
+        let surface = std::iter::once(owner.0)
+            .chain(parents.iter_ancestors(owner.0))
+            .find_map(|e| surfaces.get(e).ok());
+        let Some(Footsteps(sound)) = surface else {
+            continue;
+        };
+        let sound = SoundSource {
+            volume: character.step_volume * (0.35 + speed * 0.08).min(1.0),
+            vary_volume: 0.2,
+            vary_pitch: 0.08,
+            ..SoundSource::once(sound.clone())
+        };
+        commands.queue(move |world: &mut World| {
+            play(world, sound, SoundPlace::At(feet));
+        });
+    }
+}

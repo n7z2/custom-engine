@@ -91,6 +91,8 @@ All of it goes through `ctx`:
 | `get::<C>(e)`, `get_mut::<C>(e)` | another object's components, or your own |
 | `walk(direction)`, `walk_to(point, stop_distance)` | move, if built on `Character` |
 | `can_see(e)`, `seen_by_player()` | line of sight through the level's collision |
+| `play_sound(&self.some_sound)` | play a sound here, once |
+| `start_sound(e)`, `stop_sound(e, seconds)` | a sound placed in the level |
 | `send(e, "event")` | call `on_event` of another actor, next frame |
 | `after(seconds, "event")` | call your own `on_event` later |
 | `spawn(&data)`, `destroy(e)` | add or remove objects while playing |
@@ -114,6 +116,7 @@ events you build a scare in the editor. The storage room in the Apartment level:
 |---|---|
 | `Door` | `open`, `close`, `lock`, `unlock` |
 | `Stalker` | `wake`, `sleep` |
+| any placed Sound | `play`, `stop` |
 
 Give your own classes an `on_event` and they work with zones too.
 
@@ -158,6 +161,50 @@ Each room has a folder with sub folders: `Kitchen/Kitchen Furniture`, `Kitchen/K
 - `levels` and `sequences` have to stay where they are.
 - A `.gltf` and the files next to it only move together, as a folder. A `.glb`
   moves alone.
+
+## Sound
+
+Put files (.wav, .ogg, .mp3, .flac) in a folder in `assets/Sounds` and press
+**Refresh** in the Content Browser. **▶** plays one. Mono files work best for sounds
+with a place. Note where you got them in `assets/Sounds/CREDITS.md`.
+
+**Anywhere you choose a sound you can choose a folder**: then a random file from it
+plays each time, never the same twice in a row.
+
+- **Ambience** (rain, fridge, TV static): **Place sound** in the Content Browser or
+  **Add > Sound**. In Details:
+  - *Shape*: full volume inside it. A sphere for things, a box for a window or room.
+  - *Falloff*: metres from its edge to silence. Select it to see both in the viewport.
+  - *Through walls*: what gets through walls and closed doors. They also take the
+    high tones away. Only while playing.
+  - *Everywhere*: no place at all, for music and wind.
+  - *Pause*: random silence between repeats, for creaks and thunder.
+- **On an event**: turn off *Starts with the game*, and let an `EventZone` send it
+  `play`.
+- **Footsteps**: select a floor, **Physics > Footsteps**. Works for rugs on it too.
+- **Doors**: the sound fields of the `Door` class.
+- **Volumes** per group are in the **Sound** menu. Not saved with the level.
+
+In your own class, add a text field with `sound` in its name. Details then shows the
+list of sounds, so no file name ends up in code:
+
+```rust
+/// Sound file or folder.
+click_sound: String,
+```
+
+```rust
+ctx.play_sound(&self.click_sound);              // once, here
+
+// With your own settings, following the player:
+let voice = ctx.play_sound_with(
+    SoundSource { volume: 0.5, looping: true, ..SoundSource::once(&*self.click_sound) },
+    SoundPlace::On(player),
+);
+if let Some(voice) = voice {
+    ctx.stop_sound(voice, 2.0);                 // fade out in 2 seconds
+}
+```
 
 ## Lighting a room
 

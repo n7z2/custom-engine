@@ -11,6 +11,7 @@ mod content;
 mod gizmo;
 mod history;
 mod screenshot;
+mod sound_ui;
 mod theme;
 mod ui;
 
@@ -56,6 +57,7 @@ fn main() {
                 gizmo::process_viewport_pick,
                 gizmo::draw_selection_bounds,
                 gizmo::draw_lights,
+                sound_ui::draw_sounds,
                 ui::save_shortcut,
             )
                 .run_if(in_state(EngineMode::Editing)),

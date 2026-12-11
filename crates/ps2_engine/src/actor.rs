@@ -27,6 +27,7 @@ use crate::{
     level::{apply_object, object_data, spawn_object, LevelObject, LevelObjectData},
     player::{PlayerCamera, PlayerController},
     shadows::BlobShadow,
+    sound::{self, SoundPlace, SoundSource, Voice},
     EngineMode,
 };
 
@@ -149,6 +150,14 @@ impl ActorData {
         Ok(())
     }
 
+    /// Its fields that are text, such as the paths of sounds.
+    pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        self.fields.values_mut().filter_map(|value| match value {
+            Value::String(text) => Some(text),
+            _ => None,
+        })
+    }
+
     fn create<T: Actor>(&self) -> Result<T, String> {
         if self.fields.is_empty() {
             return Ok(T::default());
@@ -243,6 +252,18 @@ fn deliver_events(time: Res<Time>, mut events: ResMut<ActorEvents>) {
         .partition(|e| e.delay <= 0.0);
     events.due = due;
     events.waiting = waiting;
+}
+
+/// The events that arrive this frame, for things that aren't actors.
+pub(crate) fn due_events(world: &World) -> Vec<(Entity, String)> {
+    let events = world.resource::<ActorEvents>();
+    events.due.iter().map(|e| (e.to, e.name.clone())).collect()
+}
+
+#[cfg(test)]
+pub(crate) fn send_event(world: &mut World, to: Entity, name: &str) {
+    let event = Event { to, from: to, name: name.into(), delay: 0.0 };
+    world.resource_mut::<ActorEvents>().waiting.push(event);
 }
 
 fn clear_interactions(mut interactions: ResMut<Interactions>) {
@@ -478,6 +499,35 @@ impl ActorContext<'_> {
             delay,
         };
         self.world.resource_mut::<ActorEvents>().waiting.push(event);
+    }
+
+    // --- Sound ---
+
+    /// Plays a sound once, at this actor. `sound` is a file in `assets/` or a
+    /// folder to pick from; best a field of the class, so it's chosen in the
+    /// editor. Nothing happens if it's empty.
+    pub fn play_sound(&mut self, sound: &str) -> Option<Entity> {
+        self.play_sound_with(SoundSource::once(sound), SoundPlace::On(self.entity))
+    }
+
+    /// Plays a sound with your own settings, anywhere. Returns the voice, for
+    /// [`ActorContext::stop_sound`].
+    pub fn play_sound_with(&mut self, sound: SoundSource, place: SoundPlace) -> Option<Entity> {
+        sound::play(self.world, sound, place)
+    }
+
+    /// Starts a sound placed in the level: `ctx.find("Rain")`.
+    pub fn start_sound(&mut self, object: Entity) {
+        sound::start_source(self.world, object);
+    }
+
+    /// Fades out a voice, or everything that comes from an object.
+    pub fn stop_sound(&mut self, what: Entity, seconds: f32) {
+        if let Some(mut voice) = self.get_mut::<Voice>(what) {
+            voice.stop(seconds);
+        } else {
+            sound::stop_source(self.world, what, Some(seconds));
+        }
     }
 
     // --- Position ---

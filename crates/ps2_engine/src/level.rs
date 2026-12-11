@@ -30,6 +30,7 @@ use crate::{
     player::PlayerController,
     render::{LightMobility, Ps2Environment, Ps2Material, Ps2PointLight},
     shadows::BlobShadow,
+    sound::{Footsteps, SoundSource},
     video::{VideoScreen, VideoSource},
 };
 
@@ -312,6 +313,8 @@ pub enum ObjectKind {
     },
     /// A TV; `video` is a path relative to `assets/` or `None` for the test pattern.
     Tv { video: Option<String> },
+    /// A sound that comes from here.
+    Sound(SoundSource),
     /// The player (controller + capsule).
     Player,
     /// A stand-in person, to attach character classes to before there's a model.
@@ -326,6 +329,7 @@ impl ObjectKind {
             Self::Model { path, .. } => Some(path),
             Self::Primitive { texture, .. } => texture.as_mut(),
             Self::Tv { video } => video.as_mut(),
+            Self::Sound(source) => Some(&mut source.sound),
             _ => None,
         }
     }
@@ -375,12 +379,25 @@ pub struct LevelObjectData {
     /// Moves physically while playing.
     #[serde(default)]
     pub physics: Option<PhysicsProp>,
+    /// Sound file or folder for steps on it; empty is silent.
+    #[serde(default)]
+    pub footsteps: String,
     /// Game code attached to it.
     #[serde(default)]
     pub actor: Option<ActorData>,
 }
 
 impl LevelObjectData {
+    /// Every text in it that may be the path of an asset.
+    pub fn asset_paths_mut(&mut self) -> Vec<&mut String> {
+        let mut paths: Vec<_> = self.kind.asset_path_mut().into_iter().collect();
+        paths.push(&mut self.footsteps);
+        if let Some(actor) = &mut self.actor {
+            paths.extend(actor.texts_mut());
+        }
+        paths
+    }
+
     pub fn new(name: impl Into<String>, transform: Transform, kind: ObjectKind) -> Self {
         Self {
             name: name.into(),
@@ -391,6 +408,7 @@ impl LevelObjectData {
             orbit: None,
             flicker: false,
             physics: None,
+            footsteps: String::new(),
             actor: None,
         }
     }
@@ -520,6 +538,9 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
             }
             world.entity_mut(id).insert(light);
         }
+        ObjectKind::Sound(source) => {
+            world.entity_mut(id).insert(source.clone());
+        }
         ObjectKind::Tv { video } => {
             let source = match video {
                 Some(rel) => VideoSource::File(asset_root().join(rel)),
@@ -544,6 +565,9 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     }
     if let Some(prop) = data.physics {
         entity.insert(prop);
+    }
+    if !data.footsteps.is_empty() {
+        entity.insert(Footsteps(data.footsteps.clone()));
     }
     if let Some(actor) = &data.actor {
         entity.insert(actor.clone());
@@ -676,6 +700,9 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         let intensity = flicker.map_or(light.intensity, |f| f.base_intensity);
         kind = light_to_kind(light, intensity);
     }
+    if let Some(source) = entity.get::<SoundSource>() {
+        kind = ObjectKind::Sound(source.clone());
+    }
     // Same for orbiting objects: the position is animated.
     if let Some(o) = orbit {
         transform.translation = o.center.to_array();
@@ -700,6 +727,7 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         }),
         flicker: flicker.is_some(),
         physics: entity.get::<PhysicsProp>().copied(),
+        footsteps: entity.get::<Footsteps>().map(|f| f.0.clone()).unwrap_or_default(),
         actor: entity.get::<ActorData>().cloned(),
     })
 }
@@ -713,7 +741,9 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     };
     let both_lights =
         light_from_kind(&current.kind).is_some() && light_from_kind(&data.kind).is_some();
-    if !(both_lights || current.kind == data.kind)
+    let both_sounds =
+        matches!((&current.kind, &data.kind), (ObjectKind::Sound(_), ObjectKind::Sound(_)));
+    if !(both_lights || both_sounds || current.kind == data.kind)
         || current.orbit != data.orbit
         || current.flicker != data.flicker
     {
@@ -745,6 +775,14 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     };
     if let Some(light) = light_from_kind(&data.kind) {
         entity.insert(light);
+    }
+    if let ObjectKind::Sound(source) = &data.kind {
+        entity.insert(source.clone());
+    }
+    if data.footsteps.is_empty() {
+        entity.remove::<Footsteps>();
+    } else {
+        entity.insert(Footsteps(data.footsteps.clone()));
     }
     true
 }

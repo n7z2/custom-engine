@@ -11,6 +11,7 @@
 //! * [`actor`]   – game code: actor classes with begin_play / tick / interact.
 //! * [`character`] – pawns and walking characters, for players and AI.
 //! * [`player`]  – first / third person controller.
+//! * [`sound`]   – 3D sound, ambience and footsteps.
 //! * [`demo`]    – a test level built from primitives.
 
 pub mod actor;
@@ -25,6 +26,7 @@ pub mod physics;
 pub mod player;
 pub mod render;
 pub mod shadows;
+pub mod sound;
 pub mod testing;
 pub mod video;
 
@@ -66,7 +68,8 @@ impl Plugin for Ps2EnginePlugin {
             flashlight::FlashlightPlugin,
             object_light::ObjectLightPlugin,
             level::LevelPlugin,
-        ));
+        ))
+        .add_plugins(sound::SoundPlugin::default());
     }
 }
 
@@ -89,6 +92,8 @@ pub fn asset_root() -> std::path::PathBuf {
 /// and the shared `assets/` folder at the repo root.
 pub fn default_plugins(title: &str) -> PluginGroupBuilder {
     DefaultPlugins
+        .build()
+        .disable::<bevy::audio::AudioPlugin>() // see `sound`
         .set(ImagePlugin {
             // Textures repeat, so walls and floors can tile them.
             default_sampler: ImageSamplerDescriptor {
@@ -132,6 +137,9 @@ pub mod prelude {
         Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2SpotLight,
     };
     pub use crate::shadows::{BlobShadow, BlobShadowDecal};
+    pub use crate::sound::{
+        Attenuation, FalloffCurve, Footsteps, SoundBus, SoundPlace, SoundShape, SoundSource, SoundVolumes,
+    };
     pub use crate::video::{VideoScreen, VideoSource};
     pub use crate::{asset_root, default_plugins, EngineMode, Ps2EnginePlugin, ASSET_DIR};
 }

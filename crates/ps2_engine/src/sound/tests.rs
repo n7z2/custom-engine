@@ -1,0 +1,278 @@
+use std::sync::Mutex;
+
+use bevy::input::ButtonState;
+use kira::{
+    backend::{Backend, Renderer},
+    sound::static_sound::StaticSoundSettings,
+    AudioManagerSettings, Frame,
+};
+
+use super::{mixer::Mixer, *};
+use crate::{
+    level::{spawn_object, LevelObjectData, ObjectKind, Shape},
+    player::PlayerController,
+    testing::{floor, key, run, solid, stop, test_app},
+};
+
+const RATE: u32 = 44_100;
+
+/// Keeps what would go to the speakers.
+struct Recorder(Option<Mutex<Renderer>>);
+
+impl Backend for Recorder {
+    type Settings = ();
+    type Error = ();
+
+    fn setup(_: (), _: usize) -> Result<(Self, u32), ()> {
+        Ok((Self(None), RATE))
+    }
+
+    fn start(&mut self, renderer: Renderer) -> Result<(), ()> {
+        self.0 = Some(Mutex::new(renderer));
+        Ok(())
+    }
+}
+
+/// Adds a file that exists only in memory: a tone.
+fn add_file(app: &mut App, path: &str, seconds: f32, hertz: f32) {
+    let frames = (0..(seconds * RATE as f32) as usize)
+        .map(|i| Frame::from_mono((i as f32 / RATE as f32 * hertz * std::f32::consts::TAU).sin() * 0.5))
+        .collect();
+    let data = StaticSoundData {
+        sample_rate: RATE,
+        frames,
+        settings: StaticSoundSettings::default(),
+        slice: None,
+    };
+    let handle: Handle<SoundFile> = app.world().resource::<AssetServer>().load(path.to_owned());
+    app.world_mut().resource_mut::<Assets<SoundFile>>().insert(&handle, SoundFile(data));
+    // Keep it, or the asset is dropped again.
+    app.world_mut().spawn(KeepLoaded(handle));
+}
+
+#[derive(Component)]
+struct KeepLoaded(#[allow(dead_code)] Handle<SoundFile>);
+
+/// An app with a listener at the origin, looking at -Z.
+fn listening() -> App {
+    let mut app = test_app(60.0);
+    app.world_mut().spawn((PlayerCamera, Transform::default()));
+    add_file(&mut app, "tone.wav", 0.5, 440.0);
+    app
+}
+
+fn place(app: &mut App, source: SoundSource, at: Vec3) -> Entity {
+    let data = LevelObjectData::new("S", Transform::from_translation(at), ObjectKind::Sound(source));
+    spawn_object(app.world_mut(), &data)
+}
+
+fn voices(app: &mut App) -> Vec<Heard> {
+    app.world_mut().query::<&Voice>().iter(app.world()).map(|v| v.heard).collect()
+}
+
+/// Volume of the left and right speaker over the next `frames` frames.
+fn record(app: &mut App, frames: usize) -> (f32, f32) {
+    let mut samples = Vec::new();
+    for _ in 0..frames {
+        app.update();
+        let mut mixer = app.world_mut().non_send_resource_mut::<Mixer<Recorder>>();
+        let renderer = mixer.manager.backend_mut().0.as_mut().unwrap().get_mut().unwrap();
+        let mut out = vec![0.0; RATE as usize / 60 * 2];
+        renderer.on_start_processing();
+        renderer.process(&mut out, 2);
+        samples.extend(out);
+    }
+    let loudness = |side: usize| {
+        let channel: Vec<f32> = samples.iter().skip(side).step_by(2).copied().collect();
+        (channel.iter().map(|s| s * s).sum::<f32>() / channel.len() as f32).sqrt()
+    };
+    (loudness(0), loudness(1))
+}
+
+fn with_speakers(app: &mut App) {
+    let mixer = Mixer::<Recorder>::new(AudioManagerSettings {
+        capacities: default(),
+        main_track_builder: default(),
+        internal_buffer_size: 128,
+        backend_settings: (),
+    });
+    app.insert_non_send_resource(mixer.unwrap())
+        .add_systems(PostUpdate, mixer::mix::<Recorder>.after(update_voices));
+}
+
+#[test]
+fn attenuation_shapes() {
+    let mut a = Attenuation { falloff: 10.0, curve: FalloffCurve::Linear, ..default() };
+    let here = Isometry3d::from_translation(Vec3::new(5.0, 0.0, 0.0));
+    assert_eq!(a.at(&here, Vec3::new(5.5, 0.0, 0.0)).0, 1.0, "inside");
+    assert!((a.at(&here, Vec3::new(11.0, 0.0, 0.0)).0 - 0.5).abs() < 1e-5);
+    assert_eq!(a.at(&here, Vec3::new(17.0, 0.0, 0.0)).0, 0.0, "too far");
+
+    // A long room, turned a quarter.
+    a.shape = SoundShape::Box { size: [8.0, 2.0, 2.0] };
+    let turned = Isometry3d::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+    assert_eq!(a.at(&turned, Vec3::new(0.0, 0.0, 3.5)).0, 1.0);
+    assert!((a.at(&turned, Vec3::new(3.5, 0.0, 0.0)).0 - 0.75).abs() < 1e-5);
+}
+
+#[test]
+fn speakers_get_the_right_side_and_volume() {
+    let mut app = listening();
+    with_speakers(&mut app);
+    let source = place(&mut app, SoundSource { fade: 0.0, ..SoundSource::ambient("tone.wav") }, Vec3::X * 3.0);
+    let (left, right) = record(&mut app, 60); // longer than the file: it loops
+    assert!(right > left * 1.5 && left > 0.0, "{left} {right}");
+
+    app.world_mut().get_mut::<Transform>(source).unwrap().translation.x = 9.0;
+    record(&mut app, 10);
+    let (_, far) = record(&mut app, 20);
+    assert!(far < right * 0.5 && far > 0.0, "{far} {right}");
+
+    app.world_mut().resource_mut::<SoundVolumes>().buses[1] = 0.0;
+    record(&mut app, 10);
+    assert!(record(&mut app, 20).1 < 1e-3, "ambience is turned off");
+}
+
+#[test]
+fn walls_muffle() {
+    let mut app = listening();
+    add_file(&mut app, "high.wav", 0.5, 6000.0);
+    with_speakers(&mut app);
+    place(&mut app, SoundSource::ambient("high.wav"), Vec3::NEG_Z * 4.0);
+    record(&mut app, 60);
+    let open = record(&mut app, 20).0;
+    let wall = solid(Shape::Cuboid { size: [4.0, 4.0, 0.2] }, Transform::from_xyz(0.0, 0.0, -2.0));
+    spawn_object(app.world_mut(), &wall);
+    record(&mut app, 60);
+    let closed = record(&mut app, 20).0;
+    // Both quieter (0.35) and without its high tones.
+    assert!(closed < open * 0.1, "{closed} {open}");
+}
+
+#[test]
+fn once_ends_and_loops_go_on_until_stop() {
+    let mut app = listening();
+    place(&mut app, SoundSource::ambient("tone.wav"), Vec3::ZERO);
+    place(&mut app, SoundSource::once("tone.wav"), Vec3::ZERO);
+    run(&mut app, 0.3);
+    assert_eq!(voices(&mut app).len(), 2);
+    run(&mut app, 0.5);
+    assert_eq!(voices(&mut app).len(), 1);
+    stop(&mut app);
+    run(&mut app, 0.3);
+    assert_eq!(voices(&mut app).len(), 0);
+}
+
+#[test]
+fn pauses_between_repeats() {
+    let mut app = listening();
+    let source = SoundSource { pause: [1.0, 1.0], ..SoundSource::ambient("tone.wav") };
+    place(&mut app, source, Vec3::ZERO);
+    let mut playing = Vec::new();
+    for _ in 0..4 {
+        run(&mut app, 0.75);
+        playing.push(voices(&mut app)[0].gain > 0.0);
+    }
+    // Silent to 1.0, plays to 1.5, silent to 2.5, plays to 3.0.
+    run(&mut app, 0.0);
+    assert_eq!(playing[0], false);
+    assert!(app.world_mut().query::<&Voice>().single(app.world()).unwrap().round >= 1);
+}
+
+#[test]
+fn events_start_and_stop_a_placed_sound() {
+    let mut app = listening();
+    let quiet = SoundSource { auto_play: false, fade: 0.0, ..SoundSource::ambient("tone.wav") };
+    let source = place(&mut app, quiet, Vec3::ZERO);
+    run(&mut app, 0.2);
+    assert_eq!(voices(&mut app).len(), 0);
+    for (event, count) in [("play", 1), ("play", 1), ("stop", 0)] {
+        crate::actor::send_event(app.world_mut(), source, event);
+        run(&mut app, 0.2);
+        assert_eq!(voices(&mut app).len(), count, "{event}");
+    }
+}
+
+#[test]
+fn folders_never_repeat_a_file() {
+    let mut picker = SoundPicker::default();
+    let files: Vec<String> = (0..4).map(|i| format!("Steps/{i}.wav")).collect();
+    picker.folders.insert("Steps".into(), (files, usize::MAX));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut last = None;
+    for _ in 0..200 {
+        let file = picker.file("Steps");
+        assert!(file.is_some() && file != last);
+        seen.insert(file.clone());
+        last = file;
+    }
+    assert_eq!(seen.len(), 4);
+    assert_eq!(picker.file("a.wav").as_deref(), Some("a.wav"));
+    assert_eq!(picker.file(""), None);
+}
+
+#[test]
+fn steps_sound_like_the_floor() {
+    let mut app = test_app(60.0);
+    add_file(&mut app, "wood.wav", 0.05, 200.0);
+    let mut ground = floor();
+    ground.footsteps = "wood.wav".into();
+    spawn_object(app.world_mut(), &ground);
+    let player = LevelObjectData::new("P", Transform::IDENTITY, ObjectKind::Player);
+    spawn_object(app.world_mut(), &player);
+    run(&mut app, 1.0);
+
+    let count = |app: &mut App, seconds: f32| {
+        let mut heard = std::collections::BTreeSet::new();
+        for _ in 0..(seconds * 60.0) as u32 {
+            app.update();
+            let mut voices = app.world_mut().query::<(Entity, &Voice)>();
+            heard.extend(voices.iter(app.world()).filter(|(_, v)| v.sound() == "wood.wav").map(|(e, _)| e));
+        }
+        heard.len()
+    };
+    assert_eq!(count(&mut app, 1.0), 0, "standing still");
+    key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+    let steps = count(&mut app, 3.0);
+    assert!((5..=12).contains(&steps), "{steps} steps in 3 seconds");
+    assert!(app.world_mut().query::<&PlayerController>().iter(app.world()).count() == 1);
+}
+
+#[test]
+fn settings_survive_saving() {
+    let source = SoundSource {
+        attenuation: Some(Attenuation { shape: SoundShape::Box { size: [1.0, 2.0, 3.0] }, ..default() }),
+        pause: [1.0, 2.0],
+        ..SoundSource::ambient("Sounds/a.wav")
+    };
+    let mut data = LevelObjectData::new("S", Transform::IDENTITY, ObjectKind::Sound(source));
+    data.footsteps = "Sounds/Steps".into();
+    let text = ron::to_string(&data).unwrap();
+    let mut back: LevelObjectData = ron::from_str(&text).unwrap();
+    assert_eq!(back, data);
+    let paths: Vec<String> = back.asset_paths_mut().into_iter().map(|p| p.clone()).collect();
+    assert_eq!(paths, ["Sounds/a.wav", "Sounds/Steps"]);
+    // Only what's needed when written by hand.
+    let short: ObjectKind = ron::from_str("Sound((sound: \"a.wav\"))").unwrap();
+    assert_eq!(short, ObjectKind::Sound(SoundSource { sound: "a.wav".into(), ..default() }));
+}
+
+#[test]
+fn every_sound_in_the_assets_can_be_played() {
+    fn check(dir: &std::path::Path) -> usize {
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                count += check(&path);
+            } else if is_sound_file(&path.to_string_lossy()) {
+                let data = StaticSoundData::from_file(&path);
+                let data = data.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                assert!(data.duration().as_secs_f32() > 0.05, "{}", path.display());
+                count += 1;
+            }
+        }
+        count
+    }
+    assert!(check(&asset_root().join("Sounds")) > 20);
+}

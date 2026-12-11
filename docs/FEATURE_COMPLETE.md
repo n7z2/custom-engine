@@ -22,7 +22,8 @@ complete. Everything after it is polish.
 
 **Be someone in it**
 - [x] First and third person, walk, run, jump, use things with E
-- [ ] Crouch, head bob, stamina, footsteps
+- [x] Footsteps that depend on the floor
+- [ ] Crouch, head bob, stamina
 - [x] Flashlight
 - [ ] Flashlight batteries
 - [ ] "Press E" prompt, crosshair
@@ -35,8 +36,9 @@ complete. Everything after it is polish.
 - [x] Classes in code with fields in the editor
 - [x] Timers, events between objects, zones
 - [x] Doors that lock and slam
-- [ ] Sound: 3D sounds, ambience, music, sound on events
-- [ ] More event types: play a sound, lights off, show an object, jumpscare
+- [x] Sound: 3D, ambience, muffled by walls, started by events
+- [ ] Reverb, music
+- [ ] More event types: lights off, show an object, jumpscare
 - [ ] Conditions: only with the key, only after another event
 - [ ] Switching levels
 
@@ -77,5 +79,5 @@ complete. Everything after it is polish.
 ## The test level
 
 `assets/levels/Apartment.level.ron` grows with the engine: every new feature
-gets a place in it. Living room and kitchen (neon, a flickering tube, moonlight),
+gets a place in it. Living room and kitchen (neon, a flickering tube, moonlight, rain, TV static),
 bedroom (neon and a warm lamp), and a nearly dark storage room with a scare.
