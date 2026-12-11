@@ -10,6 +10,10 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 bevy = { version = "0.16", features = ["wayland"] }
 bevy_egui = "0.34"
+# 0.3 is the release line for Bevy 0.16.
+avian3d = { version = "0.3", default-features = false, features = [
+    "3d", "f32", "parry-f32", "collider-from-mesh", "parallel",
+] }
 ps2_engine = { path = "crates/ps2_engine" }
 
 # Bevy is slow in pure debug builds. Optimise dependencies, keep our own

@@ -21,7 +21,8 @@ A game engine for **PS2-era looking first / third person games**, built on
 | Sequencer | `anim/sequence.rs` + editor | Object & bone transform tracks, keyframes, scrub/play, save/load RON, convert to `AnimationClip` |
 | Bake clip → editable keys | `SkeletonBakeJob` | "Bake to control rig": samples a clip per frame into one track per bone, then you hand-edit on the timeline |
 | Video textures | `video.rs` | `VideoScreen` on any mesh (e.g. a TV). Test pattern built in; real files with `--features video-ffmpeg` |
-| First / third person controller | `player.rs` | V toggles view, camera boom pulls in on walls |
+| First / third person controller | `player.rs` | Capsule that slides along walls, walks slopes, climbs steps and jumps. V toggles view, camera boom pulls in on walls |
+| Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing |
 | Editor | `crates/editor` | Toolbar (Play/Stop/Bake), Outliner, Details / World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
 
 ## Layout
@@ -34,6 +35,7 @@ crates/ps2_engine/         runtime (use this from your game)
   src/shadows.rs           blob shadows
   src/video.rs             video textures
   src/anim/                glTF/Mixamo animation, sequencer, clip baking
+  src/physics.rs           level collision (avian3d)
   src/player.rs            FPS / TPS controller
   src/demo.rs              test level
   examples/third_person.rs standalone game (no editor)
@@ -132,7 +134,7 @@ Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV*
 | F | focus selection |
 | Delete | delete selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
-| ▶ Play | play in the editor viewport. WASD, Shift, mouse, **V** first/third person, **Esc** stop |
+| ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, mouse, **V** first/third person, **Esc** stop |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 
 ## First build: expect small fixes
@@ -171,7 +173,7 @@ checkboxes.
 | 2 | Click-to-select in the viewport + move/rotate/scale gizmo | 1–2 sessions |
 | 3 | Save / load levels (`.scn.ron`) | 1–2 sessions |
 | 4 | Undo / redo in the editor (done) | 1 session |
-| 5 | Physics + proper character controller (`avian3d`) | 2 sessions |
+| 5 | Physics + proper character controller (`avian3d`): walking/collision done, physics props next | 2 sessions |
 | 6 | Two-bone IK + control rig controls in the sequencer | 2–3 sessions |
 | 7 | Bezier curve editor for keys | 2 sessions |
 | 8 | Animation state machine (idle / walk / run blending) | 2 sessions |
@@ -208,8 +210,7 @@ Alternatives worth knowing:
   ufbx for direct FBX/Mixamo import) gives total control and is closest to
   Unreal's architecture, but takes far more work.
 
-Useful Bevy crates to add as the project grows: `avian3d` (physics +
-character controller), `bevy-inspector-egui` (reflection-driven Details
+Useful Bevy crates to add as the project grows: `bevy-inspector-egui` (reflection-driven Details
 panel), `egui_dock` (dockable/tabbed panels like UE), `transform-gizmo-bevy`
 (viewport move/rotate/scale gizmo), `bevy_kira_audio` (audio), `leafwing-input-manager`
 (input mapping and gamepads).

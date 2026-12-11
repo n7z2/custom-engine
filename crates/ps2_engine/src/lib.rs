@@ -7,6 +7,7 @@
 //! * [`shadows`] – dynamic blob shadows (the classic PS2 approach).
 //! * [`video`]   – video textures: play a video on any mesh (e.g. a TV).
 //! * [`anim`]    – glTF / Mixamo animation playback and a keyframe sequencer.
+//! * [`physics`] – collision for level geometry (`avian3d`).
 //! * [`player`]  – first / third person controller.
 //! * [`demo`]    – a test level built from primitives.
 
@@ -14,6 +15,7 @@ pub mod anim;
 pub mod bake;
 pub mod demo;
 pub mod level;
+pub mod physics;
 pub mod player;
 pub mod render;
 pub mod shadows;
@@ -46,6 +48,7 @@ impl Plugin for Ps2EnginePlugin {
             shadows::BlobShadowPlugin,
             video::VideoTexturePlugin,
             anim::AnimPlugin,
+            physics::PhysicsPlugin,
             player::PlayerPlugin,
             level::LevelPlugin,
         ));

@@ -13,6 +13,7 @@ video-ffmpeg = ["dep:ffmpeg-next"]
 
 [dependencies]
 bevy = { workspace = true }
+avian3d = { workspace = true }
 crossbeam-channel = "0.5"
 serde = { version = "1", features = ["derive"] }
 ron = "0.8"

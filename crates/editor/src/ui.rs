@@ -269,7 +269,7 @@ pub fn ui_menu_bar(
                      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
                      F: focus selected   Delete: delete selected   F12: screenshot\n\
                      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
-                     Play: WASD, Shift run, mouse look, V first/third person, Esc stop",
+                     Play: WASD, Shift run, Space jump, mouse look, V first/third person, Esc stop",
                 );
             });
         });

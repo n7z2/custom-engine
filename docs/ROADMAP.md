@@ -62,7 +62,10 @@ Rough order. Each item says where it plugs in.
       Bevy `AnimationGraph` blend nodes, edited as a graph in the editor.
 
 ## Phase 3: gameplay framework (PS2 genre staples)
-- [ ] Physics + proper character controller (`avian3d`): slopes, steps, jumping, ledge grab.
+- [x] Level collision + character controller (`avian3d`): walls, slopes, steps, jumping.
+- [ ] Physics props: dynamic objects (crates, barrels) the player can push, with
+      a "Physics" setting in Details that is saved with the level.
+- [ ] Ledge grab.
 - [ ] Lock-on targeting and fixed / rail cameras (Silent Hill, RE, God of War),
       with camera volumes placed in the editor.
 - [ ] Trigger volumes + simple visual scripting or Lua (`mlua`) for events.

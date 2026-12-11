@@ -5,6 +5,29 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 7, milestone 5 part 1 (collision + controller)
+
+**Done**
+- `avian3d` 0.3 (the Bevy 0.16 line). `ps2_engine::physics`: while playing,
+  every level mesh gets a static trimesh collider; none exist while editing.
+- `player.rs`: shape-cast capsule. Walls, slopes up to 46 deg, steps up to
+  0.35 m, gravity, Space to jump (1.2 m). Falling out of the level respawns.
+- Stop puts the player back where they started (it used to stay moved).
+- avian 0.3 gotcha: `cast_shape` ignores `target_distance`, so the gap to
+  surfaces is kept by hand in `CapsuleMover::cast`.
+- Verified: 9 controller tests running the real physics (10 to 400 fps) +
+  live Play / walk into Wall A / Stop in the editor.
+
+**Unverified / limits**
+- How it feels by hand (speed, jump, gravity are fields on `PlayerController`).
+- Collision against imported glTF levels. Skinned characters have no collider.
+- The player isn't a physics body yet, so it can't push things.
+
+**Next**
+- Milestone 5 part 2: dynamic physics props.
+
+---
+
 ## 2026-12-11: Session 6, milestone 4 (undo / redo)
 
 **Done**
