@@ -36,6 +36,11 @@ struct Ps2Material {
     point_pos: array<vec4<f32>, 8>,
     // rgb: colour * intensity
     point_color: array<vec4<f32>, 8>,
+    // xyz: world position, w: range
+    spot_pos: vec4<f32>,
+    // xyz: direction it shines, w: cosine of the cone's edge
+    spot_dir: vec4<f32>,
+    spot_color: vec4<f32>,
     light_count: u32,
     flags: u32,
     color_levels: f32,
@@ -51,7 +56,25 @@ struct Ps2VertexOutput {
     @location(0) uv: vec2<f32>,
     @location(1) light: vec4<f32>,
     @location(2) fog: f32,
+    @location(3) world_position: vec3<f32>,
+    @location(4) normal: vec3<f32>,
 };
+
+// Baked light for objects that move, packed by `ObjectLight::pack`.
+fn object_light(bits: u32, n: vec3<f32>) -> vec3<f32> {
+    let root = vec3<f32>(vec3<u32>(bits, bits >> 5u, bits >> 10u) & vec3<u32>(31u)) / 31.0;
+    let color = root * root * 2.0;
+    let flat = (vec2<f32>(vec2<u32>(bits >> 15u, bits >> 21u) & vec2<u32>(63u)) - 1.0) / 31.0 - 1.0;
+    var dir = vec3<f32>(flat, 1.0 - abs(flat.x) - abs(flat.y));
+    if dir.z < 0.0 {
+        let s = select(vec2<f32>(1.0), vec2<f32>(-1.0), flat < vec2<f32>(0.0));
+        dir = vec3<f32>((1.0 - abs(flat.yx)) * s, dir.z);
+    }
+    let share = f32(bits >> 27u) / 31.0;
+    // Wraps around the object, as light in a room does.
+    let facing = dot(n, normalize(dir)) * 0.5 + 0.5;
+    return color * mix(1.0, facing * facing, share);
+}
 
 @vertex
 fn vertex(vertex: Vertex) -> Ps2VertexOutput {
@@ -92,6 +115,10 @@ fn vertex(vertex: Vertex) -> Ps2VertexOutput {
         // Static / "sky" light: ambient + sun.
         var static_light = material.ambient.rgb
             + material.sun_color.rgb * max(dot(n, material.sun_dir.xyz), 0.0);
+        let object_bits = mesh_functions::get_tag(vertex.instance_index);
+        if object_bits != 0u {
+            static_light = object_light(object_bits, n);
+        }
 #ifdef VERTEX_COLORS
         if (material.flags & FLAG_VCOL_IS_LIGHTING) != 0u {
             // Baked lighting replaces ambient + sun.
@@ -114,6 +141,8 @@ fn vertex(vertex: Vertex) -> Ps2VertexOutput {
         light = min(static_light + dynamic_light, vec3<f32>(2.0, 2.0, 2.0));
     }
     out.light = vec4<f32>(light, vcol.a);
+    out.world_position = world_position.xyz;
+    out.normal = n;
 
     // Per-vertex linear fog.
     out.fog = 0.0;
@@ -137,11 +166,28 @@ fn bayer4(p: vec2<f32>) -> f32 {
     return (m[y * 4u + x] + 0.5) / 16.0;
 }
 
+// The flashlight. Per pixel, where the PS2 would have projected a texture.
+fn spot_light(in: Ps2VertexOutput) -> vec3<f32> {
+    if (material.flags & FLAG_UNLIT) != 0u || material.spot_color.a == 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let to_light = material.spot_pos.xyz - in.world_position;
+    let dist = max(length(to_light), 0.0001);
+    let dir = to_light / dist;
+    let edge = material.spot_dir.w;
+    // 0 at the edge of the cone, 1 in the middle: a soft edge and a hot spot.
+    let inside = clamp((dot(-dir, material.spot_dir.xyz) - edge) / (1.0 - edge), 0.0, 1.0);
+    let cone = smoothstep(0.0, 0.7, inside) * (0.6 + 0.4 * inside);
+    let fade = clamp(1.0 - dist / material.spot_pos.w, 0.0, 1.0);
+    let facing = max(dot(normalize(in.normal), dir), 0.0);
+    return material.spot_color.rgb * cone * fade * fade * facing;
+}
+
 @fragment
 fn fragment(in: Ps2VertexOutput) -> @location(0) vec4<f32> {
     let tex = textureSample(base_texture, base_sampler, in.uv);
     var color = tex * material.base_color;
-    color = vec4<f32>(color.rgb * in.light.rgb, color.a * in.light.a);
+    color = vec4<f32>(color.rgb * min(in.light.rgb + spot_light(in), vec3<f32>(2.0)), color.a * in.light.a);
 
     if (material.flags & FLAG_ALPHA_MASK) != 0u && color.a < 0.5 {
         discard;

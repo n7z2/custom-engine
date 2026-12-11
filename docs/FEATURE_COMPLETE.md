@@ -16,14 +16,15 @@ complete. Everything after it is polish.
 - [x] Blender models with textures, tiling and glow
 - [x] Baked light and shadows, flickering lights, fog, PS2 output
 - [x] Collision, physics props
-- [ ] Baked light on characters, doors and props
+- [x] Baked light on characters, doors and props
 - [ ] Duplicate and multi-select in the editor
 - [ ] More than 8 dynamic lights, chosen per object
 
 **Be someone in it**
 - [x] First and third person, walk, run, jump, use things with E
 - [ ] Crouch, head bob, stamina, footsteps
-- [ ] Flashlight (needs a spot light), batteries
+- [x] Flashlight
+- [ ] Flashlight batteries
 - [ ] "Press E" prompt, crosshair
 - [ ] Pick up, inspect, carry and throw objects
 - [ ] Inventory, keys for locked doors

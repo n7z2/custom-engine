@@ -17,6 +17,8 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 |---|---|---|
 | Per-vertex (Gouraud) lighting | `ps2_engine/src/render/` | Custom WGSL material; up to 8 dynamic point lights + sun + ambient evaluated per vertex |
 | Baked lighting in vertex colours | `render/` + `bake.rs` | Uses `COLOR_0` from Blender **or** the in-engine baker (sun + point light shadows + AO via ray casts) |
+| Flashlight | `flashlight.rs` | Per-pixel cone that follows the view, F switches it |
+| Baked light on moving objects | `object_light.rs` | Doors, characters and props pick up the room's light, with shadows |
 | Dynamic shadows | `shadows.rs` | Blob shadows ray-cast to the ground and aligned to its normal (the classic PS2 approach) |
 | PS2 framebuffer look | `render/` | 640x448 render target, nearest upscale, RGB555 colour quantisation, 4x4 Bayer dither, per-vertex fog, no MSAA, no tonemapping |
 | Blender import | glTF (`.glb`) | `StandardMaterial`s are auto-converted to the PS2 material, textures forced to nearest |
@@ -37,6 +39,8 @@ Cargo.toml                 workspace
 crates/ps2_engine/         runtime (use this from your game)
   src/render/              PS2 material + shader, render target, glTF conversion
   src/bake.rs              vertex light baker
+  src/object_light.rs      baked light for things that move
+  src/flashlight.rs        the player's flashlight
   src/shadows.rs           blob shadows
   src/video.rs             video textures
   src/anim/                glTF/Mixamo animation, sequencer, clip baking
@@ -155,7 +159,7 @@ Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV*
 | F | focus selection |
 | Delete | delete selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
-| ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, **E** use, mouse, **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
+| ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, **E** use, **F** flashlight, mouse, **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 
 ## Long-term plan

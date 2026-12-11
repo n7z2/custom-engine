@@ -15,6 +15,7 @@ use bevy::{
 use crate::{
     actor::{Interactions, PlaySet},
     character::{Character, CharacterMotion, Pawn},
+    flashlight::Flashlight,
     physics::ColliderOwner,
     shadows::BlobShadowDecal,
     EngineMode,
@@ -62,7 +63,7 @@ pub enum ViewMode {
 
 /// Marks the character the player controls, and how they see it.
 #[derive(Component, Clone, Debug, Reflect)]
-#[require(Transform, Visibility, Character)]
+#[require(Transform, Visibility, Character, Flashlight)]
 pub struct PlayerController {
     pub view: ViewMode,
     /// Third person boom length.

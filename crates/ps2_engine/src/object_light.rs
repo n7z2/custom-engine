@@ -1,0 +1,213 @@
+//! Baked light for things that move.
+//!
+//! Baked lights live in the vertex colours of static geometry, so doors,
+//! characters and physics props would miss them. Instead, each such object
+//! asks which baked lights reach its middle, using the baker's shadow rays, and
+//! gets one colour with one direction: enough to look part of the room.
+
+use std::collections::HashMap;
+
+use bevy::{
+    prelude::*,
+    render::{mesh::MeshTag, primitives::Aabb},
+    transform::TransformSystem,
+};
+
+use crate::{
+    bake::{StaticGeometry, StaticOccluders},
+    level::LevelObject,
+    render::{linear_rgb, LightMobility, Ps2Environment, Ps2Material, Ps2PointLight},
+    EngineMode,
+};
+
+pub struct ObjectLightPlugin;
+
+impl Plugin for ObjectLightPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            PostUpdate,
+            light_moving_objects
+                .after(TransformSystem::TransformPropagate)
+                .run_if(resource_exists::<StaticOccluders>),
+        );
+    }
+}
+
+/// Light fades to its new value at this rate, so walking through a doorway or a
+/// shadow's edge doesn't pop.
+const FADE_PER_SECOND: f32 = 10.0;
+
+/// Baked light arriving at one point.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ObjectLight {
+    /// Linear, 1 = fully lit, at most 2.
+    pub color: Vec3,
+    /// Towards where most of it comes from; its length says how much.
+    pub direction: Vec3,
+}
+
+impl ObjectLight {
+    fn lerp(self, to: Self, s: f32) -> Self {
+        Self {
+            color: self.color.lerp(to.color, s),
+            direction: self.direction.lerp(to.direction, s),
+        }
+    }
+
+    /// Everything in 32 bits, as that's what Bevy passes per object: colour
+    /// 3x5, direction 2x6 (octahedral), share of directional light 5. Never 0,
+    /// which means "not set". Unpacked in `ps2_vertex_lit.wgsl`.
+    fn pack(self) -> u32 {
+        let channel = |c: f32| ((c / 2.0).clamp(0.0, 1.0).sqrt() * 31.0).round() as u32;
+        let share = self.direction.length().min(1.0);
+        let d = self.direction.try_normalize().unwrap_or(Vec3::Y);
+        let d = d / (d.x.abs() + d.y.abs() + d.z.abs());
+        let mut flat = d.truncate();
+        if d.z < 0.0 {
+            let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
+            flat = Vec2::new((1.0 - d.y.abs()) * sign(d.x), (1.0 - d.x.abs()) * sign(d.y));
+        }
+        let axis = |v: f32| ((v * 0.5 + 0.5) * 62.0).round() as u32 + 1;
+        channel(self.color.x)
+            | channel(self.color.y) << 5
+            | channel(self.color.z) << 10
+            | axis(flat.x) << 15
+            | axis(flat.y) << 21
+            | ((share * 31.0).round() as u32) << 27
+    }
+}
+
+/// Evenly spread directions, for how open the surroundings are.
+fn all_around(count: u32) -> impl Iterator<Item = Vec3> {
+    (0..count).map(move |i| {
+        let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
+        let (sin, cos) = (i as f32 * 2.399_963).sin_cos(); // golden angle
+        let r = (1.0 - y * y).sqrt();
+        Vec3::new(r * cos, y, r * sin)
+    })
+}
+
+/// Lights as (position, colour * intensity, range).
+fn sample(
+    at: Vec3,
+    occluders: &StaticOccluders,
+    env: &Ps2Environment,
+    lights: &[(Vec3, Vec3, f32)],
+) -> ObjectLight {
+    const RAYS: u32 = 14;
+    let blocked = all_around(RAYS).filter(|d| occluders.hit_within(at, *d, 2.0)).count();
+    let open = 1.0 - 0.8 * blocked as f32 / RAYS as f32;
+    let ambient = linear_rgb(env.ambient_color) * env.ambient_intensity * open;
+
+    let mut arriving: Vec<(Vec3, Vec3)> = Vec::new(); // colour, direction
+    let to_sun = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
+    if env.sun_intensity > 0.0 && !occluders.hit_within(at, to_sun, 1.0e4) {
+        arriving.push((linear_rgb(env.sun_color) * env.sun_intensity, to_sun));
+    }
+    for (position, color, range) in lights {
+        let offset = *position - at;
+        let distance = offset.length();
+        if distance >= *range {
+            continue;
+        }
+        let direction = offset.try_normalize().unwrap_or(Vec3::Y);
+        if !occluders.hit_within(at, direction, distance - 0.02) {
+            let fade = 1.0 - distance / range;
+            arriving.push((*color * fade * fade, direction));
+        }
+    }
+
+    let brightness = |c: Vec3| c.dot(Vec3::new(0.3, 0.6, 0.1));
+    let direct: Vec3 = arriving.iter().map(|(color, _)| *color).sum();
+    let pull: Vec3 = arriving.iter().map(|(color, dir)| *dir * brightness(*color)).sum();
+    let total = direct + ambient;
+    ObjectLight {
+        color: total.min(Vec3::splat(2.0)),
+        direction: pull / brightness(total).max(1e-5),
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn light_moving_objects(
+    mut commands: Commands,
+    time: Res<Time>,
+    mode: Res<State<EngineMode>>,
+    occluders: Res<StaticOccluders>,
+    env: Res<Ps2Environment>,
+    lights: Query<(&Ps2PointLight, &GlobalTransform), Without<Mesh3d>>,
+    mut meshes: Query<
+        (Entity, &mut GlobalTransform, Option<&Aabb>, Option<&mut MeshTag>),
+        (With<MeshMaterial3d<Ps2Material>>, Without<StaticGeometry>, With<Mesh3d>),
+    >,
+    parents: Query<&ChildOf>,
+    objects: Query<(), With<LevelObject>>,
+    current: Query<&ObjectLight>,
+) {
+    // `Both` lights reach moving objects as dynamic lights already.
+    let lights: Vec<_> = lights
+        .iter()
+        .filter(|(light, _)| light.mode == LightMobility::Baked)
+        .map(|(light, t)| (t.translation(), linear_rgb(light.color) * light.intensity, light.range))
+        .collect();
+
+    // All parts of one object get the same light, or they'd show seams.
+    let mut middles: HashMap<Entity, (Vec3, f32)> = HashMap::new();
+    for (entity, transform, aabb, _) in &meshes {
+        let root = parents.root_ancestor(entity);
+        if objects.contains(root) {
+            let middle = aabb.map_or(Vec3::ZERO, |a| a.center.into());
+            let sum = middles.entry(root).or_default();
+            *sum = (sum.0 + transform.transform_point(middle), sum.1 + 1.0);
+        }
+    }
+    let mut tags = HashMap::new();
+    for (root, (sum, count)) in middles {
+        let target = sample(sum / count, &occluders, &env, &lights);
+        let light = match current.get(root) {
+            Ok(now) if *mode.get() == EngineMode::Playing => {
+                now.lerp(target, (FADE_PER_SECOND * time.delta_secs()).min(1.0))
+            }
+            _ => target,
+        };
+        if current.get(root) != Ok(&light) {
+            commands.entity(root).try_insert(light);
+        }
+        tags.insert(root, light.pack());
+    }
+
+    for (entity, mut transform, _, tag) in &mut meshes {
+        let Some(&new) = tags.get(&parents.root_ancestor(entity)) else {
+            continue;
+        };
+        match tag {
+            Some(tag) if tag.0 == new => continue,
+            Some(mut tag) => tag.0 = new,
+            None => {
+                commands.entity(entity).try_insert(MeshTag(new));
+            }
+        }
+        // Bevy 0.16 doesn't upload a new tag unless something else changed too.
+        transform.set_changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::math::Affine3A;
+
+    #[test]
+    fn walls_keep_light_out_and_direction_points_at_the_lamp() {
+        let wall = Mesh::from(Cuboid::new(0.2, 4.0, 8.0));
+        let occluders =
+            StaticOccluders::new([(&wall, Affine3A::from_translation(Vec3::X * 2.0))].into_iter());
+        let env = Ps2Environment { sun_intensity: 0.0, ambient_intensity: 0.0, ..default() };
+        let red = [(Vec3::ZERO, Vec3::X, 8.0)];
+        let near = sample(Vec3::X, &occluders, &env, &red);
+        assert!(near.color.x > 0.5 && near.color.y == 0.0, "{near:?}");
+        assert!(near.direction.distance(Vec3::NEG_X) < 0.01, "{near:?}");
+        let behind = sample(Vec3::X * 3.0, &occluders, &env, &red);
+        assert_eq!(behind.color, Vec3::ZERO);
+        assert_ne!(behind.pack(), 0, "0 means no light was worked out");
+    }
+}

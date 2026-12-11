@@ -52,6 +52,7 @@ impl Plugin for Ps2RenderPlugin {
         .init_resource::<Ps2Environment>()
         .init_resource::<Ps2RenderSettings>()
         .register_type::<Ps2PointLight>()
+        .register_type::<Ps2SpotLight>()
         .add_systems(PreStartup, create_render_target)
         .add_systems(Update, (convert_gltf_materials, sync_clear_color))
         .add_systems(
@@ -156,6 +157,30 @@ impl Default for Ps2PointLight {
     }
 }
 
+/// A cone of light along the object's forward direction (-Z), evaluated per
+/// pixel so its edge stays round on big triangles. Only one is drawn at a time.
+/// Like the dynamic point lights it shines through walls.
+#[derive(Component, Clone, Debug, Reflect)]
+#[require(Transform, Visibility)]
+pub struct Ps2SpotLight {
+    pub color: Color,
+    pub intensity: f32,
+    pub range: f32,
+    /// Degrees from the middle of the cone to its edge.
+    pub angle: f32,
+}
+
+impl Default for Ps2SpotLight {
+    fn default() -> Self {
+        Self {
+            color: Color::srgb(1.0, 0.95, 0.82),
+            intensity: 1.8,
+            range: 14.0,
+            angle: 24.0,
+        }
+    }
+}
+
 pub fn linear_rgb(c: Color) -> Vec3 {
     let l = c.to_linear();
     Vec3::new(l.red, l.green, l.blue)
@@ -190,6 +215,12 @@ mod uniform {
         pub fog_params: Vec4,
         pub point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
         pub point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+        /// Position, range.
+        pub spot_pos: Vec4,
+        /// Direction it shines, cosine of the cone's edge.
+        pub spot_dir: Vec4,
+        /// Black when there is none.
+        pub spot_color: Vec4,
         pub light_count: u32,
         pub flags: u32,
         pub color_levels: f32,
@@ -251,6 +282,9 @@ struct FrameLighting {
     fog_params: Vec4,
     point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
     point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+    spot_pos: Vec4,
+    spot_dir: Vec4,
+    spot_color: Vec4,
     light_count: u32,
     color_levels: f32,
     dither: f32,
@@ -276,6 +310,9 @@ fn build_uniform(frame: &FrameLighting, mat: &Ps2Material) -> Ps2MaterialUniform
         fog_params: frame.fog_params,
         point_pos: frame.point_pos,
         point_color: frame.point_color,
+        spot_pos: frame.spot_pos,
+        spot_dir: frame.spot_dir,
+        spot_color: frame.spot_color,
         light_count: frame.light_count,
         flags,
         color_levels: frame.color_levels,
@@ -291,8 +328,15 @@ fn build_uniform(frame: &FrameLighting, mat: &Ps2Material) -> Ps2MaterialUniform
 fn sync_material_uniforms(
     env: Res<Ps2Environment>,
     lights: Query<(&Ps2PointLight, &GlobalTransform, &InheritedVisibility)>,
+    spots: Query<(&Ps2SpotLight, &GlobalTransform, &InheritedVisibility)>,
     mut materials: ResMut<Assets<Ps2Material>>,
 ) {
+    let (mut spot_pos, mut spot_dir, mut spot_color) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO);
+    if let Some((spot, transform, _)) = spots.iter().find(|(.., visible)| visible.get()) {
+        spot_pos = transform.translation().extend(spot.range);
+        spot_dir = transform.forward().extend(spot.angle.to_radians().cos());
+        spot_color = (linear_rgb(spot.color) * spot.intensity).extend(1.0);
+    }
     let mut point_pos = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut point_color = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut count = 0usize;
@@ -322,6 +366,9 @@ fn sync_material_uniforms(
         ),
         point_pos,
         point_color,
+        spot_pos,
+        spot_dir,
+        spot_color,
         light_count: count as u32,
         color_levels: env.color_levels,
         dither: if env.dither { 1.0 } else { 0.0 },

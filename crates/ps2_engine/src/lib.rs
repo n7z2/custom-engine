@@ -18,7 +18,9 @@ pub mod anim;
 pub mod bake;
 pub mod character;
 pub mod demo;
+pub mod flashlight;
 pub mod level;
+pub mod object_light;
 pub mod physics;
 pub mod player;
 pub mod render;
@@ -61,6 +63,8 @@ impl Plugin for Ps2EnginePlugin {
             actor::ActorPlugin,
             character::CharacterPlugin,
             player::PlayerPlugin,
+            flashlight::FlashlightPlugin,
+            object_light::ObjectLightPlugin,
             level::LevelPlugin,
         ));
     }
@@ -116,6 +120,7 @@ pub mod prelude {
     };
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
+    pub use crate::flashlight::Flashlight;
     pub use crate::level::{
         level_path, spawn_object, CurrentLevel, Level, LevelCommand, LevelObject, LevelObjectData,
         ObjectKind, Shape, LEVEL_EXTENSION,
@@ -124,7 +129,7 @@ pub mod prelude {
     pub use crate::player::{PlayerCamera, PlayerController, ViewMode};
     pub use crate::render::{
         ps2_camera, KeepStandardMaterial, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,
-        Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget,
+        Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2SpotLight,
     };
     pub use crate::shadows::{BlobShadow, BlobShadowDecal};
     pub use crate::video::{VideoScreen, VideoSource};

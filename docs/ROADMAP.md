@@ -7,7 +7,7 @@ each is one or two sessions, and each gets a place in the Apartment level.
 
 - [x] Actor classes in code, events, timers, Details class picker
 - [x] Test apartment with real Blender models
-1. [ ] **Flashlight**: spot light, plus baked light on moving objects
+1. [x] **Flashlight**: spot light, plus baked light on moving objects
 2. [ ] **Sound**: 3D sounds, ambience, sounds on events, footsteps
 3. [ ] **Camera monitors and VHS/CCTV overlay**
 4. [ ] **Use prompt, text on screen, notes**

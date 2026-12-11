@@ -150,8 +150,18 @@ Apartment level, and shows the settings.
 - **Dynamic** lights can flicker or move, but there can only be 8, and they
   shine through walls. Keep their range short.
 - A glowing object doesn't light the room. Put a Baked light next to it.
-- Baked light only reaches static objects. Doors, characters and physics props
-  get the ambient and sun light plus the dynamic lights.
+- Doors, characters and physics props pick up baked light too: one colour and
+  direction for the whole object, measured at its middle.
+- The player has a flashlight (F). To take it away or change it from a class:
+
+  ```rust
+  if let Some(player) = ctx.player() {
+      if let Some(mut flashlight) = ctx.get_mut::<Flashlight>(player) {
+          flashlight.on = false;
+          flashlight.owned = false; // F does nothing until you give it back
+      }
+  }
+  ```
 
 ## Testing without opening the editor
 

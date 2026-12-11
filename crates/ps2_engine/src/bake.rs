@@ -159,11 +159,13 @@ fn bake_countdown(
     }
 }
 
-/// Every static triangle in the level, for asking whether something is in the way.
-struct Occluders(Option<TriMesh>);
+/// Every static triangle in the level, for asking whether something is in the
+/// way. Exists after the first bake.
+#[derive(Resource)]
+pub struct StaticOccluders(Option<TriMesh>);
 
-impl Occluders {
-    fn new<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A)>) -> Self {
+impl StaticOccluders {
+    pub(crate) fn new<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A)>) -> Self {
         let (mut points, mut triangles) = (vec![], vec![]);
         for (mesh, affine) in objects {
             let Some(VertexAttributeValues::Float32x3(positions)) =
@@ -183,7 +185,7 @@ impl Occluders {
         Self((!triangles.is_empty()).then(|| TriMesh::new(points, triangles)))
     }
 
-    fn hit_within(&self, origin: Vec3, dir: Vec3, max_distance: f32) -> bool {
+    pub fn hit_within(&self, origin: Vec3, dir: Vec3, max_distance: f32) -> bool {
         let ray = Ray::new(origin.to_array().into(), dir.to_array().into());
         self.0
             .as_ref()
@@ -248,7 +250,7 @@ fn bake_vertex_lighting(
     let start = Instant::now();
 
     // Only static geometry occludes.
-    let occluders = Occluders::new(
+    let occluders = StaticOccluders::new(
         statics
             .iter()
             .filter_map(|(_, mesh, transform)| Some((meshes.get(&mesh.0)?, transform.affine()))),
@@ -353,6 +355,8 @@ fn bake_vertex_lighting(
         });
     }
 
+    commands.insert_resource(occluders);
+
     *report = BakeReport {
         meshes: mesh_count,
         vertices: vertex_count,
@@ -377,7 +381,7 @@ mod tests {
             (&wall, Affine3A::from_translation(Vec3::Y)),
             (&ceiling, Affine3A::from_translation(Vec3::Y * 2.1)),
         ];
-        let occluders = Occluders::new(objects.into_iter());
+        let occluders = StaticOccluders::new(objects.into_iter());
         let corners = [Vec3::new(-2.0, 2.0, 0.1), Vec3::new(2.0, 2.0, 0.1), Vec3::new(0.0, 0.0, 0.1)];
         let steps = steps_inward(&corners, [[0, 1, 2]].into_iter());
         for (corner, step) in corners.into_iter().zip(steps) {
@@ -385,7 +389,7 @@ mod tests {
             assert!(occluders.hit_within(origin, Vec3::Y, 10.0), "{corner}");
             assert!(!occluders.hit_within(origin, Vec3::Z, 10.0), "{corner}");
         }
-        let nothing = Occluders::new(std::iter::empty());
+        let nothing = StaticOccluders::new(std::iter::empty());
         assert!(!nothing.hit_within(Vec3::ZERO, Vec3::Y, 10.0));
     }
 }

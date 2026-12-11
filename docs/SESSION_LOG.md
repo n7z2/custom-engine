@@ -5,6 +5,22 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 10, flashlight and light on moving objects
+
+**Done**
+- `Ps2SpotLight` (one at a time, per pixel) and the player's `Flashlight`: F
+  switches it, it lags slightly behind the view, off again after Stop.
+- `object_light.rs`: doors, characters and props get the baked light that
+  reaches their middle, with shadow rays. One packed `MeshTag` per mesh; Bevy
+  0.16 doesn't upload tag changes by itself, so the transform is marked changed.
+- Checked with screenshots of the apartment in WSL.
+
+**Unverified / limits**
+- Not run on Windows, and not played by hand.
+- The flashlight shines through walls and casts no shadows.
+
+**Next:** sound (3D sounds, ambience, sounds on events, footsteps).
+
 ## 2026-12-11: Session 9, actor classes and the apartment
 
 **Done**

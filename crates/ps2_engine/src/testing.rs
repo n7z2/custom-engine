@@ -17,6 +17,7 @@ use bevy::{
 use crate::{
     actor::ActorPlugin,
     character::CharacterPlugin,
+    flashlight::FlashlightPlugin,
     level::{LevelObjectData, ObjectKind, Shape},
     physics::PhysicsPlugin,
     player::PlayerPlugin,
@@ -48,7 +49,7 @@ pub fn test_app_with<M>(fps: f64, plugins: impl Plugins<M>) -> App {
     .add_event::<CursorMoved>()
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / fps)))
     .insert_state(EngineMode::Playing)
-    .add_plugins((ActorPlugin, PhysicsPlugin, CharacterPlugin, PlayerPlugin))
+    .add_plugins((ActorPlugin, PhysicsPlugin, CharacterPlugin, PlayerPlugin, FlashlightPlugin))
     .add_plugins(plugins);
     app.finish();
     app.cleanup();
