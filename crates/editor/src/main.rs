@@ -3,7 +3,7 @@
 //!     cargo run -p editor
 //!
 //! Layout: toolbar (Play / Stop / Bake) · Outliner (left) · Viewport
-//! (centre, the real 640x448 game image) · Details / World Settings (right) ·
+//! (centre, the real game image) · Details / World Settings (right) ·
 //! Content Browser + Sequencer (bottom).
 
 mod camera;

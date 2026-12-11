@@ -1,4 +1,4 @@
-//! The game on its own, without the editor: full screen, 640x448, straight into
+//! The game on its own, without the editor: full screen, 960x672, straight into
 //! Play mode.
 //!
 //!     cargo run --bin game [-- --level assets/levels/Other.level.ron]

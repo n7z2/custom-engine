@@ -20,7 +20,8 @@ use avian3d::parry::{
 use bevy::{
     math::Affine3A,
     prelude::*,
-    render::mesh::VertexAttributeValues,
+    render::mesh::{Indices, VertexAttributeValues},
+    tasks::{ComputeTaskPool, ParallelSlice},
 };
 
 use crate::render::{linear_rgb, LightMobility, Ps2Environment, Ps2PointLight};
@@ -59,6 +60,14 @@ pub struct BakeSettings {
     pub ao_strength: f32,
     /// Offset along the normal to avoid self shadowing.
     pub shadow_bias: f32,
+    /// Shadow rays per vertex and light. They start spread around the vertex
+    /// and end spread over the lamp, which gives soft edges instead of spikes.
+    pub shadow_samples: u32,
+    /// How far around a vertex they start, in metres: about the distance
+    /// between vertices.
+    pub shadow_spread: f32,
+    /// Size of the lamps, in metres. Larger is softer.
+    pub light_radius: f32,
     pub bake_on_startup: bool,
 }
 
@@ -69,6 +78,9 @@ impl Default for BakeSettings {
             ao_distance: 2.0,
             ao_strength: 0.8,
             shadow_bias: 0.02,
+            shadow_samples: 24,
+            shadow_spread: 0.18,
+            light_radius: 0.1,
             bake_on_startup: true,
         }
     }
@@ -232,6 +244,35 @@ fn hemisphere_dirs(n: u32) -> Vec<Vec3> {
         .collect()
 }
 
+/// Points spread evenly over a disc of radius 1.
+fn disc(n: u32) -> Vec<Vec2> {
+    (0..n)
+        .map(|i| {
+            let (sin, cos) = (i as f32 * 2.399_963).sin_cos(); // golden angle
+            Vec2::new(cos, sin) * ((i as f32 + 0.5) / n as f32).sqrt()
+        })
+        .collect()
+}
+
+/// Cuts each square of a grid along its shadow's edge instead of across it,
+/// which would show as a spike. `light` is the brightness of each vertex.
+fn turn_diagonals(mesh: &mut Mesh, light: &[f32], normals: &[[f32; 3]]) {
+    let Some(Indices::U32(indices)) = mesh.indices_mut() else {
+        return;
+    };
+    for square in indices.chunks_exact_mut(6) {
+        let [a, b, c, a2, c2, d] = *square else { continue };
+        let flat = [b, c, d].iter().all(|i| normals[*i as usize] == normals[a as usize]);
+        if a != a2 || c != c2 || !flat {
+            continue; // not the two halves of a square
+        }
+        let difference = |i: u32, j: u32| (light[i as usize] - light[j as usize]).abs();
+        if difference(b, d) < difference(a, c) {
+            square.copy_from_slice(&[a, b, d, b, c, d]);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn bake_vertex_lighting(
     mut commands: Commands,
@@ -266,6 +307,7 @@ fn bake_vertex_lighting(
     let ambient = linear_rgb(env.ambient_color) * env.ambient_intensity;
     let ao_dirs = hemisphere_dirs(settings.ao_samples);
     let bias = settings.shadow_bias;
+    let spread = disc(settings.shadow_samples.max(1));
 
     let mut mesh_count = 0;
     let mut vertex_count = 0;
@@ -291,14 +333,14 @@ fn bake_vertex_lighting(
             .collect();
         let steps = steps_inward(&world, triangles_of(mesh, world.len()));
 
-        let mut colors: Vec<[f32; 4]> = Vec::with_capacity(positions.len());
-        for ((wp, step), n) in world.into_iter().zip(steps).zip(normals.iter()) {
+        let vertices: Vec<_> = world.into_iter().zip(steps).zip(normals.iter()).collect();
+        let light_at = |((wp, step), n): &((Vec3, Vec3), &[f32; 3])| {
             let wn = affine
                 .matrix3
-                .mul_vec3(Vec3::from(*n))
+                .mul_vec3(Vec3::from(**n))
                 .try_normalize()
                 .unwrap_or(Vec3::Y);
-            let origin = wp + step + wn * bias;
+            let origin = *wp + *step + wn * bias;
 
             // Ambient occlusion.
             let mut ao = 1.0;
@@ -315,10 +357,34 @@ fn bake_vertex_lighting(
             }
             let mut light = ambient * ao;
 
+            // Where shadow rays start: around the vertex, but not past a
+            // wall it touches.
+            let (t, b) = wn.any_orthonormal_pair();
+            let starts: Vec<Vec3> = spread
+                .iter()
+                .map(|p| {
+                    let offset = (t * p.x + b * p.y) * settings.shadow_spread;
+                    let length = offset.length();
+                    if occluders.hit_within(origin, offset / length, length + bias) {
+                        origin
+                    } else {
+                        origin + offset
+                    }
+                })
+                .collect();
+            // Share of rays that arrive; `end` gives a ray's direction and length.
+            let visible = |end: &dyn Fn(usize, Vec3) -> (Vec3, f32)| {
+                let arrived = starts.iter().enumerate().filter(|(i, start)| {
+                    let (dir, length) = end(*i, **start);
+                    !occluders.hit_within(**start, dir, length)
+                });
+                arrived.count() as f32 / starts.len() as f32
+            };
+
             // Sun.
             let ndl = wn.dot(to_sun);
-            if ndl > 0.0 && !occluders.hit_within(origin, to_sun, 1.0e4) {
-                light += sun * ndl;
+            if ndl > 0.0 {
+                light += sun * ndl * visible(&|_, _| (to_sun, 1.0e4));
             }
 
             // Baked point lights.
@@ -330,22 +396,38 @@ fn bake_vertex_lighting(
                 }
                 let dir = to_light / d;
                 let ndl = wn.dot(dir);
-                if ndl <= 0.0 || occluders.hit_within(origin, dir, d - bias) {
+                if ndl <= 0.0 {
                     continue;
                 }
                 let atten = (1.0 - d / range).clamp(0.0, 1.0);
-                light += *lc * ndl * atten * atten;
+                // The lamp as a disc facing the vertex. Another order than the
+                // starts, so the two don't line up.
+                let (lt, lb) = dir.any_orthonormal_pair();
+                let seen = visible(&|i, start| {
+                    let p = spread[(i * 7 + 3) % spread.len()] * settings.light_radius;
+                    let way = *lp + lt * p.x + lb * p.y - start;
+                    let length = way.length().max(1e-4);
+                    (way / length, length - bias)
+                });
+                light += *lc * ndl * atten * atten * seen;
             }
 
             let light = light.min(Vec3::splat(2.0));
-            colors.push([light.x, light.y, light.z, 1.0]);
-        }
+            [light.x, light.y, light.z, 1.0]
+        };
+        // On all processor cores.
+        let pool = ComputeTaskPool::get_or_init(Default::default);
+        let colors: Vec<[f32; 4]> = vertices
+            .par_chunk_map(pool, 64, |_, chunk| chunk.iter().map(light_at).collect::<Vec<_>>())
+            .concat();
 
         vertex_count += colors.len();
         mesh_count += 1;
 
         // Meshes are often shared (instanced) – give each baked entity its own copy.
         let mut baked = mesh.clone();
+        let brightness: Vec<f32> = colors.iter().map(|c| c[0] + c[1] + c[2]).collect();
+        turn_diagonals(&mut baked, &brightness, &normals);
         baked.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
         commands.queue(move |world: &mut World| {
             let handle = world.resource_mut::<Assets<Mesh>>().add(baked);
@@ -391,5 +473,18 @@ mod tests {
         }
         let nothing = StaticOccluders::new(std::iter::empty());
         assert!(!nothing.hit_within(Vec3::ZERO, Vec3::Y, 10.0));
+    }
+
+    #[test]
+    fn squares_are_cut_along_the_shadow() {
+        use bevy::{asset::RenderAssetUsages, render::mesh::PrimitiveTopology};
+        let square = |light: [f32; 4]| {
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+            turn_diagonals(&mut mesh, &light, &[[0.0, 1.0, 0.0]; 4]);
+            mesh.indices().unwrap().iter().collect::<Vec<_>>()
+        };
+        assert_eq!(square([0.0, 1.0, 1.0, 1.0]), [0, 1, 3, 1, 2, 3], "corner 0 in shadow");
+        assert_eq!(square([1.0, 0.0, 1.0, 1.0]), [0, 1, 2, 0, 2, 3], "corner 1 in shadow");
     }
 }

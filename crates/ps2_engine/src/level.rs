@@ -219,7 +219,7 @@ impl Shape {
 
 /// Largest gap between the points of a box, in metres. Lighting is worked out
 /// at the points, so walls need plenty of them.
-const BOX_CELL: f32 = 0.4;
+const BOX_CELL: f32 = 0.2;
 
 /// A box with a grid of points on each side, and textures that repeat every
 /// metre instead of stretching.

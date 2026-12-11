@@ -7,3 +7,4 @@
 # Made by tools/blender/make_texture_test.py
 /assets/texture_test
 /assets/levels/TextureTest.level.ron
+__pycache__/

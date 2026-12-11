@@ -21,7 +21,7 @@ TEST = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else None
 if TEST:
     TEXTURES = MODELS = pathlib.Path(TEST)
 # Light is worked out per vertex, so no edge should be much longer than this.
-MAX_EDGE = 0.3
+MAX_EDGE = 0.2
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
@@ -273,7 +273,5 @@ def vhs_tape():
     mesh.materials.append(material("Tape", "vhs_tape"))
 
 
-if TEST:
-    export("vhs_tape", vhs_tape)
-for piece in (sofa, coffee_table, tv_stand, counter, cabinets, fridge, stove, bed, wardrobe, nightstand, stool, plant, neon_vhs):
+for piece in (sofa, coffee_table, tv_stand, counter, cabinets, fridge, stove, bed, wardrobe, nightstand, stool, plant, neon_vhs, vhs_tape):
     export(piece.__name__, piece)

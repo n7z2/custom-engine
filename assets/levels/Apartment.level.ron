@@ -1697,5 +1697,24 @@
             physics: None,
             actor: None,
         ),
+        (
+            name: "Tape",
+            transform: (
+                translation: (-1.05, 0.459, 1.6),
+                rotation: (-0.5, 0.5, 0.5, 0.5),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Model(
+                path: "models/vhs_tape.glb",
+                animated: false,
+                autoplay: None,
+            ),
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            actor: None,
+        ),
     ],
 )

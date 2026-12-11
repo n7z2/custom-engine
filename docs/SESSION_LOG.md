@@ -20,7 +20,12 @@ lines: what was done, what's broken or unverified, and the next step.
 **Unverified / limits**
 - Not run on Windows or by hand.
 
-**Next:** choose a density and resolution, then sound.
+**Afterwards:** chose 5 px per cm for the world, 10 for hero props (constants in
+`make_textures.py`) and 960x672. Baked shadows were spiky: now 24 rays per
+vertex and light, boxes cut every 20 cm, and squares cut along the shadow's
+edge. Baking runs on all cores: 0.45 s for the apartment.
+
+**Next:** sound.
 
 ## 2026-12-11: Session 10, flashlight and light on moving objects
 

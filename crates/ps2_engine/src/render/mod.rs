@@ -3,7 +3,7 @@
 //! * [`Ps2Material`] – Gouraud (per-vertex) lighting, baked vertex colour
 //!   lighting, per-vertex fog, 16-bit colour quantisation and ordered dither.
 //! * [`Ps2RenderTarget`] – the scene renders into a low resolution image
-//!   (640x448 by default, the PS2 NTSC framebuffer) that is upscaled with
+//!   (960x672 by default, 1.5 times the PS2 NTSC framebuffer) that is upscaled with
 //!   nearest filtering, either in the editor viewport or full screen via
 //!   [`Ps2PresentPlugin`].
 //! * glTF imports from Blender automatically have their `StandardMaterial`
@@ -81,7 +81,8 @@ impl Plugin for Ps2RenderPlugin {
 
 #[derive(Resource, Clone, Debug)]
 pub struct Ps2RenderSettings {
-    /// Internal render resolution. 640x448 = PS2 NTSC, 512x448 is also common.
+    /// Internal render resolution. A PS2 has 640x448; the default is 1.5 times
+    /// that, sharper but with the same shape and still visible pixels.
     pub resolution: UVec2,
     /// Replace `StandardMaterial`s spawned from glTF scenes with `Ps2Material`.
     pub convert_gltf_materials: bool,
@@ -95,7 +96,7 @@ pub struct Ps2RenderSettings {
 impl Default for Ps2RenderSettings {
     fn default() -> Self {
         Self {
-            resolution: UVec2::new(640, 448),
+            resolution: UVec2::new(960, 672),
             convert_gltf_materials: true,
             force_nearest_textures: true,
             mipmaps: true,
@@ -611,9 +612,9 @@ mod tests {
         let read = |args: &[&str]| {
             Ps2RenderSettings::from_args(args.iter().map(|a| a.to_string())).resolution
         };
-        let usual = UVec2::new(640, 448);
+        let usual = UVec2::new(960, 672);
         assert_eq!(read(&["game"]), usual);
-        assert_eq!(read(&["game", "--res", "960x672"]), UVec2::new(960, 672));
+        assert_eq!(read(&["game", "--res", "640x448"]), UVec2::new(640, 448));
         assert_eq!(read(&["game", "--res", "big"]), usual);
         assert_eq!(read(&["game", "--res", "0x0"]), usual);
     }

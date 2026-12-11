@@ -131,9 +131,10 @@ Give your own classes an `on_event` and they work with zones too.
 
 1. Model at real size (1 unit = 1 metre), origin on the floor, front facing -Y.
 2. **Light is worked out per vertex**, so cut long edges: about one vertex every
-   30 cm. A wall of two triangles can't show a shadow.
-3. Material: Principled BSDF with an Image Texture in Base Color. 128x128 is
-   plenty. Tiling textures work. An **Emission** colour with strength above 0
+   20 cm. A wall of two triangles can't show a shadow.
+3. Material: Principled BSDF with an Image Texture in Base Color. Use about 5
+   pixels per cm (512x512 for a metre of wall), and 10 for things the player
+   holds or reads. Tiling textures work. An **Emission** colour with strength above 0
    makes it glow, for neon and screens.
 4. Export glTF 2.0 (`.glb`) into `assets/models/`. Textures are packed into it.
 5. Editor: Content Browser > Refresh > **Place static**.
