@@ -1,0 +1,1212 @@
+//! Details: the settings of what's selected, or of the world if nothing is.
+//!
+//! The panel edits a copy of the main object's [`LevelObjectData`], the same
+//! data that's saved and undone. If it changed, the copy is applied to the object
+//! and the differences to the others that are selected. So a new setting needs a
+//! line in [`LevelObjectData`], a widget here and a line in [`copy_changes_to`].
+
+use bevy::{ecs::{system::SystemState, world::CommandQueue}, prelude::*};
+use bevy_egui::{egui, EguiContexts};
+use ps2_engine::{
+    anim::SkeletonBakeJob,
+    level::{apply_object, object_data, BlobShadowData, EnvironmentData, BUILTIN_CHECKER},
+    prelude::*,
+};
+use ron::{Number, Value};
+
+use crate::{
+    content::ContentKind,
+    outliner,
+    sound_ui::{sound_picker, sound_settings},
+    theme::{self, icons},
+    ui::{BottomTab, EditorState},
+};
+
+/// Files to choose from.
+struct Files {
+    sounds: Vec<String>,
+    textures: Vec<String>,
+    videos: Vec<String>,
+}
+
+pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
+    let Some(ctx) = contexts.get_mut(world).try_ctx_mut().cloned() else {
+        return; // window closed / not ready
+    };
+    // Drop what was despawned.
+    let all = world.resource::<EditorState>().selected.all().to_vec();
+    let alive: Vec<Entity> = all.iter().copied().filter(|e| world.get_entity(*e).is_ok()).collect();
+    let mut state = world.resource_mut::<EditorState>();
+    if alive != all {
+        state.selected.set(alive.iter().copied());
+    }
+    let mut find = std::mem::take(&mut state.details_search);
+    let content = &mut state.content;
+    let files = Files {
+        sounds: content.sounds(),
+        textures: content.files_of(ContentKind::Image),
+        videos: content.files_of(ContentKind::Video),
+    };
+
+    let main = alive.last().copied();
+    let before = main.and_then(|e| object_data(world.entity(e)));
+    let mut after = before.clone();
+    let environment = world.resource::<Ps2Environment>().clone();
+    let mut edited_environment = environment.clone();
+    let mut queue = CommandQueue::default();
+    let mut commands = Commands::new(&mut queue, world);
+
+    egui::SidePanel::right("details").default_width(320.0).min_width(240.0).resizable(true).show(&ctx, |ui| {
+        let Some(entity) = main else {
+            egui::ScrollArea::vertical().show(ui, |ui| world_settings(ui, &mut edited_environment));
+            return;
+        };
+        theme::panel_title(ui, "Details", |ui| {
+            if theme::icon_button(ui, icons::X, "Deselect").clicked() {
+                commands.queue(|world: &mut World| world.resource_mut::<EditorState>().selected.clear());
+            }
+            if theme::icon_button(ui, icons::TRASH, "Delete (Del)").clicked() {
+                let all = alive.clone();
+                commands.queue(move |world: &mut World| outliner::delete(world, &all));
+            }
+        });
+        let Some(object) = &mut after else {
+            part_of_model(ui, world, entity, &mut commands);
+            return;
+        };
+        header(ui, object, alive.len());
+        theme::search_field(ui, &mut find, "Search settings", f32::INFINITY);
+        ui.add_space(2.0);
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let mut panel = Panel { ui, find: find.trim().to_lowercase(), files: &files, shown: 0 };
+            panel.transform(object);
+            panel.shape(object);
+            panel.material(object);
+            panel.light(object);
+            panel.sound(object, entity, &mut commands);
+            panel.tv(object);
+            panel.sky(object);
+            panel.clouds(object);
+            panel.particles(object);
+            panel.physics(object, &mut commands);
+            panel.rendering(object);
+            panel.class(object, world.resource::<ActorRegistry>(), &mut commands);
+            panel.animation(object, world, entity, &mut commands);
+            if panel.shown == 0 {
+                ui.weak("No setting with that name");
+            }
+        });
+    });
+
+    queue.apply(world);
+    world.resource_mut::<EditorState>().details_search = find;
+    if EnvironmentData::from(&environment) != EnvironmentData::from(&edited_environment) {
+        *world.resource_mut::<Ps2Environment>() = edited_environment;
+    }
+    let (Some(entity), Some(before), Some(after)) = (main, before, after) else { return };
+    if before == after {
+        return;
+    }
+    for other in alive.iter().copied().filter(|e| *e != entity) {
+        let Some(old) = world.get_entity(other).ok().and_then(object_data) else { continue };
+        let mut new = old.clone();
+        copy_changes_to(&mut new, &before, &after);
+        if new != old {
+            set_object(world, other, &new);
+        }
+    }
+    set_object(world, entity, &after);
+}
+
+fn set_object(world: &mut World, entity: Entity, data: &LevelObjectData) {
+    if !apply_object(world, entity, data) {
+        world.resource_mut::<EditorState>().status = format!("{} can't change that way", data.name);
+    }
+}
+
+fn header(ui: &mut egui::Ui, object: &mut LevelObjectData, count: usize) {
+    if count > 1 {
+        ui.label(egui::RichText::new(format!("{count} objects")).font(theme::bold(15.0)));
+        let text = format!("Showing {}. What you change here changes in all of them.", object.name);
+        ui.label(egui::RichText::new(text).size(11.5).color(theme::TEXT_DIM));
+    } else {
+        let field = egui::TextEdit::singleline(&mut object.name)
+            .font(theme::bold(13.5))
+            .margin(egui::Margin::symmetric(8, 5))
+            .desired_width(f32::INFINITY);
+        ui.add(field);
+    }
+    ui.add_space(4.0);
+}
+
+/// Parts of a model can be looked at and posed, but not saved.
+fn part_of_model(ui: &mut egui::Ui, world: &World, entity: Entity, commands: &mut Commands) {
+    if let Some(name) = world.get::<Name>(entity) {
+        ui.label(egui::RichText::new(name.as_str()).font(theme::bold(13.5)));
+    }
+    ui.weak("Part of a model. Changes here aren't saved; change the model in Blender.");
+    let Some(old) = world.get::<Transform>(entity) else { return };
+    let mut new = *old;
+    theme::section(ui, "Transform", |ui| transform_rows(ui, &mut new));
+    if new != *old {
+        commands.entity(entity).insert(new);
+    }
+}
+
+/// A line of settings: label, widget, and an arrow to go back to the default.
+fn field<T: Clone + PartialEq>(
+    ui: &mut egui::Ui,
+    label: &str,
+    hint: &str,
+    value: &mut T,
+    default: &T,
+    widget: impl FnOnce(&mut egui::Ui, &mut T),
+) {
+    let label = ui.label(label);
+    if !hint.is_empty() {
+        label.on_hover_text(hint);
+    }
+    ui.horizontal(|ui| {
+        widget(ui, value);
+        if value != default {
+            let arrow = egui::RichText::new(icons::ARROW_COUNTER_CLOCKWISE).size(12.0).color(theme::TEXT_DIM);
+            if ui.add(egui::Button::new(arrow).frame(false)).on_hover_text("Back to normal").clicked() {
+                *value = default.clone();
+            }
+        }
+    });
+    ui.end_row();
+}
+
+fn number(value: &mut f32, speed: f64, range: std::ops::RangeInclusive<f32>) -> egui::DragValue<'_> {
+    egui::DragValue::new(value).speed(speed).range(range).max_decimals(3)
+}
+
+fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>) {
+    ui.spacing_mut().item_spacing.x = 3.0;
+    for (value, axis) in v.iter_mut().zip(["X ", "Y ", "Z "]) {
+        ui.add(number(value, speed, range.clone()).prefix(axis).max_decimals(2));
+    }
+}
+
+fn rgb(ui: &mut egui::Ui, color: &mut [f32]) {
+    if let Some(first) = color.first_chunk_mut::<3>() {
+        // It rounds the colour even if nobody touches it.
+        let mut new = *first;
+        if ui.color_edit_button_rgb(&mut new).changed() {
+            *first = new;
+        }
+    }
+}
+
+fn rgba(ui: &mut egui::Ui, color: &mut [f32; 4]) {
+    let mut new = *color;
+    if ui.color_edit_button_rgba_unmultiplied(&mut new).changed() {
+        *color = new;
+    }
+}
+
+/// A slider from nothing to everything.
+fn part(ui: &mut egui::Ui, value: &mut f32) {
+    ui.add(egui::Slider::new(value, 0.0..=1.0).max_decimals(2));
+}
+
+/// Buttons that fill in everything at once.
+fn presets<T>(ui: &mut egui::Ui, value: &mut T, presets: &[(&str, fn() -> T)]) {
+    ui.horizontal_wrapped(|ui| {
+        for (name, preset) in presets {
+            if ui.button(*name).on_hover_text("Fills in all settings below").clicked() {
+                *value = preset();
+            }
+        }
+    });
+}
+
+fn grid(ui: &mut egui::Ui, name: &str, rows: impl FnOnce(&mut egui::Ui)) {
+    egui::Grid::new(name).num_columns(2).min_col_width(84.0).spacing([8.0, 5.0]).show(ui, rows);
+}
+
+fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform) {
+    grid(ui, "transform", |ui| {
+        let any = f32::NEG_INFINITY..=f32::INFINITY;
+        let mut place = tf.translation.to_array();
+        field(ui, "Location", "", &mut place, &[0.0; 3], |ui, v| xyz(ui, v, 0.05, any.clone()));
+        tf.translation = place.into();
+
+        let (y, x, z) = tf.rotation.to_euler(EulerRot::YXZ);
+        // Without -0.0 and 89.99999.
+        let mut turn = [x, y, z].map(|a| (a.to_degrees() * 1000.0).round() / 1000.0 + 0.0);
+        let old = turn;
+        field(ui, "Rotation", "", &mut turn, &[0.0; 3], |ui, v| xyz(ui, v, 0.5, any.clone()));
+        if turn != old {
+            let [x, y, z] = turn.map(f32::to_radians);
+            tf.rotation = Quat::from_euler(EulerRot::YXZ, y, x, z);
+        }
+
+        let mut scale = tf.scale.to_array();
+        field(ui, "Scale", "", &mut scale, &[1.0; 3], |ui, v| xyz(ui, v, 0.01, any));
+        tf.scale = scale.into();
+    });
+}
+
+/// Chooses a file; `None` is nothing or the object's own.
+fn file_picker(ui: &mut egui::Ui, id: &str, none: &str, chosen: &mut Option<String>, files: &[String]) {
+    let short = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+    let text = match chosen.as_deref() {
+        None => egui::RichText::new(none),
+        Some(BUILTIN_CHECKER) => egui::RichText::new("Checker"),
+        Some(path) if files.iter().any(|f| f == path) => egui::RichText::new(short(path)),
+        Some(path) => egui::RichText::new(short(path)).color(egui::Color32::from_rgb(230, 120, 90)),
+    };
+    egui::ComboBox::from_id_salt(id).selected_text(text).width(150.0).height(340.0).show_ui(ui, |ui| {
+        ui.selectable_value(chosen, None, none);
+        for path in files {
+            ui.selectable_value(chosen, Some(path.clone()), short(path)).on_hover_text(path);
+        }
+    });
+}
+
+/// Ready-made settings for [`PhysicsProp`]: friction, bounciness, kilograms per
+/// cubic metre.
+const STUFF: [(&str, f32, f32, f32); 6] = [
+    ("Wood", 0.5, 0.15, 250.0),
+    ("Metal", 0.35, 0.1, 900.0),
+    ("Rubber", 1.0, 0.75, 300.0),
+    ("Cardboard", 0.5, 0.05, 40.0),
+    ("Glass", 0.3, 0.05, 500.0),
+    ("Ice", 0.03, 0.05, 900.0),
+];
+
+struct Panel<'a> {
+    ui: &'a mut egui::Ui,
+    /// Only sections with this in their name or words, lowercase.
+    find: String,
+    files: &'a Files,
+    shown: usize,
+}
+
+impl Panel<'_> {
+    /// `words`: what else the section can be found by.
+    fn section(&mut self, title: &str, words: &str, add: impl FnOnce(&mut egui::Ui, &Files)) {
+        if !self.find.is_empty() && !title.to_lowercase().contains(&self.find) && !words.contains(&self.find) {
+            return;
+        }
+        self.shown += 1;
+        theme::section(self.ui, title, |ui| add(ui, self.files));
+    }
+
+    fn transform(&mut self, object: &mut LevelObjectData) {
+        self.section("Transform", "location position rotation scale size", |ui, _| {
+            if object.locked {
+                ui.weak(format!("{}  Locked. Unlock it in the Outliner.", icons::LOCK_SIMPLE));
+                ui.disable();
+            }
+            let old = Transform::from(&object.transform);
+            let mut new = old;
+            transform_rows(ui, &mut new);
+            if new != old {
+                object.transform = (&new).into();
+            }
+        });
+    }
+
+    fn shape(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::Primitive { shape, .. } = &mut object.kind else { return };
+        self.section("Shape", "size radius height steps door window hole", |ui, _| {
+            let size = 0.01..=500.0;
+            grid(ui, "shape", |ui| {
+                ui.label("Shape");
+                egui::ComboBox::from_id_salt("shape_kind").selected_text(shape_name(shape)).show_ui(ui, |ui| {
+                    for new in shapes() {
+                        let same = std::mem::discriminant(shape) == std::mem::discriminant(&new);
+                        if ui.selectable_label(same, shape_name(&new)).clicked() && !same {
+                            *shape = new;
+                        }
+                    }
+                });
+                ui.end_row();
+                let mut row = |label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    ui.label(label);
+                    ui.horizontal(|ui| add(ui));
+                    ui.end_row();
+                };
+                let mut length = |label: &str, value: &mut f32| {
+                    row(label, &mut |ui| {
+                        ui.add(number(value, 0.02, 0.01..=500.0).suffix(" m"));
+                    });
+                };
+                match shape {
+                    Shape::Cuboid { size: s } | Shape::Ramp { size: s } => {
+                        row("Size", &mut |ui| xyz(ui, s, 0.02, size.clone()));
+                    }
+                    Shape::Plane { size: s, subdivisions } => {
+                        row("Size", &mut |ui| xyz(ui, s, 0.05, size.clone()));
+                        row("Detail", &mut |ui| {
+                            ui.add(egui::DragValue::new(subdivisions).range(0..=200))
+                                .on_hover_text("More points: smoother light and shadows");
+                        });
+                    }
+                    Shape::Sphere { radius } => length("Radius", radius),
+                    Shape::Capsule { radius, length: long } => {
+                        length("Radius", radius);
+                        length("Length", long);
+                    }
+                    Shape::Cylinder { radius, height } | Shape::Cone { radius, height } => {
+                        length("Radius", radius);
+                        length("Height", height);
+                    }
+                    Shape::Stairs { size: s, steps } => {
+                        row("Size", &mut |ui| xyz(ui, s, 0.02, size.clone()));
+                        row("Steps", &mut |ui| {
+                            ui.add(egui::DragValue::new(steps).speed(0.1).range(1..=64));
+                        });
+                    }
+                    Shape::Torus { radius, thickness } => {
+                        length("Radius", radius);
+                        length("Thickness", thickness);
+                    }
+                    Shape::Pipe { radius, thickness, height } => {
+                        length("Radius", radius);
+                        length("Thickness", thickness);
+                        length("Height", height);
+                    }
+                    Shape::WallWithHole { size: s, hole, sill } => {
+                        row("Size", &mut |ui| xyz(ui, s, 0.02, size.clone()));
+                        row("Opening", &mut |ui| xyz(ui, hole, 0.02, 0.0..=500.0));
+                        row("Starts at", &mut |ui| {
+                            ui.add(number(sill, 0.02, 0.0..=500.0).suffix(" m"))
+                                .on_hover_text("0 is a door, 0.9 a window");
+                        });
+                    }
+                }
+            });
+        });
+    }
+
+    fn material(&mut self, object: &mut LevelObjectData) {
+        let look = &mut object.look;
+        let normal = Look::default();
+        // A shape has its own colour and texture; a model gets another one.
+        let (color, texture, glow, none) = match &mut object.kind {
+            ObjectKind::Primitive { color, texture, glow, .. } => (color, texture, glow, "None"),
+            ObjectKind::Model { .. } => (&mut look.tint, &mut look.texture, &mut look.glow, "Its own"),
+            _ => return,
+        };
+        self.section("Material", "colour color texture tint tiling glow transparent see-through scroll", |ui, files| {
+            grid(ui, "material", |ui| {
+                field(ui, "Colour", "Multiplied with the texture", color, &normal.tint, |ui, c| rgb(ui, c));
+                field(ui, "See-through", "Needs no baked light: turn Static off for glass", &mut color[3], &1.0, |ui, a| {
+                    ui.add(egui::Slider::from_get_set(0.0..=100.0, |new| {
+                        if let Some(new) = new {
+                            *a = 1.0 - (new / 100.0) as f32;
+                        }
+                        f64::from((1.0 - *a) * 100.0)
+                    }).fixed_decimals(0).suffix("%"));
+                });
+                field(ui, "Texture", "Images in assets/. You can also drag one from the Content Browser onto the object", texture, &None, |ui, t| {
+                    file_picker(ui, "texture", none, t, &files.textures);
+                });
+                field(ui, "Tiling", "How often the texture repeats", &mut look.tiling, &normal.tiling, |ui, t| {
+                    xyz(ui, t, 0.02, 0.01..=200.0);
+                });
+                field(ui, "Moves", "Textures per second: water, a conveyor belt", &mut look.scroll, &normal.scroll, |ui, s| {
+                    xyz(ui, s, 0.01, -20.0..=20.0);
+                });
+                field(ui, "Glows", "Full brightness in the dark. Place a light next to it to light the room", glow, &false, |ui, g| {
+                    ui.checkbox(g, "");
+                });
+            });
+        });
+    }
+
+    fn light(&mut self, object: &mut LevelObjectData) {
+        let flicker = &mut object.flicker;
+        let title = match &object.kind {
+            ObjectKind::SpotLight { .. } => "Spot light",
+            ObjectKind::PointLight { .. } => "Point / tube light",
+            _ => return,
+        };
+        let kind = &mut object.kind;
+        self.section(title, "colour color intensity brightness range cone tube length shadows mobility baked dynamic flicker", |ui, _| {
+            grid(ui, "light", |ui| {
+                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, .. }
+                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, .. }) = kind
+                else {
+                    return;
+                };
+                field(ui, "Colour", "", color, &[1.0, 0.85, 0.6], |ui, c| rgb(ui, c));
+                field(ui, "Brightness", "", intensity, &1.5, |ui, v| {
+                    ui.add(number(v, 0.02, 0.0..=50.0));
+                });
+                field(ui, "Reach", "", range, &6.0, |ui, v| {
+                    ui.add(number(v, 0.05, 0.1..=500.0).suffix(" m"));
+                });
+                field(ui, "Flickers", "Only dynamic light can: choose Dynamic or Both", flicker, &false, |ui, v| {
+                    ui.checkbox(v, "");
+                });
+                field(ui, "Shadows", "Baked only. Off: a soft fill light that goes through everything", shadows, &true, |ui, v| {
+                    ui.checkbox(v, "");
+                });
+                let hint = "Baked: soft shadows, can't change while playing. Dynamic: can move, flicker and be switched, no shadows";
+                field(ui, "Mobility", hint, mode, &LightMobility::Baked, |ui, mode| {
+                    egui::ComboBox::from_id_salt("mobility").selected_text(format!("{mode:?}")).show_ui(ui, |ui| {
+                        for choice in [LightMobility::Baked, LightMobility::Dynamic, LightMobility::Both] {
+                            ui.selectable_value(mode, choice, format!("{choice:?}"));
+                        }
+                    });
+                });
+                // A light is a bulb, a tube or a cone.
+                match kind {
+                    ObjectKind::SpotLight { angle, .. } => field(ui, "Cone", "", angle, &35.0, |ui, v| {
+                        ui.add(number(v, 0.5, 1.0..=89.0).suffix("°"));
+                    }),
+                    ObjectKind::PointLight { length, .. } => {
+                        field(ui, "Tube length", "0 is a bulb. Along the X axis", length, &0.0, |ui, v| {
+                            ui.add(number(v, 0.02, 0.0..=50.0).suffix(" m"));
+                        });
+                    }
+                    _ => {}
+                }
+            });
+            ui.small("After changing a baked light: Bake lighting in the toolbar.");
+        });
+    }
+
+    fn sound(&mut self, object: &mut LevelObjectData, entity: Entity, commands: &mut Commands) {
+        let ObjectKind::Sound(source) = &mut object.kind else { return };
+        self.section("Sound", "volume pitch loop attenuation fade group", |ui, files| {
+            sound_settings(ui, source, &files.sounds, entity, commands);
+        });
+    }
+
+    fn tv(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::Tv { video } = &mut object.kind else { return };
+        self.section("TV", "video screen", |ui, files| {
+            grid(ui, "tv", |ui| {
+                field(ui, "Video", "Files in assets/", video, &None, |ui, v| {
+                    file_picker(ui, "video", "Test pattern", v, &files.videos);
+                });
+            });
+        });
+    }
+
+    fn sky(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::Sky(sky) = &mut object.kind else { return };
+        let words = "colour color horizon stars moon sun lightning haze fog picture texture skybox";
+        self.section("Sky", words, |ui, files| {
+            presets(ui, sky, &[
+                ("Night", Sky::night), ("Dusk", Sky::dusk), ("Day", Sky::day), ("Storm", Sky::storm),
+            ]);
+            let normal = Sky::default();
+            grid(ui, "sky", |ui| {
+                field(ui, "Above", "Multiplied with the picture, if there is one", &mut sky.top, &normal.top, |ui, c| rgb(ui, c));
+                field(ui, "Horizon", "", &mut sky.horizon, &normal.horizon, |ui, c| rgb(ui, c));
+                field(ui, "Below", "", &mut sky.ground, &normal.ground, |ui, c| rgb(ui, c));
+                field(ui, "Picture", "A panorama, twice as wide as high, instead of the colours", &mut sky.texture, &None, |ui, t| {
+                    file_picker(ui, "sky_picture", "None", t, &files.textures);
+                });
+                field(ui, "Turns", "The picture, in degrees per second", &mut sky.turn_speed, &0.0, |ui, v| {
+                    ui.add(number(v, 0.02, -90.0..=90.0).suffix("°/s"));
+                });
+                field(ui, "Stars", "", &mut sky.stars, &normal.stars, part);
+                field(ui, "Haze", "How much of the level's fog covers the horizon", &mut sky.haze, &normal.haze, part);
+                field(ui, "Lightning", "Flashes per minute", &mut sky.lightning, &normal.lightning, |ui, v| {
+                    ui.add(number(v, 0.1, 0.0..=60.0));
+                });
+            });
+            ui.add_space(4.0);
+            ui.strong("Moon or sun");
+            grid(ui, "disc", |ui| {
+                field(ui, "Colour", "", &mut sky.disc_color, &normal.disc_color, |ui, c| rgb(ui, c));
+                field(ui, "Size", "The real moon has 0.5°. 0 for none", &mut sky.disc_size, &normal.disc_size, |ui, v| {
+                    ui.add(number(v, 0.05, 0.0..=90.0).suffix("°"));
+                });
+                field(ui, "Glow", "", &mut sky.disc_glow, &normal.disc_glow, part);
+                field(ui, "Height", "Above the horizon", &mut sky.disc_height, &normal.disc_height, |ui, v| {
+                    ui.add(number(v, 0.3, -90.0..=90.0).suffix("°"));
+                });
+                field(ui, "Direction", "", &mut sky.disc_direction, &normal.disc_direction, |ui, v| {
+                    ui.add(number(v, 0.5, -360.0..=360.0).suffix("°"));
+                });
+            });
+            ui.small("This is only the picture of it. The light it gives is the Sun in the world settings: deselect everything.");
+        });
+    }
+
+    fn clouds(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::Clouds(clouds) = &mut object.kind else { return };
+        self.section("Clouds", "volumetric cover density wind height thickness colour color", |ui, _| {
+            presets(ui, clouds, &[
+                ("Night", Clouds::default), ("Day", Clouds::day), ("Storm", Clouds::storm),
+            ]);
+            let normal = Clouds::default();
+            grid(ui, "clouds", |ui| {
+                field(ui, "Cover", "How much of the sky", &mut clouds.cover, &normal.cover, part);
+                field(ui, "Density", "Low is mist", &mut clouds.density, &normal.density, |ui, v| {
+                    ui.add(egui::Slider::new(v, 0.0..=3.0).max_decimals(2));
+                });
+                field(ui, "Height", "Where they start", &mut clouds.height, &normal.height, |ui, v| {
+                    ui.add(number(v, 1.0, 1.0..=5000.0).suffix(" m"));
+                });
+                field(ui, "Thickness", "", &mut clouds.thickness, &normal.thickness, |ui, v| {
+                    ui.add(number(v, 1.0, 1.0..=2000.0).suffix(" m"));
+                });
+                field(ui, "Size", "Of one cloud, about", &mut clouds.size, &normal.size, |ui, v| {
+                    ui.add(number(v, 1.0, 1.0..=5000.0).suffix(" m"));
+                });
+                field(ui, "Wind", "Metres per second along X and Z", &mut clouds.wind, &normal.wind, |ui, v| {
+                    ui.add(number(&mut v[0], 0.1, -200.0..=200.0).prefix("X "));
+                    ui.add(number(&mut v[1], 0.1, -200.0..=200.0).prefix("Z "));
+                });
+                field(ui, "Lit side", "Where the moon or sun reaches them", &mut clouds.color, &normal.color, |ui, c| rgb(ui, c));
+                field(ui, "Dark side", "", &mut clouds.dark_color, &normal.dark_color, |ui, c| rgb(ui, c));
+                field(ui, "Quality", "More is smoother and slower", &mut clouds.steps, &normal.steps, |ui, v| {
+                    ui.add(egui::Slider::new(v, 4..=48));
+                });
+            });
+        });
+    }
+
+    fn particles(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::Particles(p) = &mut object.kind else { return };
+        let words = "rate life area speed spread gravity wind size colour color texture glow smoke fire rain dust sparks snow mist";
+        self.section("Particles", words, |ui, files| {
+            presets(ui, p, &[
+                ("Smoke", Particles::smoke), ("Dust", Particles::dust), ("Mist", Particles::mist),
+                ("Fire", Particles::fire), ("Sparks", Particles::sparks), ("Rain", Particles::rain),
+                ("Snow", Particles::snow),
+            ]);
+            let normal = Particles::default();
+            let range = |ui: &mut egui::Ui, v: &mut [f32; 2], least: f32, unit: &str| {
+                ui.add(number(&mut v[0], 0.01, least..=600.0).suffix(unit));
+                ui.label("to");
+                ui.add(number(&mut v[1], 0.01, least..=600.0).suffix(unit));
+            };
+            grid(ui, "particles", |ui| {
+                field(ui, "New ones", "Per second", &mut p.rate, &normal.rate, |ui, v| {
+                    ui.add(number(v, 0.5, 0.0..=3000.0).suffix(" /s"));
+                });
+                field(ui, "Live for", "Random between these", &mut p.life, &normal.life, |ui, v| range(ui, v, 0.02, " s"));
+                field(ui, "Area", "The box they appear in", &mut p.area, &normal.area, |ui, v| xyz(ui, v, 0.02, 0.0..=500.0));
+                field(ui, "Speed", "Metres per second", &mut p.speed, &normal.speed, |ui, v| xyz(ui, v, 0.02, -100.0..=100.0));
+                field(ui, "Spread", "Random extra speed", &mut p.spread, &normal.spread, |ui, v| {
+                    ui.add(number(v, 0.01, 0.0..=100.0));
+                });
+                field(ui, "Gravity", "1 falls like a stone, below 0 rises", &mut p.gravity, &normal.gravity, |ui, v| {
+                    ui.add(number(v, 0.01, -5.0..=5.0));
+                });
+                field(ui, "Drag", "Slows down by itself", &mut p.drag, &normal.drag, |ui, v| {
+                    ui.add(number(v, 0.01, 0.0..=20.0));
+                });
+                field(ui, "Wander", "Drifts around", &mut p.wander, &normal.wander, |ui, v| {
+                    ui.add(number(v, 0.01, 0.0..=20.0));
+                });
+                field(ui, "Size", "From the start to the end of its life", &mut p.size, &normal.size, |ui, v| range(ui, v, 0.0, " m"));
+                field(ui, "First colour", "", &mut p.color, &normal.color, rgba);
+                field(ui, "Last colour", "", &mut p.end_color, &normal.end_color, rgba);
+                field(ui, "Picture", "", &mut p.texture, &None, |ui, t| {
+                    file_picker(ui, "particle_picture", "Soft dot", t, &files.textures);
+                });
+                field(ui, "Streaks", "Stretched along their way, for rain", &mut p.streak, &normal.streak, |ui, v| {
+                    ui.add(number(v, 0.002, 0.0..=1.0).suffix(" s"));
+                });
+                field(ui, "Glows", "Off: the level's light falls on them", &mut p.glow, &normal.glow, |ui, v| {
+                    ui.checkbox(v, "");
+                });
+                field(ui, "Adds light", "Brightens what's behind it: fire, sparks", &mut p.add, &normal.add, |ui, v| {
+                    ui.checkbox(v, "");
+                });
+            });
+        });
+    }
+
+    fn physics(&mut self, object: &mut LevelObjectData, commands: &mut Commands) {
+        if !is_solid(&object.kind) {
+            return;
+        }
+        let size = match &object.kind {
+            ObjectKind::Primitive { shape, .. } => Some(volume(shape) * object.transform.scale.iter().product::<f32>().abs()),
+            _ => None,
+        };
+        let words = "simulate mass gravity friction bounce drag lock collision footsteps hit sound falls push";
+        self.section("Physics", words, |ui, files| {
+            let mut on = object.physics.is_some();
+            let hint = "Press Play and it falls, tumbles and can be pushed. Stop puts it back. Turns off Static";
+            if ui.checkbox(&mut on, "Simulate physics").on_hover_text(hint).changed() {
+                object.physics = on.then(PhysicsProp::default);
+                // Baked light would stay behind when it moves.
+                object.static_geometry &= !on;
+            }
+            let Some(prop) = &mut object.physics else {
+                let mut solid = !object.no_collision;
+                ui.checkbox(&mut solid, "Solid").on_hover_text("Off: you walk through it");
+                object.no_collision = !solid;
+                footsteps(ui, object, files, commands);
+                return;
+            };
+            let normal = PhysicsProp::default();
+            ui.horizontal(|ui| {
+                ui.label("Made of").on_hover_text("Fills in friction, bounciness and weight");
+                egui::ComboBox::from_id_salt("stuff").selected_text("Choose…").show_ui(ui, |ui| {
+                    for (name, friction, bounciness, weight) in STUFF {
+                        if ui.selectable_label(false, name).clicked() {
+                            (prop.friction, prop.bounciness) = (friction, bounciness);
+                            if let Some(size) = size {
+                                prop.mass = (size * weight).clamp(0.1, 10_000.0);
+                            }
+                        }
+                    }
+                });
+            });
+            grid(ui, "physics", |ui| {
+                field(ui, "Mass", "", &mut prop.mass, &normal.mass, |ui, v| {
+                    ui.add(number(v, 0.5, 0.1..=10_000.0).max_decimals(1).suffix(" kg"));
+                });
+                field(ui, "Gravity", "1 is normal, 0 floats, below 0 rises", &mut prop.gravity, &normal.gravity, |ui, v| {
+                    ui.add(number(v, 0.02, -10.0..=10.0));
+                });
+                field(ui, "Friction", "0 slides like ice, 1 grips like rubber", &mut prop.friction, &normal.friction, |ui, v| {
+                    ui.add(egui::Slider::new(v, 0.0..=1.5).max_decimals(2));
+                });
+                field(ui, "Bounciness", "1 bounces back as high as it fell", &mut prop.bounciness, &normal.bounciness, |ui, v| {
+                    ui.add(egui::Slider::new(v, 0.0..=1.0).max_decimals(2));
+                });
+                field(ui, "Drag", "Slows down by itself, as in water", &mut prop.drag, &normal.drag, |ui, v| {
+                    ui.add(number(v, 0.02, 0.0..=50.0));
+                });
+                field(ui, "Spin drag", "Stops turning by itself", &mut prop.spin_drag, &normal.spin_drag, |ui, v| {
+                    ui.add(number(v, 0.02, 0.0..=50.0));
+                });
+                let axes = |ui: &mut egui::Ui, v: &mut [bool; 3]| {
+                    for (on, axis) in v.iter_mut().zip(["X", "Y", "Z"]) {
+                        ui.toggle_value(on, axis);
+                    }
+                };
+                field(ui, "Can't move", "Along these directions of the world", &mut prop.lock_move, &normal.lock_move, axes);
+                field(ui, "Can't turn", "Around these directions of the world", &mut prop.lock_turn, &normal.lock_turn, axes);
+                field(ui, "Starts with", "Metres per second when play starts", &mut prop.start_speed, &normal.start_speed, |ui, v| {
+                    xyz(ui, v, 0.05, -100.0..=100.0);
+                });
+                field(ui, "Waits", "Hangs still until something touches it", &mut prop.waits, &false, |ui, v| {
+                    ui.checkbox(v, "until touched");
+                });
+                field(ui, "Precise", "Never goes through thin walls, however fast it is", &mut prop.precise, &false, |ui, v| {
+                    ui.checkbox(v, "for fast things");
+                });
+                field(ui, "Hit sound", "Louder the harder it hits", &mut prop.hit_sound, &String::new(), |ui, v| {
+                    sound_picker(ui, "hit", v, &files.sounds, commands);
+                });
+            });
+            footsteps(ui, object, files, commands);
+        });
+    }
+
+    fn rendering(&mut self, object: &mut LevelObjectData) {
+        let solid = has_surface(&object.kind);
+        self.section("Rendering", "static baked blob shadow hidden in game visible", |ui, _| {
+            if solid {
+                let mut on = object.static_geometry;
+                let hint = "For things that never move: gets soft baked light and casts shadows. Turns off physics";
+                if ui.checkbox(&mut on, "Static").on_hover_text(hint).changed() {
+                    object.static_geometry = on;
+                    if on {
+                        object.physics = None;
+                    }
+                }
+                let normal = BlobShadow::default();
+                let (radius, opacity, max_distance) = (normal.radius, normal.opacity, normal.max_distance);
+                let normal = BlobShadowData { radius, opacity, max_distance };
+                let mut on = object.blob_shadow.is_some();
+                let hint = "A round shadow on the floor below it, for things that move";
+                if ui.checkbox(&mut on, "Blob shadow").on_hover_text(hint).changed() {
+                    object.blob_shadow = on.then_some(normal);
+                }
+                if let Some(blob) = &mut object.blob_shadow {
+                    grid(ui, "blob", |ui| {
+                        field(ui, "Radius", "", &mut blob.radius, &normal.radius, |ui, v| {
+                            ui.add(number(v, 0.01, 0.05..=20.0).suffix(" m"));
+                        });
+                        field(ui, "Darkness", "", &mut blob.opacity, &normal.opacity, |ui, v| {
+                            ui.add(egui::Slider::new(v, 0.0..=1.0).max_decimals(2));
+                        });
+                    });
+                }
+            }
+            ui.checkbox(&mut object.hidden_in_game, "Hidden in game")
+                .on_hover_text("Only shows while editing. Still solid: an invisible wall");
+        });
+    }
+
+    fn class(&mut self, object: &mut LevelObjectData, classes: &ActorRegistry, commands: &mut Commands) {
+        self.section("Actor class", "game code behaviour door zone event", |ui, files| {
+            actor_settings(ui, classes, &mut object.actor, &files.sounds, commands);
+        });
+    }
+
+    fn animation(&mut self, object: &mut LevelObjectData, world: &World, entity: Entity, commands: &mut Commands) {
+        let Some(library) = world.get::<AnimationLibrary>(entity) else { return };
+        let ObjectKind::Model { autoplay, .. } = &mut object.kind else { return };
+        self.section("Animation", "clip play bake skeleton", |ui, _| {
+            if library.player.is_none() {
+                ui.label("Waiting for the skeleton to spawn...");
+            }
+            if let Some(clip) = autoplay {
+                ui.label(format!("Starts with {clip}"));
+            }
+            let busy = world.contains_resource::<SkeletonBakeJob>();
+            for name in library.clip_names() {
+                ui.horizontal(|ui| {
+                    ui.label(&name);
+                    if ui.button("Play").clicked() {
+                        commands.entity(entity).insert(PlayAnimation::looping(name.clone()));
+                    }
+                    let bake = ui.add_enabled(!busy, egui::Button::new("Bake → Sequencer"));
+                    if !bake.on_hover_text("Sample this clip into editable per-bone keyframes").clicked() {
+                        return;
+                    }
+                    let job = SkeletonBakeJob::start(library, &name, world.resource::<Assets<AnimationClip>>(), 30.0);
+                    commands.queue(move |world: &mut World| {
+                        let started = job.is_some();
+                        if let Some(job) = job {
+                            world.insert_resource(job);
+                        }
+                        let mut state = world.resource_mut::<EditorState>();
+                        if started {
+                            state.bottom_tab = BottomTab::Sequencer;
+                            state.status = format!("Baking {name}...");
+                        } else {
+                            state.status = "Clip not ready yet".into();
+                        }
+                    });
+                });
+            }
+        });
+    }
+}
+
+fn footsteps(ui: &mut egui::Ui, object: &mut LevelObjectData, files: &Files, commands: &mut Commands) {
+    ui.horizontal(|ui| {
+        ui.label("Footsteps").on_hover_text("The sound of walking on it");
+        sound_picker(ui, "footsteps", &mut object.footsteps, &files.sounds, commands);
+    });
+}
+
+/// Things with collision.
+fn is_solid(kind: &ObjectKind) -> bool {
+    matches!(kind, ObjectKind::Primitive { .. } | ObjectKind::Model { .. } | ObjectKind::Tv { .. })
+}
+
+/// Also people and the player.
+fn has_surface(kind: &ObjectKind) -> bool {
+    is_solid(kind) || matches!(kind, ObjectKind::Player | ObjectKind::Mannequin)
+}
+
+/// One of each shape, in their usual size.
+pub fn shapes() -> [Shape; 11] {
+    [
+        Shape::Cuboid { size: [1.0; 3] },
+        Shape::Plane { size: [10.0, 10.0], subdivisions: 19 },
+        Shape::Sphere { radius: 0.5 },
+        Shape::Cylinder { radius: 0.5, height: 1.0 },
+        Shape::Capsule { radius: 0.3, length: 1.0 },
+        Shape::Cone { radius: 0.5, height: 1.0 },
+        Shape::Torus { radius: 0.5, thickness: 0.2 },
+        Shape::Pipe { radius: 0.5, thickness: 0.06, height: 1.0 },
+        Shape::Ramp { size: [1.5, 1.0, 2.0] },
+        Shape::Stairs { size: [1.2, 1.8, 2.5], steps: 10 },
+        Shape::WallWithHole { size: [3.0, 2.7, 0.1], hole: [0.9, 2.05], sill: 0.0 },
+    ]
+}
+
+pub fn shape_name(shape: &Shape) -> &'static str {
+    match shape {
+        Shape::Cuboid { .. } => "Cube",
+        Shape::Plane { .. } => "Plane",
+        Shape::Sphere { .. } => "Sphere",
+        Shape::Cylinder { .. } => "Cylinder",
+        Shape::Capsule { .. } => "Capsule",
+        Shape::Cone { .. } => "Cone",
+        Shape::Torus { .. } => "Ring",
+        Shape::Pipe { .. } => "Pipe",
+        Shape::Ramp { .. } => "Ramp",
+        Shape::Stairs { .. } => "Stairs",
+        Shape::WallWithHole { .. } => "Wall with opening",
+    }
+}
+
+/// Cubic metres, about.
+fn volume(shape: &Shape) -> f32 {
+    use std::f32::consts::PI;
+    match *shape {
+        Shape::Cuboid { size: [x, y, z] } => x * y * z,
+        Shape::Plane { .. } => 0.0,
+        Shape::Sphere { radius: r } => 4.0 / 3.0 * PI * r.powi(3),
+        Shape::Cylinder { radius: r, height } => PI * r * r * height,
+        Shape::Capsule { radius: r, length } => PI * r * r * length + 4.0 / 3.0 * PI * r.powi(3),
+        Shape::Cone { radius: r, height } => PI * r * r * height / 3.0,
+        Shape::Torus { radius, thickness } => 2.0 * PI * radius * PI * (thickness / 2.0).powi(2),
+        Shape::Pipe { radius, thickness, height } => {
+            PI * (radius.powi(2) - (radius - thickness).max(0.0).powi(2)) * height
+        }
+        Shape::Ramp { size: [x, y, z] } | Shape::Stairs { size: [x, y, z], .. } => x * y * z / 2.0,
+        Shape::WallWithHole { size: [x, y, z], hole: [w, h], .. } => (x * y - w * h).max(0.0) * z,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Several objects at once
+// ---------------------------------------------------------------------------
+
+/// Copies each of these fields that was edited.
+macro_rules! copy_changes {
+    ($to:expr, $before:expr, $after:expr, $($field:ident)*) => {
+        {$(if $before.$field != $after.$field {
+            $to.$field = $after.$field.clone();
+        })*}
+    };
+}
+
+/// Does to `to` what was done to the main object. What it doesn't have (a lamp
+/// has no physics) stays as it is.
+fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &LevelObjectData) {
+    if !to.locked && before.transform != after.transform {
+        let moved = move_along((&to.transform).into(), (&before.transform).into(), (&after.transform).into());
+        to.transform = (&moved).into();
+    }
+    copy_kind_changes(&mut to.kind, &before.kind, &after.kind);
+    copy_changes!(to, before, after, flicker hidden_in_game);
+    if has_surface(&to.kind) {
+        copy_changes!(to, before, after, static_geometry blob_shadow);
+    }
+    if is_solid(&to.kind) {
+        copy_changes!(to, before, after, footsteps no_collision);
+        match (&mut to.physics, &before.physics, &after.physics) {
+            (Some(to), Some(before), Some(after)) => copy_changes!(
+                to, before, after,
+                mass gravity friction bounciness drag spin_drag lock_move lock_turn waits start_speed precise hit_sound
+            ),
+            (_, Some(_), Some(_)) => {}
+            (to, before, after) if before != after => to.clone_from(after),
+            _ => {}
+        }
+        if to.physics.is_some() {
+            to.static_geometry = false;
+        }
+        copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow);
+    }
+    if before.actor != after.actor {
+        to.actor = actor_changes(to.actor.as_ref(), before.actor.as_ref(), after.actor.as_ref());
+    }
+}
+
+fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKind) {
+    use ObjectKind::*;
+    /// The same, for fields that are matched out of an enum.
+    macro_rules! copy {
+        ($($to:ident $before:ident $after:ident),*) => {
+            {$(if $before != $after { $to.clone_from($after); })*}
+        };
+    }
+    if let (
+        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, .. }
+        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, .. },
+        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, .. }
+        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, .. },
+        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, .. }
+        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, .. },
+    ) = (&mut *to, before, after)
+    {
+        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1);
+    }
+    match (to, before, after) {
+        (PointLight { length: l, .. }, PointLight { length: l0, .. }, PointLight { length: l1, .. }) => {
+            copy!(l l0 l1);
+        }
+        (SpotLight { angle: a, .. }, SpotLight { angle: a0, .. }, SpotLight { angle: a1, .. }) => {
+            copy!(a a0 a1);
+        }
+        (Sound(to), Sound(before), Sound(after)) => copy_changes!(
+            to, before, after,
+            sound volume pitch vary_volume vary_pitch looping pause auto_play fade bus attenuation
+        ),
+        (
+            Primitive { shape: s, color: c, texture: t, glow: g, .. },
+            Primitive { shape: s0, color: c0, texture: t0, glow: g0, .. },
+            Primitive { shape: s1, color: c1, texture: t1, glow: g1, .. },
+        ) => copy!(s s0 s1, c c0 c1, t t0 t1, g g0 g1),
+        (Sky(to), Sky(before), Sky(after)) => copy_changes!(
+            to, before, after,
+            top horizon ground texture turn_speed stars disc_color disc_size disc_glow disc_height disc_direction
+            haze lightning
+        ),
+        (Clouds(to), Clouds(before), Clouds(after)) => copy_changes!(
+            to, before, after,
+            height thickness cover density size wind color dark_color steps
+        ),
+        (Particles(to), Particles(before), Particles(after)) => copy_changes!(
+            to, before, after,
+            rate life area speed spread gravity drag wander size color end_color texture glow add streak
+        ),
+        (Tv { video: v }, Tv { video: v0 }, Tv { video: v1 }) => copy!(v v0 v1),
+        _ => {}
+    }
+}
+
+/// Moves `other` just as far as the main object, and sets the turn and size that
+/// were edited.
+fn move_along(mut other: Transform, before: Transform, after: Transform) -> Transform {
+    other.translation += after.translation - before.translation;
+    if after.rotation != before.rotation {
+        other.rotation = after.rotation;
+    }
+    for axis in 0..3 {
+        if after.scale[axis] != before.scale[axis] {
+            other.scale[axis] = after.scale[axis];
+        }
+    }
+    other
+}
+
+/// What another object's class becomes after editing the main one's from
+/// `before` to `after`. Objects of a different class keep it, unless the class
+/// itself was changed.
+fn actor_changes(
+    old: Option<&ActorData>,
+    before: Option<&ActorData>,
+    after: Option<&ActorData>,
+) -> Option<ActorData> {
+    let class = |actor: Option<&ActorData>| actor.map(|a| a.class.clone());
+    let (Some(before), Some(after)) = (before, after.filter(|_| class(before) == class(after))) else {
+        return after.cloned();
+    };
+    let mut new = old.cloned()?;
+    if new.class != after.class {
+        return Some(new);
+    }
+    for name in before.fields.keys().chain(after.fields.keys()) {
+        if before.fields.get(name) != after.fields.get(name) {
+            match after.fields.get(name) {
+                Some(value) => new.fields.insert(name.clone(), value.clone()),
+                None => new.fields.remove(name),
+            };
+        }
+    }
+    Some(new)
+}
+
+/// Class picker and the class's fields. Only fields that differ from the
+/// defaults are stored; the arrow resets one.
+///
+/// Text fields with "sound" in their name get a list of the sounds in `assets/`.
+fn actor_settings(
+    ui: &mut egui::Ui,
+    classes: &ActorRegistry,
+    actor: &mut Option<ActorData>,
+    sounds: &[String],
+    commands: &mut Commands,
+) {
+    let current = actor.as_ref().map_or("None", |a| a.class.as_str()).to_owned();
+    egui::ComboBox::from_id_salt("actor_class")
+        .selected_text(&current)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(actor.is_none(), "None").clicked() {
+                *actor = None;
+            }
+            for name in classes.0.keys() {
+                if ui.selectable_label(*name == current, name).clicked() && *name != current {
+                    *actor = Some(ActorData::new(name));
+                }
+            }
+        });
+    let Some(actor) = actor else { return };
+    let Some(class) = classes.0.get(&actor.class) else {
+        ui.colored_label(
+            egui::Color32::from_rgb(230, 120, 90),
+            "This class doesn't exist. Was it renamed, or not registered with add_actor?",
+        );
+        return;
+    };
+    egui::Grid::new("actor_fields").num_columns(3).show(ui, |ui| {
+        for (name, default) in &class.defaults {
+            let mut value = actor.fields.get(name).unwrap_or(default).clone();
+            ui.label(name.replace('_', " "));
+            let changed = match &mut value {
+                Value::Bool(b) => ui.checkbox(b, "").changed(),
+                Value::String(text) if name.contains("sound") => {
+                    sound_picker(ui, name, text, sounds, commands)
+                }
+                Value::String(text) => {
+                    ui.add(egui::TextEdit::singleline(text).desired_width(130.0)).changed()
+                }
+                Value::Number(number) => {
+                    // Keep whole numbers whole: the field may be an integer.
+                    let is_whole = matches!(default, Value::Number(Number::Integer(_)));
+                    let mut n = number.into_f64();
+                    let field = egui::DragValue::new(&mut n);
+                    let field = if is_whole { field.fixed_decimals(0) } else { field.speed(0.05) };
+                    let changed = ui.add(field).changed();
+                    *number = if is_whole {
+                        Number::Integer(n.round() as i64)
+                    } else {
+                        Number::new((n * 1000.0).round() / 1000.0)
+                    };
+                    changed
+                }
+                _ => {
+                    ui.weak("set in code");
+                    false
+                }
+            };
+            if changed {
+                actor.fields.insert(name.clone(), value);
+            }
+            if actor.fields.contains_key(name) && ui.small_button("↺").clicked() {
+                actor.fields.remove(name);
+            }
+            ui.end_row();
+        }
+    });
+}
+
+fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64) -> bool {
+    let before = *v;
+    ui.label(label);
+    ui.horizontal(|ui| {
+        let mut axes = v.to_array();
+        xyz(ui, &mut axes, speed, f32::NEG_INFINITY..=f32::INFINITY);
+        *v = axes.into();
+    });
+    ui.end_row();
+    *v != before
+}
+
+fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color) {
+    let s = color.to_srgba();
+    let mut value = [s.red, s.green, s.blue];
+    ui.label(label);
+    if ui.color_edit_button_rgb(&mut value).changed() {
+        *color = Color::srgb(value[0], value[1], value[2]);
+    }
+    ui.end_row();
+}
+
+fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
+    theme::panel_title(ui, "World Settings", |_| ());
+    ui.small("Select something in the Outliner to edit it.");
+    ui.separator();
+    egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
+        color_row(ui, "Ambient", &mut env.ambient_color);
+        ui.label("Ambient intensity");
+        ui.add(egui::Slider::new(&mut env.ambient_intensity, 0.0..=2.0));
+        ui.end_row();
+
+        color_row(ui, "Sun", &mut env.sun_color);
+        ui.label("Sun intensity");
+        ui.add(egui::Slider::new(&mut env.sun_intensity, 0.0..=3.0));
+        ui.end_row();
+        let mut dir = env.sun_direction;
+        if vec3_row(ui, "Sun direction", &mut dir, 0.01) {
+            env.sun_direction = dir;
+        }
+
+        ui.label("Fog");
+        ui.checkbox(&mut env.fog_enabled, "enabled");
+        ui.end_row();
+        color_row(ui, "Fog colour", &mut env.fog_color);
+        ui.label("Fog start / end");
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut env.fog_start).speed(0.2));
+            ui.add(egui::DragValue::new(&mut env.fog_end).speed(0.2));
+        });
+        ui.end_row();
+
+        ui.label("Colour levels");
+        ui.add(egui::Slider::new(&mut env.color_levels, 0.0..=255.0))
+            .on_hover_text("31 = 16-bit RGB555 like the PS2 framebuffer, 0 = off");
+        ui.end_row();
+        ui.label("Dither");
+        ui.checkbox(&mut env.dither, "4x4 ordered");
+        ui.end_row();
+    });
+    ui.small("Sun and ambient light everything at once. For full control set both to 0 and place lights.");
+    ui.small("Changes affect baked meshes after a re-bake.");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lamp(name: &str, intensity: f32, range: f32) -> LevelObjectData {
+        let (color, mode) = ([1.0; 3], LightMobility::Baked);
+        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true };
+        LevelObjectData::new(name, Transform::from_xyz(1.0, 0.0, 0.0), kind)
+    }
+
+    fn cube() -> LevelObjectData {
+        let shape = Shape::Cuboid { size: [1.0; 3] };
+        let (color, texture) = ([1.0; 4], None);
+        let kind = ObjectKind::Primitive { shape, color, texture, vertex_color_is_lighting: true, glow: false };
+        LevelObjectData::new("Cube", Transform::from_xyz(5.0, 1.0, 0.0), kind)
+    }
+
+    #[test]
+    fn others_only_take_over_what_was_edited() {
+        let (before, mut after) = (lamp("A", 1.0, 5.0), lamp("A", 2.0, 5.0));
+        after.transform.translation[1] = 3.0;
+        after.transform.scale[1] = 2.0;
+        let mut other = lamp("B", 7.0, 9.0);
+        other.transform.scale = [4.0; 3];
+        copy_changes_to(&mut other, &before, &after);
+        let mut expected = lamp("B", 2.0, 9.0);
+        expected.transform.translation = [1.0, 3.0, 0.0];
+        expected.transform.scale = [4.0, 2.0, 4.0];
+        assert_eq!(other, expected);
+        // A cube only moves along.
+        let mut other = cube();
+        copy_changes_to(&mut other, &before, &after);
+        assert_eq!(other.transform.translation, [5.0, 4.0, 0.0]);
+        assert_eq!(other.kind, cube().kind);
+    }
+
+    #[test]
+    fn physics_of_others() {
+        let mut after = cube();
+        after.physics = Some(PhysicsProp::default());
+        let (mut other, mut light) = (cube().with_static(), lamp("A", 1.0, 1.0));
+        copy_changes_to(&mut other, &cube(), &after);
+        copy_changes_to(&mut light, &cube(), &after);
+        assert!(other.physics.is_some() && !other.static_geometry);
+        assert!(light.physics.is_none());
+
+        let before = after.clone();
+        after.physics.as_mut().unwrap().friction = 0.1;
+        other.physics.as_mut().unwrap().mass = 99.0;
+        copy_changes_to(&mut other, &before, &after);
+        let expected = PhysicsProp { mass: 99.0, friction: 0.1, ..default() };
+        assert_eq!(other.physics, Some(expected));
+        // One without physics doesn't get it from a change of friction.
+        let mut other = cube();
+        copy_changes_to(&mut other, &before, &after);
+        assert_eq!(other.physics, None);
+    }
+
+    #[test]
+    fn classes_of_others() {
+        let door = |fields: &[(&str, &str)]| {
+            let mut door = ActorData::new("Door");
+            fields.iter().for_each(|(name, value)| door.set(name, value).unwrap());
+            door
+        };
+        let (before, after) = (door(&[("speed", "1")]), door(&[("speed", "2")]));
+        let edit = |old: Option<&ActorData>| actor_changes(old, Some(&before), Some(&after));
+        // The other door stays locked, and a switch stays a switch.
+        let expected = door(&[("locked", "true"), ("speed", "2")]);
+        assert_eq!(edit(Some(&door(&[("locked", "true")]))), Some(expected));
+        let switch = ActorData::new("Switch");
+        assert_eq!(edit(Some(&switch)), Some(switch.clone()));
+        assert_eq!(edit(None), None);
+        // Choosing or removing a class does it to all.
+        assert_eq!(actor_changes(None, None, Some(&after)), Some(after.clone()));
+        assert_eq!(actor_changes(Some(&switch), Some(&before), None), None);
+    }
+}

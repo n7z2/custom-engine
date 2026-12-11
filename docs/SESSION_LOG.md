@@ -5,6 +5,29 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 17, object settings, Add menu, sky, clouds, particles
+
+**Done**
+- New plans: `roadmap/OBJECTS.md` (what can be set on an object) and `roadmap/WORLD.md`
+  (what can be added to a level).
+- `details.rs`: edits a copy of `LevelObjectData` and applies it, so undo, saving and
+  several objects work for every setting. Search, back to the default.
+- Physics settings, Solid, Hidden in game, `look.rs` (colour, texture, tiling, glow),
+  shapes that can be changed after placing. New shapes, also stairs and walls with an
+  opening.
+- `render/sky.rs`: sky and volumetric clouds. `particles.rs`: smoke, fire, rain…
+- `add.rs`: the Add menu, also in the toolbar. `--camera x,y,z,turn,tilt` for pictures.
+
+**Unverified / limits**
+- Checked in WSL with pictures and a simulated mouse, not by hand on Windows. Speed of
+  clouds on a real graphics card not measured; Clouds > Quality lowers it.
+- Hit sounds were never listened to.
+- Rain falls through roofs. The sky's moon gives no light; that's the Sun in the world
+  settings.
+
+**Next**
+- Sound 3: reverb and ambience zones.
+
 ## 2026-12-11: Session 16, several objects, hide and lock, unsaved work
 
 **Done**

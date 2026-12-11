@@ -21,7 +21,9 @@ pub mod character;
 pub mod demo;
 pub mod flashlight;
 pub mod level;
+pub mod look;
 pub mod object_light;
+pub mod particles;
 pub mod physics;
 pub mod player;
 pub mod prefab;
@@ -68,7 +70,7 @@ impl Plugin for Ps2EnginePlugin {
             player::PlayerPlugin,
             flashlight::FlashlightPlugin,
             object_light::ObjectLightPlugin,
-            level::LevelPlugin,
+            (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin),
         ))
         .add_plugins(sound::SoundPlugin::default());
     }
@@ -131,19 +133,22 @@ pub mod prelude {
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
     pub use crate::flashlight::Flashlight;
+    pub use crate::look::Look;
     pub use crate::prefab::{Prefab, PREFAB_EXTENSION};
     pub use crate::level::{
-        Folder, HiddenInEditor, LevelFolders, ListOrder, Locked,
+        Folder, HiddenInEditor, HiddenInGame, LevelFolders, ListOrder, Locked, NoCollision,
         level_path, spawn_object, CurrentLevel, Level, LevelCommand, LevelObject, LevelObjectData,
         ObjectKind, Shape, LEVEL_EXTENSION,
     };
+    pub use crate::particles::Particles;
     pub use crate::physics::PhysicsProp;
     pub use crate::player::{PlayerCamera, PlayerController, ViewMode};
     pub use crate::render::{
         ps2_camera, KeepStandardMaterial, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,
         Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2SpotLight,
     };
-    pub use crate::shadows::{BlobShadow, BlobShadowDecal};
+    pub use crate::render::sky::{Clouds, Sky};
+    pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};
     pub use crate::sound::{
         Attenuation, FalloffCurve, Footsteps, SoundBus, SoundPlace, SoundShape, SoundSource, SoundVolumes,
     };

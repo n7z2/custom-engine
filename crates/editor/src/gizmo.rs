@@ -137,12 +137,12 @@ pub fn process_viewport_pick(
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     parents: Query<&ChildOf>,
     lights: Query<
-        (Entity, &GlobalTransform),
-        (Or<(With<Ps2PointLight>, With<SoundSource>)>, Without<HiddenInEditor>, Without<Locked>),
+        (Entity, &GlobalTransform, &LevelObject),
+        (Without<HiddenInEditor>, Without<Locked>),
     >,
     locked: Query<&Name, With<Locked>>,
     keys: Res<ButtonInput<KeyCode>>,
-    ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
+    ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
 ) {
     let Some(pixel) = state.pending_pick.take() else {
         return;
@@ -155,11 +155,11 @@ pub fn process_viewport_pick(
         None if adding(&keys) => {}
         entity => state.selected.set(entity),
     };
-    // Lights and sounds have no mesh: click their shape.
+    // These have no mesh: click their shape.
     let light = lights
         .iter()
-        .filter(|_| !state.game_view)
-        .filter_map(|(light, at)| {
+        .filter(|(_, _, object)| !state.game_view && only_lines(&object.0))
+        .filter_map(|(light, at, _)| {
             let on_screen = camera.world_to_viewport(cam_global, at.translation()).ok()?;
             Some((light, on_screen.distance(pixel)))
         })
@@ -211,7 +211,7 @@ pub fn process_viewport_box(
     parents: Query<&ChildOf>,
     bounds: Query<(&Aabb, &GlobalTransform)>,
     keys: Res<ButtonInput<KeyCode>>,
-    ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
+    ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
 ) {
     let Some(area) = state.pending_box.take() else { return };
     let Ok((camera, cam_global)) = cameras.single() else { return };
@@ -262,7 +262,7 @@ pub fn drop_to_floor(
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     bounds: Query<(&Aabb, &GlobalTransform)>,
-    ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
+    ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
 ) {
     if !std::mem::take(&mut state.drop_to_floor) {
         return;
@@ -377,6 +377,46 @@ pub fn draw_lights(
             for place in [at - end, at + end] {
                 gizmos.sphere(Isometry3d::from_translation(place), light.range, color.with_alpha(0.25));
             }
+        }
+    }
+}
+
+/// Has no mesh, only lines in the editor.
+fn only_lines(kind: &ObjectKind) -> bool {
+    matches!(
+        kind,
+        ObjectKind::PointLight { .. }
+            | ObjectKind::SpotLight { .. }
+            | ObjectKind::Sound(_)
+            | ObjectKind::Particles(_)
+            | ObjectKind::Empty
+    )
+}
+
+/// Where particles come from, and where objects without any shape are.
+pub fn draw_markers(
+    state: Res<EditorState>,
+    mut gizmos: Gizmos<LightShapes>,
+    objects: Query<(Entity, &LevelObject, &GlobalTransform), Without<HiddenInEditor>>,
+) {
+    if state.game_view {
+        return;
+    }
+    for (entity, object, global) in &objects {
+        let selected = state.selected.contains(entity);
+        let alpha = if selected { 1.0 } else { 0.5 };
+        let (color, area) = match &object.0 {
+            ObjectKind::Particles(particles) => (Color::srgba(0.93, 0.67, 0.86, alpha), Some(particles.area)),
+            ObjectKind::Empty => (Color::srgba(0.77, 0.53, 0.94, alpha), None),
+            _ => continue,
+        };
+        let at = global.translation();
+        for axis in Vec3::AXES {
+            gizmos.line(at - axis * 0.12, at + axis * 0.12, color);
+        }
+        if let Some(area) = area.filter(|_| selected) {
+            let area = Transform::from_scale(Vec3::from(area).max(Vec3::splat(0.01)));
+            gizmos.cuboid(global.mul_transform(area), color);
         }
     }
 }

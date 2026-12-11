@@ -33,6 +33,8 @@ pub mod kind {
     pub const SOUND: Color32 = Color32::from_rgb(78, 200, 172);
     pub const CHARACTER: Color32 = Color32::from_rgb(232, 128, 112);
     pub const EVENT: Color32 = Color32::from_rgb(196, 134, 240);
+    pub const SKY: Color32 = Color32::from_rgb(134, 176, 250);
+    pub const EFFECT: Color32 = Color32::from_rgb(236, 170, 220);
     pub const IMAGE: Color32 = Color32::from_rgb(214, 110, 140);
     pub const LEVEL: Color32 = Color32::from_rgb(240, 150, 80);
 }

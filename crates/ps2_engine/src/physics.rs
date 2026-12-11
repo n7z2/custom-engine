@@ -13,8 +13,9 @@
 //! `SpatialQuery`, once [`CollisionReady::is_ready`].
 
 use avian3d::prelude::{
-    AngularVelocity, Collider, ColliderDensity, ComputeMassProperties3d, ExternalImpulse,
-    LinearVelocity, Physics, PhysicsPlugins, PhysicsTime, Position, RigidBody, Rotation,
+    AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderDensity, ComputeMassProperties3d,
+    ExternalImpulse, Friction, GravityScale, LinearDamping, LinearVelocity, LockedAxes, Physics,
+    PhysicsPlugins, PhysicsTime, Position, Restitution, RigidBody, Rotation, SweptCcd,
     TransformInterpolation, TrimeshFlags,
 };
 use bevy::{
@@ -29,8 +30,9 @@ use crate::{
     actor::StopSet,
     anim::AnimatedModel,
     character::Character,
-    level::{LevelObject, ObjectKind, Shape},
-    shadows::BlobShadowDecal,
+    level::{LevelObject, NoCollision, ObjectKind, Shape},
+    shadows::Effect,
+    sound::{self, SoundPlace, SoundSource},
     EngineMode,
 };
 
@@ -46,7 +48,7 @@ impl Plugin for PhysicsPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    move_props.before(TransformSystem::TransformPropagate),
+                    (move_props, play_hits, end_waiting).before(TransformSystem::TransformPropagate),
                     (follow_sources, check_loaded, build_props, build_colliders)
                         .chain()
                         .after(TransformSystem::TransformPropagate),
@@ -73,15 +75,123 @@ pub const FALL_LIMIT: f32 = 50.0;
 
 /// Makes a level object move physically while playing: it falls, tumbles and
 /// can be pushed. Goes on the object's root.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PhysicsProp {
     /// Kilograms.
     pub mass: f32,
+    /// 1 is normal, 0 floats, less than 0 rises.
+    pub gravity: f32,
+    /// 0 is ice, 1 is rubber.
+    pub friction: f32,
+    /// 0 stays down, 1 bounces back as high as it fell.
+    pub bounciness: f32,
+    /// How fast moving and spinning slow down by themselves.
+    pub drag: f32,
+    pub spin_drag: f32,
+    /// Directions (of the world) it can't move along or turn around.
+    pub lock_move: [bool; 3],
+    pub lock_turn: [bool; 3],
+    /// Hangs still until something touches it.
+    pub waits: bool,
+    /// Metres per second when it starts.
+    pub start_speed: [f32; 3],
+    /// Never goes through thin things, however fast. Costs more.
+    pub precise: bool,
+    /// Sound file or folder for when it hits something; empty is silent.
+    pub hit_sound: String,
 }
 
 impl Default for PhysicsProp {
     fn default() -> Self {
-        Self { mass: 30.0 }
+        Self {
+            mass: 30.0,
+            gravity: 1.0,
+            friction: 0.5,
+            bounciness: 0.0,
+            drag: 0.0,
+            spin_drag: 0.0,
+            lock_move: [false; 3],
+            lock_turn: [false; 3],
+            waits: false,
+            start_speed: [0.0; 3],
+            precise: false,
+            hit_sound: String::new(),
+        }
+    }
+}
+
+impl PhysicsProp {
+    fn locked_axes(&self) -> LockedAxes {
+        let mut axes = LockedAxes::new();
+        let ([x, y, z], [rx, ry, rz]) = (self.lock_move, self.lock_turn);
+        for (locked, lock) in [
+            (x, LockedAxes::lock_translation_x as fn(LockedAxes) -> LockedAxes),
+            (y, LockedAxes::lock_translation_y),
+            (z, LockedAxes::lock_translation_z),
+            (rx, LockedAxes::lock_rotation_x),
+            (ry, LockedAxes::lock_rotation_y),
+            (rz, LockedAxes::lock_rotation_z),
+        ] {
+            if locked {
+                axes = lock(axes);
+            }
+        }
+        axes
+    }
+}
+
+/// A body with [`PhysicsProp::waits`] that nothing has touched yet.
+#[derive(Component)]
+struct Waiting {
+    gravity: f32,
+    start_speed: Vec3,
+}
+
+fn end_waiting(
+    mut commands: Commands,
+    mut bodies: Query<(Entity, &Waiting, &mut LinearVelocity, &mut GravityScale)>,
+) {
+    for (entity, waiting, mut speed, mut gravity) in &mut bodies {
+        if speed.length() > 0.05 {
+            gravity.0 = waiting.gravity;
+            speed.0 += waiting.start_speed;
+            commands.entity(entity).remove::<Waiting>();
+        }
+    }
+}
+
+/// How hard something has to hit to be heard, in metres per second.
+const HIT_SPEED: f32 = 1.2;
+
+/// Hears when a body suddenly moves differently.
+#[derive(Component)]
+struct HitSound {
+    sound: String,
+    speed: Vec3,
+    /// Seconds until it can sound again: it rattles when it lands.
+    wait: f32,
+}
+
+fn play_hits(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut bodies: Query<(&mut HitSound, &LinearVelocity, &Transform)>,
+) {
+    for (mut hit, speed, at) in &mut bodies {
+        let change = (speed.0 - hit.speed).length();
+        hit.speed = speed.0;
+        hit.wait -= time.delta_secs();
+        if change < HIT_SPEED || hit.wait > 0.0 {
+            continue;
+        }
+        hit.wait = 0.15;
+        let volume = (change / 6.0).clamp(0.15, 1.0);
+        let sound = SoundSource { volume, vary_pitch: 0.1, ..SoundSource::once(hit.sound.clone()) };
+        let at = at.translation;
+        commands.queue(move |world: &mut World| {
+            sound::play(world, sound, SoundPlace::At(at));
+        });
     }
 }
 
@@ -196,12 +306,13 @@ fn build_colliders(
     meshes: Res<Assets<Mesh>>,
     new: Query<
         (Entity, &Mesh3d, &GlobalTransform),
-        (Without<ColliderBuilt>, Without<SkinnedMesh>, Without<BlobShadowDecal>),
+        (Without<ColliderBuilt>, Without<SkinnedMesh>, Without<Effect>),
     >,
     parents: Query<&ChildOf>,
     level_objects: Query<(), With<LevelObject>>,
     players: Query<(), With<Character>>,
     props: Query<Option<&PropState>, With<PhysicsProp>>,
+    no_collision: Query<(), With<NoCollision>>,
 ) {
     for (source, mesh, global) in &new {
         let root = parents.root_ancestor(source);
@@ -212,6 +323,7 @@ fn build_colliders(
         if !level_objects.contains(root)
             || players.contains(root)
             || prop == Ok(Some(&PropState::Simulated))
+            || no_collision.contains(root)
         {
             commands.entity(source).insert(ColliderBuilt);
             continue;
@@ -331,7 +443,7 @@ fn build_props(
             continue;
         };
         commands.entity(source).insert(PropState::Simulated);
-        commands.spawn((
+        let mut spawned = commands.spawn((
             PropBody {
                 source,
                 start: *start,
@@ -343,7 +455,29 @@ fn build_props(
             ExternalImpulse::default().with_persistence(false),
             TransformInterpolation,
             body,
+            (
+                GravityScale(prop.gravity),
+                // The floor has ordinary values; the object's own should count most.
+                Friction::new(prop.friction.max(0.0)).with_combine_rule(CoefficientCombine::GeometricMean),
+                Restitution::new(prop.bounciness.clamp(0.0, 1.0)).with_combine_rule(CoefficientCombine::Max),
+                LinearDamping(prop.drag.max(0.0)),
+                AngularDamping(prop.spin_drag.max(0.0)),
+                LinearVelocity(prop.start_speed.into()),
+                prop.locked_axes(),
+            ),
         ));
+        if prop.waits {
+            // Weightless, until something moves it.
+            let waiting = Waiting { gravity: prop.gravity, start_speed: prop.start_speed.into() };
+            spawned.insert((waiting, GravityScale(0.0), LinearVelocity::ZERO));
+        }
+        if prop.precise {
+            spawned.insert(SweptCcd::default());
+        }
+        if !prop.hit_sound.is_empty() {
+            let speed = Vec3::from(prop.start_speed);
+            spawned.insert(HitSound { sound: prop.hit_sound.clone(), speed, wait: 0.0 });
+        }
     }
 }
 
@@ -367,5 +501,92 @@ fn move_props(
         }
         let moved = body.with_scale(source.scale);
         source.set_if_neq(moved);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        level::{spawn_object, LevelObjectData},
+        testing::{floor, run, solid, stop, test_app},
+    };
+
+    fn ball(x: f32, y: f32, prop: PhysicsProp) -> LevelObjectData {
+        let mut ball = solid(Shape::Sphere { radius: 0.25 }, Transform::from_xyz(x, y, 0.0));
+        ball.physics = Some(prop);
+        ball
+    }
+
+    fn place(app: &App, id: Entity) -> Vec3 {
+        app.world().get::<Transform>(id).unwrap().translation
+    }
+
+    #[test]
+    fn settings_of_physics_objects() {
+        let mut app = test_app(60.0);
+        spawn_object(app.world_mut(), &floor());
+        let mut add = |x: f32, y: f32, prop| spawn_object(app.world_mut(), &ball(x, y, prop));
+        let normal = add(0.0, 2.0, default());
+        let floats = add(2.0, 2.0, PhysicsProp { gravity: 0.0, ..default() });
+        let bounces = add(4.0, 2.0, PhysicsProp { bounciness: 0.9, ..default() });
+        let held = add(6.0, 2.0, PhysicsProp { lock_move: [false, true, false], ..default() });
+        let thrown = add(8.0, 2.0, PhysicsProp { start_speed: [0.0, 0.0, 3.0], gravity: 0.0, ..default() });
+        let waits = add(10.0, 2.0, PhysicsProp { waits: true, ..default() });
+        let hit = add(12.0, 2.0, PhysicsProp { waits: true, ..default() });
+        add(12.0, 5.0, PhysicsProp { gravity: 1.0, ..default() });
+
+        let mut highest: f32 = 0.0;
+        for frame in 0..180 {
+            app.update();
+            if frame > 50 {
+                highest = highest.max(place(&app, bounces).y);
+            }
+        }
+        assert!((place(&app, normal).y - 0.25).abs() < 0.05);
+        assert!((place(&app, floats).y - 2.0).abs() < 0.01);
+        assert!(highest > 1.2, "{highest}");
+        assert!((place(&app, held).y - 2.0).abs() < 0.01);
+        assert!(place(&app, thrown).z > 4.0);
+        assert!((place(&app, waits).y - 2.0).abs() < 0.01, "nothing touched it");
+        assert!(place(&app, hit).y < 1.0, "something fell on it");
+
+        // Stop puts everything back.
+        stop(&mut app);
+        assert_eq!(place(&app, normal), Vec3::new(0.0, 2.0, 0.0));
+    }
+
+    #[test]
+    fn falls_through_what_is_not_solid() {
+        let mut app = test_app(60.0);
+        spawn_object(app.world_mut(), &floor());
+        let shelf = |x: f32| solid(Shape::Cuboid { size: [1.0, 0.1, 1.0] }, Transform::from_xyz(x, 1.0, 0.0));
+        spawn_object(app.world_mut(), &shelf(0.0));
+        spawn_object(app.world_mut(), &LevelObjectData { no_collision: true, ..shelf(3.0) });
+        let [on, through] = [0.0, 3.0].map(|x| spawn_object(app.world_mut(), &ball(x, 2.0, default())));
+        run(&mut app, 2.0);
+        assert!(place(&app, on).y > 1.2);
+        assert!(place(&app, through).y < 0.3);
+    }
+
+    #[test]
+    fn hits_are_heard_once() {
+        let mut app = test_app(60.0);
+        spawn_object(app.world_mut(), &floor());
+        let sound = PhysicsProp { hit_sound: "tone.wav".into(), ..default() };
+        spawn_object(app.world_mut(), &ball(0.0, 2.0, sound));
+        let mut hits = 0;
+        for _ in 0..120 {
+            app.update();
+            let mut bodies = app.world_mut().query::<&HitSound>();
+            hits += bodies.iter(app.world()).filter(|h| h.wait == 0.15).count();
+        }
+        assert_eq!(hits, 1);
+    }
+
+    #[test]
+    fn old_levels_only_have_a_mass() {
+        let prop: PhysicsProp = ron::from_str("(mass: 12.0)").unwrap();
+        assert_eq!(prop, PhysicsProp { mass: 12.0, ..default() });
     }
 }

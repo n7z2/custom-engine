@@ -9,6 +9,8 @@
 mod autosave;
 mod camera;
 mod content;
+mod add;
+mod details;
 mod gizmo;
 mod history;
 mod outliner;
@@ -44,7 +46,7 @@ fn main() {
         .init_resource::<gizmo::GizmoSettings>()
         .init_gizmo_group::<gizmo::LightShapes>()
         .add_systems(Startup, (setup_editor, gizmo::setup_light_shapes))
-        .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files, selection::show_or_hide))
+        .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
         .add_systems(
             EguiContextPass,
             (
@@ -52,7 +54,7 @@ fn main() {
                 (
                     ui::ui_menu_bar,
                     outliner::ui_outliner,
-                    ui::ui_details,
+                    details::ui_details,
                     ui::ui_bottom_panel,
                     ui::ui_viewport,
                     ui::ui_unsaved,
@@ -74,7 +76,7 @@ fn main() {
                 gizmo::drop_to_floor,
                 content::place_assets,
                 gizmo::draw_selection_bounds,
-                gizmo::draw_lights,
+                (gizmo::draw_lights, gizmo::draw_markers),
                 sound_ui::draw_sounds,
                 ui::save_shortcut,
             )
@@ -97,7 +99,16 @@ fn setup_editor(
     commands.spawn((Name::new("Editor UI Camera"), Camera2d, EditorHidden));
 
     // The game camera, rendering into the low-res target shown in the viewport.
-    let transform = Transform::from_xyz(0.0, 6.0, 16.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y);
+    let args: Vec<String> = std::env::args().collect();
+    let value_after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+    // `--camera x,y,z,turn,tilt`, in metres and degrees.
+    let place: Option<Vec<f32>> =
+        value_after("--camera").and_then(|v| v.split(',').map(|n| n.trim().parse().ok()).collect());
+    let transform = match place.as_deref() {
+        Some(&[x, y, z, turn, tilt]) => Transform::from_xyz(x, y, z)
+            .with_rotation(Quat::from_euler(EulerRot::YXZ, turn.to_radians(), tilt.to_radians(), 0.0)),
+        _ => Transform::from_xyz(0.0, 6.0, 16.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
+    };
     commands.spawn((
         Name::new("Editor Camera"),
         ps2_camera(&target, &env),
@@ -111,12 +122,7 @@ fn setup_editor(
     commands.insert_resource(ViewportTexture(texture));
 
     // Open `--level <file>`, else the level from last session, else the demo.
-    let args: Vec<String> = std::env::args().collect();
-    let from_args = args
-        .iter()
-        .position(|a| a == "--level")
-        .and_then(|i| args.get(i + 1))
-        .map(std::path::PathBuf::from);
+    let from_args = value_after("--level").map(std::path::PathBuf::from);
     match from_args.or_else(ui::last_level) {
         Some(path) => {
             levels.write(LevelCommand::Load(path));

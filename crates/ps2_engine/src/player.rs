@@ -17,7 +17,7 @@ use crate::{
     character::{Character, CharacterMotion, Pawn},
     flashlight::Flashlight,
     physics::ColliderOwner,
-    shadows::BlobShadowDecal,
+    shadows::Effect,
     EngineMode,
 };
 
@@ -224,7 +224,7 @@ fn player_camera(
     players: Query<(Entity, &Transform, &PlayerController, &Character, &Pawn), Without<PlayerCamera>>,
     mut cameras: Query<&mut Transform, With<PlayerCamera>>,
     children: Query<&Children>,
-    decals: Query<(), With<BlobShadowDecal>>,
+    decals: Query<(), With<Effect>>,
 ) {
     let Some((player_entity, player, p, character, pawn)) = players.iter().next() else {
         return;

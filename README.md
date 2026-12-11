@@ -32,6 +32,8 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 | First / third person controller | `player.rs` | Capsule that slides along walls, walks slopes, climbs steps and jumps. V toggles view, camera boom pulls in on walls |
 | Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing. Crates, barrels and any object with **Physics** on fall and can be pushed |
 | Actor classes | `actor.rs` + `crates/game` | Write classes like in Unreal (`begin_play`, `tick`, `interact`, events, timers), built on `Pawn` / `Character`. Their fields are editable in Details |
+| Sky and clouds | `render/sky.rs` | Objects in the level: gradient or panorama, stars, moon or sun, lightning, volumetric clouds, in PS2 colours |
+| Particles | `particles.rs` | Emitters as objects in the level; they also run while editing |
 | Editor | `crates/editor` | Toolbar (Play/Stop/Bake), Outliner, Details / World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
 
 ## Layout
@@ -165,11 +167,13 @@ rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
 | RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
 | File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup. Opening another one or closing asks about unsaved changes. After a crash the editor offers the last copy, at most a minute old |
 | Details → Actor class | attach a class from `crates/game` and set its fields |
-| Details → Physics | make an object fall and be pushable while playing, and set its mass. Stop puts it back |
+| Details → Physics | **Simulate physics**: it falls and can be pushed while playing; Stop puts it back. Mass, gravity, friction, bounciness, locks, hit sound. **Solid** off: you walk through it |
+| Details → Material | colour, see-through, texture, tiling, glow. Or drag a texture from the Content Browser onto the object |
+| Details → Shape | size and kind of a shape |
 | Outliner | Everything in the level, in folders. Folder button or right-click: new folder; drag things in. F2 or double-click renames. **⋮ > Sort loose objects** files the rest by kind |
 | Content Browser | Ctrl+Space shows or hides it. Drag a model, prefab, sound or video into the level, or double-click it (sounds play). Right-click to rename, move or place animated. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
 | Prefabs | Right-click an object or folder in the Outliner > **Save as asset**. It goes into the folder the Content Browser shows, with all settings, lights and sounds. Placing it makes a copy |
-| Add menu | cube, plane, sphere, crate, barrel, point / tube / spot light, TV, person, player, sound, empty |
+| **+ Add** | shapes, physics things, lights, sky and weather (volumetric clouds, rain, snow, mist), effects (smoke, fire, sparks, dust), sound, characters, gameplay |
 | Click / Alt+click | select object / exact mesh |
 | Ctrl or Shift+click | select several, also in the Outliner (Shift: everything in between). Drag over the viewport: everything that fits in the box and isn't behind something. Ctrl+A: all. Move, delete, duplicate and Details then work on all of them |
 | H / Ctrl+H | hide the selection while editing / show everything. The game and the baked light aren't affected. Also the eye in the Outliner, for whole folders too |

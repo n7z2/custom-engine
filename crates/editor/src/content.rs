@@ -8,7 +8,11 @@ use std::{collections::HashSet, path::Path};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::{prelude::*, sound::is_sound_file};
+use ps2_engine::{
+    level::{apply_object, object_data},
+    prelude::*,
+    sound::is_sound_file,
+};
 
 use crate::{
     camera::EditorCamera,
@@ -214,6 +218,13 @@ impl Content {
         } else {
             self.folder.clone()
         }
+    }
+
+    pub fn files_of(&mut self, kind: ContentKind) -> Vec<String> {
+        if !self.scanned {
+            self.scan(&assets_root());
+        }
+        self.files.iter().filter(|f| f.kind == kind).map(|f| f.path.clone()).collect()
     }
 
     /// Sound files, and folders with some in them, for choosing one.
@@ -970,7 +981,7 @@ pub fn place_assets(
     mut ray_cast: MeshRayCast,
     target: Res<Ps2RenderTarget>,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
-    ignore: Query<(), Or<(With<BlobShadowDecal>, With<EditorHidden>)>>,
+    ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
     parents: Query<&ChildOf>,
     mut previews: Query<(Entity, &Preview, &mut Transform)>,
 ) {
@@ -982,6 +993,18 @@ pub fn place_assets(
     }
     let is_preview = state.placing.is_none();
     let Some(placing) = state.placing.take().or(dragged) else { return };
+    let pixel = placing.pixel.unwrap_or(target.size.as_vec2() / 2.0);
+    let Ok((camera, at)) = cameras.single() else { return };
+    let Ok(ray) = camera.viewport_to_world(at, pixel) else { return };
+    let filter = |e: Entity| !ignore.contains(e) && !previews.contains(parents.root_ancestor(e));
+    let settings = MeshRayCastSettings::default().with_filter(&filter);
+    let hit = ray_cast.cast_ray(ray, &settings).first().map(|(e, hit)| (*e, hit.point, hit.normal));
+    if kind_of(file_name(&placing.path)) == ContentKind::Image {
+        let on = hit.map(|(entity, ..)| parents.root_ancestor(entity));
+        let path = placing.path;
+        commands.queue(move |world: &mut World| drop_texture(world, on, path, is_preview));
+        return;
+    }
     let mut objects = match objects_of(&placing.path, placing.animated) {
         Ok(objects) => objects,
         Err(e) => {
@@ -989,12 +1012,7 @@ pub fn place_assets(
             return;
         }
     };
-    let pixel = placing.pixel.unwrap_or(target.size.as_vec2() / 2.0);
-    let Ok((camera, at)) = cameras.single() else { return };
-    let Ok(ray) = camera.viewport_to_world(at, pixel) else { return };
-    let filter = |e: Entity| !ignore.contains(e) && !previews.contains(parents.root_ancestor(e));
-    let settings = MeshRayCastSettings::default().with_filter(&filter);
-    let hit = ray_cast.cast_ray(ray, &settings).first().map(|(_, hit)| (hit.point, hit.normal));
+    let hit = hit.map(|(_, point, normal)| (point, normal));
     let (point, normal) = hit.filter(|(point, _)| point.distance(ray.origin) < 60.0).unwrap_or_else(|| {
         // Nothing there: on the ground, not too far away.
         let reach = if ray.direction.y < -0.1 { -ray.origin.y / ray.direction.y } else { 5.0 };
@@ -1016,6 +1034,36 @@ pub fn place_assets(
     let name = shown_name(&placing.path, Some(kind_of(file_name(&placing.path))));
     state.status = format!("Placed {name}");
     commands.queue(move |world: &mut World| add_objects(world, objects, &name));
+}
+
+/// A texture let go over an object, or only held over it (`is_preview`).
+fn drop_texture(world: &mut World, on: Option<Entity>, path: String, is_preview: bool) {
+    let name = file_name(&path).to_owned();
+    let data = on.and_then(|on| Some((on, object_data(world.get_entity(on).ok()?)?)));
+    let data = data.filter(|(_, data)| !data.locked).and_then(|(on, mut data)| {
+        *texture_of(&mut data)? = Some(path.clone());
+        Some((on, data))
+    });
+    let mut state = world.resource_mut::<EditorState>();
+    let Some((on, data)) = data else {
+        state.status = format!("Let go of {name} over a shape or model to put it on that");
+        return;
+    };
+    state.status = format!("Put {name} on {}", data.name);
+    if is_preview {
+        return;
+    }
+    state.selected.set([on]);
+    apply_object(world, on, &data);
+}
+
+/// The texture of a shape, or the one a model gets instead of its own.
+fn texture_of(data: &mut LevelObjectData) -> Option<&mut Option<String>> {
+    match &mut data.kind {
+        ObjectKind::Primitive { texture, .. } => Some(texture),
+        ObjectKind::Model { .. } => Some(&mut data.look.texture),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

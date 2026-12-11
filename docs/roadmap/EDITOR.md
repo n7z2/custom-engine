@@ -59,16 +59,18 @@ it: [README, Editor](../../README.md#editor).
 - [ ] Turn a dragged object to face out of a wall
 - [x] Drop to the floor (End)
 - [ ] Snap to surfaces; choose the size of the steps
-- [ ] Drag a texture onto a wall
+- [x] Drag a texture onto a wall
 - [ ] View from above and the side, wireframe, light only
 - [ ] Measure distances
 
 ## 6. Details
+What can be set on an object has its own plan: [Object settings](OBJECTS.md).
 - [x] Sections, name, sound picker, fields of game classes
-- [ ] Material: texture, tint, tiling, glow
+- [x] Material: texture, tint, tiling, glow
 - [ ] Choose objects and events from a list instead of typing names
-- [ ] Reset any value to its default; copy values to another object
-- [ ] Search
+- [x] Reset any value to its default
+- [ ] Copy values to another object
+- [x] Search
 
 ## 7. Safety
 - [x] Undo and redo, also for folders

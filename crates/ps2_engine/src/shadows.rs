@@ -45,7 +45,13 @@ impl Default for BlobShadow {
     }
 }
 
+/// Something the engine shows that isn't an object of the level (a shadow,
+/// the sky, particles): can't be clicked, and nothing bumps into it.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Effect;
+
 #[derive(Component, Clone, Copy, Debug)]
+#[require(Effect)]
 pub struct BlobShadowDecal {
     pub owner: Entity,
 }

@@ -11,7 +11,9 @@ plan with numbered steps:
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
 | [Cameras and video](roadmap/CAMERAS.md) | video on a TV |
 | [Rendering](roadmap/RENDERING.md) | light and PS2 look |
-| [Editor](roadmap/EDITOR.md) | folders, prefabs, pictures; steps 1 to 4 started |
+| [Editor](roadmap/EDITOR.md) | select several, hide, undo, autosave; prefabs started |
+| [Object settings](roadmap/OBJECTS.md) | physics, collision, material, shape |
+| [World building](roadmap/WORLD.md) | shapes, sky, clouds, weather, particles |
 | [A finished game](roadmap/SHIPPING.md) | nothing yet |
 
 ## Next up
@@ -26,11 +28,12 @@ level. Tick it here and in its plan.
 5. [ ] Cameras 1 and 2: a camera on a monitor, VHS overlay
 6. [ ] Player 2: pick up, inspect, inventory, keys
 7. [ ] Events 1 and 2: more events, conditions
-8. [ ] Editor 2 and 7: select several, hide, warning before losing work
-9. [ ] Enemies 1 and 2: animation, finding the way
-10. [ ] Sound 4 and 5: music, stingers, monsters that hear
-11. [ ] Enemies 3 and 4: senses, chase, getting caught
-12. [ ] A finished game 1 to 3: menus, saving, build
+8. [x] Editor 2 and 7: select several, hide, warning before losing work
+9. [x] Object settings 1 to 5, World building 1 to 5: first version
+10. [ ] Enemies 1 and 2: animation, finding the way
+11. [ ] Sound 4 and 5: music, stingers, monsters that hear
+12. [ ] Enemies 3 and 4: senses, chase, getting caught
+13. [ ] A finished game 1 to 3: menus, saving, build
 
 Everything else in the plans comes after that, or when a game needs it.
 

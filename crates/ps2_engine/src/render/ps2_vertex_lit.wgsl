@@ -12,7 +12,7 @@
     mesh_functions,
     forward_io::Vertex,
     view_transformations::position_world_to_clip,
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, globals},
 }
 
 #ifdef SKINNED
@@ -22,6 +22,8 @@
 const FLAG_UNLIT: u32 = 1u;
 const FLAG_VCOL_IS_LIGHTING: u32 = 2u;
 const FLAG_ALPHA_MASK: u32 = 4u;
+// Added to what's behind it: fire, sparks.
+const FLAG_ADD: u32 = 8u;
 
 struct Ps2Material {
     base_color: vec4<f32>,
@@ -32,6 +34,8 @@ struct Ps2Material {
     fog_color: vec4<f32>,
     // x: start, y: end, z: enabled (0/1)
     fog_params: vec4<f32>,
+    // xy: how often the texture repeats, zw: how far it moves per second
+    tiling: vec4<f32>,
     // xyz: world position, w: range
     point_pos: array<vec4<f32>, 8>,
     // rgb: colour * intensity
@@ -94,7 +98,7 @@ fn vertex(vertex: Vertex) -> Ps2VertexOutput {
     out.clip_position = position_world_to_clip(world_position.xyz);
 
 #ifdef VERTEX_UVS_A
-    out.uv = vertex.uv;
+    out.uv = vertex.uv * material.tiling.xy + fract(material.tiling.zw * globals.time);
 #else
     out.uv = vec2<f32>(0.0, 0.0);
 #endif
@@ -207,7 +211,12 @@ fn fragment(in: Ps2VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
 
-    color = vec4<f32>(mix(color.rgb, material.fog_color.rgb, in.fog), color.a);
+    if (material.flags & FLAG_ADD) != 0u {
+        // In fog there's less to add; alpha 0 keeps all of what's behind.
+        color = vec4<f32>(color.rgb * color.a * (1.0 - in.fog), 0.0);
+    } else {
+        color = vec4<f32>(mix(color.rgb, material.fog_color.rgb, in.fog), color.a);
+    }
 
     if material.color_levels > 0.0 {
         var threshold = 0.5;

@@ -49,41 +49,12 @@ impl Selection {
     pub fn remove(&mut self, entity: Entity) {
         self.0.retain(|e| *e != entity);
     }
-
-    pub fn retain(&mut self, keep: impl Fn(Entity) -> bool) {
-        self.0.retain(|e| keep(*e));
-    }
 }
 
 /// Ctrl or Shift: add to the selection instead of replacing it.
 pub fn adding(keys: &ButtonInput<KeyCode>) -> bool {
     use KeyCode::*;
     keys.any_pressed([ControlLeft, ControlRight, ShiftLeft, ShiftRight])
-}
-
-/// Hidden objects are only hidden while editing.
-pub fn show_or_hide(
-    mode: Res<State<EngineMode>>,
-    hidden: Query<Entity, With<HiddenInEditor>>,
-    new: Query<Entity, Added<HiddenInEditor>>,
-    mut shown_again: RemovedComponents<HiddenInEditor>,
-    mut visibilities: Query<&mut Visibility>,
-) {
-    let editing = *mode.get() == EngineMode::Editing;
-    let mut set = |entity: Entity, to: Visibility| {
-        if let Ok(mut visibility) = visibilities.get_mut(entity) {
-            *visibility = to;
-        }
-    };
-    for entity in shown_again.read() {
-        set(entity, Visibility::Inherited);
-    }
-    if mode.is_changed() {
-        let to = if editing { Visibility::Hidden } else { Visibility::Inherited };
-        hidden.iter().for_each(|entity| set(entity, to));
-    } else if editing {
-        new.iter().for_each(|entity| set(entity, Visibility::Hidden));
-    }
 }
 
 /// A selected object goes away from the selection when it's hidden, or it could
@@ -142,32 +113,5 @@ mod tests {
         selection.toggle(c);
         selection.add([a]);
         assert_eq!(selection.all(), [b, a]);
-    }
-
-    #[test]
-    fn hidden_only_while_editing() {
-        let mut app = App::new();
-        app.add_plugins(bevy::state::app::StatesPlugin)
-            .init_state::<EngineMode>()
-            .init_resource::<crate::ui::EditorState>()
-            .add_systems(Update, show_or_hide);
-        let data = LevelObjectData::new("Ceiling", Transform::IDENTITY, ObjectKind::Empty);
-        let ceiling = spawn_object(app.world_mut(), &data);
-        app.update();
-        let is = |app: &App, expected: Visibility| {
-            assert_eq!(app.world().get::<Visibility>(ceiling), Some(&expected));
-        };
-        set_hidden(app.world_mut(), &[ceiling], true);
-        app.update();
-        is(&app, Visibility::Hidden);
-        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
-        app.update();
-        is(&app, Visibility::Inherited);
-        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
-        app.update();
-        is(&app, Visibility::Hidden);
-        show_all(app.world_mut());
-        app.update();
-        is(&app, Visibility::Inherited);
     }
 }

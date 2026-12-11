@@ -10,6 +10,7 @@
 //!   swapped for a [`Ps2Material`].
 
 mod mipmap;
+pub mod sky;
 
 use std::collections::HashMap;
 
@@ -21,6 +22,7 @@ use bevy::{
     prelude::*,
     render::{
         camera::RenderTarget,
+        view::RenderLayers,
         render_resource::{
             AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat,
             TextureUsages,
@@ -38,6 +40,7 @@ const SHADER_PATH: &str = "embedded://ps2_engine/render/ps2_vertex_lit.wgsl";
 const FLAG_UNLIT: u32 = 1;
 const FLAG_VCOL_IS_LIGHTING: u32 = 2;
 const FLAG_ALPHA_MASK: u32 = 4;
+const FLAG_ADD: u32 = 8;
 
 pub struct Ps2RenderPlugin;
 
@@ -45,7 +48,7 @@ impl Plugin for Ps2RenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ps2_vertex_lit.wgsl");
 
-        app.add_plugins(MaterialPlugin::<Ps2Material> {
+        app.add_plugins(sky::SkyPlugin).add_plugins(MaterialPlugin::<Ps2Material> {
             // We don't use Bevy's shadow maps or prepasses: shadows are
             // baked into vertex colours or drawn as blobs.
             prepass_enabled: false,
@@ -289,6 +292,8 @@ mod uniform {
         pub sun_color: Vec4,
         pub fog_color: Vec4,
         pub fog_params: Vec4,
+        /// Texture repeats, and how far it moves per second.
+        pub tiling: Vec4,
         pub point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
         pub point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
         pub point_axis: [Vec4; MAX_DYNAMIC_LIGHTS],
@@ -322,6 +327,10 @@ pub struct Ps2Material {
     /// than as a tint. Meshes without vertex colours are lit by ambient + sun.
     pub vertex_color_is_lighting: bool,
     pub alpha_mode: AlphaMode,
+    /// How often the texture repeats, times the mesh's own coordinates.
+    pub tiling: Vec2,
+    /// The texture moves this far per second.
+    pub scroll: Vec2,
 }
 
 impl Default for Ps2Material {
@@ -333,6 +342,8 @@ impl Default for Ps2Material {
             unlit: false,
             vertex_color_is_lighting: true,
             alpha_mode: AlphaMode::Opaque,
+            tiling: Vec2::ONE,
+            scroll: Vec2::ZERO,
         }
     }
 }
@@ -381,6 +392,9 @@ fn build_uniform(frame: &FrameLighting, mat: &Ps2Material) -> Ps2MaterialUniform
     if matches!(mat.alpha_mode, AlphaMode::Mask(_)) {
         flags |= FLAG_ALPHA_MASK;
     }
+    if mat.alpha_mode == AlphaMode::Add {
+        flags |= FLAG_ADD;
+    }
     Ps2MaterialUniform {
         base_color: linear_vec4(mat.base_color),
         ambient: frame.ambient,
@@ -388,6 +402,7 @@ fn build_uniform(frame: &FrameLighting, mat: &Ps2Material) -> Ps2MaterialUniform
         sun_color: frame.sun_color,
         fog_color: frame.fog_color,
         fog_params: frame.fog_params,
+        tiling: mat.tiling.extend(mat.scroll.x).extend(mat.scroll.y),
         point_pos: frame.point_pos,
         point_color: frame.point_color,
         point_axis: frame.point_axis,
@@ -631,6 +646,7 @@ pub fn ps2_camera(target: &Ps2RenderTarget, env: &Ps2Environment) -> impl Bundle
         }),
         Msaa::Off,
         Tonemapping::None,
+        RenderLayers::from_layers(&[0, sky::SKY_LAYER]),
     )
 }
 

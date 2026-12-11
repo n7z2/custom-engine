@@ -680,7 +680,7 @@ mod tests {
         let mut world = test_world();
         let e = spawn_object(&mut world, &cube());
         update_history(&mut world);
-        world.entity_mut(e).insert(PhysicsProp { mass: 12.0 });
+        world.entity_mut(e).insert(PhysicsProp { mass: 12.0, ..default() });
         update_history(&mut world);
         assert_eq!(steps(&world), (1, 0));
         undo(&mut world);

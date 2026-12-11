@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
-    render::mesh::{Indices, PrimitiveTopology},
+    render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,9 @@ use crate::{
     anim::AnimatedModel,
     asset_root,
     bake::{clear_static, BakeCountdown, StaticGeometry},
+    look::{Look, MadeOf},
+    particles::Particles,
+    render::sky::{Clouds, Sky},
     demo::{checker_image, DemoFlicker, DemoOrbit},
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
@@ -32,6 +35,7 @@ use crate::{
     shadows::BlobShadow,
     sound::{Footsteps, SoundSource},
     video::{VideoScreen, VideoSource},
+    EngineMode,
 };
 
 pub const LEVEL_EXTENSION: &str = "level.ron";
@@ -44,7 +48,8 @@ impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.add_event::<LevelCommand>()
             .init_resource::<CurrentLevel>()
-            .add_systems(PreUpdate, handle_level_commands);
+            .add_systems(PreUpdate, handle_level_commands)
+            .add_systems(Update, show_or_hide);
     }
 }
 
@@ -212,6 +217,18 @@ pub enum Shape {
     Sphere { radius: f32 },
     Capsule { radius: f32, length: f32 },
     Cylinder { radius: f32, height: f32 },
+    Cone { radius: f32, height: f32 },
+    /// Goes up towards -Z.
+    Ramp { size: [f32; 3] },
+    /// Go up towards -Z.
+    Stairs { size: [f32; 3], steps: u32 },
+    /// Lies flat.
+    Torus { radius: f32, thickness: f32 },
+    /// Open at both ends.
+    Pipe { radius: f32, thickness: f32, height: f32 },
+    /// A wall with a door or window in the middle: `hole` is its width and
+    /// height, `sill` how far up it starts.
+    WallWithHole { size: [f32; 3], hole: [f32; 2], sill: f32 },
 }
 
 impl Shape {
@@ -228,6 +245,19 @@ impl Shape {
             Shape::Cylinder { radius, height } => {
                 Cylinder::new(radius, height).mesh().resolution(16).into()
             }
+            Shape::Cone { radius, height } => Cone { radius, height }.mesh().resolution(16).into(),
+            Shape::Ramp { size } => ramp_mesh(size.into()),
+            Shape::Stairs { size, steps } => stairs_mesh(size.into(), steps.clamp(1, 64)),
+            Shape::Torus { radius, thickness } => Torus {
+                minor_radius: thickness / 2.0,
+                major_radius: radius,
+            }
+            .mesh()
+            .minor_resolution(10)
+            .major_resolution(24)
+            .into(),
+            Shape::Pipe { radius, thickness, height } => pipe_mesh(radius, thickness, height),
+            Shape::WallWithHole { size, hole, sill } => wall_mesh(size.into(), hole.into(), sill),
         }
     }
 }
@@ -239,6 +269,12 @@ const BOX_CELL: f32 = 0.2;
 /// A box with a grid of points on each side, and textures that repeat every
 /// metre instead of stretching.
 fn box_mesh(size: Vec3) -> Mesh {
+    box_part(size, Vec3::ZERO, size)
+}
+
+/// A box that's part of a bigger one around the middle, so that textures go on
+/// from one part to the next.
+fn box_part(size: Vec3, middle: Vec3, whole: Vec3) -> Mesh {
     let (mut positions, mut normals, mut uvs, mut indices) = (vec![], vec![], vec![], vec![]);
     let half = size / 2.0;
     for (normal, right) in [
@@ -258,9 +294,11 @@ fn box_mesh(size: Vec3) -> Mesh {
             for column in 0..=columns {
                 let (u, v) = (column as f32 / columns as f32, row as f32 / rows as f32);
                 let at = normal * half + right * (u - 0.5) * width + up * (v - 0.5) * height;
+                let at = at + middle;
                 positions.push(at.to_array());
                 normals.push(normal.to_array());
-                uvs.push([u * width, (1.0 - v) * height]);
+                let edge = |axis: Vec3| (axis * whole).length() / 2.0;
+                uvs.push([at.dot(right) + edge(right), edge(up) - at.dot(up)]);
             }
         }
         for row in 0..rows {
@@ -276,6 +314,116 @@ fn box_mesh(size: Vec3) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_indices(Indices::U32(indices))
+}
+
+fn joined(parts: impl IntoIterator<Item = Mesh>) -> Mesh {
+    let mut parts = parts.into_iter();
+    let mut mesh = parts.next().unwrap_or_else(|| box_mesh(Vec3::ONE));
+    for part in parts {
+        // They're all made by `box_part`, so they have the same attributes.
+        let _ = mesh.merge(&part);
+    }
+    mesh
+}
+
+/// Changes the points of a mesh; `normal` gets the old normal and the new place.
+fn bend(mut mesh: Mesh, point: impl Fn(Vec3) -> Vec3, normal: impl Fn(Vec3, Vec3) -> Vec3) -> Mesh {
+    let mut places = Vec::new();
+    if let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+        for p in points {
+            *p = point(Vec3::from(*p)).to_array();
+            places.push(Vec3::from(*p));
+        }
+    }
+    if let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL) {
+        for (n, at) in normals.iter_mut().zip(&places) {
+            *n = normal(Vec3::from(*n), *at).to_array();
+        }
+    }
+    // What was pressed flat has no size left.
+    if let Some(Indices::U32(indices)) = mesh.indices_mut() {
+        let kept = indices.chunks_exact(3).filter(|t| {
+            let [a, b, c] = [places[t[0] as usize], places[t[1] as usize], places[t[2] as usize]];
+            (b - a).cross(c - a).length_squared() > 1e-12
+        });
+        *indices = kept.flatten().copied().collect();
+    }
+    mesh
+}
+
+/// A box with its top pressed down towards +Z.
+fn ramp_mesh(size: Vec3) -> Mesh {
+    let half = size / 2.0;
+    let up = Vec3::new(0.0, size.z, size.y).normalize_or(Vec3::Y);
+    bend(
+        box_mesh(size),
+        |p| p.with_y(-half.y + (p.y + half.y) * (half.z - p.z) / size.z.max(1e-4)),
+        |n, _| if n.y > 0.5 { up } else { n },
+    )
+}
+
+fn stairs_mesh(size: Vec3, steps: u32) -> Mesh {
+    let (depth, rise) = (size.z / steps as f32, size.y / steps as f32);
+    joined((0..steps).map(|i| {
+        let height = rise * (i + 1) as f32;
+        let middle = Vec3::new(
+            0.0,
+            (height - size.y) / 2.0,
+            size.z / 2.0 - depth * (i as f32 + 0.5),
+        );
+        box_part(Vec3::new(size.x, height, depth), middle, size)
+    }))
+}
+
+fn wall_mesh(size: Vec3, hole: Vec2, sill: f32) -> Mesh {
+    let width = hole.x.clamp(0.0, size.x);
+    let sill = sill.clamp(0.0, size.y);
+    let height = hole.y.clamp(0.0, size.y - sill);
+    let side = (size.x - width) / 2.0;
+    let above = size.y - sill - height;
+    let parts = [
+        (Vec3::new(side, size.y, size.z), Vec3::new(-(width + side) / 2.0, 0.0, 0.0)),
+        (Vec3::new(side, size.y, size.z), Vec3::new((width + side) / 2.0, 0.0, 0.0)),
+        (Vec3::new(width, sill, size.z), Vec3::new(0.0, (sill - size.y) / 2.0, 0.0)),
+        (Vec3::new(width, above, size.z), Vec3::new(0.0, (size.y - above) / 2.0, 0.0)),
+    ];
+    let parts = parts.into_iter().filter(|(part, _)| part.min_element() > 1e-3);
+    joined(parts.map(|(part, middle)| box_part(part, middle, size)))
+}
+
+/// A box bent around into a ring.
+fn pipe_mesh(radius: f32, thickness: f32, height: f32) -> Mesh {
+    use std::f32::consts::TAU;
+    let thickness = thickness.clamp(0.001, radius.max(0.002) * 0.999);
+    let sides = 20;
+    let around = TAU * radius;
+    let flat = |i: u32| {
+        // The ends of each piece touch the next one.
+        let width = around / sides as f32;
+        let middle = Vec3::new(width * (i as f32 + 0.5) - around / 2.0, 0.0, 0.0);
+        box_part(Vec3::new(width, height, thickness), middle, Vec3::new(around, height, thickness))
+    };
+    let angle = |x: f32| x / around * TAU;
+    let place = |p: Vec3| {
+        let (sin, cos) = angle(p.x).sin_cos();
+        let distance = radius - thickness / 2.0 + p.z;
+        Vec3::new(sin * distance, p.y, cos * distance)
+    };
+    let turn = |n: Vec3, at: Vec3| {
+        let out = Vec3::new(at.x, 0.0, at.z).normalize_or(Vec3::Z);
+        if n.z.abs() > 0.5 { out * n.z } else { n }
+    };
+    let mut mesh = bend(joined((0..sides).map(flat)), place, turn);
+    // The ends of the pieces are inside the pipe.
+    let sideways: Vec<bool> = match mesh.attribute(Mesh::ATTRIBUTE_NORMAL) {
+        Some(VertexAttributeValues::Float32x3(n)) => n.iter().map(|n| n[0].abs() == 1.0 && n[2] == 0.0).collect(),
+        _ => Vec::new(),
+    };
+    if let Some(Indices::U32(indices)) = mesh.indices_mut() {
+        let kept = indices.chunks_exact(3).filter(|t| !t.iter().all(|i| sideways[*i as usize]));
+        *indices = kept.flatten().copied().collect();
+    }
+    mesh
 }
 
 /// How to rebuild an object.
@@ -329,6 +477,9 @@ pub enum ObjectKind {
     Tv { video: Option<String> },
     /// A sound that comes from here.
     Sound(SoundSource),
+    Sky(Sky),
+    Clouds(Clouds),
+    Particles(Particles),
     /// The player (controller + capsule).
     Player,
     /// A stand-in person, to attach character classes to before there's a model.
@@ -344,6 +495,8 @@ impl ObjectKind {
             Self::Primitive { texture, .. } => texture.as_mut(),
             Self::Tv { video } => video.as_mut(),
             Self::Sound(source) => Some(&mut source.sound),
+            Self::Sky(sky) => sky.texture.as_mut(),
+            Self::Particles(particles) => particles.texture.as_mut(),
             _ => None,
         }
     }
@@ -405,6 +558,15 @@ pub struct LevelObjectData {
     /// Not shown in the editor. The game does show it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden_in_editor: bool,
+    /// Changes to its materials.
+    #[serde(default, skip_serializing_if = "Look::is_default")]
+    pub look: Look,
+    /// Not shown while playing, but it's still there: invisible walls.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_in_game: bool,
+    /// Everything goes through it. Has no effect together with `physics`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_collision: bool,
     /// Can't be selected in the viewport, moved or deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
@@ -415,6 +577,8 @@ impl LevelObjectData {
     pub fn asset_paths_mut(&mut self) -> Vec<&mut String> {
         let mut paths: Vec<_> = self.kind.asset_path_mut().into_iter().collect();
         paths.push(&mut self.footsteps);
+        paths.extend(self.look.texture.as_mut());
+        paths.extend(self.physics.as_mut().map(|prop| &mut prop.hit_sound));
         if let Some(actor) = &mut self.actor {
             paths.extend(actor.texts_mut());
         }
@@ -435,6 +599,9 @@ impl LevelObjectData {
             footsteps: String::new(),
             actor: None,
             hidden_in_editor: false,
+            hidden_in_game: false,
+            look: Look::default(),
+            no_collision: false,
             locked: false,
         }
     }
@@ -450,7 +617,7 @@ impl LevelObjectData {
     }
 
     pub fn with_physics(mut self, mass: f32) -> Self {
-        self.physics = Some(PhysicsProp { mass });
+        self.physics = Some(PhysicsProp { mass, ..default() });
         self
     }
 
@@ -485,6 +652,14 @@ pub struct Folder(pub String);
 /// [`LevelObjectData::hidden_in_editor`].
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct HiddenInEditor;
+
+/// [`LevelObjectData::hidden_in_game`].
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct HiddenInGame;
+
+/// [`LevelObjectData::no_collision`].
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct NoCollision;
 
 /// [`LevelObjectData::locked`].
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -529,6 +704,43 @@ pub fn level_path(name: &str) -> PathBuf {
         .join(format!("{name}.{LEVEL_EXTENSION}"))
 }
 
+/// Adds or removes a component that's only there or not.
+pub fn set_marker<T: Component>(entity: &mut EntityWorldMut, marker: T, on: bool) {
+    if on != entity.contains::<T>() {
+        if on {
+            entity.insert(marker);
+        } else {
+            entity.remove::<T>();
+        }
+    }
+}
+
+/// Applies [`HiddenInEditor`] and [`HiddenInGame`] when the mode or one of them
+/// changes. In between, code may show and hide objects.
+#[allow(clippy::type_complexity)]
+fn show_or_hide(
+    mode: Res<State<EngineMode>>,
+    marked: Query<Entity, Or<(With<HiddenInEditor>, With<HiddenInGame>)>>,
+    new: Query<Entity, Or<(Added<HiddenInEditor>, Added<HiddenInGame>)>>,
+    mut not_in_editor: RemovedComponents<HiddenInEditor>,
+    mut not_in_game: RemovedComponents<HiddenInGame>,
+    mut objects: Query<(&mut Visibility, Has<HiddenInEditor>, Has<HiddenInGame>)>,
+) {
+    let editing = *mode.get() == EngineMode::Editing;
+    let mut changed: Vec<Entity> = not_in_editor.read().chain(not_in_game.read()).collect();
+    if mode.is_changed() {
+        changed.extend(&marked);
+    } else {
+        changed.extend(&new);
+    }
+    for entity in changed {
+        if let Ok((mut visibility, in_editor, in_game)) = objects.get_mut(entity) {
+            let hidden = if editing { in_editor } else { in_game };
+            visibility.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
+        }
+    }
+}
+
 /// Spawns one object (and its children) into the world.
 pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     let transform = Transform::from(&data.transform);
@@ -563,31 +775,14 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
                 ));
             }
         }
-        ObjectKind::Primitive {
-            shape,
-            color,
-            texture,
-            vertex_color_is_lighting,
-            glow,
-        } => {
-            let texture = match texture.as_deref() {
-                None => None,
-                Some(BUILTIN_CHECKER) => Some(world.resource_mut::<Assets<Image>>().add(
-                    checker_image(256, 16, [150, 140, 120], [100, 94, 84]),
-                )),
-                Some(path) => Some(world.resource::<AssetServer>().load(path.to_owned())),
-            };
+        ObjectKind::Primitive { shape, .. } => {
+            let server = world.get_resource::<AssetServer>().cloned();
+            let material = primitive_material(&data.kind, server.as_ref(), &mut world.resource_mut::<Assets<Image>>());
             let mesh = world.resource_mut::<Assets<Mesh>>().add(shape.mesh());
-            let material = world.resource_mut::<Assets<Ps2Material>>().add(Ps2Material {
-                texture,
-                base_color: Color::srgba(color[0], color[1], color[2], color[3]),
-                vertex_color_is_lighting: *vertex_color_is_lighting,
-                unlit: *glow,
-                ..default()
-            });
+            let material = world.resource_mut::<Assets<Ps2Material>>().add(material.unwrap_or_default());
             world
                 .entity_mut(id)
-                .insert((Mesh3d(mesh), MeshMaterial3d(material)));
+                .insert((Mesh3d(mesh), MeshMaterial3d(material), MadeOf(shape.clone())));
         }
         ObjectKind::PointLight { .. } | ObjectKind::SpotLight { .. } => {
             let light = light_from_kind(&data.kind).unwrap_or_default();
@@ -601,19 +796,14 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         ObjectKind::Sound(source) => {
             world.entity_mut(id).insert(source.clone());
         }
-        ObjectKind::Tv { video } => {
-            let source = match video {
-                Some(rel) => VideoSource::File(asset_root().join(rel)),
-                None => VideoSource::TestPattern,
-            };
-            build_tv(world, id, source);
-        }
+        ObjectKind::Tv { video } => build_tv(world, id, video.as_deref()),
         ObjectKind::Player => {
             build_mannequin(world, id, Color::srgb(0.85, 0.75, 0.3));
             world.entity_mut(id).insert(PlayerController::default());
         }
         ObjectKind::Mannequin => build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65)),
-        ObjectKind::Empty => {}
+        // `render::sky` and `particles` look at the kind.
+        ObjectKind::Empty | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
     }
 
     let mut entity = world.entity_mut(id);
@@ -626,8 +816,8 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     if let Some(b) = data.blob_shadow {
         entity.insert(BlobShadow::from(b));
     }
-    if let Some(prop) = data.physics {
-        entity.insert(prop);
+    if let Some(prop) = &data.physics {
+        entity.insert(prop.clone());
     }
     if !data.footsteps.is_empty() {
         entity.insert(Footsteps(data.footsteps.clone()));
@@ -635,12 +825,15 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     if let Some(actor) = &data.actor {
         entity.insert(actor.clone());
     }
-    if data.hidden_in_editor {
-        entity.insert(HiddenInEditor);
+    if data.look.is_default() {
+        entity.remove::<Look>();
+    } else if entity.get::<Look>() != Some(&data.look) {
+        entity.insert(data.look.clone());
     }
-    if data.locked {
-        entity.insert(Locked);
-    }
+    set_marker(&mut entity, HiddenInEditor, data.hidden_in_editor);
+    set_marker(&mut entity, HiddenInGame, data.hidden_in_game);
+    set_marker(&mut entity, NoCollision, data.no_collision);
+    set_marker(&mut entity, Locked, data.locked);
     if let Some(o) = data.orbit {
         entity.insert(DemoOrbit {
             center: Vec3::from_array(o.center),
@@ -649,6 +842,30 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         });
     }
     id
+}
+
+/// The material of a primitive; `None` for other kinds.
+pub(crate) fn primitive_material(
+    kind: &ObjectKind,
+    server: Option<&AssetServer>,
+    images: &mut Assets<Image>,
+) -> Option<Ps2Material> {
+    let ObjectKind::Primitive { color, texture, vertex_color_is_lighting, glow, .. } = kind else {
+        return None;
+    };
+    let texture = texture.as_deref().and_then(|path| match path {
+        BUILTIN_CHECKER => Some(images.add(checker_image(256, 16, [150, 140, 120], [100, 94, 84]))),
+        path => Some(server?.load(path.to_owned())),
+    });
+    let [r, g, b, a] = *color;
+    Some(Ps2Material {
+        texture,
+        base_color: Color::srgba(r, g, b, a),
+        vertex_color_is_lighting: *vertex_color_is_lighting,
+        unlit: *glow,
+        alpha_mode: if a < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque },
+        ..default()
+    })
 }
 
 /// A person-sized capsule standing on the object's position.
@@ -671,7 +888,11 @@ fn build_mannequin(world: &mut World, id: Entity, color: Color) {
     });
 }
 
-fn build_tv(world: &mut World, id: Entity, source: VideoSource) {
+fn build_tv(world: &mut World, id: Entity, video: Option<&str>) {
+    let source = match video {
+        Some(path) => VideoSource::File(asset_root().join(path)),
+        None => VideoSource::TestPattern,
+    };
     let body = world.resource_mut::<Assets<Ps2Material>>().add(Ps2Material {
         base_color: Color::srgb(0.15, 0.14, 0.13),
         ..default()
@@ -797,10 +1018,13 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
             speed: o.speed,
         }),
         flicker: flicker.is_some(),
-        physics: entity.get::<PhysicsProp>().copied(),
+        physics: entity.get::<PhysicsProp>().cloned(),
         footsteps: entity.get::<Footsteps>().map(|f| f.0.clone()).unwrap_or_default(),
         actor: entity.get::<ActorData>().cloned(),
         hidden_in_editor: entity.contains::<HiddenInEditor>(),
+        hidden_in_game: entity.contains::<HiddenInGame>(),
+        look: entity.get::<Look>().cloned().unwrap_or_default(),
+        no_collision: entity.contains::<NoCollision>(),
         locked: entity.contains::<Locked>(),
     })
 }
@@ -816,15 +1040,29 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
         light_from_kind(&current.kind).is_some() && light_from_kind(&data.kind).is_some();
     let both_sounds =
         matches!((&current.kind, &data.kind), (ObjectKind::Sound(_), ObjectKind::Sound(_)));
-    if !(both_lights || both_sounds || current.kind == data.kind)
+    // Other systems follow changes of these: `look`, `render::sky`, `particles`.
+    let follows = matches!(
+        (&current.kind, &data.kind),
+        (ObjectKind::Primitive { .. }, ObjectKind::Primitive { .. })
+            | (ObjectKind::Sky(_), ObjectKind::Sky(_))
+            | (ObjectKind::Clouds(_), ObjectKind::Clouds(_))
+            | (ObjectKind::Particles(_), ObjectKind::Particles(_))
+    );
+    let both_tvs = matches!((&current.kind, &data.kind), (ObjectKind::Tv { .. }, ObjectKind::Tv { .. }));
+    if !(both_lights || both_sounds || follows || both_tvs || current.kind == data.kind)
         || current.orbit != data.orbit
-        || current.flicker != data.flicker
     {
         return false;
     }
 
     if current.static_geometry && !data.static_geometry {
         clear_static(world, id);
+    }
+    if let ObjectKind::Tv { video } = &data.kind {
+        if current.kind != data.kind {
+            world.entity_mut(id).despawn_related::<Children>().insert(LevelObject(data.kind.clone()));
+            build_tv(world, id, video.as_deref());
+        }
     }
 
     let mut entity = world.entity_mut(id);
@@ -838,8 +1076,8 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
             None => entity.remove::<BlobShadow>(),
         };
     }
-    match data.physics {
-        Some(prop) => entity.insert(prop),
+    match &data.physics {
+        Some(prop) => entity.insert(prop.clone()),
         None => entity.remove::<PhysicsProp>(),
     };
     match &data.actor {
@@ -847,7 +1085,15 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
         None => entity.remove::<ActorData>(),
     };
     if let Some(light) = light_from_kind(&data.kind) {
+        if data.flicker {
+            entity.insert(DemoFlicker { base_intensity: light.intensity });
+        } else {
+            entity.remove::<DemoFlicker>();
+        }
         entity.insert(light);
+    }
+    if follows && current.kind != data.kind {
+        entity.insert(LevelObject(data.kind.clone()));
     }
     if let ObjectKind::Sound(source) = &data.kind {
         entity.insert(source.clone());
@@ -862,16 +1108,15 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     } else {
         entity.insert(Footsteps(data.footsteps.clone()));
     }
-    if data.hidden_in_editor {
-        entity.insert(HiddenInEditor);
-    } else {
-        entity.remove::<HiddenInEditor>();
+    if data.look.is_default() {
+        entity.remove::<Look>();
+    } else if entity.get::<Look>() != Some(&data.look) {
+        entity.insert(data.look.clone());
     }
-    if data.locked {
-        entity.insert(Locked);
-    } else {
-        entity.remove::<Locked>();
-    }
+    set_marker(&mut entity, HiddenInEditor, data.hidden_in_editor);
+    set_marker(&mut entity, HiddenInGame, data.hidden_in_game);
+    set_marker(&mut entity, NoCollision, data.no_collision);
+    set_marker(&mut entity, Locked, data.locked);
     true
 }
 
@@ -971,6 +1216,58 @@ mod tests {
             assert_eq!(a.kind, b.kind);
             assert_eq!(a.static_geometry, b.static_geometry);
             assert_eq!(a.transform.translation, b.transform.translation);
+        }
+    }
+
+    #[test]
+    fn hidden_in_the_editor_or_in_the_game() {
+        let mut app = crate::testing::test_app_with(60.0, |app: &mut App| {
+            app.add_systems(Update, show_or_hide);
+        });
+        let cube = crate::testing::solid(Shape::Cuboid { size: [1.0; 3] }, Transform::IDENTITY);
+        let editor = spawn_object(app.world_mut(), &LevelObjectData { hidden_in_editor: true, ..cube.clone() });
+        let game = spawn_object(app.world_mut(), &LevelObjectData { hidden_in_game: true, ..cube });
+        let hidden = |app: &App| [editor, game].map(|id| app.world().get::<Visibility>(id) == Some(&Visibility::Hidden));
+        app.update();
+        app.update();
+        assert_eq!(hidden(&app), [false, true], "playing");
+        crate::testing::stop(&mut app);
+        app.update();
+        assert_eq!(hidden(&app), [true, false], "editing");
+    }
+
+    #[test]
+    fn shapes_have_the_size_they_say() {
+        let size = [2.0, 3.0, 1.0];
+        let shapes = [
+            (Shape::Cuboid { size }, Vec3::from(size)),
+            (Shape::Cone { radius: 0.5, height: 2.0 }, Vec3::new(1.0, 2.0, 1.0)),
+            (Shape::Ramp { size }, size.into()),
+            (Shape::Stairs { size, steps: 5 }, size.into()),
+            (Shape::Torus { radius: 1.0, thickness: 0.5 }, Vec3::new(2.5, 0.5, 2.5)),
+            (Shape::Pipe { radius: 0.5, thickness: 0.1, height: 2.0 }, Vec3::new(1.0, 2.0, 1.0)),
+            (Shape::WallWithHole { size, hole: [1.0, 2.0], sill: 0.0 }, size.into()),
+            (Shape::WallWithHole { size, hole: [9.0, 1.0], sill: 1.0 }, size.into()),
+            (Shape::WallWithHole { size, hole: [0.0, 0.0], sill: 0.0 }, size.into()),
+        ];
+        for (shape, expected) in shapes {
+            let mesh = shape.mesh();
+            let points = |id| match mesh.attribute(id) {
+                Some(VertexAttributeValues::Float32x3(p)) => p.iter().map(|p| Vec3::from(*p)).collect::<Vec<_>>(),
+                _ => panic!("{shape:?}"),
+            };
+            let (places, normals) = (points(Mesh::ATTRIBUTE_POSITION), points(Mesh::ATTRIBUTE_NORMAL));
+            let low = places.iter().copied().reduce(Vec3::min).unwrap();
+            let high = places.iter().copied().reduce(Vec3::max).unwrap();
+            assert!((high - low - expected).length() < 0.06, "{shape:?} {}", high - low);
+            // Every triangle faces the way its corners say.
+            let indices: Vec<usize> = mesh.indices().unwrap().iter().collect();
+            for t in indices.chunks(3) {
+                let [a, b, c] = [places[t[0]], places[t[1]], places[t[2]]];
+                let facing = (b - a).cross(c - a).normalize_or_zero();
+                let normal = normals[t[0]] + normals[t[1]] + normals[t[2]];
+                assert!(facing == Vec3::ZERO || facing.dot(normal) > 0.0, "{shape:?} {facing} {normal}");
+            }
         }
     }
 
