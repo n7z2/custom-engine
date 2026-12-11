@@ -3,7 +3,7 @@
 Usage (Blender 4.x, headless):
 
     blender --background --python tools/blender/mixamo_to_glb.py -- \
-        character.fbx  idle.fbx run.fbx jump.fbx  -o assets/models/character.glb
+        character.fbx  idle.fbx run.fbx jump.fbx  -o assets/Characters/character.glb
 
 * The first FBX is the character (download it from Mixamo "With Skin").
 * Every following FBX is an animation (download "Without Skin" to keep files

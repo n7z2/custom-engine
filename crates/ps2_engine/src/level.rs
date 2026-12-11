@@ -319,6 +319,18 @@ pub enum ObjectKind {
     Empty,
 }
 
+impl ObjectKind {
+    /// The file in `assets/` this is made from.
+    pub fn asset_path_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Model { path, .. } => Some(path),
+            Self::Primitive { texture, .. } => texture.as_mut(),
+            Self::Tv { video } => video.as_mut(),
+            _ => None,
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
 }

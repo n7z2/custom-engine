@@ -53,7 +53,7 @@ crates/ps2_engine/         runtime (use this from your game)
   src/demo.rs              test level
 crates/game/               your game: its classes, and the standalone game
 crates/editor/             the editor app
-assets/                    models/ videos/ textures/ sequences/
+assets/                    a folder per room (Kitchen/Kitchen Furniture, …), Shared/, levels/ videos/ sequences/
 tools/blender/             Blender helper scripts
 docs/                      coding guide, goal, roadmap, session log
 ```
@@ -120,7 +120,7 @@ The first build takes a few minutes (Bevy is big); after that it's quick.
    Bake → target *Active Color Attribute*). The engine treats vertex colours
    as baked light. Or just mark the object *Static* in the editor and press
    **Bake Lighting**.
-3. File → Export → glTF 2.0 (`.glb`) into `assets/models/`.
+3. File → Export → glTF 2.0 (`.glb`) into a folder in `assets/`.
 4. In the editor: Content Browser → Refresh → **Place static** (level) or
    **Place animated** (characters).
 
@@ -129,7 +129,7 @@ The first build takes a few minutes (Bevy is big); after that it's quick.
 ```bash
 blender --background --python tools/blender/mixamo_to_glb.py -- \
   ~/Downloads/ybot.fbx ~/Downloads/idle.fbx ~/Downloads/run.fbx \
-  -o assets/models/ybot.glb
+  -o assets/Characters/ybot.glb
 ```
 
 Place it as *animated*. Its clips show up in the Details panel with **Play**
@@ -165,6 +165,7 @@ rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
 | File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup |
 | Details → Actor class | attach a class from `crates/game` and set its fields |
 | Details → Physics | make an object fall and be pushable while playing, and set its mass. Stop puts it back |
+| Content Browser | Folders on the left, what is in them on the right. **New Folder**, drag onto a folder to move, right-click to rename. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
 | Add menu | cube, plane, sphere, crate, barrel, point / tube / spot light, TV, person, player, empty |
 | Click / Alt+click | select object / exact mesh |
 | W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |

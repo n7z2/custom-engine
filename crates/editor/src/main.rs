@@ -7,6 +7,7 @@
 //! Content Browser + Sequencer (bottom).
 
 mod camera;
+mod content;
 mod gizmo;
 mod history;
 mod screenshot;

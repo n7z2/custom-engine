@@ -5,6 +5,21 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 13, asset folders
+
+**Done**
+- Content Browser with folders: create, rename, move by dragging, delete empty
+  ones, search. Moving corrects saved levels, the open level and undo steps.
+- The apartment's assets are sorted by room. The Blender scripts find files by
+  name, so they still work after moving.
+
+**Unverified / limits**
+- Not run on Windows or by hand. Clicks and drags are tested with simulated
+  input; nobody has looked at the panel yet.
+- A playing TV keeps its old video path until the level is reopened.
+
+**Next:** sound.
+
 ## 2026-12-11: Session 12, lights placed in the level
 
 **Done**

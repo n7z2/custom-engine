@@ -12,6 +12,7 @@ use transform_gizmo_egui::{config::GizmoModeKind, Gizmo, GizmoOrientation};
 
 use crate::{
     camera::{EditorCamera, EditorCameraPose},
+    content::{content_browser, Content},
     gizmo::{self, GizmoSettings},
     history::{EditorHistory, HistoryRequest},
     theme,
@@ -31,23 +32,6 @@ pub enum BottomTab {
     Sequencer,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ContentKind {
-    Level,
-    Model,
-    Video,
-    Sequence,
-    Image,
-    Other,
-}
-
-#[derive(Clone, Debug)]
-pub struct ContentEntry {
-    /// Path relative to `assets/`, forward slashes.
-    pub path: String,
-    pub kind: ContentKind,
-}
-
 #[derive(Resource, Default)]
 pub struct EditorState {
     /// Draw only what the game draws, without the shapes of lights (G).
@@ -55,8 +39,7 @@ pub struct EditorState {
     pub selected: Option<Entity>,
     pub viewport_hovered: bool,
     pub bottom_tab: BottomTab,
-    pub content: Vec<ContentEntry>,
-    pub content_scanned: bool,
+    pub content: Content,
     pub status: String,
     pub outliner_filter: String,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
@@ -913,45 +896,6 @@ fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
 // Bottom panel: Content Browser + Sequencer
 // ---------------------------------------------------------------------------
 
-fn scan_assets(root: &Path) -> Vec<ContentEntry> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<ContentEntry>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(root, &path, out);
-                continue;
-            }
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let is_level = path
-                .to_str()
-                .is_some_and(|p| p.ends_with(&format!(".{LEVEL_EXTENSION}")));
-            let kind = match ext.as_str() {
-                _ if is_level => ContentKind::Level,
-                "glb" | "gltf" => ContentKind::Model,
-                "mp4" | "mkv" | "webm" | "mov" | "avi" | "mpg" | "mpeg" => ContentKind::Video,
-                "ron" => ContentKind::Sequence,
-                "png" | "jpg" | "jpeg" | "tga" | "bmp" | "ktx2" => ContentKind::Image,
-                "gitkeep" => continue,
-                _ => ContentKind::Other,
-            };
-            let rel = path.strip_prefix(root).unwrap_or(&path);
-            out.push(ContentEntry {
-                path: rel.to_string_lossy().replace('\\', "/"),
-                kind,
-            });
-        }
-    }
-    let mut out = Vec::new();
-    walk(root, root, &mut out);
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    out
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn ui_bottom_panel(
     mut contexts: EguiContexts,
@@ -961,6 +905,7 @@ pub fn ui_bottom_panel(
     mut active: ResMut<ActiveSequence>,
     named: Query<(&Name, &Transform)>,
     mut levels: EventWriter<LevelCommand>,
+    mode: Res<State<EngineMode>>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -986,6 +931,7 @@ pub fn ui_bottom_panel(
                         spawn_at,
                         &mut active,
                         &mut levels,
+                        *mode.get() == EngineMode::Editing,
                     );
                 }
                 BottomTab::Sequencer => {
@@ -994,124 +940,6 @@ pub fn ui_bottom_panel(
                 }
             }
         });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn content_browser(
-    ui: &mut egui::Ui,
-    state: &mut EditorState,
-    commands: &mut Commands,
-    spawn_at: Vec3,
-    active: &mut ActiveSequence,
-    levels: &mut EventWriter<LevelCommand>,
-) {
-    let root = assets_root();
-    ui.horizontal(|ui| {
-        if ui.button("⟳ Refresh").clicked() || !state.content_scanned {
-            state.content = scan_assets(&root);
-            state.content_scanned = true;
-        }
-        ui.label(format!(
-            "{} — drop .glb/.gltf (Blender, Mixamo via tools/blender), videos, textures here",
-            root.display()
-        ));
-    });
-
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        if state.content.is_empty() {
-            ui.label("No assets yet. Export a .glb from Blender into assets/models/ and press Refresh.");
-        }
-        egui::Grid::new("content_grid").striped(true).num_columns(3).show(ui, |ui| {
-            for entry in state.content.clone() {
-                let stem = Path::new(&entry.path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Asset")
-                    .to_owned();
-                ui.label(format!("{:?}", entry.kind));
-                ui.label(&entry.path);
-                ui.horizontal(|ui| match entry.kind {
-                    ContentKind::Model => {
-                        if ui
-                            .button("Place static")
-                            .on_hover_text("Level geometry: gets baked lighting")
-                            .clicked()
-                        {
-                            place_object(
-                                commands,
-                                LevelObjectData::new(
-                                    stem.clone(),
-                                    Transform::from_translation(spawn_at),
-                                    ObjectKind::Model {
-                                        path: entry.path.clone(),
-                                        animated: false,
-                                        autoplay: None,
-                                    },
-                                )
-                                .with_static(),
-                            );
-                        }
-                        if ui
-                            .button("Place animated")
-                            .on_hover_text("Skinned character / prop: plays its animations")
-                            .clicked()
-                        {
-                            place_object(
-                                commands,
-                                LevelObjectData::new(
-                                    stem.clone(),
-                                    Transform::from_translation(spawn_at),
-                                    ObjectKind::Model {
-                                        path: entry.path.clone(),
-                                        animated: true,
-                                        autoplay: None,
-                                    },
-                                )
-                                .with_blob_shadow(),
-                            );
-                        }
-                    }
-                    ContentKind::Video => {
-                        if ui.button("Place TV").clicked() {
-                            place_object(
-                                commands,
-                                LevelObjectData::new(
-                                    stem.clone(),
-                                    Transform::from_translation(spawn_at),
-                                    ObjectKind::Tv {
-                                        video: Some(entry.path.clone()),
-                                    },
-                                ),
-                            );
-                        }
-                    }
-                    ContentKind::Level => {
-                        if ui.button("Open").clicked() {
-                            levels.write(LevelCommand::Load(root.join(&entry.path)));
-                            state.selected = None;
-                        }
-                    }
-                    ContentKind::Sequence => {
-                        if ui.button("Open in Sequencer").clicked() {
-                            match Sequence::load_ron(&root.join(&entry.path)) {
-                                Ok(seq) => {
-                                    *active = ActiveSequence {
-                                        sequence: seq,
-                                        scrubbed: true,
-                                        ..default()
-                                    };
-                                    state.bottom_tab = BottomTab::Sequencer;
-                                }
-                                Err(e) => state.status = format!("Load failed: {e}"),
-                            }
-                        }
-                    }
-                    _ => {}
-                });
-                ui.end_row();
-            }
-        });
-    });
 }
 
 fn sequencer(

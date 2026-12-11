@@ -105,6 +105,18 @@ impl EditorHistory {
         };
         stack.last().map(|s| s.label.as_str())
     }
+
+    /// Changes every remembered object, without that becoming a step.
+    pub fn for_each_object(&mut self, mut change: impl FnMut(&mut LevelObjectData)) {
+        for step in self.undo.iter_mut().chain(&mut self.redo) {
+            for (_, Change { before, after }) in &mut step.objects {
+                before.iter_mut().chain(after).for_each(&mut change);
+            }
+        }
+        if let Some(baseline) = &mut self.baseline {
+            baseline.objects.values_mut().for_each(change);
+        }
+    }
 }
 
 fn read_input(
@@ -568,5 +580,25 @@ mod tests {
         ps2_engine::level::replace_level(&mut world, &Level::empty("New"));
         update_history(&mut world);
         assert_eq!(steps(&world), (0, 0));
+    }
+
+    #[test]
+    fn moved_assets_are_no_step_and_undo_finds_them() {
+        let mut world = test_world();
+        let kind = |path: &str| ObjectKind::Tv { video: Some(path.into()) };
+        let data = LevelObjectData::new("TV", Transform::IDENTITY, kind("old.mp4"));
+        // Spawned without its screen, which needs the whole engine.
+        let e = world.spawn((LevelObject(data.kind), Transform::IDENTITY, Name::new("TV"))).id();
+        update_history(&mut world);
+        world.get_mut::<Transform>(e).unwrap().translation.x = 2.0;
+        update_history(&mut world);
+        let before = steps(&world);
+
+        crate::content::follow_move(&mut world, "old.mp4", "Tapes/old.mp4");
+        update_history(&mut world);
+        assert_eq!(steps(&world), before);
+        undo(&mut world);
+        assert_eq!(world.get::<Transform>(e).unwrap().translation.x, 0.0);
+        assert_eq!(world.get::<LevelObject>(e).unwrap().0, kind("Tapes/old.mp4"));
     }
 }

@@ -136,7 +136,8 @@ Give your own classes an `on_event` and they work with zones too.
    pixels per cm (512x512 for a metre of wall), and 10 for things the player
    holds or reads. Tiling textures work. An **Emission** colour with strength above 0
    makes it glow, for neon and screens.
-4. Export glTF 2.0 (`.glb`) into `assets/models/`. Textures are packed into it.
+4. Export glTF 2.0 (`.glb`) into a folder in `assets/`, for example
+   `assets/Kitchen/Kitchen Props/`. Textures are packed into it.
 5. Editor: Content Browser > Refresh > **Place static**.
    - Furniture: keep it **Static** for baked light and shadows.
    - Something to push over: turn on **Physics**.
@@ -144,6 +145,19 @@ Give your own classes an `on_event` and they work with zones too.
 
 `tools/blender/make_furniture.py` builds and exports all the furniture in the
 Apartment level, and shows the settings.
+
+## Folders
+
+Each room has a folder with sub folders: `Kitchen/Kitchen Furniture`, `Kitchen/Kitchen Props`,
+`Kitchen/Kitchen Textures`. Things used everywhere are in `Shared`. Any other layout works.
+
+- Add files in Windows Explorer, then press **Refresh**.
+- Move and rename in the Content Browser, not in Explorer: levels refer to
+  assets by path and only the editor corrects them. Paths written in Rust code
+  have to be changed by hand.
+- `levels` and `sequences` have to stay where they are.
+- A `.gltf` and the files next to it only move together, as a folder. A `.glb`
+  moves alone.
 
 ## Lighting a room
 

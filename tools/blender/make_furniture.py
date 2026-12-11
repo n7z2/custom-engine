@@ -13,13 +13,17 @@ import sys
 import bmesh
 import bpy
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-TEXTURES = ROOT / "assets/textures"
-MODELS = ROOT / "assets/models"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from assets import asset  # noqa: E402
+
 # make_texture_test.py passes a folder with other textures, to export there.
 TEST = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else None
-if TEST:
-    TEXTURES = MODELS = pathlib.Path(TEST)
+
+
+def file(name):
+    return str(pathlib.Path(TEST) / name if TEST else asset(name))
+
+
 # Light is worked out per vertex, so no edge should be much longer than this.
 MAX_EDGE = 0.2
 
@@ -35,7 +39,7 @@ def material(name, texture=None, colour=None, glow=None):
     shader = nodes["Principled BSDF"]
     if texture:
         image = nodes.new("ShaderNodeTexImage")
-        image.image = bpy.data.images.load(str(TEXTURES / f"{texture}.png"), check_existing=True)
+        image.image = bpy.data.images.load(file(f"{texture}.png"), check_existing=True)
         links.new(image.outputs["Color"], shader.inputs["Base Color"])
     if colour:
         shader.inputs["Base Color"].default_value = (*colour, 1)
@@ -99,7 +103,7 @@ def export(name, build):
     obj = bpy.context.object
     obj.name = obj.data.name = name
     bpy.ops.export_scene.gltf(
-        filepath=str(MODELS / (f"{name}.gltf" if TEST else f"{name}.glb")),
+        filepath=file(f"{name}.gltf" if TEST else f"{name}.glb"),
         # Separate for the test: its large textures are shared between models.
         export_format="GLTF_SEPARATE" if TEST else "GLB",
         export_keep_originals=bool(TEST),

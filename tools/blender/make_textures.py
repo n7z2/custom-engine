@@ -6,17 +6,17 @@ Tiling ones cover 1 metre. They are drawn at 22 px per cm and scaled down to the
 density below. Run make_furniture.py afterwards: models contain their textures.
 """
 import math
-import pathlib
 import random
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from assets import asset
+
 # Pixels per cm. The test rooms of make_texture_test.py compare others.
 WORLD = 5
 HERO = 10  # things the player holds or reads
 
-OUT = pathlib.Path(__file__).resolve().parents[2] / "assets/textures"
 N = 2200  # 1 metre at 22 px per cm
 CM = N / 100
 
@@ -201,7 +201,6 @@ def scaled(master, density):
 
 
 if __name__ == "__main__":
-    OUT.mkdir(parents=True, exist_ok=True)
     for name, make in TEXTURES.items():
-        scaled(make(), WORLD).save(OUT / f"{name}.png")
-    vhs_tape(HERO).quantize(256).save(OUT / "vhs_tape.png")
+        scaled(make(), WORLD).save(asset(f"{name}.png"))
+    vhs_tape(HERO).quantize(256).save(asset("vhs_tape.png"))

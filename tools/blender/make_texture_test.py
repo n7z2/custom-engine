@@ -42,8 +42,8 @@ def make_level():
                 continue
             copy = position.sub(f"translation: ({x + i * SPACING}, {y}, {z})", source)
             copy = re.sub(r'name: "(.*?)"', rf'name: "{density} px: \1"', copy, count=1)
-            copy = re.sub(r'"textures/(\w+)\.png"', rf'"texture_test/{density}/\1.png"', copy)
-            copy = re.sub(r'"models/(\w+)\.glb"', rf'"texture_test/{density}/\1.gltf"', copy)
+            copy = re.sub(r'"[^"\n]*/(\w+)\.png"', rf'"texture_test/{density}/\1.png"', copy)
+            copy = re.sub(r'"[^"\n]*/(\w+)\.glb"', rf'"texture_test/{density}/\1.gltf"', copy)
             if 'class: "Door"' in copy:
                 copy = copy.replace("fields: {", 'fields: {\n                    "locked": true,')
             copies.append(copy)
