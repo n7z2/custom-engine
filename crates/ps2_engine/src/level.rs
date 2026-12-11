@@ -21,6 +21,7 @@ use crate::{
     asset_root,
     bake::{BakeCountdown, StaticGeometry},
     demo::{checker_image, DemoFlicker, DemoOrbit},
+    physics::PhysicsProp,
     player::PlayerController,
     render::{LightMobility, Ps2Environment, Ps2Material, Ps2PointLight},
     shadows::BlobShadow,
@@ -189,6 +190,7 @@ pub enum Shape {
     Plane { size: [f32; 2], subdivisions: u32 },
     Sphere { radius: f32 },
     Capsule { radius: f32, length: f32 },
+    Cylinder { radius: f32, height: f32 },
 }
 
 impl Shape {
@@ -202,6 +204,9 @@ impl Shape {
                 .into(),
             Shape::Sphere { radius } => Sphere::new(radius).mesh().uv(24, 16),
             Shape::Capsule { radius, length } => Capsule3d::new(radius, length).into(),
+            Shape::Cylinder { radius, height } => {
+                Cylinder::new(radius, height).mesh().resolution(16).into()
+            }
         }
     }
 }
@@ -281,6 +286,9 @@ pub struct LevelObjectData {
     pub orbit: Option<OrbitData>,
     #[serde(default)]
     pub flicker: bool,
+    /// Moves physically while playing.
+    #[serde(default)]
+    pub physics: Option<PhysicsProp>,
 }
 
 impl LevelObjectData {
@@ -293,7 +301,13 @@ impl LevelObjectData {
             blob_shadow: None,
             orbit: None,
             flicker: false,
+            physics: None,
         }
+    }
+
+    pub fn with_physics(mut self, mass: f32) -> Self {
+        self.physics = Some(PhysicsProp { mass });
+        self
     }
 
     pub fn with_static(mut self) -> Self {
@@ -456,6 +470,9 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     if let Some(b) = data.blob_shadow {
         entity.insert(BlobShadow::from(b));
     }
+    if let Some(prop) = data.physics {
+        entity.insert(prop);
+    }
     if let Some(o) = data.orbit {
         entity.insert(DemoOrbit {
             center: Vec3::from_array(o.center),
@@ -564,6 +581,7 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
             speed: o.speed,
         }),
         flicker: flicker.is_some(),
+        physics: entity.get::<PhysicsProp>().copied(),
     })
 }
 
@@ -607,6 +625,10 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
             None => entity.remove::<BlobShadow>(),
         };
     }
+    match data.physics {
+        Some(prop) => entity.insert(prop),
+        None => entity.remove::<PhysicsProp>(),
+    };
     if let ObjectKind::PointLight {
         color,
         intensity,

@@ -241,10 +241,18 @@ pub fn ui_menu_bar(
                     texture: None,
                     vertex_color_is_lighting: true,
                 };
-                let items: [(&str, LevelObjectData); 7] = [
+                let wood = ObjectKind::Primitive {
+                    shape: Shape::Cuboid { size: [0.8; 3] },
+                    color: [0.6, 0.42, 0.22, 1.0],
+                    texture: None,
+                    vertex_color_is_lighting: true,
+                };
+                let items: [(&str, LevelObjectData); 9] = [
                     ("Cube", LevelObjectData::new("Cube", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Cuboid { size: [1.0; 3] })).with_static()),
                     ("Plane (subdivided)", LevelObjectData::new("Plane", tf, prim(Shape::Plane { size: [10.0, 10.0], subdivisions: 19 })).with_static()),
                     ("Sphere", LevelObjectData::new("Sphere", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Sphere { radius: 0.5 })).with_static()),
+                    ("Crate (physics)", LevelObjectData::new("Crate", tf.with_translation(at + Vec3::Y * 0.4), wood).with_blob_shadow().with_physics(30.0)),
+                    ("Barrel (physics)", LevelObjectData::new("Barrel", tf.with_translation(at + Vec3::Y * 0.5), prim(Shape::Cylinder { radius: 0.35, height: 1.0 })).with_blob_shadow().with_physics(40.0)),
                     ("Point Light", LevelObjectData::new("Point Light", tf.with_translation(at + Vec3::Y * 2.0), ObjectKind::PointLight { color: [1.0, 0.85, 0.6], intensity: 1.5, range: 8.0, mode: LightMobility::Dynamic })),
                     ("TV (test pattern)", LevelObjectData::new("TV", tf, ObjectKind::Tv { video: None })),
                     ("Player", LevelObjectData::new("Player", tf, ObjectKind::Player).with_blob_shadow()),
@@ -533,6 +541,7 @@ pub fn ui_details(
     mut transforms: Query<&mut Transform>,
     flags: Query<(Has<StaticGeometry>, Has<BlobShadow>)>,
     mut lights: Query<&mut Ps2PointLight>,
+    objects: Query<(&LevelObject, Option<&PhysicsProp>)>,
     mut env: ResMut<Ps2Environment>,
     children: Query<&Children>,
     libraries: Query<&AnimationLibrary>,
@@ -611,12 +620,13 @@ pub fn ui_details(
                                 .changed()
                             {
                                 if s {
-                                    commands.entity(entity).insert(StaticGeometry);
+                                    // Baked light would stay behind if it moved.
+                                    commands
+                                        .entity(entity)
+                                        .insert(StaticGeometry)
+                                        .remove::<PhysicsProp>();
                                 } else {
-                                    commands.entity(entity).remove::<StaticGeometry>();
-                                    for d in children.iter_descendants(entity) {
-                                        commands.entity(d).remove::<StaticGeometry>();
-                                    }
+                                    clear_static(&mut commands, &children, entity);
                                 }
                             }
                             let mut b = has_blob;
@@ -626,6 +636,46 @@ pub fn ui_details(
                                 } else {
                                     commands.entity(entity).remove::<BlobShadow>();
                                 }
+                            }
+                        });
+                }
+
+                // Physics
+                if let Ok((
+                    LevelObject(
+                        ObjectKind::Primitive { .. } | ObjectKind::Model { .. } | ObjectKind::Tv { .. },
+                    ),
+                    prop,
+                )) = objects.get(entity)
+                {
+                    egui::CollapsingHeader::new("Physics")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            let mut on = prop.is_some();
+                            if ui
+                                .checkbox(&mut on, "Simulate (falls, can be pushed)")
+                                .on_hover_text("While playing. Turns off Static.")
+                                .changed()
+                            {
+                                if on {
+                                    clear_static(&mut commands, &children, entity);
+                                    commands.entity(entity).insert(PhysicsProp::default());
+                                } else {
+                                    commands.entity(entity).remove::<PhysicsProp>();
+                                }
+                            }
+                            if let Some(prop) = prop {
+                                ui.horizontal(|ui| {
+                                    ui.label("Mass");
+                                    let mut mass = prop.mass;
+                                    let field = egui::DragValue::new(&mut mass)
+                                        .speed(0.5)
+                                        .range(0.1..=10_000.0)
+                                        .suffix(" kg");
+                                    if ui.add(field).changed() {
+                                        commands.entity(entity).insert(PhysicsProp { mass });
+                                    }
+                                });
                             }
                         });
                 }
@@ -693,6 +743,14 @@ pub fn ui_details(
                 }
             });
         });
+}
+
+/// Removes the Static flag from an object and the children it spread to.
+fn clear_static(commands: &mut Commands, children: &Query<&Children>, entity: Entity) {
+    commands.entity(entity).remove::<StaticGeometry>();
+    for d in children.iter_descendants(entity) {
+        commands.entity(d).remove::<StaticGeometry>();
+    }
 }
 
 fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {

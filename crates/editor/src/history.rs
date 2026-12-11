@@ -440,6 +440,20 @@ mod tests {
     }
 
     #[test]
+    fn physics_setting_undoes_in_place() {
+        let mut world = test_world();
+        let e = spawn_object(&mut world, &cube());
+        update_history(&mut world);
+        world.entity_mut(e).insert(PhysicsProp { mass: 12.0 });
+        update_history(&mut world);
+        assert_eq!(steps(&world), (1, 0));
+        undo(&mut world);
+        assert_eq!(objects(&mut world), vec![cube()]);
+        redo(&mut world);
+        assert_eq!(world.get::<PhysicsProp>(e).unwrap().mass, 12.0);
+    }
+
+    #[test]
     fn sequencer_and_level_changes_are_not_recorded() {
         let mut world = test_world();
         let e = spawn_object(&mut world, &cube());

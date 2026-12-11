@@ -100,6 +100,7 @@ pub mod prelude {
         level_path, spawn_object, CurrentLevel, Level, LevelCommand, LevelObject, LevelObjectData,
         ObjectKind, Shape, LEVEL_EXTENSION,
     };
+    pub use crate::physics::PhysicsProp;
     pub use crate::player::{PlayerCamera, PlayerController, ViewMode};
     pub use crate::render::{
         ps2_camera, KeepStandardMaterial, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,

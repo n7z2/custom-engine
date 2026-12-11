@@ -22,7 +22,7 @@ A game engine for **PS2-era looking first / third person games**, built on
 | Bake clip → editable keys | `SkeletonBakeJob` | "Bake to control rig": samples a clip per frame into one track per bone, then you hand-edit on the timeline |
 | Video textures | `video.rs` | `VideoScreen` on any mesh (e.g. a TV). Test pattern built in; real files with `--features video-ffmpeg` |
 | First / third person controller | `player.rs` | Capsule that slides along walls, walks slopes, climbs steps and jumps. V toggles view, camera boom pulls in on walls |
-| Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing |
+| Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing. Crates, barrels and any object with **Physics** on fall and can be pushed |
 | Editor | `crates/editor` | Toolbar (Play/Stop/Bake), Outliner, Details / World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
 
 ## Layout
@@ -139,7 +139,8 @@ Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV*
 |---|---|
 | RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
 | File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup |
-| Add menu | cube, plane, sphere, point light, TV, player, empty |
+| Details → Physics | make an object fall and be pushable while playing, and set its mass. Stop puts it back |
+| Add menu | cube, plane, sphere, crate, barrel, point light, TV, player, empty |
 | Click / Alt+click | select object / exact mesh |
 | W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |
 | F | focus selection |
@@ -184,7 +185,7 @@ checkboxes.
 | 2 | Click-to-select in the viewport + move/rotate/scale gizmo | 1–2 sessions |
 | 3 | Save / load levels (`.scn.ron`) | 1–2 sessions |
 | 4 | Undo / redo in the editor (done) | 1 session |
-| 5 | Physics + proper character controller (`avian3d`): walking/collision done, physics props next | 2 sessions |
+| 5 | Physics + proper character controller (`avian3d`) (done) | 2 sessions |
 | 6 | Two-bone IK + control rig controls in the sequencer | 2–3 sessions |
 | 7 | Bezier curve editor for keys | 2 sessions |
 | 8 | Animation state machine (idle / walk / run blending) | 2 sessions |

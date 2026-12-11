@@ -164,6 +164,29 @@ pub fn demo_level() -> Level {
             .with_blob_shadow(),
     );
 
+    // Things to push around, including a small stack.
+    let wood = [0.6, 0.42, 0.22];
+    for (i, at) in [[-3.0, 0.4, 3.0], [-3.9, 0.4, 3.1], [-3.4, 1.2, 3.0]].into_iter().enumerate() {
+        objects.push(
+            LevelObjectData::new(
+                format!("Crate {i}"),
+                Transform::from_translation(Vec3::from_array(at)),
+                primitive(Shape::Cuboid { size: [0.8; 3] }, wood),
+            )
+            .with_blob_shadow()
+            .with_physics(30.0),
+        );
+    }
+    objects.push(
+        LevelObjectData::new(
+            "Barrel",
+            Transform::from_xyz(3.0, 0.5, 3.5),
+            primitive(Shape::Cylinder { radius: 0.35, height: 1.0 }, [0.35, 0.42, 0.5]),
+        )
+        .with_blob_shadow()
+        .with_physics(40.0),
+    );
+
     objects.push(LevelObjectData::new(
         "TV",
         Transform::from_xyz(4.0, 0.0, -3.0).with_rotation(Quat::from_rotation_y(-0.5)),

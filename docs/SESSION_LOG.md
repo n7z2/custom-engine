@@ -5,6 +5,31 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 8, milestone 5 part 2 (physics props)
+
+**Done**
+- `PhysicsProp { mass }` on level objects: saved with the level, undoable,
+  "Physics" section in Details (turns off Static). Add menu: Crate, Barrel.
+  New `Shape::Cylinder`. The demo level has three crates and a barrel.
+- While playing each prop gets a `PropBody`; the object follows it and Stop
+  puts it back. The player pushes with `push_force` (600 N) and blocks props.
+- Gotchas fixed: trimeshes need `FIX_INTERNAL_EDGES` or sliding props trip on
+  triangle seams; a many-sided convex hull falls over on its own, so round
+  shapes use exact colliders.
+- `run.sh wsl` runs the editor inside WSL.
+- Verified: 14 engine + 5 editor tests + live push of the demo crates.
+
+**Unverified / limits**
+- The Details section and Add menu by hand; feel of pushing.
+- Imported models use convex hulls: hollow ones act solid, and upright round
+  ones (a modelled barrel) may wobble over.
+- Standing on a moving prop doesn't carry the player.
+
+**Next**
+- Milestone 6: two-bone IK + control rig, or a playable Mixamo character first.
+
+---
+
 ## 2026-12-11: Session 7, milestone 5 part 1 (collision + controller)
 
 **Done**

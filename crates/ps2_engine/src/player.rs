@@ -5,9 +5,12 @@
 //! `max_slope_degrees`, climbs steps up to `step_height`, falls and jumps.
 //! Dimensions and speeds are on [`PlayerController`].
 
-use std::collections::HashSet;
+use std::{cell::RefCell, collections::HashSet};
 
-use avian3d::prelude::{Collider, ShapeCastConfig, SpatialQuery, SpatialQueryFilter};
+use avian3d::prelude::{
+    Collider, ComputedCenterOfMass, ComputedMass, ExternalImpulse, LinearVelocity, RigidBody,
+    ShapeCastConfig, SpatialQuery, SpatialQueryFilter,
+};
 use bevy::{
     input::mouse::AccumulatedMouseMotion,
     picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings},
@@ -15,7 +18,11 @@ use bevy::{
     window::{CursorGrabMode, CursorMoved, PrimaryWindow},
 };
 
-use crate::{physics::CollisionReady, shadows::BlobShadowDecal, EngineMode};
+use crate::{
+    physics::{CollisionReady, PropBody, FALL_LIMIT},
+    shadows::BlobShadowDecal,
+    EngineMode,
+};
 
 pub struct PlayerPlugin;
 
@@ -28,7 +35,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(OnExit(EngineMode::Playing), (release_cursor, end_motion))
             .add_systems(
                 Update,
-                (begin_motion, player_look, player_move, player_camera)
+                (begin_motion, player_look, player_move, move_player_body, player_camera)
                     .chain()
                     .run_if(in_state(EngineMode::Playing)),
             );
@@ -63,6 +70,8 @@ pub struct PlayerController {
     pub max_slope_degrees: f32,
     pub jump_height: f32,
     pub gravity: f32,
+    /// How hard the player pushes physics props, in newtons.
+    pub push_force: f32,
 }
 
 impl Default for PlayerController {
@@ -84,7 +93,21 @@ impl Default for PlayerController {
             jump_height: 1.2,
             // Stronger than real gravity: floaty jumps feel bad.
             gravity: 20.0,
+            push_force: 600.0,
         }
+    }
+}
+
+impl PlayerController {
+    /// Collision shape. Thinner by [`SKIN`], so the visible body touches
+    /// surfaces exactly.
+    fn capsule(&self) -> Collider {
+        Collider::capsule(self.radius - SKIN, (self.height - 2.0 * self.radius).max(0.01))
+    }
+
+    /// Middle of the capsule, from the feet.
+    fn center(&self) -> Vec3 {
+        Vec3::Y * self.height * 0.5
     }
 }
 
@@ -171,26 +194,104 @@ pub struct PlayerMotion {
     pub grounded: bool,
     /// False until the starting spot was checked for overlaps.
     placed: bool,
+    body: Entity,
+}
+
+/// What physics props bump into: a capsule that follows the player. Separate
+/// from the player, like the level's colliders.
+#[derive(Component)]
+struct PlayerBody {
+    player: Entity,
 }
 
 fn begin_motion(
     mut commands: Commands,
-    players: Query<(Entity, &Transform), (With<PlayerController>, Without<PlayerMotion>)>,
+    players: Query<(Entity, &Transform, &PlayerController), Without<PlayerMotion>>,
 ) {
-    for (entity, transform) in &players {
+    for (entity, transform, p) in &players {
+        let body = commands
+            .spawn((
+                PlayerBody { player: entity },
+                RigidBody::Kinematic,
+                p.capsule(),
+                Transform::from_translation(transform.translation + p.center()),
+            ))
+            .id();
         commands.entity(entity).insert(PlayerMotion {
             start: *transform,
             velocity: Vec3::ZERO,
             grounded: false,
             placed: false,
+            body,
         });
     }
 }
 
-fn end_motion(mut commands: Commands, mut players: Query<(Entity, &mut Transform, &PlayerMotion)>) {
+fn end_motion(
+    mut commands: Commands,
+    mut players: Query<(Entity, &mut Transform, &PlayerMotion)>,
+    bodies: Query<Entity, With<PlayerBody>>,
+) {
+    for body in &bodies {
+        commands.entity(body).despawn();
+    }
     for (entity, mut transform, motion) in &mut players {
         *transform = motion.start;
         commands.entity(entity).remove::<PlayerMotion>();
+    }
+}
+
+/// Moves the capsule props collide with to where the player is now.
+fn move_player_body(
+    mut commands: Commands,
+    mut bodies: Query<(Entity, &PlayerBody, &mut Transform)>,
+    players: Query<(&Transform, &PlayerController), Without<PlayerBody>>,
+) {
+    for (entity, body, mut transform) in &mut bodies {
+        match players.get(body.player) {
+            Ok((player, p)) => transform.translation = player.translation + p.center(),
+            Err(_) => commands.entity(entity).despawn(),
+        }
+    }
+}
+
+type PropQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Transform,
+        &'static LinearVelocity,
+        &'static ComputedMass,
+        &'static ComputedCenterOfMass,
+        &'static mut ExternalImpulse,
+    ),
+    (With<PropBody>, Without<PlayerController>),
+>;
+
+/// Pushes the props the player walked into, up to the player's speed.
+fn push_props(props: &mut PropQuery, touched: &[Hit], velocity: Vec3, force: f32, dt: f32) {
+    let mut done = Vec::new();
+    for hit in touched {
+        let Ok((transform, prop_velocity, mass, center, mut impulse)) = props.get_mut(hit.entity)
+        else {
+            continue;
+        };
+        // Not what the player stands on; and each prop once.
+        if hit.normal.y > 0.7 || done.contains(&hit.entity) {
+            continue;
+        }
+        done.push(hit.entity);
+        let into = -Vec3::new(hit.normal.x, 0.0, hit.normal.z).normalize_or_zero();
+        // Several frames can pass before physics uses the impulse.
+        let pending = impulse.impulse().dot(into);
+        let missing = (velocity.dot(into) - prop_velocity.dot(into)) * mass.value() - pending;
+        let push = missing.min(force * dt);
+        if push > 0.0 {
+            // Level with the centre, so tall things slide rather than topple.
+            let center_of_mass = transform.transform_point(center.0);
+            let point = hit.point.with_y(center_of_mass.y);
+            impulse.apply_impulse_at_point(into * push, point, center_of_mass);
+        }
     }
 }
 
@@ -200,6 +301,7 @@ fn player_move(
     ready: Res<CollisionReady>,
     query: SpatialQuery,
     mut players: Query<(&mut Transform, &PlayerController, &mut PlayerMotion)>,
+    mut props: PropQuery,
 ) {
     if !ready.is_ready() {
         return;
@@ -237,12 +339,15 @@ fn player_move(
             motion.grounded = false;
         }
 
-        let body = CapsuleMover::new(&query, p);
+        let body = CapsuleMover::new(&query, p, motion.body);
         if !motion.placed {
             transform.translation = body.unstick(transform.translation);
             motion.placed = true;
         }
         transform.translation = body.step(transform.translation, &mut motion, dt);
+
+        let walking = Vec3::new(motion.velocity.x, 0.0, motion.velocity.z);
+        push_props(&mut props, &body.touched.take(), walking, p.push_force, dt);
 
         // Fell out of the level.
         if transform.translation.y < motion.start.translation.y - FALL_LIMIT {
@@ -267,10 +372,9 @@ fn player_move(
 /// Gap kept between the collision capsule and the world, so casts never start
 /// inside it.
 const SKIN: f32 = 0.015;
-/// Falling this far below the start puts the player back there.
-const FALL_LIMIT: f32 = 50.0;
 
 struct Hit {
+    entity: Entity,
     /// How far to move to rest just clear of the surface. Slightly negative
     /// when already too close.
     distance: f32,
@@ -286,15 +390,19 @@ struct CapsuleMover<'a, 'w, 's> {
     step_height: f32,
     gravity: f32,
     min_ground_y: f32,
+    filter: SpatialQueryFilter,
+    /// What got in the way, for pushing.
+    touched: RefCell<Vec<Hit>>,
 }
 
 impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
-    fn new(query: &'a SpatialQuery<'w, 's>, p: &PlayerController) -> Self {
+    fn new(query: &'a SpatialQuery<'w, 's>, p: &PlayerController, own_body: Entity) -> Self {
         Self {
             query,
-            // Thinner by the gap, so the visible body touches surfaces exactly.
-            shape: Collider::capsule(p.radius - SKIN, (p.height - 2.0 * p.radius).max(0.01)),
-            center: Vec3::Y * p.height * 0.5,
+            shape: p.capsule(),
+            center: p.center(),
+            filter: SpatialQueryFilter::from_excluded_entities([own_body]),
+            touched: default(),
             step_height: p.step_height,
             gravity: p.gravity,
             min_ground_y: p.max_slope_degrees.to_radians().cos(),
@@ -314,7 +422,7 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
             Quat::IDENTITY,
             dir,
             &config,
-            &SpatialQueryFilter::default(),
+            &self.filter,
         )?;
         // Triangles are two-sided: make the normal face the capsule.
         let normal = hit.normal1.try_normalize()?;
@@ -327,6 +435,7 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
         }
         let distance = (hit.distance - SKIN / towards).max(-SKIN);
         (distance < length).then_some(Hit {
+            entity: hit.entity,
             distance,
             point: hit.point1,
             normal,
@@ -344,7 +453,7 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
                         &self.shape,
                         *feet + self.center,
                         Quat::IDENTITY,
-                        &SpatialQueryFilter::default(),
+                        &self.filter,
                     )
                     .is_empty()
             })
@@ -371,7 +480,7 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
         let inwards = -Vec3::new(hit.normal.x, 0.0, hit.normal.z).normalize_or_zero();
         let origin = hit.point + inwards * 0.02 + Vec3::Y * 0.1;
         self.query
-            .cast_ray(origin, Dir3::NEG_Y, 0.15, true, &SpatialQueryFilter::default())
+            .cast_ray(origin, Dir3::NEG_Y, 0.15, true, &self.filter)
             .is_some_and(|ray| ray.normal.y.abs() >= self.min_ground_y)
     }
 
@@ -404,6 +513,7 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
                 left = left.project_onto_normalized(crease);
             }
             previous = Some(normal);
+            self.touched.borrow_mut().push(hit);
             // Back off a hair, or moving along the surface hits it again.
             feet += normal * SKIN * 0.1;
             if velocity.y > 0.0 && normal.y < -0.1 {
@@ -725,6 +835,96 @@ mod tests {
         }
         assert!((top - 1.2).abs() < 0.12, "{top}");
         assert!(grounded(&app, player) && feet(&app, player).y.abs() < 0.05);
+    }
+
+    fn add_crate(app: &mut App, size: f32, mass: f32, at: Vec3) -> Entity {
+        let kind = ObjectKind::Primitive {
+            shape: Shape::Cuboid { size: [1.0; 3] },
+            color: [1.0; 4],
+            texture: None,
+            vertex_color_is_lighting: true,
+        };
+        // Sized by scale, to cover that too.
+        let transform = Transform::from_translation(at).with_scale(Vec3::splat(size));
+        let data = LevelObjectData::new("Crate", transform, kind).with_physics(mass);
+        spawn_object(app.world_mut(), &data)
+    }
+
+    #[test]
+    fn pushes_light_crates_but_not_heavy_ones() {
+        let (mut app, player) = build(60.0, 0.0, &[]);
+        let crate_ = add_crate(&mut app, 0.8, 30.0, Vec3::new(0.0, 0.4, -1.5));
+        run(&mut app, 0.5);
+        walk(&mut app, 2.0);
+        let (at, pushed) = (feet(&app, player), feet(&app, crate_));
+        assert!(pushed.z < -4.0 && (pushed.y - 0.4).abs() < 0.03, "crate {pushed}");
+        assert!(at.z - pushed.z > 0.75 && at.y.abs() < 0.01, "player {at}, crate {pushed}");
+        // Friction stops it.
+        run(&mut app, 1.0);
+        let rest = feet(&app, crate_);
+        run(&mut app, 0.5);
+        assert!(feet(&app, crate_).distance(rest) < 0.01);
+
+        let (mut app, player) = build(60.0, 0.0, &[]);
+        let crate_ = add_crate(&mut app, 0.8, 500.0, Vec3::new(0.0, 0.4, -1.5));
+        run(&mut app, 0.5);
+        walk(&mut app, 2.0);
+        assert!((feet(&app, crate_).z + 1.5).abs() < 0.02);
+        assert!((feet(&app, player).z + 0.7).abs() < 0.05);
+    }
+
+    #[test]
+    fn crates_fall_stack_and_block_the_way_down() {
+        let (mut app, player) = build(60.0, 0.0, &[]);
+        let low = add_crate(&mut app, 0.8, 30.0, Vec3::new(5.0, 2.0, 0.0));
+        let high = add_crate(&mut app, 0.8, 30.0, Vec3::new(5.1, 3.5, 0.0));
+        // This one lands on the player's head.
+        let on_head = add_crate(&mut app, 0.8, 30.0, Vec3::new(0.0, 3.5, 0.0));
+        run(&mut app, 3.0);
+        let (low, high) = (feet(&app, low), feet(&app, high));
+        assert!((low.y - 0.4).abs() < 0.03 && (high.y - 1.2).abs() < 0.05, "{low} {high}");
+        let (at, fallen) = (feet(&app, player), feet(&app, on_head));
+        let beside = fallen.with_y(0.0).distance(at.with_y(0.0)) > 0.7;
+        assert!(fallen.y > 2.1 || beside, "player {at}, crate {fallen}");
+        assert!(at.length() < 0.01, "{at}");
+    }
+
+    #[test]
+    fn barrels_stand_until_pushed() {
+        for (x, height) in [(3.0, 0.5), (-4.4, 0.5), (6.1, 0.8)] {
+            let (mut app, _) = build(60.0, 0.0, &[]);
+            let kind = ObjectKind::Primitive {
+                shape: Shape::Cylinder { radius: 0.35, height: 1.0 },
+                color: [1.0; 4],
+                texture: None,
+                vertex_color_is_lighting: true,
+            };
+            let at = Transform::from_xyz(x, height, 3.5);
+            let data = LevelObjectData::new("Barrel", at, kind).with_physics(40.0);
+            let barrel = spawn_object(app.world_mut(), &data);
+            run(&mut app, 4.0);
+            let t = *app.world().get::<Transform>(barrel).unwrap();
+            assert!(t.up().y > 0.999 && (t.translation.y - 0.5).abs() < 0.02, "{t:?}");
+            assert!((t.translation.x - x).abs() < 0.02, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn stopping_puts_props_back() {
+        let (mut app, _) = build(60.0, 0.0, &[]);
+        let start = Vec3::new(0.0, 2.0, -1.5);
+        let crate_ = add_crate(&mut app, 0.8, 30.0, start);
+        run(&mut app, 1.0);
+        walk(&mut app, 1.0);
+        assert!(feet(&app, crate_).distance(start) > 1.0);
+        app.world_mut()
+            .resource_mut::<NextState<EngineMode>>()
+            .set(EngineMode::Editing);
+        run(&mut app, 0.1);
+        let back = *app.world().get::<Transform>(crate_).unwrap();
+        assert_eq!(back, Transform::from_translation(start).with_scale(Vec3::splat(0.8)));
+        let world = app.world_mut();
+        assert_eq!(world.query::<&RigidBody>().iter(world).count(), 0);
     }
 
     #[test]
