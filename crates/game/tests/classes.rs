@@ -172,3 +172,15 @@ fn apartment_plays() {
         assert_eq!((&after.kind, &after.actor), (&before.kind, &before.actor));
     }
 }
+
+#[test]
+fn number_keys_switch_between_copies_of_a_room() {
+    let switch = LevelObjectData::new("Keys", Transform::IDENTITY, ObjectKind::Empty)
+        .with_actor(actor("RoomSwitch", &[("spacing", "10.0")]));
+    let mut app = app(&[floor(), player(Vec3::X), switch]);
+    for (key, x) in [(KeyCode::Digit2, 11.0), (KeyCode::Digit1, 1.0), (KeyCode::Digit7, 1.0)] {
+        tap(&mut app, key);
+        let at = position(&mut app, "Player");
+        assert!(at.distance(Vec3::X * x) < 0.01, "{key:?}: {at}");
+    }
+}

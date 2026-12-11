@@ -8,6 +8,7 @@ Blender (+Z in the engine).
 """
 import math
 import pathlib
+import sys
 
 import bmesh
 import bpy
@@ -15,6 +16,10 @@ import bpy
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TEXTURES = ROOT / "assets/textures"
 MODELS = ROOT / "assets/models"
+# make_texture_test.py passes a folder with other textures, to export there.
+TEST = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else None
+if TEST:
+    TEXTURES = MODELS = pathlib.Path(TEST)
 # Light is worked out per vertex, so no edge should be much longer than this.
 MAX_EDGE = 0.3
 
@@ -94,8 +99,10 @@ def export(name, build):
     obj = bpy.context.object
     obj.name = obj.data.name = name
     bpy.ops.export_scene.gltf(
-        filepath=str(MODELS / f"{name}.glb"),
-        export_format="GLB",
+        filepath=str(MODELS / (f"{name}.gltf" if TEST else f"{name}.glb")),
+        # Separate for the test: its large textures are shared between models.
+        export_format="GLTF_SEPARATE" if TEST else "GLB",
+        export_keep_originals=bool(TEST),
         use_selection=True,
         export_yup=True,
         export_apply=True,
@@ -246,5 +253,27 @@ def neon_vhs():
     tube((-0.62, -0.27), (0.62, -0.27), cyan)
 
 
+def vhs_tape():
+    """A cassette. Front and sides have their own place in the texture, see
+    `vhs_tape` in make_texture_test.py."""
+    size = (0.188, 0.025, 0.103)
+    bpy.ops.mesh.primitive_cube_add(size=1)
+    obj = bpy.context.object
+    mesh = obj.data
+    for v in mesh.vertices:
+        v.co = (v.co[0] * size[0], v.co[1] * size[1], (v.co[2] + 0.5) * size[2])
+    uv = mesh.uv_layers.active.data
+    for face in mesh.polygons:
+        for i in face.loop_indices:
+            x, y, z = mesh.vertices[mesh.loops[i].vertex_index].co
+            if face.normal[1] < -0.5:
+                uv[i].uv = (x / size[0] + 0.5, (0.025 + z) / 0.128)
+            else:
+                uv[i].uv = (x / size[0] + 0.5, 0.2 * (0.1 + 0.8 * (y / size[1] + 0.5)))
+    mesh.materials.append(material("Tape", "vhs_tape"))
+
+
+if TEST:
+    export("vhs_tape", vhs_tape)
 for piece in (sofa, coffee_table, tv_stand, counter, cabinets, fridge, stove, bed, wardrobe, nightstand, stool, plant, neon_vhs):
     export(piece.__name__, piece)

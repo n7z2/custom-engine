@@ -21,7 +21,7 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 | Baked light on moving objects | `object_light.rs` | Doors, characters and props pick up the room's light, with shadows |
 | Dynamic shadows | `shadows.rs` | Blob shadows ray-cast to the ground and aligned to its normal (the classic PS2 approach) |
 | PS2 framebuffer look | `render/` | 640x448 render target, nearest upscale, RGB555 colour quantisation, 4x4 Bayer dither, per-vertex fog, no MSAA, no tonemapping |
-| Blender import | glTF (`.glb`) | `StandardMaterial`s are auto-converted to the PS2 material, textures forced to nearest |
+| Blender import | glTF (`.glb`) | `StandardMaterial`s are auto-converted to the PS2 material, textures blocky up close, with mipmaps so they don't sparkle far away |
 | Skeletal animation | `anim/mod.rs` | `AnimatedModel` loads every clip in a glTF by name; `PlayAnimation` cross-fades |
 | Mixamo import | `tools/blender/mixamo_to_glb.py` | Merges a character + any number of animation FBXs into one `.glb` with named clips |
 | Sequencer | `anim/sequence.rs` + editor | Object & bone transform tracks, keyframes, scrub/play, save/load RON, convert to `AnimationClip` |
@@ -144,6 +144,17 @@ cargo run -p editor --features video-ffmpeg
 ```
 
 Drop an `.mp4`/`.webm` in `assets/videos/`, then Content Browser → **Place TV**.
+
+### 6. Compare texture sharpness
+
+```bash
+python3 tools/blender/make_texture_test.py path/to/blender   # once, about 40 MB
+cargo run --bin game -- --level assets/levels/TextureTest.level.ron
+```
+
+The same room with textures of 5, 10 and 22 pixels per cm. **1 / 2 / 3** switch
+rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
+`--res 960x672` starts the game or editor at a resolution.
 
 ## Editor controls
 

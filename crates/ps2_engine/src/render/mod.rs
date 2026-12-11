@@ -9,12 +9,15 @@
 //! * glTF imports from Blender automatically have their `StandardMaterial`
 //!   swapped for a [`Ps2Material`].
 
+mod mipmap;
+
 use std::collections::HashMap;
 
 use bevy::{
     asset::{embedded_asset, RenderAssetUsages},
     core_pipeline::tonemapping::Tonemapping,
-    image::{ImageFilterMode, ImageSampler},
+    image::ImageSampler,
+    input::common_conditions::input_just_pressed,
     prelude::*,
     render::{
         camera::RenderTarget,
@@ -50,11 +53,21 @@ impl Plugin for Ps2RenderPlugin {
             ..default()
         })
         .init_resource::<Ps2Environment>()
-        .init_resource::<Ps2RenderSettings>()
+        .insert_resource(Ps2RenderSettings::from_args(std::env::args()))
         .register_type::<Ps2PointLight>()
         .register_type::<Ps2SpotLight>()
         .add_systems(PreStartup, create_render_target)
-        .add_systems(Update, (convert_gltf_materials, sync_clear_color))
+        .add_systems(
+            Update,
+            (
+                convert_gltf_materials,
+                mipmap::prepare_textures,
+                sync_clear_color,
+                next_resolution.run_if(input_just_pressed(KeyCode::F9)),
+                resize_render_target.run_if(resource_changed::<Ps2RenderSettings>),
+            )
+                .chain(),
+        )
         .add_systems(
             PostUpdate,
             sync_material_uniforms.after(TransformSystem::TransformPropagate),
@@ -72,8 +85,11 @@ pub struct Ps2RenderSettings {
     pub resolution: UVec2,
     /// Replace `StandardMaterial`s spawned from glTF scenes with `Ps2Material`.
     pub convert_gltf_materials: bool,
-    /// Force nearest-neighbour filtering on imported textures.
+    /// Show texture pixels as blocks up close instead of blurring them.
     pub force_nearest_textures: bool,
+    /// Use smaller copies of textures in the distance. Without them, detail
+    /// finer than the screen's pixels sparkles.
+    pub mipmaps: bool,
 }
 
 impl Default for Ps2RenderSettings {
@@ -82,6 +98,7 @@ impl Default for Ps2RenderSettings {
             resolution: UVec2::new(640, 448),
             convert_gltf_materials: true,
             force_nearest_textures: true,
+            mipmaps: true,
         }
     }
 }
@@ -404,7 +421,6 @@ fn convert_gltf_materials(
     >,
     std_materials: Res<Assets<StandardMaterial>>,
     mut ps2_materials: ResMut<Assets<Ps2Material>>,
-    mut images: ResMut<Assets<Image>>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<Ps2Material>>>,
 ) {
     if !settings.convert_gltf_materials {
@@ -418,21 +434,6 @@ fn convert_gltf_materials(
             let Some(std) = std_materials.get(id) else {
                 continue;
             };
-            if settings.force_nearest_textures {
-                if let Some(tex) = &std.base_color_texture {
-                    if let Some(img) = images.get_mut(tex) {
-                        // Keep how it repeats, as set in Blender.
-                        match &mut img.sampler {
-                            ImageSampler::Descriptor(sampler) => {
-                                sampler.mag_filter = ImageFilterMode::Nearest;
-                                sampler.min_filter = ImageFilterMode::Nearest;
-                                sampler.mipmap_filter = ImageFilterMode::Nearest;
-                            }
-                            ImageSampler::Default => {} // the engine's: nearest, repeating
-                        }
-                    }
-                }
-            }
             // Emission in Blender means it glows: neon, screens, lamp shades.
             let glow = LinearRgba {
                 alpha: 1.0,
@@ -470,6 +471,49 @@ pub struct Ps2RenderTarget {
 /// Marker for cameras rendering the PS2 scene.
 #[derive(Component, Default, Clone, Copy)]
 pub struct Ps2Camera;
+
+/// What F9 steps through, all the PS2's shape.
+const RESOLUTIONS: [UVec2; 3] = [UVec2::new(640, 448), UVec2::new(960, 672), UVec2::new(1280, 896)];
+
+impl Ps2RenderSettings {
+    /// Takes the resolution from `--res 960x672`.
+    fn from_args(args: impl Iterator<Item = String>) -> Self {
+        let mut settings = Self::default();
+        let mut args = args.skip_while(|a| a != "--res").skip(1);
+        if let Some(value) = args.next() {
+            let sides = value.split_once('x').map(|(w, h)| (w.parse(), h.parse()));
+            match sides {
+                Some((Ok(w @ 64..=4096), Ok(h @ 64..=4096))) => settings.resolution = UVec2::new(w, h),
+                _ => warn!("--res {value}: expected something like 960x672"),
+            }
+        }
+        settings
+    }
+}
+
+fn next_resolution(mut settings: ResMut<Ps2RenderSettings>) {
+    let now = RESOLUTIONS.iter().position(|r| *r == settings.resolution);
+    settings.resolution = RESOLUTIONS[now.map_or(0, |i| (i + 1) % RESOLUTIONS.len())];
+    info!("Rendering at {}", settings.resolution);
+}
+
+fn resize_render_target(
+    settings: Res<Ps2RenderSettings>,
+    mut target: ResMut<Ps2RenderTarget>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    if target.size == settings.resolution {
+        return;
+    }
+    target.size = settings.resolution;
+    if let Some(image) = images.get_mut(&target.image) {
+        image.resize(Extent3d {
+            width: target.size.x,
+            height: target.size.y,
+            depth_or_array_layers: 1,
+        });
+    }
+}
 
 fn create_render_target(
     mut commands: Commands,
@@ -556,4 +600,21 @@ fn spawn_present_camera(mut commands: Commands, target: Res<Ps2RenderTarget>) {
             ..default()
         },
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_resolution_argument() {
+        let read = |args: &[&str]| {
+            Ps2RenderSettings::from_args(args.iter().map(|a| a.to_string())).resolution
+        };
+        let usual = UVec2::new(640, 448);
+        assert_eq!(read(&["game"]), usual);
+        assert_eq!(read(&["game", "--res", "960x672"]), UVec2::new(960, 672));
+        assert_eq!(read(&["game", "--res", "big"]), usual);
+        assert_eq!(read(&["game", "--res", "0x0"]), usual);
+    }
 }

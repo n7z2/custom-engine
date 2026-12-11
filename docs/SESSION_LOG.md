@@ -5,6 +5,23 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 11, texture sharpness test
+
+**Done**
+- `make_texture_test.py` makes the level TextureTest (not in git): living room
+  and kitchen three times, textures at 5, 10 and 22 px per cm. Class `RoomSwitch`
+  jumps between them with 1 / 2 / 3.
+- F9 and `--res` change the render resolution. The default is still 640x448.
+- Mipmaps for textures loaded from files. Separate `.gltf` + texture files now
+  get the same filtering as `.glb`.
+- Result: from across the room the three look the same. Only objects held close
+  show a difference, and there 10 is readable at every resolution.
+
+**Unverified / limits**
+- Not run on Windows or by hand.
+
+**Next:** choose a density and resolution, then sound.
+
 ## 2026-12-11: Session 10, flashlight and light on moving objects
 
 **Done**

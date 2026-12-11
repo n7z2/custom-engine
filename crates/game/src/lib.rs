@@ -5,10 +5,12 @@
 
 mod door;
 mod event_zone;
+mod room_switch;
 mod stalker;
 
 pub use door::Door;
 pub use event_zone::EventZone;
+pub use room_switch::RoomSwitch;
 pub use stalker::Stalker;
 
 use bevy::prelude::*;
@@ -20,6 +22,7 @@ impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         app.add_actor::<Door>()
             .add_actor::<EventZone>()
+            .add_actor::<RoomSwitch>()
             .add_actor::<Stalker>();
     }
 }
