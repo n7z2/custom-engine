@@ -2,7 +2,11 @@
 
 use bevy::{prelude::*, render::camera::RenderTarget, text::FontSmoothing};
 
-use super::{colour, Align, Element, ElementKind, Length, TextLook, Widget};
+use super::{
+    colour,
+    input::{ControlKind, ScrollArea, WidgetControl, WidgetValue},
+    Align, Element, ElementKind, Length, TextLook, Widget,
+};
 
 /// Draws `widget` over `camera`'s picture, until this entity goes. Built again
 /// when the widget or the picture's height changes.
@@ -75,7 +79,7 @@ pub fn build_widget(commands: &mut Commands, assets: &AssetServer, widget: &Widg
         ..default()
     };
     commands.entity(root).insert((WidgetRoot { camera, height }, all, UiTargetCamera(camera), Pickable::IGNORE));
-    let mut builder = Builder { commands, assets, scale: widget.scale(height) };
+    let mut builder = Builder { commands, assets, scale: widget.scale(height), root };
     builder.element(&widget.root, root, Slot::Root);
 }
 
@@ -89,12 +93,16 @@ enum Slot {
     Column,
     /// On top of the others in the same place: in an overlay, border, image or bar.
     Stack,
+    /// The next cell of a grid.
+    Cell,
 }
 
 struct Builder<'a, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     assets: &'a AssetServer,
     scale: f32,
+    /// The widget's root, which its controls report to.
+    root: Entity,
 }
 
 impl Builder<'_, '_, '_> {
@@ -118,13 +126,20 @@ impl Builder<'_, '_, '_> {
         let across = if layout.width == Length::Fill { Align::Fill } else { across };
         let down = if layout.height == Length::Fill { Align::Fill } else { down };
 
-        let size = |length: Length| match length {
-            Length::Px(v) => self.px(v),
+        // Sliders and text boxes have a size of their own when given none.
+        let (default_width, default_height) = match &element.kind {
+            ElementKind::Slider(_) => (Some(100.0), Some(12.0)),
+            ElementKind::TextBox(_) => (Some(120.0), None),
+            ElementKind::CheckBox(look) => (Some(look.size), Some(look.size)),
+            _ => (None, None),
+        };
+        let size = |length: Length, default: Option<f32>| match (length, default) {
+            (Length::Px(v), _) | (Length::Content, Some(v)) => self.px(v),
             _ => Val::Auto,
         };
         let mut node = Node {
-            width: size(layout.width),
-            height: size(layout.height),
+            width: size(layout.width, default_width),
+            height: size(layout.height, default_height),
             min_width: self.limit(layout.min[0]),
             min_height: self.limit(layout.min[1]),
             max_width: self.limit(layout.max[0]),
@@ -198,13 +213,106 @@ impl Builder<'_, '_, '_> {
                 holds = None;
                 self.text(look, node, common)
             }
+            ElementKind::Grid { columns, gap } => {
+                holds = Some(Slot::Cell);
+                node.display = Display::Grid;
+                node.grid_template_columns = vec![RepeatedGridTrack::fr((*columns).max(1), 1.0)];
+                node.column_gap = self.px(gap[0]);
+                node.row_gap = self.px(gap[1]);
+                self.commands.spawn((node, common)).id()
+            }
+            ElementKind::ScrollBox { gap } => {
+                holds = Some(Slot::Column);
+                node.flex_direction = FlexDirection::Column;
+                node.align_items = AlignItems::FlexStart;
+                node.row_gap = self.px(*gap);
+                node.overflow = Overflow::scroll_y();
+                self.commands.spawn((node, ScrollArea { widget: self.root }, ScrollPosition::default(), common)).id()
+            }
+            ElementKind::Button(look) => {
+                let mut node = stack(node);
+                node.border = UiRect::all(self.px(look.edge_width));
+                let control = self.control(ControlKind::Button(look.clone()));
+                self.commands
+                    .spawn((
+                        node,
+                        BackgroundColor(colour(look.normal)),
+                        BorderColor(colour(look.edge)),
+                        BorderRadius::all(self.px(look.corners)),
+                        control,
+                        common,
+                    ))
+                    .id()
+            }
+            ElementKind::CheckBox(look) => {
+                holds = None;
+                let mut node = stack(node);
+                node.border = UiRect::all(self.px(look.edge_width));
+                node.padding = UiRect::all(self.px(look.size * 0.2));
+                let colours = (BackgroundColor(colour(look.background)), BorderColor(colour(look.edge)));
+                let checkbox = self.commands.spawn((node, colours, common)).id();
+                // The mark shows by its colour: UI hidden and shown again isn't
+                // always drawn again.
+                let alpha = if look.checked { look.mark[3] } else { 0.0 };
+                let mut mark = Node::default();
+                place(&mut mark, Slot::Stack, Align::Fill, Align::Fill);
+                let mark = self.piece(checkbox, mark, colour(look.mark).with_alpha(alpha));
+                let control = self.control(ControlKind::CheckBox { mark, colour: look.mark });
+                self.commands.entity(checkbox).insert((control, WidgetValue::Checked(look.checked)));
+                checkbox
+            }
+            ElementKind::Slider(look) => {
+                holds = None;
+                let slider = self.commands.spawn((node, common)).id();
+                let value = look.snap(look.value);
+                let along = look.fraction(value) * 100.0;
+                let bar = |left: Val, width: Val| Node {
+                    position_type: PositionType::Absolute,
+                    left,
+                    width,
+                    top: Val::Percent(35.0),
+                    height: Val::Percent(30.0),
+                    ..default()
+                };
+                self.piece(slider, bar(Val::ZERO, Val::Percent(100.0)), colour(look.bar));
+                let fill = self.piece(slider, bar(Val::ZERO, Val::Percent(along)), colour(look.fill));
+                let handle = Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Percent(along),
+                    margin: UiRect::left(self.px(-look.handle_width / 2.0)),
+                    width: self.px(look.handle_width),
+                    height: Val::Percent(100.0),
+                    ..default()
+                };
+                let handle = self.piece(slider, handle, colour(look.handle));
+                let control = self.control(ControlKind::Slider { look: look.clone(), fill, handle });
+                self.commands.entity(slider).insert((control, WidgetValue::Number(value)));
+                slider
+            }
+            ElementKind::TextBox(look) => {
+                holds = None;
+                let mut node = stack(node);
+                node.border = UiRect::all(self.px(look.edge_width));
+                let colours = (BackgroundColor(colour(look.background)), BorderColor(colour(look.edge)));
+                let text_box = self.commands.spawn((node, colours, common)).id();
+                // Two pieces of writing that never change colour (Bevy may then
+                // draw a black box): the hint and what's typed.
+                let mut hint_look = look.text.clone();
+                hint_look.colour[3] *= 0.45;
+                let shown = |empty: bool| if empty { look.hint.as_str() } else { "" };
+                let hint = self.writing(&hint_look, shown(look.text.text.is_empty()), text_box);
+                let typed = self.writing(&look.text, &look.text.text, text_box);
+                let control = self.control(ControlKind::TextBox { look: look.clone(), typed, hint });
+                self.commands.entity(text_box).insert((control, WidgetValue::Text(look.text.text.clone())));
+                text_box
+            }
         };
         if let Some(holds) = holds {
             for child in &element.children {
                 self.element(child, entity, holds);
             }
         } else if !element.children.is_empty() {
-            warn!("Widget: text \"{}\" can't hold other elements", element.name);
+            warn!("Widget: {} \"{}\" can't hold other elements", kind_name(&element.kind), element.name);
         }
         entity
     }
@@ -237,13 +345,34 @@ impl Builder<'_, '_, '_> {
         self.commands.spawn((node, Name::new("Canvas Slot"), Pickable::IGNORE, ChildOf(canvas))).id()
     }
 
-    fn text(&mut self, look: &TextLook, node: Node, common: impl Bundle) -> Entity {
-        let font = TextFont {
+    fn control(&self, kind: ControlKind) -> WidgetControl {
+        WidgetControl { widget: self.root, hovered: false, held: false, kind }
+    }
+
+    /// A plain coloured part of a control.
+    fn piece(&mut self, control: Entity, node: Node, colour: Color) -> Entity {
+        self.commands.spawn((node, BackgroundColor(colour), Pickable::IGNORE, ChildOf(control))).id()
+    }
+
+    /// Writing inside a control, at the start of the line, in the middle.
+    fn writing(&mut self, look: &TextLook, text: &str, control: Entity) -> Entity {
+        let mut node = Node::default();
+        place(&mut node, Slot::Stack, Align::Start, Align::Centre);
+        let words = (Text(text.into()), self.font(look), TextColor(colour(look.colour)));
+        self.commands.spawn((node, words, Pickable::IGNORE, ChildOf(control))).id()
+    }
+
+    fn font(&self, look: &TextLook) -> TextFont {
+        TextFont {
             font: if look.font.is_empty() { default() } else { self.assets.load(&look.font) },
             font_size: look.size * self.scale,
             font_smoothing: FontSmoothing::None,
             ..default()
-        };
+        }
+    }
+
+    fn text(&mut self, look: &TextLook, node: Node, common: impl Bundle) -> Entity {
+        let font = self.font(look);
         let shadow = look.shadow.as_ref().map(|s| TextShadow {
             offset: Vec2::from(s.offset) * self.scale,
             color: colour(s.colour),
@@ -328,9 +457,11 @@ fn place(node: &mut Node, slot: Slot, across: Align, down: Align) {
                 (node.margin.top, node.margin.bottom) = (before, after);
             }
         }
-        Slot::Stack => {
-            node.grid_row = GridPlacement::start(1);
-            node.grid_column = GridPlacement::start(1);
+        Slot::Stack | Slot::Cell => {
+            if slot == Slot::Stack {
+                node.grid_row = GridPlacement::start(1);
+                node.grid_column = GridPlacement::start(1);
+            }
             node.justify_self = match across {
                 Align::Start => JustifySelf::Start,
                 Align::Centre => JustifySelf::Center,
@@ -358,6 +489,12 @@ fn kind_name(kind: &ElementKind) -> String {
         ElementKind::Border { .. } => "Border",
         ElementKind::Spacer => "Spacer",
         ElementKind::ProgressBar { .. } => "Progress Bar",
+        ElementKind::Grid { .. } => "Grid",
+        ElementKind::ScrollBox { .. } => "Scroll Box",
+        ElementKind::Button(_) => "Button",
+        ElementKind::CheckBox(_) => "Check Box",
+        ElementKind::Slider(_) => "Slider",
+        ElementKind::TextBox(_) => "Text Box",
     }
     .into()
 }

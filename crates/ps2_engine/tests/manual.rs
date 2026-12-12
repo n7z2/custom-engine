@@ -200,4 +200,22 @@ fn the_widget_examples_work() {
     app.world_mut().entity_mut(shown).despawn();
     app.update();
     assert_eq!(parts.iter(app.world()).count(), 0);
+
+    // WidgetEvent: the keypad example.
+    #[derive(Resource, Default)]
+    struct Opened(bool);
+    fn keypad(mut events: EventReader<WidgetEvent>, mut opened: ResMut<Opened>) {
+        for event in events.read() {
+            match (event.part.as_str(), &event.says) {
+                ("Key1", WidgetSays::Clicked) => info!("1 pressed"),
+                ("Code", WidgetSays::Sent(code)) if code == "1998" => opened.0 = true,
+                _ => {}
+            }
+        }
+    }
+    app.init_resource::<Opened>().add_systems(Update, keypad);
+    let says = WidgetSays::Sent("1998".into());
+    app.world_mut().send_event(WidgetEvent { widget: shown, part: "Code".into(), says });
+    app.update();
+    assert!(app.world().resource::<Opened>().0);
 }

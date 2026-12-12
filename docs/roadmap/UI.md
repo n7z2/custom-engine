@@ -18,14 +18,12 @@ Terms, as in Unreal:
   that show that camera (Unreal: a widget drawn into a render target).
 
 ## 1. Building blocks
-- [ ] Panels that hold others: canvas (free placement with anchors), horizontal and
+- [x] Panels that hold others: canvas (free placement with anchors), horizontal and
       vertical box, overlay (on top of each other), grid, scroll box
-      (`UCanvasPanel`, `UHorizontalBox`, `UOverlay`…). *Done: canvas, boxes, overlay.
-      Left: grid, scroll box.*
-- [ ] Elements: text, image, border (a box with an edge, background and round
-      corners), button, text box to type in, check box, slider, progress bar, spacer.
-      *Done: text, image, border, progress bar, spacer. Left: button, text box, check
-      box, slider (they need input).*
+      (`UCanvasPanel`, `UHorizontalBox`, `UOverlay`…). *A scroll bar to drag is still
+      to come; the wheel scrolls.*
+- [x] Elements: text, image, border (a box with an edge, background and round
+      corners), button, text box to type in, check box, slider, progress bar, spacer
 - [x] Layout: anchors, alignment, padding, size to content or fill, min and max size
 - [x] Looks: colours, pixel fonts from `assets/`, outline and shadow on text, the
       PS2 look (low resolution, no smoothing) by default

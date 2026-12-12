@@ -1,0 +1,68 @@
+// Options: a few settings and the list of tapes found, which scrolls.
+(
+    design_height: 480.0,
+    root: (
+        name: "Options",
+        kind: Canvas,
+        children: [
+            (
+                name: "Panel",
+                kind: Border(background: (0.05, 0.05, 0.07, 0.9), edge: (0.95, 0.95, 0.9, 1.0), edge_width: 1.0),
+                layout: (anchor: Left, offset: (24.0, 0.0), width: Px(260.0), padding: (12.0, 12.0, 12.0, 12.0)),
+                children: [
+                    (
+                        kind: VerticalBox(gap: 10.0),
+                        layout: (width: Fill),
+                        children: [
+                            (kind: Text((text: "OPTIONS", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0)))),
+                            (
+                                kind: HorizontalBox(gap: 8.0),
+                                layout: (width: Fill),
+                                children: [
+                                    (kind: Text((text: "SUBTITLES", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (width: Px(96.0), align_v: Centre)),
+                                    (name: "Subtitles", kind: CheckBox((checked: true)), layout: (align_v: Centre)),
+                                ],
+                            ),
+                            (
+                                kind: HorizontalBox(gap: 8.0),
+                                layout: (width: Fill),
+                                children: [
+                                    (kind: Text((text: "VOLUME", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (width: Px(96.0), align_v: Centre)),
+                                    (name: "Volume", kind: Slider((value: 0.7, step: 0.1, fill: (0.8, 0.2, 0.15, 1.0))), layout: (align_v: Centre)),
+                                ],
+                            ),
+                            (
+                                kind: HorizontalBox(gap: 8.0),
+                                layout: (width: Fill),
+                                children: [
+                                    (kind: Text((text: "NAME", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (width: Px(96.0), align_v: Centre)),
+                                    (name: "Name", kind: TextBox((hint: "YOUR NAME", max_length: 10)), layout: (align_v: Centre, padding: (4.0, 2.0, 4.0, 2.0))),
+                                ],
+                            ),
+                            (kind: Text((text: "TAPES", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0)))),
+                            (
+                                name: "Tapes",
+                                kind: ScrollBox(gap: 4.0),
+                                layout: (width: Fill, height: Px(64.0)),
+                                children: [
+                                    (kind: Text((text: "TAPE 1  OCT. 29", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0)))),
+                                    (kind: Text((text: "TAPE 2  OCT. 30", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0)))),
+                                    (kind: Text((text: "TAPE 3  OCT. 31", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0)))),
+                                    (kind: Text((text: "TAPE 4  NOV. 01", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0)))),
+                                    (kind: Text((text: "TAPE 5  NOV. 02", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0)))),
+                                    (kind: Text((text: "TAPE 6  ???", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0)))),
+                                ],
+                            ),
+                            (
+                                name: "Back",
+                                kind: Button(()),
+                                layout: (align_h: End, padding: (10.0, 3.0, 10.0, 3.0)),
+                                children: [(kind: Text((text: "BACK", size: 16.0, colour: (0.95, 0.95, 0.9, 1.0))))],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

@@ -1,5 +1,6 @@
 use bevy::{
     asset::RenderAssetUsages,
+    input::{keyboard::{Key, KeyboardInput}, ButtonState},
     render::{
         camera::RenderTarget,
         render_resource::{Extent3d, TextureDimension, TextureFormat},
@@ -147,4 +148,204 @@ fn outlined_text_has_copies_behind() {
     assert_eq!(outlines.iter(app.world()).count(), 8);
     let mut texts = app.world_mut().query::<&Text>();
     assert_eq!(texts.iter(app.world()).count(), 9);
+}
+
+// --- Part 2: grid, scroll box and controls ---
+
+fn controls() -> Widget {
+    let root = Element::new("Root", ElementKind::Canvas).with_children([
+        Element::new("Ok", ElementKind::Button(ButtonLook::default()))
+            .with_children([Element::new("OkText", ElementKind::Text(TextLook::new("OK")))]),
+        Element::new("Sound", ElementKind::CheckBox(CheckBoxLook::default())),
+        Element::new("Volume", ElementKind::Slider(SliderLook { step: 0.25, ..default() })),
+        Element::new("Code", ElementKind::TextBox(TextBoxLook { hint: "Code".into(), max_length: 3, ..default() })),
+        Element::new("List", ElementKind::ScrollBox { gap: 2.0 }).with_children([Element::new("Item", ElementKind::Spacer)]),
+        Element::new("Keys", ElementKind::Grid { columns: 3, gap: [2.0, 2.0] }),
+    ]);
+    Widget { root, ..default() }
+}
+
+/// Where layout would have put a part, and that it shows, as Bevy's layout and
+/// visibility aren't run here.
+fn lay_out(app: &mut App, name: &str, centre: Vec2, size: Vec2, stack_index: u32) {
+    let entity = part(app, name);
+    let mut world = app.world_mut().entity_mut(entity);
+    let at = GlobalTransform::from_translation(centre.extend(0.0));
+    world.insert((ComputedNode { size, stack_index, ..ComputedNode::DEFAULT }, at, InheritedVisibility::VISIBLE));
+}
+
+fn shown_controls() -> (App, Entity, Entity) {
+    let (mut app, camera) = app(480);
+    let shown = app.world_mut().spawn(ShownWidget { widget: controls(), camera }).id();
+    app.update();
+    lay_out(&mut app, "Ok", Vec2::new(50.0, 50.0), Vec2::new(40.0, 20.0), 5);
+    lay_out(&mut app, "Sound", Vec2::new(50.0, 100.0), Vec2::new(16.0, 16.0), 5);
+    lay_out(&mut app, "Volume", Vec2::new(150.0, 150.0), Vec2::new(100.0, 12.0), 5);
+    lay_out(&mut app, "Code", Vec2::new(150.0, 200.0), Vec2::new(120.0, 20.0), 5);
+    lay_out(&mut app, "List", Vec2::new(300.0, 300.0), Vec2::new(100.0, 100.0), 5);
+    (app, camera, shown)
+}
+
+/// Moves the mouse to `at` with the button down or up for a frame; gives the
+/// widget events of that frame.
+fn mouse(app: &mut App, camera: Entity, at: Vec2, held: bool) -> Vec<WidgetEvent> {
+    let was = app.world().resource::<WidgetPointer>().held;
+    *app.world_mut().resource_mut::<WidgetPointer>() =
+        WidgetPointer { camera: Some(camera), position: Some(at), held, pressed: held && !was, released: !held && was, scroll: 0.0 };
+    app.update();
+    app.world_mut().resource_mut::<Events<WidgetEvent>>().drain().collect()
+}
+
+fn click(app: &mut App, camera: Entity, at: Vec2) -> Vec<WidgetEvent> {
+    let mut events = mouse(app, camera, at, true);
+    events.extend(mouse(app, camera, at, false));
+    events
+}
+
+fn says(events: &[WidgetEvent]) -> Vec<(String, WidgetSays)> {
+    events.iter().map(|e| (e.part.clone(), e.says.clone())).collect()
+}
+
+#[test]
+fn controls_round_trip_in_files() {
+    let widget = controls();
+    let text = ron::ser::to_string_pretty(&widget, Default::default()).unwrap();
+    assert_eq!(Widget::from_ron(&text).unwrap(), widget);
+    let short = Widget::from_ron("(root: (kind: Slider((max: 10.0, step: 1.0))))").unwrap();
+    let ElementKind::Slider(look) = short.root.kind else { panic!() };
+    assert_eq!((look.min, look.max, look.handle_width), (0.0, 10.0, 6.0));
+    assert_eq!(look.snap(3.4), 3.0);
+    assert_eq!(look.snap(12.0), 10.0);
+}
+
+#[test]
+fn grids_and_scroll_boxes_lay_out() {
+    let (mut app, _, _) = shown_controls();
+    let keys = part(&mut app, "Keys");
+    let node = app.world().get::<Node>(keys).unwrap();
+    assert_eq!(node.display, Display::Grid);
+    assert_eq!(node.grid_template_columns, vec![RepeatedGridTrack::fr(3, 1.0)]);
+    let list = part(&mut app, "List");
+    assert_eq!(app.world().get::<Node>(list).unwrap().overflow, Overflow::scroll_y());
+}
+
+#[test]
+fn buttons_are_clicked() {
+    let (mut app, camera, shown) = shown_controls();
+    let ok = Vec2::new(50.0, 50.0);
+    let events = click(&mut app, camera, ok);
+    assert_eq!(events, [WidgetEvent { widget: shown, part: "Ok".into(), says: WidgetSays::Clicked }]);
+
+    // Let go somewhere else: not a click.
+    mouse(&mut app, camera, ok, true);
+    assert!(mouse(&mut app, camera, Vec2::new(400.0, 10.0), false).is_empty());
+    // Another camera's picture: nothing there.
+    let other = app.world_mut().spawn(Camera::default()).id();
+    assert!(click(&mut app, other, ok).is_empty());
+}
+
+#[test]
+fn buttons_light_up_under_the_mouse() {
+    let (mut app, camera, _) = shown_controls();
+    let ok = part(&mut app, "Ok");
+    let colour_now = |app: &App| app.world().get::<BackgroundColor>(ok).unwrap().0;
+    let look = ButtonLook::default();
+    mouse(&mut app, camera, Vec2::new(50.0, 50.0), false);
+    assert_eq!(colour_now(&app), super::colour(look.hovered));
+    mouse(&mut app, camera, Vec2::new(50.0, 50.0), true);
+    assert_eq!(colour_now(&app), super::colour(look.pressed));
+    mouse(&mut app, camera, Vec2::new(400.0, 10.0), false);
+    assert_eq!(colour_now(&app), super::colour(look.normal));
+}
+
+#[test]
+fn check_boxes_tick() {
+    let (mut app, camera, _) = shown_controls();
+    let events = click(&mut app, camera, Vec2::new(50.0, 100.0));
+    assert_eq!(says(&events), [("Sound".into(), WidgetSays::Changed(WidgetValue::Checked(true)))]);
+    let sound = part(&mut app, "Sound");
+    assert_eq!(app.world().get::<WidgetValue>(sound), Some(&WidgetValue::Checked(true)));
+    let mark = app.world().get::<Children>(sound).unwrap()[0];
+    assert_eq!(app.world().get::<BackgroundColor>(mark).unwrap().0.alpha(), 1.0, "the mark shows");
+    click(&mut app, camera, Vec2::new(50.0, 100.0));
+    assert_eq!(app.world().get::<BackgroundColor>(mark).unwrap().0.alpha(), 0.0);
+}
+
+#[test]
+fn sliders_follow_the_mouse_in_steps() {
+    let (mut app, camera, _) = shown_controls();
+    // The bar goes from x = 100 to 200.
+    let events = mouse(&mut app, camera, Vec2::new(172.0, 150.0), true);
+    assert_eq!(says(&events), [("Volume".into(), WidgetSays::Changed(WidgetValue::Number(0.75)))]);
+    // Held, it follows the mouse off the bar too.
+    let events = mouse(&mut app, camera, Vec2::new(90.0, 300.0), true);
+    assert_eq!(says(&events), [("Volume".into(), WidgetSays::Changed(WidgetValue::Number(0.0)))]);
+    mouse(&mut app, camera, Vec2::new(200.0, 150.0), false);
+    assert!(mouse(&mut app, camera, Vec2::new(150.0, 150.0), false).is_empty(), "let go: stays");
+    let volume = part(&mut app, "Volume");
+    let fill = app.world().get::<Children>(volume).unwrap()[1];
+    assert_eq!(app.world().get::<Node>(fill).unwrap().width, Val::Percent(0.0));
+}
+
+fn key(logical_key: Key, text: Option<&str>) -> KeyboardInput {
+    KeyboardInput {
+        key_code: KeyCode::KeyA,
+        logical_key,
+        state: ButtonState::Pressed,
+        text: text.map(Into::into),
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    }
+}
+
+#[test]
+fn text_boxes_are_typed_in() {
+    let (mut app, camera, _) = shown_controls();
+    let code = part(&mut app, "Code");
+    let texts = |app: &App| -> Vec<String> {
+        app.world().get::<Children>(code).unwrap().iter().map(|c| app.world().get::<Text>(c).unwrap().0.clone()).collect()
+    };
+    assert_eq!(texts(&app), ["Code", ""], "the hint while empty");
+    click(&mut app, camera, Vec2::new(150.0, 200.0));
+    assert_eq!(app.world().resource::<WidgetFocus>().0, Some(code));
+    assert_eq!(texts(&app), ["", "_"], "a caret while typing");
+
+    let typed = ["1", "2", "3", "4"].map(|t| key(Key::Character(t.into()), Some(t)));
+    app.world_mut().send_event_batch(typed);
+    app.world_mut().send_event(key(Key::Backspace, None));
+    app.update();
+    let events = app.world_mut().resource_mut::<Events<WidgetEvent>>().drain().collect::<Vec<_>>();
+    assert_eq!(says(&events), [("Code".into(), WidgetSays::Changed(WidgetValue::Text("12".into())))], "three at most");
+
+    app.world_mut().send_event(key(Key::Enter, None));
+    app.update();
+    let events = app.world_mut().resource_mut::<Events<WidgetEvent>>().drain().collect::<Vec<_>>();
+    assert_eq!(says(&events), [("Code".into(), WidgetSays::Sent("12".into()))]);
+    assert_eq!(app.world().resource::<WidgetFocus>().0, None);
+    assert_eq!(texts(&app), ["", "12"]);
+
+    // Keys typed with nothing in focus go nowhere.
+    app.world_mut().send_event(key(Key::Character("x".into()), Some("x")));
+    app.update();
+    assert_eq!(app.world().get::<WidgetValue>(code), Some(&WidgetValue::Text("12".into())));
+}
+
+#[test]
+fn the_wheel_scrolls_the_box_under_it() {
+    let (mut app, camera, _) = shown_controls();
+    let list = part(&mut app, "List");
+    let mut pointer = WidgetPointer { camera: Some(camera), position: Some(Vec2::new(300.0, 300.0)), scroll: -2.0, ..default() };
+    *app.world_mut().resource_mut::<WidgetPointer>() = pointer.clone();
+    app.update();
+    assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().offset_y, 40.0);
+    pointer.scroll = 5.0;
+    *app.world_mut().resource_mut::<WidgetPointer>() = pointer;
+    app.update();
+    assert_eq!(app.world().get::<ScrollPosition>(list).unwrap().offset_y, 0.0, "not above the top");
+}
+
+#[test]
+fn the_window_maps_onto_the_picture() {
+    let at = input::picture_point(Vec2::new(800.0, 450.0), Vec2::new(1600.0, 900.0), UVec2::new(960, 672));
+    assert_eq!(at, Vec2::new(480.0, 336.0));
 }

@@ -3,12 +3,16 @@
 //! elements (canvas, boxes, overlay); elements show something (text, image,
 //! border, progress bar).
 //!
+//! Buttons, check boxes, sliders and text boxes answer the mouse (see
+//! [`WidgetPointer`]) and keys, and send [`WidgetEvent`]s.
+//!
 //! Put [`ShownWidget`] on an entity to draw a widget over a camera's picture.
 //! Sizes are in pixels of a picture [`Widget::design_height`] lines high, and
 //! grow or shrink with the real picture, so a widget made for the player's view
 //! still reads on a small security camera.
 
 mod build;
+mod input;
 #[cfg(test)]
 mod tests;
 
@@ -18,6 +22,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
+pub use input::{PictureCursor, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer, WidgetSays, WidgetValue};
 
 /// Files end in `.widget.ron`.
 pub const WIDGET_EXTENSION: &str = "widget.ron";
@@ -26,6 +31,7 @@ pub struct WidgetPlugin;
 
 impl Plugin for WidgetPlugin {
     fn build(&self, app: &mut App) {
+        input::build(app);
         app.add_systems(PostUpdate, build::show_widgets.before(bevy::ui::UiSystem::Prepare));
     }
 }
@@ -159,6 +165,154 @@ pub enum ElementKind {
         #[serde(default)]
         background: Rgba,
     },
+    /// Children in rows of `columns` cells of the same width, `gap` pixels
+    /// apart across and down (`UUniformGridPanel`).
+    Grid {
+        columns: u16,
+        #[serde(default)]
+        gap: [f32; 2],
+    },
+    /// Children one under the other; the mouse wheel scrolls them when they
+    /// don't fit (`UScrollBox`).
+    ScrollBox {
+        #[serde(default)]
+        gap: f32,
+    },
+    /// Clicked with the mouse; holds what it shows, such as text (`UButton`).
+    Button(ButtonLook),
+    /// A box ticked and unticked by clicking it (`UCheckBox`).
+    CheckBox(CheckBoxLook),
+    /// A value chosen by dragging a handle along a bar (`USlider`).
+    Slider(SliderLook),
+    /// One line of writing typed in after clicking it; Enter sends it
+    /// (`UEditableTextBox`).
+    TextBox(TextBoxLook),
+}
+
+/// How a button looks, and its colour when the mouse is over it or held on it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ButtonLook {
+    pub normal: Rgba,
+    pub hovered: Rgba,
+    pub pressed: Rgba,
+    pub edge: Rgba,
+    pub edge_width: f32,
+    pub corners: f32,
+}
+
+impl Default for ButtonLook {
+    fn default() -> Self {
+        Self {
+            normal: [0.25, 0.25, 0.25, 1.0],
+            hovered: [0.4, 0.4, 0.4, 1.0],
+            pressed: [0.15, 0.15, 0.15, 1.0],
+            edge: [0.8, 0.8, 0.8, 1.0],
+            edge_width: 1.0,
+            corners: 0.0,
+        }
+    }
+}
+
+/// A check box: a square with a mark in it when ticked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CheckBoxLook {
+    pub checked: bool,
+    /// Its side, in design pixels.
+    pub size: f32,
+    pub background: Rgba,
+    pub mark: Rgba,
+    pub edge: Rgba,
+    pub edge_width: f32,
+}
+
+impl Default for CheckBoxLook {
+    fn default() -> Self {
+        Self {
+            checked: false,
+            size: 16.0,
+            background: [0.1, 0.1, 0.1, 1.0],
+            mark: white(),
+            edge: [0.8, 0.8, 0.8, 1.0],
+            edge_width: 1.0,
+        }
+    }
+}
+
+/// A slider, across. Without a size of its own it's 100 by 12 pixels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SliderLook {
+    pub value: f32,
+    pub min: f32,
+    pub max: f32,
+    /// Values go up in steps of this much; 0 for any value.
+    pub step: f32,
+    pub bar: Rgba,
+    /// The bar up to the handle.
+    pub fill: Rgba,
+    pub handle: Rgba,
+    /// The handle's width in design pixels.
+    pub handle_width: f32,
+}
+
+impl Default for SliderLook {
+    fn default() -> Self {
+        Self {
+            value: 0.0,
+            min: 0.0,
+            max: 1.0,
+            step: 0.0,
+            bar: [0.2, 0.2, 0.2, 1.0],
+            fill: [0.6, 0.6, 0.6, 1.0],
+            handle: white(),
+            handle_width: 6.0,
+        }
+    }
+}
+
+impl SliderLook {
+    /// `value` kept between `min` and `max`, on a step.
+    pub fn snap(&self, value: f32) -> f32 {
+        let (low, high) = (self.min.min(self.max), self.min.max(self.max));
+        let value = if self.step > 0.0 { self.min + ((value - self.min) / self.step).round() * self.step } else { value };
+        value.clamp(low, high)
+    }
+
+    /// How far along the bar `value` is, 0 to 1.
+    pub fn fraction(&self, value: f32) -> f32 {
+        let range = self.max - self.min;
+        if range == 0.0 { 0.0 } else { ((value - self.min) / range).clamp(0.0, 1.0) }
+    }
+}
+
+/// A box to type in. Without a width of its own it's 120 pixels wide.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextBoxLook {
+    /// What's written in it at first, and how it looks.
+    pub text: TextLook,
+    /// Shown, dimmed, while it's empty: "Enter the code".
+    pub hint: String,
+    /// The most letters it takes; 0 for no limit.
+    pub max_length: u32,
+    pub background: Rgba,
+    pub edge: Rgba,
+    pub edge_width: f32,
+}
+
+impl Default for TextBoxLook {
+    fn default() -> Self {
+        Self {
+            text: TextLook::default(),
+            hint: String::new(),
+            max_length: 0,
+            background: [0.05, 0.05, 0.05, 1.0],
+            edge: [0.8, 0.8, 0.8, 1.0],
+            edge_width: 1.0,
+        }
+    }
 }
 
 fn white() -> Rgba {

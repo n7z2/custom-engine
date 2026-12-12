@@ -8,7 +8,7 @@ plan with numbered steps:
 | [Sound](roadmap/SOUND.md) | step 1 done, echo zones |
 | [Player and interaction](roadmap/PLAYER.md) | walking, flashlight, using things |
 | [Events and story](roadmap/EVENTS.md) | zones and events |
-| [Widgets and screen effects](roadmap/UI.md) | building blocks that draw; buttons and the designer next |
+| [Widgets and screen effects](roadmap/UI.md) | building blocks done (buttons, sliders, text boxes); the designer next |
 | [Game code](roadmap/GAME_CODE.md) | actors, events, timers; Unity / Unreal style functions next |
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
 | [Cameras and video](roadmap/CAMERAS.md) | security cameras on TVs, VHS look |

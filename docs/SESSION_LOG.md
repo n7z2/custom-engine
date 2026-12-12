@@ -5,6 +5,43 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 23, widget controls (item 7, part 2)
+
+**Done**
+- Widget step 1 finished. New kinds: `Grid` (equal columns), `ScrollBox` (the wheel
+  scrolls it), `Button`, `CheckBox`, `Slider` (with steps) and `TextBox` (hint, most
+  letters, Enter sends, Escape leaves).
+- `widget/input.rs`: the engine finds the control under the mouse itself, from the UI
+  layout, in the picture's pixels (the same rectangle Bevy's UI picking uses). Results
+  come out as `WidgetEvent { widget, part, says: Clicked | Changed(value) | Sent(text) }`.
+  Each control's value is also kept as a `WidgetValue` component.
+- `WidgetPointer` is filled in each frame. In a game the picture fills the window;
+  with the cursor locked it points at the middle; the editor's viewport sets
+  `PictureCursor::At` while playing.
+- Apartment: `keypad.widget.ron` (a code box and a grid of 12 keys) and
+  `options.widget.ron` (check box, slider, name box, a list of tapes that scrolls,
+  a Back button). Both load in `every_widget_loads`.
+- Manual: `Widget.md` covers the new kinds, their looks, `WidgetEvent` and the
+  mouse; the event example is in `tests/manual.rs`. 121 tests pass.
+- Pictures (Windows build, 960x672, `--widget`): the keypad and the options look
+  right. The scroll box clips its list, and the hint, tick and slider show.
+
+**Unverified / limits**
+- Clicking, dragging and typing were checked only by the tests, which give the nodes
+  a layout by hand. Nobody has tried them by hand in the game or in the editor's Play.
+- Nothing in the Apartment shows these widgets yet (that comes with `ctx.show_widget`,
+  step 4), so no player has used them.
+- While typing in a text box the player's keys still move them. `WidgetFocus` says
+  when typing is going on; the player controller doesn't check it yet.
+- There's no scroll bar, and the button's colour changes are the only hover feedback.
+- WSL still lacks the ALSA and udev dev packages, so everything was built with the
+  Windows `cargo.exe`.
+
+**Next**
+- Item 7, part 3: widget step 2, the designer in the editor (widget on a canvas, a
+  palette, a hierarchy, Details, preview at the game's resolution), and widgets
+  inside widgets.
+
 ## 2026-12-12: Session 22, widget building blocks (item 7, part 1)
 
 **Done**

@@ -803,6 +803,7 @@ pub fn ui_viewport(
     locked: Query<(), With<Locked>>,
     // Where the mouse went down to drag a box.
     mut box_start: Local<Option<egui::Pos2>>,
+    mut picture_cursor: ResMut<ps2_engine::widget::PictureCursor>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -844,15 +845,18 @@ pub fn ui_viewport(
             let (pressed, down) =
                 ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
 
-            if !editing {
-                *box_start = None;
-                return;
-            }
-
             let on_target = |pos: egui::Pos2| {
                 let uv = (pos - image_rect.min) / image_rect.size();
                 Vec2::new(uv.x * target.size.x as f32, uv.y * target.size.y as f32)
             };
+            // While playing, widgets on the picture answer the mouse.
+            let on_picture = pointer.filter(|p| over_viewport && image_rect.contains(*p)).map(on_target);
+            picture_cursor.set_if_neq(ps2_engine::widget::PictureCursor::At(on_picture.filter(|_| !editing)));
+
+            if !editing {
+                *box_start = None;
+                return;
+            }
             // Something from the Content Browser.
             if egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(ui.ctx()) {
                 if let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| image_rect.contains(*p)) {

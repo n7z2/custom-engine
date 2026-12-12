@@ -1,0 +1,107 @@
+// A door's code keypad: the code typed so far over a grid of keys.
+(
+    design_height: 480.0,
+    root: (
+        name: "Keypad",
+        kind: Canvas,
+        children: [
+            (
+                name: "Panel",
+                kind: Border(background: (0.08, 0.09, 0.08, 0.92), edge: (0.5, 0.55, 0.5, 1.0), edge_width: 2.0, corners: 4.0),
+                layout: (anchor: Centre, width: Px(156.0), padding: (10.0, 10.0, 10.0, 10.0)),
+                children: [
+                    (
+                        kind: VerticalBox(gap: 8.0),
+                        layout: (width: Fill),
+                        children: [
+                            (
+                                name: "Code",
+                                kind: TextBox((text: (size: 20.0, colour: (0.4, 1.0, 0.4, 1.0)), hint: "CODE", max_length: 4, background: (0.0, 0.05, 0.0, 1.0), edge: (0.3, 0.5, 0.3, 1.0))),
+                                layout: (width: Fill, padding: (6.0, 4.0, 6.0, 4.0)),
+                            ),
+                            (
+                                name: "Keys",
+                                kind: Grid(columns: 3, gap: (4.0, 4.0)),
+                                layout: (width: Fill),
+                                children: [
+                            (
+                                name: "Key1",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "1", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key2",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "2", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key3",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "3", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key4",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "4", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key5",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "5", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key6",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "6", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key7",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "7", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key8",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "8", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key9",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "9", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key*",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "*", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key0",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "0", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                            (
+                                name: "Key#",
+                                kind: Button((normal: (0.18, 0.2, 0.18, 1.0), hovered: (0.3, 0.34, 0.3, 1.0), pressed: (0.1, 0.1, 0.1, 1.0), edge: (0.6, 0.65, 0.6, 1.0), edge_width: 1.0, corners: 3.0)),
+                                layout: (height: Px(36.0), align_h: Fill),
+                                children: [(kind: Text((text: "#", size: 20.0, colour: (0.95, 0.95, 0.9, 1.0))), layout: (align_h: Centre, align_v: Centre))],
+                            ),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

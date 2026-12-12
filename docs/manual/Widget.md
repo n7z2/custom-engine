@@ -1,6 +1,6 @@
 # Widget
 
-`Widget`, `Element`, `ElementKind`, `ShownWidget`, in `use ps2_engine::widget::*`
+`Widget`, `Element`, `ElementKind`, `ShownWidget`, `WidgetEvent`, in `use ps2_engine::widget::*`
 
 Your game's own interface, like a camcorder's REC and clock, a note, or a health bar.
 It is made of building blocks and kept in a `.widget.ron` file in `assets/`.
@@ -8,10 +8,11 @@ Panels hold other elements and lay them out. The other elements show something.
 
 **Unity:** a Canvas with UI elements, saved as a prefab · **Unreal:** a UMG Widget Blueprint
 
-> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): buttons, sliders and other
-> elements you use; a designer in the editor; placing widgets in the level and on
-> cameras; and `ctx.show_widget` for game code. Until then a widget is written by
-> hand and shown from your own Bevy code with `ShownWidget`.
+> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): a designer in the editor,
+> placing widgets in the level and on cameras, and `ctx.show_widget` and events
+> sent to actors for game code. Until then you write a widget by hand, show it from
+> your own Bevy code with `ShownWidget`, and read what its controls do as
+> `WidgetEvent`s.
 
 ## A widget file
 
@@ -81,6 +82,37 @@ one in code.
 | `Border(background, edge, edge_width, corners)` | A box with a background, an edge and round corners. Its children sit on top of each other inside it | `UBorder` |
 | `Spacer` | Empty space of its size | `USpacer` |
 | `ProgressBar(value, fill, background)` | A bar filled from the left. `value` goes from 0 to 1 | `UProgressBar` |
+| `Grid(columns: u16, gap: (f32, f32))` | Children in rows of `columns` cells of equal width, `gap` apart across and down. Children go in left to right, then onto the next row | `UUniformGridPanel` |
+| `ScrollBox(gap: f32)` | Children one under the other. When they don't fit, the mouse wheel scrolls them. Give it a height. There is no scroll bar yet | `UScrollBox` |
+| `Button(ButtonLook)` | Clicked with the mouse. It holds what it shows, such as text, on top of each other | `UButton` |
+| `CheckBox(CheckBoxLook)` | A box that is ticked and unticked by clicking it | `UCheckBox` |
+| `Slider(SliderLook)` | A value you choose by dragging a handle along a bar | `USlider` |
+| `TextBox(TextBoxLook)` | One line you type in after clicking it. Enter sends it and Escape leaves it | `UEditableTextBox` |
+
+Check boxes, sliders and text boxes can't hold children. To give one a label, put
+it in a `HorizontalBox` next to a `Text`.
+
+### Control looks
+
+Every field has a default, so `Button(())` is a plain grey button.
+
+| Look | Field | Type | What it does |
+|---|---|---|---|
+| `ButtonLook` | `normal`, `hovered`, `pressed` | colour | The background when idle, when the mouse is over it, and while it's held down |
+| | `edge`, `edge_width`, `corners` | colour, `f32`, `f32` | As for `Border` |
+| `CheckBoxLook` | `checked` | `bool` | Ticked at first |
+| | `size` | `f32` | The length of its side. 16 by default |
+| | `background`, `mark`, `edge`, `edge_width` | colours, `f32` | The box, the tick and its edge |
+| `SliderLook` | `value`, `min`, `max` | `f32` | Where it starts, and its range. 0 to 1 by default |
+| | `step` | `f32` | Values go up in steps of this much. 0 allows any value |
+| | `bar`, `fill`, `handle`, `handle_width` | colours, `f32` | The bar, the part of it up to the handle, and the handle |
+| `TextBoxLook` | `text` | `TextLook` | What's written in it at first, and how the writing looks |
+| | `hint` | `String` | Shown, dimmed, while it's empty: `"YOUR NAME"` |
+| | `max_length` | `u32` | The most letters it takes. 0 means no limit |
+| | `background`, `edge`, `edge_width` | colours, `f32` | The box |
+
+A slider is 100 by 12 pixels and a text box is 120 pixels wide unless the layout
+gives them a size.
 
 ### TextLook
 
@@ -124,3 +156,50 @@ security camera. Despawn the entity to take the widget away. If you change
 let widget = Widget::load(&asset_root().join("widgets/camcorder.widget.ron"))?;
 commands.spawn(ShownWidget { widget, camera });
 ```
+
+## WidgetEvent
+
+What a control did. It's a Bevy event: read it with `EventReader<WidgetEvent>`.
+
+| Field | Type | What it is |
+|---|---|---|
+| `widget` | `Entity` | The entity with the `ShownWidget` |
+| `part` | `String` | The control's `name` |
+| `says` | `WidgetSays` | What happened (below) |
+
+| `WidgetSays` | When |
+|---|---|
+| `Clicked` | A button was pressed and let go while the mouse was still on it |
+| `Changed(WidgetValue)` | A check box was clicked, a slider moved, or a text box's writing changed |
+| `Sent(String)` | Enter was pressed in a text box |
+
+`WidgetValue` is `Checked(bool)`, `Number(f32)` or `Text(String)`. Each control
+also keeps its current value as a `WidgetValue` component.
+
+**Unity:** `Button.onClick`, `Slider.onValueChanged` · **Unreal:** `OnClicked`,
+`OnValueChanged`, `OnTextCommitted`
+
+**Example**
+```rust
+fn keypad(mut events: EventReader<WidgetEvent>) {
+    for event in events.read() {
+        match (event.part.as_str(), &event.says) {
+            ("Key1", WidgetSays::Clicked) => info!("1 pressed"),
+            ("Code", WidgetSays::Sent(code)) if code == "1998" => info!("open the door"),
+            _ => {}
+        }
+    }
+}
+```
+
+## The mouse and keys
+
+- **In a game** the picture fills the window, so the mouse points where it is on it.
+  While the cursor is locked to look around, the mouse points at the middle of the
+  picture, where the crosshair is.
+- **In the editor**, controls answer the mouse in the viewport only while playing.
+- Only the left button is used. The wheel scrolls the scroll box under the mouse.
+- `WidgetPointer` is the resource that holds all this: the camera, the position in
+  the picture's pixels, and the button and wheel this frame. A tool can set it itself.
+- `WidgetFocus(Option<Entity>)` is the text box being typed in. While it's `Some`,
+  the keys are typing, so your own key controls may want to wait.
