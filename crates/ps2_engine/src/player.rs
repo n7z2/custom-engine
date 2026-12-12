@@ -48,7 +48,10 @@ impl Plugin for PlayerPlugin {
             .add_systems(
                 Update,
                 (
-                    (player_look, player_input).chain().in_set(PlaySet::Input),
+                    (player_look, player_input, crate::widget::world::aim_at_widgets)
+                        .chain()
+                        .in_set(PlaySet::Input)
+                        .before(crate::widget::WidgetSet::Controls),
                     player_camera.in_set(PlaySet::Camera),
                 ),
             );

@@ -5,6 +5,37 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 30, pressing a placed widget's buttons with E (item 8, widget step 3, part 3)
+
+**Done**
+- While playing, looking at a placed widget within the player's reach puts the
+  widget pointer on it (`aim_at_widgets`, run by the player plugin). **E** presses
+  like the mouse button, and its controls light up under the crosshair. Something
+  solid in front hides it; the wall behind doesn't. Looking away lets go.
+- What its controls do reaches the class on the same object as `on_event`:
+  "Clicked Key1", "Checked/Unchecked X", "Changed X", "Sent X". Rust and C++
+  classes alike, with no new C++ function (rule 11).
+- Apartment: the Bedroom Door is locked. "Bedroom Keypad" beside it is the keypad
+  widget, placed and glowing, with a new **C++ class `Keypad`** (`test_level/src/
+  Keypad.h/.cpp`): code 1999 unlocks and opens the door, `*` starts again.
+- Manual: "Pressing its buttons with E" in `Widget.md` (Rust and C++ examples), a
+  line in `Cpp.md`. Tests: aiming maths, the pointer following the player's look
+  and E, events reaching the object (engine); the C++ keypad opening its door with
+  the right code only (test level). 148 tests pass.
+- Checked by eye (Windows): the keypad on the wall by the bedroom door; the
+  wallpaper shows around it, so a widget's clear parts are see-through.
+
+**Unverified / limits**
+- Not played by hand: walking up to the keypad and typing 1999 with E. The test
+  sends the button events directly, as no UI layout runs in tests.
+- The keypad's display doesn't show the digits yet (needs `set_text`, step 4).
+- No "E" prompt when looking at a placed widget's button.
+- Not pushed (no GitHub sign-in in WSL).
+
+**Next**
+- Widget step 3, last part: screen space, a widget over the player's view chosen
+  in the level (World Settings), so the camcorder can sit over the game.
+
 ## 2026-12-12: Session 29, widgets placed in the level (item 8, widget step 3, part 2)
 
 **Done**

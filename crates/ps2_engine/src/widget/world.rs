@@ -13,14 +13,19 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{ShownWidget, WidgetLibrary};
+use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
+
+use super::{ShownWidget, WidgetEvent, WidgetLibrary, WidgetPointer, WidgetSays, WidgetValue};
 use crate::{
+    actor::ActorEvents,
+    character::{Character, CharacterMotion, Pawn},
     level::{LevelObject, ObjectKind},
+    player::PlayerController,
     render::Ps2Material,
 };
 
 pub(super) fn build(app: &mut App) {
-    app.add_systems(Update, reread_widgets)
+    app.add_systems(Update, (reread_widgets, tell_objects.after(super::WidgetSet::Controls)))
         .add_systems(PostUpdate, build_panels.before(super::build::show_widgets));
 }
 
@@ -107,7 +112,7 @@ impl PlacedWidget {
 #[derive(Component)]
 pub struct WidgetPanel {
     pub image: Handle<Image>,
-    settings: PlacedWidget,
+    pub settings: PlacedWidget,
 }
 
 /// The panel's mesh, a child of a placed widget.
@@ -187,6 +192,113 @@ fn build_panels(
     }
 }
 
+/// Where a ray from `eye` along `forward` meets a placed widget's panel: how far,
+/// and where in its picture (pixels from the top left). `None` if it misses, or
+/// comes from behind.
+pub(crate) fn aim_at_panel(eye: Vec3, forward: Vec3, panel: &GlobalTransform, settings: &PlacedWidget) -> Option<(f32, Vec2)> {
+    // The panel's middle is half its height above the object's origin.
+    let [w, h] = settings.size.map(|s| s.max(0.01));
+    let to_panel = panel.affine().inverse();
+    let middle = Vec3::Y * h / 2.0;
+    let from = to_panel.transform_point3(eye) - middle;
+    let along = to_panel.transform_vector3(forward);
+    if along.z >= 0.0 || from.z <= 0.0 {
+        return None;
+    }
+    let distance = -from.z / along.z;
+    let at = from + along * distance;
+    if at.x.abs() > w / 2.0 || at.y.abs() > h / 2.0 {
+        return None;
+    }
+    let uv = Vec2::new(at.x / w + 0.5, 0.5 - at.y / h);
+    Some((distance * forward.length(), uv * settings.picture().as_vec2()))
+}
+
+/// While playing: when the player looks at a placed widget within reach, the
+/// widget pointer is there, and E clicks.
+#[allow(clippy::type_complexity)]
+pub(crate) fn aim_at_widgets(
+    keys: Res<ButtonInput<KeyCode>>,
+    solid: SpatialQuery,
+    players: Query<(&Transform, &PlayerController, &Character, &Pawn, Option<&CharacterMotion>)>,
+    placed: Query<(&LevelObject, &GlobalTransform, &Children)>,
+    panels: Query<Entity, With<WidgetPanel>>,
+    pointer: Option<ResMut<WidgetPointer>>,
+    mut aimed: Local<Option<Entity>>,
+) {
+    let Some(mut pointer) = pointer else { return };
+    // Looked away: let go, unless the mouse already took the pointer elsewhere.
+    if let Some(was) = aimed.take() {
+        if pointer.camera == Some(was) {
+            *pointer = WidgetPointer { released: pointer.held, ..default() };
+        }
+    }
+    let Some((player, controller, character, pawn, motion)) = players.iter().next() else { return };
+    let body = motion.map(|m| m.body);
+    let eye = player.translation + Vec3::Y * character.eye_height;
+    let forward = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0) * Vec3::NEG_Z;
+    let nearest = placed
+        .iter()
+        .filter_map(|(object, at, children)| {
+            let ObjectKind::Widget(settings) = &object.0 else { return None };
+            let camera = children.iter().find(|c| panels.contains(*c))?;
+            let (distance, point) = aim_at_panel(eye, forward, at, settings)?;
+            Some((distance, point, camera))
+        })
+        .filter(|(distance, ..)| *distance <= controller.reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((distance, point, camera)) = nearest else { return };
+    // Something solid in front of it hides it; the wall it hangs on doesn't.
+    let filter = SpatialQueryFilter::from_excluded_entities(body);
+    let hidden = Dir3::new(forward).ok().and_then(|dir| solid.cast_ray(eye, dir, distance, true, &filter)).is_some_and(|hit| hit.distance < distance - 0.02);
+    if hidden {
+        return;
+    }
+    *aimed = Some(camera);
+    *pointer = WidgetPointer {
+        camera: Some(camera),
+        position: Some(point),
+        held: keys.pressed(KeyCode::KeyE),
+        pressed: keys.just_pressed(KeyCode::KeyE),
+        released: keys.just_released(KeyCode::KeyE),
+        scroll: 0.0,
+    };
+}
+
+/// The name an object's class gets in `on_event` when a control of its placed
+/// widget is used: "Clicked Key1", "Checked Sound", "Unchecked Sound",
+/// "Changed Volume", "Sent Name".
+pub(crate) fn event_name(event: &WidgetEvent) -> String {
+    let what = match &event.says {
+        WidgetSays::Clicked => "Clicked",
+        WidgetSays::Changed(WidgetValue::Checked(true)) => "Checked",
+        WidgetSays::Changed(WidgetValue::Checked(false)) => "Unchecked",
+        WidgetSays::Changed(_) => "Changed",
+        WidgetSays::Sent(_) => "Sent",
+    };
+    format!("{what} {}", event.part)
+}
+
+/// Sends what a placed widget's controls do to the class on its object, Rust or
+/// C++ alike, as an event from the object itself.
+fn tell_objects(
+    mut events: EventReader<WidgetEvent>,
+    files: Query<&WidgetFile>,
+    panels: Query<&ChildOf, With<WidgetPanel>>,
+    actor_events: Option<ResMut<ActorEvents>>,
+) {
+    let Some(mut actor_events) = actor_events else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        let object = files.get(event.widget).ok().and_then(|file| panels.get(file.camera).ok()).map(ChildOf::parent);
+        if let Some(object) = object {
+            actor_events.send(object, object, &event_name(event));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +307,7 @@ mod tests {
         testing::test_app_with,
         widget::{Widget, WidgetPlugin, WidgetRoot},
     };
+    use std::f32::consts::FRAC_PI_2;
 
     fn sign(app: &mut App, settings: PlacedWidget) -> Entity {
         let data = LevelObjectData::new("Sign", Transform::IDENTITY, ObjectKind::Widget(settings));
@@ -208,6 +321,75 @@ mod tests {
     fn shown(app: &mut App) -> Vec<(Entity, ShownWidget)> {
         let mut query = app.world_mut().query_filtered::<(Entity, &ShownWidget), With<WidgetFile>>();
         query.iter(app.world()).map(|(e, s)| (e, s.clone())).collect()
+    }
+
+    #[test]
+    fn aiming_finds_the_point_on_the_panel() {
+        let settings = PlacedWidget { size: [1.0, 0.5], lines: 100, ..default() };
+        let panel = GlobalTransform::IDENTITY;
+        let hit = aim_at_panel(Vec3::new(0.0, 0.25, 2.0), Vec3::NEG_Z, &panel, &settings);
+        assert_eq!(hit, Some((2.0, Vec2::new(100.0, 50.0))), "the middle, 2 m away");
+        let (_, corner) = aim_at_panel(Vec3::new(-0.4, 0.45, 1.0), Vec3::NEG_Z, &panel, &settings).unwrap();
+        assert!(corner.distance(Vec2::new(20.0, 10.0)) < 0.01, "{corner}");
+        assert_eq!(aim_at_panel(Vec3::new(0.0, 0.25, -2.0), Vec3::Z, &panel, &settings), None, "from behind");
+        assert_eq!(aim_at_panel(Vec3::new(0.8, 0.25, 2.0), Vec3::NEG_Z, &panel, &settings), None, "beside it");
+        // Turned and moved with its object.
+        let turned = GlobalTransform::from(Transform::from_xyz(5.0, 0.0, 0.0).with_rotation(Quat::from_rotation_y(-FRAC_PI_2)));
+        let (distance, middle) = aim_at_panel(Vec3::new(3.0, 0.25, 0.0), Vec3::X, &turned, &settings).unwrap();
+        assert!((distance - 2.0).abs() < 1e-4 && middle.distance(Vec2::new(100.0, 50.0)) < 0.01);
+    }
+
+    #[test]
+    fn looking_at_a_placed_widget_points_at_it_and_e_presses() {
+        let mut app = test_app_with(60.0, WidgetPlugin);
+        app.world_mut().resource_mut::<WidgetLibrary>().insert("w.widget.ron", Widget::default());
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+        // 2 m wide and high, 1.5 m ahead, from the floor up: the eyes look at
+        // its middle across, 1.6 m up.
+        let settings = PlacedWidget { path: "w.widget.ron".into(), size: [2.0, 2.0], lines: 100, glow: true };
+        let at = Transform::from_xyz(0.0, 0.0, -1.5);
+        let object = spawn_object(app.world_mut(), &LevelObjectData::new("Sign", at, ObjectKind::Widget(settings)));
+        app.update();
+        app.update();
+        let camera = part::<WidgetPanel>(&app, object).unwrap();
+        let pointer = app.world().resource::<WidgetPointer>().clone();
+        assert_eq!(pointer.camera, Some(camera));
+        let point = pointer.position.unwrap();
+        assert!((point.x - 50.0).abs() < 1.0 && (point.y - 20.0).abs() < 2.0, "{point}");
+        assert!(!pointer.held);
+        crate::testing::key(&mut app, KeyCode::KeyE, bevy::input::ButtonState::Pressed);
+        app.update();
+        assert!(app.world().resource::<WidgetPointer>().held, "E holds");
+
+        // Too far away: the pointer isn't on it.
+        let far = Transform::from_xyz(0.0, 0.0, -4.0);
+        app.world_mut().entity_mut(object).insert(far);
+        app.update();
+        app.update();
+        assert_ne!(app.world().resource::<WidgetPointer>().camera, Some(camera));
+    }
+
+    #[test]
+    fn controls_of_a_placed_widget_tell_its_object() {
+        let mut app = test_app_with(60.0, WidgetPlugin);
+        app.world_mut().resource_mut::<WidgetLibrary>().insert("w.widget.ron", Widget::default());
+        let object = sign(&mut app, PlacedWidget { path: "w.widget.ron".into(), ..default() });
+        app.update();
+        let [(widget, _)]: [_; 1] = shown(&mut app).try_into().expect("shown");
+        let says = [
+            (WidgetSays::Clicked, "Clicked Key1"),
+            (WidgetSays::Changed(WidgetValue::Checked(false)), "Unchecked Key1"),
+        ];
+        for (says, name) in says {
+            app.world_mut().send_event(WidgetEvent { widget, part: "Key1".into(), says });
+            let mut arrived = false;
+            for _ in 0..3 {
+                app.update();
+                arrived |= crate::actor::due_events(app.world()).contains(&(object, name.to_owned()));
+            }
+            assert!(arrived, "{name} reaches the object");
+        }
     }
 
     #[test]

@@ -11,9 +11,8 @@ Panels hold other elements and lay them out. The other elements show something.
 > Make and change widgets in the editor's **Widget Designer**: double-click a widget
 > in the Content Browser, or use **New widget** there.
 >
-> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): pressing E on a placed widget's
-> buttons, and for game code (Rust and C++) `ctx.show_widget` and events sent to
-> actors. Until then you show a widget from your own Bevy code with `ShownWidget`,
+> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): for game code (Rust and C++)
+> `ctx.show_widget`, changing parts by name, and reading a control's value. Until then you show a widget from your own Bevy code with `ShownWidget`,
 > and read what its controls do as `WidgetEvent`s. Those are Rust-only, for tools;
 > C++ gets the `ctx` functions.
 
@@ -277,7 +276,46 @@ Its `design_height` decides how big its text is on the panel: with `lines: 240` 
 `design_height: 240`, 13 px text is 13 of the panel's 240 pixels. Parts the widget
 leaves clear are see-through.
 
-**Unity:** a World Space canvas · **Unreal:** a Widget Component in World space
+### Pressing its buttons with E
+
+While playing, look at a placed widget within reach (the player's `reach`, 2.5 m)
+and its controls light up under the middle of the view. **E** presses them, like
+the mouse button. Something solid in front of it hides it; the wall it hangs on
+doesn't.
+
+What its controls do goes to the class on the same object (**Details > Actor
+class**), in Rust or C++, as `on_event(event, from)`, with `from` the object itself:
+
+| Control | `event` |
+|---|---|
+| Button clicked | `"Clicked <name>"`, e.g. `"Clicked Key1"` |
+| Check box ticked / unticked | `"Checked <name>"` / `"Unchecked <name>"` |
+| Slider moved, text typed | `"Changed <name>"` |
+| Text box sent with Enter | `"Sent <name>"` |
+
+The value itself (how far the slider is, the text) comes with the widget functions
+for game code.
+
+**Example** (Rust)
+```rust
+fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
+    if event == "Clicked Key1" {
+        ctx.play_sound(&self.beep);
+    }
+}
+```
+
+**Example** (C++, the Apartment's `Keypad`, shortened)
+```cpp
+void Keypad::on_event(ps2::Context& ctx, const std::string& event, ps2::Entity) {
+    if (event == "Clicked Key1") {
+        ctx.play_sound(key_sound);
+    }
+}
+```
+
+**Unity:** a World Space canvas · **Unreal:** a Widget Component in World space, with
+a Widget Interaction Component
 
 ## Over a security camera's picture
 

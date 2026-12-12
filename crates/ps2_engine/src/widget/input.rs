@@ -29,7 +29,7 @@ pub(super) fn build(app: &mut App) {
         .add_event::<KeyboardInput>()
         .add_event::<MouseWheel>()
         .add_systems(PreUpdate, read_mouse.after(InputSystem))
-        .add_systems(Update, use_controls)
+        .add_systems(Update, use_controls.in_set(super::WidgetSet::Controls))
         .add_systems(PostUpdate, show_controls.after(show_widgets).before(bevy::ui::UiSystem::Prepare));
 }
 

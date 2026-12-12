@@ -40,7 +40,7 @@ Terms, as in Unreal:
 ## 3. Where widgets show
 - [ ] Screen space: over the player's view
 - [x] World space: a Widget object placed in the level, lit or glowing
-- [ ] World space: looking at a placed widget and pressing E clicks its buttons. The
+- [x] World space: looking at a placed widget and pressing E clicks its buttons. The
       click reaches the class on the same object as `on_event("Clicked <part>", widget)`,
       which C++ classes already get, so it needs no new C++ function
 - [x] On a camera: over a placed camera's picture

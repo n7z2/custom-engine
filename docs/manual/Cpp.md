@@ -68,7 +68,7 @@ Override what the class needs; all are optional.
 | `void tick(ps2::Context& ctx)` | `tick` | `Tick` |
 | `void interact(ps2::Context& ctx, ps2::Entity by)` | `interact` | interact interface |
 | `std::optional<std::string> prompt() const` | `prompt` | text of the "press E" widget |
-| `void on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from)` | `on_event` | custom events |
+| `void on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons-with-e)) |
 | `void end_play(ps2::Context& ctx)` | `end_play` | `EndPlay` |
 | `static constexpr bool ticks = false;` | `const TICKS: bool = false;` | `bCanEverTick = false` |
 

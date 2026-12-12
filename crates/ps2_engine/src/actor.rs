@@ -259,9 +259,16 @@ struct Event {
 
 /// Events and timers on their way. Those due arrive together next frame.
 #[derive(Resource, Default)]
-struct ActorEvents {
+pub(crate) struct ActorEvents {
     waiting: Vec<Event>,
     due: Vec<Event>,
+}
+
+impl ActorEvents {
+    /// Calls `on_event` of `to` next frame, as if `from` sent it.
+    pub(crate) fn send(&mut self, to: Entity, from: Entity, name: &str) {
+        self.waiting.push(Event { to, from, name: name.to_owned(), delay: 0.0 });
+    }
 }
 
 fn deliver_events(time: Res<Time>, mut events: ResMut<ActorEvents>) {

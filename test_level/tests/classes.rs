@@ -109,6 +109,35 @@ fn locked_door_ignores_the_player_but_not_events() {
 }
 
 #[test]
+fn keypad_opens_its_door_with_the_right_code() {
+    use ps2_engine::widget::{WidgetEvent, WidgetFile, WidgetPlugin, WidgetSays};
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    app.world_mut().spawn((Transform::default(), PlayerCamera));
+    let panel = PlacedWidget { path: "widgets/keypad.widget.ron".into(), ..default() };
+    let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Widget(panel))
+        .with_actor(actor("Keypad", &[("door", "\"Door\""), ("code", "\"1999\"")]));
+    for object in [floor(), player(Vec3::ZERO), door(&[("locked", "true")]), keypad] {
+        spawn_object(app.world_mut(), &object);
+    }
+    run(&mut app, 0.3);
+    let mut files = app.world_mut().query_filtered::<Entity, With<WidgetFile>>();
+    let widget = files.single(app.world()).expect("the keypad is shown");
+    // What looking at a key and pressing E sends (the engine's tests cover that part).
+    let press = |app: &mut App, keys: &str| {
+        for key in keys.chars() {
+            app.world_mut().send_event(WidgetEvent { widget, part: format!("Key{key}"), says: WidgetSays::Clicked });
+            run(app, 0.05);
+        }
+    };
+    press(&mut app, "1234");
+    run(&mut app, 1.0);
+    assert_eq!(position(&mut app, "Door").x, 0.0, "wrong code");
+    press(&mut app, "19*1999");
+    run(&mut app, 1.0);
+    assert!(position(&mut app, "Door").x > 0.4, "unlocked and opened");
+}
+
+#[test]
 fn stalker_only_moves_unseen() {
     let at = |z| Transform::from_xyz(0.0, 0.0, z);
     let stalker = |z| {

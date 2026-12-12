@@ -16,7 +16,7 @@ mod build;
 mod edit;
 mod include;
 mod input;
-mod world;
+pub(crate) mod world;
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +30,13 @@ pub use include::WidgetLibrary;
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
 pub use world::{show_widget_file, PlacedWidget, WidgetFace, WidgetFile, WidgetFiles, WidgetPanel};
 pub use input::{covers, PictureCursor, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer, WidgetSays, WidgetValue};
+
+/// Order of the widget systems.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WidgetSet {
+    /// Controls answer the [`WidgetPointer`] and send [`WidgetEvent`]s.
+    Controls,
+}
 
 /// Files end in `.widget.ron`.
 pub const WIDGET_EXTENSION: &str = "widget.ron";

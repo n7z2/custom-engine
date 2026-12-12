@@ -257,3 +257,30 @@ fn the_widget_examples_work() {
     app.update();
     assert!(app.world().resource::<Opened>().0);
 }
+
+/// Widget.md, "Pressing its buttons with E".
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Panel {
+    beep: String,
+}
+
+impl Actor for Panel {
+    const TICKS: bool = false;
+
+    fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
+        if event == "Clicked Key1" {
+            ctx.play_sound(&self.beep);
+        }
+    }
+}
+
+#[test]
+fn widget_button_example_is_a_class() {
+    // That the events arrive is tested in the engine (widget::world) and with
+    // the Apartment's C++ Keypad; this keeps the example compiling.
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<Panel>();
+    });
+    app.update();
+}
