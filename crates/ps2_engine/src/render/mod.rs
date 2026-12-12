@@ -11,6 +11,7 @@
 
 mod mipmap;
 pub mod sky;
+pub mod vhs;
 
 use std::collections::HashMap;
 
@@ -48,7 +49,7 @@ impl Plugin for Ps2RenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ps2_vertex_lit.wgsl");
 
-        app.add_plugins(sky::SkyPlugin).add_plugins(MaterialPlugin::<Ps2Material> {
+        app.add_plugins((sky::SkyPlugin, vhs::VhsPlugin)).add_plugins(MaterialPlugin::<Ps2Material> {
             // We don't use Bevy's shadow maps or prepasses: shadows are
             // baked into vertex colours or drawn as blobs.
             prepass_enabled: false,

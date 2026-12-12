@@ -27,6 +27,7 @@ use crate::{
     character::{Character, CharacterMotion, Pawn},
     level::{apply_object, object_data, spawn_object, LevelObject, LevelObjectData},
     player::{PlayerCamera, PlayerController},
+    render::vhs::{Vhs, VhsLook},
     shadows::BlobShadow,
     sound::{self, SoundPlace, SoundSource, Voice},
     EngineMode,
@@ -74,8 +75,19 @@ impl Plugin for ActorPlugin {
                 (
                     revive_destroyed.in_set(StopSet::Revive),
                     restore_level.in_set(StopSet::Restore),
+                    remove_play_vhs.in_set(StopSet::Cleanup),
                 ),
             );
+    }
+}
+
+/// A look `ctx.set_vhs` put on the player's view; gone when play stops.
+#[derive(Component)]
+struct VhsFromPlay;
+
+fn remove_play_vhs(mut commands: Commands, views: Query<Entity, With<VhsFromPlay>>) {
+    for view in &views {
+        commands.entity(view).remove::<(Vhs, VhsFromPlay)>();
     }
 }
 
@@ -538,6 +550,22 @@ impl ActorContext<'_> {
             voice.stop(seconds);
         } else {
             sound::stop_source(self.world, what, Some(seconds));
+        }
+    }
+
+    // --- Screen ---
+
+    /// Puts a VHS look on what the player sees, or takes it off with `None`.
+    /// Until play stops.
+    pub fn set_vhs(&mut self, look: Option<VhsLook>) {
+        let mut views = self.world.query_filtered::<Entity, With<PlayerCamera>>();
+        let views: Vec<Entity> = views.iter(self.world).collect();
+        for view in views {
+            let mut view = self.world.entity_mut(view);
+            match look.clone() {
+                Some(look) => view.insert((Vhs(look), VhsFromPlay)),
+                None => view.remove::<(Vhs, VhsFromPlay)>(),
+            };
         }
     }
 

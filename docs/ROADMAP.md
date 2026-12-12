@@ -10,7 +10,7 @@ plan with numbered steps:
 | [Events and story](roadmap/EVENTS.md) | zones and events |
 | [Game code](roadmap/GAME_CODE.md) | actors, events, timers; Unity / Unreal style functions next |
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
-| [Cameras and video](roadmap/CAMERAS.md) | video on a TV |
+| [Cameras and video](roadmap/CAMERAS.md) | security cameras on TVs, VHS look |
 | [Rendering](roadmap/RENDERING.md) | light and PS2 look |
 | [Editor](roadmap/EDITOR.md) | select several, hide, undo, autosave; prefabs started |
 | [Object settings](roadmap/OBJECTS.md) | physics, collision, material, shape |
@@ -26,7 +26,7 @@ level. Tick it here and in its plan.
 2. [x] Sound 1: foundation, ambience, footsteps
 3. [x] Sound 3: reverb and ambience zones
 4. [x] Player 1: "press E" prompt, crosshair
-5. [ ] Cameras 1 and 2: a camera on a monitor (done), VHS overlay
+5. [x] Cameras 1 and 2: a camera on a monitor, VHS overlay
 6. [ ] Game code 1 to 3: tags, prefabs from code, timers and sequences, ray casts, forces, hit and enter callbacks
 7. [ ] Player 2: pick up, inspect, inventory, keys
 8. [ ] Events 1 and 2: more events, conditions

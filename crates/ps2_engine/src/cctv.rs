@@ -18,7 +18,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     level::{LevelObject, ObjectKind},
-    render::{sky::SKY_LAYER, Ps2Environment, Ps2Material},
+    render::{
+        sky::SKY_LAYER,
+        vhs::{Vhs, VhsLook},
+        Ps2Environment, Ps2Material,
+    },
 };
 
 pub struct CctvPlugin;
@@ -39,11 +43,13 @@ pub struct SecurityCamera {
     pub width: u32,
     /// Metres it can see.
     pub far: f32,
+    /// How its picture looks: grainy, with a clock. `None` is a clean picture.
+    pub vhs: Option<VhsLook>,
 }
 
 impl Default for SecurityCamera {
     fn default() -> Self {
-        Self { fov: 70.0, width: 192, far: 80.0 }
+        Self { fov: 70.0, width: 192, far: 80.0, vhs: Some(VhsLook::security()) }
     }
 }
 
@@ -120,6 +126,9 @@ fn build_lenses(
                 RenderLayers::from_layers(&[0, SKY_LAYER]),
             ))
             .id();
+        if let Some(look) = &settings.vhs {
+            commands.entity(lens).insert(Vhs(look.clone()));
+        }
         commands.entity(entity).add_child(lens);
     }
 }

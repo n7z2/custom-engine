@@ -224,6 +224,35 @@ fn part(ui: &mut egui::Ui, value: &mut f32) {
     ui.add(egui::Slider::new(value, 0.0..=1.0).max_decimals(2));
 }
 
+/// Settings of a VHS look, wherever there is one.
+fn vhs_settings(ui: &mut egui::Ui, id: &str, look: &mut VhsLook) {
+    presets(ui, look, &[("Security", VhsLook::security), ("Camcorder", VhsLook::camcorder), ("Old tape", VhsLook::old_tape)]);
+    let normal = VhsLook::security();
+    grid(ui, id, |ui| {
+        field(ui, "Scanlines", "Dark lines between the bright ones", &mut look.scanlines, &normal.scanlines, part);
+        field(ui, "Snow", "Noise over the picture", &mut look.noise, &normal.noise, part);
+        field(ui, "Colour smear", "How far colour runs to the side", &mut look.bleed, &normal.bleed, part);
+        field(ui, "Wobble", "Lines that sit a little off and sway", &mut look.wobble, &normal.wobble, part);
+        field(ui, "Bad tracking", "A band of trouble that rolls down", &mut look.tracking, &normal.tracking, part);
+        field(ui, "Colour", "0 is black and white", &mut look.colour, &normal.colour, part);
+        field(ui, "REC", "Blinking in the top right", &mut look.rec, &normal.rec, |ui, v| {
+            ui.checkbox(v, "");
+        });
+        field(ui, "Battery", "In the bottom right", &mut look.battery, &normal.battery, |ui, v| {
+            ui.checkbox(v, "");
+        });
+        field(ui, "Label", "Top left: CAM 2, PLAY…", &mut look.label, &normal.label, |ui, v| {
+            ui.add(egui::TextEdit::singleline(v).desired_width(150.0));
+        });
+        field(ui, "Date", "Bottom left, shown as written", &mut look.date, &normal.date, |ui, v| {
+            ui.add(egui::TextEdit::singleline(v).desired_width(150.0));
+        });
+        field(ui, "Clock", "Counts up from this time: 03:14:00. Empty for none", &mut look.clock, &normal.clock, |ui, v| {
+            ui.add(egui::TextEdit::singleline(v).desired_width(150.0));
+        });
+    });
+}
+
 /// Buttons that fill in everything at once.
 fn presets<T>(ui: &mut egui::Ui, value: &mut T, presets: &[(&str, fn() -> T)]) {
     ui.horizontal_wrapped(|ui| {
@@ -551,6 +580,14 @@ impl Panel<'_> {
                 });
             });
             ui.small("It looks along the blue arrow. Show it on a TV: TV > Camera.");
+            ui.add_space(4.0);
+            let mut taped = camera.vhs.is_some();
+            if ui.checkbox(&mut taped, "VHS look").on_hover_text("Grain, wobbling lines, REC and a clock").changed() {
+                camera.vhs = taped.then(VhsLook::security);
+            }
+            if let Some(look) = &mut camera.vhs {
+                vhs_settings(ui, "camera_vhs", look);
+            }
         });
     }
 
@@ -1017,7 +1054,7 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         (Tv { video: v, camera: c }, Tv { video: v0, camera: c0 }, Tv { video: v1, camera: c1 }) => {
             copy!(v v0 v1, c c0 c1)
         }
-        (Camera(to), Camera(before), Camera(after)) => copy_changes!(to, before, after, fov width far),
+        (Camera(to), Camera(before), Camera(after)) => copy_changes!(to, before, after, fov width far vhs),
         _ => {}
     }
 }

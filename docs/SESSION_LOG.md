@@ -5,6 +5,28 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 20, VHS look
+
+**Done**
+- `render/vhs.rs` + `vhs.wgsl`: `Vhs(VhsLook)` on any camera. A screen pass adds
+  scanlines, snow, colour smear, wobble and a rolling tracking band; UI widgets on
+  top show the label, REC with a blinking dot, a running clock, the date and a battery.
+  Presets: camcorder, security, old tape.
+- Security cameras have it (Details > Camera > VHS look); the Apartment's is
+  "CAM 2 STORAGE". Game code: `ctx.set_vhs(Some(look))`, taken off when Play stops.
+- Manual: `Vhs.md`, `set_vhs`; examples in `tests/manual.rs`.
+
+**Unverified / limits**
+- Pictures in WSL only. The red dot's blinking was checked in a log, not seen.
+- Bevy UI doesn't redraw text that was hidden and shown again, or whose colour
+  changes (a black box appears): the dot blinks by colour instead, the text stays.
+- The layout of the writing is fixed in `vhs.rs`; a widget designer would make it
+  an asset (suggested to the user, not on the roadmap yet).
+- `ctx.set_vhs` on the player's view not tried while playing by hand.
+
+**Next**
+- Game code 1 to 3: tags, prefabs from code, timers, ray casts, forces, callbacks.
+
 ## 2026-12-12: Session 19, README pictures, rules, game code plan
 
 **Done**

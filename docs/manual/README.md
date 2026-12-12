@@ -14,6 +14,7 @@ register a class), then come back here to look things up.
 | [Actor](Actor.md) | A class of game object and its callbacks: `begin_play`, `tick`, `interact`, `on_event`… | `MonoBehaviour` | `AActor` |
 | [ActorContext](ActorContext.md) | `ctx.`: every function an actor calls: time, input, objects, events, sound, sight | `this`, `GameObject`, `Time`, `Input` | `AActor` functions, `UGameplayStatics` |
 | [Characters](Characters.md) | `Pawn`, `Character`, `PlayerController` and their settings | `CharacterController` | `APawn`, `ACharacter`, `APlayerController` |
+| [Vhs](Vhs.md) | `VhsLook`: the taped look of a camcorder or security camera, with REC, date and clock | post-processing Volume + Canvas | post-process material + UMG widget |
 | [Sound](Sound.md) | `SoundSource`, `SoundPlace`: playing sounds with your own settings | `AudioSource` | `UGameplayStatics::PlaySoundAtLocation` |
 
 ## How a page reads

@@ -7,7 +7,7 @@ Goal: *Alternate Watch* and *DEADCAM*: seeing the world through a lens.
 - [ ] Switching between cameras, full screen
 - [ ] Mirrors
 ## 2. The lens
-- [ ] Overlay: scanlines, noise, colour bleeding, REC, date, battery
+- [x] Overlay: scanlines, noise, colour bleeding, REC, date, battery
 - [ ] Night vision, zoom, focus
 - [ ] Damaged tape: tracking errors, dropouts
 ## 3. Video

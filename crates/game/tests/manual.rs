@@ -82,6 +82,12 @@ impl Actor for Example {
         sound.bus = SoundBus::Voice;
         ctx.play_sound_with(sound, SoundPlace::Everywhere);
 
+        // ActorContext.md: set_vhs, Vhs.md
+        ctx.set_vhs(Some(VhsLook::camcorder()));
+        let look = VhsLook { label: "TAPE 3".into(), date: "OCT. 31 1998".into(), clock: "23:58:00".into(), ..VhsLook::old_tape() };
+        ctx.set_vhs(Some(look));
+        ctx.set_vhs(None);
+
         // Characters.md
         let me = ctx.entity();
         if let Some(mut pawn) = ctx.get_mut::<Pawn>(me) {

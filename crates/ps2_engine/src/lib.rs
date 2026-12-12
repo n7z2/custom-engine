@@ -152,6 +152,7 @@ pub mod prelude {
         Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2SpotLight,
     };
     pub use crate::render::sky::{Clouds, Sky};
+    pub use crate::render::vhs::{Vhs, VhsLook};
     pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};
     pub use crate::sound::{
         zone::SoundZone, Attenuation, FalloffCurve, Footsteps, SoundBus, SoundPlace, SoundShape, SoundSource, SoundVolumes,

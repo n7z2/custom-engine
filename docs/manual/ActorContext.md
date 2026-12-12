@@ -19,6 +19,7 @@ the player or the rest of the level goes through it.
 | [Sound](#sound) | `play_sound`, `play_sound_with`, `start_sound`, `stop_sound` |
 | [Characters](#characters) | `walk`, `walk_to` |
 | [Seeing](#seeing) | `can_see`, `seen_by_player` |
+| [Screen](#screen) | `set_vhs` |
 | [Anything else](#world) | `world` |
 
 ---
@@ -434,6 +435,31 @@ fn tick(&mut self, ctx: &mut ActorContext) {
 ```
 
 **Unity:** `Renderer.isVisible` + `Physics.Linecast` · **Unreal:** `WasRecentlyRendered` + line trace
+
+---
+
+## Screen
+
+### set_vhs
+
+**Syntax**
+```rust
+ctx.set_vhs(look: Option<VhsLook>)
+```
+Puts a [VHS look](Vhs.md) on what the player sees, such as a camcorder's REC,
+clock and battery, or takes it off with `None`. It's taken off by itself when
+Play stops.
+
+**Example**
+```rust
+fn interact(&mut self, ctx: &mut ActorContext, _by: Entity) {
+    // Picked up the camcorder: everything is seen through it now.
+    ctx.set_vhs(Some(VhsLook::camcorder()));
+}
+```
+
+**Unity:** a Volume with post-processing + a Canvas · **Unreal:** a post-process
+material + a UMG widget on the viewport
 
 ---
 
