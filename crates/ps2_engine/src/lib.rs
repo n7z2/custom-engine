@@ -130,6 +130,7 @@ pub fn window_plugin(title: &str) -> WindowPlugin {
 
 pub mod prelude {
     pub use crate::actor::{Actor, ActorAppExt, ActorContext, ActorData, ActorRegistry};
+    pub use crate::actor::cpp::{CppActor, CppAppExt};
     pub use crate::character::{Character, Pawn};
     pub use crate::anim::{
         sequence::{ActiveSequence, Interp, Sequence, TransformKey, TransformTrack},

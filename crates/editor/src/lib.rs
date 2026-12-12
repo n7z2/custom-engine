@@ -2,7 +2,9 @@
 //!
 //! A game runs it with its own classes, like Unreal's "<Game>Editor" target:
 //!
-//!     fn main() { editor::run(my_game::GamePlugin) }
+//! ```ignore
+//! fn main() { editor::run(my_game::GamePlugin) }
+//! ```
 //!
 //! `cargo run -p editor` runs it with no game classes, on `crates/editor/assets/`.
 //!

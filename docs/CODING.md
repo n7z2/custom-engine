@@ -10,13 +10,13 @@ so a class you write shows up in the editor after a rebuild.
 
 | Unreal | Here |
 |---|---|
-| `AActor` | a struct with `impl Actor` |
+| `AActor` | a class deriving from `ps2::Actor` (Rust: a struct with `impl Actor`) |
 | `APawn` | `Pawn`: something that can be told to move (`movement`, `run`, `jump`, `yaw`, `pitch`) |
 | `ACharacter` | `Character`: a pawn with a capsule that walks, jumps, climbs steps and pushes props |
 | `APlayerController` + camera | `PlayerController`: reads the keyboard and mouse, writes to its `Pawn` |
 | `UActorComponent` | a Bevy `Component` |
-| `class AStalker : public ACharacter` | `#[require(Character)]` on your struct |
-| `UPROPERTY(EditAnywhere)` | any field of the struct |
+| `class AStalker : public ACharacter` | `class Stalker : public ps2::Character` (Rust: `#[require(Character)]`) |
+| `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct) |
 | `BeginPlay`, `Tick`, `EndPlay` | `begin_play`, `tick`, `end_play` |
 | Interact interface | `interact` |
 | Text of the "press E" widget | `prompt`: return `Some("Open".into())` |
@@ -31,52 +31,47 @@ read or change them with `ctx.get` and `ctx.get_mut`.
 
 ## Your first actor
 
-1. Make `test_level/src/spinner.rs`:
+Classes are written in **C++** (rule 11), like Unreal's C++ classes; the engine
+is Rust underneath. (Rust classes still work: `app.add_actor::<T>()` in the
+game's plugin, with the Rust syntax in the manual.)
 
-   ```rust
-   use bevy::prelude::*;
-   use ps2_engine::prelude::*;
-   use serde::{Deserialize, Serialize};
+1. Make `test_level/src/Spinner.h`:
+
+   ```cpp
+   #pragma once
+   #include <ps2/actor.hpp>
 
    /// Turns around. E switches it on and off.
-   #[derive(Component, Serialize, Deserialize)]
-   #[serde(default)]
-   pub struct Spinner {
+   class Spinner : public ps2::Actor {
+   public:
        /// Degrees per second. Editable in Details.
-       speed: f32,
-       /// Skipped fields are not shown or saved: use them for play state.
-       #[serde(skip)]
-       stopped: bool,
-   }
+       float speed = 90.0f;
 
-   impl Default for Spinner {
-       fn default() -> Self {
-           Self { speed: 90.0, stopped: false }
-       }
-   }
+       static void fields(ps2::Fields<Spinner>& f) { f.add("speed", &Spinner::speed); }
 
-   impl Actor for Spinner {
-       fn tick(&mut self, ctx: &mut ActorContext) {
-           if self.stopped {
-               return;
-           }
-           let mut transform = ctx.transform();
-           transform.rotate_y(self.speed.to_radians() * ctx.dt());
-           ctx.set_transform(transform);
+       void tick(ps2::Context& ctx) override {
+           if (stopped) return;
+           ps2::Transform t = ctx.transform();
+           t.rotation = ps2::Quat::from_rotation_y(ps2::radians(speed) * ctx.dt()) * t.rotation;
+           ctx.set_transform(t);
        }
 
-       fn interact(&mut self, _ctx: &mut ActorContext, _by: Entity) {
-           self.stopped = !self.stopped;
-       }
-   }
+       void interact(ps2::Context&, ps2::Entity) override { stopped = !stopped; }
+
+   private:
+       bool stopped = false;   // not in `fields`: not shown or saved
+   };
    ```
 
-2. Register it in `test_level/src/lib.rs`: add `mod spinner;`,
-   `pub use spinner::Spinner;` and `.add_actor::<Spinner>()`.
+   Longer classes put the functions in a `Spinner.cpp`, as `Door.cpp` does.
+2. Register it in `test_level/src/Game.cpp`: `#include "Spinner.h"` and add
+   `PS2_CLASS(Spinner)` to the list.
 3. Rebuild and start the editor (`.\run`). Select an object, choose **Spinner**
    under **Details > Actor class**, set its fields and press Play.
 
-The struct only exists between Play and Stop. The level file stores the class
+C++ itself: [manual/Cpp.md](manual/Cpp.md).
+
+The object only exists between Play and Stop. The level file stores the class
 name and the fields you changed, so a new default in code reaches every object
 that didn't override it. Stop puts everything back: moved, destroyed and spawned
 objects.

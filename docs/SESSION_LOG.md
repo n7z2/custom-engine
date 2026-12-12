@@ -5,6 +5,41 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 27, C++ game code (new item 7, C++ 1; rule 11)
+
+**Done**
+- Rule 11: games can be written in C++; every game code function gets its C++
+  version in the same commit. Plan in `roadmap/CPP.md`; Next up gains C++ 1–3.
+- Engine: `actor/cpp.rs`, a C interface. A class describes itself with a
+  `Ps2Class` table (fields, callbacks, `base`); the engine's functions reach C++
+  as a `Ps2Api` table passed with every call. `app.add_cpp_game(...)` registers
+  a game's classes; the editor shows their fields like Rust ones.
+- One runner (`run_actor` + `Driver`) now drives Rust and C++ actors alike.
+- `include/ps2/engine.h` (C) and `include/ps2/actor.hpp` (C++): `ps2::Actor`,
+  `ps2::Character`, `ps2::Context`, `ps2::Fields`, `Vec3`/`Quat`/`Transform`,
+  `PS2_GAME_CLASSES`. C++ exceptions are caught and logged.
+- Test level: Door, EventZone, RoomSwitch and Stalker rewritten in C++
+  (`test_level/src/*.h`, `*.cpp`, listed in `Game.cpp`), built by `build.rs`
+  with the `cc` crate. `lib.rs` only hands them to the engine.
+- New C++-only functions: `transform_of`, `set_transform_of`, `walk_speed_of`,
+  `set_walk_speed_of`, `log`/`warn`/`error`; keys by name ("E", "1", "Space").
+- Tests: the 11 test level tests (doors, zone, stalker, number keys, the whole
+  Apartment played) pass unchanged on the C++ classes; 2 new engine tests check
+  the bridge with a class table made in Rust. Whole workspace passes.
+- Manual: `Cpp.md`; CODING.md's first class is C++. Both examples compile with g++.
+- Fixed a doc example in `editor/src/lib.rs` that failed `cargo test` (from session 24).
+
+**Unverified / limits**
+- The Windows build (Visual Studio compiler) was still running at commit time.
+- Not tried by hand in the editor: picking a C++ class in Details, playing.
+- C++ can't yet call `spawn`, `play_sound_with`, `set_vhs` or the widget functions.
+- The C++ is compiled into the Rust binaries; a game as its own DLL is C++ step 3.
+- Field comments from C++ don't show as tooltips.
+
+**Next**
+- Item 8, widgets (where the other session left it), keeping rule 11: any new
+  function game code can call gets its C++ version.
+
 ## 2026-12-12: Session 26, widget animations (item 7, part 4b)
 
 **Done**

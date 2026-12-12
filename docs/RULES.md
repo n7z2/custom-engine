@@ -115,3 +115,20 @@ fit the engine: scale, export, detail, materials, textures, collision, animation
   (a new material setting, normal maps, shape keys…), the guide changes in the
   same commit.
 - It says plainly which lines are how the engine works and which are only advice.
+
+## 11. Game code can be written in C++
+
+The engine stays Rust; games can be written in C++, like Unreal's C++ classes.
+The test level's classes are C++ (`test_level/src/*.h`, `*.cpp`) to prove it.
+
+- Every function game code can call has a C++ version **in the same commit**: a
+  line in `Ps2Api` (`crates/ps2_engine/src/actor/cpp.rs` and
+  `include/ps2/engine.h`), a method in `include/ps2/actor.hpp`, its C++ syntax in
+  the [manual](manual/Cpp.md), and a test.
+- Functions are designed simple enough to cross to C++: numbers, `Vec3`,
+  `Transform`, entities, text, flat structs. No Rust generics, closures or
+  borrowed data in what game code needs; where Rust uses `get::<C>()`, C++ gets a
+  named function (`walk_speed_of`).
+- A C++ bug must not crash the editor where it can be avoided: exceptions are
+  caught at the border and logged.
+- When `Ps2Api` changes, `PS2_API_VERSION` goes up in both files.

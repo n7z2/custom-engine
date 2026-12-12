@@ -1,29 +1,22 @@
 //! The Apartment's code: a test level made like any game using the engine
-//! (docs/RULES.md, rule 9). Guide: `docs/CODING.md`.
+//! (docs/RULES.md, rule 9). Guide: `docs/manual/Cpp.md`.
 //!
-//! One file per class. Register each one in [`GamePlugin`] and it shows up in
-//! the editor, under Details > Actor class.
-
-mod door;
-mod event_zone;
-mod room_switch;
-mod stalker;
-
-pub use door::Door;
-pub use event_zone::EventZone;
-pub use room_switch::RoomSwitch;
-pub use stalker::Stalker;
+//! The classes are C++: one `.h` and `.cpp` per class in this folder, listed in
+//! `Game.cpp`, and they show up in the editor under Details > Actor class.
+//! This file only hands them to the engine.
 
 use bevy::prelude::*;
-use ps2_engine::prelude::*;
+use ps2_engine::{actor::cpp::Ps2Class, prelude::*};
+
+extern "C" {
+    /// Made by `PS2_GAME_CLASSES` in `Game.cpp`.
+    fn ps2_game_classes(count: *mut u32) -> *const *const Ps2Class;
+}
 
 pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
-        app.add_actor::<Door>()
-            .add_actor::<EventZone>()
-            .add_actor::<RoomSwitch>()
-            .add_actor::<Stalker>();
+        app.add_cpp_game(ps2_game_classes);
     }
 }

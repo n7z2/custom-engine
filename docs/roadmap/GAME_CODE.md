@@ -1,11 +1,12 @@
 # Game code
 
-Goal: writing a game in Rust feels like Unity's `MonoBehaviour` or Unreal's
+Goal: writing a game in C++ or Rust feels like Unity's `MonoBehaviour` or Unreal's
 `AActor`. A class gets a short, well named function for everything a horror game
 needs, so you spend your time on ideas, not on Bevy queries. Each function also
 gets a line in [CODING.md](../CODING.md) with the Unity and Unreal name next to it.
 
-Everything goes through `ActorContext` (`ctx.`) unless it says otherwise.
+Everything goes through `ActorContext` (`ctx.`) unless it says otherwise, and every
+function gets its C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
 
 ## 1. Finding and changing objects
 - [x] `find("Name")`, `player()`, `get` / `get_mut`, `spawn(&data)`, `destroy(e)`

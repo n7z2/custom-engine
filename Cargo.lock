@@ -5808,6 +5808,7 @@ name = "test_level"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "cc",
  "editor",
  "ps2_engine",
  "serde",

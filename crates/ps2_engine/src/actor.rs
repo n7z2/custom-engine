@@ -8,7 +8,7 @@
 //! ([`ActorData`]). The struct itself exists between Play and Stop, and Stop
 //! undoes whatever actors did to the level.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::{
@@ -21,6 +21,8 @@ use bevy::{
 };
 use ron::Value;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+
+pub mod cpp;
 
 use crate::{
     hud::LookedAt,
@@ -190,9 +192,12 @@ impl ActorData {
 pub struct ActorClass {
     /// Every field with its default value, for editing.
     pub defaults: Vec<(String, Value)>,
-    insert: fn(&mut EntityWorldMut, &ActorData) -> Result<(), String>,
+    insert: Inserter,
     end: fn(&mut World, Entity),
 }
+
+/// Puts a class's struct on an entity, made from its [`ActorData`].
+type Inserter = Arc<dyn Fn(&mut EntityWorldMut, &ActorData) -> Result<(), String> + Send + Sync>;
 
 /// All registered classes, by name.
 #[derive(Resource, Default)]
@@ -219,10 +224,10 @@ impl ActorAppExt for App {
         };
         let class = ActorClass {
             defaults,
-            insert: |entity, data| {
+            insert: Arc::new(|entity, data| {
                 entity.insert(data.create::<T>()?);
                 Ok(())
-            },
+            }),
             end: end_actor::<T>,
         };
         self.init_resource::<ActorRegistry>();
@@ -365,7 +370,7 @@ fn create_actors(
 ) {
     let new: Vec<_> = new.iter(world).map(|(e, data)| (e, data.clone())).collect();
     for (e, data) in new {
-        let insert = world.resource::<ActorRegistry>().0.get(&data.class).map(|c| c.insert);
+        let insert = world.resource::<ActorRegistry>().0.get(&data.class).map(|c| c.insert.clone());
         let mut entity = world.entity_mut(e);
         let before: Vec<ComponentId> = entity.archetype().components().collect();
         let result = match insert {
@@ -402,50 +407,101 @@ fn with_actor<T: Actor>(
     }
 }
 
+/// One callback of an actor, whatever language its class is written in.
+pub(crate) enum Call<'a> {
+    Begin,
+    Interact(Entity),
+    Event(&'a str, Entity),
+    Tick,
+    End,
+}
+
+/// How to reach the actors of one class (Rust) or of all C++ classes.
+pub(crate) struct Driver {
+    pub call: fn(&mut World, Entity, Call),
+    pub prompt: fn(&World, Entity) -> Option<String>,
+    pub ticks: fn(&World, Entity) -> bool,
+    /// Takes the class's struct off the entity.
+    pub remove: fn(&mut EntityWorldMut),
+}
+
+fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
+    with_actor::<T>(world, entity, |actor, ctx| match call {
+        Call::Begin => actor.begin_play(ctx),
+        Call::Interact(by) => actor.interact(ctx, by),
+        Call::Event(name, from) => actor.on_event(ctx, name, from),
+        Call::Tick => actor.tick(ctx),
+        Call::End => actor.end_play(ctx),
+    });
+}
+
+fn rust_driver<T: Actor>() -> Driver {
+    Driver {
+        call: call_rust::<T>,
+        prompt: |world, e| world.get::<T>(e).and_then(|actor| actor.prompt()),
+        ticks: |_, _| T::TICKS,
+        remove: |entity| {
+            entity.remove::<T>();
+        },
+    }
+}
+
 fn run_actors<T: Actor>(world: &mut World, actors: &mut QueryState<(Entity, Has<Begun>), With<T>>) {
     let actors: Vec<_> = actors.iter(world).collect();
+    let driver = rust_driver::<T>();
     for (e, has_begun) in actors {
-        if !has_begun {
-            let Ok(mut entity) = world.get_entity_mut(e) else {
-                continue;
-            };
-            entity.insert(Begun);
-            with_actor::<T>(world, e, |actor, ctx| actor.begin_play(ctx));
-        }
-        let used_by: Vec<Entity> = world
-            .resource::<Interactions>()
-            .0
-            .iter()
-            .filter(|(target, _)| *target == e)
-            .map(|(_, by)| *by)
-            .collect();
-        for by in used_by {
-            with_actor::<T>(world, e, |actor, ctx| actor.interact(ctx, by));
-        }
-        let events: Vec<_> = world
-            .resource::<ActorEvents>()
-            .due
-            .iter()
-            .filter(|event| event.to == e)
-            .map(|event| (event.name.clone(), event.from))
-            .collect();
-        for (name, from) in events {
-            with_actor::<T>(world, e, |actor, ctx| actor.on_event(ctx, &name, from));
-        }
-        if T::TICKS {
-            with_actor::<T>(world, e, |actor, ctx| actor.tick(ctx));
-        }
-        if world.resource::<LookedAt>().object == Some(e) {
-            if let Some(prompt) = world.get::<T>(e).and_then(|actor| actor.prompt()) {
-                world.resource_mut::<LookedAt>().prompt = prompt;
-            }
+        run_actor(world, e, has_begun, &driver);
+    }
+}
+
+/// One frame of one actor: `begin_play` the first time, then E presses,
+/// events, `tick`, and the prompt if the player looks at it.
+pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &Driver) {
+    if !has_begun {
+        let Ok(mut entity) = world.get_entity_mut(e) else {
+            return;
+        };
+        entity.insert(Begun);
+        (driver.call)(world, e, Call::Begin);
+    }
+    let used_by: Vec<Entity> = world
+        .resource::<Interactions>()
+        .0
+        .iter()
+        .filter(|(target, _)| *target == e)
+        .map(|(_, by)| *by)
+        .collect();
+    for by in used_by {
+        (driver.call)(world, e, Call::Interact(by));
+    }
+    let events: Vec<_> = world
+        .resource::<ActorEvents>()
+        .due
+        .iter()
+        .filter(|event| event.to == e)
+        .map(|event| (event.name.clone(), event.from))
+        .collect();
+    for (name, from) in events {
+        (driver.call)(world, e, Call::Event(&name, from));
+    }
+    if (driver.ticks)(world, e) {
+        (driver.call)(world, e, Call::Tick);
+    }
+    if world.resource::<LookedAt>().object == Some(e) {
+        if let Some(prompt) = (driver.prompt)(world, e) {
+            world.resource_mut::<LookedAt>().prompt = prompt;
         }
     }
 }
 
 fn end_actor<T: Actor>(world: &mut World, entity: Entity) {
+    end_actor_with(world, entity, &rust_driver::<T>());
+}
+
+/// `end_play`, then takes off what came with the class.
+pub(crate) fn end_actor_with(world: &mut World, entity: Entity, driver: &Driver) {
     if world.get::<Begun>(entity).is_some() {
-        with_actor::<T>(world, entity, |actor, ctx| actor.end_play(ctx));
+        (driver.call)(world, entity, Call::End);
     }
     if let Ok(mut entity) = world.get_entity_mut(entity) {
         match entity.take::<ActorCreated>() {
@@ -453,9 +509,7 @@ fn end_actor<T: Actor>(world: &mut World, entity: Entity) {
             Some(created) => {
                 entity.remove_by_ids(&created.0);
             }
-            None => {
-                entity.remove::<T>(); // added by hand, not from `ActorData`
-            }
+            None => (driver.remove)(&mut entity), // added by hand, not from `ActorData`
         }
         entity.remove::<Begun>();
     }
@@ -475,7 +529,7 @@ fn end_all_actors<T: Actor>(
 /// covered here, [`ActorContext::world`] is the whole Bevy world.
 pub struct ActorContext<'w> {
     pub world: &'w mut World,
-    entity: Entity,
+    pub(crate) entity: Entity,
 }
 
 impl ActorContext<'_> {

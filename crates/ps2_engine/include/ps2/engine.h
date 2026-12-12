@@ -1,0 +1,99 @@
+/* The engine's C interface for game code. Mirrors crates/ps2_engine/src/actor/cpp.rs:
+ * change both together, and raise PS2_API_VERSION when Ps2Api changes.
+ * C++ games include <ps2/actor.hpp> instead, which wraps all of this. */
+#ifndef PS2_ENGINE_H
+#define PS2_ENGINE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PS2_API_VERSION 1
+
+/* An object in the level; 0 means none. */
+typedef uint64_t Ps2Entity;
+
+typedef struct Ps2Vec3 { float x, y, z; } Ps2Vec3;
+typedef struct Ps2Quat { float x, y, z, w; } Ps2Quat;
+typedef struct Ps2Transform {
+    Ps2Vec3 translation;
+    Ps2Quat rotation;
+    Ps2Vec3 scale;
+} Ps2Transform;
+
+enum { PS2_FLOAT = 0, PS2_INT = 1, PS2_BOOL = 2, PS2_TEXT = 3 };
+
+typedef struct Ps2Field {
+    const char* name;
+    uint32_t kind;
+} Ps2Field;
+
+typedef struct Ps2Value {
+    double number;
+    bool boolean;
+    const char* text;
+} Ps2Value;
+
+typedef struct Ps2Api Ps2Api;
+
+typedef struct Ps2Context {
+    const Ps2Api* api;
+    void* inner;
+} Ps2Context;
+
+struct Ps2Api {
+    uint32_t version;
+    Ps2Entity (*entity)(void*);
+    float (*dt)(void*);
+    float (*time)(void*);
+    bool (*key_pressed)(void*, const char* key);
+    bool (*key_just_pressed)(void*, const char* key);
+    void (*send)(void*, Ps2Entity to, const char* event);
+    void (*after)(void*, float seconds, const char* event);
+    Ps2Entity (*play_sound)(void*, const char* sound);
+    void (*start_sound)(void*, Ps2Entity object);
+    void (*stop_sound)(void*, Ps2Entity what, float seconds);
+    Ps2Transform (*transform)(void*);
+    void (*set_transform)(void*, Ps2Transform transform);
+    bool (*transform_of)(void*, Ps2Entity of, Ps2Transform* out);
+    bool (*set_transform_of)(void*, Ps2Entity of, Ps2Transform transform);
+    float (*distance_to)(void*, Ps2Entity to);
+    Ps2Entity (*find)(void*, const char* name);
+    Ps2Entity (*player)(void*);
+    void (*destroy)(void*, Ps2Entity what);
+    void (*walk)(void*, Ps2Vec3 direction);
+    void (*walk_to)(void*, Ps2Vec3 point, float stop_at);
+    bool (*can_see)(void*, Ps2Entity target);
+    bool (*seen_by_player)(void*);
+    float (*walk_speed_of)(void*, Ps2Entity of);
+    bool (*set_walk_speed_of)(void*, Ps2Entity of, float speed);
+    void (*log)(void*, uint32_t level, const char* message);
+};
+
+typedef struct Ps2Class {
+    const char* name;
+    const Ps2Field* fields;
+    uint32_t field_count;
+    bool ticks;
+    /* What the class is built on: "Character" (walks, collides, climbs steps), or NULL. */
+    const char* base;
+    void* (*create)(void);
+    void (*destroy)(void* object);
+    void (*get_field)(void* object, uint32_t index, Ps2Value* out);
+    void (*set_field)(void* object, uint32_t index, const Ps2Value* value);
+    void (*begin_play)(void* object, Ps2Context* ctx);
+    void (*tick)(void* object, Ps2Context* ctx);
+    void (*interact)(void* object, Ps2Context* ctx, Ps2Entity by);
+    const char* (*prompt)(void* object);
+    void (*on_event)(void* object, Ps2Context* ctx, const char* event, Ps2Entity from);
+    void (*end_play)(void* object, Ps2Context* ctx);
+} Ps2Class;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

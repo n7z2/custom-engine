@@ -16,6 +16,7 @@ register a class), then come back here to look things up.
 | [Characters](Characters.md) | `Pawn`, `Character`, `PlayerController` and their settings | `CharacterController` | `APawn`, `ACharacter`, `APlayerController` |
 | [Vhs](Vhs.md) | `VhsLook`: the taped look of a camcorder or security camera, with REC, date and clock | post-processing Volume + Canvas | post-process material + UMG widget |
 | [Widget](Widget.md) | `Widget`, `ShownWidget`, `WidgetEvent`: your own interface from building blocks, in `.widget.ron` files, with buttons, sliders and text boxes | Canvas + UI elements | UMG Widget Blueprint |
+| [C++](Cpp.md) | Writing classes in C++: `ps2::Actor`, `ps2::Context`, fields, and the C++ name of every function | C# scripts | C++ classes |
 | [Sound](Sound.md) | `SoundSource`, `SoundPlace`: playing sounds with your own settings | `AudioSource` | `UGameplayStatics::PlaySoundAtLocation` |
 
 ## How a page reads

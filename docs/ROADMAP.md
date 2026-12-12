@@ -9,6 +9,7 @@ plan with numbered steps:
 | [Player and interaction](roadmap/PLAYER.md) | walking, flashlight, using things |
 | [Events and story](roadmap/EVENTS.md) | zones and events |
 | [Widgets and screen effects](roadmap/UI.md) | widget steps 1 and 2 done (blocks, designer, nesting, animations); showing them in the level next |
+| [C++ game code](roadmap/CPP.md) | test level classes in C++; every function next |
 | [Game code](roadmap/GAME_CODE.md) | actors, events, timers; Unity / Unreal style functions next |
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
 | [Cameras and video](roadmap/CAMERAS.md) | security cameras on TVs, VHS look |
@@ -30,16 +31,19 @@ level. Tick it here and in its plan.
 4. [x] Player 1: "press E" prompt, crosshair
 5. [x] Cameras 1 and 2: a camera on a monitor, VHS overlay
 6. [x] Test level in its own folder (rule 9): `test_level/` with its code and assets; engine and editor without any mention of it
-7. [ ] Widgets 1 to 4 and screen effects 5: UE-style widgets in screen space, world space and on cameras, post-process shaders; then the VHS look rebuilt in `test_level/` and `render/vhs.rs` removed
-8. [ ] Game code 1 to 3: tags, prefabs from code, timers and sequences, ray casts, forces, hit and enter callbacks
-9. [ ] Player 2: pick up, inspect, inventory, keys
-10. [ ] Events 1 and 2: more events, conditions
-11. [x] Editor 2 and 7: select several, hide, warning before losing work
-12. [x] Object settings 1 to 5, World building 1 to 5: first version
-13. [ ] Enemies 1 and 2: animation, finding the way
-14. [ ] Sound 4 and 5: music, stingers, monsters that hear
-15. [ ] Enemies 3 and 4: senses, chase, getting caught
-16. [ ] A finished game 1 to 3: menus, saving, build
+7. [x] C++ 1 (rule 11): the test level's classes in C++, calling the Rust engine
+8. [ ] Widgets 1 to 4 and screen effects 5: UE-style widgets in screen space, world space and on cameras, post-process shaders; then the VHS look rebuilt in `test_level/` and `render/vhs.rs` removed
+9. [ ] C++ 2: every function so far in C++ (spawn, sound settings, VHS, widgets)
+10. [ ] Game code 1 to 3: tags, prefabs from code, timers and sequences, ray casts, forces, hit and enter callbacks, each in Rust and C++
+11. [ ] C++ 3: the game as a DLL, hot reload
+12. [ ] Player 2: pick up, inspect, inventory, keys
+13. [ ] Events 1 and 2: more events, conditions
+14. [x] Editor 2 and 7: select several, hide, warning before losing work
+15. [x] Object settings 1 to 5, World building 1 to 5: first version
+16. [ ] Enemies 1 and 2: animation, finding the way
+17. [ ] Sound 4 and 5: music, stingers, monsters that hear
+18. [ ] Enemies 3 and 4: senses, chase, getting caught
+19. [ ] A finished game 1 to 3: menus, saving, build
 
 Everything else in the plans comes after that, or when a game needs it.
 

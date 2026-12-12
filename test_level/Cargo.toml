@@ -13,6 +13,10 @@ path = "src/main.rs"
 name = "apartment-editor"
 path = "src/bin/apartment-editor.rs"
 
+[build-dependencies]
+# Compiles the classes, which are C++ (src/*.cpp).
+cc = "1"
+
 [dependencies]
 bevy = { workspace = true }
 ps2_engine = { workspace = true }
