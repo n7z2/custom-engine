@@ -406,5 +406,60 @@ fn the_palette_has_every_kind_once() {
     labels.sort();
     labels.dedup();
     assert_eq!(labels.len(), kinds.len());
-    assert_eq!(kinds.len(), 15);
+    assert_eq!(kinds.len(), 16);
+}
+
+// --- Part 4: widgets inside widgets ---
+
+fn battery() -> Widget {
+    let cells = Element::new("Cells", ElementKind::HorizontalBox { gap: 2.0 })
+        .with_children([Element::new("Cell1", ElementKind::Spacer), Element::new("Cell2", ElementKind::Spacer)]);
+    Widget { root: Element::new("Battery", ElementKind::Canvas).with_children([cells]), ..default() }
+}
+
+fn holding(path: &str) -> Widget {
+    let inside = Element::new("Power", ElementKind::Widget { path: path.into() }).with_layout(Layout::sized(32.0, 14.0));
+    Widget { root: Element::new("Camcorder", ElementKind::Canvas).with_children([inside]), ..default() }
+}
+
+#[test]
+fn widgets_show_other_widgets() {
+    let camcorder = holding("widgets/battery.widget.ron");
+    assert_eq!(camcorder.includes(), ["widgets/battery.widget.ron"]);
+    let mut find = |path: &str| (path == "widgets/battery.widget.ron").then(battery);
+    let whole = camcorder.expanded(&mut find);
+    let power = whole.get(&[0]).unwrap();
+    assert_eq!(power.children.len(), 1);
+    assert_eq!(power.children[0].name, "Battery");
+    assert_eq!(power.children[0].layout.width, Length::Fill, "fills the element it's in");
+    assert_eq!(whole.find("Cell2"), Some(vec![0, 0, 0, 1]));
+    assert_eq!(camcorder.get(&[0]).unwrap().children.len(), 0, "the widget itself stays as it was");
+
+    // Missing, or none chosen: nothing inside.
+    assert!(holding("widgets/gone.widget.ron").expanded(&mut find).get(&[0, 0]).is_none());
+    assert!(holding("").expanded(&mut find).get(&[0, 0]).is_none());
+}
+
+#[test]
+fn a_widget_is_never_inside_itself() {
+    // A shows B, which shows A again.
+    let mut find = |path: &str| match path {
+        "a" => Some(holding("b")),
+        "b" => Some(holding("a")),
+        _ => None,
+    };
+    let whole = holding("a").expanded(&mut find);
+    // Root > Power(a) > Camcorder > Power(b) > Camcorder > Power(a): empty.
+    assert!(whole.get(&[0, 0, 0, 0, 0]).is_some());
+    assert!(whole.get(&[0, 0, 0, 0, 0, 0]).is_none());
+}
+
+#[test]
+fn shown_widgets_build_what_they_hold() {
+    let (mut app, camera) = app(480);
+    app.world_mut().resource_mut::<WidgetLibrary>().insert("widgets/battery.widget.ron", battery());
+    app.world_mut().spawn(ShownWidget { widget: holding("widgets/battery.widget.ron"), camera });
+    app.update();
+    let cell = part(&mut app, "Cell2");
+    assert_eq!(app.world().get::<WidgetPart>(cell).unwrap().path, [0, 0, 0, 1]);
 }

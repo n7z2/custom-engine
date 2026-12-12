@@ -13,6 +13,7 @@
 
 mod build;
 mod edit;
+mod include;
 mod input;
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,7 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+pub use include::WidgetLibrary;
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
 pub use input::{covers, PictureCursor, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer, WidgetSays, WidgetValue};
 
@@ -33,6 +35,7 @@ pub struct WidgetPlugin;
 impl Plugin for WidgetPlugin {
     fn build(&self, app: &mut App) {
         input::build(app);
+        app.init_resource::<WidgetLibrary>();
         app.add_systems(PostUpdate, build::show_widgets.before(bevy::ui::UiSystem::Prepare));
     }
 }
@@ -188,6 +191,12 @@ pub enum ElementKind {
     /// One line of writing typed in after clicking it; Enter sends it
     /// (`UEditableTextBox`).
     TextBox(TextBoxLook),
+    /// Another widget file from `assets/`, shown here, filling this element: a
+    /// "Battery" used in a "Camcorder" (a User Widget inside another).
+    Widget {
+        #[serde(default)]
+        path: String,
+    },
 }
 
 /// How a button looks, and its colour when the mouse is over it or held on it.

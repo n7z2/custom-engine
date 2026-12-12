@@ -1,4 +1,5 @@
-// The writing of a camcorder's viewfinder: label, REC, clock, date, battery.
+// The writing of a camcorder's viewfinder: label, REC, clock, date, and the
+// battery, which is a widget of its own (battery.widget.ron).
 // Sizes are in pixels of a 480-line picture.
 (
     design_height: 480.0,
@@ -44,20 +45,8 @@
             ),
             (
                 name: "Battery",
-                kind: Border(edge: (0.95, 0.95, 0.9, 1.0), edge_width: 2.0),
-                layout: (anchor: BottomRight, offset: (-16.0, -16.0), width: Px(32.0), height: Px(14.0), padding: (2.0, 2.0, 2.0, 2.0)),
-                children: [
-                    (
-                        name: "Cells",
-                        kind: HorizontalBox(gap: 2.0),
-                        layout: (width: Fill, height: Fill),
-                        children: [
-                            (name: "Cell1", kind: Image(tint: (0.95, 0.95, 0.9, 1.0)), layout: (width: Fill, height: Fill)),
-                            (name: "Cell2", kind: Image(tint: (0.95, 0.95, 0.9, 1.0)), layout: (width: Fill, height: Fill)),
-                            (name: "Cell3", kind: Image(tint: (0.95, 0.95, 0.9, 1.0)), layout: (width: Fill, height: Fill)),
-                        ],
-                    ),
-                ],
+                kind: Widget(path: "widgets/battery.widget.ron"),
+                layout: (anchor: BottomRight, offset: (-16.0, -16.0), width: Px(32.0), height: Px(14.0)),
             ),
         ],
     ),

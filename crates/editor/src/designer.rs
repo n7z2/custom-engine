@@ -21,11 +21,11 @@ use bevy::{
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::{
     prelude::Ps2RenderTarget,
-    widget::{Align, Anchor, Element, ElementKind, Length, ShownWidget, TextLook, Widget, WidgetPart},
+    widget::{Align, Anchor, Element, ElementKind, Layout, Length, ShownWidget, TextLook, Widget, WidgetPart, WIDGET_EXTENSION},
 };
 
 use crate::{
-    content::file_name,
+    content::{file_name, kind_of, ContentKind, DraggedAsset},
     theme::{self, icons, Row},
     ui::{assets_root, EditorHidden, EditorState, ViewportTexture},
 };
@@ -173,12 +173,15 @@ pub fn ui_designer(
         .iter()
         .filter(|(entity, _, _, _, shown)| shown.is_none_or(|v| v.get()) && root_of(*entity) == design.preview.shown)
         .map(|(_, part, node, at, _)| PartRect {
-            path: part.path.clone(),
+            // Parts of a widget shown inside this one count as the element showing it.
+            path: known(&design.widget, &part.path),
             rect: Rect::from_center_size(at.translation().truncate(), node.size()),
             stack: node.stack_index,
         })
         .collect();
 
+    let mut files = state.content.files_of(ContentKind::Widget);
+    files.retain(|path| *path != design.path);
     let before = design.widget.clone();
     let mut keep_open = true;
     let title = format!("{}  {}{}", icons::LAYOUT, file_name(&design.path), if design.unsaved { " *" } else { "" });
@@ -197,7 +200,7 @@ pub fn ui_designer(
                 });
             });
             egui::SidePanel::right("designer_right").default_width(310.0).show_inside(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("designer_right_scroll").show(ui, |ui| details(ui, design));
+                egui::ScrollArea::vertical().id_salt("designer_right_scroll").show(ui, |ui| details(ui, design, &files));
             });
             egui::CentralPanel::default().show_inside(ui, |ui| preview(ui, design, &rects, viewport.0));
         });
@@ -374,6 +377,40 @@ fn destination(widget: &Widget, onto: &[usize]) -> Option<(Vec<usize>, usize)> {
     Some((parent.to_vec(), index))
 }
 
+/// The longest start of `path` that is an element of `widget`.
+fn known(widget: &Widget, path: &[usize]) -> Vec<usize> {
+    let mut path = path.to_vec();
+    while widget.get(&path).is_none() {
+        path.pop();
+    }
+    path
+}
+
+/// An element showing the widget file at `path`, named after it.
+fn widget_element(widget: &Widget, path: &str) -> Element {
+    let name = file_name(path).strip_suffix(&format!(".{WIDGET_EXTENSION}")).unwrap_or(file_name(path));
+    let name: String = name.split(|c: char| !c.is_alphanumeric()).map(capitalised).collect();
+    Element::new(&widget.unique_name(&name), ElementKind::Widget { path: path.into() }).with_layout(Layout::sized(100.0, 60.0))
+}
+
+fn capitalised(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+}
+
+/// A widget file from the Content Browser, if it can go into this one.
+fn droppable(design: &Design, asset: &DraggedAsset) -> Option<String> {
+    (kind_of(&asset.0) == ContentKind::Widget && asset.0 != design.path).then(|| asset.0.clone())
+}
+
+/// Puts an element showing the widget at `path` at `place`.
+fn drop_file(design: &mut Design, path: &str, (parent, index): (Vec<usize>, usize)) {
+    let element = widget_element(&design.widget, path);
+    if let Some(placed) = design.widget.insert(&parent, index, element) {
+        design.selected = Some(placed);
+    }
+}
+
 /// A new element of the palette's `kind`, named after it.
 fn new_element(widget: &Widget, kind: usize) -> Option<Element> {
     let kind = ElementKind::every_kind().into_iter().nth(kind)?;
@@ -445,11 +482,13 @@ fn icon_of(kind: &ElementKind) -> &'static str {
         ElementKind::CheckBox(_) => icons::CHECK_SQUARE,
         ElementKind::Slider(_) => icons::SLIDERS_HORIZONTAL,
         ElementKind::TextBox(_) => icons::TEXTBOX,
+        ElementKind::Widget { .. } => icons::LAYOUT,
     }
 }
 
 fn colour_of(kind: &ElementKind) -> egui::Color32 {
     match kind {
+        ElementKind::Widget { .. } => theme::kind::EFFECT,
         ElementKind::Button(_) | ElementKind::CheckBox(_) | ElementKind::Slider(_) | ElementKind::TextBox(_) => theme::ACCENT,
         k if k.holds_children() && !matches!(k, ElementKind::Border { .. } | ElementKind::Image { .. } | ElementKind::ProgressBar { .. } | ElementKind::Spacer) => {
             theme::kind::FOLDER
@@ -460,7 +499,8 @@ fn colour_of(kind: &ElementKind) -> egui::Color32 {
 
 fn palette(ui: &mut egui::Ui, design: &mut Design) {
     theme::section(ui, "Palette", |ui| {
-        ui.label(egui::RichText::new("Click to add, or drag into the hierarchy or the picture").color(theme::TEXT_DIM).size(11.0));
+        let hint = "Click to add, or drag into the hierarchy or the picture. Widgets from the Content Browser can be dragged in too.";
+        ui.label(egui::RichText::new(hint).color(theme::TEXT_DIM).size(11.0));
         egui::Grid::new("designer_palette").num_columns(2).spacing([4.0, 2.0]).show(ui, |ui| {
             for (i, kind) in ElementKind::every_kind().iter().enumerate() {
                 let text = egui::RichText::new(format!("{}  {}", icon_of(kind), kind.label())).color(theme::TEXT);
@@ -506,6 +546,7 @@ fn hierarchy(ui: &mut egui::Ui, design: &mut Design) {
     enum Then {
         Select(Vec<usize>),
         Drop(Drag, Vec<usize>),
+        DropFile(String, Vec<usize>),
         Remove(Vec<usize>),
         Duplicate(Vec<usize>),
     }
@@ -535,11 +576,15 @@ fn hierarchy(ui: &mut egui::Ui, design: &mut Design) {
                     theme::drag_label(ui, icon_of(&element.kind), text);
                 }
             }
-            if response.dnd_hover_payload::<Drag>().is_some() {
+            let file = response.dnd_hover_payload::<DraggedAsset>().and_then(|a| droppable(design, &a));
+            if response.dnd_hover_payload::<Drag>().is_some() || file.is_some() {
                 theme::drop_mark(ui, response.rect);
             }
             if let Some(drag) = response.dnd_release_payload::<Drag>() {
                 then = Some(Then::Drop((*drag).clone(), path.clone()));
+            }
+            if let Some(file) = response.dnd_release_payload::<DraggedAsset>().and_then(|a| droppable(design, &a)) {
+                then = Some(Then::DropFile(file, path.clone()));
             }
             if !path.is_empty() {
                 response.context_menu(|ui| {
@@ -560,6 +605,11 @@ fn hierarchy(ui: &mut egui::Ui, design: &mut Design) {
         Some(Then::Drop(drag, onto)) => {
             if let Some(place) = destination(&design.widget, &onto) {
                 drop(design, &drag, place);
+            }
+        }
+        Some(Then::DropFile(file, onto)) => {
+            if let Some(place) = destination(&design.widget, &onto) {
+                drop_file(design, &file, place);
             }
         }
         Some(Then::Remove(path)) => remove(design, &path),
@@ -618,13 +668,19 @@ fn preview(ui: &mut egui::Ui, design: &mut Design, rects: &[PartRect], level: eg
         }
     }
     // Dropped on the picture: into what's under the mouse that holds others.
-    if response.dnd_hover_payload::<Drag>().is_some() {
+    let file = response.dnd_hover_payload::<DraggedAsset>().and_then(|a| droppable(design, &a));
+    if response.dnd_hover_payload::<Drag>().is_some() || file.is_some() {
         theme::drop_mark(ui, picture);
     }
+    let onto = under(true).map_or_else(Vec::new, |part| part.path.clone());
     if let Some(drag) = response.dnd_release_payload::<Drag>() {
-        let onto = under(true).map_or_else(Vec::new, |part| part.path.clone());
         if let Some(place) = destination(&design.widget, &onto) {
             drop(design, &drag, place);
+        }
+    }
+    if let Some(file) = response.dnd_release_payload::<DraggedAsset>().and_then(|a| droppable(design, &a)) {
+        if let Some(place) = destination(&design.widget, &onto) {
+            drop_file(design, &file, place);
         }
     }
 }
@@ -633,8 +689,9 @@ fn preview(ui: &mut egui::Ui, design: &mut Design, rects: &[PartRect], level: eg
 // Details
 // ---------------------------------------------------------------------------
 
-fn details(ui: &mut egui::Ui, design: &mut Design) {
-    theme::section(ui, "Widget", |ui| {
+/// `files`: the widget files that can be shown inside this one.
+fn details(ui: &mut egui::Ui, design: &mut Design, files: &[String]) {
+    theme::section(ui, "Whole widget", |ui| {
         grid(ui, "designer_widget", |ui| {
             field(ui, "Design height", |ui| {
                 ui.add(egui::DragValue::new(&mut design.widget.design_height).range(16.0..=4096.0).suffix(" lines"))
@@ -659,7 +716,7 @@ fn details(ui: &mut egui::Ui, design: &mut Design) {
             field(ui, "Visible", |ui| {
                 ui.checkbox(&mut element.visible, "");
             });
-            kind_fields(ui, &mut element.kind);
+            kind_fields(ui, &mut element.kind, files);
         });
     });
     theme::section(ui, "Layout", |ui| {
@@ -767,8 +824,17 @@ fn text_look(ui: &mut egui::Ui, look: &mut TextLook, with_text: bool) {
     });
 }
 
-fn kind_fields(ui: &mut egui::Ui, kind: &mut ElementKind) {
+fn kind_fields(ui: &mut egui::Ui, kind: &mut ElementKind, files: &[String]) {
     match kind {
+        ElementKind::Widget { path } => field(ui, "Widget", |ui| {
+            let shown = if path.is_empty() { "None" } else { file_name(path) };
+            egui::ComboBox::from_id_salt("designer_widget_file").selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(path, String::new(), "None");
+                for file in files {
+                    ui.selectable_value(path, file.clone(), file);
+                }
+            });
+        }),
         ElementKind::Canvas | ElementKind::Overlay | ElementKind::Spacer => {}
         ElementKind::HorizontalBox { gap } | ElementKind::VerticalBox { gap } | ElementKind::ScrollBox { gap } => {
             field(ui, "Gap", |ui| number(ui, gap));
@@ -890,6 +956,18 @@ mod tests {
         assert_eq!(destination(&widget, &[0, 0]), Some((vec![0], 0)), "before the text");
         assert_eq!(destination(&widget, &[]), Some((vec![], 1)));
         assert_eq!(destination(&widget, &[3]), None);
+    }
+
+    #[test]
+    fn widgets_shown_inside_count_as_the_element_showing_them() {
+        let mut widget = widget();
+        let battery = widget_element(&widget, "widgets/camera_battery.widget.ron");
+        assert_eq!(battery.name, "CameraBattery");
+        assert_eq!(battery.kind, ElementKind::Widget { path: "widgets/camera_battery.widget.ron".into() });
+        widget.insert(&[], 1, battery);
+        // A part three steps inside the battery's own widget.
+        assert_eq!(known(&widget, &[1, 0, 2, 1]), [1]);
+        assert_eq!(known(&widget, &[0, 0]), [0, 0]);
     }
 
     #[test]

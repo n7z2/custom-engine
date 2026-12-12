@@ -5,6 +5,42 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 25, widgets inside widgets (item 7, part 4a)
+
+**Done**
+- `ElementKind::Widget { path }` shows another widget file, filling the element
+  (a User Widget inside another). `widget.expanded(find)` puts the files in. It
+  stops at a widget that would be inside itself (eight deep at most), and leaves
+  out missing files with a warning. `widget.includes()` lists the files a widget shows.
+- `WidgetLibrary` (a resource) keeps the files it has read and reads one again when
+  it changes. `ShownWidget` builds through it.
+- Designer: **Widget** is in the palette. Details offers a list of the widget files
+  (never the one being designed). A widget file dragged in from the Content Browser
+  becomes such an element. Clicking a part of an included widget in the picture
+  chooses the element that shows it. The level viewport under the designer window
+  no longer takes those drops.
+- Apartment: `battery.widget.ron` split out of `camcorder.widget.ron`, which shows it.
+  `every_widget_loads` checks that every included file exists and the battery's
+  cells end up inside.
+- Manual: the `Widget` kind and "Widgets inside widgets", with the example in
+  `tests/manual.rs`. 132 tests pass.
+- Pictures: the camcorder over the view looks as before, with the battery coming from
+  its own file. The designer with the camcorder open and Battery chosen shows
+  the file in Details and the outline in the picture. It also showed a clash of two
+  "Widget" sections in Details, now "Whole widget".
+
+**Unverified / limits**
+- Dragging a widget file in from the Content Browser wasn't tried by hand.
+- An open widget isn't built again when a file it shows changes. Closing and opening
+  it again shows the change.
+- An included widget's sizes count in the outer widget's design pixels; its own
+  `design_height` isn't used.
+
+**Next**
+- Item 7, part 4b: widget animations (blink, fade, move), made in the designer and
+  played from code. First check whether Bevy 0.16 draws text whose colour changes
+  on a real graphics card (session 20 saw a black box in WSL).
+
 ## 2026-12-12: Session 24, the Widget Designer (item 7, part 3)
 
 **Done**

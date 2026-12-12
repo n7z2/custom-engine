@@ -863,7 +863,9 @@ pub fn ui_viewport(
             }
             // Something from the Content Browser.
             if egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(ui.ctx()) {
-                if let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| image_rect.contains(*p)) {
+                // Not when the Widget Designer's window is over it, which takes widgets.
+                let reachable = !state.designing || over_viewport;
+                if let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| image_rect.contains(*p) && reachable) {
                     theme::drop_mark(ui, image_rect);
                     if let Some(asset) = egui::DragAndDrop::payload::<DraggedAsset>(ui.ctx()) {
                         let (path, pixel) = (asset.0.clone(), Some(on_target(pos)));

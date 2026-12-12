@@ -262,8 +262,16 @@ fn every_widget_loads() {
         if path.to_string_lossy().ends_with(&format!(".{WIDGET_EXTENSION}")) {
             let widget = Widget::load(&path).unwrap();
             assert!(widget.root.count() > 1, "{} is empty", path.display());
+            for inside in widget.includes() {
+                assert!(asset_root().join(&inside).exists(), "{} shows {inside}", path.display());
+            }
             count += 1;
         }
     }
     assert!(count >= 1);
+
+    // The camcorder shows the battery widget inside it.
+    let camcorder = Widget::load(&dir.join("camcorder.widget.ron")).unwrap();
+    let whole = camcorder.expanded(&mut |path| Widget::load(&asset_root().join(path)).ok());
+    assert!(whole.find("Cell3").is_some());
 }

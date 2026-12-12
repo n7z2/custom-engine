@@ -34,7 +34,7 @@ Terms, as in Unreal:
       elements from, a hierarchy, Details for the selected element, preview at the
       game's resolution. *Not yet: dragging elements around in the picture itself
       (they move by their offset in Details).*
-- [ ] Widgets inside widgets (a "Battery" widget used in a "Camcorder" widget)
+- [x] Widgets inside widgets (a "Battery" widget used in a "Camcorder" widget)
 - [ ] Simple animations made in the designer: blink, fade, move, played from code
       (Unreal: widget animations)
 ## 3. Where widgets show

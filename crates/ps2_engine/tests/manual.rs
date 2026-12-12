@@ -214,6 +214,15 @@ fn the_widget_examples_work() {
     let names: Vec<&str> = options.root.children.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["Quit", "Title"]);
 
+    // Widgets inside widgets.
+    let battery = Widget::from_ron(r#"(root: (name: "Battery", kind: Border(), children: [(name: "Cell3", kind: Spacer)]))"#).unwrap();
+    let camcorder =
+        Widget::from_ron(r#"(root: (kind: Canvas, children: [(kind: Widget(path: "widgets/battery.widget.ron"))]))"#).unwrap();
+    assert_eq!(camcorder.includes(), ["widgets/battery.widget.ron"]);
+    let whole = camcorder.expanded(&mut |path| (path == "widgets/battery.widget.ron").then(|| battery.clone()));
+    assert!(whole.find("Cell3").is_some());
+    app.world_mut().resource_mut::<WidgetLibrary>().insert("widgets/battery.widget.ron", battery);
+
     // WidgetEvent: the keypad example.
     #[derive(Resource, Default)]
     struct Opened(bool);

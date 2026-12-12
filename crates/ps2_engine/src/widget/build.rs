@@ -44,6 +44,7 @@ pub(super) fn show_widgets(
     mut commands: Commands,
     assets: Res<AssetServer>,
     images: Res<Assets<Image>>,
+    mut library: ResMut<super::WidgetLibrary>,
     shown: Query<(Entity, Ref<ShownWidget>, Option<&WidgetRoot>)>,
     cameras: Query<&Camera>,
 ) {
@@ -55,7 +56,10 @@ pub(super) fn show_widgets(
         }
         commands.entity(entity).despawn_related::<Children>();
         match height {
-            Some(height) => build_widget(&mut commands, &assets, &shown.widget, entity, shown.camera, height),
+            Some(height) => {
+                let widget = shown.widget.expanded(&mut |path| library.get(path));
+                build_widget(&mut commands, &assets, &widget, entity, shown.camera, height);
+            }
             None => {
                 commands.entity(entity).remove::<WidgetRoot>();
             }
@@ -180,7 +184,9 @@ impl Builder<'_, '_, '_> {
                 node.row_gap = self.px(*gap);
                 self.commands.spawn((node, common)).id()
             }
-            ElementKind::Overlay | ElementKind::Spacer => self.commands.spawn((stack(node), common)).id(),
+            ElementKind::Overlay | ElementKind::Spacer | ElementKind::Widget { .. } => {
+                self.commands.spawn((stack(node), common)).id()
+            }
             ElementKind::Image { path, tint } => {
                 let node = stack(node);
                 if path.is_empty() {

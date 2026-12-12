@@ -11,8 +11,7 @@ Panels hold other elements and lay them out. The other elements show something.
 > Make and change widgets in the editor's **Widget Designer**: double-click a widget
 > in the Content Browser, or use **New widget** there.
 >
-> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): widgets inside widgets,
-> animations, placing widgets in the level and on cameras, and for game code
+> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): animations, placing widgets in the level and on cameras, and for game code
 > `ctx.show_widget` and events sent to actors. Until then you show a widget from
 > your own Bevy code with `ShownWidget`, and read what its controls do as
 > `WidgetEvent`s.
@@ -91,8 +90,9 @@ one in code.
 | `CheckBox(CheckBoxLook)` | A box that is ticked and unticked by clicking it | `UCheckBox` |
 | `Slider(SliderLook)` | A value you choose by dragging a handle along a bar | `USlider` |
 | `TextBox(TextBoxLook)` | One line you type in after clicking it. Enter sends it and Escape leaves it | `UEditableTextBox` |
+| `Widget(path: String)` | Another widget file from `assets/`, filling this element: a "Battery" used in a "Camcorder". Give it a size, or its parts may have no room | A User Widget placed in another |
 
-Check boxes, sliders and text boxes can't hold children. To give one a label, put
+Check boxes, sliders, text boxes and `Widget` elements can't hold children. To give one a label, put
 it in a `HorizontalBox` next to a `Text`.
 
 ### Control looks
@@ -172,6 +172,27 @@ let quit = Element::new("Quit", ElementKind::Button(ButtonLook::default()));
 widget.insert(&[], 0, quit);
 ```
 
+## Widgets inside widgets
+
+A `Widget(path: "widgets/battery.widget.ron")` element shows that file's widget
+inside this one. The included widget's root fills the element, and its sizes count
+in the outer widget's design pixels. Parts inside it are `WidgetPart`s like any
+others, with paths that go through the element. A widget that would end up inside
+itself is left out, with a warning.
+
+| Syntax | What it does |
+|---|---|
+| `widget.includes() -> Vec<String>` | The paths of the widget files it shows directly |
+| `widget.expanded(find: &mut impl FnMut(&str) -> Option<Widget>) -> Widget` | A copy with each `Widget` element holding the widget `find` gives for its path, and those holding theirs |
+| `WidgetLibrary` | A resource holding the widget files read for this, each read again when its file changes. `library.get(path)` gives one; `library.insert(path, widget)` uses yours instead of the file |
+
+**Example**
+```rust
+let camcorder = Widget::load(&asset_root().join("widgets/camcorder.widget.ron"))?;
+let whole = camcorder.expanded(&mut |path| Widget::load(&asset_root().join(path)).ok());
+assert!(whole.find("Cell3").is_some()); // from battery.widget.ron
+```
+
 ## ShownWidget
 
 **Syntax**
@@ -181,7 +202,8 @@ commands.spawn(ShownWidget { widget, camera });
 Draws `widget` over `camera`'s picture. The camera can be the player's view or a
 security camera. Despawn the entity to take the widget away. If you change
 `widget`, it is built again. Each element becomes a UI node with a
-`WidgetPart { name, path }`.
+`WidgetPart { name, path }`. Widgets shown inside it are read through the
+`WidgetLibrary`. A changed file shows the next time the widget is built.
 
 **Example**
 ```rust

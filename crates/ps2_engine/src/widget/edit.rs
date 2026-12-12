@@ -82,11 +82,15 @@ impl Widget {
 
 impl ElementKind {
     /// Panels, borders, buttons, images, bars and overlays hold other elements;
-    /// text and the controls you type in or drag don't.
+    /// text, the controls you type in or drag, and other widgets don't.
     pub fn holds_children(&self) -> bool {
         !matches!(
             self,
-            ElementKind::Text(_) | ElementKind::CheckBox(_) | ElementKind::Slider(_) | ElementKind::TextBox(_)
+            ElementKind::Text(_)
+                | ElementKind::CheckBox(_)
+                | ElementKind::Slider(_)
+                | ElementKind::TextBox(_)
+                | ElementKind::Widget { .. }
         )
     }
 
@@ -115,6 +119,7 @@ impl ElementKind {
             ElementKind::CheckBox(CheckBoxLook::default()),
             ElementKind::Slider(SliderLook::default()),
             ElementKind::TextBox(TextBoxLook::default()),
+            ElementKind::Widget { path: String::new() },
         ]
     }
 
@@ -136,6 +141,7 @@ impl ElementKind {
             ElementKind::CheckBox(_) => "Check Box",
             ElementKind::Slider(_) => "Slider",
             ElementKind::TextBox(_) => "Text Box",
+            ElementKind::Widget { .. } => "Widget",
         }
     }
 }
