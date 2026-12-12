@@ -5,6 +5,26 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 19, README pictures, rules, game code plan
+
+**Done**
+- README: a picture of the editor and six of the Apartment (`docs/images/`).
+  `--open "Lights,Kitchen"` opens Outliner folders for pictures.
+- `docs/RULES.md`, agreed with the user: nothing in a level hard-coded; engine, editor
+  and game separate like Unreal; the Apartment built like a real game; tested;
+  checked by eye; PS2 look; credited assets. Linked from CLAUDE.md.
+- `roadmap/GAME_CODE.md`: Unity / Unreal style functions for game code (tags,
+  prefabs, timers, ray casts, forces, callbacks, camera, text, saving, debug tools).
+  "Next up" item 6.
+
+**Doesn't follow the rules yet**
+- `demo.rs` builds a level in Rust code (rule 1). Remove it or turn it into a level file.
+- `EventZone` (trigger volume) is in `crates/game` but every game needs one (rule 2):
+  move it into the engine.
+
+**Next**
+- Cameras 2: the VHS look. Then Game code 1 to 3.
+
 ## 2026-12-11: Session 18, security camera on a monitor
 
 **Done**

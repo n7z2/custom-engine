@@ -1,0 +1,71 @@
+# Rules for developing the engine
+
+Every session follows these. When a rule and a quick fix disagree, the rule wins;
+if a rule is in the way, ask before breaking it.
+
+## 1. Nothing in a level is hard-coded
+
+What's in a level is placed in the editor and saved in its `.level.ron`, never
+written into Rust code. That includes lights, sounds, props, cameras, zones and
+effects.
+
+- **Models** (a bed, a sofa) are files in `assets/`, made in Blender or similar,
+  and dragged into the level.
+- **Sounds, textures, videos** are files in `assets/`, chosen in Details.
+- **Lights, sounds, zones, cameras, sky** are objects in the level with their
+  settings in Details.
+- Rust code gives the *kinds* of things and their behaviour (a `Door` class, a
+  light, a sound zone); the level decides *which, where and how many*.
+- A class that needs a file or another object has a field for it, chosen in
+  Details (see `sound` fields in [CODING.md](CODING.md)), not a path or name in code.
+- Exceptions: the engine's own fallbacks (test pattern, checker texture) and
+  tests, which may build objects in code.
+
+## 2. Engine, editor and game are separate, like Unreal
+
+| Here | Like in Unreal | What goes in it |
+|---|---|---|
+| `crates/ps2_engine` | the engine's C++ | everything a game can do: rendering, physics, sound, actors, and the functions game code calls |
+| `crates/editor` | the Unreal Editor | only the interface. It calls engine functions; no game rules live here |
+| `crates/game` | your project's C++ classes | the classes of one game (`Door`, `Stalker`), written like any game would |
+
+- The editor never does something the engine can't: a button in the editor uses an
+  engine function that game code could call too.
+- Game code only uses the engine's public functions (`ctx.` and the prelude). If a
+  class needs something the engine lacks, the engine gets a new function for it,
+  usable by every game, instead of a workaround in the game.
+- Nothing for one game, level or room goes into the engine.
+
+## 3. The test level is made like a real game
+
+The Apartment is built the way someone using the engine would build theirs, like
+Unreal's First Person template:
+
+- Its things are real assets from `assets/` placed in the editor (rule 1).
+- What happens in it (doors, the Stalker, scares) is classes in `crates/game`,
+  using engine functions only (rule 2).
+
+## 4. Every feature is tested and in the Apartment
+
+- Each feature gets an automatic test (`cargo test`), and a place in the Apartment
+  where it's used together with everything else.
+
+## 5. Checked by eye, reported honestly
+
+- Anything that shows on screen is checked with a picture before it's called done.
+- Each session log says plainly what wasn't checked: sound, Windows, a real
+  graphics card, by hand.
+
+## 6. Keep the PS2 look
+
+- New graphics keep the look: low resolution, light per vertex, 16-bit colour with
+  dither, fog.
+- Modern effects (bloom, sharp shadows, realistic materials) only as an option,
+  off by default.
+
+## 7. Only free-to-use assets, credited
+
+- Downloaded models, textures and sounds must have a licence that allows them in a
+  game that's sold.
+- Each is credited in a `CREDITS.md` in its folder, with where it came from and its
+  licence.

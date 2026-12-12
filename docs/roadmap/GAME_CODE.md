@@ -1,0 +1,71 @@
+# Game code
+
+Goal: writing a game in Rust feels like Unity's `MonoBehaviour` or Unreal's
+`AActor`. A class gets a short, well named function for everything a horror game
+needs, so you spend your time on ideas, not on Bevy queries. Each function also
+gets a line in [CODING.md](../CODING.md) with the Unity and Unreal name next to it.
+
+Everything goes through `ActorContext` (`ctx.`) unless it says otherwise.
+
+## 1. Finding and changing objects
+- [x] `find("Name")`, `player()`, `get` / `get_mut`, `spawn(&data)`, `destroy(e)`
+- [ ] Tags: `ctx.find_tagged("Candle")`, `ctx.has_tag(e, "Enemy")` (Unity tags, Unreal
+      actor tags), set in Details
+- [ ] `spawn_prefab("Characters/Rat", at)`, like `Instantiate` / `SpawnActor`,
+      with the prefab chosen in Details, not written in code
+- [ ] `destroy_after(e, seconds)`, `set_visible(e, bool)`, `set_solid(e, bool)`
+- [ ] Parent and child: `attach(child, to)`, `detach(child)` (Unreal `AttachToActor`)
+- [ ] `class_of::<Door>(e)` to call another class's functions directly (`GetComponent<Door>()`)
+## 2. Time
+- [x] `dt()`, `time()`, `after(seconds, "event")`
+- [ ] Timers you can stop: `let t = ctx.timer(2.0, "event")`, `ctx.cancel(t)`, repeating
+- [ ] Sequences without callbacks, like coroutines or Unreal's Delay node:
+      `ctx.wait(1.0).then("lights_off").wait(0.5).then("scream")`
+- [ ] Slow motion and pause: `ctx.set_time_scale(0.3)`
+- [ ] Tweens: `ctx.move_to(e, point, seconds, Ease::InOut)`, `rotate_to`, `fade_light`
+## 3. Physics
+- [x] `can_see(e)`, `seen_by_player()`
+- [ ] Ray casts: `ctx.ray(from, direction, max)` gives what it hits, where and its normal
+      (`Physics.Raycast`, `LineTraceByChannel`)
+- [ ] `ctx.overlap_sphere(at, radius)`, `overlap_box` (`OverlapSphere`)
+- [ ] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`)
+- [ ] Callbacks: `on_hit(other, speed)`, `on_enter(other)`, `on_exit(other)` for
+      solid and non-solid shapes (`OnCollisionEnter`, `OnTriggerEnter`, `OnActorBeginOverlap`)
+## 4. Input
+- [x] `key_pressed(key)`, `key_just_pressed(key)`, `interact`
+- [ ] Actions instead of keys: `ctx.action("Use")`, `ctx.axis("Move")`, keys and
+      gamepad set in one place and changeable in the options menu (Unity Input System,
+      Unreal Enhanced Input)
+- [ ] Mouse: `ctx.look_delta()`, holding the cursor free for puzzles
+## 5. Player and camera
+- [ ] `ctx.freeze_player(bool)`, `ctx.teleport(e, at)`
+- [ ] Camera: `shake(strength, seconds)`, `look_at(e, seconds)`, `set_fov`,
+      switching to a placed camera and back (`SetViewTargetWithBlend`)
+- [ ] Screen: `fade_out(seconds)`, `fade_in`, `flash(colour)`
+## 6. Things on screen
+- [x] The "press E" text: `prompt()`
+- [ ] `ctx.show_text("It's locked.", seconds)`, subtitles with who speaks
+- [ ] `ctx.show_note(image_or_text)` for letters and notes, closed with E
+- [ ] Simple menus from code: list of choices, gives back what was picked
+## 7. Sound, light, animation
+- [x] `play_sound`, `start_sound`, `stop_sound`
+- [ ] `play_sound_at(sound, point)`, music: `play_music(file, fade)`, `stop_music`
+- [ ] Lights: `set_light(e, on)`, `set_intensity`, `flicker(e, seconds)`
+- [ ] Animation: `play_animation(e, "Open")`, `on_animation_end`, blending
+      (`Animator.Play`, `PlayAnimMontage`)
+## 8. Game state and saving
+- [ ] A `Game` class, one per game, that lives across levels (Unreal `GameMode` and
+      `GameInstance`): score, rules, what happens when the player dies
+- [ ] Story flags and numbers: `ctx.flag("saw_ghost")`, `ctx.set_flag(...)`, `ctx.count(...)`
+- [ ] Saving: fields marked `#[save]` are written to the save file (`SaveGame`, `PlayerPrefs`)
+- [ ] `ctx.load_level("Basement")`, keeping flags and inventory (`LoadScene`, `OpenLevel`)
+- [ ] Settings for players: volume, brightness, keys, stored apart from saves
+## 9. Tools for writing code
+- [ ] `ctx.draw_line`, `draw_sphere`, `log` shown in the editor while playing
+      (`Debug.DrawLine`, `DrawDebugSphere`)
+- [ ] `on_draw_editor()`: a class draws its own lines in the editor (`OnDrawGizmos`)
+- [ ] Buttons in Details from code: `#[button] fn test_scare()` (`[ContextMenu]`,
+      `CallInEditor`)
+- [ ] Console while playing (\` key): run events, set flags, teleport, god mode
+- [ ] Faster turnaround: rebuild only the game crate and reload it, keeping the level
+- [ ] A template game crate and one example game in `examples/`, using most of this
