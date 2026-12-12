@@ -24,7 +24,7 @@ use crate::{
         vhs::{Vhs, VhsLook},
         Ps2Environment, Ps2Material,
     },
-    widget::{ShownWidget, WidgetLibrary},
+    widget::{show_widget_file, WidgetLibrary},
 };
 
 pub struct CctvPlugin;
@@ -32,8 +32,7 @@ pub struct CctvPlugin;
 impl Plugin for CctvPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WidgetLibrary>();
-        app.add_systems(PostUpdate, (build_lenses, show_feeds).chain().before(TransformSystem::TransformPropagate))
-            .add_systems(Update, reread_widgets);
+        app.add_systems(PostUpdate, (build_lenses, show_feeds).chain().before(TransformSystem::TransformPropagate));
     }
 }
 
@@ -73,21 +72,6 @@ pub struct Lens {
     pub image: Handle<Image>,
     settings: SecurityCamera,
 }
-
-/// The widget drawn over a lens's picture, with the file it came from. It goes
-/// when the lens goes.
-#[derive(Component, Clone, Debug)]
-#[relationship(relationship_target = LensWidgets)]
-pub struct LensWidget {
-    #[relationship]
-    pub lens: Entity,
-    pub path: String,
-}
-
-/// On a lens: the widgets over its picture.
-#[derive(Component, Debug)]
-#[relationship_target(relationship = LensWidget, linked_spawn)]
-pub struct LensWidgets(Vec<Entity>);
 
 /// On a TV screen: the name of the camera it shows.
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -154,36 +138,7 @@ fn build_lenses(
         }
         commands.entity(entity).add_child(lens);
         if let Some(path) = settings.widget.as_deref().filter(|p| !p.is_empty()) {
-            // Read on later tries if the file isn't there yet.
-            let widget = library.get(path).unwrap_or_default();
-            commands.spawn((
-                Name::new("Camera Widget"),
-                ShownWidget { widget, camera: lens },
-                LensWidget { lens, path: path.to_owned() },
-            ));
-        }
-    }
-}
-
-/// Shows a camera widget's file again once it's saved, so it can be designed
-/// while watching the TV. Looks once a second, or when a widget is put in the
-/// library by code.
-fn reread_widgets(
-    time: Res<Time<Real>>,
-    mut wait: Local<f32>,
-    mut library: ResMut<WidgetLibrary>,
-    mut shown: Query<(&LensWidget, &mut ShownWidget)>,
-) {
-    *wait -= time.delta_secs();
-    if *wait > 0.0 && !library.is_changed() {
-        return;
-    }
-    *wait = 1.0;
-    for (on, mut shown) in &mut shown {
-        if let Some(widget) = library.get(&on.path) {
-            if shown.widget != widget {
-                shown.widget = widget;
-            }
+            show_widget_file(&mut commands, &mut library, lens, path);
         }
     }
 }
@@ -281,8 +236,8 @@ mod tests {
         assert!(!cameras[0].is_active);
     }
 
-    fn camera_widget(app: &mut App) -> Option<(Entity, ShownWidget)> {
-        let mut query = app.world_mut().query_filtered::<(Entity, &ShownWidget), With<LensWidget>>();
+    fn camera_widget(app: &mut App) -> Option<(Entity, crate::widget::ShownWidget)> {
+        let mut query = app.world_mut().query_filtered::<(Entity, &crate::widget::ShownWidget), With<crate::widget::WidgetFile>>();
         query.iter(app.world()).next().map(|(e, s)| (e, s.clone()))
     }
 

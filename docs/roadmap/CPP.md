@@ -11,7 +11,10 @@ in the [manual](../manual/README.md).
 - [x] The test level's classes (Door, EventZone, RoomSwitch, Stalker) rewritten in C++
 ## 2. Every function in C++
 - [ ] `spawn` (level objects and prefabs from C++), `play_sound_with` (sound settings)
-- [ ] `set_vhs` and the widget functions (show, hide, set text, events from buttons)
+- [ ] `set_vhs` (a `VhsLook` as a flat struct of numbers and texts)
+- [ ] The widget functions come with UI step 4, in C++ from the start (see
+      [UI.md](UI.md) step 4). Widgets placed in the level and on cameras are level
+      settings, so C++ needs nothing for them
 - [ ] Each new Rust function after this gets its C++ version at once (rule 11)
 - [ ] Manual pages show a C++ line under every Rust one
 ## 3. The game as a DLL

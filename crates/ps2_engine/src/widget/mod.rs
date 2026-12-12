@@ -16,6 +16,7 @@ mod build;
 mod edit;
 mod include;
 mod input;
+mod world;
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 pub use anim::{Change, Ease, Track, WidgetAnimation, WidgetPlayer};
 pub use include::WidgetLibrary;
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
+pub use world::{show_widget_file, PlacedWidget, WidgetFace, WidgetFile, WidgetFiles, WidgetPanel};
 pub use input::{covers, PictureCursor, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer, WidgetSays, WidgetValue};
 
 /// Files end in `.widget.ron`.
@@ -38,6 +40,7 @@ impl Plugin for WidgetPlugin {
     fn build(&self, app: &mut App) {
         input::build(app);
         anim::build(app);
+        world::build(app);
         app.init_resource::<WidgetLibrary>();
         app.add_systems(PostUpdate, build::show_widgets.before(bevy::ui::UiSystem::Prepare));
     }

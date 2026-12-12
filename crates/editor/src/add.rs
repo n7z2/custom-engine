@@ -61,6 +61,7 @@ fn groups() -> Vec<Group> {
         ball,
         item("TV", 0.0, ObjectKind::Tv { video: None, camera: None }, "Choose its video under Details"),
         item("Security Camera", 2.4, ObjectKind::Camera(SecurityCamera::default()), "Show what it sees on a TV: choose it under the TV's Details"),
+        item("Widget", 1.0, ObjectKind::Widget(PlacedWidget::default()), "A sign or a screen: choose its widget under Details"),
     ];
 
     let lamp = |length| ObjectKind::PointLight {

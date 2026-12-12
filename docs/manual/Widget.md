@@ -11,10 +11,11 @@ Panels hold other elements and lay them out. The other elements show something.
 > Make and change widgets in the editor's **Widget Designer**: double-click a widget
 > in the Content Browser, or use **New widget** there.
 >
-> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): widgets placed in the level, and for game code
-> `ctx.show_widget` and events sent to actors. Until then you show a widget from
-> your own Bevy code with `ShownWidget`, and read what its controls do as
-> `WidgetEvent`s.
+> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): pressing E on a placed widget's
+> buttons, and for game code (Rust and C++) `ctx.show_widget` and events sent to
+> actors. Until then you show a widget from your own Bevy code with `ShownWidget`,
+> and read what its controls do as `WidgetEvent`s. Those are Rust-only, for tools;
+> C++ gets the `ctx` functions.
 
 ## A widget file
 
@@ -252,6 +253,31 @@ fn fade_out_the_menu(mut players: Query<&mut WidgetPlayer>, menu: Single<Entity,
     }
 }
 ```
+
+## Placed in the level
+
+A widget on a flat panel in the world: a sign, a notice, a screen, a keypad.
+**Add > Things > Widget**, or drag a widget file from the Content Browser into the
+level, then set it up under **Details > Widget**. It shows in the editor without
+pressing Play, and saving the file in the designer shows the new version within a
+second.
+
+| Setting | Level file | What it does |
+|---|---|---|
+| Widget | `path` | The widget file in `assets/` |
+| Size | `size` | Metres across and high. It stands on the object's origin, facing forward (+Z) |
+| Sharpness | `lines` | Pixels from top to bottom (240). Across follows from the size |
+| Glows | `glow` | Full colour in the dark, like a screen. Off: lit by the room, like paper |
+
+```ron
+kind: Widget((path: "widgets/notice.widget.ron", size: (0.45, 0.6), lines: 240, glow: false)),
+```
+
+Its `design_height` decides how big its text is on the panel: with `lines: 240` and
+`design_height: 240`, 13 px text is 13 of the panel's 240 pixels. Parts the widget
+leaves clear are see-through.
+
+**Unity:** a World Space canvas · **Unreal:** a Widget Component in World space
 
 ## Over a security camera's picture
 

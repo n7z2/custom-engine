@@ -39,10 +39,12 @@ Terms, as in Unreal:
       (Unreal: widget animations)
 ## 3. Where widgets show
 - [ ] Screen space: over the player's view
-- [ ] World space: a Widget object placed in the level, lit or glowing, with E
-      clicking its buttons
+- [x] World space: a Widget object placed in the level, lit or glowing
+- [ ] World space: looking at a placed widget and pressing E clicks its buttons. The
+      click reaches the class on the same object as `on_event("Clicked <part>", widget)`,
+      which C++ classes already get, so it needs no new C++ function
 - [x] On a camera: over a placed camera's picture
-- [ ] In the editor: placed and previewed without pressing Play (done for cameras)
+- [x] In the editor: placed and previewed without pressing Play
 ## 4. Game code
 - [ ] `ctx.show_widget(&self.widget, WidgetSpace::Screen)` gives a handle;
       `ctx.hide_widget(handle)` (`CreateWidget` + `AddToViewport`)
@@ -52,6 +54,13 @@ Terms, as in Unreal:
       (`OnClicked`)
 - [ ] A widget field in a class, chosen in Details, so no path is written in code
 - [ ] Manual pages for all of it (rule 8)
+- [ ] Every one in C++ in the same commit (rule 11). They're made to cross: a shown
+      widget is an entity (`u64`), parts are named by text, events arrive at
+      `on_event`. So `Ps2Api` gets `show_widget(ctx, path, space) -> u64`,
+      `hide_widget`, `set_widget_text(ctx, widget, part, text)`, `set_widget_visible`,
+      `set_widget_colour` (four floats), `play_widget_animation(ctx, widget, name)`,
+      and `ps2::Context` gets the same names as Rust. The Bevy-level `ShownWidget`,
+      `WidgetPlayer` and `WidgetEvent` stay for Rust tools, not game code
 ## 5. Screen effects (post-process materials)
 - [ ] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's
       picture (Unreal: post-process material)

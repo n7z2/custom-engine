@@ -991,6 +991,7 @@ fn objects_of(path: &str, animated: bool) -> Result<Vec<LevelObjectData>, String
         }
         ContentKind::Sound => vec![one(ObjectKind::Sound(SoundSource::ambient(path)), 1.0)],
         ContentKind::Video => vec![one(ObjectKind::Tv { video: Some(path.to_owned()), camera: None }, 0.0)],
+        ContentKind::Widget => vec![one(ObjectKind::Widget(PlacedWidget { path: path.to_owned(), ..default() }), 0.0)],
         _ => return Err(format!("{} can't be placed in a level", file_name(path))),
     })
 }

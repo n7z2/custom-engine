@@ -100,6 +100,7 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
             panel.sound_zone(object);
             panel.tv(object);
             panel.camera(object);
+            panel.placed_widget(object);
             panel.sky(object);
             panel.clouds(object);
             panel.particles(object);
@@ -593,6 +594,30 @@ impl Panel<'_> {
             if let Some(look) = &mut camera.vhs {
                 vhs_settings(ui, "camera_vhs", look);
             }
+        });
+    }
+
+    fn placed_widget(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::Widget(widget) = &mut object.kind else { return };
+        self.section("Widget", "sign screen panel ui glow lit size sharpness", |ui, files| {
+            let normal = PlacedWidget::default();
+            grid(ui, "placed_widget", |ui| {
+                let mut file = Some(widget.path.clone()).filter(|p| !p.is_empty());
+                field(ui, "Widget", "The widget file it shows. Make one with New widget in the Content Browser", &mut file, &None, |ui, v| {
+                    file_picker(ui, "placed_widget_file", "None", v, &files.widgets);
+                });
+                widget.path = file.unwrap_or_default();
+                field(ui, "Size", "Metres across and high. It stands on the object's origin, facing forward", &mut widget.size, &normal.size, |ui, v| {
+                    ui.add(number(&mut v[0], 0.01, 0.05..=50.0).suffix(" m"));
+                    ui.add(number(&mut v[1], 0.01, 0.05..=50.0).suffix(" m"));
+                });
+                field(ui, "Sharpness", "Pixels from top to bottom", &mut widget.lines, &normal.lines, |ui, v| {
+                    ui.add(egui::DragValue::new(v).speed(1.0).range(16..=1024).suffix(" px"));
+                });
+                field(ui, "Glows", "Full colour in the dark, like a screen. Off: lit by the room, like a poster", &mut widget.glow, &normal.glow, |ui, v| {
+                    ui.checkbox(v, "");
+                });
+            });
         });
     }
 

@@ -291,4 +291,13 @@ fn every_widget_loads() {
         }
     }
     assert!(over_cameras >= 1, "a camera shows a widget");
+    // And the widgets placed in it.
+    let placed: Vec<_> = level.objects.iter().filter_map(|o| match &o.kind {
+        ObjectKind::Widget(placed) => Some(placed),
+        _ => None,
+    }).collect();
+    assert!(!placed.is_empty(), "a widget is placed in the Apartment");
+    for placed in placed {
+        assert!(Widget::load(&asset_root().join(&placed.path)).is_ok(), "{} is there", placed.path);
+    }
 }

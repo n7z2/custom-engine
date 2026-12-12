@@ -5,6 +5,41 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 29, widgets placed in the level (item 8, widget step 3, part 2)
+
+**Done**
+- `ObjectKind::Widget(PlacedWidget)` (`widget/world.rs`): a widget on a flat panel
+  standing on the object's origin, facing +Z. Settings: file, size in metres,
+  sharpness, glows or is lit by the room. A 2D camera draws the widget into an
+  image shown on the panel. It's drawn in the editor too, and saving the file
+  shows it again.
+- `WidgetFile` (moved from `cctv.rs`, was `LensWidget`) and `show_widget_file`:
+  a widget from a file over any camera, read again when saved, gone with the
+  camera. Cameras and placed widgets both use it.
+- Editor: Add > Things > Widget, Details > Widget, a Layout icon in the
+  Outliner, and widget files dragged from the Content Browser into the level.
+- Apartment: "Storage Notice", a paper notice (`widgets/notice.widget.ron`) on
+  the kitchen side of the storage wall, lit by the room.
+- Manual: "Placed in the level" in `Widget.md`. Tests: 2 in `widget/world.rs`;
+  `every_widget_loads` checks the placed widgets. The whole workspace passes.
+- **C++ check (asked for):** every Rust `ctx` function has its C++ version except
+  `spawn`, `play_sound_with` and `set_vhs` (roadmap item 9, C++ 2). Widgets aren't
+  game-code functions yet in either language. Placed and camera widgets are level
+  settings, which need nothing in C++. UI.md step 4 and CPP.md now say how the
+  widget functions cross to C++ in the same commit (entities as `u64`, parts by
+  name, clicks through `on_event`).
+- Checked by eye (Windows): the notice is readable on the wall and tinted by the
+  neon; Details shows its settings.
+
+**Unverified / limits**
+- Not checked by eye: a glowing placed widget, see-through parts, Add > Widget and
+  dragging a widget file in by hand.
+- Push failed: no GitHub sign-in in WSL. The user pushes.
+
+**Next**
+- Widget step 3, part 3: look at a placed widget and press E to click its buttons;
+  the click reaches the object's class with `on_event`, Rust and C++ alike.
+
 ## 2026-12-12: Session 28, widgets on cameras (item 8, widget step 3, part 1)
 
 **Done**

@@ -2280,5 +2280,15 @@
             ),
             kind: Tv(video: None, camera: Some("Storage Camera")),
         ),
+        (
+            name: "Storage Notice",
+            folder: "Props",
+            transform: (
+                translation: (0.92, 1.05, -2.05),
+                rotation: (0.0, -0.7071068, 0.0, 0.7071068),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Widget((path: "widgets/notice.widget.ron", size: (0.45, 0.6), lines: 240, glow: false)),
+        ),
     ],
 )
