@@ -15,6 +15,7 @@ register a class), then come back here to look things up.
 | [ActorContext](ActorContext.md) | `ctx.`: every function an actor calls: time, input, objects, events, sound, sight | `this`, `GameObject`, `Time`, `Input` | `AActor` functions, `UGameplayStatics` |
 | [Characters](Characters.md) | `Pawn`, `Character`, `PlayerController` and their settings | `CharacterController` | `APawn`, `ACharacter`, `APlayerController` |
 | [Vhs](Vhs.md) | `VhsLook`: the taped look of a camcorder or security camera, with REC, date and clock | post-processing Volume + Canvas | post-process material + UMG widget |
+| [Widget](Widget.md) | `Widget`, `ShownWidget`: your own interface from building blocks, in `.widget.ron` files | Canvas + UI elements | UMG Widget Blueprint |
 | [Sound](Sound.md) | `SoundSource`, `SoundPlace`: playing sounds with your own settings | `AudioSource` | `UGameplayStatics::PlaySoundAtLocation` |
 
 ## How a page reads

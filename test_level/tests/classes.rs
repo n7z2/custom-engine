@@ -252,3 +252,18 @@ fn every_prefab_can_be_placed() {
     }
     assert!(files.len() > 20);
 }
+
+#[test]
+fn every_widget_loads() {
+    use ps2_engine::widget::{Widget, WIDGET_EXTENSION};
+    let dir = asset_root().join("widgets");
+    let mut count = 0;
+    for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
+        if path.to_string_lossy().ends_with(&format!(".{WIDGET_EXTENSION}")) {
+            let widget = Widget::load(&path).unwrap();
+            assert!(widget.root.count() > 1, "{} is empty", path.display());
+            count += 1;
+        }
+    }
+    assert!(count >= 1);
+}

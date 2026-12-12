@@ -13,6 +13,7 @@
 //! * [`player`]  – first / third person controller.
 //! * [`sound`]   – 3D sound, ambience and footsteps.
 //! * [`demo`]    – a test level built from primitives.
+//! * [`widget`]  – a game's own interface, made of building blocks.
 
 pub mod actor;
 pub mod anim;
@@ -34,6 +35,7 @@ pub mod shadows;
 pub mod sound;
 pub mod testing;
 pub mod video;
+pub mod widget;
 
 use bevy::{
     app::PluginGroupBuilder,
@@ -75,7 +77,7 @@ impl Plugin for Ps2EnginePlugin {
             object_light::ObjectLightPlugin,
             (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin, cctv::CctvPlugin),
         ))
-        .add_plugins((sound::SoundPlugin::default(), hud::HudPlugin));
+        .add_plugins((sound::SoundPlugin::default(), hud::HudPlugin, widget::WidgetPlugin));
     }
 }
 

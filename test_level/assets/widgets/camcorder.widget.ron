@@ -1,0 +1,64 @@
+// The writing of a camcorder's viewfinder: label, REC, clock, date, battery.
+// Sizes are in pixels of a 480-line picture.
+(
+    design_height: 480.0,
+    root: (
+        name: "Camcorder",
+        kind: Canvas,
+        children: [
+            (
+                name: "Label",
+                kind: Text((text: "CAM 2", size: 18.0, colour: (0.95, 0.95, 0.9, 1.0), shadow: Some((offset: (1.5, 1.5))))),
+                layout: (anchor: TopLeft, offset: (16.0, 16.0)),
+            ),
+            (
+                name: "Rec",
+                kind: HorizontalBox(gap: 6.0),
+                layout: (anchor: TopRight, offset: (-16.0, 16.0)),
+                children: [
+                    (
+                        name: "RecDot",
+                        kind: Border(background: (0.9, 0.08, 0.05, 1.0), corners: 6.0),
+                        layout: (width: Px(12.0), height: Px(12.0), align_v: Centre),
+                    ),
+                    (
+                        name: "RecText",
+                        kind: Text((text: "REC", size: 18.0, colour: (0.95, 0.95, 0.9, 1.0), shadow: Some((offset: (1.5, 1.5))))),
+                    ),
+                ],
+            ),
+            (
+                name: "Time",
+                kind: VerticalBox(gap: 3.0),
+                layout: (anchor: BottomLeft, offset: (16.0, -16.0)),
+                children: [
+                    (
+                        name: "Clock",
+                        kind: Text((text: "03:14:07", size: 18.0, colour: (0.95, 0.95, 0.9, 1.0), shadow: Some((offset: (1.5, 1.5))))),
+                    ),
+                    (
+                        name: "Date",
+                        kind: Text((text: "OCT. 31 1998", size: 18.0, colour: (0.95, 0.95, 0.9, 1.0), shadow: Some((offset: (1.5, 1.5))))),
+                    ),
+                ],
+            ),
+            (
+                name: "Battery",
+                kind: Border(edge: (0.95, 0.95, 0.9, 1.0), edge_width: 2.0),
+                layout: (anchor: BottomRight, offset: (-16.0, -16.0), width: Px(32.0), height: Px(14.0), padding: (2.0, 2.0, 2.0, 2.0)),
+                children: [
+                    (
+                        name: "Cells",
+                        kind: HorizontalBox(gap: 2.0),
+                        layout: (width: Fill, height: Fill),
+                        children: [
+                            (name: "Cell1", kind: Image(tint: (0.95, 0.95, 0.9, 1.0)), layout: (width: Fill, height: Fill)),
+                            (name: "Cell2", kind: Image(tint: (0.95, 0.95, 0.9, 1.0)), layout: (width: Fill, height: Fill)),
+                            (name: "Cell3", kind: Image(tint: (0.95, 0.95, 0.9, 1.0)), layout: (width: Fill, height: Fill)),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

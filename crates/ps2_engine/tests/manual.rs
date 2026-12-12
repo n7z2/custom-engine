@@ -143,3 +143,61 @@ fn the_manual_examples_work() {
         .collect::<Vec<_>>();
     assert_eq!(ghosts, [true], "spawned, then destroyed");
 }
+
+/// The examples from Widget.md.
+#[test]
+fn the_widget_examples_work() {
+    use ps2_engine::widget::*;
+    let file = r#"(
+        design_height: 480.0,
+        root: (
+            kind: Canvas,
+            children: [
+                (
+                    name: "Clock",
+                    kind: Text((text: "03:14:07", size: 18.0, shadow: Some((offset: (1.5, 1.5))))),
+                    layout: (anchor: BottomLeft, offset: (16.0, -16.0)),
+                ),
+                (
+                    name: "RecDot",
+                    kind: Border(background: (0.9, 0.08, 0.05, 1.0), corners: 6.0),
+                    layout: (anchor: TopRight, offset: (-16.0, 16.0), width: Px(12.0), height: Px(12.0)),
+                ),
+            ],
+        ),
+    )"#;
+    let widget = Widget::from_ron(file).unwrap();
+    let path = std::env::temp_dir().join(format!("manual-{}.widget.ron", std::process::id()));
+    widget.save(&path).unwrap();
+    assert_eq!(Widget::load(&path).unwrap(), widget);
+    let _ = std::fs::remove_file(&path);
+
+    let built = Element::new("Battery", ElementKind::Border { background: [0.0; 4], edge: [1.0; 4], edge_width: 2.0, corners: 0.0 })
+        .with_layout(Layout::sized(32.0, 14.0))
+        .with_children([Element::new("Cells", ElementKind::Spacer)]);
+    assert_eq!(built.count(), 2);
+    assert_eq!(Layout::at(Anchor::TopRight, [-16.0, 16.0]).offset, [-16.0, 16.0]);
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), WidgetPlugin)).init_asset::<Image>();
+    let camera = app.world_mut().spawn(Camera::default()).id();
+    // No window here, so give the camera a picture to draw on.
+    let size = bevy::render::render_resource::Extent3d { width: 640, height: 448, depth_or_array_layers: 1 };
+    let picture = Image::new_fill(
+        size,
+        bevy::render::render_resource::TextureDimension::D2,
+        &[0; 4],
+        bevy::render::render_resource::TextureFormat::Bgra8UnormSrgb,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
+    app.world_mut().get_mut::<Camera>(camera).unwrap().target = bevy::render::camera::RenderTarget::Image(picture.into());
+    let shown = app.world_mut().spawn(ShownWidget { widget, camera }).id();
+    app.update();
+    let mut parts = app.world_mut().query::<&WidgetPart>();
+    let names: Vec<String> = parts.iter(app.world()).map(|p| p.name.clone()).filter(|n| !n.is_empty()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    app.world_mut().entity_mut(shown).despawn();
+    app.update();
+    assert_eq!(parts.iter(app.world()).count(), 0);
+}

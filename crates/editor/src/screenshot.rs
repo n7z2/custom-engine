@@ -11,6 +11,9 @@
 //!
 //! * `--light-shapes` keeps the shapes of lights in the picture.
 //!
+//! * `--widget widgets/hud.widget.ron` shows a widget file from `assets/` over
+//!   the view, to check how it looks.
+//!
 //! * `--ui-screenshot out.png [--frames N]` saves the whole editor window
 //!   instead, panels included.
 //!
@@ -44,6 +47,9 @@ impl Plugin for ScreenshotPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(AutoScreenshot::from_args())
             .add_systems(Update, (screenshot_hotkey, auto_screenshot));
+        if let Some(path) = std::env::args().skip_while(|a| a != "--widget").nth(1) {
+            app.insert_resource(PreviewWidget(Some(path))).add_systems(Update, preview_widget);
+        }
         if std::env::args().any(|a| a == "--ui-screenshot") {
             app.add_systems(Startup, set_up_mirror).add_systems(
                 PostUpdate,
@@ -145,6 +151,28 @@ impl AutoScreenshot {
             ..default()
         }
     }
+}
+
+/// A widget file to show over the view, until it's shown.
+#[derive(Resource)]
+struct PreviewWidget(Option<String>);
+
+fn preview_widget(
+    mut commands: Commands,
+    mut preview: ResMut<PreviewWidget>,
+    target: Res<Ps2RenderTarget>,
+    cameras: Query<(Entity, &Camera), With<ps2_engine::prelude::Ps2Camera>>,
+) {
+    let Some(path) = preview.0.as_ref() else { return };
+    let view = cameras.iter().find(|(_, c)| c.target.as_image() == Some(&target.image));
+    let Some((camera, _)) = view else { return };
+    match ps2_engine::widget::Widget::load(&ps2_engine::asset_root().join(path)) {
+        Ok(widget) => {
+            commands.spawn((Name::new("Widget Preview"), ps2_engine::widget::ShownWidget { widget, camera }));
+        }
+        Err(e) => error!("--widget: {e}"),
+    }
+    preview.0 = None;
 }
 
 fn screenshots_dir() -> PathBuf {

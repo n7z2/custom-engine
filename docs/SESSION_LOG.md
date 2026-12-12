@@ -5,6 +5,36 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 22, widget building blocks (item 7, part 1)
+
+**Done**
+- `ps2_engine::widget`: `Widget` / `Element` in `.widget.ron` files. Panels: canvas
+  (UE anchor presets + offset), horizontal and vertical box, overlay. Elements: text
+  (font file, outline, shadow, never smoothed), image, border, spacer, progress bar.
+  Layout: Content / Px / Fill sizes, min and max, padding, alignment in slots.
+- `ShownWidget { widget, camera }` draws it over any camera's picture. Sizes are
+  in pixels of a `design_height` picture (480) and scale with the real one. Built
+  again when the widget or the height changes.
+- Editor: `--widget widgets/x.widget.ron` shows a widget file over the view.
+- `test_level/assets/widgets/camcorder.widget.ron`: the VHS writing (label, REC,
+  clock, date, battery) rebuilt as a widget, loaded by a test in `classes.rs`.
+- Manual: `Widget.md`, with its example in `tests/manual.rs`. 112 tests pass.
+- Pictures, from the Windows build at 960x672: the camcorder widget matches the VHS
+  overlay's layout. A test widget with every block (centre and stretch anchors, an
+  outline, alignment in a box, a progress bar, an overlay, Fill sharing) looks right.
+
+**Unverified / limits**
+- Not tried on a security camera's picture (that comes in step 3), nor on a small one.
+- No pixel font in `assets/` yet, so a `font` file was only tested by the code path.
+  The pictures use Bevy's default font.
+- Text outline is 8 copies of the text behind it, because Bevy 0.16 has no text
+  outline. Changing the text later (step 4) must change the copies too.
+- WSL still lacks the ALSA and udev dev packages, so everything was built and run with
+  the Windows `cargo.exe`.
+
+**Next**
+- Item 7, part 2: grid, scroll box, button, text box, check box, slider (input).
+
 ## 2026-12-12: Session 21, the test level in its own folder
 
 **Done**
