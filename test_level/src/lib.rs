@@ -1,4 +1,5 @@
-//! Your game's code. Guide: `docs/CODING.md`.
+//! The Apartment's code: a test level made like any game using the engine
+//! (docs/RULES.md, rule 9). Guide: `docs/CODING.md`.
 //!
 //! One file per class. Register each one in [`GamePlugin`] and it shows up in
 //! the editor, under Details > Actor class.

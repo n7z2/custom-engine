@@ -1,0 +1,139 @@
+//! Unreal-style editor for ps2_engine.
+//!
+//! A game runs it with its own classes, like Unreal's "<Game>Editor" target:
+//!
+//!     fn main() { editor::run(my_game::GamePlugin) }
+//!
+//! `cargo run -p editor` runs it with no game classes, on `crates/editor/assets/`.
+//!
+//! Layout: toolbar (Play / Stop / Bake) · Outliner (left) · Viewport
+//! (centre, the real game image) · Details / World Settings (right) ·
+//! Content Browser + Sequencer (bottom).
+
+mod autosave;
+mod camera;
+mod content;
+mod add;
+mod details;
+mod gizmo;
+mod history;
+mod outliner;
+mod screenshot;
+mod selection;
+mod sound_ui;
+mod theme;
+mod thumbs;
+mod ui;
+
+use bevy::{app::Plugins, prelude::*};
+use bevy_egui::{EguiContextPass, EguiContexts, EguiPlugin};
+use ps2_engine::{prelude::*, window_plugin};
+
+use camera::{EditorCamera, EditorCameraPose, SavedEditorCamera};
+use ui::{EditorHidden, EditorState, ViewportTexture};
+
+/// Opens the editor with `game`: the game's plugins (its actor classes), or `()`.
+/// Assets come from the `assets/` folder of the crate being run.
+pub fn run<M>(game: impl Plugins<M>) {
+    App::new()
+        .add_plugins(default_plugins("PS2 Engine Editor").set(WindowPlugin {
+            // `ui::leave_level` asks about unsaved work first.
+            close_when_requested: false,
+            ..window_plugin("PS2 Engine Editor")
+        }))
+        .add_plugins(EguiPlugin {
+            enable_multipass_for_primary_context: true,
+        })
+        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
+        .add_plugins(game)
+        .init_resource::<EditorState>()
+        .init_resource::<theme::ThemeReady>()
+        .init_resource::<EditorCameraPose>()
+        .init_resource::<SavedEditorCamera>()
+        .init_resource::<gizmo::GizmoSettings>()
+        .init_gizmo_group::<gizmo::LightShapes>()
+        .add_systems(Startup, (setup_editor, gizmo::setup_light_shapes))
+        .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
+        .add_systems(
+            EguiContextPass,
+            (
+                theme::apply_theme,
+                (
+                    ui::ui_menu_bar,
+                    outliner::ui_outliner,
+                    details::ui_details,
+                    ui::ui_bottom_panel,
+                    ui::ui_viewport,
+                    ui::ui_unsaved,
+                    autosave::ui_recover,
+                )
+                    .chain()
+                    .run_if(theme::ready),
+            )
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                camera::editor_fly_camera,
+                camera::editor_shortcuts,
+                gizmo::gizmo_hotkeys,
+                gizmo::process_viewport_pick,
+                gizmo::process_viewport_box,
+                gizmo::drop_to_floor,
+                content::place_assets,
+                gizmo::draw_selection_bounds,
+                (gizmo::draw_lights, gizmo::draw_markers),
+                sound_ui::draw_sounds,
+                ui::save_shortcut,
+            )
+                .run_if(in_state(EngineMode::Editing)),
+        )
+        .add_systems(Update, camera::stop_play_on_escape.run_if(in_state(EngineMode::Playing)))
+        .add_systems(OnEnter(EngineMode::Playing), camera::save_editor_camera)
+        .add_systems(OnExit(EngineMode::Playing), camera::restore_editor_camera)
+        .run();
+}
+
+fn setup_editor(
+    mut commands: Commands,
+    target: Res<Ps2RenderTarget>,
+    env: Res<Ps2Environment>,
+    mut contexts: EguiContexts,
+    mut levels: EventWriter<LevelCommand>,
+) {
+    // Window camera: clears the window; egui draws on top of it.
+    commands.spawn((Name::new("Editor UI Camera"), Camera2d, EditorHidden));
+
+    // The game camera, rendering into the low-res target shown in the viewport.
+    let args: Vec<String> = std::env::args().collect();
+    let value_after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+    // `--camera x,y,z,turn,tilt`, in metres and degrees.
+    let place: Option<Vec<f32>> =
+        value_after("--camera").and_then(|v| v.split(',').map(|n| n.trim().parse().ok()).collect());
+    let transform = match place.as_deref() {
+        Some(&[x, y, z, turn, tilt]) => Transform::from_xyz(x, y, z)
+            .with_rotation(Quat::from_euler(EulerRot::YXZ, turn.to_radians(), tilt.to_radians(), 0.0)),
+        _ => Transform::from_xyz(0.0, 6.0, 16.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
+    };
+    commands.spawn((
+        Name::new("Editor Camera"),
+        ps2_camera(&target, &env),
+        EditorCamera::from_transform(&transform),
+        PlayerCamera,
+        EditorHidden,
+        transform,
+    ));
+
+    let texture = contexts.add_image(target.image.clone_weak());
+    commands.insert_resource(ViewportTexture(texture));
+
+    // Open `--level <file>`, else the level from last session, else the first
+    // one in `assets/levels/`, else an empty one.
+    let from_args = value_after("--level").map(std::path::PathBuf::from);
+    let first = || ui::level_files().into_iter().next();
+    match from_args.or_else(ui::last_level).or_else(first) {
+        Some(path) => levels.write(LevelCommand::Load(path)),
+        None => levels.write(LevelCommand::Replace(Level::empty("Untitled"))),
+    };
+}

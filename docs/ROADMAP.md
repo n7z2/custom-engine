@@ -28,7 +28,7 @@ level. Tick it here and in its plan.
 3. [x] Sound 3: reverb and ambience zones
 4. [x] Player 1: "press E" prompt, crosshair
 5. [x] Cameras 1 and 2: a camera on a monitor, VHS overlay
-6. [ ] Test level in its own folder (rule 9): `test_level/` with its code and assets; engine and editor without any mention of it
+6. [x] Test level in its own folder (rule 9): `test_level/` with its code and assets; engine and editor without any mention of it
 7. [ ] Widgets 1 to 4 and screen effects 5: UE-style widgets in screen space, world space and on cameras, post-process shaders; then the VHS look rebuilt in `test_level/` and `render/vhs.rs` removed
 8. [ ] Game code 1 to 3: tags, prefabs from code, timers and sequences, ray casts, forces, hit and enter callbacks
 9. [ ] Player 2: pick up, inspect, inventory, keys

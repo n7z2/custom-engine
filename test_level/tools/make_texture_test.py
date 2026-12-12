@@ -1,7 +1,7 @@
 """Makes the level TextureTest: the apartment's living room and kitchen three
 times, with textures of 5, 10 and 22 pixels per cm. Keys 1, 2 and 3 switch.
 
-    python3 tools/blender/make_texture_test.py path/to/blender
+    python3 test_level/tools/make_texture_test.py path/to/blender
 
 Needs Pillow and numpy. The result is about 40 MB and not kept in git. Every
 texture is drawn once at 22 px per cm and scaled down, so all three rooms show
@@ -14,7 +14,7 @@ import sys
 
 from make_textures import TEXTURES, scaled, vhs_tape
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "assets/texture_test"
 DENSITIES = (5, 10, 22)
 SPACING = 30

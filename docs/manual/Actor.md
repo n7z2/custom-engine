@@ -49,7 +49,7 @@ impl Actor for Lamp {
 app.add_actor::<T>()
 ```
 Makes the class available to levels and the editor, under the struct's name. Call
-it in your game's plugin (`crates/game/src/lib.rs`).
+it in your game's plugin (`test_level/src/lib.rs` for the test level).
 
 **Example**
 ```rust

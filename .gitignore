@@ -3,8 +3,8 @@
 .DS_Store
 *.blend1
 /screenshots
-/.editor
-# Made by tools/blender/make_texture_test.py
-/assets/texture_test
-/assets/levels/TextureTest.level.ron
+.editor/
+# Made by test_level/tools/make_texture_test.py
+/test_level/assets/texture_test
+/test_level/assets/levels/TextureTest.level.ron
 __pycache__/

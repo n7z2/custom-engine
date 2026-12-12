@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build and run from a WSL terminal.
-#   ./run.sh [game|test]   the Windows build (real GPU), same as run.cmd
-#   ./run.sh wsl           the editor inside WSL (slow: renders on the CPU)
+#   ./run.sh [game|engine|test]   the Windows build (real GPU), same as run.cmd
+#   ./run.sh wsl                  the Apartment's editor inside WSL (slow: renders on the CPU)
 cd "$(dirname "$0")" || exit 1
 
 if [ "$1" = wsl ]; then
@@ -13,7 +13,7 @@ if [ "$1" = wsl ]; then
     [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
     # On the Linux disk: faster, and apart from the Windows build in target/.
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cargo-target/custom-engine}"
-    exec cargo run -p editor -- "$@"
+    exec cargo run -p test_level --bin apartment-editor -- "$@"
 fi
 
 case "$(pwd -P)" in

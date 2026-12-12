@@ -665,17 +665,6 @@ mod tests {
     }
 
     #[test]
-    fn every_game_class_has_editable_fields() {
-        let mut app = App::new();
-        app.add_plugins(game::GamePlugin);
-        let registry = app.world().resource::<ActorRegistry>();
-        let door = &registry.0["Door"].defaults;
-        let names: Vec<_> = door.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["angle", "close_sound", "hinge", "locked", "locked_sound", "open_sound", "speed"]);
-        assert!(registry.0.values().all(|class| !class.defaults.is_empty()));
-    }
-
-    #[test]
     fn physics_setting_undoes_in_place() {
         let mut world = test_world();
         let e = spawn_object(&mut world, &cube());

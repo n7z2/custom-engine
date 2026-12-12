@@ -1218,25 +1218,6 @@ mod tests {
     }
 
     #[test]
-    fn every_prefab_can_be_placed() {
-        let root = assets_root();
-        let mut count = 0;
-        for file in files_with_paths(&root) {
-            if kind_of(&file.to_string_lossy()) != ContentKind::Prefab {
-                continue;
-            }
-            for object in &mut Prefab::load(&file).unwrap().objects {
-                for path in object.asset_paths_mut() {
-                    let exists = !path.contains('/') || root.join(&*path).exists();
-                    assert!(exists, "{} uses {path}", file.display());
-                }
-            }
-            count += 1;
-        }
-        assert!(count > 20);
-    }
-
-    #[test]
     fn click_and_drag_in_the_panel() {
         let root = assets("panel");
         let mut content = Content::default();

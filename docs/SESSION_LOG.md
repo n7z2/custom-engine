@@ -5,6 +5,34 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 21, the test level in its own folder
+
+**Done**
+- `test_level/`: the Apartment's classes (`src/`, was `crates/game`), its tests, all of
+  its assets (`assets/`, was the repo root's) and its Blender scripts (`tools/`).
+  Binaries `apartment` (the game) and `apartment-editor`.
+- The editor is a library: `editor::run(game_plugin)`, like Unreal's "<Game>Editor".
+  `cargo run -p editor` runs it with no game (`.\run engine`). It opens `--level`, else
+  the last level, else the first in `assets/levels/`, else an empty one; no level names.
+- `ASSET_DIR` is `assets` next to the crate being run; `.editor/` is per project.
+- Moved out of engine/editor tests: the sound, prefab and class checks (to
+  `test_level/tests/`, via the new `testing::check_sounds`); the manual's examples
+  went the other way, to `crates/ps2_engine/tests/manual.rs`.
+- Checked with test_level moved away (and its `members` line removed): engine and
+  editor build, 93 tests pass, the bare editor opens an empty level (picture).
+  The Apartment editor opens the Apartment with its assets (picture).
+
+**Unverified / limits**
+- Cargo can't make a workspace member optional (a glob that matches nothing, or
+  matches a non-package folder, is an error), so the root `Cargo.toml` names
+  `test_level`: agreed with the user; RULES.md says so.
+- WSL had no `libasound2-dev` / `libudev-dev` this time: built and tested with the
+  Windows `cargo.exe`. `./run.sh wsl` not tried. Play not tried by hand.
+- The old `.editor/` at the repo root is unused now (ignored by git).
+
+**Next**
+- Item 7: widgets and screen effects, then the VHS look rebuilt in `test_level/`.
+
 ## 2026-12-12: Session 20, VHS look
 
 **Done**

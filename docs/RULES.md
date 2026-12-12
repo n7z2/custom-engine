@@ -27,7 +27,7 @@ effects.
 |---|---|---|
 | `crates/ps2_engine` | the engine's C++ | everything a game can do: rendering, physics, sound, actors, and the functions game code calls |
 | `crates/editor` | the Unreal Editor | only the interface. It calls engine functions; no game rules live here |
-| `crates/game` | your project's C++ classes | the classes of one game (`Door`, `Stalker`), written like any game would |
+| `test_level/` (a game's own folder) | your project's C++ classes and Content | the classes and assets of one game (`Door`, `Stalker`), written like any game would |
 
 - The editor never does something the engine can't: a button in the editor uses an
   engine function that game code could call too.
@@ -79,7 +79,7 @@ call, like Unreal's C++ API reference.
   its syntax, what it does and gives back, an example, and the closest thing in
   Unity and Unreal.
 - When a function changes or goes away, its entry changes in the same commit.
-- The examples are copied into `crates/game/tests/manual.rs`, so they're checked
+- The examples are copied into `crates/ps2_engine/tests/manual.rs`, so they're checked
   to compile and work on every `cargo test`.
 
 ## 9. The test level lives in its own folder
@@ -95,8 +95,9 @@ test_level/
 ```
 
 - `crates/ps2_engine` and `crates/editor` never name a test level file, class or
-  asset. Deleting `test_level/` must leave an engine and editor that still build,
-  run and pass their tests.
+  asset. Deleting `test_level/` (and its line in the root `Cargo.toml`'s `members`,
+  which Cargo needs) must leave an engine and editor that still build, run and pass
+  their tests.
 - Any look or behaviour of one game (a VHS overlay, a door, a monster) is built in
   its folder from engine functions. The engine only has general building blocks:
   render a camera into a picture, run a screen shader, show a widget.

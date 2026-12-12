@@ -117,7 +117,7 @@ pub fn sound_settings(
         ui.end_row();
         ui.label("Starts with the game");
         ui.checkbox(&mut source.auto_play, "")
-            .on_hover_text("Off: wait for the event \"play\", for example from an EventZone");
+            .on_hover_text("Off: wait for the event \"play\", for example from a trigger zone in game code");
         ui.end_row();
         ui.label("Loop");
         ui.checkbox(&mut source.looping, "");

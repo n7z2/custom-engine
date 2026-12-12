@@ -41,8 +41,9 @@ use bevy::{
     prelude::*,
 };
 
-/// Asset folder, relative to the crate running (`crates/<name>/`).
-pub const ASSET_DIR: &str = "../../assets";
+/// Asset folder, relative to the crate running: each game keeps its assets in an
+/// `assets/` folder next to its `Cargo.toml`, like Unreal's `Content/`.
+pub const ASSET_DIR: &str = "assets";
 
 /// Whether the world is being edited or played.
 #[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -94,7 +95,7 @@ pub fn asset_root() -> std::path::PathBuf {
 }
 
 /// Bevy's default plugins configured for the PS2 look (nearest filtering)
-/// and the shared `assets/` folder at the repo root.
+/// and the running crate's `assets/` folder.
 pub fn default_plugins(title: &str) -> PluginGroupBuilder {
     DefaultPlugins
         .build()

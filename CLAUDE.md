@@ -24,5 +24,7 @@ editor (`crates/editor`). See README.md for features and layout.
   as its own task.
 - Engine features go in `ps2_engine` as a plugin per module; editor-only UI
   goes in `crates/editor`.
-- Assets live in `assets/` at the repo root (`ASSET_DIR` = `../../assets`
-  relative to each crate).
+- A game's assets live in `assets/` next to its `Cargo.toml` (`ASSET_DIR` =
+  `assets`, relative to the crate being run): the Apartment's in `test_level/assets/`.
+- Engine and editor are checked with `cargo build`/`test` at the root; the Windows
+  `cargo.exe` (as in `run.cmd`) works when WSL lacks the apt packages.

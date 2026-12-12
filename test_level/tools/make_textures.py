@@ -1,6 +1,6 @@
 """Draws the textures of the test apartment.
 
-    python3 tools/blender/make_textures.py      (needs Pillow and numpy)
+    python3 test_level/tools/make_textures.py      (needs Pillow and numpy)
 
 Tiling ones cover 1 metre. They are drawn at 22 px per cm and scaled down to the
 density below. Run make_furniture.py afterwards: models contain their textures.

@@ -258,26 +258,6 @@ fn settings_survive_saving() {
 }
 
 #[test]
-fn every_sound_in_the_assets_can_be_played() {
-    fn check(dir: &std::path::Path) -> usize {
-        let mut count = 0;
-        for entry in std::fs::read_dir(dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                count += check(&path);
-            } else if is_sound_file(&path.to_string_lossy()) {
-                let data = StaticSoundData::from_file(&path);
-                let data = data.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                assert!(data.duration().as_secs_f32() > 0.05, "{}", path.display());
-                count += 1;
-            }
-        }
-        count
-    }
-    assert!(check(&asset_root().join("Sounds")) > 20);
-}
-
-#[test]
 fn rooms_echo() {
     let tail = |zone: Option<SoundZone>| {
         let mut app = listening();

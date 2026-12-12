@@ -4,7 +4,7 @@
 //! It's removed as soon as nothing is unsaved, so finding one at the start means
 //! the editor didn't close normally.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
@@ -27,7 +27,7 @@ impl Plugin for AutosavePlugin {
         if std::env::args().any(|a| a == "--screenshot" || a == "--ui-screenshot") {
             return;
         }
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.editor/autosave.ron");
+        let file = crate::ui::editor_dir().join("autosave.ron");
         app.insert_resource(Autosave::new(file))
             .add_systems(Update, (|world: &mut World| keep(world, false)).run_if(in_state(EngineMode::Editing)))
             .add_systems(OnExit(EngineMode::Editing), |world: &mut World| keep(world, true));

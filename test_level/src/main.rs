@@ -1,21 +1,21 @@
 //! The game on its own, without the editor: full screen, 960x672, straight into
 //! Play mode.
 //!
-//!     cargo run --bin game [-- --level assets/levels/Other.level.ron]
+//!     cargo run --bin apartment [-- --level test_level/assets/levels/Other.level.ron]
 
 use bevy::prelude::*;
 use ps2_engine::prelude::*;
 
 fn main() {
     App::new()
-        .add_plugins(default_plugins("PS2 Engine Game"))
+        .add_plugins(default_plugins("Apartment"))
         .add_plugins((
             Ps2EnginePlugin {
                 start_mode: EngineMode::Playing,
             },
             Ps2PresentPlugin,
             DemoPlugin,
-            game::GamePlugin,
+            test_level::GamePlugin,
         ))
         .add_systems(Startup, setup)
         .run();

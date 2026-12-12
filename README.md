@@ -54,7 +54,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Video textures | `video.rs` | `VideoScreen` on any mesh (e.g. a TV). Test pattern built in; real files with `--features video-ffmpeg` |
 | First / third person controller | `player.rs` | Capsule that slides along walls, walks slopes, climbs steps and jumps. V toggles view, camera boom pulls in on walls |
 | Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing. Crates, barrels and any object with **Physics** on fall and can be pushed |
-| Actor classes | `actor.rs` + `crates/game` | Write classes like in Unreal (`begin_play`, `tick`, `interact`, events, timers), built on `Pawn` / `Character`. Their fields are editable in Details |
+| Actor classes | `actor.rs` + `test_level/src` | Write classes like in Unreal (`begin_play`, `tick`, `interact`, events, timers), built on `Pawn` / `Character`. Their fields are editable in Details |
 | Sky and clouds | `render/sky.rs` | Objects in the level: gradient or panorama, stars, moon or sun, lightning, volumetric clouds, in PS2 colours |
 | Crosshair and prompt | `hud.rs` | A dot, and "[E] Open" when you look at something you can use |
 | Particles | `particles.rs` | Emitters as objects in the level; they also run while editing |
@@ -78,10 +78,12 @@ crates/ps2_engine/         runtime (use this from your game)
   src/player.rs            FPS / TPS controller
   src/testing.rs           play levels in tests, without a window
   src/demo.rs              test level
-crates/game/               your game: its classes, and the standalone game
-crates/editor/             the editor app
-assets/                    Meshes/ and Textures/ per room, Lights/ Sounds/ Characters/ Events/, levels/ videos/ sequences/
-tools/blender/             Blender helper scripts
+crates/editor/             the editor, a library a game runs with its classes (and on its own, with none)
+test_level/                the Apartment, made like a game using the engine (rule 9); the engine never names it
+  src/                     its classes (Door, Stalker…), the standalone game and its editor
+  assets/                  Meshes/ and Textures/ per room, Lights/ Sounds/ Characters/ Events/, levels/ videos/ sequences/
+  tools/                   Blender scripts that make its furniture and textures
+tools/blender/             general Blender helper scripts
 docs/                      coding guide, goal, roadmap, session log
 ```
 
@@ -122,8 +124,9 @@ files, so there's nothing to push or pull between coding and testing:
 
 | | Windows terminal | WSL terminal |
 |---|---|---|
-| Editor | `.\run` | `./run.sh` |
+| Editor (with the Apartment) | `.\run` | `./run.sh` |
 | Game, no editor | `.\run game` | `./run.sh game` |
+| Editor with no game | `.\run engine` | `./run.sh engine` |
 | Unit tests | `.\run test` | `./run.sh test` |
 
 `./run.sh` starts the *Windows* build from WSL. `./run.sh wsl` builds and runs
@@ -133,8 +136,9 @@ build goes to `~/.cargo-target`, apart from the Windows one.
 ### 2. Run
 
 ```bash
-cargo run -p editor                             # the editor
-cargo run --bin game                            # the game, no editor
+cargo run -p test_level --bin apartment-editor  # the editor, with the Apartment
+cargo run -p test_level --bin apartment         # the game, no editor
+cargo run -p editor                             # the editor with no game
 ```
 
 The first build takes a few minutes (Bevy is big); after that it's quick.
@@ -147,7 +151,7 @@ The first build takes a few minutes (Bevy is big); after that it's quick.
    Bake → target *Active Color Attribute*). The engine treats vertex colours
    as baked light. Or just mark the object *Static* in the editor and press
    **Bake Lighting**.
-3. File → Export → glTF 2.0 (`.glb`) into a folder in `assets/`.
+3. File → Export → glTF 2.0 (`.glb`) into a folder in your game's `assets/` (here `test_level/assets/`).
 4. In the editor: drag it from the Content Browser into the level. For characters,
    right-click it → **Place animated**.
 
@@ -156,7 +160,7 @@ The first build takes a few minutes (Bevy is big); after that it's quick.
 ```bash
 blender --background --python tools/blender/mixamo_to_glb.py -- \
   ~/Downloads/ybot.fbx ~/Downloads/idle.fbx ~/Downloads/run.fbx \
-  -o assets/Characters/ybot.glb
+  -o test_level/assets/Characters/ybot.glb
 ```
 
 Place it as *animated*. Its clips show up in the Details panel with **Play**
@@ -168,16 +172,16 @@ The demo level (File → New Demo) has a TV showing a test pattern. For real vid
 
 ```bash
 sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libavdevice-dev clang
-cargo run -p editor --features video-ffmpeg
+cargo run -p test_level --bin apartment-editor --features editor/video-ffmpeg
 ```
 
-Drop an `.mp4`/`.webm` in `assets/videos/`, then drag it from the Content Browser into the level.
+Drop an `.mp4`/`.webm` in `test_level/assets/videos/`, then drag it from the Content Browser into the level.
 
 ### 6. Compare texture sharpness
 
 ```bash
-python3 tools/blender/make_texture_test.py path/to/blender   # once, about 40 MB
-cargo run --bin game -- --level assets/levels/TextureTest.level.ron
+python3 test_level/tools/make_texture_test.py path/to/blender   # once, about 40 MB
+cargo run -p test_level --bin apartment -- --level test_level/assets/levels/TextureTest.level.ron
 ```
 
 The same room with textures of 5, 10 and 22 pixels per cm. **1 / 2 / 3** switch
@@ -189,8 +193,8 @@ rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
 | | |
 |---|---|
 | RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
-| File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in `assets/levels/*.level.ron`, and the last one reopens on startup. Opening another one or closing asks about unsaved changes. After a crash the editor offers the last copy, at most a minute old |
-| Details → Actor class | attach a class from `crates/game` and set its fields |
+| File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in the game's `assets/levels/*.level.ron`, and the last one reopens on startup (else the first there, else an empty one). Opening another one or closing asks about unsaved changes. After a crash the editor offers the last copy, at most a minute old |
+| Details → Actor class | attach a class from the game's code (`test_level/src`) and set its fields |
 | Details → Physics | **Simulate physics**: it falls and can be pushed while playing; Stop puts it back. Mass, gravity, friction, bounciness, locks, hit sound. **Solid** off: you walk through it |
 | Details → Material | colour, see-through, texture, tiling, glow. Or drag a texture from the Content Browser onto the object |
 | Details → Shape | size and kind of a shape |

@@ -101,3 +101,23 @@ pub fn key(app: &mut App, key_code: KeyCode, state: ButtonState) {
         window: Entity::PLACEHOLDER,
     });
 }
+
+/// Opens every sound file in `dir` and its folders, and panics at the first one
+/// that can't be played or is under 0.05 s. Gives back how many there were.
+/// For a game's tests: `check_sounds(&asset_root().join("Sounds"))`.
+pub fn check_sounds(dir: &std::path::Path) -> usize {
+    let mut count = 0;
+    let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            count += check_sounds(&path);
+        } else if crate::sound::is_sound_file(&path.to_string_lossy()) {
+            let data = kira::sound::static_sound::StaticSoundData::from_file(&path);
+            let data = data.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            assert!(data.duration().as_secs_f32() > 0.05, "{}", path.display());
+            count += 1;
+        }
+    }
+    count
+}

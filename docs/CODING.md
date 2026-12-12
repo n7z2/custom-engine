@@ -1,7 +1,10 @@
 # Coding a game in this engine
 
-Your game's code lives in **`crates/game`**. The editor and the standalone game
-both use it, so a class you write shows up in the editor after a rebuild.
+A game's code lives in its own folder next to the engine, like an Unreal project:
+the test level's is **`test_level/`** (`src/` for code, `assets/` for files). Its
+`apartment-editor` binary runs the editor with the game's classes
+(`editor::run(test_level::GamePlugin)`), and `apartment` runs the game on its own,
+so a class you write shows up in the editor after a rebuild.
 
 ## Coming from Unreal
 
@@ -28,7 +31,7 @@ read or change them with `ctx.get` and `ctx.get_mut`.
 
 ## Your first actor
 
-1. Make `crates/game/src/spinner.rs`:
+1. Make `test_level/src/spinner.rs`:
 
    ```rust
    use bevy::prelude::*;
@@ -68,7 +71,7 @@ read or change them with `ctx.get` and `ctx.get_mut`.
    }
    ```
 
-2. Register it in `crates/game/src/lib.rs`: add `mod spinner;`,
+2. Register it in `test_level/src/lib.rs`: add `mod spinner;`,
    `pub use spinner::Spinner;` and `.add_actor::<Spinner>()`.
 3. Rebuild and start the editor (`.\run`). Select an object, choose **Spinner**
    under **Details > Actor class**, set its fields and press Play.
@@ -148,7 +151,7 @@ Give your own classes an `on_event` and they work with zones too.
    - Something to push over: turn on **Physics**.
    - Something that does things: pick an **Actor class** and turn Static off.
 
-`tools/blender/make_furniture.py` builds and exports all the furniture in the
+`test_level/tools/make_furniture.py` builds and exports all the furniture in the
 Apartment level, and shows the settings.
 
 ## Folders
@@ -242,6 +245,6 @@ if let Some(voice) = voice {
 
 ## Testing without opening the editor
 
-`ps2_engine::testing` plays a level without a window. `crates/game/tests/`
+`ps2_engine::testing` plays a level without a window. `test_level/tests/`
 shows how: it opens doors, walks into zones and checks where the stalker went.
 Run everything with `.\run test`.

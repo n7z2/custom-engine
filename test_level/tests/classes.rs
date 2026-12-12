@@ -1,11 +1,11 @@
 //! Plays small levels without a window to check the game's classes.
 
 use bevy::{input::ButtonState, prelude::*};
-use game::GamePlugin;
+use test_level::GamePlugin;
 use ps2_engine::{
     level::{collect_level, replace_level},
     prelude::*,
-    testing::{floor, key, run, solid, stop, test_app_with},
+    testing::{check_sounds, floor, key, run, solid, stop, test_app_with},
 };
 
 fn app(objects: &[LevelObjectData]) -> App {
@@ -210,4 +210,45 @@ fn number_keys_switch_between_copies_of_a_room() {
         let at = position(&mut app, "Player");
         assert!(at.distance(Vec3::X * x) < 0.01, "{key:?}: {at}");
     }
+}
+
+#[test]
+fn every_game_class_has_editable_fields() {
+    let mut app = App::new();
+    app.add_plugins(GamePlugin);
+    let registry = app.world().resource::<ActorRegistry>();
+    let door = &registry.0["Door"].defaults;
+    let names: Vec<_> = door.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["angle", "close_sound", "hinge", "locked", "locked_sound", "open_sound", "speed"]);
+    assert!(registry.0.values().all(|class| !class.defaults.is_empty()));
+}
+
+#[test]
+fn every_sound_in_the_assets_can_be_played() {
+    assert!(check_sounds(&asset_root().join("Sounds")) > 20);
+}
+
+#[test]
+fn every_prefab_can_be_placed() {
+    fn prefabs(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for path in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                prefabs(&path, found);
+            } else if path.to_string_lossy().ends_with(&format!(".{PREFAB_EXTENSION}")) {
+                found.push(path);
+            }
+        }
+    }
+    let root = asset_root();
+    let mut files = Vec::new();
+    prefabs(&root, &mut files);
+    for file in &files {
+        for object in &mut Prefab::load(file).unwrap().objects {
+            for path in object.asset_paths_mut() {
+                let exists = !path.contains('/') || root.join(&*path).exists();
+                assert!(exists, "{} uses {path}", file.display());
+            }
+        }
+    }
+    assert!(files.len() > 20);
 }

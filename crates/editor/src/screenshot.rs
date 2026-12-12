@@ -14,8 +14,8 @@
 //! * `--ui-screenshot out.png [--frames N]` saves the whole editor window
 //!   instead, panels included.
 //!
-//! * `--folder "Meshes/Kitchen"` opens a folder in the Content Browser, and
-//!   `--select "Bedroom Door"` selects an object by name, `--open "Lights,Props"`
+//! * `--folder "Meshes/Props"` opens a folder in the Content Browser, and
+//!   `--select "Lamp"` selects an object by name, `--open "Lights,Props"`
 //!   opens folders in the Outliner (all at frame 60).
 //!
 //! Bevy captures a frame before egui draws the panels. So for the whole window,

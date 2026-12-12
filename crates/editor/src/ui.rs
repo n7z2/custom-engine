@@ -1,7 +1,7 @@
 //! Editor panels (egui). Each panel is its own system, chained so the
 //! central viewport is laid out last.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use bevy::{prelude::*, window::WindowCloseRequested};
 use bevy_egui::{egui, EguiContexts};
@@ -202,7 +202,7 @@ pub fn place_object(commands: &mut Commands, data: LevelObjectData) {
 }
 
 fn last_level_file() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.editor/last_level")
+    editor_dir().join("last_level")
 }
 
 /// The level the editor should open on startup (from the previous session).
@@ -255,7 +255,7 @@ fn open_save_as(state: &mut EditorState, current: &CurrentLevel) {
     };
 }
 
-fn level_files() -> Vec<PathBuf> {
+pub fn level_files() -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(assets_root().join("levels"))
         .map(|dir| {
             dir.flatten()
@@ -272,7 +272,12 @@ fn level_files() -> Vec<PathBuf> {
 }
 
 pub fn assets_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(ASSET_DIR)
+    asset_root()
+}
+
+/// The editor's own files for this project (last level, autosave), next to its `assets/`.
+pub fn editor_dir() -> PathBuf {
+    asset_root().join("../.editor")
 }
 
 // ---------------------------------------------------------------------------

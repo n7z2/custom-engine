@@ -1,7 +1,7 @@
 """Builds the test apartment's furniture and exports each piece as .glb.
 Also an example of exporting props from Blender for the engine.
 
-    blender --background --python tools/blender/make_furniture.py
+    blender --background --python test_level/tools/make_furniture.py
 
 Origins are on the floor, in the middle of the piece, which faces -Y in
 Blender (+Z in the engine).

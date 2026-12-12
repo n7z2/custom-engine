@@ -1,7 +1,7 @@
 """Finds assets by file name, so they can be moved to other folders."""
 import pathlib
 
-ASSETS = pathlib.Path(__file__).resolve().parents[2] / "assets"
+ASSETS = pathlib.Path(__file__).resolve().parents[1] / "assets"
 
 
 def asset(name):

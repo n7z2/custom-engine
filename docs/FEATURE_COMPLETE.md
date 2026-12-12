@@ -3,7 +3,7 @@
 The goal: make short first-person horror games like *Alternate Watch*, *Relive
 the Fear*, *The Gretlow Tapes* and *DEADCAM*, with a PS2 look, without changing
 the engine itself. You model in Blender, place things in the editor, and write
-behaviour in `crates/game`.
+behaviour in your game's own crate (like `test_level/`).
 
 **The test: a 10-minute game that a friend can download, start from a menu, play
 to an ending, quit, and continue.** When that works, the engine is feature
