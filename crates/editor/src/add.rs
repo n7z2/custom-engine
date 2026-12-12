@@ -59,7 +59,8 @@ fn groups() -> Vec<Group> {
         thing("Box", cube(0.4), [0.65, 0.52, 0.36, 1.0], 3.0, "Light, for stacking"),
         thing("Barrel", Shape::Cylinder { radius: 0.35, height: 1.0 }, [0.35, 0.4, 0.42, 1.0], 40.0, "Falls over"),
         ball,
-        item("TV", 0.0, ObjectKind::Tv { video: None }, "Choose its video under Details"),
+        item("TV", 0.0, ObjectKind::Tv { video: None, camera: None }, "Choose its video under Details"),
+        item("Security Camera", 2.4, ObjectKind::Camera(SecurityCamera::default()), "Show what it sees on a TV: choose it under the TV's Details"),
     ];
 
     let lamp = |length| ObjectKind::PointLight {

@@ -10,7 +10,7 @@
 use bevy::{
     picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility},
     prelude::*,
-    render::primitives::Aabb,
+    render::{primitives::Aabb, view::RenderLayers},
 };
 use bevy_egui::egui;
 use ps2_engine::prelude::*;
@@ -344,6 +344,10 @@ pub struct LightShapes;
 
 pub fn setup_light_shapes(mut store: ResMut<GizmoConfigStore>) {
     store.config_mut::<LightShapes>().0.depth_bias = -1.0;
+    // Only the editor's view shows lines, not security cameras.
+    for (_, config, _) in store.iter_mut() {
+        config.render_layers = RenderLayers::layer(EDITOR_LAYER);
+    }
 }
 
 /// Shape of every light; the selected one also shows how far it reaches.
@@ -390,6 +394,7 @@ fn only_lines(kind: &ObjectKind) -> bool {
             | ObjectKind::Sound(_)
             | ObjectKind::SoundZone(_)
             | ObjectKind::Particles(_)
+            | ObjectKind::Camera(_)
             | ObjectKind::Empty
     )
 }
@@ -410,6 +415,10 @@ pub fn draw_markers(
             ObjectKind::Particles(particles) => (Color::srgba(0.93, 0.67, 0.86, alpha), Some(particles.area)),
             ObjectKind::SoundZone(zone) => (Color::srgba(0.3, 0.78, 0.67, alpha), Some(zone.size)),
             ObjectKind::Empty => (Color::srgba(0.77, 0.53, 0.94, alpha), None),
+            ObjectKind::Camera(camera) => {
+                draw_view(&mut gizmos, global, camera, Color::srgba(0.85, 0.85, 0.9, alpha), selected);
+                continue;
+            }
             _ => continue,
         };
         let at = global.translation();
@@ -420,6 +429,24 @@ pub fn draw_markers(
             let area = Transform::from_scale(Vec3::from(area).max(Vec3::splat(0.01)));
             gizmos.cuboid(global.mul_transform(area), color);
         }
+    }
+}
+
+/// A security camera: a small box and the edges of what it sees (further when
+/// selected).
+fn draw_view(gizmos: &mut Gizmos<LightShapes>, global: &GlobalTransform, camera: &SecurityCamera, color: Color, selected: bool) {
+    let body = Transform::from_xyz(0.0, 0.0, 0.12).with_scale(Vec3::new(0.16, 0.14, 0.3));
+    gizmos.cuboid(global.mul_transform(body), color);
+    let size = camera.size().as_vec2();
+    let length = if selected { 2.0 } else { 0.5 };
+    let up = (camera.fov.to_radians() / 2.0).tan() * length;
+    let side = up * size.x / size.y;
+    let at = global.translation();
+    let corners = [(-side, -up), (side, -up), (side, up), (-side, up)]
+        .map(|(x, y)| global.transform_point(Vec3::new(x, y, -length)));
+    for i in 0..4 {
+        gizmos.line(at, corners[i], color);
+        gizmos.line(corners[i], corners[(i + 1) % 4], color);
     }
 }
 

@@ -27,6 +27,8 @@ struct Files {
     sounds: Vec<String>,
     textures: Vec<String>,
     videos: Vec<String>,
+    /// Names of the level's security cameras.
+    cameras: Vec<String>,
 }
 
 pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
@@ -42,11 +44,20 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
     }
     let mut find = std::mem::take(&mut state.details_search);
     let content = &mut state.content;
-    let files = Files {
+    let mut files = Files {
         sounds: content.sounds(),
         textures: content.files_of(ContentKind::Image),
         videos: content.files_of(ContentKind::Video),
+        cameras: Vec::new(),
     };
+    let mut cameras = world.query::<(&Name, &LevelObject)>();
+    files.cameras = cameras
+        .iter(world)
+        .filter(|(_, object)| matches!(object.0, ObjectKind::Camera(_)))
+        .map(|(name, _)| name.as_str().to_owned())
+        .collect();
+    files.cameras.sort();
+    files.cameras.dedup();
 
     let main = alive.last().copied();
     let before = main.and_then(|e| object_data(world.entity(e)));
@@ -86,6 +97,7 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
             panel.sound(object, entity, &mut commands);
             panel.sound_zone(object);
             panel.tv(object);
+            panel.camera(object);
             panel.sky(object);
             panel.clouds(object);
             panel.particles(object);
@@ -505,13 +517,40 @@ impl Panel<'_> {
     }
 
     fn tv(&mut self, object: &mut LevelObjectData) {
-        let ObjectKind::Tv { video } = &mut object.kind else { return };
-        self.section("TV", "video screen", |ui, files| {
+        let ObjectKind::Tv { video, camera } = &mut object.kind else { return };
+        self.section("TV", "video screen monitor security camera feed", |ui, files| {
             grid(ui, "tv", |ui| {
-                field(ui, "Video", "Files in assets/", video, &None, |ui, v| {
-                    file_picker(ui, "video", "Test pattern", v, &files.videos);
+                field(ui, "Camera", "Shows what this Camera object sees, instead of a video", camera, &None, |ui, v| {
+                    file_picker(ui, "tv_camera", "None, play the video", v, &files.cameras);
+                });
+                if camera.is_none() {
+                    field(ui, "Video", "Files in assets/", video, &None, |ui, v| {
+                        file_picker(ui, "video", "Test pattern", v, &files.videos);
+                    });
+                }
+            });
+            if files.cameras.is_empty() {
+                ui.small("Add > Things > Security Camera, then choose it here.");
+            }
+        });
+    }
+
+    fn camera(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::Camera(camera) = &mut object.kind else { return };
+        self.section("Camera", "security cctv lens fov field of view resolution", |ui, _| {
+            let normal = SecurityCamera::default();
+            grid(ui, "camera", |ui| {
+                field(ui, "Field of view", "Degrees from top to bottom; more sees more of the room", &mut camera.fov, &normal.fov, |ui, v| {
+                    ui.add(number(v, 0.2, 10.0..=150.0).suffix("°"));
+                });
+                field(ui, "Sharpness", "Pixels across. Old cameras are blurry", &mut camera.width, &normal.width, |ui, v| {
+                    ui.add(egui::DragValue::new(v).speed(1.0).range(32..=640).suffix(" px"));
+                });
+                field(ui, "Distance", "How far it sees", &mut camera.far, &normal.far, |ui, v| {
+                    ui.add(number(v, 0.2, 1.0..=500.0).suffix(" m"));
                 });
             });
+            ui.small("It looks along the blue arrow. Show it on a TV: TV > Camera.");
         });
     }
 
@@ -975,7 +1014,10 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
             to, before, after,
             rate life area speed spread gravity drag wander size color end_color texture glow add streak
         ),
-        (Tv { video: v }, Tv { video: v0 }, Tv { video: v1 }) => copy!(v v0 v1),
+        (Tv { video: v, camera: c }, Tv { video: v0, camera: c0 }, Tv { video: v1, camera: c1 }) => {
+            copy!(v v0 v1, c c0 c1)
+        }
+        (Camera(to), Camera(before), Camera(after)) => copy_changes!(to, before, after, fov width far),
         _ => {}
     }
 }

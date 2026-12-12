@@ -757,7 +757,7 @@ mod tests {
     #[test]
     fn moved_assets_are_no_step_and_undo_finds_them() {
         let mut world = test_world();
-        let kind = |path: &str| ObjectKind::Tv { video: Some(path.into()) };
+        let kind = |path: &str| ObjectKind::Tv { video: Some(path.into()), camera: None };
         let data = LevelObjectData::new("TV", Transform::IDENTITY, kind("old.mp4"));
         // Spawned without its screen, which needs the whole engine.
         let e = world.spawn((LevelObject(data.kind), Transform::IDENTITY, Name::new("TV"))).id();

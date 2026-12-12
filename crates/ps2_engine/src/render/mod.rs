@@ -646,9 +646,12 @@ pub fn ps2_camera(target: &Ps2RenderTarget, env: &Ps2Environment) -> impl Bundle
         }),
         Msaa::Off,
         Tonemapping::None,
-        RenderLayers::from_layers(&[0, sky::SKY_LAYER]),
+        RenderLayers::from_layers(&[0, sky::SKY_LAYER, EDITOR_LAYER]),
     )
 }
+
+/// Things only the game camera shows, not security cameras: the editor's lines.
+pub const EDITOR_LAYER: usize = 2;
 
 fn sync_clear_color(env: Res<Ps2Environment>, mut cameras: Query<&mut Camera, With<Ps2Camera>>) {
     if !env.is_changed() {

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     actor::ActorData,
+    cctv::{CameraFeed, SecurityCamera},
     anim::AnimatedModel,
     asset_root,
     bake::{clear_static, BakeCountdown, StaticGeometry},
@@ -474,7 +475,14 @@ pub enum ObjectKind {
         shadows: bool,
     },
     /// A TV; `video` is a path relative to `assets/` or `None` for the test pattern.
-    Tv { video: Option<String> },
+    /// With `camera`, it shows what the Camera object of that name sees instead.
+    Tv {
+        video: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera: Option<String>,
+    },
+    /// A security camera, shown on TVs tuned to it.
+    Camera(SecurityCamera),
     /// A sound that comes from here.
     Sound(SoundSource),
     /// A box with its own echo.
@@ -495,7 +503,7 @@ impl ObjectKind {
         match self {
             Self::Model { path, .. } => Some(path),
             Self::Primitive { texture, .. } => texture.as_mut(),
-            Self::Tv { video } => video.as_mut(),
+            Self::Tv { video, .. } => video.as_mut(),
             Self::Sound(source) => Some(&mut source.sound),
             Self::Sky(sky) => sky.texture.as_mut(),
             Self::Particles(particles) => particles.texture.as_mut(),
@@ -798,14 +806,14 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         ObjectKind::Sound(source) => {
             world.entity_mut(id).insert(source.clone());
         }
-        ObjectKind::Tv { video } => build_tv(world, id, video.as_deref()),
+        ObjectKind::Tv { video, camera } => build_tv(world, id, video.as_deref(), camera.as_deref()),
         ObjectKind::Player => {
             build_mannequin(world, id, Color::srgb(0.85, 0.75, 0.3));
             world.entity_mut(id).insert(PlayerController::default());
         }
         ObjectKind::Mannequin => build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65)),
         // `render::sky`, `particles` and `sound::zone` look at the kind.
-        ObjectKind::Empty | ObjectKind::SoundZone(_) | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
+        ObjectKind::Empty | ObjectKind::Camera(_) | ObjectKind::SoundZone(_) | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
     }
 
     let mut entity = world.entity_mut(id);
@@ -890,7 +898,7 @@ fn build_mannequin(world: &mut World, id: Entity, color: Color) {
     });
 }
 
-fn build_tv(world: &mut World, id: Entity, video: Option<&str>) {
+fn build_tv(world: &mut World, id: Entity, video: Option<&str>, camera: Option<&str>) {
     let source = match video {
         Some(path) => VideoSource::File(asset_root().join(path)),
         None => VideoSource::TestPattern,
@@ -920,16 +928,15 @@ fn build_tv(world: &mut World, id: Entity, video: Option<&str>) {
             MeshMaterial3d(body),
             Transform::from_xyz(0.0, 1.4, 0.0),
         ));
-        tv.spawn((
-            Name::new("TV Screen"),
-            Mesh3d(screen),
-            VideoScreen {
+        let mut screen = tv.spawn((Name::new("TV Screen"), Mesh3d(screen), Transform::from_xyz(0.0, 1.4, 0.305)));
+        match camera {
+            Some(name) => screen.insert(CameraFeed(name.to_owned())),
+            None => screen.insert(VideoScreen {
                 source,
                 brightness: 1.2,
                 ..default()
-            },
-            Transform::from_xyz(0.0, 1.4, 0.305),
-        ));
+            }),
+        };
     });
 }
 
@@ -1050,6 +1057,7 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
             | (ObjectKind::Sky(_), ObjectKind::Sky(_))
             | (ObjectKind::Clouds(_), ObjectKind::Clouds(_))
             | (ObjectKind::Particles(_), ObjectKind::Particles(_))
+            | (ObjectKind::Camera(_), ObjectKind::Camera(_))
     );
     let both_tvs = matches!((&current.kind, &data.kind), (ObjectKind::Tv { .. }, ObjectKind::Tv { .. }));
     if !(both_lights || both_sounds || follows || both_tvs || current.kind == data.kind)
@@ -1061,10 +1069,10 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     if current.static_geometry && !data.static_geometry {
         clear_static(world, id);
     }
-    if let ObjectKind::Tv { video } = &data.kind {
+    if let ObjectKind::Tv { video, camera } = &data.kind {
         if current.kind != data.kind {
             world.entity_mut(id).despawn_related::<Children>().insert(LevelObject(data.kind.clone()));
-            build_tv(world, id, video.as_deref());
+            build_tv(world, id, video.as_deref(), camera.as_deref());
         }
     }
 

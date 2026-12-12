@@ -196,7 +196,7 @@ pub fn demo_level() -> Level {
     objects.push(LevelObjectData::new(
         "TV",
         Transform::from_xyz(4.0, 0.0, -3.0).with_rotation(Quat::from_rotation_y(-0.5)),
-        ObjectKind::Tv { video: None },
+        ObjectKind::Tv { video: None, camera: None },
     ));
 
     Level {

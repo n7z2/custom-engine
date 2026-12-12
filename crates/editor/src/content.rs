@@ -940,7 +940,7 @@ fn objects_of(path: &str, animated: bool) -> Result<Vec<LevelObjectData>, String
             vec![if animated { model.with_blob_shadow() } else { model.with_static() }]
         }
         ContentKind::Sound => vec![one(ObjectKind::Sound(SoundSource::ambient(path)), 1.0)],
-        ContentKind::Video => vec![one(ObjectKind::Tv { video: Some(path.to_owned()) }, 0.0)],
+        ContentKind::Video => vec![one(ObjectKind::Tv { video: Some(path.to_owned()), camera: None }, 0.0)],
         _ => return Err(format!("{} can't be placed in a level", file_name(path))),
     })
 }
@@ -1133,7 +1133,7 @@ mod tests {
     #[test]
     fn open_level_follows_a_move() {
         let mut world = World::new();
-        let kind = |path: &str| ObjectKind::Tv { video: Some(path.into()) };
+        let kind = |path: &str| ObjectKind::Tv { video: Some(path.into()), camera: None };
         let moved = world.spawn(LevelObject(kind("videos/a.mp4"))).id();
         let other = world.spawn(LevelObject(kind("videos2/a.mp4"))).id();
         follow_move(&mut world, "videos", "Living Room/Tapes");

@@ -112,7 +112,7 @@ fn visible_parts(objects: &[LevelObjectData]) -> Vec<LevelObjectData> {
         .filter_map(|object| {
             let kind = match &object.kind {
                 ObjectKind::Player => ObjectKind::Mannequin,
-                ObjectKind::Tv { .. } => ObjectKind::Tv { video: None },
+                ObjectKind::Tv { .. } => ObjectKind::Tv { video: None, camera: None },
                 kind @ (ObjectKind::Model { .. } | ObjectKind::Primitive { .. } | ObjectKind::Mannequin) => {
                     kind.clone()
                 }

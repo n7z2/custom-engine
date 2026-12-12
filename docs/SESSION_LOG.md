@@ -5,6 +5,23 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-11: Session 18, security camera on a monitor
+
+**Done**
+- `cctv.rs`: `ObjectKind::Camera(SecurityCamera)` (field of view, sharpness, distance).
+  Its child `Lens` renders into a small 4:3 image, only while a screen shows it.
+- TVs can show a camera instead of a video: `Tv { camera: Some(name) }`, chosen under
+  Details > TV. No camera of that name: dark blue "no signal".
+- Editor: Add > Things > Security Camera, Details > Camera, a view outline in the
+  viewport. Editor lines are on `EDITOR_LAYER`, so cameras don't film them.
+- Apartment: a CCTV monitor on the breakfast bar, watching the Stalker in the storage room.
+
+**Unverified / limits**
+- Checked with pictures in WSL, not by hand on Windows. Renaming a camera unlinks its TVs.
+
+**Next**
+- Cameras 2: the VHS look (scanlines, noise, REC, date) on the feed and full screen.
+
 ## 2026-12-11: Session 17, object settings, Add menu, sky, clouds, particles
 
 **Done**

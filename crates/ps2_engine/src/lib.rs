@@ -17,6 +17,7 @@
 pub mod actor;
 pub mod anim;
 pub mod bake;
+pub mod cctv;
 pub mod character;
 pub mod demo;
 pub mod flashlight;
@@ -71,7 +72,7 @@ impl Plugin for Ps2EnginePlugin {
             player::PlayerPlugin,
             flashlight::FlashlightPlugin,
             object_light::ObjectLightPlugin,
-            (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin),
+            (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin, cctv::CctvPlugin),
         ))
         .add_plugins((sound::SoundPlugin::default(), hud::HudPlugin));
     }
@@ -131,6 +132,7 @@ pub mod prelude {
         sequence::{ActiveSequence, Interp, Sequence, TransformKey, TransformTrack},
         AnimatedModel, AnimationLibrary, PlayAnimation, SkeletonBakeJob,
     };
+    pub use crate::cctv::{CameraFeed, SecurityCamera};
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
     pub use crate::flashlight::Flashlight;
@@ -146,7 +148,7 @@ pub mod prelude {
     pub use crate::physics::PhysicsProp;
     pub use crate::player::{PlayerCamera, PlayerController, ViewMode};
     pub use crate::render::{
-        ps2_camera, KeepStandardMaterial, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,
+        ps2_camera, KeepStandardMaterial, EDITOR_LAYER, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,
         Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2SpotLight,
     };
     pub use crate::render::sky::{Clouds, Sky};

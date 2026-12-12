@@ -2260,5 +2260,25 @@
             ),
             kind: Particles((rate: 450.0, life: (0.9, 1.0), area: (10.0, 0.5, 10.0), speed: (0.6, -9.0, 0.0), spread: 0.3, gravity: 0.0, drag: 0.0, wander: 0.0, size: (0.012, 0.012), color: (0.65, 0.72, 0.85, 0.35), end_color: (0.65, 0.72, 0.85, 0.35), texture: None, glow: true, add: false, streak: 0.05)),
         ),
+        (
+            name: "Storage Camera",
+            folder: "Props",
+            transform: (
+                translation: (1.4, 2.45, -4.75),
+                rotation: (-0.065261, -0.922428, -0.179302, 0.335736),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Camera((fov: 70.0, width: 192, far: 80.0)),
+        ),
+        (
+            name: "CCTV Monitor",
+            folder: "Props",
+            transform: (
+                translation: (-2.8, 1.05, -1.6),
+                rotation: (0.000000, 0.130526, -0.000000, 0.991445),
+                scale: (0.25, 0.25, 0.25),
+            ),
+            kind: Tv(video: None, camera: Some("Storage Camera")),
+        ),
     ],
 )

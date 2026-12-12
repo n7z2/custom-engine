@@ -25,7 +25,7 @@ level. Tick it here and in its plan.
 2. [x] Sound 1: foundation, ambience, footsteps
 3. [x] Sound 3: reverb and ambience zones
 4. [x] Player 1: "press E" prompt, crosshair
-5. [ ] Cameras 1 and 2: a camera on a monitor, VHS overlay
+5. [ ] Cameras 1 and 2: a camera on a monitor (done), VHS overlay
 6. [ ] Player 2: pick up, inspect, inventory, keys
 7. [ ] Events 1 and 2: more events, conditions
 8. [x] Editor 2 and 7: select several, hide, warning before losing work

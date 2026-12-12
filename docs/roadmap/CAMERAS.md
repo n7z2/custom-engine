@@ -3,7 +3,7 @@
 Goal: *Alternate Watch* and *DEADCAM*: seeing the world through a lens.
 
 ## 1. Cameras in the world
-- [ ] Placed camera, shown live on a monitor
+- [x] Placed camera, shown live on a monitor
 - [ ] Switching between cameras, full screen
 - [ ] Mirrors
 ## 2. The lens
