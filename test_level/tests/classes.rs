@@ -280,4 +280,15 @@ fn every_widget_loads() {
             assert!(whole.find(&track.part).is_some(), "{} changes {}", animation.name, track.part);
         }
     }
+
+    // The widgets drawn over the Apartment's cameras are there.
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let mut over_cameras = 0;
+    for object in &level.objects {
+        if let ObjectKind::Camera(SecurityCamera { widget: Some(path), .. }) = &object.kind {
+            assert!(Widget::load(&asset_root().join(path)).is_ok(), "{} shows {path}", object.name);
+            over_cameras += 1;
+        }
+    }
+    assert!(over_cameras >= 1, "a camera shows a widget");
 }

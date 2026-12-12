@@ -5,6 +5,35 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 28, widgets on cameras (item 8, widget step 3, part 1)
+
+**Done**
+- `SecurityCamera.widget`: a widget file drawn over a placed camera's picture, so it
+  shows on every TV tuned to it. It's drawn in the editor without pressing Play, and
+  its autoplay animations run there. Saving the file shows it again within a second
+  (`reread_widgets`). The widget goes with the camera's lens (`LensWidget`, a Bevy
+  relationship).
+- `WidgetLibrary` tells a file it can't read once, not every frame.
+- Editor: **Details > Camera > Widget** picks a widget file.
+- Apartment: the storage camera shows `widgets/cctv.widget.ron`, a red "MOTION"
+  that blinks at the bottom right of the CCTV monitor.
+- Manual: "Over a security camera's picture" in `Widget.md`, and a line in `Vhs.md`.
+- Tests: 2 in `cctv.rs` (drawn over the lens at its height, read again, removed;
+  goes with the camera); `every_widget_loads` checks the Apartment's camera widgets.
+  The whole workspace passes.
+- Rule 11: no new function for game code (it's a level setting), so nothing for C++.
+- Checked by eye (Windows): the monitor shows MOTION under the VHS writing, off and
+  on again in later frames; Details shows the Widget field.
+
+**Unverified / limits**
+- Not tried by hand: picking a widget in Details, or saving in the designer while
+  watching the TV.
+- Controls on a camera widget can't be clicked (it's a picture on a TV).
+
+**Next**
+- Widget step 3, part 2: world space, a Widget object placed in the level, lit or
+  glowing, with E clicking its buttons. Then screen space over the player's view.
+
 ## 2026-12-12: Session 27, C++ game code (new item 7, C++ 1; rule 11)
 
 **Done**
@@ -30,7 +59,8 @@ lines: what was done, what's broken or unverified, and the next step.
 - Fixed a doc example in `editor/src/lib.rs` that failed `cargo test` (from session 24).
 
 **Unverified / limits**
-- The Windows build (Visual Studio compiler) was still running at commit time.
+- The Windows build (Visual Studio compiler) was still running at commit time. It
+  passed afterwards with no errors or warnings, but wasn't launched.
 - Not tried by hand in the editor: picking a C++ class in Details, playing.
 - C++ can't yet call `spawn`, `play_sound_with`, `set_vhs` or the widget functions.
 - The C++ is compiled into the Rust binaries; a game as its own DLL is C++ step 3.

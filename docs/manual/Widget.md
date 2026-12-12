@@ -11,7 +11,7 @@ Panels hold other elements and lay them out. The other elements show something.
 > Make and change widgets in the editor's **Widget Designer**: double-click a widget
 > in the Content Browser, or use **New widget** there.
 >
-> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): placing widgets in the level and on cameras, and for game code
+> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): widgets placed in the level, and for game code
 > `ctx.show_widget` and events sent to actors. Until then you show a widget from
 > your own Bevy code with `ShownWidget`, and read what its controls do as
 > `WidgetEvent`s.
@@ -252,6 +252,26 @@ fn fade_out_the_menu(mut players: Query<&mut WidgetPlayer>, menu: Single<Entity,
     }
 }
 ```
+
+## Over a security camera's picture
+
+A Security Camera placed in the level can have a widget drawn over its picture,
+so it shows on every TV tuned to that camera: a label, a warning, a frame. Choose
+it under **Details > Camera > Widget**. It's drawn in the editor too, without
+pressing Play, and when you save the widget in the designer the TV shows the new
+version within a second. Its animations that play at once play there.
+
+A camera's picture is small (144 lines at the normal sharpness), so a widget made
+for it is best given a smaller `design_height` (200 or so) to keep its text readable.
+
+In the level file it's the camera's `widget`, a path in `assets/`:
+
+```ron
+kind: Camera((fov: 70.0, width: 192, widget: Some("widgets/cctv.widget.ron"))),
+```
+
+**Unity:** a Screen Space - Camera canvas on a camera that renders to a texture ·
+**Unreal:** a widget drawn into a scene capture's render target
 
 ## ShownWidget
 

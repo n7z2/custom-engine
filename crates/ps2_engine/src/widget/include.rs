@@ -70,6 +70,9 @@ pub struct WidgetLibrary {
     /// By path in `assets/`, with when the file was changed (`None`: put in by
     /// code, not from a file).
     widgets: HashMap<String, (Option<SystemTime>, Widget)>,
+    /// Files that couldn't be read, with when they were changed, so each
+    /// mistake is told once.
+    failed: HashMap<String, Option<SystemTime>>,
 }
 
 impl WidgetLibrary {
@@ -88,7 +91,9 @@ impl WidgetLibrary {
                 Some(widget)
             }
             Err(e) => {
-                warn!("Widget: can't show {path} inside another: {e}");
+                if self.failed.insert(path.to_owned(), changed) != Some(changed) {
+                    warn!("Widget: can't read {path}: {e}");
+                }
                 None
             }
         }

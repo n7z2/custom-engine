@@ -41,8 +41,8 @@ Terms, as in Unreal:
 - [ ] Screen space: over the player's view
 - [ ] World space: a Widget object placed in the level, lit or glowing, with E
       clicking its buttons
-- [ ] On a camera: over a placed camera's picture
-- [ ] In the editor: placed and previewed without pressing Play
+- [x] On a camera: over a placed camera's picture
+- [ ] In the editor: placed and previewed without pressing Play (done for cameras)
 ## 4. Game code
 - [ ] `ctx.show_widget(&self.widget, WidgetSpace::Screen)` gives a handle;
       `ctx.hide_widget(handle)` (`CreateWidget` + `AddToViewport`)

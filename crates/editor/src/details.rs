@@ -29,6 +29,7 @@ struct Files {
     videos: Vec<String>,
     /// Names of the level's security cameras.
     cameras: Vec<String>,
+    widgets: Vec<String>,
 }
 
 pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
@@ -49,6 +50,7 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
         textures: content.files_of(ContentKind::Image),
         videos: content.files_of(ContentKind::Video),
         cameras: Vec::new(),
+        widgets: content.files_of(ContentKind::Widget),
     };
     let mut cameras = world.query::<(&Name, &LevelObject)>();
     files.cameras = cameras
@@ -566,7 +568,7 @@ impl Panel<'_> {
 
     fn camera(&mut self, object: &mut LevelObjectData) {
         let ObjectKind::Camera(camera) = &mut object.kind else { return };
-        self.section("Camera", "security cctv lens fov field of view resolution", |ui, _| {
+        self.section("Camera", "security cctv lens fov field of view resolution widget overlay", |ui, files| {
             let normal = SecurityCamera::default();
             grid(ui, "camera", |ui| {
                 field(ui, "Field of view", "Degrees from top to bottom; more sees more of the room", &mut camera.fov, &normal.fov, |ui, v| {
@@ -577,6 +579,9 @@ impl Panel<'_> {
                 });
                 field(ui, "Distance", "How far it sees", &mut camera.far, &normal.far, |ui, v| {
                     ui.add(number(v, 0.2, 1.0..=500.0).suffix(" m"));
+                });
+                field(ui, "Widget", "Drawn over its picture: a label, a clock, a warning", &mut camera.widget, &None, |ui, v| {
+                    file_picker(ui, "camera_widget", "None", v, &files.widgets);
                 });
             });
             ui.small("It looks along the blue arrow. Show it on a TV: TV > Camera.");

@@ -7,7 +7,8 @@ bad tracking, snow and scanlines, with "REC", a label, the date, a running clock
 and a battery written on top. For *DEADCAM*-style camcorder footage and security
 cameras.
 
-- **Security cameras** have it under **Details > Camera > VHS look**.
+- **Security cameras** have it under **Details > Camera > VHS look**. Writing of your own
+  over their picture is a widget: **Details > Camera > Widget** (see [Widget](Widget.md)).
 - **The player's view**: [`ctx.set_vhs`](ActorContext.md#set_vhs).
 - **Any other camera** in your own code: insert `Vhs(look)` on it.
 
