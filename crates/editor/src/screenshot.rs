@@ -15,7 +15,8 @@
 //!   instead, panels included.
 //!
 //! * `--folder "Meshes/Kitchen"` opens a folder in the Content Browser, and
-//!   `--select "Bedroom Door"` selects an object by name (both at frame 60).
+//!   `--select "Bedroom Door"` selects an object by name, `--open "Lights,Props"`
+//!   opens folders in the Outliner (all at frame 60).
 //!
 //! Bevy captures a frame before egui draws the panels. So for the whole window,
 //! what egui is about to draw is copied to a second target, which is captured.
@@ -116,6 +117,7 @@ struct AutoScreenshot {
     save_level: Option<PathBuf>,
     folder: Option<String>,
     select: Option<String>,
+    open: Option<String>,
 }
 
 impl AutoScreenshot {
@@ -131,6 +133,7 @@ impl AutoScreenshot {
             path: value_after("--ui-screenshot").or(value_after("--screenshot")).map(PathBuf::from),
             folder: value_after("--folder"),
             select: value_after("--select"),
+            open: value_after("--open"),
             save_level: value_after("--save-level").map(PathBuf::from),
             pick: value_after("--pick").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
@@ -188,6 +191,9 @@ fn auto_screenshot(
     if auto.elapsed == 60 {
         if let Some(folder) = &auto.folder {
             state.content.show(folder);
+        }
+        for folder in auto.open.iter().flat_map(|f| f.split(',')) {
+            state.outliner.open_folder(folder.trim());
         }
         if let Some(name) = &auto.select {
             // Several: "Fridge,Sofa".

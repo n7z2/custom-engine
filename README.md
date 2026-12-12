@@ -13,6 +13,12 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 
 ## The test level
 
+![The editor with the test level open](docs/images/editor.png)
+
+The editor: Outliner with the level's objects in folders, the level with the
+lights, sounds and the security camera shown as lines, Details of the selected
+sofa, and the Content Browser with pictures of the assets.
+
 `assets/levels/Apartment.level.ron`, which grows with each feature. Pictures
 straight from the engine at its default 960x672: per-vertex lighting baked by
 the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
@@ -25,8 +31,6 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Kitchen under a fluorescent strip | A security camera in the storage room, live on a monitor |
 | ![Bedroom](docs/images/apartment-bedroom.png) | ![Rain outside the window](docs/images/apartment-window.png) |
 | Bedroom by the bedside lamp | Night sky, clouds and rain outside the window |
-| ![Storage room](docs/images/apartment-storage.png) | |
-| The storage room, and something waiting in it | |
 
 ## What's in it
 

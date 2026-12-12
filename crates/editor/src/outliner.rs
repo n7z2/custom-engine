@@ -32,6 +32,13 @@ pub struct Outliner {
     reveal: bool,
 }
 
+impl Outliner {
+    /// Opens a folder, e.g. "Living Room".
+    pub fn open_folder(&mut self, folder: &str) {
+        self.open.insert(Node::Folder(folder.to_owned()));
+    }
+}
+
 #[derive(Clone)]
 struct Item {
     entity: Entity,
