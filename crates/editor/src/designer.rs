@@ -21,7 +21,10 @@ use bevy::{
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::{
     prelude::Ps2RenderTarget,
-    widget::{Align, Anchor, Element, ElementKind, Layout, Length, ShownWidget, TextLook, Widget, WidgetPart, WIDGET_EXTENSION},
+    widget::{
+        Align, Anchor, Change, Ease, Element, ElementKind, Layout, Length, ShownWidget, TextLook, Track, Widget,
+        WidgetAnimation, WidgetPart, WidgetPlayer, WIDGET_EXTENSION,
+    },
 };
 
 use crate::{
@@ -67,6 +70,12 @@ struct Design {
     /// Asking whether to save before closing.
     closing: bool,
     preview: Preview,
+    /// The animation shown in the Animations section.
+    animation: Option<usize>,
+    /// The animations playing in the preview.
+    playing: Vec<String>,
+    /// Play (`true`) or stop an animation in the preview.
+    play: Option<(String, bool)>,
 }
 
 /// What draws the preview: a camera with only the widget on it.
@@ -153,6 +162,7 @@ pub fn ui_designer(
     parts: Query<(Entity, &WidgetPart, &ComputedNode, &GlobalTransform, Option<&InheritedVisibility>)>,
     parents: Query<&ChildOf>,
     mut shown: Query<&mut ShownWidget>,
+    mut players: Query<&mut WidgetPlayer>,
 ) {
     let designer = &mut *designer;
     if let Some(path) = state.open_widget.take().or_else(|| designer.pending.take()) {
@@ -180,6 +190,10 @@ pub fn ui_designer(
         })
         .collect();
 
+    design.playing = match players.get(design.preview.shown) {
+        Ok(player) => design.widget.animations.iter().map(|a| a.name.clone()).filter(|n| player.is_playing(n)).collect(),
+        Err(_) => Vec::new(),
+    };
     let mut files = state.content.files_of(ContentKind::Widget);
     files.retain(|path| *path != design.path);
     let before = design.widget.clone();
@@ -200,7 +214,10 @@ pub fn ui_designer(
                 });
             });
             egui::SidePanel::right("designer_right").default_width(310.0).show_inside(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("designer_right_scroll").show(ui, |ui| details(ui, design, &files));
+                egui::ScrollArea::vertical().id_salt("designer_right_scroll").show(ui, |ui| {
+                    details(ui, design, &files);
+                    animations(ui, design);
+                });
             });
             egui::CentralPanel::default().show_inside(ui, |ui| preview(ui, design, &rects, viewport.0));
         });
@@ -245,6 +262,10 @@ pub fn ui_designer(
             design.unsaved = true;
             design.selected = design.selected.take().filter(|path| design.widget.get(path).is_some());
         }
+    }
+
+    if let (Some((name, on)), Ok(mut player)) = (design.play.take(), players.get_mut(design.preview.shown)) {
+        if on { player.play(&name) } else { player.stop(&name) }
     }
 
     // The preview follows.
@@ -324,6 +345,7 @@ fn open(
         old.preview.remove(commands, images, contexts);
     }
     let preview = Preview::spawn(commands, images, contexts, &widget, size);
+    let widget_has_none = widget.animations.is_empty();
     let selected = designer.select_name.take().and_then(|name| widget.find(&name));
     designer.design = Some(Design {
         path,
@@ -338,6 +360,9 @@ fn open(
         over_level: true,
         closing: false,
         preview,
+        animation: (!widget_has_none).then_some(0),
+        playing: Vec::new(),
+        play: None,
     });
 }
 
@@ -686,6 +711,138 @@ fn preview(ui: &mut egui::Ui, design: &mut Design, rects: &[PartRect], level: eg
 }
 
 // ---------------------------------------------------------------------------
+// Animations
+// ---------------------------------------------------------------------------
+
+/// The names given to the widget's elements, for tracks to change.
+fn part_names(widget: &Widget) -> Vec<String> {
+    fn walk(element: &Element, out: &mut Vec<String>) {
+        if !element.name.is_empty() && !out.contains(&element.name) {
+            out.push(element.name.clone());
+        }
+        element.children.iter().for_each(|child| walk(child, out));
+    }
+    let mut out = Vec::new();
+    walk(&widget.root, &mut out);
+    out
+}
+
+/// `base`, or with a number after it, such that no animation has that name.
+fn unique_animation(widget: &Widget, base: &str) -> String {
+    let taken = |name: &str| widget.animations.iter().any(|a| a.name == name);
+    std::iter::once(base.to_owned()).chain((2..).map(|n| format!("{base}{n}"))).find(|n| !taken(n)).unwrap_or_default()
+}
+
+fn animations(ui: &mut egui::Ui, design: &mut Design) {
+    let names = part_names(&design.widget);
+    let chosen_part = design.selected.as_ref().and_then(|p| design.widget.get(p)).map(|e| e.name.clone());
+    theme::section(ui, "Animations", |ui| {
+        if ui.button(format!("{}  New animation", icons::PLUS)).clicked() {
+            let name = unique_animation(&design.widget, "Animation");
+            design.widget.animations.push(WidgetAnimation { name, ..default() });
+            design.animation = Some(design.widget.animations.len() - 1);
+        }
+        for (i, animation) in design.widget.animations.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let playing = design.playing.contains(&animation.name);
+                let (icon, hint) = if playing { (icons::STOP, "Stop in the preview") } else { (icons::PLAY, "Play in the preview") };
+                if theme::icon_button(ui, icon, hint).clicked() {
+                    design.play = Some((animation.name.clone(), !playing));
+                }
+                let note = if animation.autoplay { "  (plays at once)" } else { "" };
+                if ui.selectable_label(design.animation == Some(i), format!("{}{note}", animation.name)).clicked() {
+                    design.animation = Some(i);
+                }
+            });
+        }
+        let Some(animation) = design.animation.and_then(|i| design.widget.animations.get_mut(i)) else { return };
+        ui.separator();
+        grid(ui, "designer_animation", |ui| {
+            text_field(ui, "Name", &mut animation.name, "");
+            field(ui, "Length", |ui| {
+                ui.add(egui::DragValue::new(&mut animation.length).speed(0.05).range(0.0..=600.0).suffix(" s"));
+            });
+            field(ui, "Loops", |ui| {
+                ui.checkbox(&mut animation.looping, "");
+            });
+            field(ui, "Plays at once", |ui| {
+                ui.checkbox(&mut animation.autoplay, "").on_hover_text("When the widget is shown");
+            });
+        });
+        let mut gone = None;
+        for (t, track) in animation.tracks.iter_mut().enumerate() {
+            ui.separator();
+            grid(ui, &format!("designer_track_{t}"), |ui| track_fields(ui, t, track, &names));
+            if ui.button(format!("{}  Remove track", icons::TRASH)).clicked() {
+                gone = Some(t);
+            }
+        }
+        if let Some(t) = gone {
+            animation.tracks.remove(t);
+        }
+        ui.separator();
+        let mut delete = false;
+        ui.horizontal(|ui| {
+            if ui.button(format!("{}  Add track", icons::PLUS)).on_hover_text("For the chosen element").clicked() {
+                let part = chosen_part.clone().or_else(|| names.first().cloned()).unwrap_or_default();
+                animation.tracks.push(Track { part, ..default() });
+            }
+            delete = ui.button(format!("{}  Delete animation", icons::TRASH)).clicked();
+        });
+        if delete {
+            let i = design.animation.take().unwrap_or_default();
+            design.widget.animations.remove(i);
+        }
+    });
+}
+
+fn track_fields(ui: &mut egui::Ui, t: usize, track: &mut Track, names: &[String]) {
+    field(ui, "Part", |ui| {
+        egui::ComboBox::from_id_salt(("designer_track_part", t)).selected_text(track.part.as_str()).show_ui(ui, |ui| {
+            for name in names {
+                ui.selectable_value(&mut track.part, name.clone(), name);
+            }
+        });
+    });
+    field(ui, "Change", |ui| {
+        let mut which = match track.change {
+            Change::Blink { .. } => 0,
+            Change::Fade { .. } => 1,
+            Change::Move { .. } => 2,
+        };
+        let was = which;
+        choose(ui, &format!("designer_track_change_{t}"), &mut which, &[(0, "Blink"), (1, "Fade"), (2, "Move")]);
+        if which != was {
+            track.change = match which {
+                0 => Change::Blink { every: 1.0, shown: 0.5 },
+                1 => Change::Fade { from: 1.0, to: 0.0 },
+                _ => Change::Move { from: [0.0, 0.0], to: [50.0, 0.0] },
+            };
+        }
+    });
+    match &mut track.change {
+        Change::Blink { every, shown } => {
+            field(ui, "Every", |ui| {
+                ui.add(egui::DragValue::new(every).speed(0.05).range(0.01..=60.0).suffix(" s"));
+            });
+            field(ui, "Shown for", |ui| amount(ui, shown));
+        }
+        Change::Fade { from, to } => {
+            field(ui, "From", |ui| amount(ui, from));
+            field(ui, "To", |ui| amount(ui, to));
+        }
+        Change::Move { from, to } => {
+            field(ui, "From", |ui| pair(ui, from));
+            field(ui, "To", |ui| pair(ui, to));
+        }
+    }
+    if !matches!(track.change, Change::Blink { .. }) {
+        let eases = [(Ease::Linear, "Even"), (Ease::In, "Slow start"), (Ease::Out, "Slow end"), (Ease::InOut, "Slow both")];
+        field(ui, "Ease", |ui| choose(ui, &format!("designer_track_ease_{t}"), &mut track.ease, &eases));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Details
 // ---------------------------------------------------------------------------
 
@@ -968,6 +1125,15 @@ mod tests {
         // A part three steps inside the battery's own widget.
         assert_eq!(known(&widget, &[1, 0, 2, 1]), [1]);
         assert_eq!(known(&widget, &[0, 0]), [0, 0]);
+    }
+
+    #[test]
+    fn animations_and_parts_get_names() {
+        let mut widget = widget();
+        assert_eq!(part_names(&widget), ["Root", "Row", "Label"]);
+        assert_eq!(unique_animation(&widget, "Blink"), "Blink");
+        widget.animations.push(WidgetAnimation { name: "Blink".into(), ..default() });
+        assert_eq!(unique_animation(&widget, "Blink"), "Blink2");
     }
 
     #[test]

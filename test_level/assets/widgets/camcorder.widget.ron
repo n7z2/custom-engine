@@ -1,5 +1,5 @@
 // The writing of a camcorder's viewfinder: label, REC, clock, date, and the
-// battery, which is a widget of its own (battery.widget.ron).
+// battery, which is a widget of its own (battery.widget.ron). The red dot blinks.
 // Sizes are in pixels of a 480-line picture.
 (
     design_height: 480.0,
@@ -50,4 +50,14 @@
             ),
         ],
     ),
+    animations: [
+        // The red dot blinks while recording, as on a real camcorder.
+        (
+            name: "RecBlink",
+            length: 1.0,
+            looping: true,
+            autoplay: true,
+            tracks: [(part: "RecDot", change: Blink(every: 1.0, shown: 0.6))],
+        ),
+    ],
 )

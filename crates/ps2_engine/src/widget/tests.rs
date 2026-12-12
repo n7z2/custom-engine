@@ -22,7 +22,7 @@ fn sample() -> Widget {
         .with_layout(Layout::sized(40.0, 10.0));
     let root = Element::new("Root", ElementKind::Canvas)
         .with_children([corner, bar, text("Label", "CAM 1").with_layout(Layout::at(Anchor::TopLeft, [10.0, 10.0]))]);
-    Widget { design_height: 480.0, root }
+    Widget { design_height: 480.0, root, ..default() }
 }
 
 /// An app that runs widgets without a graphics card, and a camera drawing a
@@ -462,4 +462,117 @@ fn shown_widgets_build_what_they_hold() {
     app.update();
     let cell = part(&mut app, "Cell2");
     assert_eq!(app.world().get::<WidgetPart>(cell).unwrap().path, [0, 0, 0, 1]);
+}
+
+// --- Part 4b: animations ---
+
+fn animated() -> Widget {
+    let mut widget = sample();
+    let fade = WidgetAnimation {
+        name: "FadeOut".into(),
+        length: 1.0,
+        tracks: vec![Track { part: "Corner".into(), change: Change::Fade { from: 1.0, to: 0.0 }, ease: Ease::Linear }],
+        ..default()
+    };
+    let blink = WidgetAnimation {
+        name: "Blink".into(),
+        looping: true,
+        autoplay: true,
+        tracks: vec![Track { part: "Dot".into(), change: Change::Blink { every: 1.0, shown: 0.5 }, ..default() }],
+        ..default()
+    };
+    let slide = WidgetAnimation {
+        name: "Slide".into(),
+        length: 2.0,
+        tracks: vec![Track { part: "Label".into(), change: Change::Move { from: [0.0, 0.0], to: [100.0, 0.0] }, ..default() }],
+        ..default()
+    };
+    widget.animations = vec![fade, blink, slide];
+    widget
+}
+
+/// Each update moves time on by `step` seconds.
+fn timed_app(step: f32) -> (App, Entity, Entity) {
+    let (mut app, camera) = app(480);
+    let step = std::time::Duration::from_secs_f32(step);
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step));
+    let shown = app.world_mut().spawn(ShownWidget { widget: animated(), camera }).id();
+    app.update(); // the first update has no time
+    (app, camera, shown)
+}
+
+fn play(app: &mut App, shown: Entity, name: &str) {
+    app.world_mut().get_mut::<WidgetPlayer>(shown).unwrap().play(name);
+}
+
+#[test]
+fn tracks_blink_fade_and_move() {
+    let widget = animated();
+    let [fade, blink, slide] = [&widget.animations[0], &widget.animations[1], &widget.animations[2]];
+    assert_eq!(fade.opacity(&fade.tracks[0], 0.25), Some(0.75));
+    assert_eq!(fade.opacity(&fade.tracks[0], 3.0), Some(0.0), "held at the end");
+    assert_eq!(blink.opacity(&blink.tracks[0], 1.2), Some(1.0));
+    assert_eq!(blink.opacity(&blink.tracks[0], 1.7), Some(0.0));
+    assert_eq!(slide.offset(&slide.tracks[0], 1.0), Some(Vec2::new(50.0, 0.0)));
+    assert_eq!(slide.opacity(&slide.tracks[0], 1.0), None);
+    assert_eq!(Ease::InOut.apply(0.5), 0.5);
+    assert!(Ease::In.apply(0.5) < 0.5 && Ease::Out.apply(0.5) > 0.5);
+
+    let text = ron::ser::to_string(&widget).unwrap();
+    assert_eq!(Widget::from_ron(&text).unwrap(), widget);
+}
+
+#[test]
+fn autoplay_animations_start_when_shown() {
+    let (app, _, shown) = timed_app(0.25);
+    let player = app.world().get::<WidgetPlayer>(shown).unwrap();
+    assert!(player.is_playing("Blink"));
+    assert!(!player.is_playing("FadeOut"));
+}
+
+#[test]
+fn fading_reaches_inside_and_goes_back() {
+    let (mut app, _, shown) = timed_app(0.25);
+    app.world_mut().get_mut::<WidgetPlayer>(shown).unwrap().stop("Blink");
+    play(&mut app, shown, "FadeOut");
+    app.update();
+    app.update();
+    // Half a second in: the dot inside the corner is half as solid.
+    let dot = part(&mut app, "Dot");
+    let alpha = |app: &App| app.world().get::<BackgroundColor>(dot).unwrap().0.alpha();
+    assert!((alpha(&app) - 0.5).abs() < 0.01, "{}", alpha(&app));
+    let rec = part(&mut app, "Rec");
+    let text = app.world().get::<TextColor>(rec).unwrap().0.alpha();
+    assert!((text - 0.5).abs() < 0.01, "{text}");
+
+    for _ in 0..4 {
+        app.update();
+    }
+    assert_eq!(alpha(&app), 0.0, "held at the end");
+    app.world_mut().get_mut::<WidgetPlayer>(shown).unwrap().stop("FadeOut");
+    app.update();
+    assert_eq!(alpha(&app), 1.0, "as it was");
+}
+
+#[test]
+fn moving_shifts_a_part_and_looping_starts_again() {
+    let (mut app, _, shown) = timed_app(0.25);
+    play(&mut app, shown, "Slide");
+    app.update();
+    app.update();
+    let label = part(&mut app, "Label");
+    assert_eq!(app.world().get::<Node>(label).unwrap().left, Val::Px(25.0), "half a second of two");
+    app.world_mut().get_mut::<WidgetPlayer>(shown).unwrap().stop_all();
+    app.update();
+    assert_eq!(app.world().get::<Node>(label).unwrap().left, Val::Auto);
+
+    // Blink loops over one second.
+    play(&mut app, shown, "Blink");
+    let times: Vec<f32> = (0..4)
+        .map(|_| {
+            app.update();
+            app.world().get::<WidgetPlayer>(shown).unwrap().time("Blink").unwrap()
+        })
+        .collect();
+    assert_eq!(times, [0.25, 0.5, 0.75, 0.0]);
 }

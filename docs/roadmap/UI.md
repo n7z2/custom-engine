@@ -35,7 +35,7 @@ Terms, as in Unreal:
       game's resolution. *Not yet: dragging elements around in the picture itself
       (they move by their offset in Details).*
 - [x] Widgets inside widgets (a "Battery" widget used in a "Camcorder" widget)
-- [ ] Simple animations made in the designer: blink, fade, move, played from code
+- [x] Simple animations made in the designer: blink, fade, move, played from code
       (Unreal: widget animations)
 ## 3. Where widgets show
 - [ ] Screen space: over the player's view

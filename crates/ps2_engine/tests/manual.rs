@@ -1,7 +1,7 @@
 //! The examples in `docs/manual`, so they keep compiling and doing what the
 //! manual says. When a page changes, change this too.
 
-use bevy::prelude::*;
+use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use ps2_engine::{
     prelude::*,
     testing::{floor, run, test_app_with},
@@ -222,6 +222,22 @@ fn the_widget_examples_work() {
     let whole = camcorder.expanded(&mut |path| (path == "widgets/battery.widget.ron").then(|| battery.clone()));
     assert!(whole.find("Cell3").is_some());
     app.world_mut().resource_mut::<WidgetLibrary>().insert("widgets/battery.widget.ron", battery);
+
+    // Animations: the widget playing them is the ShownWidget's entity.
+    fn fade_out_the_menu(mut players: Query<&mut WidgetPlayer>, menu: Single<Entity, With<ShownWidget>>) {
+        if let Ok(mut player) = players.get_mut(*menu) {
+            player.play("FadeOut");
+        }
+    }
+    let menu = Widget::from_ron(
+        r#"(root: (kind: Canvas), animations: [(name: "FadeOut", tracks: [(part: "Root", change: Fade(from: 1.0, to: 0.0))])])"#,
+    )
+    .unwrap();
+    let shown_menu = app.world_mut().spawn(ShownWidget { widget: menu, camera }).id();
+    app.update();
+    app.world_mut().run_system_once(fade_out_the_menu).unwrap();
+    assert!(app.world().get::<WidgetPlayer>(shown_menu).unwrap().is_playing("FadeOut"));
+    app.world_mut().entity_mut(shown_menu).despawn();
 
     // WidgetEvent: the keypad example.
     #[derive(Resource, Default)]

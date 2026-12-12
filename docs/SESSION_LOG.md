@@ -5,6 +5,41 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 26, widget animations (item 7, part 4b)
+
+**Done**
+- `widget/anim.rs`: `WidgetAnimation` (name, length, loops, plays at once) with
+  tracks that change named parts. A part can blink, fade from one opacity to another
+  (with everything inside it), or move from one offset to another, with four eases.
+  Kept in the widget file under `animations`.
+- `WidgetPlayer` on each `ShownWidget`: `play`, `stop`, `stop_all`, `is_playing`,
+  `time`. It starts with the autoplay animations. Stopping puts the colours and
+  places back as they were.
+- Designer: an **Animations** section (new, choose, name, length, loops, plays at
+  once, tracks with part, change and ease, Play and Stop in the preview).
+- Apartment: the camcorder's red dot blinks with a widget animation (`RecBlink`).
+- Manual: "Animations" in `Widget.md`, with the example in `tests/manual.rs`.
+  137 tests pass. Widget step 2 is done.
+- **Checked on the real graphics card (Windows):** text whose colour changes at run
+  time draws correctly. A test widget showed text faded to 30 %, text faded in from
+  nothing, a panel at 50 % and a blinking REC (on in one picture, off in the next),
+  with no black boxes. So the problem session 20 saw was WSL's software drawing,
+  not Bevy.
+- Pictures of the designer with the camcorder open: the RecBlink animation and its
+  track look right, and the Stop button shows it's playing.
+
+**Unverified / limits**
+- Play and Stop, and editing tracks in the designer, weren't tried by hand. The
+  engine side has tests.
+- Renaming an element doesn't rename the tracks that name it.
+- A fading button goes back to its own colours when the mouse goes over it: the
+  hover colours aren't faded.
+- `vhs.rs` still blinks its own dot. That goes with step 6.
+
+**Next**
+- Item 7, part 5: widget step 3, where widgets show. A Widget object placed in the
+  level (world space), and over a placed camera's picture.
+
 ## 2026-12-12: Session 25, widgets inside widgets (item 7, part 4a)
 
 **Done**

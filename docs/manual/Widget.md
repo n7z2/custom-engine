@@ -11,7 +11,7 @@ Panels hold other elements and lay them out. The other elements show something.
 > Make and change widgets in the editor's **Widget Designer**: double-click a widget
 > in the Content Browser, or use **New widget** there.
 >
-> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): animations, placing widgets in the level and on cameras, and for game code
+> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): placing widgets in the level and on cameras, and for game code
 > `ctx.show_widget` and events sent to actors. Until then you show a widget from
 > your own Bevy code with `ShownWidget`, and read what its controls do as
 > `WidgetEvent`s.
@@ -51,6 +51,7 @@ Colours are `(red, green, blue, alpha)` from 0 to 1.
 |---|---|---|
 | `design_height` | `f32` | The picture height that sizes are made for. 480 by default |
 | `root` | `Element` | Always fills the picture. Usually a `Canvas` |
+| `animations` | `Vec<WidgetAnimation>` | Parts that blink, fade or move (below) |
 
 | Syntax | What it does |
 |---|---|
@@ -191,6 +192,65 @@ itself is left out, with a warning.
 let camcorder = Widget::load(&asset_root().join("widgets/camcorder.widget.ron"))?;
 let whole = camcorder.expanded(&mut |path| Widget::load(&asset_root().join(path)).ok());
 assert!(whole.find("Cell3").is_some()); // from battery.widget.ron
+```
+
+## Animations
+
+Parts of a widget that blink, fade or move over a few seconds. You make them in the
+designer's **Animations** section and play them by name.
+
+**Unity:** an Animator on a Canvas · **Unreal:** UMG widget animations
+
+```ron
+animations: [
+    (
+        name: "RecBlink",
+        length: 1.0,
+        looping: true,
+        autoplay: true,
+        tracks: [(part: "RecDot", change: Blink(every: 1.0, shown: 0.6))],
+    ),
+],
+```
+
+### WidgetAnimation
+
+| Field | Type | What it does |
+|---|---|---|
+| `name` | `String` | To play it by |
+| `length` | `f32` | Seconds |
+| `looping` | `bool` | Starts again at the end. Otherwise it stays as it ends until stopped |
+| `autoplay` | `bool` | Plays as soon as the widget is shown |
+| `tracks` | `Vec<Track>` | What it changes |
+
+### Track
+
+| Field | Type | What it does |
+|---|---|---|
+| `part` | `String` | The `name` of the elements it changes. Parts of a widget shown inside count too |
+| `change` | `Change` | `Blink(every, shown)`: shown for the first `shown` part (0 to 1) of every `every` seconds, else gone. `Fade(from, to)`: opacity from one to the other, 1 solid and 0 gone. The part and everything inside it fade. `Move(from, to)`: shifted from where its panel put it, in design pixels, without moving anything else |
+| `ease` | `Ease` | `Linear`, `In` (starts slowly), `Out` (ends slowly), `InOut` |
+
+### WidgetPlayer
+
+A component the engine puts on each `ShownWidget`, with its autoplay animations
+already playing.
+
+| Syntax | What it does |
+|---|---|
+| `player.play(name)` | Plays it from the start (`PlayAnimation`) |
+| `player.stop(name)` | Stops it and puts its parts back as they were |
+| `player.stop_all()` | Stops them all |
+| `player.is_playing(name) -> bool` | Playing, or ended and holding its last moment |
+| `player.time(name) -> Option<f32>` | Seconds into it |
+
+**Example**
+```rust
+fn fade_out_the_menu(mut players: Query<&mut WidgetPlayer>, menu: Single<Entity, With<ShownWidget>>) {
+    if let Ok(mut player) = players.get_mut(*menu) {
+        player.play("FadeOut");
+    }
+}
 ```
 
 ## ShownWidget

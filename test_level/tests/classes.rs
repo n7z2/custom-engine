@@ -274,4 +274,10 @@ fn every_widget_loads() {
     let camcorder = Widget::load(&dir.join("camcorder.widget.ron")).unwrap();
     let whole = camcorder.expanded(&mut |path| Widget::load(&asset_root().join(path)).ok());
     assert!(whole.find("Cell3").is_some());
+    // Every animation track changes a part that's there.
+    for animation in &camcorder.animations {
+        for track in &animation.tracks {
+            assert!(whole.find(&track.part).is_some(), "{} changes {}", animation.name, track.part);
+        }
+    }
 }
