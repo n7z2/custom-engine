@@ -69,3 +69,15 @@ Unreal's First Person template:
   game that's sold.
 - Each is credited in a `CREDITS.md` in its folder, with where it came from and its
   licence.
+
+## 8. The instruction manual is kept up to date
+
+[docs/manual](manual/README.md) is the reference for every function game code can
+call, like Unreal's C++ API reference.
+
+- A function or type game code can use isn't done until it has an entry there:
+  its syntax, what it does and gives back, an example, and the closest thing in
+  Unity and Unreal.
+- When a function changes or goes away, its entry changes in the same commit.
+- The examples are copied into `crates/game/tests/manual.rs`, so they're checked
+  to compile and work on every `cargo test`.

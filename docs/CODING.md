@@ -80,7 +80,8 @@ objects.
 
 ## What an actor can do
 
-All of it goes through `ctx`:
+All of it goes through `ctx`. The [instruction manual](manual/README.md) has each
+function with its syntax and an example:
 
 | | |
 |---|---|

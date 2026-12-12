@@ -13,6 +13,9 @@ lines: what was done, what's broken or unverified, and the next step.
 - `docs/RULES.md`, agreed with the user: nothing in a level hard-coded; engine, editor
   and game separate like Unreal; the Apartment built like a real game; tested;
   checked by eye; PS2 look; credited assets. Linked from CLAUDE.md.
+- `docs/manual/`: instruction manual (Actor, ActorContext, Characters, Sound), each
+  function with syntax, example and Unity / Unreal name. Rule 8 keeps it up to date;
+  `crates/game/tests/manual.rs` checks its examples.
 - `roadmap/GAME_CODE.md`: Unity / Unreal style functions for game code (tags,
   prefabs, timers, ray casts, forces, callbacks, camera, text, saving, debug tools).
   "Next up" item 6.

@@ -1,0 +1,100 @@
+# Characters
+
+`Pawn`, `Character`, `PlayerController`, in `use ps2_engine::prelude::*`
+
+Three layers, each built on the one before, like in Unreal:
+
+| Here | What it is | Unreal | Unity |
+|---|---|---|---|
+| `Pawn` | Something that can be told where to go and look | `APawn` | |
+| `Character` | A pawn with a capsule that walks, climbs steps, jumps and pushes props | `ACharacter` + `UCharacterMovementComponent` | `CharacterController` |
+| `PlayerController` | Reads keyboard and mouse into a pawn, holds the camera | `APlayerController` | |
+
+A monster is a class that requires `Character`; it then walks with
+[`ctx.walk`](ActorContext.md#walk) or by setting its `Pawn`.
+
+```rust
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+#[require(Character)]
+pub struct Stalker { /* … */ }
+```
+
+Change settings in `begin_play` or any time with
+[`ctx.get_mut`](ActorContext.md#get_mut):
+
+```rust
+let me = ctx.entity();
+if let Some(mut character) = ctx.get_mut::<Character>(me) {
+    character.walk_speed = 4.0;
+}
+```
+
+## Pawn
+
+`#[derive(Component, Default)]`. What to do this frame; the `Character` (or your
+own code) carries it out.
+
+| Field | Type | What it does |
+|---|---|---|
+| `movement` | `Vec3` | Where to walk, in world space. Length 0 to 1 is part of full speed |
+| `run` | `bool` | Use `run_speed` instead of `walk_speed` |
+| `jump` | `bool` | Set to jump; cleared once handled |
+| `yaw` | `f32` | Where it looks, sideways, in radians. 0 is -Z |
+| `pitch` | `f32` | Where it looks, up and down, in radians |
+
+**Example**
+```rust
+let me = ctx.entity();
+if let Some(mut pawn) = ctx.get_mut::<Pawn>(me) {
+    pawn.run = true;
+    pawn.jump = true;
+}
+```
+
+**Unreal:** `AddMovementInput`, `Jump()`, `AddControllerYawInput`
+
+## Character
+
+Requires `Pawn`. All sizes in metres, speeds in metres per second.
+
+| Field | Type | What it does |
+|---|---|---|
+| `walk_speed` | `f32` | |
+| `run_speed` | `f32` | |
+| `face_movement` | `bool` | Turns to face where it walks; otherwise faces `Pawn::yaw` |
+| `turn_speed` | `f32` | How fast it turns to face where it walks |
+| `radius` | `f32` | Of the capsule |
+| `height` | `f32` | Of the capsule |
+| `eye_height` | `f32` | Where it sees from, for [`can_see`](ActorContext.md#can_see) |
+| `step_height` | `f32` | Tallest ledge walked up without jumping |
+| `max_slope_degrees` | `f32` | Steeper is a wall |
+| `jump_height` | `f32` | |
+| `gravity` | `f32` | |
+| `push_force` | `f32` | How hard it pushes physics props, in newtons |
+| `step_volume` | `f32` | Loudness of its footsteps; the floor decides the sound |
+
+**Unreal:** `MaxWalkSpeed`, `CapsuleRadius`, `MaxStepHeight`, `WalkableFloorAngle`, `JumpZVelocity`
+
+## PlayerController
+
+Marks the character the player controls; there's one, the **Player** object
+placed in the level. Find it with [`ctx.player()`](ActorContext.md#player).
+
+| Field | Type | What it does |
+|---|---|---|
+| `view` | `ViewMode` | `ViewMode::FirstPerson` or `ViewMode::ThirdPerson` |
+| `distance` | `f32` | Camera distance in third person |
+| `mouse_sensitivity` | `f32` | |
+| `reach` | `f32` | How far away things can be used with E |
+
+**Example**
+```rust
+if let Some(player) = ctx.player() {
+    if let Some(mut controller) = ctx.get_mut::<PlayerController>(player) {
+        controller.view = ViewMode::ThirdPerson;
+    }
+}
+```
+
+**Unreal:** `APlayerController`, `SpringArm->TargetArmLength`

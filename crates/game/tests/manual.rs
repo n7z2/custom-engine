@@ -1,0 +1,139 @@
+//! The examples in `docs/manual`, so they keep compiling and doing what the
+//! manual says. When a page changes, change this too.
+
+use bevy::prelude::*;
+use ps2_engine::{
+    prelude::*,
+    testing::{floor, run, test_app_with},
+};
+use serde::{Deserialize, Serialize};
+
+/// Uses every example from Actor.md and ActorContext.md.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+#[require(Character)]
+struct Example {
+    on: bool,
+    door: String,
+    radio: String,
+    /// Sound file or folder.
+    knock_sound: String,
+    whisper: String,
+    scream: String,
+    #[serde(skip)]
+    events: Vec<String>,
+    #[serde(skip)]
+    spawned: Option<Entity>,
+}
+
+impl Actor for Example {
+    fn begin_play(&mut self, ctx: &mut ActorContext) {
+        ctx.after(0.2, "scare");
+
+        // ActorContext.md: spawn
+        let kind = ObjectKind::Mannequin;
+        let at = Transform::from_translation(ctx.position() + Vec3::X);
+        let ghost = ctx.spawn(&LevelObjectData::new("Ghost", at, kind));
+        self.spawned = Some(ghost);
+    }
+
+    fn tick(&mut self, ctx: &mut ActorContext) {
+        // Actor.md: tick
+        let mut t = ctx.transform();
+        t.rotate_y(1.0 * ctx.dt());
+        ctx.set_transform(t);
+
+        // ActorContext.md
+        let _glow = (ctx.time() * 3.0).sin() * 0.5 + 0.5;
+        if ctx.key_pressed(KeyCode::KeyQ) || ctx.key_just_pressed(KeyCode::KeyQ) {}
+        if let Some(door) = ctx.find(&self.door) {
+            ctx.send(door, "open");
+        }
+        let other = ctx.entity();
+        let speed = ctx.get::<Character>(other).map_or(0.0, |c| c.walk_speed);
+        assert!(speed > 0.0);
+        let me = ctx.entity();
+        if let Some(mut character) = ctx.get_mut::<Character>(me) {
+            character.walk_speed = 4.0;
+        }
+        if let Some(player) = ctx.player() {
+            if ctx.distance_to(player) < 2.0 {
+                ctx.send(ctx.entity(), "too_close");
+            }
+        }
+        if let Some(at) = ctx.player().and_then(|p| ctx.position_of(p)) {
+            ctx.walk_to(at, 1.2);
+        }
+        if ctx.seen_by_player() {
+            ctx.walk(Vec3::ZERO);
+        }
+        if let Some(radio) = ctx.find(&self.radio) {
+            ctx.start_sound(radio);
+            ctx.stop_sound(radio, 1.0);
+        }
+        let _ = ctx.can_see(me);
+    }
+
+    fn interact(&mut self, ctx: &mut ActorContext, _by: Entity) {
+        ctx.play_sound(&self.knock_sound);
+        ctx.after(2.0, "close_again");
+        let mut sound = SoundSource::once(&self.whisper);
+        sound.volume = 0.5;
+        sound.bus = SoundBus::Voice;
+        ctx.play_sound_with(sound, SoundPlace::Everywhere);
+
+        // Characters.md
+        let me = ctx.entity();
+        if let Some(mut pawn) = ctx.get_mut::<Pawn>(me) {
+            pawn.run = true;
+            pawn.jump = true;
+        }
+        if let Some(player) = ctx.player() {
+            if let Some(mut controller) = ctx.get_mut::<PlayerController>(player) {
+                controller.view = ViewMode::ThirdPerson;
+            }
+        }
+    }
+
+    fn prompt(&self) -> Option<String> {
+        Some(if self.on { "Close" } else { "Open" }.into())
+    }
+
+    fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
+        self.events.push(event.to_owned());
+        match event {
+            "lights_off" => self.on = false,
+            "scare" => {
+                ctx.play_sound(&self.scream);
+                if let Some(ghost) = self.spawned.take() {
+                    ctx.destroy(ghost);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn the_manual_examples_work() {
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<Example>();
+    });
+    spawn_object(app.world_mut(), &floor());
+    let object = LevelObjectData::new("Example", Transform::from_xyz(0.0, 0.0, 0.0), ObjectKind::Mannequin)
+        .with_actor(ActorData::new("Example"));
+    let example = spawn_object(app.world_mut(), &object);
+    run(&mut app, 0.5);
+
+    let world = app.world_mut();
+    let events = &world.get::<Example>(example).expect("the class runs").events;
+    assert!(events.iter().any(|e| e == "scare"), "after() came back: {events:?}");
+    assert_eq!(world.get::<Character>(example).unwrap().walk_speed, 4.0, "get_mut changed it");
+    let ghosts = world
+        .query::<(&Name, Has<bevy::ecs::entity_disabling::Disabled>)>()
+        .iter(world)
+        .filter(|(n, _)| n.as_str() == "Ghost")
+        .map(|(_, disabled)| disabled)
+        .collect::<Vec<_>>();
+    assert_eq!(ghosts, [true], "spawned, then destroyed");
+}

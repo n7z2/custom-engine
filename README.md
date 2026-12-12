@@ -7,6 +7,8 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 *The Gretlow Tapes*, with an old school look.
 
 * **[`docs/CODING.md`](docs/CODING.md)**: how to write your game's classes
+* **[`docs/manual`](docs/manual/README.md)**: instruction manual, every function
+  your game code can call, with examples
 * **[`docs/FEATURE_COMPLETE.md`](docs/FEATURE_COMPLETE.md)**: what's done and
   what's missing for such a game
 * **[`docs/ROADMAP.md`](docs/ROADMAP.md)**: what's next
