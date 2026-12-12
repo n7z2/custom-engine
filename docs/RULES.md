@@ -41,9 +41,9 @@ effects.
 The Apartment is built the way someone using the engine would build theirs, like
 Unreal's First Person template:
 
-- Its things are real assets from `assets/` placed in the editor (rule 1).
-- What happens in it (doors, the Stalker, scares) is classes in `crates/game`,
-  using engine functions only (rule 2).
+- Its things are real assets from its own assets folder placed in the editor (rule 1).
+- What happens in it (doors, the Stalker, scares) is its own classes, using engine
+  functions only (rule 2), all in its own folder (rule 9).
 
 ## 4. Every feature is tested and in the Apartment
 
@@ -81,3 +81,26 @@ call, like Unreal's C++ API reference.
 - When a function changes or goes away, its entry changes in the same commit.
 - The examples are copied into `crates/game/tests/manual.rs`, so they're checked
   to compile and work on every `cargo test`.
+
+## 9. The test level lives in its own folder
+
+The engine must not know the test level exists. Everything that belongs to the
+Apartment is in `test_level/`, like a game project next to the engine in Unreal:
+
+```
+test_level/
+  src/        the test level's classes (Door, Stalker, the camcorder…), a crate that
+              only uses engine functions
+  assets/     its meshes, textures, sounds, videos, levels, prefabs, shaders, widgets
+```
+
+- `crates/ps2_engine` and `crates/editor` never name a test level file, class or
+  asset. Deleting `test_level/` must leave an engine and editor that still build,
+  run and pass their tests.
+- Any look or behaviour of one game (a VHS overlay, a door, a monster) is built in
+  its folder from engine functions. The engine only has general building blocks:
+  render a camera into a picture, run a screen shader, show a widget.
+- If building something in `test_level/` needs a function the engine lacks, the
+  engine gets that function (rule 2), not a special case for the test level.
+- The engine may ship a few general assets of its own (fallback textures, a
+  default font, the default HUD widget), kept apart from any game's.

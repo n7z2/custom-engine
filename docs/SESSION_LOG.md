@@ -25,7 +25,10 @@ lines: what was done, what's broken or unverified, and the next step.
 - `ctx.set_vhs` on the player's view not tried while playing by hand.
 
 **Next**
-- Game code 1 to 3: tags, prefabs from code, timers, ray casts, forces, callbacks.
+- Decided with the user afterwards: rule 9 (test level in `test_level/`, with its own
+  code and assets; the engine never mentions it) and `roadmap/UI.md` (UE-style
+  widgets, post-process shaders). Next up is moving the test level (item 6), then
+  widgets, which replace `render/vhs.rs` (item 7).
 
 ## 2026-12-12: Session 19, README pictures, rules, game code plan
 
