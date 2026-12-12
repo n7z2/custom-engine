@@ -12,6 +12,7 @@ plan with numbered steps:
 | [Game code](roadmap/GAME_CODE.md) | actors, events, timers; Unity / Unreal style functions next |
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
 | [Cameras and video](roadmap/CAMERAS.md) | security cameras on TVs, VHS look |
+| [Cutscenes and story scenes](roadmap/CINEMATICS.md) | nothing yet |
 | [Rendering](roadmap/RENDERING.md) | light and PS2 look |
 | [Editor](roadmap/EDITOR.md) | select several, hide, undo, autosave; prefabs started |
 | [Object settings](roadmap/OBJECTS.md) | physics, collision, material, shape |

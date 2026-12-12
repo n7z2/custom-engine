@@ -11,6 +11,7 @@ Goal: the PS2 look with control over every light.
 - [ ] Character shadows projected on the floor
 ## 2. Surfaces
 - [x] Textures with mipmaps, tiling, glow
+- [ ] Smooth texture filtering as well as blocky: a switch for the whole game and per material (the Xbox / PC look of 2005, like *Indigo Prophecy*)
 - [ ] Material settings in the editor: texture, tint, tiling, glow, transparency
 - [ ] Sphere-map reflections, wet floors
 - [ ] Decals: blood, dirt, posters

@@ -7,6 +7,9 @@ Goal: something that hunts you believably.
 - [ ] Idle, walk, run blended by speed
 - [ ] One-off animations from code and events: attack, open door
 - [ ] Footsteps at the moment the foot lands
+- [ ] Face animation: shape keys made in Blender (blinks, expressions) imported and played
+- [ ] Lip sync: mouth shapes keyed in Blender, or made from a voice line's sound
+- [ ] Eyes and head that look at things
 ## 2. Finding the way
 - [ ] Navigation mesh made from the level, shown in the editor
 - [ ] Walk around obstacles, open doors
