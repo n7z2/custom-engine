@@ -28,6 +28,8 @@ pub struct WidgetRoot {
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct WidgetPart {
     pub name: String,
+    /// Where it is in the widget (see [`Widget::get`]).
+    pub path: Vec<usize>,
 }
 
 /// A copy of text drawn behind it, making its outline.
@@ -80,7 +82,7 @@ pub fn build_widget(commands: &mut Commands, assets: &AssetServer, widget: &Widg
     };
     commands.entity(root).insert((WidgetRoot { camera, height }, all, UiTargetCamera(camera), Pickable::IGNORE));
     let mut builder = Builder { commands, assets, scale: widget.scale(height), root };
-    builder.element(&widget.root, root, Slot::Root);
+    builder.element(&widget.root, root, Slot::Root, &mut Vec::new());
 }
 
 /// The kind of panel an element is in.
@@ -115,7 +117,7 @@ impl Builder<'_, '_, '_> {
         if v > 0.0 { self.px(v) } else { Val::Auto }
     }
 
-    fn element(&mut self, element: &Element, parent: Entity, slot: Slot) -> Entity {
+    fn element(&mut self, element: &Element, parent: Entity, slot: Slot, path: &mut Vec<usize>) -> Entity {
         let layout = &element.layout;
         let parent = if slot == Slot::Canvas { self.canvas_slot(element, parent) } else { parent };
         let (across, down) = match slot {
@@ -154,9 +156,9 @@ impl Builder<'_, '_, '_> {
         };
         place(&mut node, slot, across, down);
 
-        let name = if element.name.is_empty() { kind_name(&element.kind) } else { element.name.clone() };
+        let name = if element.name.is_empty() { element.kind.label().to_owned() } else { element.name.clone() };
         let visibility = if element.visible { Visibility::Inherited } else { Visibility::Hidden };
-        let common = (WidgetPart { name: element.name.clone() }, Name::new(name), visibility, Pickable::IGNORE, ChildOf(parent));
+        let common = (WidgetPart { name: element.name.clone(), path: path.clone() }, Name::new(name), visibility, Pickable::IGNORE, ChildOf(parent));
 
         let mut holds = Some(Slot::Stack);
         let entity = match &element.kind {
@@ -308,11 +310,13 @@ impl Builder<'_, '_, '_> {
             }
         };
         if let Some(holds) = holds {
-            for child in &element.children {
-                self.element(child, entity, holds);
+            for (i, child) in element.children.iter().enumerate() {
+                path.push(i);
+                self.element(child, entity, holds, path);
+                path.pop();
             }
         } else if !element.children.is_empty() {
-            warn!("Widget: {} \"{}\" can't hold other elements", kind_name(&element.kind), element.name);
+            warn!("Widget: {} \"{}\" can't hold other elements", element.kind.label(), element.name);
         }
         entity
     }
@@ -476,25 +480,4 @@ fn place(node: &mut Node, slot: Slot, across: Align, down: Align) {
             };
         }
     }
-}
-
-fn kind_name(kind: &ElementKind) -> String {
-    match kind {
-        ElementKind::Canvas => "Canvas",
-        ElementKind::HorizontalBox { .. } => "Horizontal Box",
-        ElementKind::VerticalBox { .. } => "Vertical Box",
-        ElementKind::Overlay => "Overlay",
-        ElementKind::Text(_) => "Text",
-        ElementKind::Image { .. } => "Image",
-        ElementKind::Border { .. } => "Border",
-        ElementKind::Spacer => "Spacer",
-        ElementKind::ProgressBar { .. } => "Progress Bar",
-        ElementKind::Grid { .. } => "Grid",
-        ElementKind::ScrollBox { .. } => "Scroll Box",
-        ElementKind::Button(_) => "Button",
-        ElementKind::CheckBox(_) => "Check Box",
-        ElementKind::Slider(_) => "Slider",
-        ElementKind::TextBox(_) => "Text Box",
-    }
-    .into()
 }

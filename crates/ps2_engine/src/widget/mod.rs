@@ -12,6 +12,7 @@
 //! still reads on a small security camera.
 
 mod build;
+mod edit;
 mod input;
 #[cfg(test)]
 mod tests;
@@ -22,7 +23,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
-pub use input::{PictureCursor, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer, WidgetSays, WidgetValue};
+pub use input::{covers, PictureCursor, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer, WidgetSays, WidgetValue};
 
 /// Files end in `.widget.ron`.
 pub const WIDGET_EXTENSION: &str = "widget.ron";

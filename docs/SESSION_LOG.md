@@ -5,6 +5,47 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 24, the Widget Designer (item 7, part 3)
+
+**Done**
+- Editor `designer.rs`: the Widget Designer, a window like UMG's Designer.
+  - **Palette:** all 15 kinds. Click to add, or drag into the hierarchy or the picture.
+  - **Hierarchy:** choose, drag to move, Duplicate (Ctrl+D), Delete.
+  - **Preview:** at the game's resolution, 640×448 or a 192×144 camera's, over the
+    level's picture or plain grey. Click an element there to choose it.
+  - **Details:** every field of every kind, and the layout (the anchor in a canvas,
+    alignment in a box).
+  - Save (Ctrl+S), undo and redo of its own, and a question before closing with
+    changes.
+  - The preview is drawn by the engine's `ShownWidget` on a camera of its own.
+- Content Browser: widget files are their own kind (they were shown as Sequences).
+  Double-click opens one; **New widget** is on the bar and in a folder's menu.
+- While the designer is open, the level's keys (Delete, Ctrl+Z, Ctrl+S…) are off.
+- Engine `widget/edit.rs`: `get`, `find`, `insert`, `remove`, `move_to`,
+  `unique_name`, `holds_children`, `every_kind`, `label`. `WidgetPart` now has
+  the element's `path`. Manual updated, with an example in `tests/manual.rs`.
+- `--design widgets/x.widget.ron [--design-select Name]` opens it from the command line.
+- 128 tests pass. Picture (`--ui-screenshot`): the options widget open with Volume
+  chosen. The palette, the hierarchy, the outlined slider, its Details, and
+  Undo greyed out all look right.
+
+**Unverified / limits**
+- Only the opened state was seen in a picture. Clicking, dragging from the palette,
+  moving rows, editing fields, undo and saving weren't tried by hand. The tree
+  changes and where drops land have tests.
+- If you quit the editor with the designer's changes unsaved, it doesn't ask; only
+  closing the designer window asks.
+- The preview picture has straight alpha but egui draws it as premultiplied, so
+  see-through colours may look a little lighter over the level than in the game.
+- Elements can't be dragged around in the picture itself yet: they move by their
+  offset in Details.
+- The editor's doctest in `lib.rs` (`my_game`) fails under `cargo test --doc`. It
+  was already like that, and `run test` doesn't run doctests.
+
+**Next**
+- Item 7, part 4: widgets inside widgets (a Battery widget inside the Camcorder),
+  and simple animations (blink, fade, move) made in the designer.
+
 ## 2026-12-12: Session 23, widget controls (item 7, part 2)
 
 **Done**

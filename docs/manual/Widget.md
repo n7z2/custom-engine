@@ -8,9 +8,12 @@ Panels hold other elements and lay them out. The other elements show something.
 
 **Unity:** a Canvas with UI elements, saved as a prefab · **Unreal:** a UMG Widget Blueprint
 
-> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): a designer in the editor,
-> placing widgets in the level and on cameras, and `ctx.show_widget` and events
-> sent to actors for game code. Until then you write a widget by hand, show it from
+> Make and change widgets in the editor's **Widget Designer**: double-click a widget
+> in the Content Browser, or use **New widget** there.
+>
+> Coming next (see [roadmap/UI.md](../roadmap/UI.md)): widgets inside widgets,
+> animations, placing widgets in the level and on cameras, and for game code
+> `ctx.show_widget` and events sent to actors. Until then you show a widget from
 > your own Bevy code with `ShownWidget`, and read what its controls do as
 > `WidgetEvent`s.
 
@@ -141,6 +144,34 @@ Text is never smoothed, which keeps the PS2 look.
 `Layout::at(Anchor::TopRight, [-16.0, 16.0])` and `Layout::sized(32.0, 14.0)` are
 short ways to write a layout.
 
+## Changing a widget's elements
+
+An element is found by its **path**: its place among its parent's children at each
+step down from the root. `[]` is the root, and `[2, 0]` is the first child of the
+root's third child. The Widget Designer in the editor uses these same functions.
+
+| Syntax | What it does |
+|---|---|
+| `widget.get(path: &[usize]) -> Option<&Element>` | The element at `path`. `get_mut` gives it to change |
+| `widget.find(name: &str) -> Option<Vec<usize>>` | The path of the first element with that name, looking at parents before their children |
+| `widget.insert(parent: &[usize], index: usize, element) -> Option<Vec<usize>>` | Puts `element` among `parent`'s children at `index` (or last, if `index` is past the end), and gives its path. `None` if that element can't hold children |
+| `widget.remove(path: &[usize]) -> Option<Element>` | Takes the element out. The root can't be taken out |
+| `widget.move_to(from, parent, index) -> Option<Vec<usize>>` | Moves an element into `parent` at `index`, counted as the children are before the move. Gives its new path. Changes nothing if it can't go there, such as into itself |
+| `widget.unique_name(base: &str) -> String` | `base`, or `base2`, `base3`… whichever no element has yet |
+| `kind.holds_children() -> bool` | False for text, check boxes, sliders and text boxes |
+| `kind.label() -> &str` | Its name in the designer: `"Horizontal Box"` |
+| `ElementKind::every_kind() -> Vec<ElementKind>` | One of each kind, with its defaults |
+
+**Example**
+```rust
+let mut widget = Widget::load(&asset_root().join("widgets/options.widget.ron"))?;
+if let Some(path) = widget.find("Back") {
+    widget.remove(&path);
+}
+let quit = Element::new("Quit", ElementKind::Button(ButtonLook::default()));
+widget.insert(&[], 0, quit);
+```
+
 ## ShownWidget
 
 **Syntax**
@@ -149,7 +180,8 @@ commands.spawn(ShownWidget { widget, camera });
 ```
 Draws `widget` over `camera`'s picture. The camera can be the player's view or a
 security camera. Despawn the entity to take the widget away. If you change
-`widget`, it is built again. Each element becomes a UI node with a `WidgetPart { name }`.
+`widget`, it is built again. Each element becomes a UI node with a
+`WidgetPart { name, path }`.
 
 **Example**
 ```rust

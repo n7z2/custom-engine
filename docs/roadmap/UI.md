@@ -28,11 +28,12 @@ Terms, as in Unreal:
 - [x] Looks: colours, pixel fonts from `assets/`, outline and shadow on text, the
       PS2 look (low resolution, no smoothing) by default
 ## 2. Widget assets and the designer
-- [ ] `.widget.ron` files in `assets/`, made of the building blocks, each with a name
+- [x] `.widget.ron` files in `assets/`, made of the building blocks, each with a name
       (Unreal: Widget Blueprint)
-- [ ] Widget designer in the editor: the widget on a canvas, a palette to drag
+- [x] Widget designer in the editor: the widget on a canvas, a palette to drag
       elements from, a hierarchy, Details for the selected element, preview at the
-      game's resolution
+      game's resolution. *Not yet: dragging elements around in the picture itself
+      (they move by their offset in Details).*
 - [ ] Widgets inside widgets (a "Battery" widget used in a "Camcorder" widget)
 - [ ] Simple animations made in the designer: blink, fade, move, played from code
       (Unreal: widget animations)

@@ -122,8 +122,8 @@ pub fn editor_shortcuts(
     if contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input()) {
         return;
     }
-    if state.leaving.is_some() {
-        return; // the question about saving is open
+    if state.leaving.is_some() || state.designing {
+        return; // the question about saving is open, or the keys are the designer's
     }
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let selected = state.selected.all().to_vec();

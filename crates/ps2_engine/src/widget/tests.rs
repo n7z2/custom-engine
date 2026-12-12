@@ -349,3 +349,62 @@ fn the_window_maps_onto_the_picture() {
     let at = input::picture_point(Vec2::new(800.0, 450.0), Vec2::new(1600.0, 900.0), UVec2::new(960, 672));
     assert_eq!(at, Vec2::new(480.0, 336.0));
 }
+
+// --- Part 3: changing a widget's elements ---
+
+#[test]
+fn elements_are_found_by_path_and_name() {
+    let widget = sample();
+    assert_eq!(widget.get(&[]).unwrap().name, "Root");
+    assert_eq!(widget.get(&[0, 1]).unwrap().name, "Rec");
+    assert!(widget.get(&[0, 5]).is_none());
+    assert_eq!(widget.find("Rec"), Some(vec![0, 1]));
+    assert_eq!(widget.find("Nothing"), None);
+    assert_eq!(widget.unique_name("Rec"), "Rec2");
+    assert_eq!(widget.unique_name("Clock"), "Clock");
+}
+
+#[test]
+fn elements_are_added_removed_and_moved() {
+    let mut widget = sample();
+    let spacer = Element::new("Gap", ElementKind::Spacer);
+    assert_eq!(widget.insert(&[0], 1, spacer.clone()), Some(vec![0, 1]));
+    assert_eq!(widget.get(&[0, 2]).unwrap().name, "Rec");
+    assert_eq!(widget.insert(&[0, 2], 0, spacer.clone()), None, "text holds nothing");
+    assert_eq!(widget.remove(&[0, 1]).map(|e| e.name), Some("Gap".into()));
+    assert_eq!(widget.remove(&[]), None, "not the root");
+
+    // Within one box: the dot after the text.
+    assert_eq!(widget.move_to(&[0, 0], &[0], 2), Some(vec![0, 1]));
+    let names: Vec<&str> = widget.get(&[0]).unwrap().children.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Rec", "Dot"]);
+    // Out to the root, before the corner: the corner moves down one.
+    assert_eq!(widget.move_to(&[0, 1], &[], 0), Some(vec![0]));
+    assert_eq!(widget.find("Corner"), Some(vec![1]));
+    // Into an element that comes after it in the same parent.
+    assert_eq!(widget.move_to(&[0], &[1], 0), Some(vec![0, 0]));
+    assert_eq!(widget.find("Dot"), Some(vec![0, 0]));
+    // Not into itself.
+    let before = widget.clone();
+    assert_eq!(widget.move_to(&[0], &[0, 1], 0), None);
+    assert_eq!(widget, before);
+}
+
+#[test]
+fn shown_parts_know_their_path() {
+    let (mut app, camera) = app(480);
+    app.world_mut().spawn(ShownWidget { widget: sample(), camera });
+    app.update();
+    let rec = part(&mut app, "Rec");
+    assert_eq!(app.world().get::<WidgetPart>(rec).unwrap().path, [0, 1]);
+}
+
+#[test]
+fn the_palette_has_every_kind_once() {
+    let kinds = ElementKind::every_kind();
+    let mut labels: Vec<&str> = kinds.iter().map(ElementKind::label).collect();
+    labels.sort();
+    labels.dedup();
+    assert_eq!(labels.len(), kinds.len());
+    assert_eq!(kinds.len(), 15);
+}

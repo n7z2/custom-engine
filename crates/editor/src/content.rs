@@ -12,6 +12,7 @@ use ps2_engine::{
     level::{apply_object, object_data},
     prelude::*,
     sound::is_sound_file,
+    widget::{Widget, WIDGET_EXTENSION},
 };
 
 use crate::{
@@ -36,6 +37,7 @@ pub enum ContentKind {
     Video,
     Sequence,
     Image,
+    Widget,
     Other,
 }
 
@@ -48,6 +50,7 @@ impl ContentKind {
             Self::Sound => icons::SPEAKER_HIGH,
             Self::Video => icons::TELEVISION,
             Self::Sequence => icons::FILM_STRIP,
+            Self::Widget => icons::LAYOUT,
             Self::Image => icons::IMAGE,
             Self::Other => icons::FILE,
         }
@@ -56,6 +59,7 @@ impl ContentKind {
     pub fn color(self) -> egui::Color32 {
         match self {
             Self::Level | Self::Sequence => theme::kind::LEVEL,
+            Self::Widget => theme::kind::EFFECT,
             Self::Prefab => theme::kind::PREFAB,
             Self::Model | Self::Video => theme::kind::MODEL,
             Self::Sound => theme::kind::SOUND,
@@ -73,6 +77,7 @@ impl ContentKind {
             Self::Sound => "Sound",
             Self::Video => "Video",
             Self::Sequence => "Sequence",
+            Self::Widget => "Widget",
             Self::Other => "File",
         }
     }
@@ -141,6 +146,9 @@ enum Action {
     Listen(String),
     OpenLevel(String),
     OpenSequence(String),
+    OpenWidget(String),
+    /// Make a new, empty widget in this folder and open it.
+    NewWidget(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -174,6 +182,9 @@ pub fn kind_of(name: &str) -> ContentKind {
     }
     if name.ends_with(&format!(".{PREFAB_EXTENSION}")) {
         return ContentKind::Prefab;
+    }
+    if name.ends_with(&format!(".{WIDGET_EXTENSION}")) {
+        return ContentKind::Widget;
     }
     match name.rsplit('.').next().unwrap_or("") {
         "glb" | "gltf" => ContentKind::Model,
@@ -432,6 +443,7 @@ fn shown_name(path: &str, kind: Option<ContentKind>) -> String {
     let name = match kind {
         _ if path.is_empty() => "Assets",
         Some(ContentKind::Prefab) => name.strip_suffix(&format!(".{PREFAB_EXTENSION}")).unwrap_or(name),
+        Some(ContentKind::Widget) => name.strip_suffix(&format!(".{WIDGET_EXTENSION}")).unwrap_or(name),
         Some(ContentKind::Level) => name.strip_suffix(&format!(".{LEVEL_EXTENSION}")).unwrap_or(name),
         Some(_) => name.rsplit_once('.').map_or(name, |(stem, _)| stem),
         None => name,
@@ -496,6 +508,9 @@ fn handle(
                 ContentKind::Sequence => {
                     button(ui, icons::FILM_STRIP, "Open in Sequencer", "", Action::OpenSequence(own()));
                 }
+                ContentKind::Widget => {
+                    button(ui, icons::LAYOUT, "Open in Widget Designer", "", Action::OpenWidget(own()));
+                }
                 _ if kind.can_place() => {
                     let hint = "In the middle of the view. Or drag it there.";
                     button(ui, icons::PLUS, "Place in the level", hint, Action::Place(own()));
@@ -508,6 +523,7 @@ fn handle(
             }
         } else if !is_fixed(path) {
             button(ui, icons::FOLDER_PLUS, "New folder in it", "", Action::AskFolder(own()));
+            button(ui, icons::LAYOUT, "New widget in it", "", Action::NewWidget(own()));
         }
         if !movable {
             return;
@@ -683,6 +699,8 @@ fn naming_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
     let is_file = content.files.iter().any(|f| f.path == from);
     let ending = if from.ends_with(&format!(".{PREFAB_EXTENSION}")) {
         Some(format!(".{PREFAB_EXTENSION}"))
+    } else if from.ends_with(&format!(".{WIDGET_EXTENSION}")) {
+        Some(format!(".{WIDGET_EXTENSION}"))
     } else {
         file_name(&from).rsplit_once('.').map(|(_, ending)| format!(".{ending}"))
     };
@@ -730,6 +748,10 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
         let button = egui::Button::new(format!("{}  New folder", icons::FOLDER_PLUS));
         if ui.add_enabled(allowed, button).on_hover_text("Inside the folder that's open").clicked() {
             content.naming = Some((None, String::new()));
+        }
+        let button = egui::Button::new(format!("{}  New widget", icons::LAYOUT));
+        if ui.add_enabled(allowed, button).on_hover_text("Inside the folder that's open").clicked() {
+            action = Some(Action::NewWidget(content.folder.clone()));
         }
         if theme::icon_button(ui, icons::ARROWS_CLOCKWISE, "Look for new files").clicked() {
             content.scanned = false;
@@ -828,6 +850,7 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
                             None => Some(Action::Show(path.clone())),
                             Some(ContentKind::Level) => Some(Action::OpenLevel(path.clone())),
                             Some(ContentKind::Sequence) => Some(Action::OpenSequence(path.clone())),
+                            Some(ContentKind::Widget) => Some(Action::OpenWidget(path.clone())),
                             Some(ContentKind::Sound) => Some(Action::Listen(path.clone())),
                             Some(kind) if kind.can_place() => Some(Action::Place(path.clone())),
                             _ => None,
@@ -858,7 +881,12 @@ pub fn content_browser(
         return;
     };
     let result = match action {
-        Action::NewFolder(_) | Action::Delete(_) | Action::Move { .. } | Action::Place(_) | Action::PlaceAnimated(_)
+        Action::NewFolder(_)
+        | Action::NewWidget(_)
+        | Action::Delete(_)
+        | Action::Move { .. }
+        | Action::Place(_)
+        | Action::PlaceAnimated(_)
             if !editing =>
         {
             Err("Stop playing first".to_owned())
@@ -906,9 +934,31 @@ pub fn content_browser(
             }
             Err(e) => Err(format!("Load failed: {e}")),
         },
+        Action::OpenWidget(path) => {
+            state.open_widget = Some(path);
+            return;
+        }
+        Action::NewWidget(folder) => new_widget(&root, &folder).map(|path| {
+            state.content.show(&folder);
+            let status = format!("Created {path}");
+            state.open_widget = Some(path);
+            status
+        }),
     };
     state.content.scanned = false;
     state.status = result.unwrap_or_else(|e| e);
+}
+
+/// An empty widget, "NewWidget.widget.ron" or the first such name that's free.
+/// Gives its path in `assets/`.
+fn new_widget(root: &Path, folder: &str) -> Result<String, String> {
+    let name = |n: usize| {
+        let number = if n == 1 { String::new() } else { n.to_string() };
+        join(folder, &format!("NewWidget{number}.{WIDGET_EXTENSION}"))
+    };
+    let path = (1..).map(name).find(|path| !root.join(path).exists()).unwrap_or_default();
+    Widget::default().save(&root.join(&path))?;
+    Ok(path)
 }
 
 /// New files can arrive while the window is in the background.

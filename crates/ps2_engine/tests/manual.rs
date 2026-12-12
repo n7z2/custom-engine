@@ -201,6 +201,19 @@ fn the_widget_examples_work() {
     app.update();
     assert_eq!(parts.iter(app.world()).count(), 0);
 
+    // Changing a widget's elements.
+    let mut options = Widget::from_ron(
+        r#"(root: (kind: Canvas, children: [(name: "Back", kind: Button(())), (name: "Title", kind: Text((text: "OPTIONS")))]))"#,
+    )
+    .unwrap();
+    if let Some(path) = options.find("Back") {
+        options.remove(&path);
+    }
+    let quit = Element::new("Quit", ElementKind::Button(ButtonLook::default()));
+    options.insert(&[], 0, quit);
+    let names: Vec<&str> = options.root.children.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["Quit", "Title"]);
+
     // WidgetEvent: the keypad example.
     #[derive(Resource, Default)]
     struct Opened(bool);

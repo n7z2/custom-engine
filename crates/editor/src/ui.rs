@@ -54,6 +54,10 @@ pub struct EditorState {
     pub drop_to_floor: bool,
     /// The Content Browser and Sequencer are folded away (Ctrl+Space).
     pub bottom_hidden: bool,
+    /// A widget file to open in the Widget Designer.
+    pub open_widget: Option<String>,
+    /// The Widget Designer is open: it has the keys (Delete, Ctrl+Z…), not the level.
+    pub designing: bool,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
     pub pending_pick: Option<Vec2>,
     /// Box dragged in the viewport (render-target pixels).
@@ -232,7 +236,7 @@ pub fn save_shortcut(
     mut levels: EventWriter<LevelCommand>,
 ) {
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-    if ctrl && keys.just_pressed(KeyCode::KeyS) {
+    if ctrl && keys.just_pressed(KeyCode::KeyS) && !state.designing {
         save_level(&mut state, &current, &mut levels);
     }
 }

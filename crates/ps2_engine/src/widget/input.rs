@@ -170,6 +170,11 @@ fn read_mouse(
     };
 }
 
+/// Whether a laid-out UI node covers `point`, in pixels of its camera's picture.
+pub fn covers(node: &ComputedNode, at: &GlobalTransform, point: Vec2) -> bool {
+    Rect::from_center_size(at.translation().truncate(), node.size()).contains(point)
+}
+
 /// A point in a window, in the picture that fills it.
 pub(crate) fn picture_point(cursor: Vec2, window: Vec2, picture: UVec2) -> Vec2 {
     cursor / window.max(Vec2::ONE) * picture.as_vec2()
@@ -195,9 +200,7 @@ fn use_controls(
 ) {
     let on_picture = |widget: Entity| pointer.camera.is_some() && roots.get(widget).is_ok_and(|r| Some(r.camera) == pointer.camera);
     let under = |node: &ComputedNode, at: &GlobalTransform, shown: Option<&InheritedVisibility>| {
-        let shown = shown.is_none_or(|v| v.get());
-        let area = Rect::from_center_size(at.translation().truncate(), node.size());
-        shown && pointer.position.is_some_and(|p| area.contains(p))
+        shown.is_none_or(|v| v.get()) && pointer.position.is_some_and(|p| covers(node, at, p))
     };
 
     // The control on top under the mouse.

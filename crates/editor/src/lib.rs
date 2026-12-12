@@ -8,12 +8,14 @@
 //!
 //! Layout: toolbar (Play / Stop / Bake) · Outliner (left) · Viewport
 //! (centre, the real game image) · Details / World Settings (right) ·
-//! Content Browser + Sequencer (bottom).
+//! Content Browser + Sequencer (bottom). Widgets open in the Widget Designer
+//! (`designer`), a window of its own.
 
 mod autosave;
 mod camera;
 mod content;
 mod add;
+mod designer;
 mod details;
 mod gizmo;
 mod history;
@@ -47,6 +49,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
         .add_plugins(game)
         .init_resource::<EditorState>()
+        .init_resource::<designer::Designer>()
         .init_resource::<theme::ThemeReady>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
@@ -64,6 +67,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                     details::ui_details,
                     ui::ui_bottom_panel,
                     ui::ui_viewport,
+                    designer::ui_designer,
                     ui::ui_unsaved,
                     autosave::ui_recover,
                 )
