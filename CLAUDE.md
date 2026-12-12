@@ -6,7 +6,8 @@ editor (`crates/editor`). See README.md for features and layout.
 ## Session rules
 - Follow [docs/RULES.md](docs/RULES.md): nothing in a level hard-coded, engine /
   editor / game kept separate, tested, checked by eye, PS2 look, credited assets,
-  and every function game code can call documented in `docs/manual`; the test
+  and every function game code can call documented in `docs/manual`; Blender settings
+  in `docs/blender_guide.md` updated with any change to how models are used; the test
   level in its own `test_level/` folder that the engine never mentions.
 - This is a long-term project. Each session does **one small task**: the
   next unticked item in `docs/ROADMAP.md`, or a part of one. Don't start

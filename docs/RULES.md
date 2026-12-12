@@ -105,3 +105,13 @@ test_level/
   engine gets that function (rule 2), not a special case for the test level.
 - The engine may ship a few general assets of its own (fallback textures, a
   default font, the default HUD widget), kept apart from any game's.
+
+## 10. The Blender guide is kept up to date
+
+[docs/blender_guide.md](blender_guide.md) says which Blender settings make models
+fit the engine: scale, export, detail, materials, textures, collision, animation.
+
+- When the engine changes how it loads, lights, collides with or animates models
+  (a new material setting, normal maps, shape keys…), the guide changes in the
+  same commit.
+- It says plainly which lines are how the engine works and which are only advice.
