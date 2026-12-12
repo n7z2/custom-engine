@@ -11,6 +11,23 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
   what's missing for such a game
 * **[`docs/ROADMAP.md`](docs/ROADMAP.md)**: what's next
 
+## The test level
+
+`assets/levels/Apartment.level.ron`, which grows with each feature. Pictures
+straight from the engine at its default 960x672: per-vertex lighting baked by
+the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
+
+| | |
+|---|---|
+| ![Living room and kitchen](docs/images/apartment-overview.png) | ![Sofa under the neon sign](docs/images/apartment-neon.png) |
+| Living room and kitchen, lit by the neon sign and tube lights | Neon light baked into the walls and sofa |
+| ![Kitchen](docs/images/apartment-kitchen.png) | ![Security monitor](docs/images/apartment-cctv.png) |
+| Kitchen under a fluorescent strip | A security camera in the storage room, live on a monitor |
+| ![Bedroom](docs/images/apartment-bedroom.png) | ![Rain outside the window](docs/images/apartment-window.png) |
+| Bedroom by the bedside lamp | Night sky, clouds and rain outside the window |
+| ![Storage room](docs/images/apartment-storage.png) | |
+| The storage room, and something waiting in it | |
+
 ## What's in it
 
 | Feature | Where | Notes |
