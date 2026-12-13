@@ -262,5 +262,12 @@ never names taken from a mechanic (rule 13).
 - **Where Unreal has no such function,** name it generically for what it does
   (rule 13) and say so in the manual. Every manual entry names the Unreal C++
   function it matches (rule 8).
+- **This rule decides every name, not just the examples here.** Function names
+  written in other rules, the roadmap, its plans or the manual (`walk_to`, `make_noise`,
+  `attach`, `on_overlap_begin`, `set_light`...) describe the job, not the final name:
+  whoever builds it looks up the Unreal C++ function for that job and uses its name
+  and shape (`MakeNoise`, `AttachToActor`, `OnComponentBeginOverlap`), and updates the
+  roadmap's wording when ticking the item. The same goes for anything nobody has
+  thought of yet.
 - Functions added before this rule that don't follow it are renamed and reshaped
   (roadmap: "Engine functions as Unreal's C++ API"), not kept under old names.
