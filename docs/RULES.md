@@ -235,39 +235,49 @@ the editor *looks and feels*.
   to Blender (modelling, animation, effects authoring: see EDITOR.md, "Left to Blender").
 - Each part checked by eye next to how Unreal does it (rule 5).
 
-## 16. Engine functions follow Unreal's C++ API
+## 16. Engine functions: Unreal's structure, our own names
 
-Game code calls the engine the way Unreal C++ calls Unreal: the same kinds of
-objects, the same function names, inputs and results. Not Blueprint node names, and
-never names taken from a mechanic (rule 13).
+Game code is written like Unreal C++ (classes that inherit from the engine's and
+override its events, functions grouped by what they belong to), with names that are
+this engine's own (style "B": grouped by system). Unreal is the reference for *what*
+a function does and *how* it's shaped, never for what it's called.
 
-- **Unreal's C++ name, not the Blueprint node:** Blueprint's "AI MoveTo" is
-  `AAIController::MoveToLocation` / `MoveToActor` in C++, so ours are those, not
-  `walk_to`. Look each function up in Unreal's public C++ API reference
-  (dev.epicgames.com, "Unreal Engine API") before adding or renaming one.
-- **The same names:** `ps2/actor.hpp` uses Unreal's names as they are
-  (`MoveToLocation`, `AddMovementInput`, `LineOfSightTo`, `GetDistanceTo`); Rust uses
-  the same words in snake_case (`move_to_location`); the C API mirrors Rust.
-- **The same shape:** the same inputs (an acceptance radius, an actor or a location,
-  what to ignore), the same results (`EPathFollowingRequestResult`: request
-  successful, already at goal, failed) and completion told the way Unreal tells it,
-  as an event like its delegates (`on_move_completed` with `Arrived` / `Failed`).
-- **On the same kind of object:** a function lives on the equivalent of the Unreal
-  class it's on (actor, pawn, character, character movement, controller, AI
-  controller, player controller, a component, gameplay statics, the timer
-  manager). If we don't have that class yet, add the matching one rather than
-  hanging the function somewhere else; if that's a big change, ask first.
-- **Only names and signatures, never Unreal's code:** the API reference is public;
-  Unreal's source code is under Epic's licence and is never copied into this engine.
-- **Where Unreal has no such function,** name it generically for what it does
-  (rule 13) and say so in the manual. Every manual entry names the Unreal C++
-  function it matches (rule 8).
-- **This rule decides every name, not just the examples here.** Function names
-  written in other rules, the roadmap, its plans or the manual (`walk_to`, `make_noise`,
+- **Inheritance like Unreal C++:** a game class inherits from an engine class
+  (`ps2::Actor`, `ps2::Pawn`, `ps2::Character`, a controller...) and overrides its
+  events: `on_begin()`, `on_tick(dt)`, `on_end()`, `on_overlap_start(other)`. It
+  calls the engine through its own members, not through a `ctx` argument:
+  `nav.move_to(place, 0.5f)` inside a character, like Unreal's
+  `MoveToLocation(...)` inside an AI controller.
+- **Grouped by system:** every function sits under the system it belongs to, a
+  member named for it: `nav.move_to`, `motion.add_input`, `physics.cast_ray`,
+  `transform.location()`, `world.despawn(self)`, `tags.has("Enemy")`,
+  `timers.after(2.0f, fn)`, `hearing.emit(at, loudness)`, `components.get<T>()`,
+  `input.just_pressed("E")`. Typing `nav.` shows everything navigation can do.
+- **Casing:** functions, members and groups in snake_case, in C++ and Rust alike;
+  types and enum values in PascalCase (`ps2::Vec3`, `MoveResult::AtGoal`). Events
+  start with `on_` and say what happened.
+- **Unreal decides the job and shape, not the name:** before adding or renaming a
+  function, look up the Unreal C++ function for that job in its public C++ API
+  reference (dev.epicgames.com, "Unreal Engine API"; the C++ function, not the
+  Blueprint node). Copy its inputs (an acceptance radius, an actor or a place, what
+  to ignore), its results (`MoveResult::Done / AtGoal / Failed` for Unreal's
+  `EPathFollowingRequestResult`), how it reports finishing (an `on_` event, like its
+  delegates) and which kind of object it belongs to. Then name it in our style.
+- **Never Unreal's own names:** no `BeginPlay`, `MoveToLocation`, `AActor`,
+  `UCLASS`, no `A` / `U` / `F` prefixes. Words any engine uses (actor, pawn,
+  character, controller, component) are fine. Unreal's source code is never copied.
+- **The manual names the Unreal equivalent** of every function (rule 8), e.g.
+  `nav.move_to` = Unreal `AAIController::MoveToLocation`, so people coming from
+  Unreal find it. Where Unreal has none, name it generically for what it does
+  (rule 13) and say so.
+- **On the matching object:** a function goes in the group and on the class that
+  matches where Unreal puts the job (actor, pawn, character, its movement, a
+  controller, a component, the world, timers). If we lack that class, add a matching
+  one rather than hanging the function somewhere else; if that's a big change, ask.
+- **This rule decides every name, not just the examples here.** Names written in
+  other rules, the roadmap, its plans or the manual (`walk_to`, `make_noise`,
   `attach`, `on_overlap_begin`, `set_light`...) describe the job, not the final name:
-  whoever builds it looks up the Unreal C++ function for that job and uses its name
-  and shape (`MakeNoise`, `AttachToActor`, `OnComponentBeginOverlap`), and updates the
-  roadmap's wording when ticking the item. The same goes for anything nobody has
-  thought of yet.
-- Functions added before this rule that don't follow it are renamed and reshaped
-  (roadmap: "Engine functions as Unreal's C++ API"), not kept under old names.
+  whoever builds it uses this rule's style and updates the roadmap's wording when
+  ticking the item. The same goes for anything nobody has thought of yet.
+- Functions added before this rule are renamed and reshaped (roadmap: "Engine
+  functions in our own style"), not kept under old names.
