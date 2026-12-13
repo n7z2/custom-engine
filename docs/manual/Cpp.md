@@ -134,6 +134,11 @@ logged); don't call them from the constructor.
 | `timers.after(seconds, [this] { close(); })` | calls the function once, `seconds` from now (0: next frame); gives a `ps2::TimerHandle` |
 | `timers.every(seconds, function)` | calls it every `seconds` until cancelled, at most once a frame; no handle (false) for 0 or less |
 | `timers.cancel(handle)`, `timers.is_active(handle)`, `timers.remaining(handle)` | stops it; whether it will still call; seconds until it does (`std::optional<float>`). An actor's timers go when it's removed or Play stops |
+| `settings.set_screen_resolution({1920, 1080})`, `settings.screen_resolution()` | the player's screen size in pixels (a window's inside, or full screen's mode) |
+| `settings.desktop_resolution()`, `settings.supported_resolutions()` | the main monitor's own size; the sizes it can be switched to (`std::vector<ps2::UVec2>`), smallest first |
+| `settings.set_window_mode(ps2::WindowMode::Borderless)`, `settings.window_mode()` | a window, borderless or full screen |
+| `settings.set_frame_rate_limit(60.0f)`, `settings.set_vsync_enabled(false)`, `settings.set_render_scale(0.4f)` | and their getters `frame_rate_limit()`, `vsync_enabled()`, `render_scale()` |
+| `settings.apply()`, `settings.save()`, `settings.reset_to_defaults()` | uses what's chosen and saves it for the player; saves only; chooses the project's defaults again (Unreal `UGameUserSettings`) |
 
 `ps2::Pawn` adds, and `ps2::Character` has too:
 
@@ -230,6 +235,8 @@ for the same job:
 | `ps2::MoveResult` | what `nav.move_to` gives: `Done`, `AtGoal`, `Failed` (Unreal `EPathFollowingRequestResult`) |
 | `ps2::MoveEnd` | how a move ended, for `on_move_done`: `Arrived`, `Blocked`, `Stopped` (Unreal `EPathFollowingResult`) |
 | `ps2::Bounds` | a box lined up with the world's axes: `center`, `half_size` |
+| `ps2::UVec2` | a size in whole pixels, `x`, `y`, such as a screen resolution (Unreal `FIntPoint`) |
+| `ps2::WindowMode` | `Windowed`, `Borderless`, `Fullscreen` (Unreal `EWindowMode`) |
 | `std::optional<T>` | maybe nothing: `transform.location_of` gives `std::nullopt` if the object is gone |
 | `ps2::Vec3` | `x`, `y`, `z`; `+ - *`, `dot`, `cross`, `length`, `distance`, `normalized` |
 | `ps2::Quat` | a rotation: `from_rotation_y(radians)`, `inverse()`, `q * v` turns a point, `a * b` |

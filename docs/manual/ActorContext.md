@@ -36,6 +36,7 @@ because a struct can't hold the world while the world is being changed.
 | [`sight`](#sight) | `has_line_to`, `has_line_from` | `AController::LineOfSightTo` |
 | [`rendering`](#rendering) | `was_drawn`, `was_drawn_of` | `AActor::WasRecentlyRendered` |
 | [`timers`](#timers) | `after`, `every`, `cancel`, `is_active`, `remaining` | `FTimerManager` |
+| [`settings`](#settings) | `set_screen_resolution`, `screen_resolution`, `desktop_resolution`, `supported_resolutions`, `set_window_mode`, `window_mode`, `set_frame_rate_limit`, `frame_rate_limit`, `set_vsync_enabled`, `vsync_enabled`, `set_render_scale`, `render_scale`, `apply`, `save`, `reset_to_defaults` | `UGameUserSettings` |
 | [`ecs`](#ecs) | the whole Bevy world | `GetWorld()` |
 
 The names before this page was grouped, and what they are now, are in
@@ -1261,6 +1262,218 @@ A handle is never used again for another timer. In C++ `ps2::TimerHandle`, false
 if it names none.
 
 **Unreal:** `FTimerHandle`
+
+---
+
+## settings
+
+The player's screen settings: resolution, window or full screen, frame rate
+limit, vsync and render scale, for a game's options menu (C++: a member of
+`ps2::Actor`). The setters only **choose**; nothing changes on screen until
+[`settings.apply`](#settingsapply), which also saves them for the player. The
+getters give what's chosen (maybe not applied yet), as Unreal's do.
+
+Where the values come from: the project's defaults in `project.ron` (sections
+`screen` and `rendering`, Unreal's `DefaultGameUserSettings.ini`), with the
+player's own file over them, `%LOCALAPPDATA%\<project name>\user_settings.ron`
+(Unreal: `GameUserSettings.ini` in the player's `Saved` folder). A line missing
+from the player's file is the project's; a line with a wrong value makes the
+whole file be ignored (said in the log). The project's name is made safe as a
+folder name (`<>:"/\|?*` become `_`). `--window 1280x720` on the command line
+opens a window that size for this run, whatever the files say, until game code
+applies settings, and is never saved (Unreal: `-ResX -ResY -windowed`);
+`--user-settings file.ron` uses another file.
+
+A standalone game puts all of it on its window. In the editor's Play only the
+render scale is used: the editor's window keeps its size and mode (Unreal's Play
+in viewport too). The editor starts from the project's defaults, never reads or
+writes a player's file (`save` gives `false` there), and puts back at Stop
+whatever Play changed.
+
+**Unity:** `Screen.SetResolution`, `Screen.fullScreenMode`,
+`Application.targetFrameRate`, `QualitySettings.vSyncCount`, URP's render scale ·
+**Unreal:** `UGameUserSettings` (`GEngine->GetGameUserSettings()`)
+
+**Example**: the Apartment's `ScreenOptions` (`test_level/src/ScreenOptions.cpp`):
+Alt+Enter switches between a window and borderless, F10 goes through render
+scales, F11 through window sizes.
+```rust
+fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+    if ctx.input().just_pressed(KeyCode::F10) {
+        let scale = if ctx.settings().render_scale() < 1.0 { 1.0 } else { 0.4 };
+        ctx.settings().set_render_scale(scale);
+        ctx.settings().apply();
+    }
+}
+```
+
+### settings.set_screen_resolution, screen_resolution
+
+**Syntax**
+```rust
+ctx.settings().set_screen_resolution(size: UVec2)
+ctx.settings().screen_resolution() -> UVec2
+```
+The screen's size in real pixels (not the system's scaled points): a window's
+inside, or the monitor's mode in full screen. Borderless always covers the
+monitor at its own resolution, so it doesn't use this; the render scale sets how
+many pixels are drawn there. Kept to 64 to 16384 each way. 1600 x 900 unless the
+project says otherwise. A window bigger than the monitor is made smaller, the
+same shape, to fit; applying other settings leaves a window the player moved
+where it is.
+
+**Example**
+```rust
+ctx.settings().set_screen_resolution(UVec2::new(1920, 1080));
+ctx.settings().apply();
+```
+
+**Unity:** `Screen.SetResolution(width, height, mode)` · **Unreal:**
+`UGameUserSettings::SetScreenResolution`, `GetScreenResolution` (an `FIntPoint`)
+
+### settings.desktop_resolution
+
+**Syntax**
+```rust
+ctx.settings().desktop_resolution() -> UVec2
+```
+The main monitor's own resolution in pixels: the most a borderless game shows,
+and a good "Native" entry in a menu. Zero when there's no screen (in tests).
+
+**Unity:** `Screen.currentResolution` · **Unreal:**
+`UGameUserSettings::GetDesktopResolution`
+
+### settings.supported_resolutions
+
+**Syntax**
+```rust
+ctx.settings().supported_resolutions() -> Vec<UVec2>
+```
+The sizes the main monitor can be switched to for full screen, each once,
+smallest first, none under 640 x 480; empty without a screen. A window can be any
+size, but these make a good list to choose from (keep them under
+`desktop_resolution` for a window, so its frame fits). C++ gives a
+`std::vector<ps2::UVec2>`.
+
+**Example**
+```rust
+let desktop = ctx.settings().desktop_resolution();
+let window_sizes: Vec<UVec2> =
+    ctx.settings().supported_resolutions().into_iter().filter(|s| s.x < desktop.x && s.y < desktop.y).collect();
+```
+
+**Unity:** `Screen.resolutions` · **Unreal:**
+`UKismetSystemLibrary::GetSupportedFullscreenResolutions`
+
+### settings.set_window_mode, window_mode
+
+**Syntax**
+```rust
+ctx.settings().set_window_mode(mode: WindowMode)
+ctx.settings().window_mode() -> WindowMode
+// WindowMode::Windowed, WindowMode::Borderless, WindowMode::Fullscreen
+```
+`Windowed`: a window with a frame, `screen_resolution` big, in the middle of the
+main monitor. `Borderless`: no frame, over the whole main monitor at its own
+resolution (quick to switch to and from, the usual choice). `Fullscreen`: the
+monitor switched to `screen_resolution`, at its fastest refresh for that size
+(its own mode if it hasn't that size). Windowed unless the project says
+otherwise. C++: `ps2::WindowMode::Borderless`.
+
+**Example**
+```rust
+ctx.settings().set_window_mode(WindowMode::Borderless);
+ctx.settings().apply();
+```
+
+**Unity:** `Screen.fullScreenMode` (`Windowed`, `FullScreenWindow`,
+`ExclusiveFullScreen`) · **Unreal:** `UGameUserSettings::SetFullscreenMode`,
+`GetFullscreenMode`, `EWindowMode` (`Windowed`, `WindowedFullscreen`, `Fullscreen`)
+
+### settings.set_frame_rate_limit, frame_rate_limit
+
+**Syntax**
+```rust
+ctx.settings().set_frame_rate_limit(fps: f32)
+ctx.settings().frame_rate_limit() -> f32
+```
+The most frames a second, 5 to 1000; 0, the default, for no limit (vsync still
+holds it to the screen's rate). The game waits at the end of a frame that came
+too soon, keeping to a steady beat.
+
+**Unity:** `Application.targetFrameRate` · **Unreal:**
+`UGameUserSettings::SetFrameRateLimit`, `GetFrameRateLimit`
+
+### settings.set_vsync_enabled, vsync_enabled
+
+**Syntax**
+```rust
+ctx.settings().set_vsync_enabled(on: bool)
+ctx.settings().vsync_enabled() -> bool
+```
+Waits for the screen between frames, so pictures never tear. On by default
+(as in Unity; Unreal's default is off).
+
+**Unity:** `QualitySettings.vSyncCount` · **Unreal:**
+`UGameUserSettings::SetVSyncEnabled`, `IsVSyncEnabled`
+
+### settings.set_render_scale, render_scale
+
+**Syntax**
+```rust
+ctx.settings().set_render_scale(scale: f32)
+ctx.settings().render_scale() -> f32
+```
+The 3D picture's size as a share of the screen's, 0.1 to 1, stretched sharp to
+fill it: 1 draws every pixel; less gives the PS2's big pixels (0.4 on a 1080p
+screen is about a PS2's 448 lines) and is quicker. The project's
+`rendering.render_scale` unless the player chose another. Widgets and the VHS
+writing keep their share of the screen at any scale.
+
+**Example**
+```rust
+ctx.settings().set_render_scale(0.4); // the PS2 look
+ctx.settings().apply();
+```
+
+**Unity:** URP Asset's Render Scale · **Unreal:**
+`UGameUserSettings::SetResolutionScaleNormalized` (screen percentage / 100,
+`r.ScreenPercentage`)
+
+### settings.apply
+
+**Syntax**
+```rust
+ctx.settings().apply()
+```
+Puts everything chosen in use (window, resolution, vsync, frame rate limit,
+render scale) and saves it in the player's file, so the game starts with it
+next time.
+
+**Unity:** setting `Screen` and `QualitySettings` values takes effect at once,
+`PlayerPrefs.Save` · **Unreal:** `UGameUserSettings::ApplySettings`
+
+### settings.save
+
+**Syntax**
+```rust
+ctx.settings().save() -> bool
+```
+Saves what's chosen in the player's file without using it yet (it's used from
+the next start). `false` if it couldn't be written, or there's no file (tests).
+
+**Unity:** `PlayerPrefs.Save` · **Unreal:** `UGameUserSettings::SaveSettings`
+
+### settings.reset_to_defaults
+
+**Syntax**
+```rust
+ctx.settings().reset_to_defaults()
+```
+Chooses the project's defaults again, for a "Defaults" button; then
+[`apply`](#settingsapply).
+
+**Unity:** none (your own defaults) · **Unreal:** `UGameUserSettings::SetToDefaults`
 
 ---
 

@@ -119,6 +119,16 @@ struct Transform {
     Vec3 forward() const { return rotation * -Vec3::unit_z(); }
 };
 
+/// A size in whole pixels, such as a screen resolution (Unreal: FIntPoint).
+struct UVec2 {
+    uint32_t x = 0, y = 0;
+
+    constexpr UVec2() = default;
+    constexpr UVec2(uint32_t x, uint32_t y) : x(x), y(y) {}
+    constexpr bool operator==(UVec2 o) const { return x == o.x && y == o.y; }
+    constexpr bool operator!=(UVec2 o) const { return !(*this == o); }
+};
+
 // --- Objects -----------------------------------------------------------------
 
 /// An object in the level. False if there is none.
@@ -217,6 +227,16 @@ enum class DrawMode : uint32_t {
     Collision = 6,
     VertexColors = 7,
     BakedLighting = 8,
+};
+
+/// How the game's window covers the screen: settings.set_window_mode. Unreal: EWindowMode.
+enum class WindowMode : uint32_t {
+    /// A window with a frame, settings.screen_resolution() big. Unreal: Windowed.
+    Windowed = PS2_WINDOWED,
+    /// No frame, over the whole monitor at its own resolution. Unreal: WindowedFullscreen.
+    Borderless = PS2_BORDERLESS,
+    /// The monitor switched to settings.screen_resolution(). Unreal: Fullscreen.
+    Fullscreen = PS2_FULLSCREEN,
 };
 
 /// What screen.set_show_flag turns on and off (Unreal: show flags).
@@ -633,6 +653,54 @@ private:
     std::map<uint64_t, std::function<void()>> functions_;
 };
 
+/// `settings`: the player's screen settings, kept in their own file over the
+/// project's defaults. The setters choose; apply() uses what's chosen and saves
+/// it. The getters give what's chosen. Unreal: UGameUserSettings.
+class SettingsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Pixels: a window's inside, or the monitor's mode in full screen
+    /// (borderless uses the monitor's own). Unreal: SetScreenResolution.
+    void set_screen_resolution(UVec2 size) { api().settings_set_screen_resolution(ctx(), {size.x, size.y}); }
+    /// Unreal: GetScreenResolution.
+    UVec2 screen_resolution() const { return cpp(api().settings_screen_resolution(ctx())); }
+    /// The main monitor's own size; 0 x 0 without a screen. Unreal: GetDesktopResolution.
+    UVec2 desktop_resolution() const { return cpp(api().settings_desktop_resolution(ctx())); }
+    /// Sizes the main monitor can be switched to, smallest first. Unreal:
+    /// GetSupportedFullscreenResolutions.
+    std::vector<UVec2> supported_resolutions() const {
+        std::vector<Ps2UVec2> found(api().settings_supported_resolutions(ctx(), nullptr, 0));
+        found.resize(api().settings_supported_resolutions(ctx(), found.data(), static_cast<uint32_t>(found.size())));
+        std::vector<UVec2> sizes;
+        for (Ps2UVec2 size : found) sizes.push_back(cpp(size));
+        return sizes;
+    }
+    /// Unreal: SetFullscreenMode.
+    void set_window_mode(WindowMode mode) { api().settings_set_window_mode(ctx(), static_cast<uint32_t>(mode)); }
+    /// Unreal: GetFullscreenMode.
+    WindowMode window_mode() const { return static_cast<WindowMode>(api().settings_window_mode(ctx())); }
+    /// Frames a second at most; 0 for no limit. Unreal: SetFrameRateLimit.
+    void set_frame_rate_limit(float fps) { api().settings_set_frame_rate_limit(ctx(), fps); }
+    float frame_rate_limit() const { return api().settings_frame_rate_limit(ctx()); }
+    /// Wait for the screen between frames. Unreal: SetVSyncEnabled.
+    void set_vsync_enabled(bool on) { api().settings_set_vsync_enabled(ctx(), on); }
+    bool vsync_enabled() const { return api().settings_vsync_enabled(ctx()); }
+    /// The 3D picture's share of the screen's size, 0.1 to 1: less gives big
+    /// sharp pixels. Unreal: SetResolutionScaleNormalized.
+    void set_render_scale(float scale) { api().settings_set_render_scale(ctx(), scale); }
+    float render_scale() const { return api().settings_render_scale(ctx()); }
+    /// Uses what's chosen and saves it. Unreal: ApplySettings.
+    void apply() { api().settings_apply(ctx()); }
+    /// Saves what's chosen without using it; false if it couldn't be written.
+    /// Unreal: SaveSettings.
+    bool save() { return api().settings_save(ctx()); }
+    /// Chooses the project's defaults again (then apply). Unreal: SetToDefaults.
+    void reset_to_defaults() { api().settings_reset_to_defaults(ctx()); }
+
+private:
+    static UVec2 cpp(Ps2UVec2 v) { return {v.x, v.y}; }
+};
+
 // --- Classes to build on -------------------------------------------------------
 
 /// A class of game object, like Unreal's AActor: override the events it needs
@@ -684,6 +752,7 @@ protected:
     LogGroup log{link_};
     RenderingGroup rendering{link_};
     TimersGroup timers{link_};
+    SettingsGroup settings{link_};
 };
 
 /// An actor that can be told where to go and look, like Unreal's APawn. A

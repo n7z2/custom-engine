@@ -77,4 +77,5 @@ off.
 ## Where things go
 
 The writing has a fixed layout for now: label top left, REC top right, clock and
-date bottom left, battery bottom right. Text size follows the picture's height.
+date bottom left, battery bottom right. Text is a 28th of the picture's height at any
+size or render scale, so it keeps its share of the screen (never under 8 px).

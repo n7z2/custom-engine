@@ -1,10 +1,27 @@
 // The Apartment's project settings (Unreal: Project Settings). Written by hand
 // until the editor's Project Settings window; a missing line is the default.
 (
+    description: (
+        // Also the folder of each player's own settings:
+        // %LOCALAPPDATA%\Apartment\user_settings.ron.
+        name: "Apartment",
+    ),
     rendering: (
         // The 3D picture's size as a share of the screen's, 0.1 to 1 (Unreal:
         // screen percentage / 100). 1 draws at the screen's own size; 0.4 gives
-        // about a PS2's 448 lines at 1080p, in big sharp pixels.
+        // about a PS2's 448 lines at 1080p, in big sharp pixels. A player's
+        // choice (F10 in the Apartment) is kept over it.
         render_scale: 1.0,
+    ),
+    screen: (
+        // What a player starts with until they choose otherwise (Unreal:
+        // DefaultGameUserSettings.ini). Pixels: a window's inside, or the
+        // monitor's mode in full screen; borderless uses the monitor's own.
+        resolution: (1600, 900),
+        // Windowed, Borderless or Fullscreen.
+        window_mode: Windowed,
+        // Frames a second at most; 0 for no limit.
+        frame_rate_limit: 0.0,
+        vsync: true,
     ),
 )

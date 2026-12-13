@@ -265,7 +265,7 @@ widget in the designer shows its new version within a second.
 They're drawn into the game's picture, grown or shrunk from `design_height` to
 fit its height, so they keep their share of the screen at any resolution (like
 Unreal's DPI scaling, by the screen's height); at a low render scale
-(`project.ron`) their pixels are big too. Its animations that play at once play there.
+(`settings.set_render_scale`, the project's default in `project.ron`) their pixels are big too. Its animations that play at once play there.
 The mouse can't press their buttons yet, as it's held by the player's look.
 
 In the level file they're the environment's `screen_widgets`, paths in `assets/`:

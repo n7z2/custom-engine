@@ -39,6 +39,12 @@ use ps2_engine::{prelude::*, window_plugin};
 use camera::{EditorCamera, EditorCameraPose, SavedEditorCamera};
 use ui::{EditorHidden, EditorState, ViewportTexture};
 
+/// The project's settings and the editor's screen settings from them.
+fn editor_settings() -> ps2_engine::settings::UserSettings {
+    let project = ps2_engine::project::ProjectSettings::load(&ps2_engine::project::ProjectSettings::file());
+    ps2_engine::settings::UserSettings::for_editor(&project)
+}
+
 /// Opens the editor with `game`: the game's plugins (its actor classes), or `()`.
 /// Assets come from the `assets/` folder of the crate being run.
 pub fn run<M>(game: impl Plugins<M>) {
@@ -51,6 +57,9 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
         })
+        // The editor's own screen settings: the project's, never a player's file
+        // (Unreal keeps the editor's apart too); Play's changes go at Stop.
+        .insert_resource(editor_settings())
         .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
         .add_plugins(game)
         .init_resource::<EditorState>()

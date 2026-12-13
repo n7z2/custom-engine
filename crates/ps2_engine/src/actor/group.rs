@@ -19,6 +19,7 @@ use crate::{
         vhs::{Vhs, VhsLook},
     },
     nav::{self, MoveResult},
+    settings::{self, UserSettings, WindowMode},
     sound::{self, SoundPlace, SoundSource, Voice},
     widget::{self, WidgetSpace},
 };
@@ -80,6 +81,9 @@ groups! {
     /// This actor's functions called later, once or again and again, like
     /// Unreal's `FTimerManager` (`GetWorldTimerManager()`).
     timers -> TimersGroup;
+    /// The player's screen settings, kept per player, like Unreal's
+    /// `UGameUserSettings` (`GEngine->GetGameUserSettings()`).
+    settings -> SettingsGroup;
 }
 
 impl InputGroup<'_, '_> {
@@ -497,5 +501,101 @@ impl MovementGroup<'_, '_> {
         let Some(mut character) = self.ctx.get_mut::<Character>(of) else { return false };
         character.walk_speed = if speed.is_nan() { 0.0 } else { speed.max(0.0) };
         true
+    }
+}
+
+impl SettingsGroup<'_, '_> {
+    fn chosen(&self) -> settings::ScreenSettings {
+        self.ctx.ecs.get_resource::<UserSettings>().map(|s| s.chosen().clone()).unwrap_or_default()
+    }
+
+    fn choose(self, change: impl FnOnce(&mut settings::ScreenSettings)) {
+        self.ctx.ecs.get_resource_or_init::<UserSettings>().choose(change);
+    }
+
+    /// Chooses the screen's size in pixels: a window's inside, or the monitor's
+    /// mode in full screen (borderless always uses the monitor's own). Kept to
+    /// 64 to 16384 each way. Used once applied. Unreal:
+    /// `UGameUserSettings::SetScreenResolution`.
+    pub fn set_screen_resolution(self, size: UVec2) {
+        self.choose(|s| s.resolution = size);
+    }
+
+    /// The chosen screen size, maybe not applied yet. Unreal: `GetScreenResolution`.
+    pub fn screen_resolution(self) -> UVec2 {
+        self.chosen().resolution
+    }
+
+    /// The main monitor's own resolution in pixels; zero if there's no screen.
+    /// Unreal: `UGameUserSettings::GetDesktopResolution`.
+    pub fn desktop_resolution(self) -> UVec2 {
+        settings::desktop_resolution(self.ctx.ecs)
+    }
+
+    /// The sizes the main monitor can be switched to for full screen, smallest
+    /// first, none under 640 x 480. Unreal:
+    /// `UKismetSystemLibrary::GetSupportedFullscreenResolutions`.
+    pub fn supported_resolutions(self) -> Vec<UVec2> {
+        settings::supported_resolutions(self.ctx.ecs)
+    }
+
+    /// Chooses a window, borderless or full screen. Unreal: `SetFullscreenMode`.
+    pub fn set_window_mode(self, mode: WindowMode) {
+        self.choose(|s| s.window_mode = mode);
+    }
+
+    /// Unreal: `GetFullscreenMode`.
+    pub fn window_mode(self) -> WindowMode {
+        self.chosen().window_mode
+    }
+
+    /// Chooses the most frames a second; 0 for no limit. Unreal: `SetFrameRateLimit`.
+    pub fn set_frame_rate_limit(self, fps: f32) {
+        self.choose(|s| s.frame_rate_limit = fps);
+    }
+
+    /// Unreal: `GetFrameRateLimit`.
+    pub fn frame_rate_limit(self) -> f32 {
+        self.chosen().frame_rate_limit
+    }
+
+    /// Chooses to wait for the screen between frames (no tearing). Unreal:
+    /// `SetVSyncEnabled`.
+    pub fn set_vsync_enabled(self, on: bool) {
+        self.choose(|s| s.vsync = on);
+    }
+
+    /// Unreal: `IsVSyncEnabled`.
+    pub fn vsync_enabled(self) -> bool {
+        self.chosen().vsync
+    }
+
+    /// Chooses the 3D picture's size as a share of the screen's, 0.1 to 1: less
+    /// gives the PS2's big sharp pixels. Unreal: `SetResolutionScaleNormalized`
+    /// (screen percentage / 100).
+    pub fn set_render_scale(self, scale: f32) {
+        self.choose(|s| s.render_scale = scale);
+    }
+
+    /// Unreal: `GetResolutionScaleNormalized`.
+    pub fn render_scale(self) -> f32 {
+        self.chosen().render_scale
+    }
+
+    /// Puts what's chosen in use and saves it in the player's file. Unreal:
+    /// `ApplySettings`.
+    pub fn apply(self) {
+        self.ctx.ecs.get_resource_or_init::<UserSettings>().apply();
+    }
+
+    /// Saves what's chosen in the player's file without using it yet; false if
+    /// it couldn't be written. Unreal: `SaveSettings`.
+    pub fn save(self) -> bool {
+        self.ctx.ecs.get_resource::<UserSettings>().is_some_and(UserSettings::save)
+    }
+
+    /// Chooses the project's defaults again (then apply). Unreal: `SetToDefaults`.
+    pub fn reset_to_defaults(self) {
+        self.ctx.ecs.get_resource_or_init::<UserSettings>().reset_to_defaults();
     }
 }

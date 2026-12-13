@@ -25,12 +25,13 @@ use crate::{
     character::{Character, Pawn},
     nav::MoveResult,
     render::draw_mode::{DrawMode, ShowFlag},
+    settings::WindowMode,
     widget::WidgetSpace,
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 10;
+pub const PS2_API_VERSION: u32 = 11;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -49,6 +50,26 @@ pub struct Ps2Quat {
     pub y: f32,
     pub z: f32,
     pub w: f32,
+}
+
+/// A size in pixels, such as a screen resolution.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ps2UVec2 {
+    pub x: u32,
+    pub y: u32,
+}
+
+impl From<UVec2> for Ps2UVec2 {
+    fn from(v: UVec2) -> Self {
+        Self { x: v.x, y: v.y }
+    }
+}
+
+impl From<Ps2UVec2> for UVec2 {
+    fn from(v: Ps2UVec2) -> Self {
+        UVec2::new(v.x, v.y)
+    }
 }
 
 #[repr(C)]
@@ -273,6 +294,23 @@ pub struct Ps2Api {
     pub timers_is_active: extern "C" fn(Ctx, u64) -> bool,
     /// Seconds until it's called; -1 if it isn't active.
     pub timers_remaining: extern "C" fn(Ctx, u64) -> f32,
+    pub settings_set_screen_resolution: extern "C" fn(Ctx, Ps2UVec2),
+    pub settings_screen_resolution: extern "C" fn(Ctx) -> Ps2UVec2,
+    pub settings_desktop_resolution: extern "C" fn(Ctx) -> Ps2UVec2,
+    /// Out, max; gives how many there are in all.
+    pub settings_supported_resolutions: extern "C" fn(Ctx, *mut Ps2UVec2, u32) -> u32,
+    /// [`WindowMode::index`]; another number is left alone.
+    pub settings_set_window_mode: extern "C" fn(Ctx, u32),
+    pub settings_window_mode: extern "C" fn(Ctx) -> u32,
+    pub settings_set_frame_rate_limit: extern "C" fn(Ctx, f32),
+    pub settings_frame_rate_limit: extern "C" fn(Ctx) -> f32,
+    pub settings_set_vsync_enabled: extern "C" fn(Ctx, bool),
+    pub settings_vsync_enabled: extern "C" fn(Ctx) -> bool,
+    pub settings_set_render_scale: extern "C" fn(Ctx, f32),
+    pub settings_render_scale: extern "C" fn(Ctx) -> f32,
+    pub settings_apply: extern "C" fn(Ctx),
+    pub settings_save: extern "C" fn(Ctx) -> bool,
+    pub settings_reset_to_defaults: extern "C" fn(Ctx),
 }
 
 // --- The API, on top of ActorContext ---
@@ -611,6 +649,62 @@ extern "C" fn api_timers_remaining(ctx: Ctx, handle: u64) -> f32 {
     with(ctx, |ctx| ctx.timers().remaining(TimerHandle(handle)).unwrap_or(-1.0))
 }
 
+// settings
+extern "C" fn api_settings_set_screen_resolution(ctx: Ctx, size: Ps2UVec2) {
+    with(ctx, |ctx| ctx.settings().set_screen_resolution(size.into()))
+}
+extern "C" fn api_settings_screen_resolution(ctx: Ctx) -> Ps2UVec2 {
+    with(ctx, |ctx| ctx.settings().screen_resolution().into())
+}
+extern "C" fn api_settings_desktop_resolution(ctx: Ctx) -> Ps2UVec2 {
+    with(ctx, |ctx| ctx.settings().desktop_resolution().into())
+}
+extern "C" fn api_settings_supported_resolutions(ctx: Ctx, out: *mut Ps2UVec2, max: u32) -> u32 {
+    let found = with(ctx, |ctx| ctx.settings().supported_resolutions());
+    if !out.is_null() {
+        for (i, size) in found.iter().take(max as usize).enumerate() {
+            // SAFETY: C++ gives room for `max` sizes at `out`.
+            unsafe { *out.add(i) = (*size).into() };
+        }
+    }
+    found.len() as u32
+}
+extern "C" fn api_settings_set_window_mode(ctx: Ctx, mode: u32) {
+    if let Some(mode) = WindowMode::from_index(mode) {
+        with(ctx, |ctx| ctx.settings().set_window_mode(mode))
+    }
+}
+extern "C" fn api_settings_window_mode(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.settings().window_mode().index())
+}
+extern "C" fn api_settings_set_frame_rate_limit(ctx: Ctx, fps: f32) {
+    with(ctx, |ctx| ctx.settings().set_frame_rate_limit(fps))
+}
+extern "C" fn api_settings_frame_rate_limit(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.settings().frame_rate_limit())
+}
+extern "C" fn api_settings_set_vsync_enabled(ctx: Ctx, on: bool) {
+    with(ctx, |ctx| ctx.settings().set_vsync_enabled(on))
+}
+extern "C" fn api_settings_vsync_enabled(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.settings().vsync_enabled())
+}
+extern "C" fn api_settings_set_render_scale(ctx: Ctx, scale: f32) {
+    with(ctx, |ctx| ctx.settings().set_render_scale(scale))
+}
+extern "C" fn api_settings_render_scale(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.settings().render_scale())
+}
+extern "C" fn api_settings_apply(ctx: Ctx) {
+    with(ctx, |ctx| ctx.settings().apply())
+}
+extern "C" fn api_settings_save(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.settings().save())
+}
+extern "C" fn api_settings_reset_to_defaults(ctx: Ctx) {
+    with(ctx, |ctx| ctx.settings().reset_to_defaults())
+}
+
 static API: Ps2Api = Ps2Api {
     version: PS2_API_VERSION,
     self_entity: api_self_entity,
@@ -664,6 +758,21 @@ static API: Ps2Api = Ps2Api {
     timers_cancel: api_timers_cancel,
     timers_is_active: api_timers_is_active,
     timers_remaining: api_timers_remaining,
+    settings_set_screen_resolution: api_settings_set_screen_resolution,
+    settings_screen_resolution: api_settings_screen_resolution,
+    settings_desktop_resolution: api_settings_desktop_resolution,
+    settings_supported_resolutions: api_settings_supported_resolutions,
+    settings_set_window_mode: api_settings_set_window_mode,
+    settings_window_mode: api_settings_window_mode,
+    settings_set_frame_rate_limit: api_settings_set_frame_rate_limit,
+    settings_frame_rate_limit: api_settings_frame_rate_limit,
+    settings_set_vsync_enabled: api_settings_set_vsync_enabled,
+    settings_vsync_enabled: api_settings_vsync_enabled,
+    settings_set_render_scale: api_settings_set_render_scale,
+    settings_render_scale: api_settings_render_scale,
+    settings_apply: api_settings_apply,
+    settings_save: api_settings_save,
+    settings_reset_to_defaults: api_settings_reset_to_defaults,
 };
 
 // --- C++ objects in the world ---

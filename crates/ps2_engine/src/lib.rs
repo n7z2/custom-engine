@@ -16,6 +16,7 @@
 //! * [`demo`]    – a test level built from primitives.
 //! * [`widget`]  – a game's own interface, made of building blocks.
 //! * [`project`] – the game's own settings, `project.ron` (Unreal: Project Settings).
+//! * [`settings`] – each player's screen settings over the project's (Unreal: `UGameUserSettings`).
 
 pub mod actor;
 pub mod anim;
@@ -34,6 +35,7 @@ pub mod player;
 pub mod prefab;
 pub mod project;
 pub mod render;
+pub mod settings;
 pub mod shadows;
 pub mod sound;
 pub mod testing;
@@ -70,7 +72,7 @@ impl Plugin for Ps2EnginePlugin {
             app.insert_resource(project::ProjectSettings::load(&project::ProjectSettings::file()));
         }
         app.insert_state(self.start_mode).add_plugins((
-            render::Ps2RenderPlugin,
+            (settings::SettingsPlugin, render::Ps2RenderPlugin),
             bake::BakePlugin,
             shadows::BlobShadowPlugin,
             video::VideoTexturePlugin,
@@ -134,10 +136,13 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
         .add(bevy::pbr::wireframe::WireframePlugin::default())
 }
 
-/// The window, 1600 by 900 unless `--window 1280x720` asks for another size
-/// (Unreal's `-ResX=1280 -ResY=720`), in screen points.
+/// The window, made before anything knows the monitor's scale: 1600 by 900
+/// points, or `--window`'s size. [`settings::SettingsPlugin`] then sets it to
+/// `--window`'s size in real pixels (Unreal's `-ResX -ResY`), and a standalone
+/// game's to the player's settings.
 pub fn window_plugin(title: &str) -> WindowPlugin {
-    let size = window_size_arg(std::env::args()).unwrap_or(Vec2::new(1600.0, 900.0));
+    let args: Vec<String> = std::env::args().collect();
+    let size = settings::window_size_arg(&args).map_or(Vec2::new(1600.0, 900.0), |size| size.as_vec2());
     WindowPlugin {
         primary_window: Some(Window {
             title: title.to_string(),
@@ -145,18 +150,6 @@ pub fn window_plugin(title: &str) -> WindowPlugin {
             ..default()
         }),
         ..default()
-    }
-}
-
-/// The size after `--window`, like `1280x720`.
-fn window_size_arg(args: impl Iterator<Item = String>) -> Option<Vec2> {
-    let value = args.skip_while(|a| a != "--window").nth(1)?;
-    match value.split_once('x').map(|(w, h)| (w.parse::<u32>(), h.parse::<u32>())) {
-        Some((Ok(w @ 64..=16384), Ok(h @ 64..=16384))) => Some(Vec2::new(w as f32, h as f32)),
-        _ => {
-            warn!("--window {value}: expected something like 1280x720");
-            None
-        }
     }
 }
 
@@ -192,23 +185,10 @@ pub mod prelude {
     pub use crate::render::sky::{Clouds, Sky};
     pub use crate::render::vhs::{Vhs, VhsLook};
     pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};
+    pub use crate::settings::WindowMode;
     pub use crate::sound::{
         zone::SoundZone, Attenuation, FalloffCurve, Footsteps, SoundBus, SoundPlace, SoundShape, SoundSource, SoundVolumes,
     };
     pub use crate::video::{VideoScreen, VideoSource};
     pub use crate::{asset_root, default_plugins, EngineMode, Ps2EnginePlugin, ASSET_DIR};
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_the_window_size_argument() {
-        let read = |args: &[&str]| window_size_arg(args.iter().map(|a| a.to_string()));
-        assert_eq!(read(&["game"]), None);
-        assert_eq!(read(&["game", "--window", "1280x720"]), Some(Vec2::new(1280.0, 720.0)));
-        assert_eq!(read(&["game", "--window", "big"]), None);
-        assert_eq!(read(&["game", "--window", "0x0"]), None);
-    }
 }

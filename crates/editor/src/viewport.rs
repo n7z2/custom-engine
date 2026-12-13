@@ -19,7 +19,7 @@ use bevy::{
     render::camera::ScalingMode,
 };
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::prelude::*;
+use ps2_engine::{prelude::*, settings::UserSettings};
 use serde::{Deserialize, Serialize};
 use transform_gizmo_egui::{config::GizmoModeKind, GizmoOrientation};
 
@@ -302,14 +302,15 @@ pub fn apply_draw_settings(
 /// editing, and at the game's render scale while playing, as the game will be.
 pub fn fit_picture(
     state: Res<EditorState>,
-    settings: Res<Ps2RenderSettings>,
+    settings: Option<Res<UserSettings>>,
     mode: Res<State<EngineMode>>,
     mut target: ResMut<Ps2RenderTarget>,
 ) {
     if state.viewport_pixels.min_element() == 0 {
         return; // not drawn yet
     }
-    let scale = picture_scale(*mode.get(), settings.render_scale);
+    let game = settings.map_or(1.0, |s| s.applied().render_scale);
+    let scale = picture_scale(*mode.get(), game);
     Ps2RenderTarget::show_at(&mut target, state.viewport_pixels, scale);
 }
 
@@ -769,7 +770,12 @@ mod tests {
         app.add_plugins(bevy::state::app::StatesPlugin)
             .insert_state(EngineMode::Editing)
             .insert_resource(EditorState { viewport_pixels: UVec2::new(2400, 1300), ..default() })
-            .insert_resource(Ps2RenderSettings { render_scale: 0.5, ..default() })
+            .insert_resource({
+                let mut settings = UserSettings::default();
+                settings.choose(|s| s.render_scale = 0.5);
+                settings.apply();
+                settings
+            })
             .insert_resource(Ps2RenderTarget {
                 image: Handle::default(),
                 size: UVec2::new(1280, 720),

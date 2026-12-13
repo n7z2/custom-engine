@@ -69,16 +69,23 @@ each build, pass the tests and leave the Apartment and the editor working:
       `--res` are gone (the picture has no fixed size any more); `--window 1280x720`
       opens the window at a size (Unreal's `-ResX -ResY`), and a game's
       `--screenshot out.png [--frames N]` saves its window and quits
-- [ ] **Part 2: game settings from code** (Unreal: `UGameUserSettings`): a
-      `settings` group in Rust, the C API (`PS2_API_VERSION` up) and C++, in the
-      manual: screen resolution (720p to 4K, the monitor's own; Unreal
-      `SetScreenResolution`, `GetDesktopResolution`, `GetSupportedFullscreenResolutions`),
-      window mode (window, borderless, full screen: `SetFullscreenMode`,
-      `EWindowMode`), frame limit (`SetFrameRateLimit`), vsync (`SetVSyncEnabled`),
-      render scale (`SetResolutionScaleNormalized`), then `apply` and `save` (the
-      player's choices kept per player, like `GameUserSettings.ini`, over the
-      project's defaults); the defaults in `project.ron` (`screen` section); used by
-      the Apartment (its options widget, or a key, in C++)
+- [x] **Part 2: game settings from code** (Unreal: `UGameUserSettings`): a
+      `settings` group in Rust, the C API (`PS2_API_VERSION` 11) and C++, in the
+      manual: `set_screen_resolution` / `screen_resolution` (pixels),
+      `desktop_resolution`, `supported_resolutions` (Unreal `SetScreenResolution`,
+      `GetDesktopResolution`, `GetSupportedFullscreenResolutions`),
+      `set_window_mode` (`WindowMode::Windowed / Borderless / Fullscreen`; Unreal
+      `SetFullscreenMode`, `EWindowMode`), `set_frame_rate_limit`
+      (`SetFrameRateLimit`), `set_vsync_enabled` (`SetVSyncEnabled`),
+      `set_render_scale` (`SetResolutionScaleNormalized`), `apply` (also saves, as
+      `ApplySettings`), `save`, `reset_to_defaults` (`SetToDefaults`). The player's
+      choices are kept in `%LOCALAPPDATA%\<project name>\user_settings.ron` over the
+      project's defaults (`project.ron`: `description.name`, `screen` section,
+      `rendering.render_scale`). A standalone game's window follows them
+      (`Ps2PresentPlugin`); the editor's Play uses only the render scale. The
+      render scale left `Ps2RenderSettings`; `--window` is in pixels;
+      `--user-settings file.ron`. The VHS writing is a 28th of the picture at any
+      size. The Apartment's `ScreenOptions` (C++): Alt+Enter, F10, F11
 - [ ] **Part 3: the editor's preview switch**: the viewport draws sharp at its own
       size (done in part 1); a switch in the viewport's options shows the game's
       resolution shape and render scale while editing (Unreal: the viewport's

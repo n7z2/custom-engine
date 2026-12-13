@@ -11,13 +11,15 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 10
+#define PS2_API_VERSION 11
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
 
 typedef struct Ps2Vec3 { float x, y, z; } Ps2Vec3;
 typedef struct Ps2Quat { float x, y, z, w; } Ps2Quat;
+/* A size in pixels, such as a screen resolution. */
+typedef struct Ps2UVec2 { uint32_t x, y; } Ps2UVec2;
 typedef struct Ps2Transform {
     Ps2Vec3 translation;
     Ps2Quat rotation;
@@ -44,6 +46,10 @@ enum { PS2_MOVE_FAILED = 0, PS2_MOVE_AT_GOAL = 1, PS2_MOVE_DONE = 2 };
 
 /* How a move ended, for on_move_done (Unreal: EPathFollowingResult). */
 enum { PS2_MOVE_ARRIVED = 0, PS2_MOVE_BLOCKED = 1, PS2_MOVE_STOPPED = 2 };
+
+/* How the game's window covers the screen, for settings_set_window_mode
+   (Unreal: EWindowMode Windowed, WindowedFullscreen, Fullscreen). */
+enum { PS2_WINDOWED = 0, PS2_BORDERLESS = 1, PS2_FULLSCREEN = 2 };
 
 /* Where widgets_show shows a widget. */
 enum { PS2_SCREEN = 0 };
@@ -189,6 +195,41 @@ struct Ps2Api {
     bool (*timers_is_active)(void*, uint64_t timer);
     /* Seconds until it's called; -1 if it isn't active. Unreal: GetTimerRemaining. */
     float (*timers_remaining)(void*, uint64_t timer);
+
+    /* The player's screen settings (Unreal: UGameUserSettings). The setters
+       choose; nothing is used until settings_apply, which also saves them in the
+       player's file. The getters give what's chosen. */
+    /* Pixels: a window's inside, or the monitor's mode in full screen.
+       Unreal: SetScreenResolution. */
+    void (*settings_set_screen_resolution)(void*, Ps2UVec2 size);
+    Ps2UVec2 (*settings_screen_resolution)(void*);
+    /* The main monitor's own; 0 x 0 if there's no screen. Unreal: GetDesktopResolution. */
+    Ps2UVec2 (*settings_desktop_resolution)(void*);
+    /* Puts up to `max` sizes the main monitor can be switched to in `out`,
+       smallest first; returns how many there are in all. Unreal:
+       GetSupportedFullscreenResolutions. */
+    uint32_t (*settings_supported_resolutions)(void*, Ps2UVec2* out, uint32_t max);
+    /* PS2_WINDOWED, PS2_BORDERLESS or PS2_FULLSCREEN; another is left alone.
+       Unreal: SetFullscreenMode. */
+    void (*settings_set_window_mode)(void*, uint32_t mode);
+    uint32_t (*settings_window_mode)(void*);
+    /* Frames a second at most; 0 for no limit. Unreal: SetFrameRateLimit. */
+    void (*settings_set_frame_rate_limit)(void*, float fps);
+    float (*settings_frame_rate_limit)(void*);
+    /* Unreal: SetVSyncEnabled. */
+    void (*settings_set_vsync_enabled)(void*, bool on);
+    bool (*settings_vsync_enabled)(void*);
+    /* The 3D picture's share of the screen's size, 0.1 to 1. Unreal:
+       SetResolutionScaleNormalized. */
+    void (*settings_set_render_scale)(void*, float scale);
+    float (*settings_render_scale)(void*);
+    /* Uses what's chosen and saves it. Unreal: ApplySettings. */
+    void (*settings_apply)(void*);
+    /* Saves what's chosen without using it; false if it couldn't be written.
+       Unreal: SaveSettings. */
+    bool (*settings_save)(void*);
+    /* Chooses the project's defaults again. Unreal: SetToDefaults. */
+    void (*settings_reset_to_defaults)(void*);
 };
 
 typedef struct Ps2Class {

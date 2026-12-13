@@ -412,6 +412,8 @@ extern "C" {
     fn watcher_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/Timekeeper.cpp.
     fn timekeeper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/SettingsProbe.cpp.
+    fn settings_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -707,4 +709,95 @@ fn every_widget_loads() {
     for path in &level.environment.screen_widgets {
         assert!(Widget::load(&asset_root().join(path)).is_ok(), "{path} is there");
     }
+}
+
+/// A player's settings file of the test's own, gone before and after.
+fn settings_file(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("test_level_settings_{name}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.join(ps2_engine::settings::USER_SETTINGS_FILE)
+}
+
+/// A 2560 x 1440 monitor that can also be switched to 1280 x 720 and 1920 x 1080.
+fn monitor() -> impl Bundle {
+    use bevy::window::{Monitor, PrimaryMonitor, VideoMode};
+    let mode = |w, h| VideoMode { physical_size: UVec2::new(w, h), bit_depth: 32, refresh_rate_millihertz: 60_000 };
+    let monitor = Monitor {
+        name: None,
+        physical_width: 2560,
+        physical_height: 1440,
+        physical_position: IVec2::ZERO,
+        refresh_rate_millihertz: Some(60_000),
+        scale_factor: 1.0,
+        video_modes: vec![mode(2560, 1440), mode(1920, 1080), mode(1280, 720)],
+    };
+    (monitor, PrimaryMonitor)
+}
+
+#[test]
+fn cpp_settings_are_chosen_applied_and_saved() {
+    use ps2_engine::settings::{ScreenSettings, UserSettings};
+    let file = settings_file("probe");
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(settings_probe_test_classes);
+    app.insert_resource(UserSettings::new(ScreenSettings::default(), Some(file.clone())));
+    app.world_mut().spawn(monitor());
+    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("SettingsProbe", &[]));
+    let probe = spawn_object(app.world_mut(), &probe);
+    run(&mut app, 0.1);
+
+    let mut tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+    tags.sort();
+    assert_eq!(tags, ["Chosen", "Clamped", "Desktop", "Reset", "Saved", "Supported"]);
+    let wanted = ScreenSettings {
+        resolution: UVec2::new(1920, 1080),
+        window_mode: WindowMode::Borderless,
+        frame_rate_limit: 60.0,
+        vsync: false,
+        render_scale: 0.4,
+    };
+    let settings = app.world().resource::<UserSettings>();
+    assert_eq!(settings.applied(), &wanted, "applied from C++");
+    assert_eq!(settings.chosen(), &ScreenSettings::default(), "reset, not applied");
+    let next_time = UserSettings::new(ScreenSettings::default(), Some(file.clone()));
+    assert_eq!(next_time.applied(), &wanted, "apply saved them for next time");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+#[test]
+fn apartment_screen_options_change_the_players_settings() {
+    use ps2_engine::settings::{ScreenSettings, UserSettings};
+    let file = settings_file("options");
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.insert_resource(UserSettings::new(ScreenSettings::default(), Some(file.clone())));
+    app.world_mut().spawn(monitor());
+    let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
+        .with_actor(actor("ScreenOptions", &[("scales", "\"1 0.5 0.4\"")]));
+    spawn_object(app.world_mut(), &options);
+    run(&mut app, 0.1);
+    let applied = |app: &App| app.world().resource::<UserSettings>().applied().clone();
+
+    tap(&mut app, KeyCode::F10);
+    assert_eq!(applied(&app).render_scale, 0.5);
+    tap(&mut app, KeyCode::F10);
+    tap(&mut app, KeyCode::F10);
+    assert_eq!(applied(&app).render_scale, 1.0, "round to the first again");
+
+    key(&mut app, KeyCode::AltLeft, ButtonState::Pressed);
+    tap(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::AltLeft, ButtonState::Released);
+    run(&mut app, 0.05);
+    assert_eq!(applied(&app).window_mode, WindowMode::Borderless);
+    tap(&mut app, KeyCode::Enter);
+    assert_eq!(applied(&app).window_mode, WindowMode::Borderless, "Enter alone does nothing");
+
+    // Window sizes the monitor has, smaller than it: 1280 x 720, 1920 x 1080.
+    tap(&mut app, KeyCode::F11);
+    assert_eq!((applied(&app).window_mode, applied(&app).resolution), (WindowMode::Windowed, UVec2::new(1920, 1080)));
+    tap(&mut app, KeyCode::F11);
+    assert_eq!(applied(&app).resolution, UVec2::new(1280, 720), "round to the smallest");
+
+    let saved = UserSettings::new(ScreenSettings::default(), Some(file.clone()));
+    assert_eq!(saved.applied(), &applied(&app), "each change is saved for the player");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }

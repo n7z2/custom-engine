@@ -17,7 +17,7 @@ pub mod vhs;
 
 use std::collections::HashMap;
 
-use crate::project::ProjectSettings;
+use crate::settings::UserSettings;
 
 use bevy::{
     asset::{embedded_asset, RenderAssetUsages},
@@ -53,7 +53,6 @@ pub struct Ps2RenderPlugin;
 impl Plugin for Ps2RenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ps2_vertex_lit.wgsl");
-        let project = app.world().get_resource::<ProjectSettings>().cloned().unwrap_or_default();
 
         app.add_plugins((sky::SkyPlugin, vhs::VhsPlugin, draw_mode::DrawModePlugin)).add_plugins(MaterialPlugin::<Ps2Material> {
             // We don't use Bevy's shadow maps or prepasses: shadows are
@@ -63,7 +62,7 @@ impl Plugin for Ps2RenderPlugin {
             ..default()
         })
         .init_resource::<Ps2Environment>()
-        .insert_resource(Ps2RenderSettings::from_project(&project))
+        .init_resource::<Ps2RenderSettings>()
         .register_type::<Ps2PointLight>()
         .register_type::<Ps2SpotLight>()
         .add_systems(PreStartup, create_render_target)
@@ -88,12 +87,10 @@ impl Plugin for Ps2RenderPlugin {
 // Settings / environment
 // ---------------------------------------------------------------------------
 
+/// How materials and textures are set up. The render scale isn't here: it's the
+/// player's, in [`crate::settings::UserSettings`] (game code: `settings.set_render_scale`).
 #[derive(Resource, Clone, Debug)]
 pub struct Ps2RenderSettings {
-    /// The game's 3D picture as a share of the screen's size, 0.1 to 1 (Unreal:
-    /// screen percentage / 100). From the project ([`crate::project::ProjectRendering::render_scale`]);
-    /// the editor draws at 1 while editing.
-    pub render_scale: f32,
     /// Replace `StandardMaterial`s spawned from glTF scenes with `Ps2Material`.
     pub convert_gltf_materials: bool,
     /// Show texture pixels as blocks up close instead of blurring them.
@@ -106,7 +103,6 @@ pub struct Ps2RenderSettings {
 impl Default for Ps2RenderSettings {
     fn default() -> Self {
         Self {
-            render_scale: 1.0,
             convert_gltf_materials: true,
             force_nearest_textures: true,
             mipmaps: true,
@@ -593,12 +589,6 @@ pub fn picture_size(shown_at: UVec2, scale: f32) -> UVec2 {
     (shown_at.as_vec2() * scale).round().as_uvec2().clamp(UVec2::ONE, UVec2::splat(8192))
 }
 
-impl Ps2RenderSettings {
-    pub fn from_project(project: &ProjectSettings) -> Self {
-        Self { render_scale: crate::project::clamp_render_scale(project.rendering.render_scale), ..default() }
-    }
-}
-
 impl Ps2RenderTarget {
     /// Shows the picture at `shown_at` screen pixels with `scale`; changes
     /// nothing (and so wakes nothing) when that's how it already is.
@@ -693,13 +683,21 @@ fn sync_clear_color(
 /// window's size times the render scale. (The editor shows it inside its viewport
 /// panel instead.)
 ///
+/// The window follows the player's settings ([`UserSettings`]: window mode,
+/// resolution, vsync, frame rate limit), when it opens and each time game code
+/// applies others.
+///
 /// `--screenshot out.png [--frames N]` saves the window at frame N (90 by
 /// default) and quits, to check a game from a terminal.
 pub struct Ps2PresentPlugin;
 
 impl Plugin for Ps2PresentPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_present_camera).add_systems(PreUpdate, fill_window);
+        crate::settings::set_up_window(app.world_mut());
+        app.add_systems(Startup, spawn_present_camera)
+            .add_systems(PreUpdate, fill_window)
+            .add_systems(Update, crate::settings::apply_to_window)
+            .add_systems(Last, crate::settings::limit_frame_rate);
         let args: Vec<String> = std::env::args().collect();
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
         if let Some(path) = after("--screenshot") {
@@ -722,12 +720,13 @@ impl Plugin for Ps2PresentPlugin {
 /// The picture follows the window's size, in its real pixels, and the render scale.
 fn fill_window(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    settings: Res<Ps2RenderSettings>,
+    settings: Option<Res<UserSettings>>,
     mut target: ResMut<Ps2RenderTarget>,
 ) {
     let Ok(window) = windows.single() else { return };
     let size = UVec2::new(window.physical_width(), window.physical_height());
-    Ps2RenderTarget::show_at(&mut target, size, settings.render_scale);
+    let scale = settings.map_or(1.0, |s| s.applied().render_scale);
+    Ps2RenderTarget::show_at(&mut target, size, scale);
 }
 
 fn spawn_present_camera(mut commands: Commands, target: Res<Ps2RenderTarget>) {
@@ -787,14 +786,6 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Ps2RenderTarget>().size, UVec2::new(640, 360));
         assert_eq!(image_size(&app), UVec2::new(640, 360));
-    }
-
-    #[test]
-    fn the_render_scale_comes_from_the_project() {
-        let mut project = ProjectSettings::default();
-        assert_eq!(Ps2RenderSettings::from_project(&project).render_scale, 1.0);
-        project.rendering.render_scale = 0.4;
-        assert_eq!(Ps2RenderSettings::from_project(&project).render_scale, 0.4);
     }
 
     #[test]

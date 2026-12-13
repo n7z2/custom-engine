@@ -5,6 +5,84 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 44, modern resolution and screen, part 2 of 3 (roadmap item 14)
+
+**Done** (part 2, game settings from code; plan in [Rendering](roadmap/RENDERING.md) 6)
+- New `settings` group (Unreal: `UGameUserSettings`) in Rust (`ctx.settings()`),
+  the C API (`PS2_API_VERSION` 11, `Ps2UVec2`, `PS2_WINDOWED/BORDERLESS/FULLSCREEN`)
+  and C++ (`settings` member of `ps2::Actor`, `ps2::UVec2`, `ps2::WindowMode`):
+  `set_screen_resolution`/`screen_resolution`, `desktop_resolution`,
+  `supported_resolutions`, `set_window_mode`/`window_mode`,
+  `set_frame_rate_limit`/`frame_rate_limit`, `set_vsync_enabled`/`vsync_enabled`,
+  `set_render_scale`/`render_scale`, `apply`, `save`, `reset_to_defaults`. In the
+  manual (ActorContext.md "settings", Cpp.md, README) with Unreal and Unity names.
+- Engine: `settings.rs` (`UserSettings`: chosen, applied, the project's defaults,
+  the player's file; `SettingsPlugin`). `project.ron` got `description.name` and a
+  `screen` section. A standalone game's window follows what's applied
+  (`Ps2PresentPlugin`: mode before the window opens, size in pixels once it's
+  there, vsync, a frame rate limiter); the editor's Play uses only the render scale.
+- Review notes: the VHS writing is now a 28th of the picture at every size (never
+  under 8 px); `--window` is in real pixels (set once the window exists, editor
+  and game); `Ps2RenderSettings::render_scale` is gone, the render scale lives in
+  `UserSettings` (out of the prelude, `ps2_engine::settings`), changed through
+  `settings`.
+- Apartment (C++, `test_level/src/ScreenOptions.*`, an object "Screen Options" in
+  the level): Alt+Enter window / borderless, F10 next render scale (field
+  `scales`), F11 next window size the monitor has; each applied and saved.
+  `test_level/project.ron`: name "Apartment", window 1600 x 900, vsync on.
+- After review: the frame rate limit is 0 or 5 to 1000 (a tiny limit crashed or
+  froze), and the limiter keeps a steady deadline so oversleep doesn't add up;
+  the project name is made one safe folder name (`folder_name`); the editor has
+  its own settings (`UserSettings::for_editor`: the project's, no file, never a
+  player's) and Stop puts back what Play changed (`StopSet::Cleanup`); applying
+  only render scale or vsync leaves a moved window alone; `--window` is a one-run
+  override, never chosen or saved; a window bigger than the monitor is shrunk to
+  fit (90%, same shape).
+- Defaults chosen (Unreal's way where it fits): `apply` also saves, as
+  `ApplySettings`; getters give what's chosen, not yet applied, as Unreal's.
+  Player's file `%LOCALAPPDATA%\<project name>\user_settings.ron` (Unreal's
+  packaged-game place; a missing line is the project's), `--user-settings file`
+  to use another. Engine default window 1600 x 900 windowed (Unreal ships
+  borderless at the desktop size; a project sets that in `project.ron`), vsync on
+  (Unity's default; Unreal's is off), no frame limit. Borderless always uses the
+  monitor's own size; full screen picks the fastest mode of the chosen size, or
+  the monitor's current one. All on the main monitor.
+- Tests (Windows cargo): engine 144 (settings: defaults, save and read back over
+  the defaults, range and reset, `--window` in pixels, not saved, and
+  `--user-settings`, the monitor's resolutions, the window following what's
+  applied and a moved window left alone, the frame limiter's deadline, tiny and
+  huge limits, safe folder names, the editor's settings put back at Stop, a
+  window fitted to a small monitor; VHS writing share), editor 55, manual 3 (settings examples), test_level 26 (new:
+  the test-only C++ `SettingsProbe` going through every function, and the
+  Apartment's `ScreenOptions` keys).
+
+**Checked by eye** (standalone game, `--user-settings` files under `target/`,
+deleted after): `item14p2-window-1280x720.png` and `item14p2-window-1920x1080.png`
+(exactly those pixel sizes); `item14p2-borderless.png` (2560 x 1600, the whole
+monitor); `item14p2-borderless-scale04.png` (render scale 0.4 from the player's
+file: big sharp pixels, the VHS writing the same size as at 1). PS2 look kept.
+
+**Unverified**
+- Changing settings while running (Alt+Enter, F10, F11 by hand), exclusive full
+  screen (not tried, to leave the monitor's mode alone), vsync off and the frame
+  limit by eye/frame counter, a second monitor. The 0.4 screenshot loads the
+  value from the player's file, not from a key press in that run (the code path is
+  covered by the C++ tests). The level object was added to `Apartment.level.ron`
+  by hand, not in the editor. `.claude/` left alone. Not committed.
+- Known: a wrong value on one line of a player's file drops the whole file (said
+  in the log); only missing lines fall back one by one. Screenshot runs of the
+  game read the real player's file unless `--user-settings` is given. The first
+  four screenshots were taken before the review fixes; after them,
+  `item14p2-window-1280x720-after-review.png` (1280 x 720, a frame rate limit of
+  30: the camcorder clock had run 2 s at frame 60, as expected at 30 fps).
+
+**Next**
+- Item 14, part 3: the editor's preview switch (viewport options: the game's
+  resolution shape and render scale while editing; Unreal's Screen Percentage and
+  PIE window size), checked by eye next to Unreal.
+
+---
+
 ## 2026-12-13: Session 43, modern resolution and screen, part 1 of 3 (roadmap item 14)
 
 **Done** (part 1, the picture at the screen's size; plan in [Rendering](roadmap/RENDERING.md) 6)

@@ -290,11 +290,13 @@ fn update_overlays(
     }
 }
 
-/// Text height for a picture `height` lines high: a 28th of it (24 px on 672
-/// lines, 39 on 1080, 77 on 4K), and still readable on a small camera's.
+/// Text height for a picture `height` lines high: a 28th of it at every size
+/// (24 px on 672 lines, 39 on 1080, 77 on 4K, 14 at a render scale of 0.4 on
+/// 1080), so it keeps its share of the screen; never under 8 px, the fewest a
+/// letter can be drawn with (only pictures under 224 lines, small security
+/// cameras, get a bigger share).
 fn text_size(height: u32) -> f32 {
-    let lines = height as f32;
-    (lines / 28.0).max((lines / 13.0).min(24.0)).max(8.0)
+    (height as f32 / 28.0).max(8.0)
 }
 
 fn spawn_overlay(commands: &mut Commands, camera: Entity, look: &VhsLook, height: u32) {
@@ -490,9 +492,10 @@ mod tests {
     #[test]
     fn the_writing_grows_with_the_picture() {
         assert_eq!(text_size(672), 24.0, "as before on the old 672 lines");
-        assert_eq!(text_size(120), 120.0 / 13.0, "a small camera's");
-        assert_eq!(text_size(2160), 2160.0 / 28.0, "the same share of a 4K screen");
-        assert!(text_size(1080) > text_size(672));
+        for lines in [224, 300, 432, 540, 1080, 2160] {
+            assert_eq!(text_size(lines) / lines as f32, 1.0 / 28.0, "the same share on {lines} lines");
+        }
+        assert_eq!(text_size(120), 8.0, "still readable on a small camera's");
     }
 
     #[test]

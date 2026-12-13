@@ -48,6 +48,26 @@ impl Actor for Example {
         }
         assert!(ctx.timers().is_active(self.fuse) && TimerHandle::default().is_none());
 
+        // ActorContext.md: settings (the test app has no player's file: nothing is written)
+        ctx.settings().set_render_scale(0.4);
+        ctx.settings().set_window_mode(WindowMode::Borderless);
+        ctx.settings().apply();
+        assert_eq!((ctx.settings().render_scale(), ctx.settings().window_mode()), (0.4, WindowMode::Borderless));
+        // settings.screen_resolution, desktop_resolution, supported_resolutions
+        let desktop = ctx.settings().desktop_resolution(); // zero: no screen in tests
+        let window_sizes: Vec<UVec2> =
+            ctx.settings().supported_resolutions().into_iter().filter(|s| s.x < desktop.x && s.y < desktop.y).collect();
+        if let Some(&biggest) = window_sizes.last() {
+            ctx.settings().set_screen_resolution(biggest);
+        }
+        // settings.set_frame_rate_limit, set_vsync_enabled, reset_to_defaults
+        ctx.settings().set_frame_rate_limit(60.0);
+        ctx.settings().set_vsync_enabled(false);
+        assert!(ctx.settings().frame_rate_limit() == 60.0 && !ctx.settings().vsync_enabled());
+        ctx.settings().reset_to_defaults();
+        assert!(ctx.settings().vsync_enabled() && !ctx.settings().save(), "no file to save to");
+        assert_eq!(ctx.settings().screen_resolution(), UVec2::new(1600, 900));
+
         // ActorContext.md: world.spawn
         let kind = ObjectKind::Mannequin;
         let at = Transform::from_translation(ctx.transform().location() + Vec3::X);
@@ -56,6 +76,12 @@ impl Actor for Example {
     }
 
     fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32) {
+        // ActorContext.md: settings
+        if ctx.input().just_pressed(KeyCode::F10) {
+            let scale = if ctx.settings().render_scale() < 1.0 { 1.0 } else { 0.4 };
+            ctx.settings().set_render_scale(scale);
+            ctx.settings().apply();
+        }
         // Actor.md: on_tick
         let mut t = ctx.transform().get();
         t.rotate_y(1.0 * dt);
