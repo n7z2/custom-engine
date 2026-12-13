@@ -44,8 +44,12 @@ pub struct EditorState {
     pub take_screenshot: bool,
     pub selected: Selection,
     pub viewport_hovered: bool,
-    /// The viewport's size in screen pixels, which the game's picture is drawn at.
+    /// The size in screen pixels of where the game's picture is drawn: the whole
+    /// viewport, or the game's shape inside it (Preview Game Resolution).
     pub viewport_pixels: UVec2,
+    /// The game window's shape to show the picture in, with bars around it
+    /// (Options > Preview Game Resolution); `None` fills the viewport.
+    pub picture_shape: Option<UVec2>,
     pub bottom_tab: BottomTab,
     pub content: Content,
     pub status: String,
@@ -805,9 +809,25 @@ pub fn ui_viewport(
             let (rect, _response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
             // The picture fills the viewport, drawn at its size in real pixels
             // (as Unreal's), so it's sharp; `viewport::fit_picture` sizes it.
-            let pixels = rect.size() * ui.ctx().pixels_per_point();
-            state.viewport_pixels = UVec2::new(pixels.x.round() as u32, pixels.y.round() as u32);
-            let image_rect = rect;
+            // Previewing the game, it has the game window's shape, bars around.
+            let ppp = ui.ctx().pixels_per_point();
+            let pixels = (rect.size() * ppp).round();
+            let (offset, size) = match state.picture_shape {
+                Some(shape) => crate::viewport::letterbox(Vec2::new(pixels.x, pixels.y), shape),
+                None => (Vec2::ZERO, Vec2::new(pixels.x, pixels.y)),
+            };
+            let image_rect = egui::Rect::from_min_size(
+                rect.min + egui::vec2(offset.x, offset.y) / ppp,
+                egui::vec2(size.x, size.y) / ppp,
+            );
+            let wanted = size.as_uvec2();
+            if state.viewport_pixels != wanted {
+                state.viewport_pixels = wanted;
+            }
+            if image_rect != rect {
+                // Black, as Unreal's aspect ratio bars.
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+            }
             ui.painter().image(
                 texture.0,
                 image_rect,

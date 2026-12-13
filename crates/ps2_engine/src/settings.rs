@@ -305,14 +305,43 @@ impl UserSettings {
     }
 }
 
+/// Characters a folder name keeps at most (Windows paths stay short enough).
+pub const FOLDER_NAME_MAX: usize = 100;
+
 /// A name made safe as one folder name: characters Windows doesn't allow
-/// (`<>:"/\|?*` and control characters) become `_`, dots and spaces at the end
-/// go, and nothing, `.` or `..` becomes "Game".
+/// (`<>:"/\|?*` and control characters) become `_`, it's cut to
+/// [`FOLDER_NAME_MAX`] characters, dots and spaces at the end go, a name Windows
+/// keeps for devices (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`,
+/// also with an extension, as `nul.txt`) gets a `_` in front, and nothing, `.`
+/// or `..` becomes "Game".
 pub fn folder_name(name: &str) -> String {
     let safe: String =
         name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
-    let safe = safe.trim().trim_end_matches(['.', ' ']).to_string();
-    if safe.is_empty() || safe.chars().all(|c| c == '.') { "Game".to_string() } else { safe }
+    let safe: String = safe.trim().chars().take(FOLDER_NAME_MAX).collect();
+    let safe = safe.trim_end_matches(['.', ' ']).to_string();
+    if safe.is_empty() || safe.chars().all(|c| c == '.') {
+        return "Game".to_string();
+    }
+    if is_device_name(&safe) {
+        let mut kept = format!("_{safe}");
+        kept.truncate(kept.char_indices().nth(FOLDER_NAME_MAX).map_or(kept.len(), |(i, _)| i));
+        return kept.trim_end_matches(['.', ' ']).to_string();
+    }
+    safe
+}
+
+/// Whether Windows keeps the name for a device: its part before the first dot
+/// (spaces at its end don't count) is `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`
+/// or `LPT1`-`LPT9`, in any case.
+fn is_device_name(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    match base.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        _ => match base.as_bytes() {
+            [a, b, c, digit] => matches!(&[*a, *b, *c], b"COM" | b"LPT") && matches!(digit, b'1'..=b'9'),
+            _ => false,
+        },
+    }
 }
 
 fn arg_after(args: &[String], flag: &str) -> Option<String> {
@@ -410,23 +439,36 @@ impl Plugin for SettingsPlugin {
             let args: Vec<String> = std::env::args().collect();
             app.insert_resource(UserSettings::load(&project, &args));
         }
+        if !app.world().contains_resource::<WindowArg>() {
+            app.insert_resource(WindowArg(window_size_arg(&std::env::args().collect::<Vec<_>>())));
+        }
         // Already there with a window; added for apps without one (tests).
         app.add_event::<WindowCreated>()
-            .add_systems(Update, size_new_window)
+            .add_systems(Update, size_new_window.in_set(WindowSizeSet))
             .add_systems(OnEnter(EngineMode::Playing), remember_settings)
             .add_systems(OnExit(EngineMode::Playing), restore_settings.in_set(StopSet::Cleanup));
     }
 }
 
+/// Where `--window`'s size is put on a new window. A standalone game's
+/// [`apply_to_window`] runs after it, so what it puts there (the same size,
+/// fitted to the monitor) is what stays, every time.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct WindowSizeSet;
+
+/// `--window`'s size, read once at the start.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub(crate) struct WindowArg(pub Option<UVec2>);
+
 /// `--window`'s size in pixels: the window is made in the system's points (it
 /// doesn't know its monitor's scale yet), and set right once it's there.
 fn size_new_window(
+    arg: Res<WindowArg>,
     mut created: EventReader<WindowCreated>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
     for event in created.read() {
-        let args: Vec<String> = std::env::args().collect();
-        if let (Some(size), Ok(mut window)) = (window_size_arg(&args), windows.get_mut(event.window)) {
+        if let (Some(size), Ok(mut window)) = (arg.0, windows.get_mut(event.window)) {
             window.resolution.set_physical_resolution(size.x, size.y);
         }
     }
@@ -645,6 +687,26 @@ mod tests {
     }
 
     #[test]
+    fn a_window_bigger_than_the_monitor_ends_fitted_every_time() {
+        // As a standalone game: `--window` bigger than the monitor; the settings
+        // put the fitted size on after `--window`'s own.
+        let args: Vec<String> = ["game", "--window", "4000x3000"].map(String::from).to_vec();
+        let mut app = App::new();
+        app.insert_resource(UserSettings::load(&ProjectSettings::default(), &args))
+            .insert_resource(WindowArg(window_size_arg(&args)))
+            .add_plugins(SettingsPlugin)
+            .add_systems(Update, apply_to_window.after(WindowSizeSet));
+        app.world_mut().spawn((monitor(), PrimaryMonitor));
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        app.world_mut().send_event(WindowCreated { window });
+        app.update();
+        let shown = app.world().get::<Window>(window).unwrap();
+        let fitted = fit_window(UVec2::new(4000, 3000), UVec2::new(2560, 1440));
+        assert_eq!(fitted, UVec2::new(1728, 1296));
+        assert_eq!((shown.physical_width(), shown.physical_height()), (fitted.x, fitted.y));
+    }
+
+    #[test]
     fn the_monitors_resolutions() {
         let mut world = World::new();
         assert_eq!(desktop_resolution(&mut world), UVec2::ZERO, "no screen");
@@ -764,6 +826,25 @@ mod tests {
         for bad in ["", "  ", ".", "..", "..."] {
             assert_eq!(folder_name(bad), "Game", "{bad:?}");
         }
+        // Names Windows keeps for devices, also with an extension.
+        for (device, safe) in [
+            ("CON", "_CON"),
+            ("con", "_con"),
+            ("Nul.txt", "_Nul.txt"),
+            ("aux.", "_aux"),
+            ("COM1", "_COM1"),
+            ("lpt9.save", "_lpt9.save"),
+            ("PRN .x", "_PRN .x"),
+        ] {
+            assert_eq!(folder_name(device), safe, "{device:?}");
+        }
+        for fine in ["CONSOLE", "COM0", "COM10", "LPT", "Null", "my con"] {
+            assert_eq!(folder_name(fine), fine, "{fine:?}");
+        }
+        // Cut to 100 characters, counted as characters, not bytes.
+        assert_eq!(folder_name(&"a".repeat(300)), "a".repeat(FOLDER_NAME_MAX));
+        assert_eq!(folder_name(&"é".repeat(150)).chars().count(), FOLDER_NAME_MAX);
+        assert_eq!(folder_name(&format!("{}. x", "b".repeat(99))), "b".repeat(99), "no dot left at the end");
         let project = ProjectSettings::from_ron("(description: (name: \"../../x\"))").unwrap();
         if let Some(file) = UserSettings::player_file(&project) {
             assert_eq!(file.parent().unwrap().file_name().unwrap(), ".._.._x");

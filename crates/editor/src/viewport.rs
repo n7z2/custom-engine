@@ -1,6 +1,7 @@
 //! The viewport toolbar, as Unreal 5.8's: along the top of the viewport.
 //!
-//! Left: the Options menu (Game View, FPS, screenshot), the view type
+//! Left: the Options menu (Game View, FPS, Screen Percentage, Preview Game
+//! Resolution, screenshot), the view type
 //! (Perspective, Top, Bottom, Left, Right, Front, Back), the view mode (Lit,
 //! Unlit, Wireframe…) and Show (what's drawn). Right: Move / Rotate / Scale,
 //! World / Local, snapping for each with its step, and the camera's speed.
@@ -19,7 +20,11 @@ use bevy::{
     render::camera::ScalingMode,
 };
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::{prelude::*, settings::UserSettings};
+use bevy::window::{Monitor, PrimaryMonitor};
+use ps2_engine::{
+    prelude::*,
+    settings::{ScreenSettings, UserSettings, WindowMode},
+};
 use serde::{Deserialize, Serialize};
 use transform_gizmo_egui::{config::GizmoModeKind, GizmoOrientation};
 
@@ -40,6 +45,9 @@ pub const CAMERA_SPEEDS: [f32; 8] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
 pub const ORTHO_BACK: f32 = 500.0;
 /// The field of view the game sees through (`ps2_camera`).
 const GAME_FOV: f32 = 60.0;
+/// The viewport's own screen percentage while editing, smallest and largest
+/// (Unreal: Options > Screen Percentage, its override).
+pub const SCREEN_PERCENTAGE_RANGE: (f32, f32) = (10.0, 100.0);
 
 /// Moving, turning and scaling in steps: each on or off, with its step.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -189,6 +197,15 @@ pub struct ViewportSettings {
     pub fov: f32,
     /// Frames per second in the viewport's corner.
     pub show_fps: bool,
+    /// Options > Preview Game Resolution: the picture in the game window's shape
+    /// (bars around it) and at the game's render scale, as the game will show it
+    /// (Unreal: the Play window's size and the game's screen percentage).
+    pub preview_game: bool,
+    /// Options > Screen Percentage > Custom Override: draw at
+    /// `screen_percentage` while editing, not sharp.
+    pub screen_percentage_override: bool,
+    /// The override's share of the viewport's pixels, 10 to 100 percent.
+    pub screen_percentage: f32,
     #[serde(skip)]
     pub view: ViewType,
     /// Metres an orthographic view shows from top to bottom.
@@ -207,6 +224,9 @@ impl Default for ViewportSettings {
             speed_scale: 1.0,
             fov: GAME_FOV,
             show_fps: false,
+            preview_game: false,
+            screen_percentage_override: false,
+            screen_percentage: 100.0,
             view: ViewType::Perspective,
             ortho_height: 20.0,
         }
@@ -254,6 +274,21 @@ pub fn load_settings(mut commands: Commands) {
         }
         keep = false;
     }
+    // For screenshots: `--preview-game`, `--screen-percentage 50`.
+    if args.iter().any(|a| a == "--preview-game") {
+        settings.preview_game = true;
+        keep = false;
+    }
+    if let Some(value) = value_after("--screen-percentage") {
+        match value.parse::<f32>() {
+            Ok(percent) => {
+                settings.screen_percentage_override = true;
+                settings.screen_percentage = percent;
+                keep = false;
+            }
+            Err(_) => warn!("--screen-percentage {value}: expected a number from 10 to 100"),
+        }
+    }
     if let Some(view) = value_after("--viewport") {
         match ViewType::from_name(view) {
             Some(view) => settings.view = view,
@@ -300,27 +335,91 @@ pub fn apply_draw_settings(
 
 /// The game's picture at the viewport's size, as Unreal's viewport: sharp while
 /// editing, and at the game's render scale while playing, as the game will be.
+/// With Preview Game Resolution, in the game window's shape and at its render
+/// scale while editing too.
 pub fn fit_picture(
-    state: Res<EditorState>,
+    mut state: ResMut<EditorState>,
+    viewport: Res<ViewportSettings>,
     settings: Option<Res<UserSettings>>,
+    monitors: Query<&Monitor, With<PrimaryMonitor>>,
     mode: Res<State<EngineMode>>,
     mut target: ResMut<Ps2RenderTarget>,
 ) {
+    let game = settings.map(|s| s.applied().clone()).unwrap_or_default();
+    let desktop = monitors.iter().next().map_or(UVec2::ZERO, Monitor::physical_size);
+    let shape = viewport.preview_game.then(|| game_shape(&game, desktop));
+    if state.picture_shape != shape {
+        state.picture_shape = shape;
+    }
     if state.viewport_pixels.min_element() == 0 {
         return; // not drawn yet
     }
-    let game = settings.map_or(1.0, |s| s.applied().render_scale);
-    let scale = picture_scale(*mode.get(), game);
+    let (scale, _) = picture_scale(*mode.get(), game.render_scale, &viewport);
     Ps2RenderTarget::show_at(&mut target, state.viewport_pixels, scale);
 }
 
-/// The render scale the viewport uses: none while editing (rule 15), the game's
-/// while playing.
-pub fn picture_scale(mode: EngineMode, game: f32) -> f32 {
-    match mode {
-        EngineMode::Editing => 1.0,
-        EngineMode::Playing => game,
+/// What decides the viewport's screen percentage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScaleFrom {
+    /// Sharp, at the viewport's own size (rule 15).
+    Editor,
+    /// Screen Percentage > Custom Override.
+    Override,
+    /// Preview Game Resolution: the game's render scale.
+    GamePreview,
+    /// Playing: the game's render scale.
+    Playing,
+}
+
+impl ScaleFrom {
+    pub fn name(self) -> &'static str {
+        match self {
+            ScaleFrom::Editor => "Editor (sharp)",
+            ScaleFrom::Override => "Custom Override",
+            ScaleFrom::GamePreview => "Game Preview",
+            ScaleFrom::Playing => "Playing (the game's)",
+        }
     }
+}
+
+/// The render scale the viewport uses, and why: the game's while playing or
+/// previewing the game, the override's if it's on, else none (sharp, rule 15).
+pub fn picture_scale(mode: EngineMode, game: f32, viewport: &ViewportSettings) -> (f32, ScaleFrom) {
+    match mode {
+        EngineMode::Playing => (game, ScaleFrom::Playing),
+        EngineMode::Editing if viewport.preview_game => (game, ScaleFrom::GamePreview),
+        EngineMode::Editing if viewport.screen_percentage_override => {
+            let (low, high) = SCREEN_PERCENTAGE_RANGE;
+            (viewport.screen_percentage.clamp(low, high) / 100.0, ScaleFrom::Override)
+        }
+        EngineMode::Editing => (1.0, ScaleFrom::Editor),
+    }
+}
+
+/// The game window's shape in pixels, for the preview: its resolution, or the
+/// monitor's own when borderless (as `settings::put_on_window` shows it).
+pub fn game_shape(screen: &ScreenSettings, desktop: UVec2) -> UVec2 {
+    match screen.window_mode {
+        WindowMode::Borderless if desktop.min_element() > 0 => desktop,
+        _ => screen.resolution,
+    }
+}
+
+/// Where a picture of `shape` goes in an `area`: as big as fits, in the middle,
+/// with bars at the sides or above and below (Unreal: the camera's aspect
+/// ratio bars). Gives its offset and size, in whole pixels if `area` is.
+pub fn letterbox(area: Vec2, shape: UVec2) -> (Vec2, Vec2) {
+    if shape.min_element() == 0 || area.min_element() <= 0.0 {
+        return (Vec2::ZERO, area);
+    }
+    let aspect = shape.x as f32 / shape.y as f32;
+    let size = if area.x / area.y > aspect {
+        Vec2::new((area.y * aspect).round(), area.y)
+    } else {
+        Vec2::new(area.x, (area.x / aspect).round())
+    };
+    let size = size.min(area).max(Vec2::ONE);
+    (((area - size) * 0.5).floor(), size)
 }
 
 /// Back to the editor's own after Play, whatever game code set.
@@ -571,6 +670,135 @@ fn dropdown<R>(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, hint: &str,
     response.response.on_hover_text(hint);
 }
 
+/// What the Options menu says about the game's screen.
+struct GameScreen {
+    /// The game window's shape, in pixels.
+    shape: UVec2,
+    /// The game's render scale.
+    scale: f32,
+    playing: bool,
+}
+
+fn percent_text(scale: f32) -> String {
+    format!("{:.0}%", scale * 100.0)
+}
+
+/// A line of text with a value grey at the right, as Unreal's menu summaries.
+fn value_row(ui: &mut egui::Ui, text: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(text);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new(value).color(theme::TEXT_DIM));
+        });
+    });
+}
+
+/// The Options menu's width, and its Screen Percentage submenu's.
+const OPTIONS_WIDTH: f32 = 230.0;
+const PERCENTAGE_WIDTH: f32 = 270.0;
+
+/// The Options menu (Unreal's hamburger menu). Gives where its Screen
+/// Percentage line is, for a submenu shown beside it. `forced`: shown without a
+/// click (`--viewport-menu`), where egui doesn't draw a submenu's arrow.
+fn options_menu(
+    ui: &mut egui::Ui,
+    game_view: &mut bool,
+    take_screenshot: &mut bool,
+    edited: &mut ViewportSettings,
+    game: &GameScreen,
+    forced: bool,
+) -> egui::Rect {
+    ui.set_min_width(OPTIONS_WIDTH);
+    ui.set_max_width(OPTIONS_WIDTH);
+    ui.horizontal(|ui| {
+        ui.checkbox(game_view, "Game View");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(egui::RichText::new("G").small().color(theme::TEXT_DIM));
+        });
+    });
+    check_row(ui, &mut edited.show_fps, "Show FPS");
+    ui.separator();
+    let line = if forced {
+        // As egui draws a submenu's line: its arrow at the right.
+        ui.horizontal(|ui| {
+            ui.label("Screen Percentage");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label("⏵"));
+        })
+        .response
+        .rect
+    } else {
+        ui.menu_button("Screen Percentage", |ui| screen_percentage_menu(ui, edited, game))
+            .response
+            .on_hover_text("How many of the viewport's pixels are drawn")
+            .rect
+    };
+    ui.checkbox(&mut edited.preview_game, "Preview Game Resolution").on_hover_text(
+        "Draw the view in the game window's shape, with bars around it, \
+         and at the game's render scale (Project Settings), as the game will show it",
+    );
+    let (w, h) = (game.shape.x, game.shape.y);
+    ui.label(
+        egui::RichText::new(format!("      {w} × {h}, render scale {}", percent_text(game.scale)))
+            .small()
+            .color(theme::TEXT_DIM),
+    );
+    ui.separator();
+    let shot = egui::Button::new("Screenshot").shortcut_text("F12");
+    if ui.add(shot).clicked() {
+        *take_screenshot = true;
+        ui.close_menu();
+    }
+    line
+}
+
+/// Options > Screen Percentage, as Unreal's: what it is now and why, and the
+/// viewport's own override.
+fn screen_percentage_menu(ui: &mut egui::Ui, edited: &mut ViewportSettings, game: &GameScreen) {
+    ui.set_min_width(PERCENTAGE_WIDTH);
+    ui.set_max_width(PERCENTAGE_WIDTH);
+    let mode = if game.playing { EngineMode::Playing } else { EngineMode::Editing };
+    let (now, from) = picture_scale(mode, game.scale, edited);
+    heading(ui, "SUMMARY");
+    value_row(ui, "Current Screen Percentage", &percent_text(now));
+    value_row(ui, "Current Mode", from.name());
+    ui.separator();
+    heading(ui, "VIEWPORT");
+    let free = !game.playing && !edited.preview_game;
+    ui.add_enabled_ui(free, |ui| {
+        ui.checkbox(&mut edited.screen_percentage_override, "Custom Override");
+        ui.add_enabled_ui(edited.screen_percentage_override, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Screen Percentage");
+                let (low, high) = SCREEN_PERCENTAGE_RANGE;
+                ui.add(egui::Slider::new(&mut edited.screen_percentage, low..=high).suffix("%").max_decimals(0));
+            });
+        });
+    });
+    ui.separator();
+    heading(ui, "GAME");
+    value_row(ui, "Render Scale", &percent_text(game.scale));
+    ui.label(
+        egui::RichText::new("Used while playing and by Preview Game Resolution")
+            .small()
+            .color(theme::TEXT_DIM),
+    );
+}
+
+/// A menu shown open without a click, for screenshots (`--viewport-menu
+/// options` or `screen-percentage`), drawn as egui draws a menu.
+fn forced_menu<R>(ctx: &egui::Context, id: &str, at: egui::Pos2, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    egui::Area::new(egui::Id::new(id))
+        .kind(egui::UiKind::Menu)
+        .order(egui::Order::Foreground)
+        .fixed_pos(at)
+        .show(ctx, |ui| {
+            theme::menu_style(ui.style_mut());
+            egui::Frame::menu(ui.style())
+                .show(ui, add)
+                .inner
+        })
+}
+
 fn step_text(value: f32, unit: &str) -> String {
     let text = format!("{value:.4}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
@@ -622,37 +850,35 @@ pub fn ui_viewport_toolbar(
     mut settings: ResMut<ViewportSettings>,
     mut gizmo: ResMut<GizmoSettings>,
     mode: Res<State<EngineMode>>,
+    user: Option<Res<UserSettings>>,
+    monitors: Query<&Monitor, With<PrimaryMonitor>>,
+    // `--viewport-menu`: a menu shown open until a click.
+    mut forced: Local<Option<Option<String>>>,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else { return };
     let playing = *mode.get() == EngineMode::Playing;
     // Changed only when something is picked, so it's saved only then.
     let mut edited = settings.clone();
     let mut edited_gizmo = *gizmo;
+    let forced = forced.get_or_insert_with(|| {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter().position(|a| a == "--viewport-menu").and_then(|i| args.get(i + 1)).cloned()
+    });
+    let screen = user.map(|u| u.applied().clone()).unwrap_or_default();
+    let desktop = monitors.iter().next().map_or(UVec2::ZERO, Monitor::physical_size);
+    let game = GameScreen { shape: game_shape(&screen, desktop), scale: screen.render_scale, playing };
+    let (mut game_view, mut take_screenshot) = (state.game_view, state.take_screenshot);
+    let mut options_button = None;
 
     egui::TopBottomPanel::top("viewport_toolbar")
         .frame(egui::Frame::default().fill(theme::BG_BAR).inner_margin(egui::Margin::symmetric(6, 3)))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
-                dropdown(ui, egui::RichText::new(icons::LIST).size(15.0), "Options", |ui| {
-                    let mut game_view = state.game_view;
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut game_view, "Game View");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new("G").small().color(theme::TEXT_DIM));
-                        });
-                    });
-                    if game_view != state.game_view {
-                        state.game_view = game_view;
-                    }
-                    check_row(ui, &mut edited.show_fps, "Show FPS");
-                    ui.separator();
-                    let shot = egui::Button::new("Screenshot").shortcut_text("F12");
-                    if ui.add(shot).clicked() {
-                        state.take_screenshot = true;
-                        ui.close_menu();
-                    }
+                let options = ui.menu_button(egui::RichText::new(icons::LIST).size(15.0), |ui| {
+                    options_menu(ui, &mut game_view, &mut take_screenshot, &mut edited, &game, false);
                 });
+                options_button = Some(options.response.on_hover_text("Options").rect);
 
                 let view_text = format!("{}  {}", icons::PERSPECTIVE, edited.view.name());
                 ui.add_enabled_ui(!playing, |ui| {
@@ -755,7 +981,30 @@ pub fn ui_viewport_toolbar(
             });
         });
 
+    if let (Some(menu), Some(button)) = (forced.clone(), options_button) {
+        let shown = forced_menu(ctx, "forced_viewport_options", button.left_bottom() + egui::vec2(0.0, 2.0), |ui| {
+            options_menu(ui, &mut game_view, &mut take_screenshot, &mut edited, &game, true)
+        });
+        let mut over = shown.response.hovered();
+        if menu == "screen-percentage" {
+            let at = egui::pos2(shown.response.rect.right() + 2.0, shown.inner.top() - 6.0);
+            let sub = forced_menu(ctx, "forced_viewport_percentage", at, |ui| screen_percentage_menu(ui, &mut edited, &game));
+            over |= sub.response.hovered();
+        }
+        if ctx.input(|i| i.pointer.any_pressed()) && !over {
+            *forced = None;
+        }
+    }
+    if game_view != state.game_view {
+        state.game_view = game_view;
+    }
+    if take_screenshot && !state.take_screenshot {
+        state.take_screenshot = true;
+    }
+
     edited.speed_scale = edited.speed_scale.clamp(0.1, 10.0);
+    let (low, high) = SCREEN_PERCENTAGE_RANGE;
+    edited.screen_percentage = edited.screen_percentage.clamp(low, high);
     settings.set_if_neq(edited);
     gizmo.set_if_neq(edited_gizmo);
 }
@@ -776,6 +1025,7 @@ mod tests {
                 settings.apply();
                 settings
             })
+            .init_resource::<ViewportSettings>()
             .insert_resource(Ps2RenderTarget {
                 image: Handle::default(),
                 size: UVec2::new(1280, 720),
@@ -786,11 +1036,62 @@ mod tests {
         app.update();
         let target = app.world().resource::<Ps2RenderTarget>();
         assert_eq!((target.shown_at, target.scale), (UVec2::new(2400, 1300), 1.0), "sharp while editing");
+        assert_eq!(app.world().resource::<EditorState>().picture_shape, None, "filling the viewport");
+
+        // Preview Game Resolution: the game window's shape and render scale.
+        app.world_mut().resource_mut::<ViewportSettings>().preview_game = true;
+        app.update();
+        assert_eq!(app.world().resource::<EditorState>().picture_shape, Some(UVec2::new(1600, 900)));
+        assert_eq!(app.world().resource::<Ps2RenderTarget>().scale, 0.5, "the game's render scale while editing");
+        app.world_mut().resource_mut::<ViewportSettings>().preview_game = false;
+        app.update();
+        assert_eq!(app.world().resource::<EditorState>().picture_shape, None);
+        assert_eq!(app.world().resource::<Ps2RenderTarget>().scale, 1.0, "sharp again");
 
         app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
         app.update();
         app.update();
         assert_eq!(app.world().resource::<Ps2RenderTarget>().scale, 0.5, "the game's render scale in Play");
+    }
+
+    #[test]
+    fn the_screen_percentage_comes_from_the_right_place() {
+        let mut viewport = ViewportSettings::default();
+        let editing = EngineMode::Editing;
+        assert_eq!(picture_scale(editing, 0.4, &viewport), (1.0, ScaleFrom::Editor), "sharp by default (rule 15)");
+        viewport.screen_percentage_override = true;
+        viewport.screen_percentage = 50.0;
+        assert_eq!(picture_scale(editing, 0.4, &viewport), (0.5, ScaleFrom::Override));
+        viewport.screen_percentage = 1.0;
+        assert_eq!(picture_scale(editing, 0.4, &viewport).0, 0.1, "kept in range");
+        viewport.preview_game = true;
+        assert_eq!(picture_scale(editing, 0.4, &viewport), (0.4, ScaleFrom::GamePreview), "the preview wins");
+        assert_eq!(picture_scale(EngineMode::Playing, 0.4, &viewport), (0.4, ScaleFrom::Playing));
+        viewport.preview_game = false;
+        assert_eq!(picture_scale(EngineMode::Playing, 0.4, &viewport), (0.4, ScaleFrom::Playing), "the game's in Play");
+    }
+
+    #[test]
+    fn the_preview_has_the_game_windows_shape() {
+        let mut screen = ScreenSettings { resolution: UVec2::new(1280, 1024), ..default() };
+        let desktop = UVec2::new(2560, 1080);
+        assert_eq!(game_shape(&screen, desktop), UVec2::new(1280, 1024), "a window: its size");
+        screen.window_mode = WindowMode::Fullscreen;
+        assert_eq!(game_shape(&screen, desktop), UVec2::new(1280, 1024), "full screen: the mode chosen");
+        screen.window_mode = WindowMode::Borderless;
+        assert_eq!(game_shape(&screen, desktop), desktop, "borderless: the monitor's own");
+        assert_eq!(game_shape(&screen, UVec2::ZERO), UVec2::new(1280, 1024), "no monitor known");
+    }
+
+    #[test]
+    fn bars_go_where_the_shapes_differ() {
+        let wide = Vec2::new(2000.0, 900.0);
+        assert_eq!(letterbox(wide, UVec2::new(1600, 900)), (Vec2::new(200.0, 0.0), Vec2::new(1600.0, 900.0)), "at the sides");
+        let tall = Vec2::new(1000.0, 1000.0);
+        assert_eq!(letterbox(tall, UVec2::new(1920, 1080)), (Vec2::new(0.0, 218.0), Vec2::new(1000.0, 563.0)), "above and below");
+        let same = Vec2::new(1280.0, 720.0);
+        assert_eq!(letterbox(same, UVec2::new(1920, 1080)), (Vec2::ZERO, same), "no bars");
+        assert_eq!(letterbox(same, UVec2::ZERO), (Vec2::ZERO, same), "no shape: the whole area");
     }
 
     #[test]
@@ -812,6 +1113,9 @@ mod tests {
         settings.snapping.rotate_step = 45.0;
         settings.engine_show.fog = false;
         settings.show.bounds = true;
+        settings.preview_game = true;
+        settings.screen_percentage_override = true;
+        settings.screen_percentage = 60.0;
         let text = ron::ser::to_string(&settings).unwrap();
         let back: ViewportSettings = ron::from_str(&text).unwrap();
         // The view type isn't kept: the editor opens in perspective.
@@ -819,6 +1123,7 @@ mod tests {
         // Settings from before a field was added still load.
         let old: ViewportSettings = ron::from_str("(camera_speed: 2)").unwrap();
         assert_eq!((old.camera_speed, old.fov), (2, GAME_FOV));
+        assert!(!old.preview_game && !old.screen_percentage_override && old.screen_percentage == 100.0, "sharp, no preview");
     }
 
     #[test]

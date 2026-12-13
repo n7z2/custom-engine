@@ -214,6 +214,7 @@ keeps your choice in `%LOCALAPPDATA%\Apartment\user_settings.ron`.
 | Lock (Outliner) | can't be clicked in the viewport, moved or deleted. Good for walls and floors |
 | End | drop the selection to the floor, or onto what is below it |
 | W / E / R | move / rotate / scale gizmo (viewport toolbar: World/Local, snapping steps, view modes, Top/Front/Side views, Show) |
+| Viewport ☰ Options | Game View (G), Show FPS, **Screen Percentage** (what it is now, and the viewport's own Custom Override), **Preview Game Resolution**: the view in the game window's shape (black bars around it) and at the game's render scale, as the game will show it. The viewport is sharp at its own size otherwise. Kept in `.editor/viewport.ron` |
 | F | focus selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
 | Ctrl+D / Delete / F2 | duplicate / delete / rename |

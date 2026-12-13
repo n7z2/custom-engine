@@ -29,6 +29,11 @@
 //!   `--delete-asset "Meshes/sofa.glb"` its Delete Assets window, with what uses
 //!   it (at frame 60). Nothing is deleted unless a button is clicked.
 //!
+//! * `--preview-game` turns on the viewport's Preview Game Resolution and
+//!   `--screen-percentage 50` its Screen Percentage override, for this run only;
+//!   `--viewport-menu options` (or `screen-percentage`, with its submenu) shows
+//!   the viewport's Options menu open, until a click.
+//!
 //! Bevy captures a frame before egui draws the panels. So for the whole window,
 //! what egui is about to draw is copied to a second target, which is captured.
 

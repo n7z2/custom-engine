@@ -92,7 +92,10 @@ prefabs and textures in.
       changed with the mouse wheel while flying, as Unreal's. The wheel without
       flying moves forward and back
 - [x] **Options** (Unreal's hamburger menu): Game View (G: hides the grid and the
-      shapes of lights and sounds), Show FPS, Screenshot (F12)
+      shapes of lights and sounds), Show FPS, Screen Percentage (a submenu as
+      Unreal's: the current percentage and what sets it, and the viewport's own
+      Custom Override, 10 to 100%), Preview Game Resolution (below), Screenshot
+      (F12); remembered in `.editor/viewport.ron`
 - [ ] Options still to come: Realtime on and off, stats, Immersive (F11),
       high-resolution screenshot, viewport layouts (one, two, three or four
       viewports), maximise
@@ -102,8 +105,14 @@ prefabs and textures in.
 - [x] The viewport draws at its own size in real pixels, filling the panel, as
       Unreal's; while playing, at the game's render scale ([Rendering](RENDERING.md) 6,
       part 1). The old "960 × 672" label in its corner is gone
-- [ ] A switch to preview the game's resolution and render scale while editing
-      ([Rendering](RENDERING.md) 6, part 3)
+- [x] A switch to preview the game's resolution and render scale while editing
+      ([Rendering](RENDERING.md) 6, part 3): Options > **Preview Game Resolution**
+      draws the view in the game window's shape (the project's resolution, or the
+      monitor's own when borderless), black bars around it as Unreal's camera
+      aspect ratio bars, and at the game's render scale; also while playing.
+      Unreal has no one switch for this: it's the Play window's size (Editor
+      Preferences > Play, New Window Size) and the game's screen percentage seen
+      in Play; ours shows both while editing, in the same viewport
 
 **Working in the viewport:**
 - [x] Move, rotate, scale, snapping, fly camera, focus (F)

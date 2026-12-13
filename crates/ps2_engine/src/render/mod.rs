@@ -696,7 +696,7 @@ impl Plugin for Ps2PresentPlugin {
         crate::settings::set_up_window(app.world_mut());
         app.add_systems(Startup, spawn_present_camera)
             .add_systems(PreUpdate, fill_window)
-            .add_systems(Update, crate::settings::apply_to_window)
+            .add_systems(Update, crate::settings::apply_to_window.after(crate::settings::WindowSizeSet))
             .add_systems(Last, crate::settings::limit_frame_rate);
         let args: Vec<String> = std::env::args().collect();
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();

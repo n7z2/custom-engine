@@ -1,5 +1,6 @@
 #include "ScreenOptions.h"
 
+#include <cmath>
 #include <sstream>
 #include <vector>
 

@@ -5,6 +5,55 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 45, modern resolution and screen, part 3 of 3 (roadmap item 14 done)
+
+**Done** (part 3, the editor's preview switch; plan in [Rendering](roadmap/RENDERING.md) 6)
+- Viewport toolbar > Options (Unreal's hamburger menu), editor only, no game-code
+  function: **Screen Percentage** submenu as Unreal's (summary: current
+  percentage and what sets it; the viewport's own Custom Override, 10 to 100%;
+  the game's render scale) and **Preview Game Resolution**: the picture in the
+  game window's shape (the project's resolution, the monitor's own when
+  borderless) with black bars (Unreal's camera aspect ratio bars) and at the
+  game's render scale, also while playing. Off by default: the viewport stays
+  sharp at its own size (rule 15). Kept in `.editor/viewport.ron`.
+  (`viewport.rs`: `picture_scale` with `ScaleFrom`, `game_shape`, `letterbox`;
+  `ui.rs`: the picture drawn in its box, `EditorState::picture_shape`.)
+- Screenshot flags, this run only: `--preview-game`, `--screen-percentage N`,
+  `--viewport-menu options|screen-percentage` (the menu shown open until a click).
+- Part 2's review notes: `folder_name` puts `_` before Windows device names (CON,
+  PRN, AUX, NUL, COM1-9, LPT1-9, also with an extension) and cuts to 100
+  characters; `size_new_window` runs in `WindowSizeSet` and the game's
+  `apply_to_window` after it, so `--window` bigger than the monitor always ends
+  fitted; `ScreenOptions.cpp` includes `<cmath>`.
+- Tests (Windows cargo): engine 145 (new: device names and the 100-character cut,
+  a too-big `--window` ending fitted), editor 58 (new: where the screen percentage
+  comes from, the game window's shape, the bars; preview on and off in
+  `fit_picture`; the new settings kept), manual 3, test_level 26.
+
+**Checked by eye** (`screenshots/`, editor window 1600 x 900 drawn into a 2400 x
+1350 picture, as before): `item14p3-preview-off.png` (fills the viewport, sharp);
+`item14p3-preview-on.png` (16:9 with black bars at the sides);
+`item14p3-preview-scale04-options.png` and `item14p3-screen-percentage-menu.png`
+(project `render_scale` 0.4 for the run, put back: big sharp pixels in the 16:9
+box; the Options menu and the Screen Percentage submenu, override greyed while
+previewing); `item14p3-override-25.png` (Custom Override 25%, no bars);
+`item14p3-preview-play.png` (Play with the preview: bars, camcorder widgets in
+place). Compared with Unreal 5.x from memory and its docs/forums: Options holds
+Screen Percentage with a per-viewport override; the exact labels of 5.8's
+submenu couldn't be confirmed online, so ours are close, not copied.
+
+**Unverified**
+- Opening the menus with the mouse (the forced menu is drawn like egui's;
+  the real submenu opens on hover), dragging the slider, toggling the preview by
+  hand and resizing the editor while previewing. A borderless project's shape
+  (the monitor's) only in a test. Exact Unreal 5.8 labels (see above). Not
+  committed; `.claude/` left alone.
+
+**Next**
+- Item 15: collision volumes (box, sphere and capsule volumes on any object).
+
+---
+
 ## 2026-12-13: Session 44, modern resolution and screen, part 2 of 3 (roadmap item 14)
 
 **Done** (part 2, game settings from code; plan in [Rendering](roadmap/RENDERING.md) 6)

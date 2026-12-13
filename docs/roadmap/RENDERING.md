@@ -86,10 +86,15 @@ each build, pass the tests and leave the Apartment and the editor working:
       render scale left `Ps2RenderSettings`; `--window` is in pixels;
       `--user-settings file.ron`. The VHS writing is a 28th of the picture at any
       size. The Apartment's `ScreenOptions` (C++): Alt+Enter, F10, F11
-- [ ] **Part 3: the editor's preview switch**: the viewport draws sharp at its own
+- [x] **Part 3: the editor's preview switch**: the viewport draws sharp at its own
       size (done in part 1); a switch in the viewport's options shows the game's
       resolution shape and render scale while editing (Unreal: the viewport's
-      Screen Percentage and the PIE window size), checked by eye next to Unreal
+      Screen Percentage and the PIE window size), checked by eye next to Unreal.
+      Options > Preview Game Resolution (the game window's shape with black bars,
+      its render scale) and Options > Screen Percentage (current value and mode,
+      a Custom Override 10 to 100%), kept in `.editor/viewport.ron`; editor only,
+      no game-code function. `--preview-game`, `--screen-percentage N` and
+      `--viewport-menu options|screen-percentage` for screenshots
 - Open: widgets are drawn into the picture, so a low render scale makes their
       pixels big too (Unreal draws its UI at the screen's size); to decide with
       widgets from code (roadmap item 16)
