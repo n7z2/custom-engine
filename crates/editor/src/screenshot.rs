@@ -1,6 +1,6 @@
 //! Screenshots.
 //!
-//! * **F12** saves the game view (the low resolution render target) to
+//! * **F12** saves the game view (the picture the game camera draws) to
 //!   `screenshots/game-<time>.png`.
 //! * `cargo run -p editor -- --screenshot out.png [--frames N]` waits N frames
 //!   (default 90, so baking and the scene can settle), saves, and quits.

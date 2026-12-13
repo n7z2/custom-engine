@@ -298,6 +298,30 @@ pub fn apply_draw_settings(
     show.set_if_neq(wanted.1);
 }
 
+/// The game's picture at the viewport's size, as Unreal's viewport: sharp while
+/// editing, and at the game's render scale while playing, as the game will be.
+pub fn fit_picture(
+    state: Res<EditorState>,
+    settings: Res<Ps2RenderSettings>,
+    mode: Res<State<EngineMode>>,
+    mut target: ResMut<Ps2RenderTarget>,
+) {
+    if state.viewport_pixels.min_element() == 0 {
+        return; // not drawn yet
+    }
+    let scale = picture_scale(*mode.get(), settings.render_scale);
+    Ps2RenderTarget::show_at(&mut target, state.viewport_pixels, scale);
+}
+
+/// The render scale the viewport uses: none while editing (rule 15), the game's
+/// while playing.
+pub fn picture_scale(mode: EngineMode, game: f32) -> f32 {
+    match mode {
+        EngineMode::Editing => 1.0,
+        EngineMode::Playing => game,
+    }
+}
+
 /// Back to the editor's own after Play, whatever game code set.
 pub fn after_play(mut settings: ResMut<ViewportSettings>) {
     settings.set_changed();
@@ -738,6 +762,30 @@ pub fn ui_viewport_toolbar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picture_is_drawn_at_the_viewports_size() {
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(EngineMode::Editing)
+            .insert_resource(EditorState { viewport_pixels: UVec2::new(2400, 1300), ..default() })
+            .insert_resource(Ps2RenderSettings { render_scale: 0.5, ..default() })
+            .insert_resource(Ps2RenderTarget {
+                image: Handle::default(),
+                size: UVec2::new(1280, 720),
+                shown_at: UVec2::new(1280, 720),
+                scale: 1.0,
+            })
+            .add_systems(Update, fit_picture);
+        app.update();
+        let target = app.world().resource::<Ps2RenderTarget>();
+        assert_eq!((target.shown_at, target.scale), (UVec2::new(2400, 1300), 1.0), "sharp while editing");
+
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Ps2RenderTarget>().scale, 0.5, "the game's render scale in Play");
+    }
 
     #[test]
     fn snapping_follows_the_tool() {

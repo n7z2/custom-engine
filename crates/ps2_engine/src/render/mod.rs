@@ -2,9 +2,10 @@
 //!
 //! * [`Ps2Material`] – Gouraud (per-vertex) lighting, baked vertex colour
 //!   lighting, per-vertex fog, 16-bit colour quantisation and ordered dither.
-//! * [`Ps2RenderTarget`] – the scene renders into a low resolution image
-//!   (960x672 by default, 1.5 times the PS2 NTSC framebuffer) that is upscaled with
-//!   nearest filtering, either in the editor viewport or full screen via
+//! * [`Ps2RenderTarget`] – the scene renders into an image the size of where it's
+//!   shown (the window, or the editor's viewport) times a render scale (Unreal:
+//!   screen percentage; 1 by default, less for the PS2's big pixels), stretched
+//!   with nearest filtering, either in the editor viewport or full screen via
 //!   [`Ps2PresentPlugin`].
 //! * glTF imports from Blender automatically have their `StandardMaterial`
 //!   swapped for a [`Ps2Material`].
@@ -16,11 +17,12 @@ pub mod vhs;
 
 use std::collections::HashMap;
 
+use crate::project::ProjectSettings;
+
 use bevy::{
     asset::{embedded_asset, RenderAssetUsages},
     core_pipeline::tonemapping::Tonemapping,
     image::ImageSampler,
-    input::common_conditions::input_just_pressed,
     prelude::*,
     render::{
         camera::RenderTarget,
@@ -51,6 +53,7 @@ pub struct Ps2RenderPlugin;
 impl Plugin for Ps2RenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ps2_vertex_lit.wgsl");
+        let project = app.world().get_resource::<ProjectSettings>().cloned().unwrap_or_default();
 
         app.add_plugins((sky::SkyPlugin, vhs::VhsPlugin, draw_mode::DrawModePlugin)).add_plugins(MaterialPlugin::<Ps2Material> {
             // We don't use Bevy's shadow maps or prepasses: shadows are
@@ -60,7 +63,7 @@ impl Plugin for Ps2RenderPlugin {
             ..default()
         })
         .init_resource::<Ps2Environment>()
-        .insert_resource(Ps2RenderSettings::from_args(std::env::args()))
+        .insert_resource(Ps2RenderSettings::from_project(&project))
         .register_type::<Ps2PointLight>()
         .register_type::<Ps2SpotLight>()
         .add_systems(PreStartup, create_render_target)
@@ -70,8 +73,7 @@ impl Plugin for Ps2RenderPlugin {
                 convert_gltf_materials,
                 mipmap::prepare_textures,
                 sync_clear_color,
-                next_resolution.run_if(input_just_pressed(KeyCode::F9)),
-                resize_render_target.run_if(resource_changed::<Ps2RenderSettings>),
+                resize_render_target.run_if(resource_changed::<Ps2RenderTarget>),
             )
                 .chain(),
         )
@@ -88,9 +90,10 @@ impl Plugin for Ps2RenderPlugin {
 
 #[derive(Resource, Clone, Debug)]
 pub struct Ps2RenderSettings {
-    /// Internal render resolution. A PS2 has 640x448; the default is 1.5 times
-    /// that, sharper but with the same shape and still visible pixels.
-    pub resolution: UVec2,
+    /// The game's 3D picture as a share of the screen's size, 0.1 to 1 (Unreal:
+    /// screen percentage / 100). From the project ([`crate::project::ProjectRendering::render_scale`]);
+    /// the editor draws at 1 while editing.
+    pub render_scale: f32,
     /// Replace `StandardMaterial`s spawned from glTF scenes with `Ps2Material`.
     pub convert_gltf_materials: bool,
     /// Show texture pixels as blocks up close instead of blurring them.
@@ -103,7 +106,7 @@ pub struct Ps2RenderSettings {
 impl Default for Ps2RenderSettings {
     fn default() -> Self {
         Self {
-            resolution: UVec2::new(960, 672),
+            render_scale: 1.0,
             convert_gltf_materials: true,
             force_nearest_textures: true,
             mipmaps: true,
@@ -563,68 +566,69 @@ fn convert_gltf_materials(
 // Low resolution render target + camera
 // ---------------------------------------------------------------------------
 
-/// The low-res image the game camera renders into.
+/// The picture the game camera renders into, sized for where it's shown.
 #[derive(Resource, Clone, Debug)]
 pub struct Ps2RenderTarget {
     pub image: Handle<Image>,
+    /// The picture's size in pixels: [`picture_size`] of `shown_at` and `scale`.
     pub size: UVec2,
+    /// The size it's shown at, in screen pixels: the window's, or the editor
+    /// viewport's. Set by whoever shows it ([`Ps2PresentPlugin`], the editor).
+    pub shown_at: UVec2,
+    /// Picture pixels per screen pixel: the render scale in use, 0.1 to 1.
+    pub scale: f32,
 }
 
 /// Marker for cameras rendering the PS2 scene.
 #[derive(Component, Default, Clone, Copy)]
 pub struct Ps2Camera;
 
-/// What F9 steps through, all the PS2's shape.
-const RESOLUTIONS: [UVec2; 3] = [UVec2::new(640, 448), UVec2::new(960, 672), UVec2::new(1280, 896)];
+/// Before anything shows the picture.
+const FIRST_SIZE: UVec2 = UVec2::new(1280, 720);
+
+/// The picture for a screen of `shown_at` pixels at render scale `scale`: at least
+/// one pixel each way, at most 8192 (the most a graphics card is sure to take).
+pub fn picture_size(shown_at: UVec2, scale: f32) -> UVec2 {
+    let scale = crate::project::clamp_render_scale(scale);
+    (shown_at.as_vec2() * scale).round().as_uvec2().clamp(UVec2::ONE, UVec2::splat(8192))
+}
 
 impl Ps2RenderSettings {
-    /// Takes the resolution from `--res 960x672`.
-    fn from_args(args: impl Iterator<Item = String>) -> Self {
-        let mut settings = Self::default();
-        let mut args = args.skip_while(|a| a != "--res").skip(1);
-        if let Some(value) = args.next() {
-            let sides = value.split_once('x').map(|(w, h)| (w.parse(), h.parse()));
-            match sides {
-                Some((Ok(w @ 64..=4096), Ok(h @ 64..=4096))) => settings.resolution = UVec2::new(w, h),
-                _ => warn!("--res {value}: expected something like 960x672"),
-            }
-        }
-        settings
+    pub fn from_project(project: &ProjectSettings) -> Self {
+        Self { render_scale: crate::project::clamp_render_scale(project.rendering.render_scale), ..default() }
     }
 }
 
-fn next_resolution(mut settings: ResMut<Ps2RenderSettings>) {
-    let now = RESOLUTIONS.iter().position(|r| *r == settings.resolution);
-    settings.resolution = RESOLUTIONS[now.map_or(0, |i| (i + 1) % RESOLUTIONS.len())];
-    info!("Rendering at {}", settings.resolution);
+impl Ps2RenderTarget {
+    /// Shows the picture at `shown_at` screen pixels with `scale`; changes
+    /// nothing (and so wakes nothing) when that's how it already is.
+    pub fn show_at(target: &mut ResMut<Self>, shown_at: UVec2, scale: f32) {
+        if target.shown_at != shown_at || target.scale != scale {
+            target.shown_at = shown_at;
+            target.scale = scale;
+        }
+    }
 }
 
-fn resize_render_target(
-    settings: Res<Ps2RenderSettings>,
-    mut target: ResMut<Ps2RenderTarget>,
-    mut images: ResMut<Assets<Image>>,
-) {
-    if target.size == settings.resolution {
+fn resize_render_target(mut target: ResMut<Ps2RenderTarget>, mut images: ResMut<Assets<Image>>) {
+    let wanted = picture_size(target.shown_at, target.scale);
+    if target.size == wanted {
         return;
     }
-    target.size = settings.resolution;
+    target.size = wanted;
     if let Some(image) = images.get_mut(&target.image) {
         image.resize(Extent3d {
-            width: target.size.x,
-            height: target.size.y,
+            width: wanted.x,
+            height: wanted.y,
             depth_or_array_layers: 1,
         });
     }
 }
 
-fn create_render_target(
-    mut commands: Commands,
-    settings: Res<Ps2RenderSettings>,
-    mut images: ResMut<Assets<Image>>,
-) {
+fn create_render_target(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     let size = Extent3d {
-        width: settings.resolution.x,
-        height: settings.resolution.y,
+        width: FIRST_SIZE.x,
+        height: FIRST_SIZE.y,
         depth_or_array_layers: 1,
     };
     let mut image = Image::new_fill(
@@ -639,7 +643,9 @@ fn create_render_target(
     image.sampler = ImageSampler::nearest();
     commands.insert_resource(Ps2RenderTarget {
         image: images.add(image),
-        size: settings.resolution,
+        size: FIRST_SIZE,
+        shown_at: FIRST_SIZE,
+        scale: 1.0,
     });
 }
 
@@ -683,14 +689,45 @@ fn sync_clear_color(
     }
 }
 
-/// For standalone games: shows the low-res target full screen.
-/// (The editor shows it inside its viewport panel instead.)
+/// For standalone games: shows the picture over the whole window, at the
+/// window's size times the render scale. (The editor shows it inside its viewport
+/// panel instead.)
+///
+/// `--screenshot out.png [--frames N]` saves the window at frame N (90 by
+/// default) and quits, to check a game from a terminal.
 pub struct Ps2PresentPlugin;
 
 impl Plugin for Ps2PresentPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_present_camera);
+        app.add_systems(Startup, spawn_present_camera).add_systems(PreUpdate, fill_window);
+        let args: Vec<String> = std::env::args().collect();
+        let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+        if let Some(path) = after("--screenshot") {
+            let frames = after("--frames").and_then(|f| f.parse().ok()).unwrap_or(90);
+            app.add_systems(Update, move |mut commands: Commands, mut frame: Local<u32>| {
+                *frame += 1;
+                if *frame == frames {
+                    commands
+                        .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                        .observe(bevy::render::view::screenshot::save_to_disk(path.clone()))
+                        .observe(|_: Trigger<bevy::render::view::screenshot::ScreenshotCaptured>, mut exit: EventWriter<AppExit>| {
+                            exit.write(AppExit::Success);
+                        });
+                }
+            });
+        }
     }
+}
+
+/// The picture follows the window's size, in its real pixels, and the render scale.
+fn fill_window(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    settings: Res<Ps2RenderSettings>,
+    mut target: ResMut<Ps2RenderTarget>,
+) {
+    let Ok(window) = windows.single() else { return };
+    let size = UVec2::new(window.physical_width(), window.physical_height());
+    Ps2RenderTarget::show_at(&mut target, size, settings.render_scale);
 }
 
 fn spawn_present_camera(mut commands: Commands, target: Res<Ps2RenderTarget>) {
@@ -719,15 +756,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_resolution_argument() {
-        let read = |args: &[&str]| {
-            Ps2RenderSettings::from_args(args.iter().map(|a| a.to_string())).resolution
+    fn the_picture_is_where_its_shown_times_the_render_scale() {
+        let hd = UVec2::new(1920, 1080);
+        assert_eq!(picture_size(hd, 1.0), hd, "off by default: the screen's own size");
+        assert_eq!(picture_size(hd, 0.5), UVec2::new(960, 540));
+        assert_eq!(picture_size(UVec2::new(3840, 2160), 0.25), UVec2::new(960, 540), "4K");
+        assert_eq!(picture_size(UVec2::new(2560, 1080), 1.0), UVec2::new(2560, 1080), "21:9");
+        assert_eq!(picture_size(hd, 0.0), UVec2::new(192, 108), "kept to 0.1 or more");
+        assert_eq!(picture_size(hd, 4.0), hd, "and to 1 or less");
+        assert_eq!(picture_size(UVec2::ZERO, 1.0), UVec2::ONE, "a minimised window");
+    }
+
+    #[test]
+    fn the_picture_is_resized_when_shown_at_another_size() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .add_systems(PreStartup, create_render_target)
+            .add_systems(Update, resize_render_target.run_if(resource_changed::<Ps2RenderTarget>));
+        app.update();
+        let image_size = |app: &App| {
+            let target = app.world().resource::<Ps2RenderTarget>();
+            app.world().resource::<Assets<Image>>().get(&target.image).unwrap().size()
         };
-        let usual = UVec2::new(960, 672);
-        assert_eq!(read(&["game"]), usual);
-        assert_eq!(read(&["game", "--res", "640x448"]), UVec2::new(640, 448));
-        assert_eq!(read(&["game", "--res", "big"]), usual);
-        assert_eq!(read(&["game", "--res", "0x0"]), usual);
+        assert_eq!(image_size(&app), FIRST_SIZE);
+
+        let mut target = app.world_mut().resource_mut::<Ps2RenderTarget>();
+        target.shown_at = UVec2::new(2560, 1440);
+        target.scale = 0.25;
+        app.update();
+        assert_eq!(app.world().resource::<Ps2RenderTarget>().size, UVec2::new(640, 360));
+        assert_eq!(image_size(&app), UVec2::new(640, 360));
+    }
+
+    #[test]
+    fn the_render_scale_comes_from_the_project() {
+        let mut project = ProjectSettings::default();
+        assert_eq!(Ps2RenderSettings::from_project(&project).render_scale, 1.0);
+        project.rendering.render_scale = 0.4;
+        assert_eq!(Ps2RenderSettings::from_project(&project).render_scale, 0.4);
     }
 
     #[test]

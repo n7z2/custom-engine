@@ -290,10 +290,15 @@ fn update_overlays(
     }
 }
 
+/// Text height for a picture `height` lines high: a 28th of it (24 px on 672
+/// lines, 39 on 1080, 77 on 4K), and still readable on a small camera's.
+fn text_size(height: u32) -> f32 {
+    let lines = height as f32;
+    (lines / 28.0).max((lines / 13.0).min(24.0)).max(8.0)
+}
+
 fn spawn_overlay(commands: &mut Commands, camera: Entity, look: &VhsLook, height: u32) {
-    // Sized for the picture: 24 px text on the game's 672 lines, and still
-    // readable on a small camera's.
-    let px = (height as f32 / 28.0).max(height as f32 / 13.0).min(24.0).max(8.0);
+    let px = text_size(height);
     let font = TextFont { font_size: px, font_smoothing: FontSmoothing::None, ..default() };
     let text = |s: &str| {
         (
@@ -481,6 +486,14 @@ impl FromWorld for VhsPipeline {
 mod tests {
     use super::*;
     use bevy::render::render_asset::RenderAssetUsages;
+
+    #[test]
+    fn the_writing_grows_with_the_picture() {
+        assert_eq!(text_size(672), 24.0, "as before on the old 672 lines");
+        assert_eq!(text_size(120), 120.0 / 13.0, "a small camera's");
+        assert_eq!(text_size(2160), 2160.0 / 28.0, "the same share of a 4K screen");
+        assert!(text_size(1080) > text_size(672));
+    }
 
     #[test]
     fn the_clock_runs() {

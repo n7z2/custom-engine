@@ -1,7 +1,11 @@
-//! The game on its own, without the editor: full screen, 960x672, straight into
-//! Play mode.
+//! The game on its own, without the editor, straight into Play mode: a window,
+//! drawn at the window's size times the project's render scale
+//! (`test_level/project.ron`).
 //!
 //!     cargo run --bin apartment [-- --level test_level/assets/levels/Other.level.ron]
+//!
+//! `--window 1280x720` opens the window at a size (in screen points);
+//! `--screenshot out.png [--frames N]` saves the window at frame N and quits.
 
 use bevy::prelude::*;
 use ps2_engine::prelude::*;

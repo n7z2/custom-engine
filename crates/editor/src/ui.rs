@@ -44,6 +44,8 @@ pub struct EditorState {
     pub take_screenshot: bool,
     pub selected: Selection,
     pub viewport_hovered: bool,
+    /// The viewport's size in screen pixels, which the game's picture is drawn at.
+    pub viewport_pixels: UVec2,
     pub bottom_tab: BottomTab,
     pub content: Content,
     pub status: String,
@@ -801,26 +803,16 @@ pub fn ui_viewport(
         .frame(egui::Frame::default().fill(theme::BG_DARKEST))
         .show(ctx, |ui| {
             let (rect, _response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
-            let aspect = target.size.x as f32 / target.size.y as f32;
-            let mut size = rect.size();
-            if size.x / size.y.max(1.0) > aspect {
-                size.x = size.y * aspect;
-            } else {
-                size.y = size.x / aspect;
-            }
-            let image_rect = egui::Rect::from_center_size(rect.center(), size);
+            // The picture fills the viewport, drawn at its size in real pixels
+            // (as Unreal's), so it's sharp; `viewport::fit_picture` sizes it.
+            let pixels = rect.size() * ui.ctx().pixels_per_point();
+            state.viewport_pixels = UVec2::new(pixels.x.round() as u32, pixels.y.round() as u32);
+            let image_rect = rect;
             ui.painter().image(
                 texture.0,
                 image_rect,
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
-            );
-            ui.painter().text(
-                image_rect.left_top() + egui::vec2(10.0, 8.0),
-                egui::Align2::LEFT_TOP,
-                format!("{} × {}", target.size.x, target.size.y),
-                egui::FontId::proportional(11.5),
-                egui::Color32::from_white_alpha(110),
             );
             if viewport.show_fps {
                 let fps = ui.input(|i| 1.0 / i.stable_dt.max(1e-4));

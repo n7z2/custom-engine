@@ -7,8 +7,8 @@ their way. How to use it today: [README, Editor](../../README.md#editor).
 What there is today: a menu bar (File, Edit, Add, Build, Sound, Help), a toolbar
 (Play, move / rotate / scale, World / Local, Snap, Add, Bake lighting), the Outliner
 on the left, Details or World Settings on the right, the Content Browser and
-Sequencer as tabs at the bottom, and a viewport showing the game's own 960×672
-picture with Unreal's right-mouse fly camera.
+Sequencer as tabs at the bottom, and a viewport drawn sharp at its own size (as
+Unreal's; Play shows the game's render scale) with Unreal's right-mouse fly camera.
 
 | Unreal 5.8 | Here | Plan |
 |---|---|---|
@@ -98,6 +98,12 @@ prefabs and textures in.
       viewports), maximise
 - [x] World / Local and the gizmo buttons move from the main toolbar into the
       viewport toolbar, as in Unreal 5.8
+
+- [x] The viewport draws at its own size in real pixels, filling the panel, as
+      Unreal's; while playing, at the game's render scale ([Rendering](RENDERING.md) 6,
+      part 1). The old "960 × 672" label in its corner is gone
+- [ ] A switch to preview the game's resolution and render scale while editing
+      ([Rendering](RENDERING.md) 6, part 3)
 
 **Working in the viewport:**
 - [x] Move, rotate, scale, snapping, fly camera, focus (F)

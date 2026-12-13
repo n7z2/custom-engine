@@ -5,6 +5,63 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 43, modern resolution and screen, part 1 of 3 (roadmap item 14)
+
+**Done** (part 1, the picture at the screen's size; plan in [Rendering](roadmap/RENDERING.md) 6)
+- The game camera's picture (`Ps2RenderTarget`) is now the size of where it's shown
+  times a render scale (`shown_at`, `scale`, `picture_size()`): the window's real
+  pixels in a game (`Ps2PresentPlugin`), the viewport's in the editor, any shape.
+  The editor's viewport fills its panel, sharp while editing (rule 15), at the
+  game's render scale in Play; the "960 × 672" label and the letterbox are gone.
+- Render scale (Unreal: screen percentage; Unity URP render scale), 0.1 to 1, 1 by
+  default: the PS2's big pixels are now an option. It's the project's: new
+  `project.ron` beside `assets/` (`ProjectSettings`, `project.rs`; Unreal: Project
+  Settings / `DefaultEngine.ini`), written by hand until Project Settings (roadmap
+  item 21). The Apartment's is `test_level/project.ron`, at 1.
+- Widgets keep their share of the screen (sized by the picture's height, as
+  before, like Unreal's DPI scaling); the VHS writing now grows above 672 lines.
+- F9 and `--res` gone. New: `--window 1280x720` (Unreal's `-ResX -ResY`), and
+  `--screenshot out.png [--frames N]` for a standalone game (saves its window, quits).
+- No new game-code function in this part (the `settings` group is part 2), so no
+  C API or manual function entries; Widget.md's note on resolution updated.
+- Docs: RENDERING.md 4 and 6 (plan of the three parts), EDITOR.md (intro, 2),
+  README (look table, texture test, flags), ROADMAP item 14 says part 1 of 3.
+- Tests (Windows cargo): engine 135 (new: project file defaults, range, no file;
+  picture size from screen and scale; target resized; scale from the project;
+  `--window`; VHS writing size), editor 55 (new: viewport size and Play's scale),
+  manual 3, test_level 24.
+
+**Checked by eye**: `screenshots/item14-editor.png` (the viewport filled, no bars
+or label); Play in the editor at two window sizes, `item14-play-1600x900.png`
+(picture 1498x726) and `item14-play-1024x768.png` (634x528), the camcorder widgets
+at the same share as in item 13's 960x672; with `render_scale` 0.4 (project file
+changed for the run and put back): `item14-play-scale04-ui.png` and the game alone
+`item14-game-scale04.png` (960x540 stretched sharp to 2400x1350); the game alone at
+`--window 1280x720` (`item14-game-1280x720.png`, 1920x1080, sharp). The PS2 look
+(vertex light, dither, fog, blocky textures) is in all of them.
+
+**Unverified**
+- By hand: dragging the window or the editor's panels to resize (covered by the
+  resize test, not seen moving); a minimised window; a real 4K or 21:9 screen.
+- Widgets are drawn into the picture, so at a low render scale their pixels are
+  big too (Unreal draws UI at full size): left open for widgets from code (item 16).
+- `--ui-screenshot` still captures only the top-left of a 150% DPI window (as
+  before). `.claude/` left alone. Not committed.
+
+**Next**
+- Item 14, part 2: game settings from code (`settings` group as Unreal's
+  `UGameUserSettings`: resolution, window mode, frame limit, vsync, render scale,
+  apply, save) in Rust, C API (version up) and C++, in the manual; defaults in
+  `project.ron`; used by the Apartment. Then part 3: the editor's preview switch.
+- Part 2 notes from review: the VHS writing stays 24 px between about 312 and 672
+  lines, so it doesn't keep its share at low render scales; `--window` is in screen
+  points, Unreal's `-ResX -ResY` in real pixels (document it or switch);
+  `Ps2RenderSettings::render_scale` can still be changed from Rust through the
+  prelude, which the `settings` group should replace or document.
+  `ProjectSettings` is kept out of the prelude (`ps2_engine::project`) until then.
+
+---
+
 ## 2026-12-13: Session 42, engine functions in our own style, part 4 of 4 (roadmap item 13 done)
 
 **Done** (part 4, timers and traces; plan in [Game code](roadmap/GAME_CODE.md) 10)

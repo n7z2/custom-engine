@@ -5,8 +5,9 @@ mainstream engine gives a game's rendering. How it's shown in the editor (view m
 such as Wireframe and Lighting Only) is in [EDITOR.md](EDITOR.md) 2.
 
 What there is: placed point, tube and spot lights baked into the vertices with soft
-shadows and a bounce, a flashlight, 960×672 at 16-bit colour with dithering and fog,
-textures with mipmaps.
+shadows and a bounce, a flashlight, the picture at the window's own size (or a
+lower render scale for the PS2's big pixels) at 16-bit colour with dithering and
+fog, textures with mipmaps.
 
 ## 1. Light
 - [x] Placed point, tube and spot lights, baked with soft shadows and a bounce
@@ -33,7 +34,10 @@ textures with mipmaps.
 - [ ] Sky dome, lightning
 - [ ] Water
 ## 4. Old hardware
-- [x] 960x672, 16-bit colour, dithering, fog
+- [x] 16-bit colour, dithering, fog
+- [x] The PS2's low resolution as a per-project render scale (Unreal: screen
+      percentage), off by default: `project.ron`, `rendering.render_scale`, 0.1 to 1
+      (6, part 1). The old fixed 960x672, F9 and `--res` are gone
 - [ ] Switches: vertex jitter, affine textures, palettes, interlacing
 - [ ] Glow and blur the PS2 way
 - [ ] Lightmaps for big flat surfaces
@@ -47,3 +51,38 @@ textures with mipmaps.
 - [ ] Quality levels (Unreal's Scalability): draw distance, effects, shadows
 - [ ] Resolution, window or full screen, frame limit, brightness (gamma)
 - [ ] Changed from the game's options menu through code, saved
+
+**Modern resolution and screen** (roadmap item 14, rule 6), in three parts that
+each build, pass the tests and leave the Apartment and the editor working:
+
+- [x] **Part 1: the picture at the screen's size.** The game camera's picture
+      (`Ps2RenderTarget`) is the size of where it's shown times a render scale:
+      the window's real pixels in a game (`Ps2PresentPlugin`), the viewport's in
+      the editor, any shape (16:9, 21:9, 4:3). The render scale (Unreal: screen
+      percentage, `r.ScreenPercentage`; Unity URP's render scale) is the project's,
+      1 by default; less gives the PS2's big pixels, stretched sharp. The project's
+      settings are a file, `project.ron` beside `assets/` (Unreal: Project Settings
+      in `Config/DefaultEngine.ini`), written by hand until the editor's Project
+      Settings window (roadmap item 21). Widgets keep their share of the screen:
+      they're sized by the picture's height over their design height (Unreal's DPI
+      scaling by the shortest side), and the VHS writing grows with it. F9 and
+      `--res` are gone (the picture has no fixed size any more); `--window 1280x720`
+      opens the window at a size (Unreal's `-ResX -ResY`), and a game's
+      `--screenshot out.png [--frames N]` saves its window and quits
+- [ ] **Part 2: game settings from code** (Unreal: `UGameUserSettings`): a
+      `settings` group in Rust, the C API (`PS2_API_VERSION` up) and C++, in the
+      manual: screen resolution (720p to 4K, the monitor's own; Unreal
+      `SetScreenResolution`, `GetDesktopResolution`, `GetSupportedFullscreenResolutions`),
+      window mode (window, borderless, full screen: `SetFullscreenMode`,
+      `EWindowMode`), frame limit (`SetFrameRateLimit`), vsync (`SetVSyncEnabled`),
+      render scale (`SetResolutionScaleNormalized`), then `apply` and `save` (the
+      player's choices kept per player, like `GameUserSettings.ini`, over the
+      project's defaults); the defaults in `project.ron` (`screen` section); used by
+      the Apartment (its options widget, or a key, in C++)
+- [ ] **Part 3: the editor's preview switch**: the viewport draws sharp at its own
+      size (done in part 1); a switch in the viewport's options shows the game's
+      resolution shape and render scale while editing (Unreal: the viewport's
+      Screen Percentage and the PIE window size), checked by eye next to Unreal
+- Open: widgets are drawn into the picture, so a low render scale makes their
+      pixels big too (Unreal draws its UI at the screen's size); to decide with
+      widgets from code (roadmap item 16)

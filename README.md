@@ -22,7 +22,7 @@ lights, sounds and the security camera shown as lines, Details of the selected
 sofa, and the Content Browser with pictures of the assets.
 
 `assets/levels/Apartment.level.ron`, which grows with each feature. Pictures
-straight from the engine at its default 960x672: per-vertex lighting baked by
+straight from the engine (these at the old fixed 960x672): per-vertex lighting baked by
 the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 
 | | |
@@ -45,7 +45,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Flashlight | `flashlight.rs` | Per-pixel cone that follows the view, F switches it |
 | Baked light on moving objects | `object_light.rs` | Doors, characters and props pick up the room's light, with shadows |
 | Dynamic shadows | `shadows.rs` | Blob shadows ray-cast to the ground and aligned to its normal (the classic PS2 approach) |
-| PS2 framebuffer look | `render/` | 960x672 render target (1.5 times a PS2's; F9 or `--res 640x448` to change), nearest upscale, RGB555 colour quantisation, 4x4 Bayer dither, per-vertex fog, no MSAA, no tonemapping |
+| PS2 framebuffer look | `render/` | the picture at the window's own size, or a lower render scale from `project.ron` (`rendering.render_scale`, 0.1 to 1, like Unreal's screen percentage) for the PS2's big pixels with a nearest upscale; RGB555 colour quantisation, 4x4 Bayer dither, per-vertex fog, no MSAA, no tonemapping |
 | Blender import | glTF (`.glb`) | `StandardMaterial`s are auto-converted to the PS2 material, textures blocky up close, with mipmaps so they don't sparkle far away |
 | Skeletal animation | `anim/mod.rs` | `AnimatedModel` loads every clip in a glTF by name; `PlayAnimation` cross-fades |
 | Mixamo import | `tools/blender/mixamo_to_glb.py` | Merges a character + any number of animation FBXs into one `.glb` with named clips |
@@ -185,8 +185,10 @@ cargo run -p test_level --bin apartment -- --level test_level/assets/levels/Text
 ```
 
 The same room with textures of 5, 10 and 22 pixels per cm. **1 / 2 / 3** switch
-rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
-`--res 960x672` starts the game or editor at a resolution.
+rooms. To compare at a PS2's resolution, set `render_scale` in
+`test_level/project.ron` (0.4 is about 448 lines at 1080p). `--window 1280x720`
+opens the game or editor at a size; the game's `--screenshot out.png [--frames N]`
+saves its window and quits.
 
 ## Editor controls
 

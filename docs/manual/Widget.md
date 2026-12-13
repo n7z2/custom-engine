@@ -262,8 +262,10 @@ off. The last in the list is in front. They show once you press Play and go when
 you stop. Changing the list while playing shows the change at once, and saving a
 widget in the designer shows its new version within a second.
 
-They're drawn at the game's own low resolution, grown or shrunk from
-`design_height` to fit the picture. Its animations that play at once play there.
+They're drawn into the game's picture, grown or shrunk from `design_height` to
+fit its height, so they keep their share of the screen at any resolution (like
+Unreal's DPI scaling, by the screen's height); at a low render scale
+(`project.ron`) their pixels are big too. Its animations that play at once play there.
 The mouse can't press their buttons yet, as it's held by the player's look.
 
 In the level file they're the environment's `screen_widgets`, paths in `assets/`:

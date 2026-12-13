@@ -63,7 +63,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .init_gizmo_group::<viewport::GridLines>()
         .add_systems(Startup, (setup_editor, (viewport::setup_grid, gizmo::setup_light_shapes).chain(), viewport::load_settings))
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
-        .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings))
+        .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture))
         .add_systems(
             EguiContextPass,
             (

@@ -1,0 +1,10 @@
+// The Apartment's project settings (Unreal: Project Settings). Written by hand
+// until the editor's Project Settings window; a missing line is the default.
+(
+    rendering: (
+        // The 3D picture's size as a share of the screen's, 0.1 to 1 (Unreal:
+        // screen percentage / 100). 1 draws at the screen's own size; 0.4 gives
+        // about a PS2's 448 lines at 1080p, in big sharp pixels.
+        render_scale: 1.0,
+    ),
+)
