@@ -60,8 +60,13 @@ Unreal's First Person template:
 
 The engine is for AA games with a PS2 core look (the user's choice, 2026-12-12).
 
-- New graphics keep the look: low resolution, light per vertex, 16-bit colour with
-  dither, fog.
+- The look comes from the art and how it's lit, not from a small screen: light
+  per vertex, low-poly models, small textures with sharp (nearest) filtering,
+  16-bit colour with dither, fog. New graphics keep those.
+- The screen is modern: HD resolutions (720p to 4K, or the monitor's own), 16:9 and
+  other shapes, window, borderless or full screen, chosen by the player. A low
+  internal resolution (the PS2's chunky pixels) is a per-project option, a render
+  scale like Unreal's screen percentage, not forced.
 - Modern effects (bloom, sharp shadows, realistic materials) only as an option,
   off by default.
 - PBR-style textures (normal and roughness maps on the same per-vertex light) are
@@ -230,9 +235,11 @@ the editor *looks and feels*.
   first. If unsure what 5.8 does exactly, say so and ask; don't invent.
 - **Units stay metres and degrees** (1 unit = 1 m, Unreal uses centimetres); snap
   steps and fields show units (`0.5 m`, `15°`).
-- **Where we deliberately differ,** say so in [EDITOR.md](roadmap/EDITOR.md): the
-  game-resolution viewport (rule 6), and anything Unreal does with tools we leave
-  to Blender (modelling, animation, effects authoring: see EDITOR.md, "Left to Blender").
+- **The viewport draws at its own size,** sharp, like Unreal's; how the game will
+  look at its resolution and render scale is a preview you switch on, not the
+  default.
+- **Where we deliberately differ,** say so in [EDITOR.md](roadmap/EDITOR.md):
+  anything Unreal does with tools we leave to Blender (modelling, animation, effects authoring: see EDITOR.md, "Left to Blender").
 - Each part checked by eye next to how Unreal does it (rule 5).
 
 ## 16. Engine functions: Unreal's structure, our own names
