@@ -5,7 +5,8 @@ Goal: *Alternate Watch* and *DEADCAM*: seeing the world through a lens.
 ## 1. Cameras in the world
 - [x] Placed camera, shown live on a monitor
 - [ ] Switching between cameras, full screen
-- [ ] Split screen: two or more views at once, in boxes that can move and resize (see [CINEMATICS.md](CINEMATICS.md))
+- [ ] Several views on screen at once: any camera drawn into any rectangle (see
+      [CINEMATICS.md](CINEMATICS.md) step 3); split screen itself is game code
 - [ ] Mirrors
 ## 2. The lens
 - [x] Overlay: scanlines, noise, colour bleeding, REC, date, battery
