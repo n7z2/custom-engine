@@ -19,7 +19,10 @@ public:
     void on_begin() override;
     void on_event(const std::string& name, ps2::Entity from) override;
     void on_tick(float dt) override;
+    void on_move_done(ps2::MoveEnd how) override;
 
 private:
     std::optional<ps2::Vec3> player_start;
+    /// A move toward the player is under way.
+    bool chasing = false;
 };

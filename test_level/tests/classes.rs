@@ -366,9 +366,72 @@ fn stalker_only_moves_unseen() {
     assert!(position(&mut hidden, "Stalker").z > -6.0);
 }
 
+#[test]
+fn stalker_freezes_when_turned_to_and_goes_on_after() {
+    let stalker = LevelObjectData::new("Stalker", Transform::from_xyz(0.0, 0.0, 10.0), ObjectKind::Mannequin)
+        .with_actor(actor("Stalker", &[]));
+    let mut app = app(&[floor(), player(Vec3::ZERO), stalker]);
+    let turn = |app: &mut App, yaw: f32| {
+        let mut players = app.world_mut().query_filtered::<&mut Pawn, With<PlayerController>>();
+        players.single_mut(app.world_mut()).unwrap().yaw = yaw;
+    };
+    run(&mut app, 0.5);
+    let coming = position(&mut app, "Stalker").z;
+    assert!(coming < 9.5, "on its way: {coming}");
+    // Look behind: nav.stop() ends its move.
+    turn(&mut app, std::f32::consts::PI);
+    run(&mut app, 0.2);
+    let frozen = position(&mut app, "Stalker").z;
+    run(&mut app, 0.5);
+    assert!((position(&mut app, "Stalker").z - frozen).abs() < 0.01, "stands still while seen");
+    // Look away again: its C++ on_move_done(Stopped) cleared `chasing`, so it
+    // starts a new move (Stalker.cpp sets nothing else when it stops).
+    turn(&mut app, 0.0);
+    run(&mut app, 0.5);
+    let z = position(&mut app, "Stalker").z;
+    assert!(z < frozen - 0.5, "comes on again: {frozen} -> {z}");
+}
+
 extern "C" {
     /// The test-only C++ class in tests/cpp/Nesting.cpp.
     fn nesting_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/Mover.cpp.
+    fn mover_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+}
+
+/// A C++ `ps2::Character` that walks to a place and back, with what it tagged
+/// itself (how each move ended).
+fn mover_moves(extra: &[LevelObjectData]) -> (Vec<String>, Vec3, f32) {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(mover_test_classes);
+    app.world_mut().spawn((Transform::default(), PlayerCamera));
+    for object in [floor(), player(Vec3::new(5.0, 0.0, 5.0))].iter().chain(extra) {
+        spawn_object(app.world_mut(), object);
+    }
+    let fields = [("z", "-3.0"), ("other", "\"Player\"")];
+    let mover = LevelObjectData::new("Mover", Transform::IDENTITY, ObjectKind::Mannequin).with_actor(actor("Mover", &fields));
+    let mover = spawn_object(app.world_mut(), &mover);
+    run(&mut app, 6.0);
+    let tags = app.world().get::<ps2_engine::level::Tags>(mover).map(|t| t.0.clone()).unwrap_or_default();
+    let player_speed = {
+        let mut query = app.world_mut().query_filtered::<&Character, With<PlayerController>>();
+        query.single(app.world()).unwrap().walk_speed
+    };
+    (tags, position(&mut app, "Mover"), player_speed)
+}
+
+#[test]
+fn cpp_characters_hear_how_their_moves_ended() {
+    let (tags, at, player_speed) = mover_moves(&[]);
+    assert_eq!(tags, ["Speed", "OtherSpeed", "Going", "Move1.Arrived", "Move2.Arrived"]);
+    assert!(at.xz().length() < 0.25, "back where it started: {at}");
+    assert_eq!(player_speed, 1.5, "movement.set_max_walk_speed_of from C++");
+
+    // A wall across the way: the first move ends Blocked, and it can still go back.
+    let wall = solid(Shape::Cuboid { size: [4.0, 2.0, 0.2] }, Transform::from_xyz(0.0, 1.0, -1.5));
+    let (tags, at, _) = mover_moves(&[wall]);
+    assert_eq!(tags, ["Speed", "OtherSpeed", "Going", "Move1.Blocked", "Move2.Arrived"]);
+    assert!(at.xz().length() < 0.25, "{at}");
 }
 
 #[test]

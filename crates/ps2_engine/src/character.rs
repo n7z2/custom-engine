@@ -2,7 +2,8 @@
 //!
 //! * [`Pawn`]: holds *what its controller wants* (walk there, look there, jump).
 //!   A [`crate::player::PlayerController`] fills it from the keyboard and
-//!   mouse; a monster's `tick` fills it with code.
+//!   mouse; a monster's `on_tick` with `ctx.motion().add_input`, or a move
+//!   from `ctx.nav().move_to` ([`crate::nav`]).
 //! * [`Character`]: a pawn that walks. A kinematic capsule moved with shape
 //!   casts against the level's colliders (see [`crate::physics`]): slides along
 //!   walls, walks slopes, climbs steps, falls, jumps and pushes props.
@@ -29,7 +30,7 @@ impl Plugin for CharacterPlugin {
             .add_systems(OnExit(EngineMode::Playing), end_motion.in_set(StopSet::Cleanup))
             .add_systems(
                 Update,
-                (begin_motion, move_characters, move_bodies)
+                (begin_motion, move_characters, use_up_input, move_bodies)
                     .chain()
                     .in_set(PlaySet::Movement),
             );
@@ -39,7 +40,9 @@ impl Plugin for CharacterPlugin {
 /// Something that can be controlled, by the player or by code.
 #[derive(Component, Clone, Debug, Default)]
 pub struct Pawn {
-    /// Where to walk, in world space. Length 0 to 1: part of full speed.
+    /// Where to walk this frame, in world space; length 0 to 1 is part of full
+    /// speed. What the controller and `ctx.motion().add_input` added up; used up
+    /// by the movement each frame (Unreal: the pending movement input vector).
     pub movement: Vec3,
     pub run: bool,
     /// Set to jump; cleared once handled.
@@ -225,7 +228,7 @@ fn push_props(props: &mut PropQuery, touched: &[Hit], velocity: Vec3, force: f32
     }
 }
 
-fn move_characters(
+pub(crate) fn move_characters(
     time: Res<Time>,
     ready: Res<CollisionReady>,
     query: SpatialQuery,
@@ -273,6 +276,15 @@ fn move_characters(
             let target = Transform::IDENTITY.looking_to(wish, Vec3::Y).rotation;
             let s = (p.turn_speed * frame).min(1.0);
             transform.rotation = transform.rotation.slerp(target, s);
+        }
+    }
+}
+
+/// A frame's movement input is used once, as Unreal's `ConsumeMovementInputVector`.
+fn use_up_input(mut pawns: Query<&mut Pawn>) {
+    for mut pawn in &mut pawns {
+        if pawn.movement != Vec3::ZERO {
+            pawn.movement = Vec3::ZERO;
         }
     }
 }

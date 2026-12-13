@@ -24,6 +24,8 @@ struct Example {
     events: Vec<String>,
     #[serde(skip)]
     spawned: Option<Entity>,
+    #[serde(skip)]
+    chasing: bool,
 }
 
 impl Actor for Example {
@@ -61,13 +63,31 @@ impl Actor for Example {
                 ctx.events().send(me, "too_close");
             }
         }
-        let player = ctx.world().player_pawn();
-        if let Some(at) = player.and_then(|p| ctx.transform().location_of(p)) {
-            ctx.walk_to(at, 1.2);
+        // ActorContext.md: nav, motion, movement
+        if let Some(player) = ctx.world().player_pawn() {
+            if !self.chasing {
+                self.chasing = ctx.nav().move_to_object(player, 1.2) == MoveResult::Done;
+            }
         }
         if ctx.seen_by_player() {
-            ctx.walk(Vec3::ZERO);
+            ctx.nav().stop(); // freeze
         }
+        let result = ctx.nav().move_to(Vec3::new(4.0, 0.0, -2.0), 0.5);
+        assert_eq!(result, MoveResult::Done);
+        self.chasing = false;
+        ctx.nav().stop();
+        if ctx.input().is_down(KeyCode::ArrowUp) {
+            let ahead = ctx.transform().get().forward();
+            ctx.motion().add_input(*ahead, 0.5); // half speed
+        }
+        let speed = ctx.movement().max_walk_speed();
+        ctx.movement().set_max_walk_speed(speed * 1.0);
+        if let Some(player) = ctx.world().player_pawn() {
+            let speed = ctx.movement().max_walk_speed_of(player);
+            ctx.movement().set_max_walk_speed_of(player, speed * 0.5);
+        }
+        assert_eq!(ctx.movement().max_walk_speed_of(me), ctx.movement().max_walk_speed());
+        assert!(!ctx.movement().set_max_walk_speed_of(Entity::PLACEHOLDER, 1.0));
         if let Some(radio) = ctx.world().find(&self.radio) {
             ctx.sound().start(radio);
             ctx.sound().fade_out(radio, 1.0);
@@ -105,6 +125,15 @@ impl Actor for Example {
             ctx.transform().attach(held, view, Transform::from_xyz(0.0, -0.2, -0.5));
             ctx.transform().detach(held);
         }
+    }
+
+    // Actor.md: on_move_done
+    fn on_move_done(&mut self, _ctx: &mut ActorContext, how: MoveEnd) {
+        self.chasing = false;
+        if how == MoveEnd::Blocked {
+            // Something in the way: try again next frame.
+        }
+        self.events.push(format!("move {how:?}"));
     }
 
     fn on_event(&mut self, ctx: &mut ActorContext, name: &str, _from: Entity) {
@@ -185,6 +214,7 @@ fn the_manual_examples_work() {
     let events = &world.get::<Example>(example).expect("the class runs").events;
     assert!(events.iter().any(|e| e == "scare"), "after() came back: {events:?}");
     assert!(events.iter().any(|e| e == "floor"), "ray() found the floor: {events:?}");
+    assert!(events.iter().any(|e| e == "move Stopped"), "nav.stop() ended the move: {events:?}");
     assert_eq!(world.get::<Character>(example).unwrap().walk_speed, 4.0, "components().get_mut changed it");
     let ghosts = world
         .query::<(&Name, Has<bevy::ecs::entity_disabling::Disabled>)>()

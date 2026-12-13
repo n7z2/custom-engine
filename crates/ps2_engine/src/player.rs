@@ -196,7 +196,8 @@ fn player_input(
             0.0,
             axis(KeyCode::KeyS, KeyCode::KeyW),
         );
-        pawn.movement = Quat::from_rotation_y(pawn.yaw) * wish.normalize_or_zero();
+        let input = Quat::from_rotation_y(pawn.yaw) * wish.normalize_or_zero();
+        pawn.movement += input;
         pawn.run = keys.pressed(KeyCode::ShiftLeft);
         pawn.jump = keys.just_pressed(KeyCode::Space);
     }

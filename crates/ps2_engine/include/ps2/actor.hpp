@@ -163,6 +163,26 @@ struct Bounds {
     Vec3 half_size;
 };
 
+/// What nav.move_to gives back. Unreal: EPathFollowingRequestResult.
+enum class MoveResult : uint32_t {
+    /// It can't go: it isn't a character, or the goal isn't there.
+    Failed = PS2_MOVE_FAILED,
+    /// Already there; on_move_done(Arrived) still comes.
+    AtGoal = PS2_MOVE_AT_GOAL,
+    /// On its way; on_move_done says how it ended.
+    Done = PS2_MOVE_DONE,
+};
+
+/// How a move ended, for on_move_done. Unreal: EPathFollowingResult.
+enum class MoveEnd : uint32_t {
+    /// Within the distance asked for.
+    Arrived = PS2_MOVE_ARRIVED,
+    /// Something in the way: it moved less than 10 cm in a second.
+    Blocked = PS2_MOVE_BLOCKED,
+    /// nav.stop(), or the object it went to was removed.
+    Stopped = PS2_MOVE_STOPPED,
+};
+
 /// Where widgets.show shows a widget.
 enum class WidgetSpace : uint32_t {
     /// Over the player's view.
@@ -453,6 +473,54 @@ public:
     void error(const std::string& message) { api().log_write(ctx(), 2, message.c_str()); }
 };
 
+/// `motion` (on ps2::Pawn): what the pawn is told to do this frame. Unreal:
+/// APawn's movement input.
+class MotionGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Moves this pawn in `direction` this frame, `scale` times as fast (1 is
+    /// full speed). Call it every frame it should move; inputs in one frame add
+    /// up. Unreal: AddMovementInput.
+    void add_input(Vec3 direction, float scale = 1.0f) {
+        api().motion_add_input(ctx(), detail::c(direction), scale);
+    }
+};
+
+/// `nav` (on ps2::Character): sending it to a place or an object; on_move_done
+/// says how the move ended. Unreal: AAIController's moves.
+class NavGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Goes to `place` until within `within` metres across. A new move replaces
+    /// the one under way. Straight there for now. Unreal: MoveToLocation.
+    MoveResult move_to(Vec3 place, float within) {
+        return static_cast<MoveResult>(api().nav_move_to(ctx(), detail::c(place), within));
+    }
+    /// The same toward another object, following it as it moves; the move ends
+    /// Stopped if it's removed. Unreal: MoveToActor.
+    MoveResult move_to_object(Entity goal, float within) {
+        return static_cast<MoveResult>(api().nav_move_to_object(ctx(), goal.bits(), within));
+    }
+    /// Stops the move under way: on_move_done(Stopped) later this frame, unless a
+    /// new move was started by then. Unreal: StopMovement.
+    void stop() { api().nav_stop(ctx()); }
+};
+
+/// `movement` (on ps2::Character): how it moves. Unreal: UCharacterMovementComponent.
+class MovementGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Walking speed, metres per second. Unreal: MaxWalkSpeed.
+    float max_walk_speed() const { return max_walk_speed_of(self()); }
+    void set_max_walk_speed(float speed) { set_max_walk_speed_of(self(), speed); }
+    /// Another character's; 0 if it isn't one. Unreal: Other->GetCharacterMovement()->MaxWalkSpeed.
+    float max_walk_speed_of(Entity of) const { return api().movement_max_walk_speed_of(ctx(), of.bits()); }
+    /// False if it isn't a character.
+    bool set_max_walk_speed_of(Entity of, float speed) {
+        return api().movement_set_max_walk_speed_of(ctx(), of.bits(), speed);
+    }
+};
+
 // --- Classes to build on -------------------------------------------------------
 
 /// A class of game object, like Unreal's AActor: override the events it needs
@@ -483,6 +551,7 @@ private:
     template <class>
     friend struct detail::Class;
     friend class Pawn;
+    friend class Character;
     // Before the groups, which refer to it.
     detail::Link link_;
 
@@ -503,8 +572,8 @@ protected:
     LogGroup log{link_};
 
     // Still to be reshaped as Unreal's and moved into groups (roadmap item 13,
-    // parts 2 to 4): timers.after, physics.cast_ray, a line-of-sight check, a
-    // recently-rendered check, movement.max_walk_speed.
+    // parts 3 and 4): timers.after, physics.cast_ray, a line-of-sight check, a
+    // recently-rendered check.
 
     /// Calls this actor's own on_event in `seconds`.
     void after(float seconds, const std::string& event) { link_.api().after(link_.inner, seconds, event.c_str()); }
@@ -528,11 +597,6 @@ protected:
     bool can_see(Entity target) { return link_.api().can_see(link_.inner, target.bits()); }
     /// It's in the player's view and nothing solid is in the way.
     bool seen_by_player() { return link_.api().seen_by_player(link_.inner); }
-    /// A character's walking speed in metres per second; 0 if it isn't one.
-    float walk_speed_of(Entity of) const { return link_.api().walk_speed_of(link_.inner, of.bits()); }
-    bool set_walk_speed_of(Entity of, float speed) {
-        return link_.api().set_walk_speed_of(link_.inner, of.bits(), speed);
-    }
 };
 
 /// An actor that can be told where to go and look, like Unreal's APawn. A
@@ -542,19 +606,23 @@ public:
     static constexpr const char* base = "Pawn";
 
 protected:
-    // Still to be reshaped (roadmap item 13, part 2): motion.add_input, nav.move_to.
-
-    /// Walks in a direction (length 1 = full speed) until told otherwise.
-    void walk(Vec3 direction) { link_.api().walk(link_.inner, detail::c(direction)); }
-    /// Walks straight at a point, and stops within `stop_at` metres of it.
-    void walk_to(Vec3 point, float stop_at) { link_.api().walk_to(link_.inner, detail::c(point), stop_at); }
+    MotionGroup motion{link_};
 };
 
-/// A pawn that walks, collides and climbs steps, like Unreal's ACharacter. Its
-/// walking speed and size are set on the object.
+/// A pawn that walks, collides and climbs steps, like Unreal's ACharacter (with
+/// its movement component and an AI controller's moves). Its size is set on the
+/// object.
 class Character : public Pawn {
 public:
     static constexpr const char* base = "Character";
+
+    /// A move from nav.move_to ended: arrived, blocked or stopped. Unreal:
+    /// AAIController::OnMoveCompleted.
+    virtual void on_move_done(MoveEnd /*how*/) {}
+
+protected:
+    NavGroup nav{link_};
+    MovementGroup movement{link_};
 };
 
 // --- Fields the editor shows -------------------------------------------------
@@ -674,6 +742,11 @@ struct Class {
     static void on_end(void* o, Ps2Context* c) {
         event(o, c, [](Actor& a) { a.on_end(); });
     }
+    static void on_move_done(void* o, Ps2Context* c, uint32_t how) {
+        if constexpr (std::is_base_of_v<Character, T>) {
+            event(o, c, [how](Actor& a) { static_cast<Character&>(a).on_move_done(static_cast<MoveEnd>(how)); });
+        }
+    }
 
     static const Ps2Class* table(const char* name) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from ps2::Actor");
@@ -685,7 +758,7 @@ struct Class {
             ticks<T>::value,
             T::base,
             create, destroy, get_field, set_field,
-            on_begin, on_tick, on_event, on_end,
+            on_begin, on_tick, on_event, on_end, on_move_done,
         };
         return &t;
     }

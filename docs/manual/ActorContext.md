@@ -30,7 +30,10 @@ because a struct can't hold the world while the world is being changed.
 | [`camera`](#camera) | `view_point`, `object` | `APlayerCameraManager` |
 | [`screen`](#screen) | `set_vhs`, `set_draw_mode`, `draw_mode`, `set_show_flag`, `show_flag` | view modes, show flags, post-process |
 | [`log`](#log) | `info`, `warning`, `error` | `UE_LOG` |
-| [Not yet in groups](#not-yet-in-groups) | `after`, `ray`, `ray_ignoring`, `look_ray`, `walk`, `walk_to`, `can_see`, `seen_by_player` | being reshaped as Unreal's |
+| [`motion`](#motion) | `add_input` | `APawn` movement input |
+| [`nav`](#nav) | `move_to`, `move_to_object`, `stop` | `AAIController` moves |
+| [`movement`](#movement) | `max_walk_speed`, `set_max_walk_speed`, `max_walk_speed_of`, `set_max_walk_speed_of` | `UCharacterMovementComponent` |
+| [Not yet in groups](#not-yet-in-groups) | `after`, `ray`, `ray_ignoring`, `look_ray`, `can_see`, `seen_by_player` | being reshaped as Unreal's |
 | [`ecs`](#ecs) | the whole Bevy world | `GetWorld()` |
 
 The names before this page was grouped, and what they are now, are in
@@ -802,20 +805,189 @@ ctx.log().warning("there is no object named Door");
 
 ---
 
+## motion
+
+For classes built on [`Pawn` or `Character`](Characters.md) (C++: a member of
+`ps2::Pawn`). Unreal has these on `APawn`.
+
+### motion.add_input
+
+**Syntax**
+```rust
+ctx.motion().add_input(direction: Vec3, scale: f32)
+```
+Moves this pawn in `direction` (world space) **this frame**, `scale` times as
+fast: 1 is full speed, 0.5 half. Call it every frame it should move, from
+`on_tick`: the movement uses up what was added each frame, and inputs added in
+the same frame add up, to full speed at most (the player's keys go in the same
+way). Up and down are left out; a `Character` turns to face where it goes. Nothing
+if it isn't a pawn. In C++ `scale` can be left out (1).
+
+**Example**
+```rust
+if ctx.input().is_down(KeyCode::ArrowUp) {
+    let ahead = ctx.transform().get().forward();
+    ctx.motion().add_input(*ahead, 0.5); // half speed
+}
+```
+
+**Unity:** `CharacterController.Move` · **Unreal:** `APawn::AddMovementInput(WorldDirection, ScaleValue)`
+
+---
+
+## nav
+
+Sending a character somewhere, for classes built on [`Character`](Characters.md)
+(C++: a member of `ps2::Character`). It goes there by itself, frame after frame,
+and its class's [`on_move_done`](Actor.md#on_move_done) says how the move ended.
+Unreal does this with an `AAIController`; here the character has it. For now it
+goes **straight** at the goal: finding a way around walls comes with navigation
+meshes (roadmap).
+
+### nav.move_to
+
+**Syntax**
+```rust
+ctx.nav().move_to(place: Vec3, within: f32) -> MoveResult
+```
+Sends this character to `place`, until it's within `within` metres of it across
+(and less than its height above or below). Gives back:
+
+| `MoveResult` | Means | Unreal (`EPathFollowingRequestResult`) |
+|---|---|---|
+| `Done` | it's on its way; `on_move_done` comes when it ends | `RequestSuccessful` |
+| `AtGoal` | it's already there; `on_move_done(Arrived)` still comes, later this frame | `AlreadyAtGoal` |
+| `Failed` | it can't go: it isn't a character, or `place` isn't a real point | `Failed` |
+
+Then `on_move_done` gets how the move ended:
+
+| `MoveEnd` | When | Unreal (`EPathFollowingResult`) |
+|---|---|---|
+| `Arrived` | within `within` | `Success` |
+| `Blocked` | something's in the way: it moved less than 10 cm in a second (so a character whose walking speed is under 0.1 m/s ends `Blocked` after a second, too) | `Blocked` |
+| `Stopped` | [`nav.stop()`](#navstop), or the object it went to was removed | `Aborted` |
+
+A new `move_to` while a move is under way replaces it, **without** an
+`on_move_done` for the old one (Unreal calls it with `Aborted` first; here it
+would only arrive after the new move began and be taken for its end). It walks
+at full speed, or `run_speed` while its `Pawn::run` is set; what it adds is
+movement input, as with [`motion.add_input`](#motionadd_input).
+
+**Example**
+```rust
+let result = ctx.nav().move_to(Vec3::new(4.0, 0.0, -2.0), 0.5);
+if result == MoveResult::Failed {
+    ctx.log().warning("can't go there");
+}
+```
+
+**Unity:** `NavMeshAgent.SetDestination` · **Unreal:** `AAIController::MoveToLocation(Dest, AcceptanceRadius)`
+
+### nav.move_to_object
+
+**Syntax**
+```rust
+ctx.nav().move_to_object(goal: Entity, within: f32) -> MoveResult
+```
+The same toward another object, following it as it moves. `Failed` if it's
+gone; the move ends `Stopped` if it's removed on the way.
+
+**Example**
+```rust
+// A monster that comes after the player once, until the move ends.
+if let Some(player) = ctx.world().player_pawn() {
+    if !self.chasing {
+        self.chasing = ctx.nav().move_to_object(player, 1.2) == MoveResult::Done;
+    }
+}
+```
+with `self.chasing = false;` in its `on_move_done`.
+
+**Unity:** `NavMeshAgent.SetDestination(target.position)` every frame · **Unreal:** `AAIController::MoveToActor(Goal, AcceptanceRadius)`
+
+### nav.stop
+
+**Syntax**
+```rust
+ctx.nav().stop()
+```
+Stops the move under way; it stands still from this frame. `on_move_done(Stopped)`
+comes later this frame, unless a new move was started by then. Nothing if no
+move is under way.
+
+**Example**
+```rust
+if ctx.seen_by_player() {
+    ctx.nav().stop(); // freeze
+}
+```
+
+**Unity:** `NavMeshAgent.isStopped = true` · **Unreal:** `AController::StopMovement`
+
+---
+
+## movement
+
+How a [`Character`](Characters.md) moves (C++: a member of `ps2::Character`). Its
+other settings are fields of `Character`, reached with
+[`components`](#components) in Rust.
+
+### movement.max_walk_speed, set_max_walk_speed
+
+**Syntax**
+```rust
+ctx.movement().max_walk_speed() -> f32
+ctx.movement().set_max_walk_speed(speed: f32)
+```
+This character's walking speed, in metres per second: full speed for
+[`motion.add_input`](#motionadd_input) and [`nav`](#nav). 0 if it isn't a
+character, and setting it then does nothing. Below 0 counts as 0.
+
+**Example**
+```rust
+fn on_begin(&mut self, ctx: &mut ActorContext) {
+    ctx.movement().set_max_walk_speed(self.speed);
+}
+```
+
+**Unity:** a speed of your own, `NavMeshAgent.speed` · **Unreal:**
+`UCharacterMovementComponent::MaxWalkSpeed`
+
+### movement.max_walk_speed_of, set_max_walk_speed_of
+
+**Syntax**
+```rust
+ctx.movement().max_walk_speed_of(of: Entity) -> f32
+ctx.movement().set_max_walk_speed_of(of: Entity, speed: f32) -> bool
+```
+The same for another character, such as the player: 0, and `false` when
+setting, if it isn't a character or is gone.
+
+**Example**
+```rust
+// A scare that slows the player down.
+if let Some(player) = ctx.world().player_pawn() {
+    let speed = ctx.movement().max_walk_speed_of(player);
+    ctx.movement().set_max_walk_speed_of(player, speed * 0.5);
+}
+```
+
+**Unity:** that object's own speed setting · **Unreal:**
+`Other->GetCharacterMovement()->MaxWalkSpeed`
+
+---
+
 ## Not yet in groups
 
 These are being reshaped as Unreal's own functions for the same job (roadmap
-item 13, parts 2 to 4) and keep their old names until then:
+item 13, parts 3 and 4) and keep their old names until then:
 
 | Now | Becomes | Unreal |
 |---|---|---|
 | `ctx.after(seconds, event)` | `timers.after`, `timers.cancel` | `FTimerManager::SetTimer`, `ClearTimer` |
 | `ctx.ray(from, direction, max)`, `ray_ignoring`, `look_ray` | `physics.cast_ray` | `UWorld::LineTraceSingleByChannel` |
-| `ctx.walk(direction)` | `motion.add_input` | `APawn::AddMovementInput` |
-| `ctx.walk_to(point, stop_at)` | `nav.move_to`, with `MoveResult` and `on_move_done` | `AAIController::MoveToLocation`, `MoveToActor` |
 | `ctx.can_see(target)` | a line-of-sight check | `AController::LineOfSightTo` |
 | `ctx.seen_by_player()` | a recently-rendered check | `AActor::WasRecentlyRendered` |
-| `components.get_mut::<Character>(e).walk_speed` | `movement.max_walk_speed` | `UCharacterMovementComponent::MaxWalkSpeed` |
 
 ### after
 
@@ -899,38 +1071,6 @@ if let Some(hit) = ctx.look_ray(2.5) {
 **Unity:** `Physics.Raycast(Camera.main.ScreenPointToRay(...))` · **Unreal:**
 `LineTraceSingleByChannel` from `GetPlayerViewPoint`
 
-### walk
-
-**Syntax**
-```rust
-ctx.walk(direction: Vec3)
-```
-For classes built on [`Pawn` or `Character`](Characters.md): walks that way until
-told otherwise. Length 1 is full speed, 0 stops.
-
-**Unity:** `CharacterController.Move` · **Unreal:** `APawn::AddMovementInput`
-
-### walk_to
-
-**Syntax**
-```rust
-ctx.walk_to(point: Vec3, stop_at: f32)
-```
-Walks straight at a point, stopping within `stop_at` metres of it. Call it every
-frame. It doesn't find its way around walls yet.
-
-**Example**
-```rust
-fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
-    let player = ctx.world().player_pawn();
-    if let Some(at) = player.and_then(|p| ctx.transform().location_of(p)) {
-        ctx.walk_to(at, 1.2);
-    }
-}
-```
-
-**Unity:** `NavMeshAgent.SetDestination` · **Unreal:** `AAIController::MoveToLocation`
-
 ### can_see
 
 **Syntax**
@@ -955,7 +1095,7 @@ monsters that only move when you don't look.
 ```rust
 fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
     if ctx.seen_by_player() {
-        ctx.walk(Vec3::ZERO); // freeze
+        ctx.nav().stop(); // freeze
     }
 }
 ```

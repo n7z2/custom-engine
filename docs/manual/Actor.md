@@ -156,3 +156,29 @@ Stop puts the level back by itself; use this for things outside it, such as a
 sound that should stop.
 
 **Unity:** `OnDestroy` · **Unreal:** `AActor::EndPlay`
+
+### on_move_done
+
+**Syntax**
+```rust
+fn on_move_done(&mut self, ctx: &mut ActorContext, how: MoveEnd)
+```
+For classes built on [`Character`](Characters.md): a move started with
+[`nav.move_to`](ActorContext.md#navmove_to) or `move_to_object` ended. `how` is
+`MoveEnd::Arrived`, `Blocked` (something in the way) or `Stopped`
+([`nav.stop()`](ActorContext.md#navstop), or the object it went to was removed).
+It comes in the movement part of the frame, after every `on_tick`. In C++,
+`void on_move_done(ps2::MoveEnd how) override` on a `ps2::Character`.
+
+**Example**
+```rust
+fn on_move_done(&mut self, _ctx: &mut ActorContext, how: MoveEnd) {
+    self.chasing = false;
+    if how == MoveEnd::Blocked {
+        // Something in the way: try again next frame.
+    }
+}
+```
+
+**Unity:** none (check `NavMeshAgent.remainingDistance`) · **Unreal:**
+`AAIController::OnMoveCompleted(RequestID, Result)`

@@ -23,13 +23,14 @@ use super::{
 };
 use crate::{
     character::{Character, Pawn},
+    nav::MoveResult,
     render::draw_mode::{DrawMode, ShowFlag},
     widget::WidgetSpace,
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 7;
+pub const PS2_API_VERSION: u32 = 8;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -168,6 +169,8 @@ pub struct Ps2Class {
     pub on_tick: extern "C" fn(*mut c_void, *mut Ps2Context, f32),
     pub on_event: extern "C" fn(*mut c_void, *mut Ps2Context, *const c_char, u64),
     pub on_end: extern "C" fn(*mut c_void, *mut Ps2Context),
+    /// How a move from `nav_move_to` ended: [`MoveEnd`] as a number.
+    pub on_move_done: extern "C" fn(*mut c_void, *mut Ps2Context, u32),
 }
 
 // SAFETY: class and field tables are constant data and functions, never
@@ -240,18 +243,25 @@ pub struct Ps2Api {
     pub screen_show_flag: extern "C" fn(Ctx, u32) -> bool,
     /// 0 info, 1 warning, 2 error.
     pub log_write: extern "C" fn(Ctx, u32, Text),
-    // Still to be reshaped as Unreal's (roadmap item 13, parts 2 to 4).
+    /// Direction, scale.
+    pub motion_add_input: extern "C" fn(Ctx, Ps2Vec3, f32),
+    /// Place, within; gives [`MoveResult`] as a number.
+    pub nav_move_to: extern "C" fn(Ctx, Ps2Vec3, f32) -> u32,
+    /// Goal object, within; gives [`MoveResult`] as a number.
+    pub nav_move_to_object: extern "C" fn(Ctx, u64, f32) -> u32,
+    pub nav_stop: extern "C" fn(Ctx),
+    /// Of any character; 0 if it isn't one.
+    pub movement_max_walk_speed_of: extern "C" fn(Ctx, u64) -> f32,
+    /// False if it isn't a character.
+    pub movement_set_max_walk_speed_of: extern "C" fn(Ctx, u64, f32) -> bool,
+    // Still to be reshaped as Unreal's (roadmap item 13, parts 3 and 4).
     pub after: extern "C" fn(Ctx, f32, Text),
     /// From, direction, max, `ignore_count` objects to leave out at `ignore`;
     /// fills `out` and gives true if it hit something.
     pub ray: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, f32, *const u64, u32, *mut Ps2Hit) -> bool,
     pub look_ray: extern "C" fn(Ctx, f32, *mut Ps2Hit) -> bool,
-    pub walk: extern "C" fn(Ctx, Ps2Vec3),
-    pub walk_to: extern "C" fn(Ctx, Ps2Vec3, f32),
     pub can_see: extern "C" fn(Ctx, u64) -> bool,
     pub seen_by_player: extern "C" fn(Ctx) -> bool,
-    pub walk_speed_of: extern "C" fn(Ctx, u64) -> f32,
-    pub set_walk_speed_of: extern "C" fn(Ctx, u64, f32) -> bool,
 }
 
 // --- The API, on top of ActorContext ---
@@ -524,7 +534,29 @@ extern "C" fn api_log_write(ctx: Ctx, level: u32, message: Text) {
     with(ctx, |ctx| ctx.log().write(level, text(message)));
 }
 
-// Still to be reshaped as Unreal's (roadmap item 13, parts 2 to 4).
+extern "C" fn api_motion_add_input(ctx: Ctx, direction: Ps2Vec3, scale: f32) {
+    with(ctx, |ctx| ctx.motion().add_input(direction.into(), scale))
+}
+extern "C" fn api_nav_move_to(ctx: Ctx, place: Ps2Vec3, within: f32) -> u32 {
+    with(ctx, |ctx| ctx.nav().move_to(place.into(), within) as u32)
+}
+extern "C" fn api_nav_move_to_object(ctx: Ctx, goal: u64, within: f32) -> u32 {
+    with(ctx, |ctx| match entity(goal) {
+        Some(goal) => ctx.nav().move_to_object(goal, within) as u32,
+        None => MoveResult::Failed as u32,
+    })
+}
+extern "C" fn api_nav_stop(ctx: Ctx) {
+    with(ctx, |ctx| ctx.nav().stop())
+}
+extern "C" fn api_movement_max_walk_speed_of(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |of| ctx.movement().max_walk_speed_of(of)))
+}
+extern "C" fn api_movement_set_max_walk_speed_of(ctx: Ctx, of: u64, speed: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.movement().set_max_walk_speed_of(of, speed)))
+}
+
+// Still to be reshaped as Unreal's (roadmap item 13, parts 3 and 4).
 extern "C" fn api_after(ctx: Ctx, seconds: f32, event: Text) {
     with(ctx, |ctx| ctx.after(seconds, text(event)))
 }
@@ -552,29 +584,11 @@ extern "C" fn api_ray(
 extern "C" fn api_look_ray(ctx: Ctx, max: f32, out: *mut Ps2Hit) -> bool {
     put_hit(with(ctx, |ctx| ctx.look_ray(max)), out)
 }
-extern "C" fn api_walk(ctx: Ctx, direction: Ps2Vec3) {
-    with(ctx, |ctx| ctx.walk(direction.into()))
-}
-extern "C" fn api_walk_to(ctx: Ctx, point: Ps2Vec3, stop_at: f32) {
-    with(ctx, |ctx| ctx.walk_to(point.into(), stop_at))
-}
 extern "C" fn api_can_see(ctx: Ctx, target: u64) -> bool {
     with(ctx, |ctx| entity(target).is_some_and(|t| ctx.can_see(t)))
 }
 extern "C" fn api_seen_by_player(ctx: Ctx) -> bool {
     with(ctx, |ctx| ctx.seen_by_player())
-}
-extern "C" fn api_walk_speed_of(ctx: Ctx, of: u64) -> f32 {
-    with(ctx, |ctx| entity(of).and_then(|e| ctx.components().get::<Character>(e)).map_or(0.0, |c| c.walk_speed))
-}
-extern "C" fn api_set_walk_speed_of(ctx: Ctx, of: u64, speed: f32) -> bool {
-    with(ctx, |ctx| {
-        let Some(mut character) = entity(of).and_then(|e| ctx.components().get_mut::<Character>(e)) else {
-            return false;
-        };
-        character.walk_speed = speed;
-        true
-    })
 }
 
 static API: Ps2Api = Ps2Api {
@@ -615,15 +629,17 @@ static API: Ps2Api = Ps2Api {
     screen_set_show_flag: api_screen_set_show_flag,
     screen_show_flag: api_screen_show_flag,
     log_write: api_log_write,
+    motion_add_input: api_motion_add_input,
+    nav_move_to: api_nav_move_to,
+    nav_move_to_object: api_nav_move_to_object,
+    nav_stop: api_nav_stop,
+    movement_max_walk_speed_of: api_movement_max_walk_speed_of,
+    movement_set_max_walk_speed_of: api_movement_set_max_walk_speed_of,
     after: api_after,
     ray: api_ray,
     look_ray: api_look_ray,
-    walk: api_walk,
-    walk_to: api_walk_to,
     can_see: api_can_see,
     seen_by_player: api_seen_by_player,
-    walk_speed_of: api_walk_speed_of,
-    set_walk_speed_of: api_set_walk_speed_of,
 };
 
 // --- C++ objects in the world ---
@@ -687,6 +703,7 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
         }
         Call::Tick(dt) => (class.on_tick)(ptr, ctx, dt),
         Call::End => (class.on_end)(ptr, ctx),
+        Call::MoveDone(how) => (class.on_move_done)(ptr, ctx, how as u32),
     }
 }
 
@@ -843,7 +860,7 @@ fn add_class(app: &mut App, class: &'static Ps2Class) {
         entity.insert(CppActor(Arc::new(object)));
         Ok(())
     });
-    let actor = ActorClass { defaults, insert, end: end_cpp_actor };
+    let actor = ActorClass { defaults, insert, end: end_cpp_actor, call: call_cpp };
     app.world_mut().resource_mut::<ActorRegistry>().0.insert(name, actor);
 }
 
@@ -854,6 +871,7 @@ mod tests {
     use super::*;
     use crate::{
         actor::{send_event, ActorData},
+        nav::MoveEnd,
         level::{spawn_object, LevelObjectData, ObjectKind},
         player::PlayerCamera,
         testing::{run, stop, test_app},
@@ -938,6 +956,9 @@ mod tests {
     extern "C" fn on_end(_: *mut c_void, _: *mut Ps2Context) {
         log("end".into());
     }
+    extern "C" fn on_move_done(_: *mut c_void, _: *mut Ps2Context, how: u32) {
+        log(format!("move done {how}"));
+    }
 
     static CLASS: Ps2Class = Ps2Class {
         name: c"Fake".as_ptr(),
@@ -953,6 +974,7 @@ mod tests {
         on_tick,
         on_event,
         on_end,
+        on_move_done,
     };
 
     /// The same class built on Pawn instead.
@@ -1020,6 +1042,70 @@ mod tests {
         assert!(entity.contains::<Pawn>() && !entity.contains::<Character>(), "a pawn, not a character");
         let e = app.world_mut().spawn_empty().id();
         assert!(odd(&mut app.world_mut().entity_mut(e), &ActorData::new("FakeOdd")).is_err());
+    }
+
+    /// How the moves of the goer below ended. Its own log: tests run at once.
+    static MOVE_ENDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+    extern "C" fn goer_begin(_: *mut c_void, c: *mut Ps2Context) {
+        let (api, ctx) = api(c);
+        let me = (api.self_entity)(ctx);
+        assert!((api.movement_set_max_walk_speed_of)(ctx, me, 2.0));
+        assert_eq!((api.movement_max_walk_speed_of)(ctx, me), 2.0);
+        assert!(!(api.movement_set_max_walk_speed_of)(ctx, 0, 2.0), "no such character");
+        assert_eq!((api.movement_max_walk_speed_of)(ctx, 0), 0.0);
+        let place = Ps2Vec3 { x: 1.5, y: 0.0, z: 0.0 };
+        assert_eq!((api.nav_move_to)(ctx, place, 0.2), MoveResult::Done as u32);
+        assert_eq!((api.nav_move_to_object)(ctx, 0, 0.2), MoveResult::Failed as u32, "no such object");
+    }
+    extern "C" fn goer_move_done(_: *mut c_void, _: *mut Ps2Context, how: u32) {
+        MOVE_ENDS.lock().unwrap().push(how);
+    }
+
+    /// Goes somewhere when it begins.
+    static GOER_CLASS: Ps2Class = Ps2Class {
+        name: c"FakeGoer".as_ptr(),
+        ticks: false,
+        on_begin: goer_begin,
+        on_move_done: goer_move_done,
+        ..CLASS
+    };
+    struct Goers([*const Ps2Class; 1]);
+    unsafe impl Sync for Goers {}
+    static GOERS: Goers = Goers([&GOER_CLASS]);
+
+    unsafe extern "C" fn goer_game(count: *mut u32) -> *const *const Ps2Class {
+        unsafe { *count = 1 };
+        GOERS.0.as_ptr()
+    }
+
+    #[test]
+    fn moves_from_cpp() {
+        let mut app = test_app(60.0);
+        app.add_cpp_game(goer_game);
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        let data = LevelObjectData::new("g", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("FakeGoer"));
+        let g = spawn_object(app.world_mut(), &data);
+        run(&mut app, 2.0);
+        let at = app.world().get::<Transform>(g).unwrap().translation;
+        assert!((at.x - 1.3).abs() < 0.05, "within 0.2 m of 1.5: {at}");
+        assert_eq!(*MOVE_ENDS.lock().unwrap(), [MoveEnd::Arrived as u32]);
+        assert_eq!(app.world().get::<Character>(g).unwrap().walk_speed, 2.0);
+
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: g };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        (API.motion_add_input)(ctx, Ps2Vec3 { x: 0.0, y: 0.0, z: -1.0 }, 0.5);
+        (API.motion_add_input)(ctx, Ps2Vec3 { x: 1.0, y: 0.0, z: 0.0 }, 0.5);
+        assert_eq!(app.world().get::<Pawn>(g).unwrap().movement, Vec3::new(0.5, 0.0, -0.5), "inputs add up");
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: g };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert_eq!((API.nav_move_to)(ctx, Ps2Vec3 { x: 1.3, y: 0.0, z: 0.0 }, 0.5), MoveResult::AtGoal as u32);
+        (API.nav_stop)(ctx); // nothing under way
+        run(&mut app, 0.1);
+        assert_eq!(app.world().get::<Pawn>(g).unwrap().movement, Vec3::ZERO, "used up");
+        let moved = app.world().get::<Transform>(g).unwrap().translation;
+        assert!(moved.x > at.x && moved.z < at.z, "for one frame: {moved}");
+        assert_eq!(*MOVE_ENDS.lock().unwrap(), [MoveEnd::Arrived as u32; 2], "AtGoal reports arriving too");
     }
 
     #[test]

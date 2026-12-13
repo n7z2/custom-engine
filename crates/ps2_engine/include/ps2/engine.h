@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 7
+#define PS2_API_VERSION 8
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -38,6 +38,12 @@ typedef struct Ps2Bounds {
     Ps2Vec3 center;
     Ps2Vec3 half_size;
 } Ps2Bounds;
+
+/* What nav_move_to gives back (Unreal: EPathFollowingRequestResult). */
+enum { PS2_MOVE_FAILED = 0, PS2_MOVE_AT_GOAL = 1, PS2_MOVE_DONE = 2 };
+
+/* How a move ended, for on_move_done (Unreal: EPathFollowingResult). */
+enum { PS2_MOVE_ARRIVED = 0, PS2_MOVE_BLOCKED = 1, PS2_MOVE_STOPPED = 2 };
 
 /* Where widgets_show shows a widget. */
 enum { PS2_SCREEN = 0 };
@@ -141,7 +147,24 @@ struct Ps2Api {
     /* 0 info, 1 warning, 2 error; with the actor's name. */
     void (*log_write)(void*, uint32_t level, const char* message);
 
-    /* Still to be reshaped as Unreal's (roadmap item 13, parts 2 to 4). */
+    /* This frame only: adds `direction` times `scale` to what the pawn walks
+       (1 is full speed). Unreal: AddMovementInput. */
+    void (*motion_add_input)(void*, Ps2Vec3 direction, float scale);
+    /* Sends this character to a place, until within `within` metres across;
+       returns PS2_MOVE_FAILED, PS2_MOVE_AT_GOAL or PS2_MOVE_DONE, and the class's
+       on_move_done says how it ended. Unreal: MoveToLocation. */
+    uint32_t (*nav_move_to)(void*, Ps2Vec3 place, float within);
+    /* The same toward an object, following it. Unreal: MoveToActor. */
+    uint32_t (*nav_move_to_object)(void*, Ps2Entity goal, float within);
+    /* Ends the move under way (on_move_done with PS2_MOVE_STOPPED). Unreal: StopMovement. */
+    void (*nav_stop)(void*);
+    /* A character's walking speed, metres per second; 0 if `of` isn't one.
+       Unreal: GetCharacterMovement()->MaxWalkSpeed. */
+    float (*movement_max_walk_speed_of)(void*, Ps2Entity of);
+    /* Returns false if `of` isn't a character. */
+    bool (*movement_set_max_walk_speed_of)(void*, Ps2Entity of, float speed);
+
+    /* Still to be reshaped as Unreal's (roadmap item 13, parts 3 and 4). */
     void (*after)(void*, float seconds, const char* event);
     /* The first solid thing along a ray, leaving out this actor and `ignore_count`
        objects at `ignore`; fills `out` (may be NULL) and returns true if it hit. */
@@ -149,12 +172,8 @@ struct Ps2Api {
                 uint32_t ignore_count, Ps2Hit* out);
     /* The same from the player's eyes the way they look, leaving out the player. */
     bool (*look_ray)(void*, float max, Ps2Hit* out);
-    void (*walk)(void*, Ps2Vec3 direction);
-    void (*walk_to)(void*, Ps2Vec3 point, float stop_at);
     bool (*can_see)(void*, Ps2Entity target);
     bool (*seen_by_player)(void*);
-    float (*walk_speed_of)(void*, Ps2Entity of);
-    bool (*set_walk_speed_of)(void*, Ps2Entity of, float speed);
 };
 
 typedef struct Ps2Class {
@@ -173,6 +192,8 @@ typedef struct Ps2Class {
     void (*on_tick)(void* object, Ps2Context* ctx, float dt);
     void (*on_event)(void* object, Ps2Context* ctx, const char* name, Ps2Entity from);
     void (*on_end)(void* object, Ps2Context* ctx);
+    /* A move from nav_move_to ended: PS2_MOVE_ARRIVED, _BLOCKED or _STOPPED. */
+    void (*on_move_done)(void* object, Ps2Context* ctx, uint32_t how);
 } Ps2Class;
 
 #ifdef __cplusplus

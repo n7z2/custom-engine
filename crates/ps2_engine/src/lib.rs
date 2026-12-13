@@ -10,6 +10,7 @@
 //! * [`physics`] – collision for level geometry (`avian3d`).
 //! * [`actor`]   – game code: actor classes with on_begin / on_tick / on_event / on_end and the engine grouped by system.
 //! * [`character`] – pawns and walking characters, for players and AI.
+//! * [`nav`]     – sending characters to a place or an object.
 //! * [`player`]  – first / third person controller.
 //! * [`sound`]   – 3D sound, ambience and footsteps.
 //! * [`demo`]    – a test level built from primitives.
@@ -24,6 +25,7 @@ pub mod demo;
 pub mod flashlight;
 pub mod level;
 pub mod look;
+pub mod nav;
 pub mod object_light;
 pub mod particles;
 pub mod physics;
@@ -71,6 +73,7 @@ impl Plugin for Ps2EnginePlugin {
             physics::PhysicsPlugin,
             actor::ActorPlugin,
             character::CharacterPlugin,
+            nav::NavPlugin,
             player::PlayerPlugin,
             flashlight::FlashlightPlugin,
             object_light::ObjectLightPlugin,
@@ -141,6 +144,7 @@ pub mod prelude {
     pub use crate::actor::{Actor, ActorAppExt, ActorContext, ActorData, ActorRegistry, Bounds, Hit};
     pub use crate::actor::cpp::{CppActor, CppAppExt};
     pub use crate::character::{Character, Pawn};
+    pub use crate::nav::{MoveEnd, MoveResult};
     pub use crate::anim::{
         sequence::{ActiveSequence, Interp, Sequence, TransformKey, TransformTrack},
         AnimatedModel, AnimationLibrary, PlayAnimation, SkeletonBakeJob,

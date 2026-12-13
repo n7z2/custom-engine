@@ -1,7 +1,7 @@
 #include "Stalker.h"
 
 void Stalker::on_begin() {
-    set_walk_speed_of(self, speed);
+    movement.set_max_walk_speed(speed);
 }
 
 void Stalker::on_event(const std::string& name, ps2::Entity) {
@@ -21,14 +21,22 @@ void Stalker::on_tick(float) {
 
     float distance = transform.distance_to(player);
     if (asleep || distance > notice_distance || seen_by_player()) {
-        walk(ps2::Vec3::zero());
+        nav.stop(); // on_move_done(Stopped) clears `chasing`
         return;
     }
-    walk_to(*target, 0.5f);
+    // Once on its way it follows the player by itself, until the move ends.
+    if (!chasing) {
+        chasing = nav.move_to_object(player, 0.5f) == ps2::MoveResult::Done;
+    }
     if (distance < 1.0f) {
         if (auto at = transform.get_of(player)) {
             at->translation = *player_start;
             transform.set_of(player, *at);
         }
     }
+}
+
+void Stalker::on_move_done(ps2::MoveEnd) {
+    // Arrived, blocked or stopped: the next on_tick decides again.
+    chasing = false;
 }

@@ -5,6 +5,61 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 40, engine functions in our own style, part 2 of 4 (roadmap item 13)
+
+**Done** (part 2, movement; plan in [Game code](roadmap/GAME_CODE.md) 10)
+- `motion.add_input(direction, scale)` (Unreal `APawn::AddMovementInput`): a
+  per-frame input. `Pawn::movement` is now what the frame's inputs add up to and is
+  used up after each frame's movement (`use_up_input`, like
+  `ConsumeMovementInputVector`); the player's keys add to it the same way.
+- New engine module `nav` (`NavPlugin`): `nav.move_to(place, within)` /
+  `nav.move_to_object(e, within)` (Unreal `MoveToLocation` / `MoveToActor`)
+  give `MoveResult::Done / AtGoal / Failed`; `nav.stop()` (`StopMovement`); the
+  event `on_move_done(how)` with `MoveEnd::Arrived / Blocked / Stopped`
+  (`OnMoveCompleted`, `EPathFollowingResult`). Straight at the goal for now;
+  blocked = moved under 10 cm in a second; AtGoal still reports Arrived (Unreal's
+  immediate finish). One deliberate difference: a move replaced by a new one ends
+  without `on_move_done`, as the deferred event would arrive after the new move had
+  begun (in the manual). Endings reach the actor through `ActorClass::call`.
+- `movement.max_walk_speed()` / `set_max_walk_speed`, and `max_walk_speed_of(e)` /
+  `set_max_walk_speed_of(e, s)` for another character (`MaxWalkSpeed`); the C API
+  has only the `_of` pair.
+- Rust `ctx.motion()` / `ctx.nav()` / `ctx.movement()` and `Actor::on_move_done`;
+  C API v8 (`motion_add_input`, `nav_*`, `movement_*`, `Ps2Class::on_move_done`);
+  C++ `motion` on `ps2::Pawn`, `nav`, `movement` and virtual `on_move_done` on
+  `ps2::Character`, `ps2::MoveResult` / `ps2::MoveEnd`. `walk`, `walk_to`,
+  `walk_speed_of`, `set_walk_speed_of` are gone.
+- The Stalker: `movement.set_max_walk_speed`, `nav.move_to_object(player, 0.5)`
+  once, `nav.stop()` while seen; only its `on_move_done` clears `chasing`, so it
+  starts again.
+- Manual: ActorContext (`motion`, `nav`, `movement`), Actor (`on_move_done`),
+  Characters, Cpp (members, events, types, old -> new table), README; CODING.md.
+- Tests (Windows cargo): engine 120 (nav: arrive, at goal, failed, follow an object
+  until removed, blocked by a wall, stop; C API moves; Walker uses `add_input`),
+  editor 54, manual 3, test_level 21 (new: the Stalker freezes when turned to and
+  comes on again; a test-only C++ `ps2::Character`, `tests/cpp/Mover.cpp`, hears
+  `Arrived` and `Blocked` in `on_move_done`, moves again from it, and sets the
+  player's speed with `set_max_walk_speed_of`).
+
+**Checked by eye**: `screenshots/item13-p2.png`, the Apartment in Play from the
+editor (`--play --frames 240`): the clock ticked to 03:14:08 and the Hands crosshair
+shows, so the C++ classes run on API v8. The Stalker is asleep in another room at
+that point, so its walking isn't in the picture; it's covered by tests only.
+
+**Unverified**
+- By hand: the Stalker chasing and freezing in the real game; walking with WASD
+  after the input change (covered by test_level's door and pickup tests).
+- RULES.md rule 11 still names `walk_speed_of` as its example of a named C++
+  function; to be updated when item 13 is ticked (part 4).
+- A move replaced by a new one ends without `on_move_done` (accepted; request ids
+  can come later).
+- `.claude/` changes are the user's / coordinator's, left alone. Not committed.
+
+**Next**
+- Roadmap item 13, part 3: senses (line of sight, recently rendered). Then part 4.
+
+---
+
 ## 2026-12-13: Session 39, engine functions in our own style, part 1 of 4 (roadmap item 13)
 
 **Scope** (the plan, with its four parts, is [Game code](roadmap/GAME_CODE.md) 10;

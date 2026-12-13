@@ -11,9 +11,11 @@ Three layers, each built on the one before, like in Unreal:
 | `PlayerController` | Reads keyboard and mouse into a pawn, holds the camera | `APlayerController` | |
 
 A monster is a class that requires `Character` (C++: `class Stalker : public
-ps2::Character`); it then walks with [`walk`](ActorContext.md#walk) or by setting
-its `Pawn`. A class that requires only `Pawn` (C++: `ps2::Pawn`) is told where to
-go but moves by your own code.
+ps2::Character`); it is then sent somewhere with [`nav.move_to`](ActorContext.md#navmove_to)
+(and hears how it went in [`on_move_done`](Actor.md#on_move_done)), or steered
+frame by frame with [`motion.add_input`](ActorContext.md#motionadd_input). A class
+that requires only `Pawn` (C++: `ps2::Pawn`, with `motion`) is told where to go
+but moves by your own code.
 
 ```rust
 #[derive(Component, Default, Serialize, Deserialize)]
@@ -22,7 +24,9 @@ go but moves by your own code.
 pub struct Stalker { /* … */ }
 ```
 
-Change settings in `on_begin` or any time with
+Change its walking speed with
+[`movement.set_max_walk_speed`](ActorContext.md#movementmax_walk_speed-set_max_walk_speed),
+and its other settings in Rust in `on_begin` or any time with
 [`ctx.components().get_mut`](ActorContext.md#componentsget_mut):
 
 ```rust
@@ -39,7 +43,7 @@ own code) carries it out.
 
 | Field | Type | What it does |
 |---|---|---|
-| `movement` | `Vec3` | Where to walk, in world space. Length 0 to 1 is part of full speed |
+| `movement` | `Vec3` | Where to walk this frame, in world space; length 0 to 1 is part of full speed. The movement inputs of the frame added up ([`motion.add_input`](ActorContext.md#motionadd_input), the player's keys, a [`nav`](ActorContext.md#nav) move); used up and set back to zero after each frame's movement |
 | `run` | `bool` | Use `run_speed` instead of `walk_speed` |
 | `jump` | `bool` | Set to jump; cleared once handled |
 | `yaw` | `f32` | Where it looks, sideways, in radians. 0 is -Z |
@@ -62,7 +66,7 @@ Requires `Pawn`. All sizes in metres, speeds in metres per second.
 
 | Field | Type | What it does |
 |---|---|---|
-| `walk_speed` | `f32` | |
+| `walk_speed` | `f32` | Full speed; also [`movement.max_walk_speed`](ActorContext.md#movementmax_walk_speed-set_max_walk_speed) |
 | `run_speed` | `f32` | |
 | `face_movement` | `bool` | Turns to face where it walks; otherwise faces `Pawn::yaw` |
 | `turn_speed` | `f32` | How fast it turns to face where it walks |

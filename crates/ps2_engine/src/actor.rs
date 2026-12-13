@@ -33,7 +33,8 @@ pub use looking::{Bounds, Hit};
 pub use group::LogLevel;
 
 use crate::{
-    character::{Character, CharacterMotion, Pawn},
+    character::{Character, CharacterMotion},
+    nav::MoveEnd,
     level::{apply_object, object_data, LevelObject, LevelObjectData},
     player::PlayerCamera,
     render::vhs::Vhs,
@@ -153,6 +154,9 @@ pub trait Actor:
     fn on_event(&mut self, ctx: &mut ActorContext, name: &str, from: Entity) {}
     /// When play stops or the actor is removed. Unreal: `AActor::EndPlay`.
     fn on_end(&mut self, ctx: &mut ActorContext) {}
+    /// A move from `ctx.nav().move_to` ended: arrived, blocked or stopped. For
+    /// classes built on [`Character`]. Unreal: `AAIController::OnMoveCompleted`.
+    fn on_move_done(&mut self, ctx: &mut ActorContext, how: MoveEnd) {}
 }
 
 /// The class attached to a level object, and the fields that differ from the
@@ -204,6 +208,8 @@ pub struct ActorClass {
     pub defaults: Vec<(String, Value)>,
     insert: Inserter,
     end: fn(&mut World, Entity),
+    /// Runs one of its events on an object of the class.
+    call: fn(&mut World, Entity, Call),
 }
 
 /// Puts a class's struct on an entity, made from its [`ActorData`].
@@ -239,6 +245,7 @@ impl ActorAppExt for App {
                 Ok(())
             }),
             end: end_actor::<T>,
+            call: call_rust::<T>,
         };
         self.init_resource::<ActorRegistry>();
         self.world_mut().resource_mut::<ActorRegistry>().0.insert(name, class);
@@ -423,6 +430,22 @@ pub(crate) enum Call<'a> {
     /// With the seconds since the last frame.
     Tick(f32),
     End,
+    MoveDone(MoveEnd),
+}
+
+/// Runs an event of the actor on `e`, from outside its own events (the engine's
+/// systems): nothing if it has no class or hasn't begun.
+pub(crate) fn call_actor(world: &mut World, e: Entity, call: Call) {
+    if world.get::<Begun>(e).is_none() {
+        return;
+    }
+    let Some(class) = world.get::<ActorData>(e).map(|data| data.class.clone()) else {
+        return;
+    };
+    let Some(run) = world.resource::<ActorRegistry>().0.get(&class).map(|c| c.call) else {
+        return;
+    };
+    run(world, e, call);
 }
 
 /// How to reach the actors of one class (Rust) or of all C++ classes.
@@ -439,6 +462,7 @@ fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
         Call::Event(name, from) => actor.on_event(ctx, name, from),
         Call::Tick(dt) => actor.on_tick(ctx, dt),
         Call::End => actor.on_end(ctx),
+        Call::MoveDone(how) => actor.on_move_done(ctx, how),
     });
 }
 
@@ -557,27 +581,11 @@ impl ActorContext<'_> {
         self.ecs.resource_mut::<ActorEvents>().waiting.push(event);
     }
 
-    // --- Still to be reshaped as Unreal's (roadmap item 13, parts 2 to 4) ---
+    // --- Still to be reshaped as Unreal's (roadmap item 13, parts 3 and 4) ---
 
     /// Calls this actor's own `on_event` in `seconds`. Becomes `timers.after`.
     pub fn after(&mut self, seconds: f32, event: &str) {
         self.send_after(self.entity, event, seconds);
-    }
-
-    /// Walks in a direction (length 1 = full speed) until told otherwise. For
-    /// classes that require [`Pawn`]. Becomes `motion.add_input`.
-    pub fn walk(&mut self, direction: Vec3) {
-        if let Some(mut pawn) = self.get_mut::<Pawn>(self.entity) {
-            pawn.movement = direction;
-        }
-    }
-
-    /// Walks straight at a point, and stops within `stop_at` metres of it.
-    /// Doesn't find its way around walls. Becomes `nav.move_to`.
-    pub fn walk_to(&mut self, point: Vec3, stop_at: f32) {
-        let way = (point - self.position()).with_y(0.0);
-        let direction = if way.length() > stop_at { way.normalize_or_zero() } else { Vec3::ZERO };
-        self.walk(direction);
     }
 
     /// Where an entity's eyes are, or its middle if it has none.
@@ -695,8 +703,8 @@ mod tests {
     struct Walker;
 
     impl Actor for Walker {
-        fn on_begin(&mut self, ctx: &mut ActorContext) {
-            ctx.walk(Vec3::X);
+        fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+            ctx.motion().add_input(Vec3::X, 1.0);
         }
     }
 

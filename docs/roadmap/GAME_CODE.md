@@ -132,14 +132,17 @@ and leaving the Apartment working:
       into its group under its new name, in Rust, the C API (`group_function`,
       version 7) and C++; `world.time_seconds` counts from Play like
       `GetTimeSeconds`; the Apartment's classes, tests and manual moved over
-- [ ] Part 2, movement: `motion.add_input(direction, scale)` on `ps2::Pawn`, a
-      per-frame input as `AddMovementInput`; `nav.move_to(place, within)` and
+- [x] Part 2, movement: `motion.add_input(direction, scale)` on `ps2::Pawn`, a
+      per-frame input as `AddMovementInput` (the pawn's input is used up each
+      frame; the player's keys go in the same way); `nav.move_to(place, within)` and
       `nav.move_to_object(e, within)` on `ps2::Character` returning `MoveResult`
       (`Done` / `AtGoal` / `Failed`, rule 16's names for
       `EPathFollowingRequestResult`), `nav.stop()`, and the event
-      `on_move_done(result)` (`OnMoveCompleted`); `movement.max_walk_speed()` /
-      `set_max_walk_speed` (`UCharacterMovementComponent::MaxWalkSpeed`). Replaces
-      `walk`, `walk_to`, `walk_speed_of`; the Stalker moved over
+      `on_move_done(how)` with `MoveEnd` (`Arrived` / `Blocked` / `Stopped`, for
+      `EPathFollowingResult`; `OnMoveCompleted`), carried out by the engine's
+      `nav` module straight at the goal for now; `movement.max_walk_speed()` /
+      `set_max_walk_speed` (`UCharacterMovementComponent::MaxWalkSpeed`). Replaced
+      `walk`, `walk_to`, `walk_speed_of`; the Stalker moved over. C API version 8
 - [ ] Part 3, senses: a line-of-sight check (`AController::LineOfSightTo`) and a
       recently-rendered check (`AActor::WasRecentlyRendered(tolerance)`, from what
       the renderer really drew), replacing `can_see` and `seen_by_player`; the

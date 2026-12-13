@@ -23,6 +23,7 @@ so a class you write shows up in the editor after a rebuild.
 | `LineTraceByChannel`, `FHitResult` | `ray(...)`, `look_ray(...)`, `Hit` (becoming `physics.cast_ray`) |
 | `SetTimer`, custom events | `after(...)` (becoming `timers.after`), `events.send(...)`, `on_event` |
 | `SpawnActor`, `Destroy` | `world.spawn(...)` (Rust only for now), `world.despawn(...)` |
+| `AddMovementInput`, AI `MoveToLocation` / `MoveToActor`, `OnMoveCompleted` | `motion.add_input(...)`, `nav.move_to(...)` / `nav.move_to_object(...)`, `on_move_done(how)` |
 | Trigger Volume | an Empty with the class `EventZone` |
 | Level blueprint | `EventZone`s that send events to objects by name or tag |
 
@@ -108,7 +109,10 @@ each function with its syntax, an example and its Unreal equivalent:
 | `events.send(e, "event")` | call `on_event` of another actor, next frame |
 | `world.spawn(&data)` (Rust), `world.despawn(e)` | add or remove objects while playing |
 | `log.info(text)`, `log.warning(text)` | the log, with the actor's name |
-| `after(seconds, "event")`, `ray`, `look_ray`, `walk`, `walk_to`, `can_see`, `seen_by_player` | not in groups yet: being reshaped as Unreal's (roadmap item 13) |
+| `motion.add_input(direction, scale)` | a pawn: move that way this frame (Unreal `AddMovementInput`) |
+| `nav.move_to(place, within)`, `nav.move_to_object(e, within)`, `nav.stop()` | a character: go there by itself; `on_move_done` says how it ended (Unreal `MoveToLocation`, `MoveToActor`) |
+| `movement.max_walk_speed()`, `movement.set_max_walk_speed(s)`, `max_walk_speed_of(e)`, `set_max_walk_speed_of(e, s)` | a character's walking speed, its own or another's (Unreal `MaxWalkSpeed`) |
+| `after(seconds, "event")`, `ray`, `look_ray`, `can_see`, `seen_by_player` | not in groups yet: being reshaped as Unreal's (roadmap item 13) |
 | `ctx.ecs` (Rust) | the whole Bevy world, when the rest isn't enough |
 
 Set `static constexpr bool ticks = false;` (Rust `const TICKS: bool = false;`) in

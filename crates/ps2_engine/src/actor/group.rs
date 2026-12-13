@@ -11,12 +11,14 @@ use bevy::{ecs::component::Mutable, prelude::*};
 
 use super::{ActorContext, ActorCreated, ActorData, ActorRegistry, SpawnedInPlay, VhsFromPlay};
 use crate::{
+    character::{Character, Pawn},
     level::{clean_tags, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
     player::{PlayerCamera, PlayerController},
     render::{
         draw_mode::{DrawMode, ShowFlag, ShowFlags},
         vhs::{Vhs, VhsLook},
     },
+    nav::{self, MoveResult},
     sound::{self, SoundPlace, SoundSource, Voice},
     widget::{self, WidgetSpace},
 };
@@ -64,6 +66,13 @@ groups! {
     screen -> ScreenGroup;
     /// Messages in the log with the actor's name, like Unreal's `UE_LOG`.
     log -> LogGroup;
+    /// What a pawn is told to do this frame, like Unreal's `APawn` movement input.
+    motion -> MotionGroup;
+    /// Sending a character to a place or an object, like Unreal's
+    /// `AAIController` moves.
+    nav -> NavGroup;
+    /// How a character moves, like Unreal's `UCharacterMovementComponent`.
+    movement -> MovementGroup;
 }
 
 impl InputGroup<'_, '_> {
@@ -404,5 +413,80 @@ impl LogGroup<'_, '_> {
             LogLevel::Warning => warn!("{who}: {message}"),
             LogLevel::Error => error!("{who}: {message}"),
         }
+    }
+}
+
+impl MotionGroup<'_, '_> {
+    /// Moves this pawn in `direction` this frame, `scale` times as fast (1 is
+    /// full speed; less walks slower). Call it every frame it should move: what
+    /// was added is used up by the movement each frame, and inputs added in the
+    /// same frame add up (to full speed at most). Nothing if it isn't a pawn.
+    /// Unreal: `APawn::AddMovementInput`.
+    pub fn add_input(self, direction: Vec3, scale: f32) {
+        let me = self.ctx.entity;
+        let input = direction * scale;
+        if !input.is_finite() {
+            return;
+        }
+        if let Some(mut pawn) = self.ctx.get_mut::<Pawn>(me) {
+            pawn.movement += input;
+        }
+    }
+}
+
+impl NavGroup<'_, '_> {
+    /// Sends this character to `place`, until it's within `within` metres of
+    /// it across. Gives `Done` (on its way), `AtGoal` (already there) or
+    /// `Failed` (not a character, or not a real place); then `on_move_done`
+    /// says how it ended. A new move replaces the one under way. Goes straight
+    /// there for now. Unreal: `AAIController::MoveToLocation`.
+    pub fn move_to(self, place: Vec3, within: f32) -> MoveResult {
+        let me = self.ctx.entity;
+        nav::move_to(self.ctx.ecs, me, place, within)
+    }
+
+    /// The same toward another object, following it as it moves; `Failed` if
+    /// it's gone, and the move ends `Stopped` if it goes. Unreal:
+    /// `AAIController::MoveToActor`.
+    pub fn move_to_object(self, goal: Entity, within: f32) -> MoveResult {
+        let me = self.ctx.entity;
+        nav::move_to_object(self.ctx.ecs, me, goal, within)
+    }
+
+    /// Stops the move under way: `on_move_done(Stopped)` comes later this
+    /// frame, unless a new move was started by then. Nothing if there's none.
+    /// Unreal: `AController::StopMovement`.
+    pub fn stop(self) {
+        let me = self.ctx.entity;
+        nav::stop(self.ctx.ecs, me);
+    }
+}
+
+impl MovementGroup<'_, '_> {
+    /// This character's walking speed, metres per second; 0 if it isn't one.
+    /// Unreal: `UCharacterMovementComponent::MaxWalkSpeed`.
+    pub fn max_walk_speed(self) -> f32 {
+        let me = self.ctx.entity;
+        self.max_walk_speed_of(me)
+    }
+
+    /// Changes it; nothing if it isn't a character. Below 0 counts as 0.
+    /// Unreal: setting `MaxWalkSpeed`.
+    pub fn set_max_walk_speed(self, speed: f32) {
+        let me = self.ctx.entity;
+        self.set_max_walk_speed_of(me, speed);
+    }
+
+    /// Another character's walking speed; 0 if it isn't one or is gone. Unreal:
+    /// `Other->GetCharacterMovement()->MaxWalkSpeed`.
+    pub fn max_walk_speed_of(self, of: Entity) -> f32 {
+        self.ctx.get::<Character>(of).map_or(0.0, |c| c.walk_speed)
+    }
+
+    /// Changes another character's walking speed; false if it isn't one.
+    pub fn set_max_walk_speed_of(self, of: Entity, speed: f32) -> bool {
+        let Some(mut character) = self.ctx.get_mut::<Character>(of) else { return false };
+        character.walk_speed = if speed.is_nan() { 0.0 } else { speed.max(0.0) };
+        true
     }
 }

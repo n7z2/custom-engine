@@ -67,8 +67,8 @@ It shows up in the editor under **Details > Actor class**, with its fields.
 | C++ | What the engine adds to the object | Rust | Unreal |
 |---|---|---|---|
 | `ps2::Actor` | nothing | `impl Actor` | `AActor` |
-| `ps2::Pawn` | a `Pawn`: can be told where to go and look | `#[require(Pawn)]` | `APawn` |
-| `ps2::Character` | a `Character` (and its `Pawn`): walks, collides, climbs steps | `#[require(Character)]` | `ACharacter` |
+| `ps2::Pawn` | a `Pawn`: can be told where to go and look; adds the member `motion` | `#[require(Pawn)]` | `APawn` |
+| `ps2::Character` | a `Character` (and its `Pawn`): walks, collides, climbs steps; adds `nav`, `movement` and the event `on_move_done` | `#[require(Character)]` | `ACharacter` (with an `AAIController`'s moves) |
 
 `class Stalker : public ps2::Character`. See [Characters](Characters.md).
 
@@ -82,6 +82,7 @@ Override what the class needs; all are optional.
 | `void on_tick(float dt)` | `on_tick` | `Tick(float DeltaSeconds)` |
 | `void on_event(const std::string& name, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons-with-e)) |
 | `void on_end()` | `on_end` | `EndPlay` |
+| `void on_move_done(ps2::MoveEnd how)` (on `ps2::Character`) | [`on_move_done`](Actor.md#on_move_done) | `AAIController::OnMoveCompleted` |
 | `static constexpr bool ticks = false;` | `const TICKS: bool = false;` | `bCanEverTick = false` |
 
 ### Fields
@@ -128,7 +129,22 @@ logged); don't call them from the constructor.
 | `screen.set_show_flag(ps2::ShowFlag::Fog, false)`, `screen.show_flag(flag)` | fog, sky or particles drawn or not, until Play stops |
 | `log.info(text)`, `log.warning(text)`, `log.error(text)` | a message in the log, with the actor's name |
 
-Not in groups yet, being reshaped as Unreal's (roadmap item 13, parts 2 to 4;
+`ps2::Pawn` adds, and `ps2::Character` has too:
+
+| C++ | What it does |
+|---|---|
+| `motion.add_input(direction)`, `motion.add_input(direction, 0.5f)` | moves this frame that way, at full (or part) speed; call it every frame |
+
+`ps2::Character` adds:
+
+| C++ | What it does |
+|---|---|
+| `nav.move_to(place, within)`, `nav.move_to_object(e, within)` | goes there (following `e`) until within `within` metres; gives `ps2::MoveResult::Done`, `AtGoal` or `Failed`, then `on_move_done` says how it ended |
+| `nav.stop()` | stops the move: `on_move_done(ps2::MoveEnd::Stopped)` |
+| `movement.max_walk_speed()`, `movement.set_max_walk_speed(speed)` | its walking speed, metres per second |
+| `movement.max_walk_speed_of(e)`, `movement.set_max_walk_speed_of(e, speed)` | another character's (the player's); 0, or `false`, if `e` isn't one |
+
+Not in groups yet, being reshaped as Unreal's (roadmap item 13, parts 3 and 4;
 see [ActorContext](ActorContext.md#not-yet-in-groups)):
 
 | C++ | On | What it does |
@@ -137,8 +153,6 @@ see [ActorContext](ActorContext.md#not-yet-in-groups)):
 | `ray(from, direction, max)`, `ray(from, direction, max, {a, b})` | `ps2::Actor` | the first solid thing along a ray, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>` |
 | `look_ray(max)` | `ps2::Actor` | what the player looks at, from their eyes |
 | `can_see(e)`, `seen_by_player()` | `ps2::Actor` | line of sight |
-| `walk_speed_of(e)`, `set_walk_speed_of(e, speed)` | `ps2::Actor` | a character's speed |
-| `walk(direction)`, `walk_to(point, stop_at)` | `ps2::Pawn` | move |
 
 **Not in C++ yet** ([roadmap/CPP.md](../roadmap/CPP.md) step 2): `world.spawn`,
 `sound.play_with`, `screen.set_vhs`, the other widget functions, and
@@ -199,11 +213,11 @@ for the same job:
 | `ctx.log`, `ctx.warn`, `ctx.error` | `log.info`, `log.warning`, `log.error` | `UE_LOG` Display, Warning, Error |
 | `ctx.after(seconds, event)` | `after` for now; then `timers.after`, `timers.cancel` | `FTimerManager::SetTimer`, `ClearTimer` |
 | `ctx.ray`, `ctx.look_ray` | `ray`, `look_ray` for now; then `physics.cast_ray` | `UWorld::LineTraceSingleByChannel` |
-| `ctx.walk(direction)` | `walk` on `ps2::Pawn` for now; then `motion.add_input` | `APawn::AddMovementInput` |
-| `ctx.walk_to(point, stop_at)` | `walk_to` on `ps2::Pawn` for now; then `nav.move_to(place, within)` with `MoveResult` and `on_move_done` | `AAIController::MoveToLocation`, `MoveToActor`, `OnMoveCompleted` |
+| `ctx.walk(direction)` (kept walking until told otherwise) | `motion.add_input(direction, scale)` on `ps2::Pawn`, for this frame only | `APawn::AddMovementInput` |
+| `ctx.walk_to(point, stop_at)` (called every frame) | `nav.move_to(place, within)` / `nav.move_to_object(e, within)` on `ps2::Character`, once, giving `MoveResult`; `nav.stop()`; the event `on_move_done(MoveEnd)` | `AAIController::MoveToLocation`, `MoveToActor`, `StopMovement`, `OnMoveCompleted` |
 | `ctx.can_see(e)` | `can_see` for now; then a line-of-sight check | `AController::LineOfSightTo` |
 | `ctx.seen_by_player()` | `seen_by_player` for now; then a recently-rendered check | `AActor::WasRecentlyRendered` |
-| `ctx.walk_speed_of(e)`, `ctx.set_walk_speed_of(e, s)` | the same for now; then `movement.max_walk_speed` | `UCharacterMovementComponent::MaxWalkSpeed` |
+| `ctx.walk_speed_of(e)`, `ctx.set_walk_speed_of(e, s)` | `movement.max_walk_speed_of(e)`, `movement.set_max_walk_speed_of(e, s)` on `ps2::Character`; its own: `movement.max_walk_speed()`, `set_max_walk_speed(s)` | `UCharacterMovementComponent::MaxWalkSpeed` (`Other->GetCharacterMovement()` for another) |
 
 ## Types
 
@@ -213,6 +227,8 @@ for the same job:
 | `ps2::Hit` | what a ray hit: `object`, `point`, `normal`, `distance`; its tags with `tags.has(hit.object, …)` |
 | `ps2::DrawMode` | how surfaces are drawn: `Lit`, `Unlit`, `Wireframe`, `LitWireframe`, `LightingOnly`, `LightComplexity`, `Collision`, `VertexColors`, `BakedLighting` |
 | `ps2::ShowFlag` | `Fog`, `Sky`, `Particles` |
+| `ps2::MoveResult` | what `nav.move_to` gives: `Done`, `AtGoal`, `Failed` (Unreal `EPathFollowingRequestResult`) |
+| `ps2::MoveEnd` | how a move ended, for `on_move_done`: `Arrived`, `Blocked`, `Stopped` (Unreal `EPathFollowingResult`) |
 | `ps2::Bounds` | a box lined up with the world's axes: `center`, `half_size` |
 | `std::optional<T>` | maybe nothing: `transform.location_of` gives `std::nullopt` if the object is gone |
 | `ps2::Vec3` | `x`, `y`, `z`; `+ - *`, `dot`, `cross`, `length`, `distance`, `normalized` |
