@@ -8,7 +8,7 @@ void Keypad::on_event(const std::string& name, ps2::Entity) {
     char key = name.back();
     if (key == '*') {
         typed.clear();
-        widgets.set_text(self, "Code", typed);
+        widgets.set_part_text(self, "Code", typed);
         return;
     }
     if (key < '0' || key > '9') {
@@ -19,7 +19,7 @@ void Keypad::on_event(const std::string& name, ps2::Entity) {
     }
     typed += key;
     sound.play(key_sound);
-    widgets.set_text(self, "Code", typed);
+    widgets.set_part_text(self, "Code", typed);
     if (typed.size() < code.size()) {
         return;
     }

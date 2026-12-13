@@ -21,7 +21,7 @@ void Camcorder::on_tick(float dt) {
     showing = now;
     char text[16];
     std::snprintf(text, sizeof text, "%02ld:%02ld:%02ld", now / 3600, now / 60 % 60, now % 60);
-    widgets.set_text(shown, clock, text);
+    widgets.set_part_text(shown, clock, text);
 }
 
 void Camcorder::on_end() {

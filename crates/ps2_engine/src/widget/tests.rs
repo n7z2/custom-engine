@@ -234,7 +234,7 @@ fn buttons_are_clicked() {
     let (mut app, camera, shown) = shown_controls();
     let ok = Vec2::new(50.0, 50.0);
     let events = click(&mut app, camera, ok);
-    assert_eq!(events, [WidgetEvent { widget: shown, part: "Ok".into(), says: WidgetSays::Clicked }]);
+    assert_eq!(events, [WidgetEvent { widget: shown, part: "Ok".into(), says: WidgetSays::Clicked, element: None }]);
 
     // Let go somewhere else: not a click.
     mouse(&mut app, camera, ok, true);

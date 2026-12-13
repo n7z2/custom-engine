@@ -7,7 +7,9 @@
 //! [`WidgetPointer`]) and keys, and send [`WidgetEvent`]s.
 //!
 //! Put [`ShownWidget`] on an entity to draw a widget over a camera's picture.
-//! Game code shows them with `widgets.show` (see `code.rs`).
+//! Game code shows them with `widgets.show` (see `code.rs`), or makes its own
+//! element by element with `widgets.create_on_screen` and `widgets.add` (see
+//! `element.rs`).
 //! Sizes are in pixels of a picture [`Widget::design_height`] lines high, and
 //! grow or shrink with the real picture, so a widget made for the player's view
 //! still reads on a small security camera.
@@ -16,6 +18,7 @@ mod anim;
 mod build;
 pub(crate) mod code;
 mod edit;
+pub(crate) mod element;
 mod include;
 mod input;
 mod screen;
@@ -30,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 pub use anim::{Change, Ease, Track, WidgetAnimation, WidgetPlayer};
 pub use code::{CodeWidget, WidgetSpace, WidgetTexts};
+pub use element::{ClickFunction, ElementChildren, ElementOf, ScreenRoot, WidgetElement, WidgetType};
 pub use include::WidgetLibrary;
 pub use screen::ScreenWidget;
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
@@ -55,6 +59,7 @@ impl Plugin for WidgetPlugin {
         world::build(app);
         screen::build(app);
         code::build(app);
+        element::build(app);
         app.init_resource::<WidgetLibrary>();
         app.add_systems(PostUpdate, build::show_widgets.before(bevy::ui::UiSystem::Prepare));
     }
@@ -110,11 +115,15 @@ pub struct Element {
     pub layout: Layout,
     pub visible: bool,
     pub children: Vec<Element>,
+    /// The element game code made that this one shows (see [`WidgetElement`]);
+    /// none in a widget file.
+    #[serde(skip)]
+    pub handle: Option<Entity>,
 }
 
 impl Default for Element {
     fn default() -> Self {
-        Self { name: String::new(), kind: ElementKind::Canvas, layout: Layout::default(), visible: true, children: vec![] }
+        Self { name: String::new(), kind: ElementKind::Canvas, layout: Layout::default(), visible: true, children: vec![], handle: None }
     }
 }
 

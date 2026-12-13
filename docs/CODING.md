@@ -107,7 +107,8 @@ each function with its syntax, an example and its Unreal equivalent:
 | `camera.view_point()`, `camera.object()` | the player's view |
 | `sound.play(some_sound)` | play a sound here, once |
 | `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level |
-| `widgets.show(path)`, `widgets.set_text(w, part, text)`, `widgets.hide(w)` | a widget over the view |
+| `widgets.create_on_screen()`, `widgets.add(parent, type, name)`, `widgets.set_text(e, text)`, `widgets.on_clicked(button, fn)` | an interface over the view, made from code |
+| `widgets.show(path)`, `widgets.set_part_text(w, part, text)`, `widgets.hide(w)` | a widget file over the view (going away) |
 | `events.send(e, "event")` | call `on_event` of another actor, next frame |
 | `world.spawn(&data)` (Rust), `world.despawn(e)` | add or remove objects while playing |
 | `log.info(text)`, `log.warning(text)` | the log, with the actor's name |

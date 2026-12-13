@@ -443,7 +443,7 @@ fn the_widget_examples_work() {
     }
     app.init_resource::<Opened>().add_systems(Update, keypad);
     let says = WidgetSays::Sent("1998".into());
-    app.world_mut().send_event(WidgetEvent { widget: shown, part: "Code".into(), says });
+    app.world_mut().send_event(WidgetEvent { widget: shown, part: "Code".into(), says, element: None });
     app.update();
     assert!(app.world().resource::<Opened>().0);
 }
@@ -473,4 +473,88 @@ fn widget_button_example_is_a_class() {
         app.add_actor::<Panel>();
     });
     app.update();
+}
+
+/// ActorContext.md, "widgets": the crosshair and prompt, a menu, a button.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Crosshair {
+    #[serde(skip)]
+    prompt: Option<Entity>,
+    #[serde(skip)]
+    pressed: bool,
+}
+
+impl Actor for Crosshair {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        // ActorContext.md: widgets
+        let root = ctx.widgets().create_on_screen(0);
+        if let Some(crosshair) = ctx.widgets().add(root, WidgetType::Image, "Crosshair") {
+            ctx.widgets().set_anchor(crosshair, Anchor::Centre);
+            ctx.widgets().set_size(crosshair, 3.0, 3.0);
+            ctx.widgets().set_colour(crosshair, Color::srgba(0.92, 0.92, 0.88, 0.6));
+        }
+        self.prompt = ctx.widgets().add(root, WidgetType::Text, "Prompt");
+        if let Some(prompt) = self.prompt {
+            ctx.widgets().set_anchor(prompt, Anchor::Centre);
+            ctx.widgets().set_position(prompt, 0.0, 56.0);
+            ctx.widgets().set_font(prompt, "", 22.0);
+            ctx.widgets().set_shadow(prompt, 2.0, 2.0, Color::srgba(0.0, 0.0, 0.0, 0.8));
+        }
+        assert!(self.menu(ctx, root).is_some());
+
+        // widgets.on_clicked
+        let root = ctx.widgets().create_on_screen(1);
+        if let Some(ok) = ctx.widgets().add(root, WidgetType::Button, "Ok") {
+            ctx.widgets().on_clicked(ok, Self::pressed);
+        }
+    }
+
+    fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        if let Some(prompt) = self.prompt {
+            ctx.widgets().set_text(prompt, "[E] Open");
+        }
+    }
+}
+
+impl Crosshair {
+    /// widgets.add
+    fn menu(&mut self, ctx: &mut ActorContext, root: Entity) -> Option<Entity> {
+        let menu = ctx.widgets().add(root, WidgetType::Column, "Menu")?;
+        let ok = ctx.widgets().add(menu, WidgetType::Button, "Ok")?;
+        let words = ctx.widgets().add(ok, WidgetType::Text, "OkWords")?;
+        ctx.widgets().set_text(words, "OK");
+        Some(menu)
+    }
+
+    /// widgets.on_clicked
+    fn pressed(&mut self, ctx: &mut ActorContext, button: Entity) {
+        ctx.widgets().remove(button);
+        self.pressed = true;
+    }
+}
+
+#[test]
+fn the_widgets_from_code_examples_work() {
+    use ps2_engine::widget::{ElementKind, ElementOf, ScreenRoot, WidgetElement, WidgetEvent, WidgetPlugin, WidgetSays};
+    let mut app = test_app_with(60.0, (WidgetPlugin, |app: &mut App| {
+        app.add_actor::<Crosshair>();
+    }));
+    let data = LevelObjectData::new("Hands", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("Crosshair"));
+    let hands = spawn_object(app.world_mut(), &data);
+    run(&mut app, 0.1);
+    let mut elements = app.world_mut().query::<(Entity, &WidgetElement, Option<&ElementOf>)>();
+    let all: Vec<_> = elements.iter(app.world()).map(|(e, w, of)| (e, w.0.clone(), of.map(|o| o.0))).collect();
+    let prompt = all.iter().find(|(_, w, _)| w.name == "Prompt").unwrap();
+    assert!(matches!(&prompt.1.kind, ElementKind::Text(look) if look.text == "[E] Open" && look.size == 22.0));
+    assert!(all.iter().any(|(_, w, _)| w.name == "OkWords"));
+
+    // The button on the root of z order 1 removes itself when clicked.
+    let on_top = |of: &Option<Entity>| of.is_some_and(|root| app.world().get::<ScreenRoot>(root).is_some_and(|r| r.z_order == 1));
+    let (ok, ..) = all.iter().find(|(_, w, of)| w.name == "Ok" && on_top(of)).unwrap();
+    let says = WidgetSays::Clicked;
+    app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: "Ok".into(), says, element: Some(*ok) });
+    run(&mut app, 0.05);
+    assert!(app.world().get::<Crosshair>(hands).unwrap().pressed);
+    assert!(app.world().get_entity(*ok).is_err());
 }

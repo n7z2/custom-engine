@@ -21,7 +21,7 @@ because a struct can't hold the world while the world is being changed.
 | [`input`](#input) | `is_down`, `just_pressed` | `APlayerController` input |
 | [`events`](#events) | `send` | custom events, interfaces |
 | [`sound`](#sound) | `play`, `play_with`, `start`, `fade_out` | `UGameplayStatics` sound, `UAudioComponent` |
-| [`widgets`](#widgets) | `show`, `hide`, `set_text` | `CreateWidget`, `UUserWidget` |
+| [`widgets`](#widgets) | `create_on_screen`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `on_clicked`; `show`, `hide`, `set_part_text` | `CreateWidget`, building UMG widgets in C++ |
 | [`transform`](#transform) | `get`, `set`, `location`, `get_of`, `set_of`, `location_of`, `distance_to`, `bounds_of`, `attach`, `detach` | `AActor` transform and attachment |
 | [`world`](#world) | `delta_seconds`, `time_seconds`, `find`, `player_pawn`, `spawn`, `despawn`, `first_with_tag`, `all_with_tag` | `UWorld`, `UGameplayStatics` |
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
@@ -190,63 +190,351 @@ object.
 
 ## widgets
 
-### widgets.show
+Game code builds its interface element by element, like building UMG widgets in
+Unreal C++: a **root** over the player's view ([`create_on_screen`](#widgetscreate_on_screen)),
+elements added to it and to each other ([`add`](#widgetsadd)), then changed while
+playing. Every element is an entity, its **handle**: keep the ones you change in
+your class. Sizes and positions are in **design pixels**, pixels of a 480-line
+picture, so a widget keeps its share of the screen at any resolution. Everything
+made goes when Play stops.
 
-**Syntax**
-```rust
-ctx.widgets().show(widget: &str, space: WidgetSpace) -> Entity
-```
-Shows a [widget file](Widget.md) from `assets/` and gives back its **handle**, for
-`set_text` and `hide`. `WidgetSpace::Screen` draws it over the player's view, in
-front of World Settings' screen widgets; later ones are in front of earlier ones.
-It shows as soon as there's a player view, so it can be called in `on_begin`. It
-goes by itself when Play stops. Best keep the path in a field of the class, so
-it's chosen in the editor.
+| Function | Does | Unreal |
+|---|---|---|
+| `create_on_screen(z_order)` | a root over the player's view | `CreateWidget` + `AddToViewport` |
+| `add(parent, WidgetType, name)` | a new element in another | `ConstructWidget` + `AddChild` |
+| `remove(element)` | takes it away, with what's in it | `RemoveFromParent` |
+| `find(under, name)` | an element by its name | `GetWidgetFromName` |
+| `set_text`, `set_font`, `set_shadow` | what a text says and how | `UTextBlock::SetText`, `SetFont`, `SetShadowOffset` |
+| `set_visible`, `set_colour`, `set_image`, `set_progress` | show, colour, picture, bar | `SetVisibility`, `SetColorAndOpacity`, `SetBrushFromTexture`, `SetPercent` |
+| `set_anchor`, `set_position`, `set_size` | where it is in a canvas, its size | `UCanvasPanelSlot::SetAnchors`, `SetPosition`, `SetSize` |
+| `set_alignment`, `set_padding`, `set_gap`, `set_columns` | where it sits in a box, room around and between | slot alignment, `SetPadding` |
+| `on_clicked(button, function)` | a function called on each click | `UButton::OnClicked` |
+| `show`, `hide`, `set_part_text` | [widget files](Widget.md) (going away, roadmap item 16) | |
 
-**Example**
+**Example**: the crosshair and "[E] Open" of the Apartment's `Hands` class, in Rust:
 ```rust
 fn on_begin(&mut self, ctx: &mut ActorContext) {
-    self.shown = Some(ctx.widgets().show(&self.widget, WidgetSpace::Screen));
+    let root = ctx.widgets().create_on_screen(0);
+    if let Some(crosshair) = ctx.widgets().add(root, WidgetType::Image, "Crosshair") {
+        ctx.widgets().set_anchor(crosshair, Anchor::Centre);
+        ctx.widgets().set_size(crosshair, 3.0, 3.0);
+        ctx.widgets().set_colour(crosshair, Color::srgba(0.92, 0.92, 0.88, 0.6));
+    }
+    self.prompt = ctx.widgets().add(root, WidgetType::Text, "Prompt");
+    if let Some(prompt) = self.prompt {
+        ctx.widgets().set_anchor(prompt, Anchor::Centre);
+        ctx.widgets().set_position(prompt, 0.0, 56.0);
+        ctx.widgets().set_font(prompt, "", 22.0);
+        ctx.widgets().set_shadow(prompt, 2.0, 2.0, Color::srgba(0.0, 0.0, 0.0, 0.8));
+    }
+}
+
+fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+    if let Some(prompt) = self.prompt {
+        ctx.widgets().set_text(prompt, "[E] Open");
+    }
 }
 ```
 
-**Unity:** `Instantiate` a Canvas prefab · **Unreal:** `CreateWidget` + `UUserWidget::AddToViewport`
-
-### widgets.hide
+### WidgetType
 
 **Syntax**
 ```rust
-ctx.widgets().hide(widget: Entity)
+pub enum WidgetType { Canvas, Row, Column, Overlay, Grid, ScrollBox, Text, Image, Box, Button, ProgressBar, Spacer }
 ```
-Takes away a widget shown with `show`. Nothing happens if it's already gone, or
-if `widget` is anything else.
+What [`add`](#widgetsadd) makes. Panels hold others: **Canvas** places each by its
+anchor and position; **Row** side by side, **Column** one under the other (with
+[`set_gap`](#widgetsset_gap) between); **Overlay** on top of each other, the last on
+top; **Grid** in rows of [`set_columns`](#widgetsset_columns) cells; **ScrollBox** a
+column the mouse wheel scrolls. **Text** is writing (16 pixels high, white, until
+changed) and holds nothing. **Image** is a picture from `assets/`, or a plain block of
+its colour (white). **Box** is a background (black, 60%) behind what it holds,
+**Button** a box the mouse clicks, **ProgressBar** a bar filled from the left,
+**Spacer** empty room of its size. A new element sits at the top left of a canvas, or
+at the start of a row or column, and is as big as what it holds. In C++
+`ps2::WidgetType`; in C `PS2_WIDGET_*`.
 
-**Unity:** `Destroy` the canvas · **Unreal:** `UWidget::RemoveFromParent`
+**Unity:** UI Toolkit's `VisualElement`, `Label`, `Image`, `Button`, `ScrollView` ·
+**Unreal:** `UCanvasPanel`, `UHorizontalBox`, `UVerticalBox`, `UOverlay`,
+`UUniformGridPanel`, `UScrollBox`, `UTextBlock`, `UImage`, `UBorder`, `UButton`,
+`UProgressBar`, `USpacer`
+
+### widgets.create_on_screen
+
+**Syntax**
+```rust
+ctx.widgets().create_on_screen(z_order: i32) -> Entity
+```
+A new, empty root over the player's view, filling it: a canvas to
+[`add`](#widgetsadd) elements to. Roots with a higher `z_order` are in front. It
+shows as soon as there's a player view, so it can be made in `on_begin`, and goes
+with [`remove`](#widgetsremove) or when Play stops (not when the actor that made it
+goes, as in Unreal). Until roadmap item 16's part 2 it's drawn into the 3D picture,
+so a low render scale makes its pixels big too; then it's drawn at the screen's size.
+
+**Unity:** a `UIDocument`'s root `VisualElement` (`sortingOrder`) · **Unreal:**
+`CreateWidget` + `UUserWidget::AddToViewport(ZOrder)`
+
+### widgets.add
+
+**Syntax**
+```rust
+ctx.widgets().add(parent: Entity, kind: WidgetType, name: &str) -> Option<Entity>
+```
+A new element of [type](#widgettype) `kind` in `parent` (a root or another element),
+after those already there, and its handle. `name` is for [`find`](#widgetsfind) and
+shows in the log. None if `parent` isn't an element made from code or holds nothing
+(a text). A button's words are a text added to the button.
+
+**Example**
+```rust
+let menu = ctx.widgets().add(root, WidgetType::Column, "Menu")?;
+let ok = ctx.widgets().add(menu, WidgetType::Button, "Ok")?;
+let words = ctx.widgets().add(ok, WidgetType::Text, "OkWords")?;
+ctx.widgets().set_text(words, "OK");
+```
+
+**Unity:** `new Button()` + `parent.Add(child)` · **Unreal:**
+`UWidgetTree::ConstructWidget` + `UPanelWidget::AddChild`
+
+### widgets.remove
+
+**Syntax**
+```rust
+ctx.widgets().remove(element: Entity)
+```
+Takes an element away with everything in it; a root leaves the screen. Their
+buttons call nothing more. Nothing if it's gone.
+
+**Unity:** `VisualElement.RemoveFromHierarchy` · **Unreal:** `UWidget::RemoveFromParent`
+
+### widgets.find
+
+**Syntax**
+```rust
+ctx.widgets().find(under: Entity, name: &str) -> Option<Entity>
+```
+The first element called `name`: `under` itself or one in it, parents before their
+children. Keeping the handles from `add` is quicker.
+
+**Unity:** `root.Q<Label>("Clock")` · **Unreal:** `UUserWidget::GetWidgetFromName`
 
 ### widgets.set_text
 
 **Syntax**
 ```rust
-ctx.widgets().set_text(widget: Entity, part: &str, text: &str)
+ctx.widgets().set_text(element: Entity, text: &str)
 ```
-Puts `text` in the widget's text elements named `part` (the name given in the
-Widget Designer), outline included. `widget` is one from [`show`](#widgetsshow),
-or a widget placed in the level (its object: a keypad showing what's typed). It
-stays when the widget is built again, such as when its file is saved while
-playing, and goes when Play stops. Nothing happens if the widget is gone.
+What a text says. Changed where it's drawn, so calling it every frame costs
+little, and nothing at all when the text is the same.
+
+**Unity:** `label.text = ...` · **Unreal:** `UTextBlock::SetText`
+
+### widgets.set_font
+
+**Syntax**
+```rust
+ctx.widgets().set_font(element: Entity, font: &str, size: f32)
+```
+A text's font, a `.ttf` or `.otf` file in `assets/` such as a pixel font (`""` for
+the engine's own), and its height in design pixels (0 keeps the height it has).
+Letters are drawn without smoothing, as the PS2 did.
+
+**Unity:** `style.unityFont`, `style.fontSize` · **Unreal:** `UTextBlock::SetFont`
+(`FSlateFontInfo`: font and size)
+
+### widgets.set_shadow
+
+**Syntax**
+```rust
+ctx.widgets().set_shadow(element: Entity, x: f32, y: f32, colour: Color)
+```
+A copy of a text behind it, moved `x` design pixels right and `y` down, in
+`colour`. A colour with alpha 0 takes it away. (C++ gives it 80% black by default.)
+
+**Unity:** `style.textShadow` · **Unreal:** `UTextBlock::SetShadowOffset` +
+`SetShadowColorAndOpacity`
+
+### widgets.set_visible
+
+**Syntax**
+```rust
+ctx.widgets().set_visible(element: Entity, visible: bool)
+```
+Shows or hides an element and everything in it. Hidden, it keeps its room in a row
+or column. Changed where it's drawn, like `set_text`.
+
+**Unity:** `style.visibility` · **Unreal:** `UWidget::SetVisibility` (`Visible` / `Hidden`)
+
+### widgets.set_colour
+
+**Syntax**
+```rust
+ctx.widgets().set_colour(element: Entity, colour: Color)
+```
+A text's colour, an image's tint (or its colour, without a picture), a box's
+background, a progress bar's fill, a button's colour when the mouse isn't on it.
+Alpha makes it see-through. Nothing for panels.
+
+**Unity:** `style.color`, `style.backgroundColor`, `style.unityBackgroundImageTintColor`
+· **Unreal:** `UTextBlock::SetColorAndOpacity`, `UImage::SetColorAndOpacity`,
+`UBorder::SetBrushColor`, `UProgressBar::SetFillColorAndOpacity`,
+`UButton::SetBackgroundColor`
+
+### widgets.set_image
+
+**Syntax**
+```rust
+ctx.widgets().set_image(element: Entity, image: &str)
+```
+An image's picture, a file in `assets/` (`.png`...), stretched over the image's
+size; `""` for a plain block of its colour. Best keep the path in a field of the
+class, so it's chosen in the editor.
+
+**Unity:** `style.backgroundImage` · **Unreal:** `UImage::SetBrushFromTexture`
+
+### widgets.set_progress
+
+**Syntax**
+```rust
+ctx.widgets().set_progress(element: Entity, value: f32)
+```
+How full a progress bar is, 0 (empty) to 1 (full). Changed where it's drawn.
+
+**Unity:** `ProgressBar.value` · **Unreal:** `UProgressBar::SetPercent`
+
+### widgets.set_anchor
+
+**Syntax**
+```rust
+ctx.widgets().set_anchor(element: Entity, anchor: Anchor)
+// Anchor: TopLeft, Top, TopRight, Left, Centre, Right, BottomLeft, Bottom, BottomRight, Stretch
+```
+In a canvas (a root is one): the point of the canvas it's placed from, and the
+element's own matching point goes there, so `Centre` really centres it and
+`BottomRight` puts its bottom right corner in the canvas's. `Stretch` covers the
+whole canvas. Elsewhere it does nothing.
+
+**Unity:** `style.position = Absolute` with `left` / `right` / `top` / `bottom` ·
+**Unreal:** `UCanvasPanelSlot::SetAnchors` with `SetAlignment` at the same point
+(the anchor presets)
+
+### widgets.set_position
+
+**Syntax**
+```rust
+ctx.widgets().set_position(element: Entity, x: f32, y: f32)
+```
+In a canvas: moved from its anchor, `x` design pixels to the right and `y` down.
+
+**Unity:** `style.left`, `style.top` · **Unreal:** `UCanvasPanelSlot::SetPosition`
+
+### widgets.set_size
+
+**Syntax**
+```rust
+ctx.widgets().set_size(element: Entity, width: f32, height: f32)
+```
+Its size in design pixels; 0 (or less) for as big as what it holds, each way (the
+default).
+
+**Unity:** `style.width`, `style.height` · **Unreal:** `UCanvasPanelSlot::SetSize`,
+`SetAutoSize`; `USizeBox`
+
+### widgets.set_alignment
+
+**Syntax**
+```rust
+ctx.widgets().set_alignment(element: Entity, across: Align, down: Align)
+// Align: Start, Centre, End, Fill
+```
+Where it sits in the room a row, column, overlay, grid cell, box or button gives it,
+across and down. `Fill` takes all the room; along a row or column, the room left is
+shared between those that fill.
+
+**Unity:** `style.alignSelf`, `style.flexGrow` · **Unreal:** a slot's
+`SetHorizontalAlignment` / `SetVerticalAlignment`, and `SetSize(Fill)` in a box
+
+### widgets.set_padding
+
+**Syntax**
+```rust
+ctx.widgets().set_padding(element: Entity, left: f32, top: f32, right: f32, bottom: f32)
+```
+Room inside its edges, around what it holds, in design pixels: a button's words
+away from its edge.
+
+**Unity:** `style.paddingLeft`... · **Unreal:** `UBorder::SetPadding`, `UButton`'s
+padding
+
+### widgets.set_gap
+
+**Syntax**
+```rust
+ctx.widgets().set_gap(element: Entity, across: f32, down: f32)
+```
+Room between the elements of a row (`across`), a column or scroll box (`down`), or a
+grid (both), in design pixels.
+
+**Unity:** `style.marginRight` on each · **Unreal:** none (each slot's padding)
+
+### widgets.set_columns
+
+**Syntax**
+```rust
+ctx.widgets().set_columns(element: Entity, columns: u32)
+```
+How many cells a grid's rows have (at least 1; 2 when it's made). Its elements fill
+them in the order they were added, a row at a time: a keypad's keys.
+
+**Unity:** none (`flexWrap`) · **Unreal:** `UUniformGridPanel`, each slot's row and column
+
+### widgets.on_clicked
+
+**Syntax**
+```rust
+ctx.widgets().on_clicked(button: Entity, function: ClickFunction<Self>)
+// fn pressed(&mut self, ctx: &mut ActorContext, button: Entity)
+```
+Calls `function` of this actor each time `button` is clicked (pressed and let go on
+it with the mouse), with the button, so one function can serve many. One function
+per button and actor: calling it again replaces it. Until the button is removed,
+the actor goes or Play stops. In C++ it's any function, such as a lambda:
+`widgets.on_clicked(ok, [this] { close(); })`.
 
 **Example**
 ```rust
-fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
-    let s = ctx.world().time_seconds() as u32;
-    let clock = format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
-    if let Some(shown) = self.shown {
-        ctx.widgets().set_text(shown, "Clock", &clock);
+fn on_begin(&mut self, ctx: &mut ActorContext) {
+    let root = ctx.widgets().create_on_screen(1);
+    if let Some(ok) = ctx.widgets().add(root, WidgetType::Button, "Ok") {
+        ctx.widgets().on_clicked(ok, Self::pressed);
     }
+}
+
+fn pressed(&mut self, ctx: &mut ActorContext, button: Entity) {
+    ctx.widgets().remove(button);
 }
 ```
 
-**Unity:** `textComponent.text = ...` · **Unreal:** `UTextBlock::SetText`
+**Unity:** `button.clicked += ...` · **Unreal:** `UButton::OnClicked.AddDynamic`
+
+### widgets.show, hide, set_part_text
+
+**Syntax**
+```rust
+ctx.widgets().show(widget: &str, space: WidgetSpace) -> Entity
+ctx.widgets().hide(widget: Entity)
+ctx.widgets().set_part_text(widget: Entity, part: &str, text: &str)
+```
+For [widget files](Widget.md), which go away with roadmap item 16: `show` puts a
+widget file from `assets/` over the player's view (`WidgetSpace::Screen`, in front of
+World Settings' screen widgets, later ones in front) and gives its handle, until
+`hide` or Play stops; `set_part_text` puts text in its text elements named `part`, or
+in those of a widget placed in the level (its object: a keypad showing what's
+typed). Nothing if the widget is gone.
+
+**Unity:** `Instantiate` a Canvas prefab, `Destroy` · **Unreal:** `CreateWidget` +
+`AddToViewport`, `RemoveFromParent`, `UTextBlock::SetText` on `GetWidgetFromName`
 
 ---
 

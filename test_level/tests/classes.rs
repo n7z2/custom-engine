@@ -26,12 +26,13 @@ fn player(at: Vec3) -> LevelObjectData {
 
 /// What the Hands widget says E does: "[E] Open", or "".
 fn prompt(app: &mut App) -> String {
-    use ps2_engine::widget::{CodeWidget, WidgetTexts};
-    let mut query = app.world_mut().query::<(&CodeWidget, Option<&WidgetTexts>)>();
-    let hands = query.iter(app.world()).find(|(widget, _)| widget.path == "widgets/hands.widget.ron");
-    let (_, texts) = hands.expect("Hands shows its widget");
-    let prompt = texts.and_then(|t| t.0.iter().find(|(part, _)| part == "Prompt"));
-    prompt.map(|(_, text)| text.clone()).unwrap_or_default()
+    use ps2_engine::widget::{ElementKind, WidgetElement};
+    let mut query = app.world_mut().query::<&WidgetElement>();
+    let prompt = query.iter(app.world()).find(|e| e.0.name == "Prompt").expect("Hands makes its widget");
+    match &prompt.0.kind {
+        ElementKind::Text(look) => look.text.clone(),
+        other => panic!("the prompt is text, not {other:?}"),
+    }
 }
 
 fn actor(class: &str, fields: &[(&str, &str)]) -> ActorData {
@@ -322,7 +323,7 @@ fn keypad_shows_the_code_and_unlocks_its_door() {
     // What looking at a key and pressing E sends (the engine's tests cover that part).
     let press = |app: &mut App, keys: &str| {
         for key in keys.chars() {
-            app.world_mut().send_event(WidgetEvent { widget, part: format!("Key{key}"), says: WidgetSays::Clicked });
+            app.world_mut().send_event(WidgetEvent { widget, part: format!("Key{key}"), says: WidgetSays::Clicked, element: None });
             run(app, 0.05);
         }
     };
@@ -435,6 +436,8 @@ extern "C" {
     fn settings_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/Gatekeeper.cpp.
     fn gatekeeper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/Hud.cpp.
+    fn hud_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -585,6 +588,78 @@ fn cpp_volumes_from_code_tell_what_comes_and_goes() {
 
     stop(&mut app);
     assert!(app.world().get::<CollisionVolume>(keeper).is_none(), "none in the level");
+}
+
+#[test]
+fn cpp_widgets_are_made_changed_and_clicked_from_code() {
+    use ps2_engine::widget::{
+        Align, Anchor, ElementKind, ElementOf, Length, Shadow, ScreenRoot, TextLook, WidgetElement, WidgetEvent,
+        WidgetPlugin, WidgetSays,
+    };
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    app.add_cpp_game(hud_test_classes);
+    let hud = LevelObjectData::new("Hud", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Hud", &[]));
+    let hud = spawn_object(app.world_mut(), &hud);
+    run(&mut app, 0.1);
+    let tags = |app: &App| {
+        let mut tags = app.world().get::<ps2_engine::level::Tags>(hud).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    assert_eq!(tags(&app), ["Found", "Made", "TextHoldsNothing"]);
+    let element = |app: &mut App, name: &str| {
+        let mut query = app.world_mut().query::<(Entity, &WidgetElement)>();
+        query.iter(app.world()).find(|(_, e)| e.0.name == name).map(|(e, w)| (e, w.0.clone()))
+    };
+
+    // What C++ set, as the engine keeps it.
+    let (title, text) = element(&mut app, "Title").unwrap();
+    let root = app.world().get::<ElementOf>(title).unwrap().0;
+    assert_eq!(app.world().get::<ScreenRoot>(root), Some(&ScreenRoot { z_order: 2 }));
+    let look = TextLook {
+        text: "Hello".into(),
+        size: 24.0,
+        colour: [1.0, 0.2, 0.2, 1.0],
+        shadow: Some(Shadow { offset: [1.0, 1.0], colour: [0.0, 0.0, 0.0, 0.8] }),
+        ..TextLook::default()
+    };
+    assert_eq!(text.kind, ElementKind::Text(look));
+    assert_eq!((text.layout.anchor, text.layout.offset), (Anchor::Top, [0.0, 20.0]));
+    let (menu, column) = element(&mut app, "Menu").unwrap();
+    assert_eq!((column.kind, column.layout.anchor), (ElementKind::VerticalBox { gap: 6.0 }, Anchor::Centre));
+    let (ok, button) = element(&mut app, "Ok").unwrap();
+    assert_eq!(button.layout.padding, [8.0, 4.0, 8.0, 4.0]);
+    assert_eq!((button.layout.align_h, button.layout.align_v), (Align::Centre, Align::Start));
+    let (_, bar) = element(&mut app, "Bar").unwrap();
+    assert!(matches!(bar.kind, ElementKind::ProgressBar { value: 0.5, .. }));
+    assert_eq!((bar.layout.width, bar.layout.height), (Length::Px(100.0), Length::Px(8.0)));
+    assert!(matches!(element(&mut app, "Keys").unwrap().1.kind, ElementKind::Grid { columns: 3, .. }));
+    let (_, dot) = element(&mut app, "Dot").unwrap();
+    assert!(!dot.visible && matches!(dot.kind, ElementKind::Image { ref path, .. } if path.is_empty()));
+    assert!(element(&mut app, "Inside").is_none());
+
+    // Clicks call the C++ function given for the button.
+    let click = |app: &mut App, element: Entity| {
+        let says = WidgetSays::Clicked;
+        app.world_mut().send_event(WidgetEvent { widget: root, part: "Ok".into(), says, element: Some(element) });
+        run(app, 0.05);
+    };
+    click(&mut app, ok);
+    assert!(tags(&app).contains(&"Clicked1".to_string()));
+    assert_eq!(element(&mut app, "Title").unwrap().1.kind, ElementKind::Text(TextLook { text: "Clicked 1".into(), ..look_of(&text) }));
+    click(&mut app, ok);
+    assert!(tags(&app).contains(&"Clicked2".to_string()));
+    assert!(app.world().get_entity(menu).is_err() && app.world().get_entity(ok).is_err(), "removed with what's in it");
+
+    stop(&mut app);
+    assert!(app.world().get_entity(root).is_err(), "gone when play stops");
+}
+
+fn look_of(element: &ps2_engine::widget::Element) -> ps2_engine::widget::TextLook {
+    match &element.kind {
+        ps2_engine::widget::ElementKind::Text(look) => look.clone(),
+        other => panic!("not text: {other:?}"),
+    }
 }
 
 #[test]

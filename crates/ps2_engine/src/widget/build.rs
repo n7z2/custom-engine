@@ -30,6 +30,8 @@ pub struct WidgetPart {
     pub name: String,
     /// Where it is in the widget (see [`Widget::get`]).
     pub path: Vec<usize>,
+    /// The element game code made that this shows ([`super::WidgetElement`]).
+    pub element: Option<Entity>,
 }
 
 /// A copy of text drawn behind it, making its outline.
@@ -162,7 +164,7 @@ impl Builder<'_, '_, '_> {
 
         let name = if element.name.is_empty() { element.kind.label().to_owned() } else { element.name.clone() };
         let visibility = if element.visible { Visibility::Inherited } else { Visibility::Hidden };
-        let common = (WidgetPart { name: element.name.clone(), path: path.clone() }, Name::new(name), visibility, Pickable::IGNORE, ChildOf(parent));
+        let common = (WidgetPart { name: element.name.clone(), path: path.clone(), element: element.handle }, Name::new(name), visibility, Pickable::IGNORE, ChildOf(parent));
 
         let mut holds = Some(Slot::Stack);
         let entity = match &element.kind {

@@ -84,6 +84,7 @@ Override what the class needs; all are optional.
 | `void on_end()` | `on_end` | `EndPlay` |
 | `void on_move_done(ps2::MoveEnd how)` (on `ps2::Character`) | [`on_move_done`](Actor.md#on_move_done) | `AAIController::OnMoveCompleted` |
 | `void on_overlap_begin(ps2::Entity other)`, `void on_overlap_end(ps2::Entity other)` | [`on_overlap_begin`](Actor.md#on_overlap_begin), [`on_overlap_end`](Actor.md#on_overlap_end) | `NotifyActorBeginOverlap`, `NotifyActorEndOverlap` |
+| none: give a button a function with `widgets.on_clicked(button, [this] { ... })` | the same, `ctx.widgets().on_clicked(button, Self::pressed)` | `UButton::OnClicked.AddDynamic` |
 | `static constexpr bool ticks = false;` | `const TICKS: bool = false;` | `bCanEverTick = false` |
 
 ### Fields
@@ -108,8 +109,15 @@ logged); don't call them from the constructor.
 | `events.send(e, "name")` | `on_event` of another actor, next frame |
 | `sound.play(sound)` | a sound file or folder, once, here; gives the voice |
 | `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level, or a voice |
-| `widgets.show(path)`, `widgets.hide(w)` | a widget file over the player's view, until hidden or Stop; gives its handle. A second argument, `ps2::WidgetSpace::Screen`, is the default |
-| `widgets.set_text(w, "Clock", text)` | text in a shown widget's parts with that name |
+| `widgets.create_on_screen(z_order)` | a new root over the player's view (z order 0 if left out), to add elements to; gives its handle (`ps2::Entity`). See [widgets](ActorContext.md#widgets) |
+| `widgets.add(parent, ps2::WidgetType::Text, "Prompt")` | a new element in `parent`: `Canvas`, `Row`, `Column`, `Overlay`, `Grid`, `ScrollBox`, `Text`, `Image`, `Box`, `Button`, `ProgressBar`, `Spacer`; false if `parent` can't hold one |
+| `widgets.remove(e)`, `widgets.find(under, "Name")` | takes an element away with what's in it; an element by name |
+| `widgets.set_text(e, text)`, `widgets.set_font(e, "fonts/x.ttf", 22.0f)`, `widgets.set_shadow(e, 2.0f, 2.0f)` | a text's words, font and size (`""` for the engine's own; size 0 or left out keeps it), shadow (80% black if no colour is given) |
+| `widgets.set_visible(e, false)`, `widgets.set_colour(e, ps2::Colour{1, 0, 0, 0.5f})`, `widgets.set_image(e, path)`, `widgets.set_progress(e, 0.5f)` | shown or not, colour (`ps2::Colour`, sRGB, alpha 1 if left out), picture, a bar's fill |
+| `widgets.set_anchor(e, ps2::Anchor::Centre)`, `widgets.set_position(e, x, y)`, `widgets.set_size(e, w, h)` | in a canvas: placed from that point, moved by `x`, `y` design pixels; its size (0 for as big as what it holds) |
+| `widgets.set_alignment(e, ps2::Align::Centre, ps2::Align::Fill)`, `widgets.set_padding(e, l, t, r, b)`, `widgets.set_gap(e, across, down)`, `widgets.set_columns(e, 3)` | in a row, column, grid, overlay, box or button; room inside it; room between its elements; a grid's columns |
+| `widgets.on_clicked(button, [this] { close(); })` | calls the function each time the button is clicked |
+| `widgets.show(path)`, `widgets.hide(w)`, `widgets.set_part_text(w, "Clock", text)` | widget files (going away, roadmap item 16): one over the player's view, until hidden or Stop; text in its parts with that name |
 | `transform.get()`, `transform.set(t)`, `transform.location()` | this actor |
 | `transform.get_of(e)`, `transform.set_of(e, t)`, `transform.location_of(e)` | another object: `std::optional`, `false` if it's gone |
 | `transform.distance_to(e)` | metres to another object |
@@ -189,7 +197,7 @@ for the same job:
 | `ctx.stop_sound(e, seconds)` | `sound.fade_out(e, seconds)` | `UAudioComponent::FadeOut` |
 | `ctx.show_widget(path)` | `widgets.show(path)` | `CreateWidget` + `UUserWidget::AddToViewport` |
 | `ctx.hide_widget(w)` | `widgets.hide(w)` | `UWidget::RemoveFromParent` |
-| `ctx.set_text(w, part, text)` | `widgets.set_text(w, part, text)` | `UTextBlock::SetText` |
+| `ctx.set_text(w, part, text)` | `widgets.set_part_text(w, part, text)` (`widgets.set_text(w, part, text)` until API 13) | `UTextBlock::SetText` |
 | `ctx.transform()`, `ctx.set_transform(t)` | `transform.get()`, `transform.set(t)` | `AActor::GetActorTransform`, `SetActorTransform` |
 | `ctx.position()` | `transform.location()` | `AActor::GetActorLocation` |
 | `ctx.transform_of(e)`, `ctx.set_transform_of(e, t)` | `transform.get_of(e)`, `transform.set_of(e, t)` | the same on the other actor |

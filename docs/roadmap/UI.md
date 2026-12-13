@@ -20,29 +20,81 @@ Terms, as in Unreal:
 - **On a camera**: drawn over a placed camera's picture, so it shows on the TVs
   that show that camera (a widget drawn into a render target).
 
+### Roadmap item 16 in parts (planned 2026-12-13)
+Each part builds, passes the tests and leaves the Apartment and editor working; the
+old system (files, designer) stays until the Apartment no longer needs it.
+- [x] **Part 1: elements and the `widgets` group from code, over the player's view.**
+      Each element is an entity (its handle); game code makes a root over the
+      player's view and adds elements to it, then changes them while playing:
+      `widgets.create_on_screen(z_order)` (Unreal `CreateWidget` +
+      `AddToViewport`), `add(parent, WidgetType, name)` (`ConstructWidget` +
+      `AddChild`), `remove` (`RemoveFromParent`), `find(under, name)`
+      (`GetWidgetFromName`), `set_text`, `set_visible`, `set_colour`, `set_image`,
+      `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`,
+      `set_padding`, `set_gap`, `set_columns`, `set_font`, `set_shadow`, and
+      `on_clicked(button, function)` (`UButton::OnClicked`), in Rust, the C API
+      (`PS2_API_VERSION` 13, a new class event `on_clicked`) and C++, in the manual,
+      tested through the C++ path. Element types: canvas, row, column, overlay, grid,
+      scroll box, text, image, box, button, progress bar, spacer. Text, visibility and
+      a bar's value change in place; anything else builds the root's nodes again.
+      The old `widgets.set_text(widget, part, text)` for widget files is now
+      `set_part_text`. The Apartment's crosshair and prompt (Hands) are made from
+      code; `hands.widget.ron` is gone.
+- [ ] **Part 2: screen widgets at the screen's size** (the decision below): screen
+      roots, World Settings' screen widgets and `widgets.show` draw into a picture of
+      their own the size of the window (game) or viewport (editor), on top of the 3D
+      picture; the mouse in that picture's pixels.
+- [ ] **Part 3: in a level and on a camera**: `widgets.create_on_panel(object)` on a
+      level object "Panel" (size, lines, glow), `create_on_camera(camera)` over a
+      placed camera's picture; the use key on a panel's button reaches `on_clicked`.
+- [ ] **Part 4: the rest of the looks and controls, and the Apartment in C++**: text
+      outline, box edge and corners, button colours, check box, slider and text box
+      with value callbacks, blink / fade / move over time; then the keypad, camcorder
+      and battery, CCTV overlay, storage notice and options menu rebuilt in C++.
+- [ ] **Part 5: the old system removed**: the Widget Designer, `.widget.ron` files,
+      `WidgetLibrary`, World Settings' screen widgets, cameras' widget setting,
+      placed widget files, `widgets.show` / `hide` / `set_part_text`; the manual's
+      Widget page rewritten for code. Then item 16 is ticked.
+
+**Decided (2026-12-13): screen widgets are drawn at the screen's own size**, as
+Unreal draws UMG and Slate at the window's resolution whatever
+`r.ScreenPercentage` is: a low render scale makes only the 3D picture's pixels big,
+never the writing. They keep their share of the screen (sizes in pixels of a
+480-line picture, scaled by the screen's height). A game that wants chunky widget
+pixels uses a pixel font and whole design pixels. Widgets on a panel in the level or
+on a camera's picture are part of that picture and stay at its size. Built in part 2.
+
 ## 1. Building blocks, made from code
 - [ ] Elements: text, image, box (background, edge, round corners), button, progress
       bar, spacer; panels that hold others: canvas (anchors), horizontal and vertical
       box, overlay, grid (`UTextBlock`, `UImage`, `UBorder`, `UButton`, `UCanvasPanel`…)
-- [ ] Layout: anchors (centre really centres), alignment, offset, padding, size to
-      content, fill, fixed size, in pixels of a 480-line picture
+      (all made from code in part 1, `WidgetType`; a box's edge and corners from
+      code in part 4)
+- [x] Layout: anchors (centre really centres), alignment, offset, padding, size to
+      content, fill, fixed size, in pixels of a 480-line picture (`set_anchor`,
+      `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`,
+      `set_columns`; item 16 part 1)
 - [ ] Looks: colours, pixel fonts from `assets/`, outline and shadow on text, no
       smoothing
-- [ ] Each element has a handle (an entity, `u64` in C++); children are added to a
-      parent: `ctx.add_text(parent, "Prompt", style)`, `ctx.add_box(parent, …)`,
-      `ctx.remove_widget(handle)` (`CreateWidget`, `AddChild`, `RemoveFromParent`)
+- [x] Each element has a handle (an entity, `u64` in C++); children are added to a
+      parent: `widgets.add(parent, WidgetType::Text, "Prompt")`,
+      `widgets.remove(handle)` (`CreateWidget`, `AddChild`, `RemoveFromParent`)
+      (item 16 part 1)
 ## 2. Where widgets show
-- [ ] Screen space: a root over the player's view (`ctx.screen_widget()`)
+- [x] Screen space: a root over the player's view (`widgets.create_on_screen(z_order)`,
+      item 16 part 1; at the screen's size in part 2)
 - [ ] World space: a root on a panel in the level, lit or glowing; a level object
       "Panel" (size, lines, glow) that game code fills
 - [ ] On a camera: a root over a placed camera's picture
 - [ ] Looking at a world-space button and pressing the game's use key clicks it; the
       click reaches the class as `on_event("Clicked <name>", widget)`
 ## 3. Changing them while playing
-- [ ] `set_text`, `set_colour`, `set_visible`, `set_image`, `set_layout` by handle,
-      or by name under a root (UMG bindings)
+- [x] `set_text`, `set_colour`, `set_visible`, `set_image`, `set_layout` by handle,
+      or by name under a root (UMG bindings): by handle, and `widgets.find(root,
+      name)` (item 16 part 1)
 - [ ] Simple animations from code: blink, fade, move over time
-- [ ] Events back: a button sends an event to the actor that made it (`OnClicked`)
+- [x] Events back: a button sends an event to the actor that made it (`OnClicked`):
+      `widgets.on_clicked(button, function)`, a function of that actor (item 16 part 1)
 ## 4. Removing the old designer, every function in C++
 - [ ] The Widget Designer, `.widget.ron` files, `WidgetLibrary` and the editor's
       widget screens removed; World Settings' screen widgets and the cameras' widget

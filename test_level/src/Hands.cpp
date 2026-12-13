@@ -3,9 +3,24 @@
 #include <algorithm>
 
 void Hands::on_begin() {
-    hud = widgets.show(widget);
+    make_widget();
     shown.clear();
     held = ps2::Entity();
+}
+
+void Hands::make_widget() {
+    const ps2::Colour bone{0.92f, 0.92f, 0.88f};
+    ps2::Entity root = widgets.create_on_screen();
+    ps2::Entity crosshair = widgets.add(root, ps2::WidgetType::Image, "Crosshair");
+    widgets.set_anchor(crosshair, ps2::Anchor::Centre);
+    widgets.set_size(crosshair, crosshair_size, crosshair_size);
+    widgets.set_colour(crosshair, {bone.r, bone.g, bone.b, 0.6f});
+    prompt_text = widgets.add(root, ps2::WidgetType::Text, "Prompt");
+    widgets.set_anchor(prompt_text, ps2::Anchor::Centre);
+    widgets.set_position(prompt_text, 0.0f, 56.0f);
+    widgets.set_font(prompt_text, "", prompt_size);
+    widgets.set_colour(prompt_text, bone);
+    widgets.set_shadow(prompt_text, 2.0f, 2.0f);
 }
 
 void Hands::on_tick(float) {
@@ -53,7 +68,7 @@ std::string Hands::prompt_for(const std::optional<ps2::Hit>& hit) {
 void Hands::show_prompt(const std::string& prompt) {
     if (prompt == shown) return;
     shown = prompt;
-    widgets.set_text(hud, "Prompt", prompt.empty() ? "" : "[E] " + prompt);
+    widgets.set_text(prompt_text, prompt.empty() ? "" : "[E] " + prompt);
 }
 
 void Hands::pick_up(ps2::Entity thing) {

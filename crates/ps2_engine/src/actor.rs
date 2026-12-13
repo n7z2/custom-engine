@@ -439,6 +439,9 @@ pub(crate) enum Call<'a> {
     OverlapEnd(Entity),
     /// A timer of its own ran out, with the Rust function it calls (none for C++).
     Timer(TimerHandle, Option<&'a (dyn std::any::Any + Send + Sync)>),
+    /// A button it gave a function with `widgets.on_clicked` was clicked, with
+    /// that Rust function (none for C++).
+    Clicked(Entity, Option<&'a (dyn std::any::Any + Send + Sync)>),
 }
 
 /// Runs an event of the actor on `e`, from outside its own events (the engine's
@@ -476,6 +479,11 @@ fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
         Call::Timer(_, function) => {
             if let Some(function) = function.and_then(|f| f.downcast_ref::<TimerFunction<T>>()) {
                 function(actor, ctx);
+            }
+        }
+        Call::Clicked(button, function) => {
+            if let Some(function) = function.and_then(|f| f.downcast_ref::<crate::widget::ClickFunction<T>>()) {
+                function(actor, ctx, button);
             }
         }
     });
@@ -542,6 +550,9 @@ pub(crate) fn end_actor_with(world: &mut World, entity: Entity, driver: &Driver)
         (driver.call)(world, entity, Call::End);
     }
     world.resource_mut::<timers::Timers>().clear_for(entity);
+    if let Some(mut clicks) = world.get_resource_mut::<crate::widget::element::WidgetClicks>() {
+        clicks.clear_for(entity);
+    }
     if let Ok(mut entity) = world.get_entity_mut(entity) {
         match entity.take::<ActorCreated>() {
             // Also what the class is built on (Character...).

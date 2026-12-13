@@ -5,6 +5,60 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 47, widgets from code, part 1 of 5 (roadmap item 16)
+
+**Done** (plan in [Widgets](roadmap/UI.md), "Roadmap item 16 in parts", written this
+session: 1 elements and the `widgets` group, 2 screen widgets at the screen's size,
+3 in a level and on a camera, 4 the remaining looks and controls and the Apartment's
+widgets in C++, 5 the old designer and files removed)
+- **Decided** (UI.md and RENDERING.md 6): screen widgets are drawn at the screen's
+  own size, as Unreal draws UMG whatever `r.ScreenPercentage` is; only the 3D
+  picture gets big pixels. Built in part 2 (until then they're still drawn into
+  the 3D picture).
+- Engine `widget/element.rs`: each element made from code is an entity
+  (`WidgetElement`, `ElementOf` / `ElementChildren`, roots `ScreenRoot`); once a
+  frame a changed root is gathered into a `Widget` and drawn by the existing
+  builder (`ShownWidget`); text, visibility and a bar's value change in the drawn
+  nodes without drawing again. `WidgetPart` and `WidgetEvent` carry the element.
+  Everything made goes when Play stops.
+- `widgets` group (Rust, C API 13, C++ members, manual ActorContext.md "widgets"
+  with Unreal and Unity names): `create_on_screen(z_order)`, `add(parent,
+  WidgetType, name)`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`,
+  `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`,
+  `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`,
+  `set_columns`, `on_clicked(button, function)` (Rust `ClickFunction<T>` with the
+  button; C++ any `std::function`, the class event `on_clicked` in `Ps2Class`).
+  Types `WidgetType` (canvas, row, column, overlay, grid, scroll box, text, image,
+  box, button, progress bar, spacer), `Anchor`, `Align`, C++ `ps2::Colour`. The old
+  `widgets.set_text(widget, part, text)` for widget files is now `set_part_text`
+  (Keypad, Camcorder updated). Cpp.md, Widget.md, README, CODING.md updated.
+- Apartment: `Hands` makes its crosshair and prompt from code (fields
+  `prompt_size`, `crosshair_size` instead of `widget`); `hands.widget.ron` deleted.
+- Tests (Windows cargo): engine 152 (new: elements drawn, changed in place or drawn
+  again, removed, Stop; buttons call the Rust actor that made them), manual 4 (new:
+  the widgets examples), test_level 29 (new: test-only C++ class
+  `tests/cpp/Hud.cpp` through the C++ path: every setter, find, a text holding
+  nothing, clicks calling a lambda, remove; `prompt()` reads the new element),
+  editor 60.
+
+**Checked by eye** (`screenshots/`, game window 1280 x 720):
+`item16p1-hands.png` (the crosshair dot in the middle, no prompt with nothing in
+reach); `item16p1-prompt.png` (a copy of the level, not kept, with the player
+turned to the door and `reach` 20: "[E] Open" centred under the crosshair with its
+shadow, as the old widget file drew it, like a centred UMG text block).
+
+**Unverified**
+- By hand: clicking a code-made button with the real mouse (clicks only tested by
+  sending the event; nothing in the Apartment has one yet); the prompt in the
+  editor's Play; at a low render scale (unchanged this part: still drawn into the
+  3D picture). Not committed; `.claude/` left alone.
+
+**Next**
+- Item 16 part 2: screen widgets drawn at the screen's size (their own picture over
+  the 3D one in the game and in the editor's viewport; the mouse in its pixels).
+
+---
+
 ## 2026-12-13: Session 46, collision volumes (roadmap item 15 done)
 
 **Done** (one run; plan in [Game code](roadmap/GAME_CODE.md) 3)

@@ -7,9 +7,11 @@
 //! so write `ctx.tags()` again for the next one. Guide:
 //! `docs/manual/ActorContext.md`.
 
+use std::sync::Arc;
+
 use bevy::{ecs::component::Mutable, prelude::*};
 
-use super::{ActorContext, ActorCreated, ActorData, ActorRegistry, SpawnedInPlay, VhsFromPlay};
+use super::{Actor, ActorContext, ActorCreated, ActorData, ActorRegistry, SpawnedInPlay, VhsFromPlay};
 use crate::{
     character::{Character, Pawn},
     level::{clean_tags, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
@@ -21,7 +23,7 @@ use crate::{
     nav::{self, MoveResult},
     settings::{self, UserSettings, WindowMode},
     sound::{self, SoundPlace, SoundSource, Voice},
-    widget::{self, WidgetSpace},
+    widget::{self, element, Align, Anchor, ClickFunction, WidgetSpace, WidgetType},
 };
 
 macro_rules! groups {
@@ -47,7 +49,8 @@ groups! {
     events -> EventsGroup;
     /// Playing sounds, like Unreal's `UGameplayStatics` sound functions and `UAudioComponent`.
     sound -> SoundGroup;
-    /// Widgets over the player's view, like Unreal's `CreateWidget` and `UUserWidget`.
+    /// Widgets made from code over the player's view, like Unreal's
+    /// `CreateWidget` and building UMG widgets in C++.
     widgets -> WidgetsGroup;
     /// Where this and other objects are, how big, and what they're attached to,
     /// like Unreal's `AActor` transform functions.
@@ -155,11 +158,147 @@ impl WidgetsGroup<'_, '_> {
         widget::code::hide(self.ctx.ecs, widget);
     }
 
-    /// Puts `text` in the widget's text parts named `part`:
-    /// `ctx.widgets().set_text(camcorder, "Clock", "03:14:07")`. Nothing if the
-    /// widget is gone. Unreal: `UTextBlock::SetText`.
-    pub fn set_text(self, widget: Entity, part: &str, text: &str) {
+    /// Puts `text` in the text parts named `part` of a widget file shown with
+    /// [`WidgetsGroup::show`] or placed in the level:
+    /// `ctx.widgets().set_part_text(camcorder, "Clock", "03:14:07")`. Nothing if
+    /// the widget is gone. Unreal: `UTextBlock::SetText` on `GetWidgetFromName`.
+    pub fn set_part_text(self, widget: Entity, part: &str, text: &str) {
         widget::code::set_text(self.ctx.ecs, widget, part, text);
+    }
+
+    /// A new, empty root over the player's view, filling it, in front of those
+    /// with a lower `z_order`; its handle, to [`WidgetsGroup::add`] elements to.
+    /// It shows as soon as there's a player view and goes when play stops or
+    /// with [`WidgetsGroup::remove`]. Unreal: `CreateWidget` +
+    /// `UUserWidget::AddToViewport(ZOrder)`.
+    pub fn create_on_screen(self, z_order: i32) -> Entity {
+        element::create_on_screen(self.ctx.ecs, z_order)
+    }
+
+    /// A new element of type `kind` in `parent` (a root or another element),
+    /// after those already there; its handle. `name` is for
+    /// [`WidgetsGroup::find`] and the log. None if `parent` isn't an element or
+    /// can't hold others (text). Unreal: `UWidgetTree::ConstructWidget` +
+    /// `UPanelWidget::AddChild`.
+    pub fn add(self, parent: Entity, kind: WidgetType, name: &str) -> Option<Entity> {
+        element::add(self.ctx.ecs, parent, kind, name)
+    }
+
+    /// Takes an element away with everything in it; a root leaves the screen.
+    /// Nothing if it's gone. Unreal: `UWidget::RemoveFromParent`.
+    pub fn remove(self, element: Entity) {
+        element::remove(self.ctx.ecs, element);
+    }
+
+    /// The first element called `name`: `under` itself or one in it, parents
+    /// before their children. Unreal: `UUserWidget::GetWidgetFromName`.
+    pub fn find(self, under: Entity, name: &str) -> Option<Entity> {
+        element::find(self.ctx.ecs, under, name)
+    }
+
+    /// What a text element says. Unreal: `UTextBlock::SetText`.
+    pub fn set_text(self, element: Entity, text: &str) {
+        element::set_text(self.ctx.ecs, element, text);
+    }
+
+    /// Shows or hides an element and what's in it; hidden, it keeps its room.
+    /// Unreal: `UWidget::SetVisibility` (`Visible` / `Hidden`).
+    pub fn set_visible(self, element: Entity, visible: bool) {
+        element::set_visible(self.ctx.ecs, element, visible);
+    }
+
+    /// A text's colour, an image's tint, a box's background, a bar's fill, a
+    /// button's colour. Unreal: `SetColorAndOpacity`, `SetBrushColor`,
+    /// `SetFillColorAndOpacity`, `SetBackgroundColor`.
+    pub fn set_colour(self, element: Entity, colour: Color) {
+        element::set_colour(self.ctx.ecs, element, colour);
+    }
+
+    /// An image's picture, a file in `assets/`; "" for a plain block of its
+    /// colour. Unreal: `UImage::SetBrushFromTexture`.
+    pub fn set_image(self, element: Entity, image: &str) {
+        element::set_image(self.ctx.ecs, element, image);
+    }
+
+    /// How full a progress bar is, 0 to 1. Unreal: `UProgressBar::SetPercent`.
+    pub fn set_progress(self, element: Entity, value: f32) {
+        element::set_progress(self.ctx.ecs, element, value);
+    }
+
+    /// In a canvas: the point it's placed from, and its own matching point goes
+    /// there (`Anchor::Centre` centres it). Unreal: `UCanvasPanelSlot::SetAnchors`
+    /// with `SetAlignment` at the same point.
+    pub fn set_anchor(self, element: Entity, anchor: Anchor) {
+        element::set_layout(self.ctx.ecs, element, "set_anchor", |l| l.anchor = anchor);
+    }
+
+    /// In a canvas: moved from its anchor, in design pixels (of a 480-line
+    /// picture), `x` to the right and `y` down. Unreal: `UCanvasPanelSlot::SetPosition`.
+    pub fn set_position(self, element: Entity, x: f32, y: f32) {
+        element::set_layout(self.ctx.ecs, element, "set_position", |l| l.offset = [x, y]);
+    }
+
+    /// Its size in design pixels; 0 (or less) for as big as what it holds, each
+    /// way. Unreal: `UCanvasPanelSlot::SetSize` / `SetAutoSize`.
+    pub fn set_size(self, element: Entity, width: f32, height: f32) {
+        element::set_layout(self.ctx.ecs, element, "set_size", |l| {
+            (l.width, l.height) = (element::length(width), element::length(height));
+        });
+    }
+
+    /// Where it sits in a row, column, overlay, grid cell, box or button, across
+    /// and down; `Align::Fill` takes all the room (along a row or column, shared
+    /// with others that fill). Unreal: a slot's `SetHorizontalAlignment` /
+    /// `SetVerticalAlignment`, and `SetSize(Fill)` in a box.
+    pub fn set_alignment(self, element: Entity, across: Align, down: Align) {
+        element::set_layout(self.ctx.ecs, element, "set_alignment", |l| (l.align_h, l.align_v) = (across, down));
+    }
+
+    /// Room inside its edges, around what it holds, in design pixels. Unreal:
+    /// `UBorder::SetPadding`.
+    pub fn set_padding(self, element: Entity, left: f32, top: f32, right: f32, bottom: f32) {
+        element::set_layout(self.ctx.ecs, element, "set_padding", |l| l.padding = [left, top, right, bottom]);
+    }
+
+    /// Room between the elements of a row (`across`), column or scroll box
+    /// (`down`) or grid (both), in design pixels. Unreal has none (each slot's
+    /// padding).
+    pub fn set_gap(self, element: Entity, across: f32, down: f32) {
+        element::set_gap(self.ctx.ecs, element, across, down);
+    }
+
+    /// How many cells a grid's rows have, at least 1; its elements fill them in
+    /// the order they were added. Unreal: `UUniformGridPanel` slots' row and column.
+    pub fn set_columns(self, element: Entity, columns: u32) {
+        element::set_columns(self.ctx.ecs, element, columns);
+    }
+
+    /// A text's font, a `.ttf` or `.otf` file in `assets/` ("" for the
+    /// engine's own), and its height in design pixels (0 keeps it). Drawn without
+    /// smoothing. Unreal: `UTextBlock::SetFont`.
+    pub fn set_font(self, element: Entity, font: &str, size: f32) {
+        element::set_font(self.ctx.ecs, element, font, size);
+    }
+
+    /// A copy of a text behind it, moved by `x`, `y` design pixels, in `colour`;
+    /// a colour with no alpha takes it away. Unreal: `UTextBlock::SetShadowOffset`
+    /// + `SetShadowColorAndOpacity`.
+    pub fn set_shadow(self, element: Entity, x: f32, y: f32, colour: Color) {
+        element::set_shadow(self.ctx.ecs, element, x, y, colour);
+    }
+
+    /// Calls `function` of this actor, with the button, each time `button` is
+    /// clicked: `ctx.widgets().on_clicked(ok, Self::pressed)`. One function per
+    /// button and actor: another replaces it. Until the button or the actor
+    /// goes. Unreal: `UButton::OnClicked.AddDynamic`.
+    pub fn on_clicked<T: Actor>(self, button: Entity, function: ClickFunction<T>) {
+        let me = self.ctx.entity;
+        if self.ctx.get::<T>(me).is_none() {
+            let class = std::any::type_name::<T>();
+            self.ctx.log().warning(&format!("widgets.on_clicked: this actor isn't a {class}, so it has no such function"));
+            return;
+        }
+        element::bind_click(self.ctx.ecs, button, me, Some(Arc::new(function)));
     }
 }
 

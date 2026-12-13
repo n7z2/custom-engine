@@ -104,6 +104,8 @@ pub struct WidgetEvent {
     /// The control's name in the widget.
     pub part: String,
     pub says: WidgetSays,
+    /// The element game code made, if it was made from code (`widgets.add`).
+    pub element: Option<Entity>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,8 +221,8 @@ fn use_controls(
         if pointer.pressed && control.held != hovered {
             control.held = hovered;
         }
-        let (widget, name) = (control.widget, part.name.clone());
-        let says = move |says: WidgetSays| WidgetEvent { widget, part: name.clone(), says };
+        let (widget, name, element) = (control.widget, part.name.clone(), part.element);
+        let says = move |says: WidgetSays| WidgetEvent { widget, part: name.clone(), says, element };
         let Some(mut value) = value else {
             // A button.
             if pointer.released && control.held {
@@ -267,8 +269,8 @@ fn use_controls(
     let typed: Vec<KeyboardInput> = keys.read().filter(|k| k.state == ButtonState::Pressed).cloned().collect();
     if let Some((_, control, Some(mut value), part, ..)) = focus.0.and_then(|f| controls.get_mut(f).ok()) {
         if let (ControlKind::TextBox { look, .. }, WidgetValue::Text(text)) = (&control.kind, value.as_mut()) {
-            let (widget, name) = (control.widget, &part.name);
-            let says = |says: WidgetSays| WidgetEvent { widget, part: name.clone(), says };
+            let (widget, name, element) = (control.widget, &part.name, part.element);
+            let says = |says: WidgetSays| WidgetEvent { widget, part: name.clone(), says, element };
             let (changed, done) = type_into(text, look.max_length, &typed);
             if changed {
                 events.write(says(WidgetSays::Changed(WidgetValue::Text(text.clone()))));

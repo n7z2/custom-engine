@@ -129,6 +129,17 @@ struct UVec2 {
     constexpr bool operator!=(UVec2 o) const { return !(*this == o); }
 };
 
+/// A colour: red, green, blue and alpha, 0 to 1, as a colour picker shows them
+/// (sRGB). Unreal: FLinearColor (which is linear; this isn't).
+struct Colour {
+    float r = 1, g = 1, b = 1, a = 1;
+
+    constexpr Colour() = default;
+    constexpr Colour(float r, float g, float b, float a = 1.0f) : r(r), g(g), b(b), a(a) {}
+    constexpr bool operator==(Colour o) const { return r == o.r && g == o.g && b == o.b && a == o.a; }
+    constexpr bool operator!=(Colour o) const { return !(*this == o); }
+};
+
 // --- Objects -----------------------------------------------------------------
 
 /// An object in the level. False if there is none.
@@ -274,6 +285,60 @@ enum class WidgetSpace : uint32_t {
     Screen = PS2_SCREEN,
 };
 
+/// What widgets.add makes.
+enum class WidgetType : uint32_t {
+    /// Children placed freely, each by its anchor and position. Unreal: UCanvasPanel.
+    Canvas = PS2_WIDGET_CANVAS,
+    /// Children side by side. Unreal: UHorizontalBox.
+    Row = PS2_WIDGET_ROW,
+    /// Children one under the other. Unreal: UVerticalBox.
+    Column = PS2_WIDGET_COLUMN,
+    /// Children on top of each other, the last on top. Unreal: UOverlay.
+    Overlay = PS2_WIDGET_OVERLAY,
+    /// Children in rows of widgets.set_columns cells. Unreal: UUniformGridPanel.
+    Grid = PS2_WIDGET_GRID,
+    /// A column the mouse wheel scrolls when it doesn't fit. Unreal: UScrollBox.
+    ScrollBox = PS2_WIDGET_SCROLL_BOX,
+    /// Writing. Unreal: UTextBlock.
+    Text = PS2_WIDGET_TEXT,
+    /// A picture from assets/, or a plain block of its colour. Unreal: UImage.
+    Image = PS2_WIDGET_IMAGE,
+    /// A background behind what it holds. Unreal: UBorder.
+    Box = PS2_WIDGET_BOX,
+    /// Clicked with the mouse; holds what it shows. Unreal: UButton.
+    Button = PS2_WIDGET_BUTTON,
+    /// A bar filled from the left. Unreal: UProgressBar.
+    ProgressBar = PS2_WIDGET_PROGRESS_BAR,
+    /// Empty room of its size. Unreal: USpacer.
+    Spacer = PS2_WIDGET_SPACER,
+};
+
+/// The point of a canvas an element is placed from; the element's own matching
+/// point goes there. Unreal: the canvas slot's anchor presets.
+enum class Anchor : uint32_t {
+    TopLeft = PS2_ANCHOR_TOP_LEFT,
+    Top = PS2_ANCHOR_TOP,
+    TopRight = PS2_ANCHOR_TOP_RIGHT,
+    Left = PS2_ANCHOR_LEFT,
+    Centre = PS2_ANCHOR_CENTRE,
+    Right = PS2_ANCHOR_RIGHT,
+    BottomLeft = PS2_ANCHOR_BOTTOM_LEFT,
+    Bottom = PS2_ANCHOR_BOTTOM,
+    BottomRight = PS2_ANCHOR_BOTTOM_RIGHT,
+    /// Covers the whole canvas.
+    Stretch = PS2_ANCHOR_STRETCH,
+};
+
+/// Where along a side, for widgets.set_alignment. Unreal: EHorizontalAlignment,
+/// EVerticalAlignment.
+enum class Align : uint32_t {
+    Start = PS2_ALIGN_START,
+    Centre = PS2_ALIGN_CENTRE,
+    End = PS2_ALIGN_END,
+    /// The whole side.
+    Fill = PS2_ALIGN_FILL,
+};
+
 /// How surfaces are drawn (Unreal: view modes).
 enum class DrawMode : uint32_t {
     Lit = 0,
@@ -394,7 +459,9 @@ public:
     void fade_out(Entity what, float seconds) { api().sound_fade_out(ctx(), what.bits(), seconds); }
 };
 
-/// `widgets`: widget files over the player's view. Unreal: CreateWidget, UUserWidget.
+/// `widgets`: the interface, made from code element by element over the
+/// player's view, and widget files. Sizes are in design pixels, of a 480-line
+/// picture. Unreal: CreateWidget, building UMG widgets in C++.
 class WidgetsGroup : public detail::Group {
 public:
     using Group::Group;
@@ -405,10 +472,96 @@ public:
     }
     /// Unreal: RemoveFromParent.
     void hide(Entity widget) { api().widgets_hide(ctx(), widget.bits()); }
-    /// Puts text in the widget's text parts named `part`. Unreal: UTextBlock::SetText.
-    void set_text(Entity widget, const std::string& part, const std::string& text) {
-        api().widgets_set_text(ctx(), widget.bits(), part.c_str(), text.c_str());
+    /// Puts text in the text parts named `part` of a widget file. Unreal:
+    /// UTextBlock::SetText on GetWidgetFromName.
+    void set_part_text(Entity widget, const std::string& part, const std::string& text) {
+        api().widgets_set_part_text(ctx(), widget.bits(), part.c_str(), text.c_str());
     }
+
+    /// A new, empty root over the player's view, in front of those with a lower
+    /// z_order; until remove or play stops. Unreal: CreateWidget + AddToViewport.
+    Entity create_on_screen(int z_order = 0) { return Entity(api().widgets_create_on_screen(ctx(), z_order)); }
+    /// A new element in `parent`, after those already there; false if `parent`
+    /// can't hold one. Unreal: ConstructWidget + AddChild.
+    Entity add(Entity parent, WidgetType type, const std::string& name) {
+        return Entity(api().widgets_add(ctx(), parent.bits(), static_cast<uint32_t>(type), name.c_str()));
+    }
+    /// Takes it away with everything in it. Unreal: RemoveFromParent.
+    void remove(Entity element) { api().widgets_remove(ctx(), element.bits()); }
+    /// `under` itself or the first element in it called `name`. Unreal: GetWidgetFromName.
+    Entity find(Entity under, const std::string& name) const {
+        return Entity(api().widgets_find(ctx(), under.bits(), name.c_str()));
+    }
+    /// Unreal: UTextBlock::SetText.
+    void set_text(Entity element, const std::string& text) {
+        api().widgets_set_text(ctx(), element.bits(), text.c_str());
+    }
+    /// Hidden, it keeps its room. Unreal: SetVisibility.
+    void set_visible(Entity element, bool visible) { api().widgets_set_visible(ctx(), element.bits(), visible); }
+    /// A text's colour, an image's tint, a box's background, a bar's fill, a
+    /// button's colour. Unreal: SetColorAndOpacity, SetBrushColor...
+    void set_colour(Entity element, Colour colour) {
+        api().widgets_set_colour(ctx(), element.bits(), {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// A file in assets/, or "" for a plain block. Unreal: UImage::SetBrushFromTexture.
+    void set_image(Entity element, const std::string& image) {
+        api().widgets_set_image(ctx(), element.bits(), image.c_str());
+    }
+    /// 0 to 1. Unreal: UProgressBar::SetPercent.
+    void set_progress(Entity element, float value) { api().widgets_set_progress(ctx(), element.bits(), value); }
+    /// In a canvas. Unreal: UCanvasPanelSlot::SetAnchors + SetAlignment.
+    void set_anchor(Entity element, Anchor anchor) {
+        api().widgets_set_anchor(ctx(), element.bits(), static_cast<uint32_t>(anchor));
+    }
+    /// From its anchor, x right and y down. Unreal: UCanvasPanelSlot::SetPosition.
+    void set_position(Entity element, float x, float y) { api().widgets_set_position(ctx(), element.bits(), x, y); }
+    /// 0 for as big as what it holds. Unreal: UCanvasPanelSlot::SetSize, SetAutoSize.
+    void set_size(Entity element, float width, float height) {
+        api().widgets_set_size(ctx(), element.bits(), width, height);
+    }
+    /// In a row, column, overlay, grid, box or button. Unreal: a slot's
+    /// SetHorizontalAlignment, SetVerticalAlignment.
+    void set_alignment(Entity element, Align across, Align down) {
+        api().widgets_set_alignment(ctx(), element.bits(), static_cast<uint32_t>(across), static_cast<uint32_t>(down));
+    }
+    /// Room inside its edges. Unreal: UBorder::SetPadding.
+    void set_padding(Entity element, float left, float top, float right, float bottom) {
+        api().widgets_set_padding(ctx(), element.bits(), left, top, right, bottom);
+    }
+    /// Room between the elements of a row, column, scroll box or grid.
+    void set_gap(Entity element, float across, float down) { api().widgets_set_gap(ctx(), element.bits(), across, down); }
+    /// Cells in a grid's rows. Unreal: UUniformGridPanel's rows and columns.
+    void set_columns(Entity element, uint32_t columns) { api().widgets_set_columns(ctx(), element.bits(), columns); }
+    /// A font file in assets/ ("" for the engine's own) and its size (0 keeps
+    /// it). Unreal: UTextBlock::SetFont.
+    void set_font(Entity element, const std::string& font, float size = 0.0f) {
+        api().widgets_set_font(ctx(), element.bits(), font.c_str(), size);
+    }
+    /// A copy behind it, moved by x, y; alpha 0 takes it away. Unreal:
+    /// SetShadowOffset + SetShadowColorAndOpacity.
+    void set_shadow(Entity element, float x, float y, Colour colour = {0.0f, 0.0f, 0.0f, 0.8f}) {
+        api().widgets_set_shadow(ctx(), element.bits(), x, y, {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// Calls `function` each time `button` is clicked, until it or this actor
+    /// goes; another replaces it. Unreal: UButton::OnClicked.AddDynamic.
+    void on_clicked(Entity button, std::function<void()> function) {
+        if (api().widgets_on_clicked(ctx(), button.bits()) && function) clicks_[button.bits()] = std::move(function);
+    }
+
+private:
+    template <class>
+    friend struct detail::Class;
+
+    /// The engine says the button was clicked.
+    void clicked(uint64_t button) {
+        auto found = clicks_.find(button);
+        if (found == clicks_.end()) return;
+        // A copy: the function may remove the button or set another.
+        std::function<void()> function = found->second;
+        function();
+    }
+
+    std::map<uint64_t, std::function<void()>> clicks_;
 };
 
 /// `transform`: where this and other objects are, how big, what they're
@@ -1002,6 +1155,9 @@ struct Class {
     static void on_overlap_end(void* o, Ps2Context* c, Ps2Entity other) {
         event(o, c, [other](Actor& a) { a.on_overlap_end(Entity(other)); });
     }
+    static void on_clicked(void* o, Ps2Context* c, Ps2Entity button) {
+        event(o, c, [button](Actor& a) { a.widgets.clicked(button); });
+    }
 
     static const Ps2Class* table(const char* name) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from ps2::Actor");
@@ -1014,7 +1170,7 @@ struct Class {
             T::base,
             create, destroy, get_field, set_field,
             on_begin, on_tick, on_event, on_end, on_move_done, on_timer,
-            on_overlap_begin, on_overlap_end,
+            on_overlap_begin, on_overlap_end, on_clicked,
         };
         return &t;
     }

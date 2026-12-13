@@ -2,8 +2,8 @@
 #include <ps2/actor.hpp>
 
 /// The player's hands: what E does with what the player looks at, chosen by its
-/// tags. Attach it to the Player. Shows `widget` over the view, with the
-/// crosshair and "[E] ..." in its text part "Prompt".
+/// tags. Attach it to the Player. Makes its own widget over the view from code:
+/// a crosshair in the middle and "[E] ..." under it (the text element "Prompt").
 ///
 /// - "Pickup": picked up and held in front of the view, attached to it, until E
 ///   puts it down on a surface facing up with room for it.
@@ -12,13 +12,16 @@
 ///
 /// Written from general engine functions (camera.view_point, physics.cast_ray,
 /// tags, camera.object, transform.attach, bounds_of, physics.overlap_box,
-/// set_collision_enabled, widgets): the engine has no E of its own.
+/// set_collision_enabled, widgets.create_on_screen / add / set_text): the engine
+/// has no E of its own.
 class Hands : public ps2::Actor {
 public:
     /// How far away things can be used, in metres.
     float reach = 2.5f;
-    /// The crosshair and prompt, a widget file.
-    std::string widget = "widgets/hands.widget.ron";
+    /// The prompt's height in design pixels (of a 480-line picture), and the
+    /// crosshair's side.
+    float prompt_size = 22.0f;
+    float crosshair_size = 3.0f;
     /// Where a held thing is: metres in front of the eyes, and below them.
     float hold_distance = 0.55f;
     float hold_below = 0.2f;
@@ -30,7 +33,8 @@ public:
 
     static void fields(ps2::Fields<Hands>& f) {
         f.add("reach", &Hands::reach);
-        f.add("widget", &Hands::widget);
+        f.add("prompt_size", &Hands::prompt_size);
+        f.add("crosshair_size", &Hands::crosshair_size);
         f.add("hold_distance", &Hands::hold_distance);
         f.add("hold_below", &Hands::hold_below);
         f.add("put_down_lift", &Hands::put_down_lift);
@@ -42,7 +46,8 @@ public:
     void on_tick(float dt) override;
 
 private:
-    ps2::Entity hud;
+    /// The text element saying what E does.
+    ps2::Entity prompt_text;
     std::string shown;
     /// What's carried and how it lay before: its turn, the box it fills from its
     /// origin, and where it would go down now.
@@ -56,6 +61,8 @@ private:
     std::optional<ps2::Hit> look_at();
     /// What E would do now, "" for nothing.
     std::string prompt_for(const std::optional<ps2::Hit>& hit);
+    /// The crosshair and the prompt, over the player's view.
+    void make_widget();
     void show_prompt(const std::string& prompt);
     void pick_up(ps2::Entity thing);
     /// Room for what's held, standing on what was hit: sets put_down_at.

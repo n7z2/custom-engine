@@ -27,12 +27,12 @@ use crate::{
     render::draw_mode::{DrawMode, ShowFlag},
     settings::WindowMode,
     volume::CollisionVolume,
-    widget::WidgetSpace,
+    widget::{Align, Anchor, WidgetSpace, WidgetType},
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 12;
+pub const PS2_API_VERSION: u32 = 13;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -51,6 +51,22 @@ pub struct Ps2Quat {
     pub y: f32,
     pub z: f32,
     pub w: f32,
+}
+
+/// A colour: red, green, blue and alpha, 0 to 1, as a colour picker shows them (sRGB).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ps2Colour {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl From<Ps2Colour> for Color {
+    fn from(c: Ps2Colour) -> Self {
+        Color::srgba(c.r, c.g, c.b, c.a)
+    }
 }
 
 /// A size in pixels, such as a screen resolution.
@@ -233,6 +249,8 @@ pub struct Ps2Class {
     pub on_overlap_begin: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
     /// Something left it.
     pub on_overlap_end: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
+    /// A button it called `widgets_on_clicked` for was clicked: that button.
+    pub on_clicked: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
 }
 
 // SAFETY: class and field tables are constant data and functions, never
@@ -273,7 +291,37 @@ pub struct Ps2Api {
     /// `space`: 0 the player's view ([`WidgetSpace::Screen`]).
     pub widgets_show: extern "C" fn(Ctx, Text, u32) -> u64,
     pub widgets_hide: extern "C" fn(Ctx, u64),
-    pub widgets_set_text: extern "C" fn(Ctx, u64, Text, Text),
+    /// Widget, part, text.
+    pub widgets_set_part_text: extern "C" fn(Ctx, u64, Text, Text),
+    /// Z order; the root.
+    pub widgets_create_on_screen: extern "C" fn(Ctx, i32) -> u64,
+    /// Parent, [`WidgetType`] as a number (`PS2_WIDGET_*`), name; 0 if it can't.
+    pub widgets_add: extern "C" fn(Ctx, u64, u32, Text) -> u64,
+    pub widgets_remove: extern "C" fn(Ctx, u64),
+    /// Under, name; 0 if there's none.
+    pub widgets_find: extern "C" fn(Ctx, u64, Text) -> u64,
+    pub widgets_set_text: extern "C" fn(Ctx, u64, Text),
+    pub widgets_set_visible: extern "C" fn(Ctx, u64, bool),
+    pub widgets_set_colour: extern "C" fn(Ctx, u64, Ps2Colour),
+    pub widgets_set_image: extern "C" fn(Ctx, u64, Text),
+    pub widgets_set_progress: extern "C" fn(Ctx, u64, f32),
+    /// [`Anchor`] as a number (`PS2_ANCHOR_*`); one it doesn't know is left alone.
+    pub widgets_set_anchor: extern "C" fn(Ctx, u64, u32),
+    pub widgets_set_position: extern "C" fn(Ctx, u64, f32, f32),
+    pub widgets_set_size: extern "C" fn(Ctx, u64, f32, f32),
+    /// Across, down: [`Align`] as numbers (`PS2_ALIGN_*`).
+    pub widgets_set_alignment: extern "C" fn(Ctx, u64, u32, u32),
+    /// Left, top, right, bottom.
+    pub widgets_set_padding: extern "C" fn(Ctx, u64, f32, f32, f32, f32),
+    pub widgets_set_gap: extern "C" fn(Ctx, u64, f32, f32),
+    pub widgets_set_columns: extern "C" fn(Ctx, u64, u32),
+    /// Font file, size.
+    pub widgets_set_font: extern "C" fn(Ctx, u64, Text, f32),
+    /// X, y, colour.
+    pub widgets_set_shadow: extern "C" fn(Ctx, u64, f32, f32, Ps2Colour),
+    /// The class's `on_clicked` gets the button when it's clicked; false if it
+    /// isn't a button.
+    pub widgets_on_clicked: extern "C" fn(Ctx, u64) -> bool,
     /// Fills `out` and gives true if the object is there.
     pub transform_get_of: extern "C" fn(Ctx, u64, *mut Ps2Transform) -> bool,
     pub transform_set_of: extern "C" fn(Ctx, u64, Ps2Transform) -> bool,
@@ -504,8 +552,74 @@ extern "C" fn api_widgets_show(ctx: Ctx, widget: Text, space: u32) -> u64 {
 extern "C" fn api_widgets_hide(ctx: Ctx, widget: u64) {
     with(ctx, |ctx| entity(widget).map(|w| ctx.widgets().hide(w)));
 }
-extern "C" fn api_widgets_set_text(ctx: Ctx, widget: u64, part: Text, value: Text) {
-    with(ctx, |ctx| entity(widget).map(|w| ctx.widgets().set_text(w, text(part), text(value))));
+extern "C" fn api_widgets_set_part_text(ctx: Ctx, widget: u64, part: Text, value: Text) {
+    with(ctx, |ctx| entity(widget).map(|w| ctx.widgets().set_part_text(w, text(part), text(value))));
+}
+extern "C" fn api_widgets_create_on_screen(ctx: Ctx, z_order: i32) -> u64 {
+    with(ctx, |ctx| ctx.widgets().create_on_screen(z_order).to_bits())
+}
+extern "C" fn api_widgets_add(ctx: Ctx, parent: u64, kind: u32, name: Text) -> u64 {
+    let Some(kind) = WidgetType::from_index(kind) else {
+        warn!("widgets.add: no widget type {kind}");
+        return 0;
+    };
+    with(ctx, |ctx| bits(entity(parent).and_then(|p| ctx.widgets().add(p, kind, text(name)))))
+}
+extern "C" fn api_widgets_remove(ctx: Ctx, element: u64) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().remove(e)));
+}
+extern "C" fn api_widgets_find(ctx: Ctx, under: u64, name: Text) -> u64 {
+    with(ctx, |ctx| bits(entity(under).and_then(|u| ctx.widgets().find(u, text(name)))))
+}
+extern "C" fn api_widgets_set_text(ctx: Ctx, element: u64, value: Text) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_text(e, text(value))));
+}
+extern "C" fn api_widgets_set_visible(ctx: Ctx, element: u64, visible: bool) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_visible(e, visible)));
+}
+extern "C" fn api_widgets_set_colour(ctx: Ctx, element: u64, colour: Ps2Colour) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_colour(e, colour.into())));
+}
+extern "C" fn api_widgets_set_image(ctx: Ctx, element: u64, image: Text) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_image(e, text(image))));
+}
+extern "C" fn api_widgets_set_progress(ctx: Ctx, element: u64, value: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_progress(e, value)));
+}
+extern "C" fn api_widgets_set_anchor(ctx: Ctx, element: u64, anchor: u32) {
+    let Some(anchor) = Anchor::from_index(anchor) else { return };
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_anchor(e, anchor)));
+}
+extern "C" fn api_widgets_set_position(ctx: Ctx, element: u64, x: f32, y: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_position(e, x, y)));
+}
+extern "C" fn api_widgets_set_size(ctx: Ctx, element: u64, width: f32, height: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_size(e, width, height)));
+}
+extern "C" fn api_widgets_set_alignment(ctx: Ctx, element: u64, across: u32, down: u32) {
+    let (Some(across), Some(down)) = (Align::from_index(across), Align::from_index(down)) else { return };
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_alignment(e, across, down)));
+}
+extern "C" fn api_widgets_set_padding(ctx: Ctx, element: u64, left: f32, top: f32, right: f32, bottom: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_padding(e, left, top, right, bottom)));
+}
+extern "C" fn api_widgets_set_gap(ctx: Ctx, element: u64, across: f32, down: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_gap(e, across, down)));
+}
+extern "C" fn api_widgets_set_columns(ctx: Ctx, element: u64, columns: u32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_columns(e, columns)));
+}
+extern "C" fn api_widgets_set_font(ctx: Ctx, element: u64, font: Text, size: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_font(e, text(font), size)));
+}
+extern "C" fn api_widgets_set_shadow(ctx: Ctx, element: u64, x: f32, y: f32, colour: Ps2Colour) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_shadow(e, x, y, colour.into())));
+}
+extern "C" fn api_widgets_on_clicked(ctx: Ctx, button: u64) -> bool {
+    with(ctx, |ctx| {
+        let me = ctx.me();
+        entity(button).is_some_and(|b| crate::widget::element::bind_click(ctx.ecs, b, me, None))
+    })
 }
 
 // transform
@@ -785,7 +899,26 @@ static API: Ps2Api = Ps2Api {
     sound_fade_out: api_sound_fade_out,
     widgets_show: api_widgets_show,
     widgets_hide: api_widgets_hide,
+    widgets_set_part_text: api_widgets_set_part_text,
+    widgets_create_on_screen: api_widgets_create_on_screen,
+    widgets_add: api_widgets_add,
+    widgets_remove: api_widgets_remove,
+    widgets_find: api_widgets_find,
     widgets_set_text: api_widgets_set_text,
+    widgets_set_visible: api_widgets_set_visible,
+    widgets_set_colour: api_widgets_set_colour,
+    widgets_set_image: api_widgets_set_image,
+    widgets_set_progress: api_widgets_set_progress,
+    widgets_set_anchor: api_widgets_set_anchor,
+    widgets_set_position: api_widgets_set_position,
+    widgets_set_size: api_widgets_set_size,
+    widgets_set_alignment: api_widgets_set_alignment,
+    widgets_set_padding: api_widgets_set_padding,
+    widgets_set_gap: api_widgets_set_gap,
+    widgets_set_columns: api_widgets_set_columns,
+    widgets_set_font: api_widgets_set_font,
+    widgets_set_shadow: api_widgets_set_shadow,
+    widgets_on_clicked: api_widgets_on_clicked,
     transform_get_of: api_transform_get_of,
     transform_set_of: api_transform_set_of,
     transform_distance_to: api_transform_distance_to,
@@ -907,6 +1040,7 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
         Call::Timer(handle, _) => (class.on_timer)(ptr, ctx, handle.0),
         Call::OverlapBegin(other) => (class.on_overlap_begin)(ptr, ctx, other.to_bits()),
         Call::OverlapEnd(other) => (class.on_overlap_end)(ptr, ctx, other.to_bits()),
+        Call::Clicked(button, _) => (class.on_clicked)(ptr, ctx, button.to_bits()),
     }
 }
 
@@ -1194,6 +1328,7 @@ mod tests {
         on_timer,
         on_overlap_begin: on_other,
         on_overlap_end: on_other,
+        on_clicked: on_other,
     };
 
     /// The same class built on Pawn instead.

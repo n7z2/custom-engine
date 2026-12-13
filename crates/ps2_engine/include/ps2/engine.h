@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 12
+#define PS2_API_VERSION 13
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -72,6 +72,46 @@ enum { PS2_WINDOWED = 0, PS2_BORDERLESS = 1, PS2_FULLSCREEN = 2 };
 /* Where widgets_show shows a widget. */
 enum { PS2_SCREEN = 0 };
 
+/* What widgets_add makes (Unreal: UCanvasPanel, UHorizontalBox, UVerticalBox,
+   UOverlay, UUniformGridPanel, UScrollBox, UTextBlock, UImage, UBorder,
+   UButton, UProgressBar, USpacer). */
+enum {
+    PS2_WIDGET_CANVAS = 0,
+    PS2_WIDGET_ROW = 1,
+    PS2_WIDGET_COLUMN = 2,
+    PS2_WIDGET_OVERLAY = 3,
+    PS2_WIDGET_GRID = 4,
+    PS2_WIDGET_SCROLL_BOX = 5,
+    PS2_WIDGET_TEXT = 6,
+    PS2_WIDGET_IMAGE = 7,
+    PS2_WIDGET_BOX = 8,
+    PS2_WIDGET_BUTTON = 9,
+    PS2_WIDGET_PROGRESS_BAR = 10,
+    PS2_WIDGET_SPACER = 11
+};
+
+/* Where in a canvas an element is placed from, for widgets_set_anchor. */
+enum {
+    PS2_ANCHOR_TOP_LEFT = 0,
+    PS2_ANCHOR_TOP = 1,
+    PS2_ANCHOR_TOP_RIGHT = 2,
+    PS2_ANCHOR_LEFT = 3,
+    PS2_ANCHOR_CENTRE = 4,
+    PS2_ANCHOR_RIGHT = 5,
+    PS2_ANCHOR_BOTTOM_LEFT = 6,
+    PS2_ANCHOR_BOTTOM = 7,
+    PS2_ANCHOR_BOTTOM_RIGHT = 8,
+    PS2_ANCHOR_STRETCH = 9
+};
+
+/* Where along a side, for widgets_set_alignment. */
+enum { PS2_ALIGN_START = 0, PS2_ALIGN_CENTRE = 1, PS2_ALIGN_END = 2, PS2_ALIGN_FILL = 3 };
+
+/* A colour: red, green, blue, alpha, 0 to 1, as a colour picker shows them (sRGB). */
+typedef struct Ps2Colour {
+    float r, g, b, a;
+} Ps2Colour;
+
 enum { PS2_FLOAT = 0, PS2_INT = 1, PS2_BOOL = 2, PS2_TEXT = 3 };
 
 typedef struct Ps2Field {
@@ -122,7 +162,37 @@ struct Ps2Api {
     /* A widget file over the player's view (space PS2_SCREEN); its handle. */
     Ps2Entity (*widgets_show)(void*, const char* widget, uint32_t space);
     void (*widgets_hide)(void*, Ps2Entity widget);
-    void (*widgets_set_text)(void*, Ps2Entity widget, const char* part, const char* text);
+    void (*widgets_set_part_text)(void*, Ps2Entity widget, const char* part, const char* text);
+    /* Widgets made from code. A new root over the player's view. */
+    Ps2Entity (*widgets_create_on_screen)(void*, int32_t z_order);
+    /* A new element (PS2_WIDGET_*) in `parent`, last; 0 if it can't hold one. */
+    Ps2Entity (*widgets_add)(void*, Ps2Entity parent, uint32_t type, const char* name);
+    void (*widgets_remove)(void*, Ps2Entity element);
+    /* `under` itself or the first element in it called `name`; 0 if none. */
+    Ps2Entity (*widgets_find)(void*, Ps2Entity under, const char* name);
+    void (*widgets_set_text)(void*, Ps2Entity element, const char* text);
+    void (*widgets_set_visible)(void*, Ps2Entity element, bool visible);
+    void (*widgets_set_colour)(void*, Ps2Entity element, Ps2Colour colour);
+    void (*widgets_set_image)(void*, Ps2Entity element, const char* image);
+    void (*widgets_set_progress)(void*, Ps2Entity element, float value);
+    /* PS2_ANCHOR_*. */
+    void (*widgets_set_anchor)(void*, Ps2Entity element, uint32_t anchor);
+    /* Design pixels (of a 480-line picture). */
+    void (*widgets_set_position)(void*, Ps2Entity element, float x, float y);
+    /* 0 for as big as what it holds. */
+    void (*widgets_set_size)(void*, Ps2Entity element, float width, float height);
+    /* PS2_ALIGN_*. */
+    void (*widgets_set_alignment)(void*, Ps2Entity element, uint32_t across, uint32_t down);
+    void (*widgets_set_padding)(void*, Ps2Entity element, float left, float top, float right, float bottom);
+    void (*widgets_set_gap)(void*, Ps2Entity element, float across, float down);
+    void (*widgets_set_columns)(void*, Ps2Entity element, uint32_t columns);
+    /* A font file in assets/ ("" for the engine's own), its size (0 keeps it). */
+    void (*widgets_set_font)(void*, Ps2Entity element, const char* font, float size);
+    /* Alpha 0 takes it away. */
+    void (*widgets_set_shadow)(void*, Ps2Entity element, float x, float y, Ps2Colour colour);
+    /* The class's on_clicked gets the button each time it's clicked; false if
+       it isn't a button. */
+    bool (*widgets_on_clicked)(void*, Ps2Entity button);
 
     /* Fills `out` (may be NULL); false if the object is gone. */
     bool (*transform_get_of)(void*, Ps2Entity of, Ps2Transform* out);
@@ -283,6 +353,8 @@ typedef struct Ps2Class {
     /* Something came into its object's collision volume, or left it. */
     void (*on_overlap_begin)(void* object, Ps2Context* ctx, Ps2Entity other);
     void (*on_overlap_end)(void* object, Ps2Context* ctx, Ps2Entity other);
+    /* A button it called widgets_on_clicked for was clicked. */
+    void (*on_clicked)(void* object, Ps2Context* ctx, Ps2Entity button);
 } Ps2Class;
 
 #ifdef __cplusplus

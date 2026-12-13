@@ -382,7 +382,7 @@ mod tests {
             (WidgetSays::Changed(WidgetValue::Checked(false)), "Unchecked Key1"),
         ];
         for (says, name) in says {
-            app.world_mut().send_event(WidgetEvent { widget, part: "Key1".into(), says });
+            app.world_mut().send_event(WidgetEvent { widget, part: "Key1".into(), says, element: None });
             let mut arrived = false;
             for _ in 0..3 {
                 app.update();

@@ -8,6 +8,12 @@ Panels hold other elements and lay them out. The other elements show something.
 
 **Unity:** a Canvas with UI elements, saved as a prefab · **Unreal:** a UMG Widget Blueprint
 
+> **Going away (roadmap item 16):** game code now makes its widgets itself, element
+> by element, in Rust and C++: see [`widgets`](ActorContext.md#widgets)
+> (`create_on_screen`, `add`, `set_text`, `on_clicked`...). Widget files, the
+> Widget Designer and this page's functions are removed once the Apartment no longer
+> uses them.
+>
 > Make and change widgets in the editor's **Widget Designer**: double-click a widget
 > in the Content Browser, or use **New widget** there.
 >
@@ -283,9 +289,9 @@ its place in the list.
 ### Shown from game code
 
 A class can show one itself with [`ctx.widgets().show`](ActorContext.md#widgetsshow),
-which gives a handle, change its text with `ctx.widgets().set_text(handle, "Clock", text)`,
+which gives a handle, change its text with `ctx.widgets().set_part_text(handle, "Clock", text)`,
 and take it away with `ctx.widgets().hide(handle)`; in [C++](Cpp.md) `widgets.show`,
-`widgets.set_text` and `widgets.hide`. These
+`widgets.set_part_text` and `widgets.hide`. These
 are drawn in front of World Settings' widgets, and go when you stop. The handle is
 an entity with `CodeWidget` (its file and order) and, once text is set,
 `WidgetTexts` (part name and text), which are put back each time it's built again.
