@@ -10,8 +10,10 @@ Three layers, each built on the one before, like in Unreal:
 | `Character` | A pawn with a capsule that walks, climbs steps, jumps and pushes props | `ACharacter` + `UCharacterMovementComponent` | `CharacterController` |
 | `PlayerController` | Reads keyboard and mouse into a pawn, holds the camera | `APlayerController` | |
 
-A monster is a class that requires `Character`; it then walks with
-[`ctx.walk`](ActorContext.md#walk) or by setting its `Pawn`.
+A monster is a class that requires `Character` (C++: `class Stalker : public
+ps2::Character`); it then walks with [`walk`](ActorContext.md#walk) or by setting
+its `Pawn`. A class that requires only `Pawn` (C++: `ps2::Pawn`) is told where to
+go but moves by your own code.
 
 ```rust
 #[derive(Component, Default, Serialize, Deserialize)]
@@ -20,12 +22,12 @@ A monster is a class that requires `Character`; it then walks with
 pub struct Stalker { /* … */ }
 ```
 
-Change settings in `begin_play` or any time with
-[`ctx.get_mut`](ActorContext.md#get_mut):
+Change settings in `on_begin` or any time with
+[`ctx.components().get_mut`](ActorContext.md#componentsget_mut):
 
 ```rust
-let me = ctx.entity();
-if let Some(mut character) = ctx.get_mut::<Character>(me) {
+let me = ctx.me();
+if let Some(mut character) = ctx.components().get_mut::<Character>(me) {
     character.walk_speed = 4.0;
 }
 ```
@@ -45,8 +47,8 @@ own code) carries it out.
 
 **Example**
 ```rust
-let me = ctx.entity();
-if let Some(mut pawn) = ctx.get_mut::<Pawn>(me) {
+let me = ctx.me();
+if let Some(mut pawn) = ctx.components().get_mut::<Pawn>(me) {
     pawn.run = true;
     pawn.jump = true;
 }
@@ -66,7 +68,7 @@ Requires `Pawn`. All sizes in metres, speeds in metres per second.
 | `turn_speed` | `f32` | How fast it turns to face where it walks |
 | `radius` | `f32` | Of the capsule |
 | `height` | `f32` | Of the capsule |
-| `eye_height` | `f32` | Where it sees from, for [`can_see`](ActorContext.md#can_see) |
+| `eye_height` | `f32` | Where it sees from, for [`can_see`](ActorContext.md#can_see) and the player's view |
 | `step_height` | `f32` | Tallest ledge walked up without jumping |
 | `max_slope_degrees` | `f32` | Steeper is a wall |
 | `jump_height` | `f32` | |
@@ -79,7 +81,7 @@ Requires `Pawn`. All sizes in metres, speeds in metres per second.
 ## PlayerController
 
 Marks the character the player controls; there's one, the **Player** object
-placed in the level. Find it with [`ctx.player()`](ActorContext.md#player).
+placed in the level. Find it with [`ctx.world().player_pawn()`](ActorContext.md#worldplayer_pawn).
 
 | Field | Type | What it does |
 |---|---|---|
@@ -90,8 +92,8 @@ placed in the level. Find it with [`ctx.player()`](ActorContext.md#player).
 
 **Example**
 ```rust
-if let Some(player) = ctx.player() {
-    if let Some(mut controller) = ctx.get_mut::<PlayerController>(player) {
+if let Some(player) = ctx.world().player_pawn() {
+    if let Some(mut controller) = ctx.components().get_mut::<PlayerController>(player) {
         controller.view = ViewMode::ThirdPerson;
     }
 }

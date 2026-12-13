@@ -1,26 +1,28 @@
-// Game code in C++: actor classes, in the style of Unreal. Guide: docs/manual/Cpp.md.
+// Game code in C++: actor classes, in the style of Unreal C++. Guide: docs/manual/Cpp.md.
 //
-// A class derives from ps2::Actor, overrides the callbacks it needs, and lists
-// the fields the editor shows:
+// A class derives from ps2::Actor (or ps2::Pawn, ps2::Character), overrides the
+// events it needs, calls the engine through its members grouped by system
+// (transform, tags, sound, world...), and lists the fields the editor shows:
 //
 //     class Lamp : public ps2::Actor {
 //     public:
 //         float brightness = 1.0f;
 //         static void fields(ps2::Fields<Lamp>& f) { f.add("brightness", &Lamp::brightness); }
-//         void tick(ps2::Context& ctx) override { ... }
+//         void on_tick(float dt) override { if (input.just_pressed("L")) ... }
 //     };
 //
 // and the game lists its classes once, in one .cpp file:
 //
 //     PS2_GAME_CLASSES(PS2_CLASS(Lamp), PS2_CLASS(Door))
 //
-// The functions have the same names as the Rust ones in docs/manual.
+// The groups and functions have the same names as the Rust ones in docs/manual.
 #pragma once
 
 #include <cmath>
 #include <cstdint>
 #include <exception>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -142,9 +144,9 @@ inline Transform cpp(const Ps2Transform& t) {
 }
 }  // namespace detail
 
-/// What a ray hit: Context::ray, Context::look_ray.
+/// What a ray hit: ps2::Actor::ray, ps2::Actor::look_ray.
 struct Hit {
-    /// The level object hit, its root as in the Outliner. Its tags: has_tag.
+    /// The level object hit, its root as in the Outliner. Its tags: tags.has.
     Entity object;
     /// Where the ray hit it.
     Vec3 point;
@@ -154,14 +156,14 @@ struct Hit {
     float distance = 0;
 };
 
-/// A box lined up with the world's axes: Context::bounds_of.
+/// A box lined up with the world's axes: transform.bounds_of.
 struct Bounds {
     Vec3 center;
     /// From the center to a side along each axis: half the size.
     Vec3 half_size;
 };
 
-/// Where show_widget shows a widget.
+/// Where widgets.show shows a widget.
 enum class WidgetSpace : uint32_t {
     /// Over the player's view.
     Screen = PS2_SCREEN,
@@ -180,238 +182,377 @@ enum class DrawMode : uint32_t {
     BakedLighting = 8,
 };
 
-/// What set_show_flag turns on and off (Unreal: show flags).
+/// What screen.set_show_flag turns on and off (Unreal: show flags).
 enum class ShowFlag : uint32_t {
     Fog = 0,
     Sky = 1,
     Particles = 2,
 };
 
-/// What an actor can do: itself, the player, other objects. Only valid during
-/// the callback it was given to.
-class Context {
+// --- The engine, grouped by system (rule 16) -----------------------------------
+
+class Actor;
+
+namespace detail {
+
+template <class T>
+struct Class;
+
+/// The engine call in progress, while one of the actor's events runs; empty
+/// otherwise.
+struct Link {
+    const Ps2Api* api_ = nullptr;
+    void* inner = nullptr;
+
+    const Ps2Api& api() const {
+        if (!api_) {
+            throw std::logic_error(
+                "engine functions only work inside an actor's events (on_begin, on_tick, on_event, on_end)");
+        }
+        return *api_;
+    }
+};
+
+/// What every group of engine functions shares: its actor's link to the engine.
+class Group {
 public:
-    explicit Context(Ps2Context* ctx) : api_(ctx->api), inner_(ctx->inner) {}
+    explicit Group(const Link& link) : link_(link) {}
+    Group(const Group&) = delete;
+    Group& operator=(const Group&) = delete;
 
-    /// This actor.
-    Entity entity() const { return Entity(api_->entity(inner_)); }
-    /// Seconds since the last frame.
-    float dt() const { return api_->dt(inner_); }
-    /// Seconds since the program started.
-    float time() const { return api_->time(inner_); }
-    /// Keys by the name printed on them: "E", "1", "Space", "Shift", "F1", "Up".
-    bool key_pressed(const char* key) const { return api_->key_pressed(inner_, key); }
-    bool key_just_pressed(const char* key) const { return api_->key_just_pressed(inner_, key); }
+protected:
+    const Ps2Api& api() const { return link_.api(); }
+    void* ctx() const { return link_.inner; }
+    Entity self() const { return Entity(api().self_entity(ctx())); }
 
-    // Events
-    /// Calls `on_event` of another actor, next frame.
-    void send(Entity to, const std::string& event) { api_->send(inner_, to.bits(), event.c_str()); }
-    /// Calls this actor's own `on_event` in `seconds`.
-    void after(float seconds, const std::string& event) { api_->after(inner_, seconds, event.c_str()); }
+private:
+    const Link& link_;
+};
 
-    // Sound
-    /// Plays a sound file or folder once, at this actor. Nothing if empty.
-    Entity play_sound(const std::string& sound) { return Entity(api_->play_sound(inner_, sound.c_str())); }
-    /// Starts a sound placed in the level.
-    void start_sound(Entity object) { api_->start_sound(inner_, object.bits()); }
-    /// Fades out a voice, or everything that comes from an object.
-    void stop_sound(Entity what, float seconds) { api_->stop_sound(inner_, what.bits(), seconds); }
+inline std::vector<Ps2Entity> bits_of(const std::vector<Entity>& list) {
+    std::vector<Ps2Entity> bits;
+    for (Entity e : list) bits.push_back(e.bits());
+    return bits;
+}
 
-    // Widgets
-    /// Shows a widget file from assets/ and gives its handle, until hide_widget
-    /// or play stops. Later ones are in front.
-    Entity show_widget(const std::string& widget, WidgetSpace space = WidgetSpace::Screen) {
-        return Entity(api_->show_widget(inner_, widget.c_str(), static_cast<uint32_t>(space)));
+/// Asks the engine how many there are, then for all of them.
+template <class F>
+std::vector<Entity> entities(F&& ask) {
+    std::vector<Ps2Entity> found(ask(nullptr, 0));
+    found.resize(ask(found.data(), static_cast<uint32_t>(found.size())));
+    return std::vector<Entity>(found.begin(), found.end());
+}
+
+inline Hit hit(const Ps2Hit& h) { return {Entity(h.object), cpp(h.point), cpp(h.normal), h.distance}; }
+
+}  // namespace detail
+
+/// `input`: keys, by the name printed on them: "E", "1", "Space", "Shift",
+/// "F1", "Up". Unreal: APlayerController's input functions.
+class InputGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// True every frame while the key is held. Unreal: IsInputKeyDown.
+    bool is_down(const std::string& key) const { return api().input_is_down(ctx(), key.c_str()); }
+    /// True only in the frame it went down. Unreal: WasInputKeyJustPressed.
+    bool just_pressed(const std::string& key) const { return api().input_just_pressed(ctx(), key.c_str()); }
+};
+
+/// `events`: calling other actors' on_event.
+class EventsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Calls `on_event` of another actor next frame, with this one as `from`.
+    void send(Entity to, const std::string& name) { api().events_send(ctx(), to.bits(), name.c_str()); }
+};
+
+/// `sound`: playing sounds. Unreal: UGameplayStatics' sound functions, UAudioComponent.
+class SoundGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Plays a sound file or folder once, at this actor; gives the voice.
+    /// Nothing if empty. Unreal: SpawnSoundAttached.
+    Entity play(const std::string& sound) { return Entity(api().sound_play(ctx(), sound.c_str())); }
+    /// Starts a sound placed in the level. Unreal: UAudioComponent::Play.
+    void start(Entity object) { api().sound_start(ctx(), object.bits()); }
+    /// Fades out a voice, or everything that comes from an object. Unreal: FadeOut.
+    void fade_out(Entity what, float seconds) { api().sound_fade_out(ctx(), what.bits(), seconds); }
+};
+
+/// `widgets`: widget files over the player's view. Unreal: CreateWidget, UUserWidget.
+class WidgetsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Shows a widget file from assets/ and gives its handle, until hide or
+    /// play stops. Later ones are in front. Unreal: CreateWidget + AddToViewport.
+    Entity show(const std::string& widget, WidgetSpace space = WidgetSpace::Screen) {
+        return Entity(api().widgets_show(ctx(), widget.c_str(), static_cast<uint32_t>(space)));
     }
-    /// Takes away a widget shown with show_widget.
-    void hide_widget(Entity widget) { api_->hide_widget(inner_, widget.bits()); }
-    /// Puts text in the widget's text parts named `part`.
+    /// Unreal: RemoveFromParent.
+    void hide(Entity widget) { api().widgets_hide(ctx(), widget.bits()); }
+    /// Puts text in the widget's text parts named `part`. Unreal: UTextBlock::SetText.
     void set_text(Entity widget, const std::string& part, const std::string& text) {
-        api_->set_widget_text(inner_, widget.bits(), part.c_str(), text.c_str());
+        api().widgets_set_text(ctx(), widget.bits(), part.c_str(), text.c_str());
     }
+};
 
-    // Position
-    Transform transform() const { return detail::cpp(api_->transform(inner_)); }
-    void set_transform(const Transform& t) { api_->set_transform(inner_, detail::c(t)); }
-    Vec3 position() const { return transform().translation; }
-    /// Another object's transform; nothing if it's gone.
-    std::optional<Transform> transform_of(Entity of) const {
+/// `transform`: where this and other objects are, how big, what they're
+/// attached to. Unreal: AActor's transform and attachment functions.
+class TransformGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// This actor's. Unreal: GetActorTransform.
+    ps2::Transform get() const { return get_of(self()).value_or(ps2::Transform{}); }
+    /// Unreal: SetActorTransform.
+    void set(const ps2::Transform& t) { set_of(self(), t); }
+    /// Unreal: GetActorLocation.
+    Vec3 location() const { return get().translation; }
+    /// Another object's; nothing if it's gone.
+    std::optional<ps2::Transform> get_of(Entity of) const {
         Ps2Transform out{};
-        if (!api_->transform_of(inner_, of.bits(), &out)) return std::nullopt;
+        if (!api().transform_get_of(ctx(), of.bits(), &out)) return std::nullopt;
         return detail::cpp(out);
     }
     /// False if it's gone.
-    bool set_transform_of(Entity of, const Transform& t) {
-        return api_->set_transform_of(inner_, of.bits(), detail::c(t));
-    }
-    std::optional<Vec3> position_of(Entity of) const {
-        auto t = transform_of(of);
+    bool set_of(Entity of, const ps2::Transform& t) { return api().transform_set_of(ctx(), of.bits(), detail::c(t)); }
+    std::optional<Vec3> location_of(Entity of) const {
+        auto t = get_of(of);
         if (!t) return std::nullopt;
         return t->translation;
     }
-    /// Infinite if `to` is gone.
-    float distance_to(Entity to) const { return api_->distance_to(inner_, to.bits()); }
+    /// Metres to another object; infinite if it's gone. Unreal: GetDistanceTo.
+    float distance_to(Entity other) const { return api().transform_distance_to(ctx(), other.bits()); }
+    /// The box its meshes fill in the world; nothing if it has none yet. Unreal: GetActorBounds.
+    std::optional<Bounds> bounds_of(Entity of) const {
+        Ps2Bounds out{};
+        if (!api().transform_bounds_of(ctx(), of.bits(), &out)) return std::nullopt;
+        return Bounds{detail::cpp(out.center), detail::cpp(out.half_size)};
+    }
+    /// Moves and turns `child` with `parent`, `offset` from it in the parent's
+    /// directions (-Z ahead), the same frame, until detach or play stops.
+    /// Unreal: AttachToActor.
+    void attach(Entity child, Entity parent, const ps2::Transform& offset = {}) {
+        api().transform_attach(ctx(), child.bits(), parent.bits(), detail::c(offset));
+    }
+    /// Lets go of it where it is now. Unreal: DetachFromActor.
+    void detach(Entity child) { api().transform_detach(ctx(), child.bits()); }
+};
 
-    // Other objects
+/// `world`: the level as a whole: time, finding, removing objects. Unreal:
+/// UWorld, UGameplayStatics.
+class WorldGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Seconds since the last frame, as on_tick gets. Unreal: GetDeltaSeconds.
+    float delta_seconds() const { return api().world_delta_seconds(ctx()); }
+    /// Seconds since play started. Unreal: GetTimeSeconds.
+    float time_seconds() const { return api().world_time_seconds(ctx()); }
     /// The first level object with this name in the Outliner.
-    Entity find(const std::string& name) { return Entity(api_->find(inner_, name.c_str())); }
-    /// The character the player controls.
-    Entity player() { return Entity(api_->player(inner_)); }
-    /// Removes an object until play stops.
-    void destroy(Entity what) { api_->destroy(inner_, what.bits()); }
+    Entity find(const std::string& name) { return Entity(api().world_find(ctx(), name.c_str())); }
+    /// The character the player controls. Unreal: GetPlayerPawn.
+    Entity player_pawn() { return Entity(api().world_player_pawn(ctx())); }
+    /// Removes an object until play stops. Unreal: Destroy.
+    void despawn(Entity what) { api().world_despawn(ctx(), what.bits()); }
+    /// The first object in the Outliner with `tag` (or one under it).
+    Entity first_with_tag(const std::string& tag) {
+        Ps2Entity found = 0;
+        api().world_all_with_tag(ctx(), tag.c_str(), &found, 1);
+        return Entity(found);
+    }
+    /// Every object with `tag` (or one under it), in the Outliner's order.
+    /// Unreal: GetAllActorsWithTag.
+    std::vector<Entity> all_with_tag(const std::string& tag) {
+        return detail::entities([&](Ps2Entity* out, uint32_t max) {
+            return api().world_all_with_tag(ctx(), tag.c_str(), out, max);
+        });
+    }
+};
 
-    // Tags, set in the object's Details
+/// `tags`: the tags set in an object's Details. Unreal: AActor::Tags.
+class TagsGroup : public detail::Group {
+public:
+    using Group::Group;
     /// It has `tag`, or a tag under it: "Item.Key" is true for Item.Key.Red.
-    bool has_tag(Entity of, const std::string& tag) const { return api_->has_tag(inner_, of.bits(), tag.c_str()); }
-    uint32_t tag_count(Entity of) const { return api_->tag_count(inner_, of.bits()); }
-    /// Tag number `index`, from 0 to tag_count - 1; empty if there's none.
-    std::string tag_of(Entity of, uint32_t index) const {
+    /// Unreal: ActorHasTag.
+    bool has(Entity of, const std::string& tag) const { return api().tags_has(ctx(), of.bits(), tag.c_str()); }
+    uint32_t count(Entity of) const { return api().tags_count(ctx(), of.bits()); }
+    /// Tag number `index`, from 0 to count - 1; empty if there's none.
+    std::string at(Entity of, uint32_t index) const {
         std::string tag(64, '\0');
-        uint32_t length = api_->tag_of(inner_, of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));
+        uint32_t length = api().tags_at(ctx(), of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));
         if (length >= tag.size()) {
             tag.assign(length + 1, '\0');
-            api_->tag_of(inner_, of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));
+            api().tags_at(ctx(), of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));
         }
         tag.resize(length);
         return tag;
     }
-    std::vector<std::string> tags_of(Entity of) const {
+    std::vector<std::string> all(Entity of) const {
         std::vector<std::string> tags;
-        for (uint32_t i = 0, n = tag_count(of); i < n; ++i) tags.push_back(tag_of(of, i));
+        for (uint32_t i = 0, n = count(of); i < n; ++i) tags.push_back(at(of, i));
         return tags;
     }
-    /// The first object in the Outliner with `tag` (or one under it).
-    Entity find_tagged(const std::string& tag) {
-        Ps2Entity found = 0;
-        api_->find_all_tagged(inner_, tag.c_str(), &found, 1);
-        return Entity(found);
-    }
-    /// Every object with `tag` (or one under it), in the Outliner's order.
-    std::vector<Entity> find_all_tagged(const std::string& tag) {
-        std::vector<Ps2Entity> found(api_->find_all_tagged(inner_, tag.c_str(), nullptr, 0));
-        found.resize(api_->find_all_tagged(inner_, tag.c_str(), found.data(), static_cast<uint32_t>(found.size())));
-        return std::vector<Entity>(found.begin(), found.end());
-    }
+    /// Until play stops: a door can be tagged "Open" while it is.
+    void add(Entity of, const std::string& tag) { api().tags_add(ctx(), of.bits(), tag.c_str()); }
+    /// Takes that exact tag off until play stops.
+    void remove(Entity of, const std::string& tag) { api().tags_remove(ctx(), of.bits(), tag.c_str()); }
+};
 
-    /// Gives the object a tag until play stops: a door can be tagged "Open" while it is.
-    void add_tag(Entity of, const std::string& tag) { api_->add_tag(inner_, of.bits(), tag.c_str()); }
-    /// Takes that exact tag off the object until play stops.
-    void remove_tag(Entity of, const std::string& tag) { api_->remove_tag(inner_, of.bits(), tag.c_str()); }
+/// `physics`: collision and what's in a space. Unreal: UWorld's overlap queries.
+class PhysicsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// The solid objects in a box (half its size along each axis, turned by
+    /// `rotation`), nearest first. Characters count; this actor's object and
+    /// those in `ignore` are left out. Unreal: BoxOverlapActors.
+    std::vector<Entity> overlap_box(Vec3 center, Vec3 half_size, Quat rotation = {},
+                                    const std::vector<Entity>& ignore = {}) {
+        std::vector<Ps2Entity> left_out = detail::bits_of(ignore);
+        Ps2Quat turn{rotation.x, rotation.y, rotation.z, rotation.w};
+        return detail::entities([&](Ps2Entity* out, uint32_t max) {
+            return api().physics_overlap_box(ctx(), detail::c(center), detail::c(half_size), turn, left_out.data(),
+                                             static_cast<uint32_t>(left_out.size()), out, max);
+        });
+    }
+    /// Off: the player walks through it and rays miss it, until play stops.
+    /// Unreal: SetActorEnableCollision.
+    void set_collision_enabled(Entity of, bool enabled) {
+        api().physics_set_collision_enabled(ctx(), of.bits(), enabled);
+    }
+};
 
-    // Rays and the view
+/// `camera`: the player's view. Unreal: APlayerCameraManager.
+class CameraGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Where the player's view is and the way it faces (forward()). Unreal:
+    /// GetPlayerViewPoint.
+    ps2::Transform view_point() const { return detail::cpp(api().camera_view_point(ctx())); }
+    /// The player's camera as an object, to attach things to: they stay put on screen.
+    Entity object() const { return Entity(api().camera_object(ctx())); }
+};
+
+/// `screen`: how the picture is drawn. Unreal: view modes, show flags.
+class ScreenGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Lit, only their light, wireframe… until play stops.
+    void set_draw_mode(DrawMode mode) { api().screen_set_draw_mode(ctx(), static_cast<uint32_t>(mode)); }
+    DrawMode draw_mode() const { return static_cast<DrawMode>(api().screen_draw_mode(ctx())); }
+    /// Whether fog, the sky or particles are drawn, until play stops.
+    void set_show_flag(ShowFlag flag, bool on) { api().screen_set_show_flag(ctx(), static_cast<uint32_t>(flag), on); }
+    bool show_flag(ShowFlag flag) const { return api().screen_show_flag(ctx(), static_cast<uint32_t>(flag)); }
+};
+
+/// `log`: messages in the log, after the actor's name. Unreal: UE_LOG.
+class LogGroup : public detail::Group {
+public:
+    using Group::Group;
+    void info(const std::string& message) { api().log_write(ctx(), 0, message.c_str()); }
+    void warning(const std::string& message) { api().log_write(ctx(), 1, message.c_str()); }
+    void error(const std::string& message) { api().log_write(ctx(), 2, message.c_str()); }
+};
+
+// --- Classes to build on -------------------------------------------------------
+
+/// A class of game object, like Unreal's AActor: override the events it needs
+/// and call the engine through the members below, grouped by system. They only
+/// work inside its events.
+class Actor {
+public:
+    /// What the engine adds to the object first; see ps2::Pawn, ps2::Character.
+    static constexpr const char* base = nullptr;
+
+    Actor() = default;
+    Actor(const Actor&) = delete;
+    Actor& operator=(const Actor&) = delete;
+    virtual ~Actor() = default;
+
+    /// Once, when play starts or the actor is spawned. Unreal: BeginPlay.
+    virtual void on_begin() {}
+    /// Every frame, with the seconds since the last one. Add
+    /// `static constexpr bool ticks = false;` if unused. Unreal: Tick.
+    virtual void on_tick(float /*dt*/) {}
+    /// Another actor sent it an event, or a timer from `after` ran out (then
+    /// `from` is itself).
+    virtual void on_event(const std::string& /*name*/, Entity /*from*/) {}
+    /// When play stops or the actor is removed. Unreal: EndPlay.
+    virtual void on_end() {}
+
+private:
+    template <class>
+    friend struct detail::Class;
+    friend class Pawn;
+    // Before the groups, which refer to it.
+    detail::Link link_;
+
+protected:
+    /// This actor's object, to pass to the engine or to other actors.
+    Entity self;
+
+    InputGroup input{link_};
+    EventsGroup events{link_};
+    SoundGroup sound{link_};
+    WidgetsGroup widgets{link_};
+    TransformGroup transform{link_};
+    WorldGroup world{link_};
+    TagsGroup tags{link_};
+    PhysicsGroup physics{link_};
+    CameraGroup camera{link_};
+    ScreenGroup screen{link_};
+    LogGroup log{link_};
+
+    // Still to be reshaped as Unreal's and moved into groups (roadmap item 13,
+    // parts 2 to 4): timers.after, physics.cast_ray, a line-of-sight check, a
+    // recently-rendered check, movement.max_walk_speed.
+
+    /// Calls this actor's own on_event in `seconds`.
+    void after(float seconds, const std::string& event) { link_.api().after(link_.inner, seconds, event.c_str()); }
     /// The first solid thing along a ray, up to `max` metres; this actor's own
     /// object and those in `ignore` are left out.
     std::optional<Hit> ray(Vec3 from, Vec3 direction, float max, const std::vector<Entity>& ignore = {}) {
-        std::vector<Ps2Entity> bits;
-        for (Entity e : ignore) bits.push_back(e.bits());
+        std::vector<Ps2Entity> bits = detail::bits_of(ignore);
         Ps2Hit out{};
-        if (!api_->ray(inner_, detail::c(from), detail::c(direction), max, bits.data(),
-                       static_cast<uint32_t>(bits.size()), &out))
+        if (!link_.api().ray(link_.inner, detail::c(from), detail::c(direction), max, bits.data(),
+                             static_cast<uint32_t>(bits.size()), &out))
             return std::nullopt;
-        return hit(out);
+        return detail::hit(out);
     }
     /// What the player looks at, up to `max` metres from their eyes. Leaves out the player.
     std::optional<Hit> look_ray(float max) {
         Ps2Hit out{};
-        if (!api_->look_ray(inner_, max, &out)) return std::nullopt;
-        return hit(out);
+        if (!link_.api().look_ray(link_.inner, max, &out)) return std::nullopt;
+        return detail::hit(out);
     }
-    /// Where the player's view is and the way it faces (forward()).
-    Transform view_transform() { return detail::cpp(api_->view_transform(inner_)); }
-    /// Not solid: the player walks through it and rays miss it, until play stops.
-    void set_solid(Entity of, bool solid) { api_->set_solid(inner_, of.bits(), solid); }
-
-    // Attaching
-    /// The player's camera, to attach things to: they stay put on screen.
-    Entity view() { return Entity(api_->view(inner_)); }
-    /// Moves and turns `child` with `parent`, `offset` from it in the parent's
-    /// directions (-Z ahead), the same frame, until detach or play stops.
-    void attach(Entity child, Entity parent, const Transform& offset = {}) {
-        api_->attach(inner_, child.bits(), parent.bits(), detail::c(offset));
-    }
-    /// Lets go of it where it is now.
-    void detach(Entity child) { api_->detach(inner_, child.bits()); }
-
-    // Space
-    /// The box its meshes fill in the world; nothing if it has none yet.
-    std::optional<Bounds> bounds_of(Entity of) {
-        Ps2Bounds out{};
-        if (!api_->bounds_of(inner_, of.bits(), &out)) return std::nullopt;
-        return Bounds{detail::cpp(out.center), detail::cpp(out.half_size)};
-    }
-    /// The solid objects in a box (half its size along each axis, turned by
-    /// `rotation`), nearest first. Characters count; this actor's object and
-    /// those in `ignore` are left out.
-    std::vector<Entity> overlap_box(Vec3 center, Vec3 half_size, Quat rotation = {},
-                                    const std::vector<Entity>& ignore = {}) {
-        std::vector<Ps2Entity> left_out;
-        for (Entity e : ignore) left_out.push_back(e.bits());
-        Ps2Quat turn{rotation.x, rotation.y, rotation.z, rotation.w};
-        auto ask = [&](Ps2Entity* out, uint32_t max) {
-            return api_->overlap_box(inner_, detail::c(center), detail::c(half_size), turn, left_out.data(),
-                                     static_cast<uint32_t>(left_out.size()), out, max);
-        };
-        std::vector<Ps2Entity> found(ask(nullptr, 0));
-        found.resize(ask(found.data(), static_cast<uint32_t>(found.size())));
-        return std::vector<Entity>(found.begin(), found.end());
-    }
-
-    // Screen
-    /// How surfaces are drawn: lit, only their light, wireframe… until play stops.
-    void set_draw_mode(DrawMode mode) { api_->set_draw_mode(inner_, static_cast<uint32_t>(mode)); }
-    DrawMode draw_mode() const { return static_cast<DrawMode>(api_->draw_mode(inner_)); }
-    /// Whether fog, the sky or particles are drawn, until play stops.
-    void set_show_flag(ShowFlag flag, bool on) { api_->set_show_flag(inner_, static_cast<uint32_t>(flag), on); }
-    bool show_flag(ShowFlag flag) const { return api_->show_flag(inner_, static_cast<uint32_t>(flag)); }
-
-    // Characters
-    /// Walks in a direction (length 1 = full speed) until told otherwise.
-    void walk(Vec3 direction) { api_->walk(inner_, detail::c(direction)); }
-    /// Walks straight at a point, and stops within `stop_at` metres of it.
-    void walk_to(Vec3 point, float stop_at) { api_->walk_to(inner_, detail::c(point), stop_at); }
     /// Nothing solid between this actor's eyes and `target`'s.
-    bool can_see(Entity target) { return api_->can_see(inner_, target.bits()); }
+    bool can_see(Entity target) { return link_.api().can_see(link_.inner, target.bits()); }
     /// It's in the player's view and nothing solid is in the way.
-    bool seen_by_player() { return api_->seen_by_player(inner_); }
+    bool seen_by_player() { return link_.api().seen_by_player(link_.inner); }
     /// A character's walking speed in metres per second; 0 if it isn't one.
-    float walk_speed_of(Entity of) const { return api_->walk_speed_of(inner_, of.bits()); }
-    bool set_walk_speed_of(Entity of, float speed) { return api_->set_walk_speed_of(inner_, of.bits(), speed); }
-
-    // Messages in the log, with the actor's name.
-    void log(const std::string& message) { api_->log(inner_, 0, message.c_str()); }
-    void warn(const std::string& message) { api_->log(inner_, 1, message.c_str()); }
-    void error(const std::string& message) { api_->log(inner_, 2, message.c_str()); }
-
-private:
-    static Hit hit(const Ps2Hit& h) {
-        return {Entity(h.object), detail::cpp(h.point), detail::cpp(h.normal), h.distance};
+    float walk_speed_of(Entity of) const { return link_.api().walk_speed_of(link_.inner, of.bits()); }
+    bool set_walk_speed_of(Entity of, float speed) {
+        return link_.api().set_walk_speed_of(link_.inner, of.bits(), speed);
     }
-
-    const Ps2Api* api_;
-    void* inner_;
 };
 
-/// A class of game object. Override what it needs.
-class Actor {
+/// An actor that can be told where to go and look, like Unreal's APawn. A
+/// ps2::Character carries it out.
+class Pawn : public Actor {
 public:
-    /// What the engine adds to the object first; see ps2::Character.
-    static constexpr const char* base = nullptr;
+    static constexpr const char* base = "Pawn";
 
-    virtual ~Actor() = default;
-    /// Once, when play starts or the actor is spawned.
-    virtual void begin_play(Context&) {}
-    /// Every frame. Add `static constexpr bool ticks = false;` if unused.
-    virtual void tick(Context&) {}
-    /// Something sent it an event, or a timer from `after` ran out.
-    virtual void on_event(Context&, const std::string& /*event*/, Entity /*from*/) {}
-    /// When play stops or the actor is destroyed.
-    virtual void end_play(Context&) {}
+protected:
+    // Still to be reshaped (roadmap item 13, part 2): motion.add_input, nav.move_to.
+
+    /// Walks in a direction (length 1 = full speed) until told otherwise.
+    void walk(Vec3 direction) { link_.api().walk(link_.inner, detail::c(direction)); }
+    /// Walks straight at a point, and stops within `stop_at` metres of it.
+    void walk_to(Vec3 point, float stop_at) { link_.api().walk_to(link_.inner, detail::c(point), stop_at); }
 };
 
-/// An actor that walks, collides and climbs steps, like Unreal's ACharacter:
-/// `ctx.walk` and `ctx.walk_to` move it. Its walking speed and size are
-/// set on the object.
-class Character : public Actor {
+/// A pawn that walks, collides and climbs steps, like Unreal's ACharacter. Its
+/// walking speed and size are set on the object.
+class Character : public Pawn {
 public:
     static constexpr const char* base = "Character";
 };
@@ -454,15 +595,15 @@ struct ticks : std::true_type {};
 template <class T>
 struct ticks<T, std::void_t<decltype(T::ticks)>> : std::bool_constant<T::ticks> {};
 
-/// Runs a callback; a C++ exception is logged instead of crashing the engine.
+/// Runs an event; a C++ exception is logged instead of crashing the engine.
 template <class F>
 void guarded(Ps2Context* ctx, F&& f) {
     try {
         f();
     } catch (const std::exception& e) {
-        ctx->api->log(ctx->inner, 2, e.what());
+        ctx->api->log_write(ctx->inner, 2, e.what());
     } catch (...) {
-        ctx->api->log(ctx->inner, 2, "unknown C++ exception");
+        ctx->api->log_write(ctx->inner, 2, "unknown C++ exception");
     }
 }
 
@@ -506,17 +647,32 @@ struct Class {
             default: self(o).*m.s = v->text ? v->text : ""; break;
         }
     }
-    static void begin_play(void* o, Ps2Context* c) {
-        guarded(c, [&] { Context ctx(c); self(o).begin_play(ctx); });
+    /// Runs one of the actor's events with its link to the engine set, and puts
+    /// back the link it had afterwards: empty, so the groups only work inside
+    /// events, or the one of an event still running when they nest (its on_tick
+    /// removes another actor, whose on_end removes this one).
+    template <class F>
+    static void event(void* o, Ps2Context* c, F&& f) {
+        Actor& actor = self(o);
+        const Link saved = actor.link_;
+        actor.link_ = Link{c->api, c->inner};
+        guarded(c, [&] {
+            actor.self = Entity(c->api->self_entity(c->inner));
+            f(actor);
+        });
+        actor.link_ = saved;
     }
-    static void tick(void* o, Ps2Context* c) {
-        guarded(c, [&] { Context ctx(c); self(o).tick(ctx); });
+    static void on_begin(void* o, Ps2Context* c) {
+        event(o, c, [](Actor& a) { a.on_begin(); });
     }
-    static void on_event(void* o, Ps2Context* c, const char* event, Ps2Entity from) {
-        guarded(c, [&] { Context ctx(c); self(o).on_event(ctx, event ? event : "", Entity(from)); });
+    static void on_tick(void* o, Ps2Context* c, float dt) {
+        event(o, c, [dt](Actor& a) { a.on_tick(dt); });
     }
-    static void end_play(void* o, Ps2Context* c) {
-        guarded(c, [&] { Context ctx(c); self(o).end_play(ctx); });
+    static void on_event(void* o, Ps2Context* c, const char* name, Ps2Entity from) {
+        event(o, c, [&](Actor& a) { a.on_event(name ? name : "", Entity(from)); });
+    }
+    static void on_end(void* o, Ps2Context* c) {
+        event(o, c, [](Actor& a) { a.on_end(); });
     }
 
     static const Ps2Class* table(const char* name) {
@@ -529,7 +685,7 @@ struct Class {
             ticks<T>::value,
             T::base,
             create, destroy, get_field, set_field,
-            begin_play, tick, on_event, end_play,
+            on_begin, on_tick, on_event, on_end,
         };
         return &t;
     }

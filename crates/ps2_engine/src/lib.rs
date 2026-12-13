@@ -8,7 +8,7 @@
 //! * [`video`]   – video textures: play a video on any mesh (e.g. a TV).
 //! * [`anim`]    – glTF / Mixamo animation playback and a keyframe sequencer.
 //! * [`physics`] – collision for level geometry (`avian3d`).
-//! * [`actor`]   – game code: actor classes with begin_play / tick / on_event.
+//! * [`actor`]   – game code: actor classes with on_begin / on_tick / on_event / on_end and the engine grouped by system.
 //! * [`character`] – pawns and walking characters, for players and AI.
 //! * [`player`]  – first / third person controller.
 //! * [`sound`]   – 3D sound, ambience and footsteps.

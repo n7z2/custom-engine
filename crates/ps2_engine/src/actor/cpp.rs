@@ -19,17 +19,17 @@ use ron::{value::Number, Value};
 
 use super::{
     end_actor_with, run_actor, ActorClass, ActorContext, ActorRegistry, Begun, Call,
-    Driver, PlaySet, StopSet,
+    Driver, LogLevel, PlaySet, StopSet,
 };
 use crate::{
-    character::Character,
+    character::{Character, Pawn},
     render::draw_mode::{DrawMode, ShowFlag},
     widget::WidgetSpace,
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 6;
+pub const PS2_API_VERSION: u32 = 7;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -92,7 +92,7 @@ impl From<Ps2Transform> for Transform {
     }
 }
 
-/// What a ray hit ([`super::Hit`] without its tags; ask `has_tag`).
+/// What a ray hit ([`super::Hit`] without its tags; ask `tags.has`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Ps2Hit {
@@ -157,16 +157,17 @@ pub struct Ps2Class {
     pub field_count: u32,
     /// False if `tick` does nothing, to save the call.
     pub ticks: bool,
-    /// What the class is built on: "Character", or null.
+    /// What the class is built on: "Pawn", "Character", or null for a plain actor.
     pub base: *const c_char,
     pub create: extern "C" fn() -> *mut c_void,
     pub destroy: extern "C" fn(*mut c_void),
     pub get_field: extern "C" fn(*mut c_void, u32, *mut Ps2Value),
     pub set_field: extern "C" fn(*mut c_void, u32, *const Ps2Value),
-    pub begin_play: extern "C" fn(*mut c_void, *mut Ps2Context),
-    pub tick: extern "C" fn(*mut c_void, *mut Ps2Context),
+    pub on_begin: extern "C" fn(*mut c_void, *mut Ps2Context),
+    /// With the seconds since the last frame.
+    pub on_tick: extern "C" fn(*mut c_void, *mut Ps2Context, f32),
     pub on_event: extern "C" fn(*mut c_void, *mut Ps2Context, *const c_char, u64),
-    pub end_play: extern "C" fn(*mut c_void, *mut Ps2Context),
+    pub on_end: extern "C" fn(*mut c_void, *mut Ps2Context),
 }
 
 // SAFETY: class and field tables are constant data and functions, never
@@ -174,7 +175,7 @@ pub struct Ps2Class {
 unsafe impl Sync for Ps2Field {}
 unsafe impl Sync for Ps2Class {}
 
-/// Passed to every callback: the engine's functions, and the actor they act for.
+/// Passed to every event: the engine's functions, and the actor they act for.
 #[repr(C)]
 pub struct Ps2Context {
     pub api: *const Ps2Api,
@@ -184,72 +185,73 @@ pub struct Ps2Context {
 type Ctx = *mut c_void;
 type Text = *const c_char;
 
-/// The engine functions C++ can call: those of [`ActorContext`]. Entities are
-/// `Entity::to_bits`, 0 for none.
+/// The engine functions C++ can call: those of [`ActorContext`]'s groups, as
+/// `group_function`. Entities are `Entity::to_bits`, 0 for none.
 #[repr(C)]
 pub struct Ps2Api {
     pub version: u32,
-    pub entity: extern "C" fn(Ctx) -> u64,
-    pub dt: extern "C" fn(Ctx) -> f32,
-    pub time: extern "C" fn(Ctx) -> f32,
-    pub key_pressed: extern "C" fn(Ctx, Text) -> bool,
-    pub key_just_pressed: extern "C" fn(Ctx, Text) -> bool,
-    pub send: extern "C" fn(Ctx, u64, Text),
+    /// This actor's object.
+    pub self_entity: extern "C" fn(Ctx) -> u64,
+    pub world_delta_seconds: extern "C" fn(Ctx) -> f32,
+    pub world_time_seconds: extern "C" fn(Ctx) -> f32,
+    pub world_find: extern "C" fn(Ctx, Text) -> u64,
+    pub world_player_pawn: extern "C" fn(Ctx) -> u64,
+    pub world_despawn: extern "C" fn(Ctx, u64),
+    /// Puts up to `max` of them in `out`; gives how many there are in all.
+    pub world_all_with_tag: extern "C" fn(Ctx, Text, *mut u64, u32) -> u32,
+    pub input_is_down: extern "C" fn(Ctx, Text) -> bool,
+    pub input_just_pressed: extern "C" fn(Ctx, Text) -> bool,
+    pub events_send: extern "C" fn(Ctx, u64, Text),
+    pub sound_play: extern "C" fn(Ctx, Text) -> u64,
+    pub sound_start: extern "C" fn(Ctx, u64),
+    pub sound_fade_out: extern "C" fn(Ctx, u64, f32),
+    /// `space`: 0 the player's view ([`WidgetSpace::Screen`]).
+    pub widgets_show: extern "C" fn(Ctx, Text, u32) -> u64,
+    pub widgets_hide: extern "C" fn(Ctx, u64),
+    pub widgets_set_text: extern "C" fn(Ctx, u64, Text, Text),
+    /// Fills `out` and gives true if the object is there.
+    pub transform_get_of: extern "C" fn(Ctx, u64, *mut Ps2Transform) -> bool,
+    pub transform_set_of: extern "C" fn(Ctx, u64, Ps2Transform) -> bool,
+    pub transform_distance_to: extern "C" fn(Ctx, u64) -> f32,
+    /// Fills `out` and gives true if the object has meshes.
+    pub transform_bounds_of: extern "C" fn(Ctx, u64, *mut Ps2Bounds) -> bool,
+    /// Child, parent, offset.
+    pub transform_attach: extern "C" fn(Ctx, u64, u64, Ps2Transform),
+    pub transform_detach: extern "C" fn(Ctx, u64),
+    pub tags_has: extern "C" fn(Ctx, u64, Text) -> bool,
+    pub tags_count: extern "C" fn(Ctx, u64) -> u32,
+    /// Copies tag `index` into `out` (`size` bytes with the NUL), cut if it
+    /// doesn't fit; gives its whole length without the NUL, 0 if there's none.
+    pub tags_at: extern "C" fn(Ctx, u64, u32, *mut c_char, u32) -> u32,
+    pub tags_add: extern "C" fn(Ctx, u64, Text),
+    pub tags_remove: extern "C" fn(Ctx, u64, Text),
+    /// Center, half size, rotation, `ignore_count` objects at `ignore`; puts up
+    /// to `max` in `out` and gives how many there are in all.
+    pub physics_overlap_box: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, Ps2Quat, *const u64, u32, *mut u64, u32) -> u32,
+    pub physics_set_collision_enabled: extern "C" fn(Ctx, u64, bool),
+    pub camera_view_point: extern "C" fn(Ctx) -> Ps2Transform,
+    /// 0 without a player camera.
+    pub camera_object: extern "C" fn(Ctx) -> u64,
+    /// [`DrawMode::index`]; one it doesn't know is left alone.
+    pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
+    pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
+    /// [`ShowFlag`] as a number: 0 fog, 1 sky, 2 particles.
+    pub screen_set_show_flag: extern "C" fn(Ctx, u32, bool),
+    pub screen_show_flag: extern "C" fn(Ctx, u32) -> bool,
+    /// 0 info, 1 warning, 2 error.
+    pub log_write: extern "C" fn(Ctx, u32, Text),
+    // Still to be reshaped as Unreal's (roadmap item 13, parts 2 to 4).
     pub after: extern "C" fn(Ctx, f32, Text),
-    pub play_sound: extern "C" fn(Ctx, Text) -> u64,
-    pub start_sound: extern "C" fn(Ctx, u64),
-    pub stop_sound: extern "C" fn(Ctx, u64, f32),
-    pub transform: extern "C" fn(Ctx) -> Ps2Transform,
-    pub set_transform: extern "C" fn(Ctx, Ps2Transform),
-    pub transform_of: extern "C" fn(Ctx, u64, *mut Ps2Transform) -> bool,
-    pub set_transform_of: extern "C" fn(Ctx, u64, Ps2Transform) -> bool,
-    pub distance_to: extern "C" fn(Ctx, u64) -> f32,
-    pub find: extern "C" fn(Ctx, Text) -> u64,
-    pub player: extern "C" fn(Ctx) -> u64,
-    pub destroy: extern "C" fn(Ctx, u64),
+    /// From, direction, max, `ignore_count` objects to leave out at `ignore`;
+    /// fills `out` and gives true if it hit something.
+    pub ray: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, f32, *const u64, u32, *mut Ps2Hit) -> bool,
+    pub look_ray: extern "C" fn(Ctx, f32, *mut Ps2Hit) -> bool,
     pub walk: extern "C" fn(Ctx, Ps2Vec3),
     pub walk_to: extern "C" fn(Ctx, Ps2Vec3, f32),
     pub can_see: extern "C" fn(Ctx, u64) -> bool,
     pub seen_by_player: extern "C" fn(Ctx) -> bool,
     pub walk_speed_of: extern "C" fn(Ctx, u64) -> f32,
     pub set_walk_speed_of: extern "C" fn(Ctx, u64, f32) -> bool,
-    /// 0 info, 1 warning, 2 error.
-    pub log: extern "C" fn(Ctx, u32, Text),
-    /// `space`: 0 the player's view ([`WidgetSpace::Screen`]).
-    pub show_widget: extern "C" fn(Ctx, Text, u32) -> u64,
-    pub hide_widget: extern "C" fn(Ctx, u64),
-    pub set_widget_text: extern "C" fn(Ctx, u64, Text, Text),
-    pub has_tag: extern "C" fn(Ctx, u64, Text) -> bool,
-    pub tag_count: extern "C" fn(Ctx, u64) -> u32,
-    /// Copies tag `index` into `out` (`size` bytes with the NUL), cut if it
-    /// doesn't fit; gives its whole length without the NUL, 0 if there's none.
-    pub tag_of: extern "C" fn(Ctx, u64, u32, *mut c_char, u32) -> u32,
-    /// Puts up to `max` of them in `out`; gives how many there are in all.
-    pub find_all_tagged: extern "C" fn(Ctx, Text, *mut u64, u32) -> u32,
-    pub add_tag: extern "C" fn(Ctx, u64, Text),
-    pub remove_tag: extern "C" fn(Ctx, u64, Text),
-    /// From, direction, max, `ignore_count` objects to leave out at `ignore`;
-    /// fills `out` and gives true if it hit something.
-    pub ray: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, f32, *const u64, u32, *mut Ps2Hit) -> bool,
-    pub look_ray: extern "C" fn(Ctx, f32, *mut Ps2Hit) -> bool,
-    pub view_transform: extern "C" fn(Ctx) -> Ps2Transform,
-    pub set_solid: extern "C" fn(Ctx, u64, bool),
-    /// 0 without a player camera.
-    pub view: extern "C" fn(Ctx) -> u64,
-    /// Child, parent, offset.
-    pub attach: extern "C" fn(Ctx, u64, u64, Ps2Transform),
-    pub detach: extern "C" fn(Ctx, u64),
-    /// Fills `out` and gives true if the object has meshes.
-    pub bounds_of: extern "C" fn(Ctx, u64, *mut Ps2Bounds) -> bool,
-    /// Center, half size, rotation, `ignore_count` objects at `ignore`; puts up
-    /// to `max` in `out` and gives how many there are in all.
-    pub overlap_box: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, Ps2Quat, *const u64, u32, *mut u64, u32) -> u32,
-    /// [`DrawMode::index`]; one it doesn't know is left alone.
-    pub set_draw_mode: extern "C" fn(Ctx, u32),
-    pub draw_mode: extern "C" fn(Ctx) -> u32,
-    /// [`ShowFlag`] as a number: 0 fog, 1 sky, 2 particles.
-    pub set_show_flag: extern "C" fn(Ctx, u32, bool),
-    pub show_flag: extern "C" fn(Ctx, u32) -> bool,
 }
 
 // --- The API, on top of ActorContext ---
@@ -275,6 +277,27 @@ fn entity(bits: u64) -> Option<Entity> {
 
 fn bits(entity: Option<Entity>) -> u64 {
     entity.map_or(0, Entity::to_bits)
+}
+
+/// Puts up to `max` entities in `out`; gives how many there are in all.
+fn put_entities(found: &[Entity], out: *mut u64, max: u32) -> u32 {
+    if !out.is_null() {
+        for (i, e) in found.iter().take(max as usize).enumerate() {
+            // SAFETY: C++ gives room for `max` entities at `out`.
+            unsafe { *out.add(i) = e.to_bits() };
+        }
+    }
+    found.len() as u32
+}
+
+/// `count` entities from C++ at `at`, those that are real.
+fn entities(at: *const u64, count: u32) -> Vec<Entity> {
+    if at.is_null() || count == 0 {
+        return Vec::new();
+    }
+    // SAFETY: C++ gives `count` entities at `at`.
+    let bits = unsafe { std::slice::from_raw_parts(at, count as usize) };
+    bits.iter().filter_map(|b| entity(*b)).collect()
 }
 
 /// Keys by the name printed on them: "E", "1", "Space", "Shift", "F1"...
@@ -316,136 +339,116 @@ pub fn key_code(name: &str) -> Option<KeyCode> {
     })
 }
 
-extern "C" fn api_entity(ctx: Ctx) -> u64 {
-    with(ctx, |ctx| ctx.entity().to_bits())
+extern "C" fn api_self_entity(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| ctx.me().to_bits())
 }
-extern "C" fn api_dt(ctx: Ctx) -> f32 {
-    with(ctx, |ctx| ctx.dt())
+
+// world
+extern "C" fn api_world_delta_seconds(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.world().delta_seconds())
 }
-extern "C" fn api_time(ctx: Ctx) -> f32 {
-    with(ctx, |ctx| ctx.time())
+extern "C" fn api_world_time_seconds(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.world().time_seconds())
 }
-extern "C" fn api_key_pressed(ctx: Ctx, key: Text) -> bool {
-    with(ctx, |ctx| key_code(text(key)).is_some_and(|k| ctx.key_pressed(k)))
+extern "C" fn api_world_find(ctx: Ctx, name: Text) -> u64 {
+    with(ctx, |ctx| bits(ctx.world().find(text(name))))
 }
-extern "C" fn api_key_just_pressed(ctx: Ctx, key: Text) -> bool {
-    with(ctx, |ctx| key_code(text(key)).is_some_and(|k| ctx.key_just_pressed(k)))
+extern "C" fn api_world_player_pawn(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| bits(ctx.world().player_pawn()))
 }
-extern "C" fn api_send(ctx: Ctx, to: u64, event: Text) {
-    with(ctx, |ctx| {
-        if let Some(to) = entity(to) {
-            ctx.send(to, text(event));
-        }
-    })
+extern "C" fn api_world_despawn(ctx: Ctx, what: u64) {
+    with(ctx, |ctx| entity(what).map(|e| ctx.world().despawn(e)));
 }
-extern "C" fn api_after(ctx: Ctx, seconds: f32, event: Text) {
-    with(ctx, |ctx| ctx.after(seconds, text(event)))
+extern "C" fn api_world_all_with_tag(ctx: Ctx, tag: Text, out: *mut u64, max: u32) -> u32 {
+    let found = with(ctx, |ctx| ctx.world().all_with_tag(text(tag)));
+    put_entities(&found, out, max)
 }
-extern "C" fn api_play_sound(ctx: Ctx, sound: Text) -> u64 {
-    with(ctx, |ctx| bits(ctx.play_sound(text(sound))))
+
+// input
+extern "C" fn api_input_is_down(ctx: Ctx, key: Text) -> bool {
+    with(ctx, |ctx| key_code(text(key)).is_some_and(|k| ctx.input().is_down(k)))
 }
-extern "C" fn api_start_sound(ctx: Ctx, object: u64) {
-    with(ctx, |ctx| entity(object).map(|o| ctx.start_sound(o)));
+extern "C" fn api_input_just_pressed(ctx: Ctx, key: Text) -> bool {
+    with(ctx, |ctx| key_code(text(key)).is_some_and(|k| ctx.input().just_pressed(k)))
 }
-extern "C" fn api_stop_sound(ctx: Ctx, what: u64, seconds: f32) {
-    with(ctx, |ctx| entity(what).map(|w| ctx.stop_sound(w, seconds)));
+
+// events
+extern "C" fn api_events_send(ctx: Ctx, to: u64, name: Text) {
+    with(ctx, |ctx| entity(to).map(|to| ctx.events().send(to, text(name))));
 }
-extern "C" fn api_transform(ctx: Ctx) -> Ps2Transform {
-    with(ctx, |ctx| ctx.transform().into())
+
+// sound
+extern "C" fn api_sound_play(ctx: Ctx, sound: Text) -> u64 {
+    with(ctx, |ctx| bits(ctx.sound().play(text(sound))))
 }
-extern "C" fn api_set_transform(ctx: Ctx, transform: Ps2Transform) {
-    with(ctx, |ctx| ctx.set_transform(transform.into()))
+extern "C" fn api_sound_start(ctx: Ctx, object: u64) {
+    with(ctx, |ctx| entity(object).map(|o| ctx.sound().start(o)));
 }
-extern "C" fn api_transform_of(ctx: Ctx, of: u64, out: *mut Ps2Transform) -> bool {
-    let found = with(ctx, |ctx| entity(of).and_then(|e| ctx.get::<Transform>(e).copied()));
+extern "C" fn api_sound_fade_out(ctx: Ctx, what: u64, seconds: f32) {
+    with(ctx, |ctx| entity(what).map(|w| ctx.sound().fade_out(w, seconds)));
+}
+
+// widgets
+extern "C" fn api_widgets_show(ctx: Ctx, widget: Text, space: u32) -> u64 {
+    if space != 0 {
+        warn!("widgets.show: no widget space {space}; 0 is the player's view");
+        return 0;
+    }
+    with(ctx, |ctx| ctx.widgets().show(text(widget), WidgetSpace::Screen).to_bits())
+}
+extern "C" fn api_widgets_hide(ctx: Ctx, widget: u64) {
+    with(ctx, |ctx| entity(widget).map(|w| ctx.widgets().hide(w)));
+}
+extern "C" fn api_widgets_set_text(ctx: Ctx, widget: u64, part: Text, value: Text) {
+    with(ctx, |ctx| entity(widget).map(|w| ctx.widgets().set_text(w, text(part), text(value))));
+}
+
+// transform
+extern "C" fn api_transform_get_of(ctx: Ctx, of: u64, out: *mut Ps2Transform) -> bool {
+    let found = with(ctx, |ctx| entity(of).and_then(|e| ctx.transform().get_of(e)));
     match (found, out.is_null()) {
         (Some(transform), false) => {
             // SAFETY: C++ passes a pointer to its own Ps2Transform.
             unsafe { *out = transform.into() };
             true
         }
-        _ => false,
+        (found, _) => found.is_some(),
     }
 }
-extern "C" fn api_set_transform_of(ctx: Ctx, of: u64, transform: Ps2Transform) -> bool {
+extern "C" fn api_transform_set_of(ctx: Ctx, of: u64, transform: Ps2Transform) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.transform().set_of(e, transform.into())))
+}
+extern "C" fn api_transform_distance_to(ctx: Ctx, to: u64) -> f32 {
+    with(ctx, |ctx| entity(to).map_or(f32::INFINITY, |e| ctx.transform().distance_to(e)))
+}
+extern "C" fn api_transform_bounds_of(ctx: Ctx, of: u64, out: *mut Ps2Bounds) -> bool {
+    let Some(bounds) = with(ctx, |ctx| entity(of).and_then(|e| ctx.transform().bounds_of(e))) else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ passes a pointer to its own Ps2Bounds.
+        unsafe { *out = Ps2Bounds { center: bounds.center.into(), half_size: bounds.half_size.into() } };
+    }
+    true
+}
+extern "C" fn api_transform_attach(ctx: Ctx, child: u64, parent: u64, offset: Ps2Transform) {
     with(ctx, |ctx| {
-        let Some(mut t) = entity(of).and_then(|e| ctx.get_mut::<Transform>(e)) else {
-            return false;
-        };
-        *t = transform.into();
-        true
-    })
-}
-extern "C" fn api_distance_to(ctx: Ctx, to: u64) -> f32 {
-    with(ctx, |ctx| entity(to).map_or(f32::INFINITY, |e| ctx.distance_to(e)))
-}
-extern "C" fn api_find(ctx: Ctx, name: Text) -> u64 {
-    with(ctx, |ctx| bits(ctx.find(text(name))))
-}
-extern "C" fn api_player(ctx: Ctx) -> u64 {
-    with(ctx, |ctx| bits(ctx.player()))
-}
-extern "C" fn api_destroy(ctx: Ctx, what: u64) {
-    with(ctx, |ctx| entity(what).map(|e| ctx.destroy(e)));
-}
-extern "C" fn api_walk(ctx: Ctx, direction: Ps2Vec3) {
-    with(ctx, |ctx| ctx.walk(direction.into()))
-}
-extern "C" fn api_walk_to(ctx: Ctx, point: Ps2Vec3, stop_at: f32) {
-    with(ctx, |ctx| ctx.walk_to(point.into(), stop_at))
-}
-extern "C" fn api_can_see(ctx: Ctx, target: u64) -> bool {
-    with(ctx, |ctx| entity(target).is_some_and(|t| ctx.can_see(t)))
-}
-extern "C" fn api_seen_by_player(ctx: Ctx) -> bool {
-    with(ctx, |ctx| ctx.seen_by_player())
-}
-extern "C" fn api_walk_speed_of(ctx: Ctx, of: u64) -> f32 {
-    with(ctx, |ctx| entity(of).and_then(|e| ctx.get::<Character>(e)).map_or(0.0, |c| c.walk_speed))
-}
-extern "C" fn api_set_walk_speed_of(ctx: Ctx, of: u64, speed: f32) -> bool {
-    with(ctx, |ctx| {
-        let Some(mut character) = entity(of).and_then(|e| ctx.get_mut::<Character>(e)) else {
-            return false;
-        };
-        character.walk_speed = speed;
-        true
-    })
-}
-extern "C" fn api_log(ctx: Ctx, level: u32, message: Text) {
-    let who = with(ctx, |ctx| {
-        let e = ctx.entity();
-        ctx.get::<Name>(e).map_or_else(|| e.to_string(), |n| n.to_string())
+        if let (Some(child), Some(parent)) = (entity(child), entity(parent)) {
+            ctx.transform().attach(child, parent, offset.into());
+        }
     });
-    match level {
-        0 => info!("{who}: {}", text(message)),
-        1 => warn!("{who}: {}", text(message)),
-        _ => error!("{who}: {}", text(message)),
-    }
+}
+extern "C" fn api_transform_detach(ctx: Ctx, child: u64) {
+    with(ctx, |ctx| entity(child).map(|e| ctx.transform().detach(e)));
 }
 
-extern "C" fn api_show_widget(ctx: Ctx, widget: Text, space: u32) -> u64 {
-    if space != 0 {
-        warn!("show_widget: no widget space {space}; 0 is the player's view");
-        return 0;
-    }
-    with(ctx, |ctx| ctx.show_widget(text(widget), WidgetSpace::Screen).to_bits())
+// tags
+extern "C" fn api_tags_has(ctx: Ctx, of: u64, tag: Text) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.tags().has(e, text(tag))))
 }
-extern "C" fn api_hide_widget(ctx: Ctx, widget: u64) {
-    with(ctx, |ctx| entity(widget).map(|w| ctx.hide_widget(w)));
+extern "C" fn api_tags_count(ctx: Ctx, of: u64) -> u32 {
+    with(ctx, |ctx| entity(of).map_or(0, |e| ctx.tags().all(e).len() as u32))
 }
-extern "C" fn api_set_widget_text(ctx: Ctx, widget: u64, part: Text, value: Text) {
-    with(ctx, |ctx| entity(widget).map(|w| ctx.set_text(w, text(part), text(value))));
-}
-
-extern "C" fn api_has_tag(ctx: Ctx, of: u64, tag: Text) -> bool {
-    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.has_tag(e, text(tag))))
-}
-extern "C" fn api_tag_count(ctx: Ctx, of: u64) -> u32 {
-    with(ctx, |ctx| entity(of).map_or(0, |e| ctx.tags_of(e).len() as u32))
-}
-extern "C" fn api_tag_of(ctx: Ctx, of: u64, index: u32, out: *mut c_char, size: u32) -> u32 {
-    let tag = with(ctx, |ctx| entity(of).and_then(|e| ctx.tags_of(e).into_iter().nth(index as usize)));
+extern "C" fn api_tags_at(ctx: Ctx, of: u64, index: u32, out: *mut c_char, size: u32) -> u32 {
+    let tag = with(ctx, |ctx| entity(of).and_then(|e| ctx.tags().all(e).into_iter().nth(index as usize)));
     let Some(tag) = tag else { return 0 };
     if !out.is_null() && size > 0 {
         let n = tag.len().min(size as usize - 1);
@@ -457,24 +460,74 @@ extern "C" fn api_tag_of(ctx: Ctx, of: u64, index: u32, out: *mut c_char, size: 
     }
     tag.len() as u32
 }
-extern "C" fn api_find_all_tagged(ctx: Ctx, tag: Text, out: *mut u64, max: u32) -> u32 {
-    let found = with(ctx, |ctx| ctx.find_all_tagged(text(tag)));
-    if !out.is_null() {
-        for (i, e) in found.iter().take(max as usize).enumerate() {
-            // SAFETY: C++ gives room for `max` entities at `out`.
-            unsafe { *out.add(i) = e.to_bits() };
-        }
+extern "C" fn api_tags_add(ctx: Ctx, of: u64, tag: Text) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.tags().add(e, text(tag))));
+}
+extern "C" fn api_tags_remove(ctx: Ctx, of: u64, tag: Text) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.tags().remove(e, text(tag))));
+}
+
+// physics
+#[allow(clippy::too_many_arguments)]
+extern "C" fn api_physics_overlap_box(
+    ctx: Ctx,
+    center: Ps2Vec3,
+    half_size: Ps2Vec3,
+    rotation: Ps2Quat,
+    ignore: *const u64,
+    ignore_count: u32,
+    out: *mut u64,
+    max: u32,
+) -> u32 {
+    let ignore = entities(ignore, ignore_count);
+    let found =
+        with(ctx, |ctx| ctx.physics().overlap_box(center.into(), half_size.into(), rotation.into(), &ignore));
+    put_entities(&found, out, max)
+}
+extern "C" fn api_physics_set_collision_enabled(ctx: Ctx, of: u64, enabled: bool) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.physics().set_collision_enabled(e, enabled)));
+}
+
+// camera
+extern "C" fn api_camera_view_point(ctx: Ctx) -> Ps2Transform {
+    with(ctx, |ctx| ctx.camera().view_point().into())
+}
+extern "C" fn api_camera_object(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| bits(ctx.camera().object()))
+}
+
+// screen
+extern "C" fn api_screen_set_draw_mode(ctx: Ctx, mode: u32) {
+    if let Some(mode) = DrawMode::from_index(mode) {
+        with(ctx, |ctx| ctx.screen().set_draw_mode(mode));
     }
-    found.len() as u32
+}
+extern "C" fn api_screen_draw_mode(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.screen().draw_mode().index())
+}
+extern "C" fn api_screen_set_show_flag(ctx: Ctx, flag: u32, on: bool) {
+    if let Some(flag) = ShowFlag::from_index(flag) {
+        with(ctx, |ctx| ctx.screen().set_show_flag(flag, on));
+    }
+}
+extern "C" fn api_screen_show_flag(ctx: Ctx, flag: u32) -> bool {
+    ShowFlag::from_index(flag).is_some_and(|flag| with(ctx, |ctx| ctx.screen().show_flag(flag)))
 }
 
-extern "C" fn api_add_tag(ctx: Ctx, of: u64, tag: Text) {
-    with(ctx, |ctx| entity(of).map(|e| ctx.add_tag(e, text(tag))));
-}
-extern "C" fn api_remove_tag(ctx: Ctx, of: u64, tag: Text) {
-    with(ctx, |ctx| entity(of).map(|e| ctx.remove_tag(e, text(tag))));
+// log
+extern "C" fn api_log_write(ctx: Ctx, level: u32, message: Text) {
+    let level = match level {
+        0 => LogLevel::Info,
+        1 => LogLevel::Warning,
+        _ => LogLevel::Error,
+    };
+    with(ctx, |ctx| ctx.log().write(level, text(message)));
 }
 
+// Still to be reshaped as Unreal's (roadmap item 13, parts 2 to 4).
+extern "C" fn api_after(ctx: Ctx, seconds: f32, event: Text) {
+    with(ctx, |ctx| ctx.after(seconds, text(event)))
+}
 fn put_hit(hit: Option<super::Hit>, out: *mut Ps2Hit) -> bool {
     let Some(hit) = hit else { return false };
     if !out.is_null() {
@@ -499,134 +552,78 @@ extern "C" fn api_ray(
 extern "C" fn api_look_ray(ctx: Ctx, max: f32, out: *mut Ps2Hit) -> bool {
     put_hit(with(ctx, |ctx| ctx.look_ray(max)), out)
 }
-extern "C" fn api_view_transform(ctx: Ctx) -> Ps2Transform {
-    with(ctx, |ctx| ctx.view_transform().into())
+extern "C" fn api_walk(ctx: Ctx, direction: Ps2Vec3) {
+    with(ctx, |ctx| ctx.walk(direction.into()))
 }
-extern "C" fn api_set_solid(ctx: Ctx, of: u64, solid: bool) {
-    with(ctx, |ctx| entity(of).map(|e| ctx.set_solid(e, solid)));
+extern "C" fn api_walk_to(ctx: Ctx, point: Ps2Vec3, stop_at: f32) {
+    with(ctx, |ctx| ctx.walk_to(point.into(), stop_at))
 }
-
-/// `count` entities from C++ at `at`, those that are real.
-fn entities(at: *const u64, count: u32) -> Vec<Entity> {
-    if at.is_null() || count == 0 {
-        return Vec::new();
-    }
-    // SAFETY: C++ gives `count` entities at `at`.
-    let bits = unsafe { std::slice::from_raw_parts(at, count as usize) };
-    bits.iter().filter_map(|b| entity(*b)).collect()
+extern "C" fn api_can_see(ctx: Ctx, target: u64) -> bool {
+    with(ctx, |ctx| entity(target).is_some_and(|t| ctx.can_see(t)))
 }
-extern "C" fn api_view(ctx: Ctx) -> u64 {
-    with(ctx, |ctx| ctx.view().map_or(0, Entity::to_bits))
+extern "C" fn api_seen_by_player(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.seen_by_player())
 }
-extern "C" fn api_attach(ctx: Ctx, child: u64, parent: u64, offset: Ps2Transform) {
+extern "C" fn api_walk_speed_of(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).and_then(|e| ctx.components().get::<Character>(e)).map_or(0.0, |c| c.walk_speed))
+}
+extern "C" fn api_set_walk_speed_of(ctx: Ctx, of: u64, speed: f32) -> bool {
     with(ctx, |ctx| {
-        if let (Some(child), Some(parent)) = (entity(child), entity(parent)) {
-            ctx.attach(child, parent, offset.into());
-        }
-    });
-}
-extern "C" fn api_detach(ctx: Ctx, child: u64) {
-    with(ctx, |ctx| entity(child).map(|e| ctx.detach(e)));
-}
-extern "C" fn api_bounds_of(ctx: Ctx, of: u64, out: *mut Ps2Bounds) -> bool {
-    let Some(bounds) = with(ctx, |ctx| entity(of).and_then(|e| ctx.bounds_of(e))) else { return false };
-    if !out.is_null() {
-        // SAFETY: C++ passes a pointer to its own Ps2Bounds.
-        unsafe { *out = Ps2Bounds { center: bounds.center.into(), half_size: bounds.half_size.into() } };
-    }
-    true
-}
-#[allow(clippy::too_many_arguments)]
-extern "C" fn api_overlap_box(
-    ctx: Ctx,
-    center: Ps2Vec3,
-    half_size: Ps2Vec3,
-    rotation: Ps2Quat,
-    ignore: *const u64,
-    ignore_count: u32,
-    out: *mut u64,
-    max: u32,
-) -> u32 {
-    let ignore = entities(ignore, ignore_count);
-    let found = with(ctx, |ctx| ctx.overlap_box(center.into(), half_size.into(), rotation.into(), &ignore));
-    if !out.is_null() {
-        for (i, e) in found.iter().take(max as usize).enumerate() {
-            // SAFETY: C++ gives room for `max` entities at `out`.
-            unsafe { *out.add(i) = e.to_bits() };
-        }
-    }
-    found.len() as u32
-}
-
-extern "C" fn api_set_draw_mode(ctx: Ctx, mode: u32) {
-    if let Some(mode) = DrawMode::from_index(mode) {
-        with(ctx, |ctx| ctx.set_draw_mode(mode));
-    }
-}
-
-extern "C" fn api_draw_mode(ctx: Ctx) -> u32 {
-    with(ctx, |ctx| ctx.draw_mode().index())
-}
-
-extern "C" fn api_set_show_flag(ctx: Ctx, flag: u32, on: bool) {
-    if let Some(flag) = ShowFlag::from_index(flag) {
-        with(ctx, |ctx| ctx.set_show_flag(flag, on));
-    }
-}
-
-extern "C" fn api_show_flag(ctx: Ctx, flag: u32) -> bool {
-    ShowFlag::from_index(flag).is_some_and(|flag| with(ctx, |ctx| ctx.show_flag(flag)))
+        let Some(mut character) = entity(of).and_then(|e| ctx.components().get_mut::<Character>(e)) else {
+            return false;
+        };
+        character.walk_speed = speed;
+        true
+    })
 }
 
 static API: Ps2Api = Ps2Api {
     version: PS2_API_VERSION,
-    entity: api_entity,
-    dt: api_dt,
-    time: api_time,
-    key_pressed: api_key_pressed,
-    key_just_pressed: api_key_just_pressed,
-    send: api_send,
+    self_entity: api_self_entity,
+    world_delta_seconds: api_world_delta_seconds,
+    world_time_seconds: api_world_time_seconds,
+    world_find: api_world_find,
+    world_player_pawn: api_world_player_pawn,
+    world_despawn: api_world_despawn,
+    world_all_with_tag: api_world_all_with_tag,
+    input_is_down: api_input_is_down,
+    input_just_pressed: api_input_just_pressed,
+    events_send: api_events_send,
+    sound_play: api_sound_play,
+    sound_start: api_sound_start,
+    sound_fade_out: api_sound_fade_out,
+    widgets_show: api_widgets_show,
+    widgets_hide: api_widgets_hide,
+    widgets_set_text: api_widgets_set_text,
+    transform_get_of: api_transform_get_of,
+    transform_set_of: api_transform_set_of,
+    transform_distance_to: api_transform_distance_to,
+    transform_bounds_of: api_transform_bounds_of,
+    transform_attach: api_transform_attach,
+    transform_detach: api_transform_detach,
+    tags_has: api_tags_has,
+    tags_count: api_tags_count,
+    tags_at: api_tags_at,
+    tags_add: api_tags_add,
+    tags_remove: api_tags_remove,
+    physics_overlap_box: api_physics_overlap_box,
+    physics_set_collision_enabled: api_physics_set_collision_enabled,
+    camera_view_point: api_camera_view_point,
+    camera_object: api_camera_object,
+    screen_set_draw_mode: api_screen_set_draw_mode,
+    screen_draw_mode: api_screen_draw_mode,
+    screen_set_show_flag: api_screen_set_show_flag,
+    screen_show_flag: api_screen_show_flag,
+    log_write: api_log_write,
     after: api_after,
-    play_sound: api_play_sound,
-    start_sound: api_start_sound,
-    stop_sound: api_stop_sound,
-    transform: api_transform,
-    set_transform: api_set_transform,
-    transform_of: api_transform_of,
-    set_transform_of: api_set_transform_of,
-    distance_to: api_distance_to,
-    find: api_find,
-    player: api_player,
-    destroy: api_destroy,
+    ray: api_ray,
+    look_ray: api_look_ray,
     walk: api_walk,
     walk_to: api_walk_to,
     can_see: api_can_see,
     seen_by_player: api_seen_by_player,
     walk_speed_of: api_walk_speed_of,
     set_walk_speed_of: api_set_walk_speed_of,
-    log: api_log,
-    show_widget: api_show_widget,
-    hide_widget: api_hide_widget,
-    set_widget_text: api_set_widget_text,
-    has_tag: api_has_tag,
-    tag_count: api_tag_count,
-    tag_of: api_tag_of,
-    find_all_tagged: api_find_all_tagged,
-    add_tag: api_add_tag,
-    remove_tag: api_remove_tag,
-    ray: api_ray,
-    look_ray: api_look_ray,
-    view_transform: api_view_transform,
-    set_solid: api_set_solid,
-    view: api_view,
-    attach: api_attach,
-    detach: api_detach,
-    bounds_of: api_bounds_of,
-    overlap_box: api_overlap_box,
-    set_draw_mode: api_set_draw_mode,
-    draw_mode: api_draw_mode,
-    set_show_flag: api_set_show_flag,
-    show_flag: api_show_flag,
 };
 
 // --- C++ objects in the world ---
@@ -676,20 +673,20 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
         return;
     };
     let class = object.class.0;
-    let mut actor_ctx = ActorContext { world, entity: e };
+    let mut actor_ctx = ActorContext { ecs: world, entity: e };
     let mut ctx = Ps2Context {
         api: &API,
         inner: &mut actor_ctx as *mut ActorContext as *mut c_void,
     };
     let (ptr, ctx) = (object.ptr, &mut ctx as *mut Ps2Context);
     match call {
-        Call::Begin => (class.begin_play)(ptr, ctx),
+        Call::Begin => (class.on_begin)(ptr, ctx),
         Call::Event(name, from) => {
             let name = CString::new(name).unwrap_or_default();
             (class.on_event)(ptr, ctx, name.as_ptr(), from.to_bits());
         }
-        Call::Tick => (class.tick)(ptr, ctx),
-        Call::End => (class.end_play)(ptr, ctx),
+        Call::Tick(dt) => (class.on_tick)(ptr, ctx, dt),
+        Call::End => (class.on_end)(ptr, ctx),
     }
 }
 
@@ -821,13 +818,19 @@ fn add_class(app: &mut App, class: &'static Ps2Class) {
     let insert = Arc::new(move |entity: &mut EntityWorldMut, data: &super::ActorData| {
         match text(class.0.base) {
             "" => {}
-            // Like `#[require(Character)]` on a Rust class.
+            // Like `#[require(Pawn)]` on a Rust class.
+            "Pawn" => {
+                if !entity.contains::<Pawn>() {
+                    entity.insert(Pawn::default());
+                }
+            }
+            // Like `#[require(Character)]`, which brings a Pawn too.
             "Character" => {
                 if !entity.contains::<Character>() {
                     entity.insert(Character::default());
                 }
             }
-            other => return Err(format!("can't be built on \"{other}\"; only on Character")),
+            other => return Err(format!("can't be built on \"{other}\"; only on Pawn or Character")),
         }
         let object = Object { class, ptr: (class.0.create)() };
         for (i, field) in fields(class.0).iter().enumerate() {
@@ -913,23 +916,26 @@ mod tests {
             _ => f.label = CString::from(unsafe { CStr::from_ptr(v.text) }),
         }
     }
-    extern "C" fn begin_play(o: *mut c_void, c: *mut Ps2Context) {
+    extern "C" fn on_begin(o: *mut c_void, c: *mut Ps2Context) {
         let (api, ctx) = api(c);
         let f = fake(o);
         let label = f.label.to_str().unwrap();
         log(format!("begin {label} {} {} {}", f.speed, f.count, f.on));
         (api.after)(ctx, 0.2, c"ring".as_ptr());
     }
-    extern "C" fn tick(o: *mut c_void, c: *mut Ps2Context) {
+    extern "C" fn on_tick(o: *mut c_void, c: *mut Ps2Context, dt: f32) {
         let (api, ctx) = api(c);
-        let mut t = (api.transform)(ctx);
-        t.translation.x += fake(o).speed * (api.dt)(ctx);
-        (api.set_transform)(ctx, t);
+        assert_eq!(dt, (api.world_delta_seconds)(ctx));
+        let me = (api.self_entity)(ctx);
+        let mut t = Ps2Transform::from(Transform::IDENTITY);
+        assert!((api.transform_get_of)(ctx, me, &mut t));
+        t.translation.x += fake(o).speed * dt;
+        assert!((api.transform_set_of)(ctx, me, t));
     }
     extern "C" fn on_event(_: *mut c_void, _: *mut Ps2Context, event: *const c_char, _: u64) {
         log(format!("event {}", text(event)));
     }
-    extern "C" fn end_play(_: *mut c_void, _: *mut Ps2Context) {
+    extern "C" fn on_end(_: *mut c_void, _: *mut Ps2Context) {
         log("end".into());
     }
 
@@ -943,18 +949,23 @@ mod tests {
         destroy,
         get_field,
         set_field,
-        begin_play,
-        tick,
+        on_begin,
+        on_tick,
         on_event,
-        end_play,
+        on_end,
     };
 
-    struct List([*const Ps2Class; 1]);
+    /// The same class built on Pawn instead.
+    static PAWN_CLASS: Ps2Class = Ps2Class { name: c"FakePawn".as_ptr(), base: c"Pawn".as_ptr(), ..CLASS };
+    /// And on something there's no such class for.
+    static ODD_CLASS: Ps2Class = Ps2Class { name: c"FakeOdd".as_ptr(), base: c"Vehicle".as_ptr(), ..CLASS };
+
+    struct List([*const Ps2Class; 3]);
     unsafe impl Sync for List {}
-    static LIST: List = List([&CLASS]);
+    static LIST: List = List([&CLASS, &PAWN_CLASS, &ODD_CLASS]);
 
     unsafe extern "C" fn game(count: *mut u32) -> *const *const Ps2Class {
-        unsafe { *count = 1 };
+        unsafe { *count = 3 };
         LIST.0.as_ptr()
     }
 
@@ -998,6 +1009,38 @@ mod tests {
     }
 
     #[test]
+    fn cpp_classes_build_on_pawn_or_character() {
+        let mut app = test_app(60.0);
+        app.add_cpp_game(game);
+        let registry = app.world().resource::<ActorRegistry>();
+        let (pawn, odd) = (registry.0["FakePawn"].insert.clone(), registry.0["FakeOdd"].insert.clone());
+        let e = app.world_mut().spawn_empty().id();
+        pawn(&mut app.world_mut().entity_mut(e), &ActorData::new("FakePawn")).unwrap();
+        let entity = app.world().entity(e);
+        assert!(entity.contains::<Pawn>() && !entity.contains::<Character>(), "a pawn, not a character");
+        let e = app.world_mut().spawn_empty().id();
+        assert!(odd(&mut app.world_mut().entity_mut(e), &ActorData::new("FakeOdd")).is_err());
+    }
+
+    #[test]
+    fn world_time_counts_from_play() {
+        let mut app = test_app(60.0);
+        run(&mut app, 0.5);
+        stop(&mut app);
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        run(&mut app, 0.5);
+        let me = app.world_mut().spawn(Transform::default()).id();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let (since_play, since_start) = ((API.world_time_seconds)(ctx), app.world().resource::<Time>().elapsed_secs());
+        assert!(since_play > 0.4 && since_play < 0.6 && since_start > 0.9, "{since_play} {since_start}");
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        (API.log_write)(ctx, 1, c"a warning with the actor's name".as_ptr());
+        assert_eq!((API.self_entity)(ctx), me.to_bits());
+    }
+
+    #[test]
     fn tags_from_cpp() {
         let mut app = test_app(60.0);
         let data = LevelObjectData {
@@ -1006,29 +1049,29 @@ mod tests {
         };
         let key = spawn_object(app.world_mut(), &data).to_bits();
         spawn_object(app.world_mut(), &LevelObjectData { name: "other".into(), ..data });
-        let mut actx = ActorContext { world: app.world_mut(), entity: Entity::from_bits(key) };
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: Entity::from_bits(key) };
         let ctx = &mut actx as *mut ActorContext as Ctx;
         let t = |s: &str| CString::new(s).unwrap();
 
-        assert!((API.has_tag)(ctx, key, t("Item.Key").as_ptr()));
-        assert!(!(API.has_tag)(ctx, key, t("Door").as_ptr()));
-        assert!(!(API.has_tag)(ctx, 0, t("Pickup").as_ptr()));
-        assert_eq!((API.tag_count)(ctx, key), 2);
-        assert_eq!((API.tag_count)(ctx, 0), 0);
+        assert!((API.tags_has)(ctx, key, t("Item.Key").as_ptr()));
+        assert!(!(API.tags_has)(ctx, key, t("Door").as_ptr()));
+        assert!(!(API.tags_has)(ctx, 0, t("Pickup").as_ptr()));
+        assert_eq!((API.tags_count)(ctx, key), 2);
+        assert_eq!((API.tags_count)(ctx, 0), 0);
 
         // Cut to fit, with the whole length given back.
         let mut buf = [1 as c_char; 5];
-        assert_eq!((API.tag_of)(ctx, key, 0, buf.as_mut_ptr(), 5), 12);
+        assert_eq!((API.tags_at)(ctx, key, 0, buf.as_mut_ptr(), 5), 12);
         assert_eq!(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str(), Ok("Item"));
-        assert_eq!((API.tag_of)(ctx, key, 1, buf.as_mut_ptr(), 5), 6);
-        assert_eq!((API.tag_of)(ctx, key, 2, buf.as_mut_ptr(), 5), 0);
-        assert_eq!((API.tag_of)(ctx, key, 0, std::ptr::null_mut(), 0), 12);
+        assert_eq!((API.tags_at)(ctx, key, 1, buf.as_mut_ptr(), 5), 6);
+        assert_eq!((API.tags_at)(ctx, key, 2, buf.as_mut_ptr(), 5), 0);
+        assert_eq!((API.tags_at)(ctx, key, 0, std::ptr::null_mut(), 0), 12);
 
         let mut out = [0u64; 1];
-        assert_eq!((API.find_all_tagged)(ctx, t("Pickup").as_ptr(), std::ptr::null_mut(), 0), 2);
-        assert_eq!((API.find_all_tagged)(ctx, t("Pickup").as_ptr(), out.as_mut_ptr(), 1), 2);
+        assert_eq!((API.world_all_with_tag)(ctx, t("Pickup").as_ptr(), std::ptr::null_mut(), 0), 2);
+        assert_eq!((API.world_all_with_tag)(ctx, t("Pickup").as_ptr(), out.as_mut_ptr(), 1), 2);
         assert_eq!(out, [key], "only as many as there's room for, in order");
-        assert_eq!((API.find_all_tagged)(ctx, t("Candle").as_ptr(), out.as_mut_ptr(), 1), 0);
+        assert_eq!((API.world_all_with_tag)(ctx, t("Candle").as_ptr(), out.as_mut_ptr(), 1), 0);
     }
 
     #[test]
@@ -1049,7 +1092,7 @@ mod tests {
             ..box_data
         });
         run(&mut app, 0.3);
-        let mut actx = ActorContext { world: app.world_mut(), entity: thing };
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: thing };
         let ctx = &mut actx as *mut ActorContext as Ctx;
 
         let mut hit = Ps2Hit::default();
@@ -1066,16 +1109,16 @@ mod tests {
         let ignore = [behind.to_bits()];
         assert!(!(API.ray)(ctx, from, back, 10.0, ignore.as_ptr(), 1, &mut hit));
 
-        let view: Transform = (API.view_transform)(ctx).into();
+        let view: Transform = (API.camera_view_point)(ctx).into();
         assert!(view.forward().abs_diff_eq(Vec3::NEG_Z, 0.01));
 
-        (API.add_tag)(ctx, thing.to_bits(), c"Held".as_ptr());
-        assert_eq!((API.tag_count)(ctx, thing.to_bits()), 2);
-        (API.remove_tag)(ctx, thing.to_bits(), c"Pickup".as_ptr());
-        assert!(!(API.has_tag)(ctx, thing.to_bits(), c"Pickup".as_ptr()));
-        (API.set_solid)(ctx, thing.to_bits(), false);
+        (API.tags_add)(ctx, thing.to_bits(), c"Held".as_ptr());
+        assert_eq!((API.tags_count)(ctx, thing.to_bits()), 2);
+        (API.tags_remove)(ctx, thing.to_bits(), c"Pickup".as_ptr());
+        assert!(!(API.tags_has)(ctx, thing.to_bits(), c"Pickup".as_ptr()));
+        (API.physics_set_collision_enabled)(ctx, thing.to_bits(), false);
         run(&mut app, 0.1);
-        let mut actx = ActorContext { world: app.world_mut(), entity: behind };
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: behind };
         let ctx = &mut actx as *mut ActorContext as Ctx;
         assert!((API.look_ray)(ctx, 10.0, &mut hit) && hit.object == behind.to_bits(), "through it");
     }
@@ -1088,29 +1131,29 @@ mod tests {
         let thing = spawn_object(app.world_mut(), &crate::testing::solid(shape.clone(), Transform::from_xyz(0.0, 0.5, -3.0)));
         let me = spawn_object(app.world_mut(), &crate::testing::solid(shape, Transform::from_xyz(5.0, 0.5, 0.0)));
         run(&mut app, 0.2);
-        let mut actx = ActorContext { world: app.world_mut(), entity: me };
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
         let ctx = &mut actx as *mut ActorContext as Ctx;
 
         let mut bounds = Ps2Bounds::default();
-        assert!((API.bounds_of)(ctx, thing.to_bits(), &mut bounds));
+        assert!((API.transform_bounds_of)(ctx, thing.to_bits(), &mut bounds));
         assert_eq!((Vec3::from(bounds.center), Vec3::from(bounds.half_size)), (Vec3::new(0.0, 0.5, -3.0), Vec3::splat(0.5)));
-        assert!(!(API.bounds_of)(ctx, 0, &mut bounds));
+        assert!(!(API.transform_bounds_of)(ctx, 0, &mut bounds));
 
         // Across its surface: a box wholly inside a mesh touches none of it.
         let (centre, half) = (Ps2Vec3 { x: 0.0, y: 1.0, z: -3.0 }, Ps2Vec3 { x: 0.2, y: 0.2, z: 0.2 });
         let turn = Ps2Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
         let mut out = [0u64; 2];
-        assert_eq!((API.overlap_box)(ctx, centre, half, turn, std::ptr::null(), 0, out.as_mut_ptr(), 2), 1);
+        assert_eq!((API.physics_overlap_box)(ctx, centre, half, turn, std::ptr::null(), 0, out.as_mut_ptr(), 2), 1);
         assert_eq!(out[0], thing.to_bits());
         let ignore = [thing.to_bits()];
-        assert_eq!((API.overlap_box)(ctx, centre, half, turn, ignore.as_ptr(), 1, std::ptr::null_mut(), 0), 0);
+        assert_eq!((API.physics_overlap_box)(ctx, centre, half, turn, ignore.as_ptr(), 1, std::ptr::null_mut(), 0), 0);
 
-        assert_eq!((API.view)(ctx), view.to_bits());
+        assert_eq!((API.camera_object)(ctx), view.to_bits());
         let ahead: Ps2Transform = Transform::from_xyz(0.0, 0.0, -1.0).into();
-        (API.attach)(ctx, thing.to_bits(), view.to_bits(), ahead);
+        (API.transform_attach)(ctx, thing.to_bits(), view.to_bits(), ahead);
         assert_eq!(actx.get::<ChildOf>(thing).map(ChildOf::parent), Some(view));
         let ctx = &mut actx as *mut ActorContext as Ctx;
-        (API.detach)(ctx, thing.to_bits());
+        (API.transform_detach)(ctx, thing.to_bits());
         assert!(actx.get::<ChildOf>(thing).is_none());
         assert_eq!(actx.get::<Transform>(thing).unwrap().translation, Vec3::new(0.0, 1.5, -1.0));
     }
@@ -1119,16 +1162,16 @@ mod tests {
     fn draw_mode_and_show_flags_from_cpp() {
         let mut app = test_app(60.0);
         let me = app.world_mut().spawn(Transform::default()).id();
-        let mut actx = ActorContext { world: app.world_mut(), entity: me };
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
         let ctx = &mut actx as *mut ActorContext as Ctx;
-        assert_eq!((API.draw_mode)(ctx), DrawMode::Lit.index());
-        (API.set_draw_mode)(ctx, DrawMode::LightingOnly.index());
-        (API.set_draw_mode)(ctx, 99); // not one: left alone
-        assert_eq!((API.draw_mode)(ctx), 4);
-        assert!((API.show_flag)(ctx, 0));
-        (API.set_show_flag)(ctx, 0, false);
-        (API.set_show_flag)(ctx, 7, false);
-        assert!(!(API.show_flag)(ctx, 0) && (API.show_flag)(ctx, 1) && !(API.show_flag)(ctx, 7));
+        assert_eq!((API.screen_draw_mode)(ctx), DrawMode::Lit.index());
+        (API.screen_set_draw_mode)(ctx, DrawMode::LightingOnly.index());
+        (API.screen_set_draw_mode)(ctx, 99); // not one: left alone
+        assert_eq!((API.screen_draw_mode)(ctx), 4);
+        assert!((API.screen_show_flag)(ctx, 0));
+        (API.screen_set_show_flag)(ctx, 0, false);
+        (API.screen_set_show_flag)(ctx, 7, false);
+        assert!(!(API.screen_show_flag)(ctx, 0) && (API.screen_show_flag)(ctx, 1) && !(API.screen_show_flag)(ctx, 7));
         assert_eq!(*app.world().resource::<DrawMode>(), DrawMode::LightingOnly);
         assert!(!app.world().resource::<crate::render::draw_mode::ShowFlags>().fog);
     }

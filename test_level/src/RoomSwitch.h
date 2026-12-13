@@ -15,7 +15,7 @@ public:
         f.add("rooms", &RoomSwitch::rooms);
     }
 
-    void tick(ps2::Context& ctx) override;
+    void on_tick(float dt) override;
 
 private:
     int current = 0;

@@ -3,9 +3,9 @@
 `SoundSource`, `SoundPlace`, `Attenuation`, in `use ps2_engine::prelude::*`
 
 Most sounds need no code: place them in the level, or play a file chosen in
-Details with [`ctx.play_sound`](ActorContext.md#play_sound). These types are for
+Details with [`ctx.sound().play`](ActorContext.md#soundplay). These types are for
 playing a sound with your own settings through
-[`ctx.play_sound_with`](ActorContext.md#play_sound_with).
+[`ctx.sound().play_with`](ActorContext.md#soundplay_with).
 
 **Unity:** `AudioSource` · **Unreal:** `USoundBase` + `USoundAttenuation`
 
@@ -49,7 +49,7 @@ Loops and fades in, on the Ambience group. For rain, hum and wind.
 let mut sound = SoundSource::once(&self.whisper);
 sound.volume = 0.5;
 sound.bus = SoundBus::Voice;
-ctx.play_sound_with(sound, SoundPlace::Everywhere);
+ctx.sound().play_with(sound, SoundPlace::Everywhere);
 ```
 
 ## SoundPlace

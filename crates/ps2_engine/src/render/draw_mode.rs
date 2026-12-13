@@ -3,8 +3,8 @@
 //! Godot's `Viewport.debug_draw`). And what's drawn at all (Unreal's show flags).
 //!
 //! Both are resources: the editor's viewport toolbar sets them, and game code
-//! with [`ActorContext::set_draw_mode`](crate::actor::ActorContext::set_draw_mode)
-//! and [`ActorContext::set_show_flag`](crate::actor::ActorContext::set_show_flag).
+//! with [`ScreenGroup::set_draw_mode`](crate::actor::group::ScreenGroup::set_draw_mode)
+//! and [`ScreenGroup::set_show_flag`](crate::actor::group::ScreenGroup::set_show_flag).
 //! What game code changes is put back when Play stops.
 
 use bevy::{

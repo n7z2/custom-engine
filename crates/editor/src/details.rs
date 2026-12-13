@@ -891,7 +891,7 @@ impl Panel<'_> {
             let field = egui::TextEdit::singleline(&mut text)
                 .hint_text("Add: Door, Pickup, Item.Key.Red")
                 .desired_width(f32::INFINITY);
-            let hint = "What game code finds it by (ctx.has_tag, find_tagged). Enter adds it. \
+            let hint = "What game code finds it by (tags.has, world.all_with_tag). Enter adds it. \
                         Item.Key matches Item.Key.Red too";
             let field = ui.add(field).on_hover_text(hint);
             if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {

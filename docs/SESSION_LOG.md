@@ -5,6 +5,64 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 39, engine functions in our own style, part 1 of 4 (roadmap item 13)
+
+**Scope** (the plan, with its four parts, is [Game code](roadmap/GAME_CODE.md) 10;
+the whole old -> new table with each Unreal equivalent is in
+[manual/Cpp.md](manual/Cpp.md#old-names)). Part 1 the structure and every function
+whose Unreal shape already matched; part 2 movement (`motion.add_input`,
+`nav.move_to` -> `MoveResult` + `on_move_done`, `movement.max_walk_speed`); part 3
+senses (line of sight, recently rendered); part 4 timers (`timers.after` / `cancel`)
+and `physics.cast_ray`, then the item is ticked.
+
+**Done** (part 1)
+- C++ (`actor.hpp`): classes inherit from `ps2::Actor`, `ps2::Pawn` (new) or
+  `ps2::Character : Pawn`, override `on_begin()`, `on_tick(float dt)`,
+  `on_event(name, from)`, `on_end()` with no context argument, and reach the engine
+  through protected members grouped by system: `self`, `input`, `events`, `sound`,
+  `widgets`, `transform`, `world`, `tags`, `physics`, `camera`, `screen`, `log`. The
+  engine sets each actor's link before an event and empties it after, so a group used
+  outside an event throws (caught and logged). `ps2::Context` is gone.
+- Rust: `Actor` events `on_begin`, `on_tick(ctx, dt)`, `on_event`, `on_end`; the same
+  groups as `ctx.tags().has(..)` (`actor/group.rs`), plus `components` and `ctx.me()`;
+  `ctx.world` (the Bevy world) is now `ctx.ecs`. Rust keeps the `ctx` argument: a
+  Rust object can't safely hold the world while it's being changed. The user agreed;
+  this exception is now written in rule 16 (C++, the games' language, follows the
+  rule fully).
+- C API: `Ps2Api` as `group_function`, `Ps2Class` `on_begin` / `on_tick(dt)` /
+  `on_event` / `on_end`, base `"Pawn"` too; `PS2_API_VERSION` 7.
+- `world.time_seconds()` counts from Play, as `GetTimeSeconds` (was from program start).
+- Still under old names until their part: `after`, `ray`, `ray_ignoring`,
+  `look_ray`, `walk`, `walk_to`, `can_see`, `seen_by_player`, `walk_speed_of`
+  (protected on `ps2::Actor` / `ps2::Pawn` in C++, on `ActorContext` in Rust).
+- The Apartment's seven classes, the engine's tests, `tests/manual.rs` and the manual
+  (ActorContext.md by group, Actor, Cpp with the old -> new table, Characters, Widget,
+  Sound, Vhs, README, CODING.md) moved over.
+- Editor: `--play` screenshot flag (presses Play at frame 60).
+- Review fixes: when events nest (A's `on_tick` removes B, whose `on_end` removes A),
+  the C++ actor's link is put back after the inner event instead of emptied, so the
+  rest of A's `on_tick` still reaches the engine; tested with a test-only C++ class
+  (`test_level/tests/cpp/Nesting.cpp`, its own library, not in `Game.cpp`). Old names
+  left in doc comments and the Details Tags tooltip changed to the new ones.
+- Tests (Windows cargo): engine 115 (C++ classes built on Pawn, `world.time_seconds`
+  from Play, `on_tick`'s dt), editor 54, test_level 19 (events nesting), manual 3.
+
+**Checked by eye**: `screenshots/item13-play.png`, the Apartment in Play from the
+editor (`--play --frames 240`): the Camcorder widget with its clock gone from
+03:14:07 to 03:14:08 and the Hands crosshair, so the rewritten C++ classes run.
+
+**Unverified**
+- By hand: E on doors, pick up and put down, the keypad, the Stalker in the real
+  game (covered by test_level's tests, not played). The C++ was only built with
+  Visual Studio's compiler through the Windows build, not g++.
+- The `.claude/` changes and the Size Map line in `docs/roadmap/EDITOR.md` are the
+  user's / coordinator's, left alone. Not committed.
+
+**Next**
+- Roadmap item 13, part 2: movement (see Game code 10). Then parts 3 and 4.
+
+---
+
 ## 2026-12-12: Session 38, Content Browser file work (roadmap item 12)
 
 **Done** (editor only; no game-code functions, so no manual or C++ changes)

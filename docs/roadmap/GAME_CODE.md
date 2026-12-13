@@ -5,8 +5,10 @@ Goal: writing a game in C++ or Rust feels like Unity's `MonoBehaviour` or Unreal
 needs, so you spend your time on ideas, not on Bevy queries. Each function also
 gets a line in [CODING.md](../CODING.md) with the Unity and Unreal name next to it.
 
-Everything goes through `ActorContext` (`ctx.`) unless it says otherwise, and every
-function gets its C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
+Every function sits in the group of the system it belongs to (rule 16): a member
+of the C++ class (`tags.has`), `ctx.tags().has` in Rust. The `ctx.` names in the
+lines below describe the job, not the final name (rule 16). Every function gets its
+C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
 
 Every function here is general (rule 13): it isn't made for one mechanic, and a game
 without that mechanic would still use it. Mechanics (picking up, inventory, what E
@@ -112,3 +114,41 @@ code instead of designed in files ([Widgets](UI.md), roadmap item 10).
 - [ ] Console while playing (\` key): run events, set flags, teleport, god mode
 - [ ] Faster turnaround: rebuild only the game crate and reload it, keeping the level
 - [ ] A template game crate and one example game in `examples/`, using most of this
+
+## 10. Engine functions in our own style (Next up 13, rule 16)
+
+Every function game code can call checked against the Unreal C++ function for the
+same job, reshaped to match its inputs, results and object, and named in our style
+(grouped by system). The whole old -> new table, with each one's Unreal equivalent,
+is in [manual/Cpp.md](../manual/Cpp.md#old-names). In parts, each building, tested
+and leaving the Apartment working:
+
+- [x] Part 1, the structure: C++ classes inherit from `ps2::Actor` / `ps2::Pawn` /
+      `ps2::Character` and override `on_begin()`, `on_tick(dt)`, `on_event(name,
+      from)`, `on_end()` without a context argument; the engine is reached through
+      members grouped by system (`input`, `events`, `sound`, `widgets`, `transform`,
+      `world`, `tags`, `physics`, `camera`, `screen`, `log`; Rust `ctx.tags()`...,
+      plus `components`); every function whose Unreal shape already matched moved
+      into its group under its new name, in Rust, the C API (`group_function`,
+      version 7) and C++; `world.time_seconds` counts from Play like
+      `GetTimeSeconds`; the Apartment's classes, tests and manual moved over
+- [ ] Part 2, movement: `motion.add_input(direction, scale)` on `ps2::Pawn`, a
+      per-frame input as `AddMovementInput`; `nav.move_to(place, within)` and
+      `nav.move_to_object(e, within)` on `ps2::Character` returning `MoveResult`
+      (`Done` / `AtGoal` / `Failed`, rule 16's names for
+      `EPathFollowingRequestResult`), `nav.stop()`, and the event
+      `on_move_done(result)` (`OnMoveCompleted`); `movement.max_walk_speed()` /
+      `set_max_walk_speed` (`UCharacterMovementComponent::MaxWalkSpeed`). Replaces
+      `walk`, `walk_to`, `walk_speed_of`; the Stalker moved over
+- [ ] Part 3, senses: a line-of-sight check (`AController::LineOfSightTo`) and a
+      recently-rendered check (`AActor::WasRecentlyRendered(tolerance)`, from what
+      the renderer really drew), replacing `can_see` and `seen_by_player`; the
+      Stalker moved over
+- [ ] Part 4, timers and traces: `timers.after(seconds, fn)` / `timers.every`
+      giving a handle, `timers.cancel(handle)` (`FTimerManager::SetTimer`,
+      `ClearTimer`); `physics.cast_ray(start, end, ignore)` giving a hit
+      (`LineTraceSingleByChannel` with `FCollisionQueryParams`), replacing `after`,
+      `ray`, `ray_ignoring` and `look_ray` (the player's look is then
+      `camera.view_point()` + `physics.cast_ray`); EventZone and Hands moved over.
+      Then nothing is left under an old name: tick Next up 13
+

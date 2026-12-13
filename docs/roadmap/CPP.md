@@ -6,7 +6,7 @@ in the [manual](../manual/README.md).
 
 ## 1. Foundation
 - [x] C interface: class tables (`Ps2Class`) and the engine's functions (`Ps2Api`)
-- [x] `ps2/actor.hpp`: `ps2::Actor`, `ps2::Character`, `ps2::Context`, fields shown in Details
+- [x] `ps2/actor.hpp`: `ps2::Actor`, `ps2::Pawn`, `ps2::Character` with the engine as members grouped by system (rule 16; first a `ps2::Context`), fields shown in Details
 - [x] C++ exceptions caught and logged, not crashing the editor
 - [x] The test level's classes (Door, EventZone, RoomSwitch, Stalker) rewritten in C++
 ## 2. Every function in C++

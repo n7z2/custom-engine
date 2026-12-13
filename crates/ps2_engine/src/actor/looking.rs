@@ -1,11 +1,15 @@
-//! Rays, the player's look and view, and taking objects out of collision: the
-//! general functions a game builds "use with E", picking up and the like from
-//! (rule 13). Guide: `docs/manual/ActorContext.md`, "Rays and the view".
+//! Rays, the player's look and view, bounds, overlaps and taking objects out
+//! of collision: the general functions a game builds "use with E", picking up
+//! and the like from (rule 13). Guide: `docs/manual/ActorContext.md`,
+//! "physics", "camera" and "transform".
 
 use avian3d::prelude::{Collider, SpatialQueryFilter, SpatialQueryPipeline};
 use bevy::{ecs::entity_disabling::Disabled, prelude::*, render::mesh::MeshAabb};
 
-use super::ActorContext;
+use super::{
+    group::{CameraGroup, PhysicsGroup, TransformGroup},
+    ActorContext,
+};
 use crate::{
     character::{Character, Pawn},
     level::{LevelObject, Tags},
@@ -14,7 +18,7 @@ use crate::{
     player::{eye_ray, PlayerCamera, PlayerController, ViewMode},
 };
 
-/// What a ray hit: [`ActorContext::ray`], [`ActorContext::look_ray`].
+/// What a ray hit: [`ActorContext::ray`], [`ActorContext::look_ray`] (to become `physics.cast_ray`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     /// The level object hit: its root, as in the Outliner, not one of its meshes
@@ -59,7 +63,7 @@ pub(crate) fn cast(world: &World, from: Vec3, direction: Vec3, max: f32, ignore:
 }
 
 /// A box around an object, lined up with the world's axes:
-/// [`ActorContext::bounds_of`].
+/// [`TransformGroup::bounds_of`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bounds {
     pub center: Vec3,
@@ -81,12 +85,12 @@ pub(crate) fn world_transform(world: &World, entity: Entity) -> Transform {
     transform
 }
 
-impl ActorContext<'_> {
-    /// The box its meshes fill in the world, like Unreal's `GetActorBounds`:
-    /// how big a thing is, where its bottom is. Nothing if it has no meshes yet
-    /// (a model still loading) or is gone. Particles are left out.
-    pub fn bounds_of(&mut self, of: Entity) -> Option<Bounds> {
-        let world = &*self.world;
+impl TransformGroup<'_, '_> {
+    /// The box its meshes fill in the world: how big a thing is, where its
+    /// bottom is. Nothing if it has no meshes yet (a model still loading) or is
+    /// gone. Particles are left out. Unreal: `AActor::GetActorBounds`.
+    pub fn bounds_of(self, of: Entity) -> Option<Bounds> {
+        let world = &*self.ctx.ecs;
         world.get_entity(of).ok()?;
         let meshes = world.get_resource::<Assets<Mesh>>()?;
         let mut parts = vec![of];
@@ -113,21 +117,26 @@ impl ActorContext<'_> {
         (low.x <= high.x).then(|| Bounds { center: (low + high) / 2.0, half_size: (high - low) / 2.0 })
     }
 
-    /// The solid objects in a box, like Unreal's `BoxOverlapActors`: is there
-    /// room to put something down, is anyone in a doorway. `half_size` is half
-    /// the box's size along each of its axes, turned by `rotation`. Characters
-    /// count; this actor's own object, those in `ignore`, destroyed ones and
-    /// those that aren't solid are left out. Nearest first. Models collide by
-    /// their surface, so a box wholly inside one, not touching it, isn't in it.
-    pub fn overlap_box(&mut self, center: Vec3, half_size: Vec3, rotation: Quat, ignore: &[Entity]) -> Vec<Entity> {
-        let world = &*self.world;
+}
+
+impl PhysicsGroup<'_, '_> {
+    /// The solid objects in a box: is there room to put something down, is
+    /// anyone in a doorway. `half_size` is half the box's size along each of
+    /// its axes, turned by `rotation`. Characters count; this actor's own
+    /// object, those in `ignore`, removed ones and those that aren't solid are
+    /// left out. Nearest first. Models collide by their surface, so a box wholly
+    /// inside one, not touching it, isn't in it. Unreal:
+    /// `UKismetSystemLibrary::BoxOverlapActors`.
+    pub fn overlap_box(self, center: Vec3, half_size: Vec3, rotation: Quat, ignore: &[Entity]) -> Vec<Entity> {
+        let me = self.ctx.entity;
+        let world = &*self.ctx.ecs;
         let Some(pipeline) = world.get_resource::<SpatialQueryPipeline>() else { return Vec::new() };
         let size = (half_size.abs() * 2.0).max(Vec3::splat(0.001));
         let shape = Collider::cuboid(size.x, size.y, size.z);
         let mut found: Vec<Entity> = Vec::new();
         for collider in pipeline.shape_intersections(&shape, center, rotation, &SpatialQueryFilter::default()) {
             let object = root_of(world, collider);
-            let left_out = object == self.entity || ignore.contains(&object) || world.get::<Disabled>(object).is_some();
+            let left_out = object == me || ignore.contains(&object) || world.get::<Disabled>(object).is_some();
             if !left_out && !found.contains(&object) {
                 found.push(object);
             }
@@ -136,6 +145,22 @@ impl ActorContext<'_> {
         found.sort_by(|a, b| away(a).total_cmp(&away(b)));
         found
     }
+
+    /// Whether the object collides, until play stops: not, and the player
+    /// walks through it and rays miss it (a thing being carried). A physics
+    /// prop that doesn't collide falls through the floor. Unreal:
+    /// `AActor::SetActorEnableCollision`.
+    pub fn set_collision_enabled(self, of: Entity, enabled: bool) {
+        let Ok(mut object) = self.ctx.ecs.get_entity_mut(of) else { return };
+        if enabled {
+            object.remove::<NotSolid>();
+        } else {
+            object.insert(NotSolid);
+        }
+    }
+}
+
+impl ActorContext<'_> {
 
     /// The first solid thing along a ray from `from`, up to `max` metres away,
     /// like Unity's `Physics.Raycast` or Unreal's `LineTraceByChannel`. This
@@ -148,52 +173,42 @@ impl ActorContext<'_> {
     pub fn ray_ignoring(&mut self, from: Vec3, direction: Vec3, max: f32, ignore: &[Entity]) -> Option<Hit> {
         let mut left_out = ignore.to_vec();
         left_out.push(self.entity);
-        cast(self.world, from, direction, max, &left_out)
+        cast(self.ecs, from, direction, max, &left_out)
     }
 
     /// What the player looks at, up to `max` metres from their eyes: the ray a
     /// game uses for "press E". Leaves out the player.
     pub fn look_ray(&mut self, max: f32) -> Option<Hit> {
         let mut players =
-            self.world.query_filtered::<(Entity, &Transform, &Character, &Pawn), With<PlayerController>>();
+            self.ecs.query_filtered::<(Entity, &Transform, &Character, &Pawn), With<PlayerController>>();
         let (player, eye, forward) = players
-            .iter(self.world)
+            .iter(self.ecs)
             .next()
             .map(|(player, transform, character, pawn)| {
                 let (eye, forward) = eye_ray(transform, character, pawn);
                 (player, eye, forward)
             })?;
-        cast(self.world, eye, *forward, max, &[player])
+        cast(self.ecs, eye, *forward, max, &[player])
     }
+}
 
-    /// Where the player's view is and the way it faces (its `forward()`), like
-    /// Unity's `Camera.main.transform`: to keep something in front of it. In
-    /// first person, the player's eyes. Identity if there's no view.
-    pub fn view_transform(&mut self) -> Transform {
+impl CameraGroup<'_, '_> {
+    /// Where the player's view is and the way it faces (its `forward()`): to
+    /// keep something in front of it. In first person, the player's eyes.
+    /// Identity if there's no view. Unreal: `AController::GetPlayerViewPoint`.
+    pub fn view_point(self) -> Transform {
+        let world = &mut *self.ctx.ecs;
         // Worked out from the look itself in first person: the camera only
         // follows after the actors, so it would be a frame behind.
-        let mut players =
-            self.world.query::<(&Transform, &Character, &Pawn, &PlayerController)>();
-        let eyes = players.iter(self.world).next().filter(|p| p.3.view == ViewMode::FirstPerson);
+        let mut players = world.query::<(&Transform, &Character, &Pawn, &PlayerController)>();
+        let eyes = players.iter(world).next().filter(|p| p.3.view == ViewMode::FirstPerson);
         if let Some((transform, character, pawn, _)) = eyes {
             let (eye, _) = eye_ray(transform, character, pawn);
             let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
             return Transform::from_translation(eye).with_rotation(look);
         }
-        let mut views = self.world.query_filtered::<&Transform, With<PlayerCamera>>();
-        views.iter(self.world).next().copied().unwrap_or_default()
-    }
-
-    /// Whether the object collides, until play stops: not solid, the player
-    /// walks through it and rays miss it (a thing being carried). A physics prop
-    /// that isn't solid falls through the floor.
-    pub fn set_solid(&mut self, entity: Entity, solid: bool) {
-        let Ok(mut object) = self.world.get_entity_mut(entity) else { return };
-        if solid {
-            object.remove::<NotSolid>();
-        } else {
-            object.insert(NotSolid);
-        }
+        let mut views = world.query_filtered::<&Transform, With<PlayerCamera>>();
+        views.iter(world).next().copied().unwrap_or_default()
     }
 }
 
@@ -220,7 +235,7 @@ mod tests {
         let me = spawn_object(app.world_mut(), &boxed("Me", Vec3::new(0.0, 1.0, 0.0), &[]));
         run(&mut app, 0.2);
         let world = app.world_mut();
-        let mut ctx = ActorContext { world, entity: me };
+        let mut ctx = ActorContext { ecs: world, entity: me };
         let from = Vec3::new(0.0, 1.0, 0.0);
 
         let hit = ctx.ray(from, Vec3::NEG_Z * 5.0, 10.0).expect("the near box");
@@ -231,7 +246,7 @@ mod tests {
         assert_eq!(ctx.ray(from, Vec3::NEG_Z, 2.0), None, "too short");
         assert_eq!(ctx.ray_ignoring(from, Vec3::NEG_Z, 10.0, &[near]).map(|h| h.object), Some(far));
         assert_eq!(ctx.ray(from, Vec3::ZERO, 10.0), None, "no direction");
-        ctx.destroy(near);
+        ctx.world().despawn(near);
         assert_eq!(ctx.ray(from, Vec3::NEG_Z, 10.0).map(|h| h.object), Some(far), "destroyed");
     }
 
@@ -244,26 +259,26 @@ mod tests {
         let player = spawn_object(app.world_mut(), &player);
         let crate_ = spawn_object(app.world_mut(), &boxed("Crate", Vec3::new(0.0, 1.5, -2.0), &["Pickup"]));
         run(&mut app, 0.3);
-        let mut ctx = ActorContext { world: app.world_mut(), entity: crate_ };
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: crate_ };
 
         let hit = ctx.look_ray(3.0).expect("the crate in front of the eyes");
         assert_eq!((hit.object, hit.tags), (crate_, vec!["Pickup".to_string()]));
         assert_eq!(ctx.look_ray(1.0), None);
-        let view = ctx.view_transform();
-        let eyes = ctx.position_of(player).unwrap() + Vec3::Y * ctx.get::<Character>(player).unwrap().eye_height;
+        let view = ctx.camera().view_point();
+        let eyes = ctx.transform().location_of(player).unwrap() + Vec3::Y * ctx.get::<Character>(player).unwrap().eye_height;
         assert!(view.translation.abs_diff_eq(eyes, 0.01), "{view:?}");
         assert!(view.forward().abs_diff_eq(Vec3::NEG_Z, 0.01));
 
-        ctx.set_solid(crate_, false);
+        ctx.physics().set_collision_enabled(crate_, false);
         run(&mut app, 0.1);
-        let mut ctx = ActorContext { world: app.world_mut(), entity: crate_ };
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: crate_ };
         assert_eq!(ctx.look_ray(3.0), None, "not solid: rays miss it");
-        ctx.set_solid(crate_, true);
+        ctx.physics().set_collision_enabled(crate_, true);
         run(&mut app, 0.1);
-        let mut ctx = ActorContext { world: app.world_mut(), entity: crate_ };
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: crate_ };
         assert_eq!(ctx.look_ray(3.0).map(|h| h.object), Some(crate_));
 
-        ctx.set_solid(crate_, false);
+        ctx.physics().set_collision_enabled(crate_, false);
         stop(&mut app);
         assert!(app.world().get::<NotSolid>(crate_).is_none(), "solid again after Stop");
     }
@@ -273,15 +288,15 @@ mod tests {
         let mut app = test_app(60.0);
         let door = spawn_object(app.world_mut(), &boxed("Door", Vec3::ZERO, &["Door"]));
         run(&mut app, 0.1);
-        let mut ctx = ActorContext { world: app.world_mut(), entity: door };
-        ctx.add_tag(door, "Open");
-        ctx.add_tag(door, " Open ");
-        assert_eq!(ctx.tags_of(door), ["Door", "Open"]);
-        ctx.remove_tag(door, "Door");
-        assert_eq!(ctx.tags_of(door), ["Open"]);
-        ctx.remove_tag(door, "Open");
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: door };
+        ctx.tags().add(door, "Open");
+        ctx.tags().add(door, " Open ");
+        assert_eq!(ctx.tags().all(door), ["Door", "Open"]);
+        ctx.tags().remove(door, "Door");
+        assert_eq!(ctx.tags().all(door), ["Open"]);
+        ctx.tags().remove(door, "Open");
         assert!(ctx.get::<Tags>(door).is_none());
-        ctx.add_tag(door, "Open");
+        ctx.tags().add(door, "Open");
         stop(&mut app);
         assert_eq!(app.world().get::<Tags>(door).map(|t| t.0.clone()), Some(vec!["Door".to_string()]));
     }

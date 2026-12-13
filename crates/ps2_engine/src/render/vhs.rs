@@ -3,7 +3,7 @@
 //! "REC", a label, the date, a running clock and a battery.
 //!
 //! Security cameras get it from their settings; game code can put it on the
-//! player's view with `ctx.set_vhs`.
+//! player's view with `screen.set_vhs`.
 
 use bevy::{
     asset::embedded_asset,

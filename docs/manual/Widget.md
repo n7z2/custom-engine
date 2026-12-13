@@ -12,9 +12,9 @@ Panels hold other elements and lay them out. The other elements show something.
 > in the Content Browser, or use **New widget** there.
 >
 > Coming next (see [roadmap/UI.md](../roadmap/UI.md)): for game code (Rust and C++)
-> `ctx.show_widget`, changing parts by name, and reading a control's value. Until then you show a widget from your own Bevy code with `ShownWidget`,
+> `widgets.show`, changing parts by name, and reading a control's value. Until then you show a widget from your own Bevy code with `ShownWidget`,
 > and read what its controls do as `WidgetEvent`s. Those are Rust-only, for tools;
-> C++ gets the `ctx` functions.
+> C++ gets the `widgets` group's functions.
 
 ## A widget file
 
@@ -280,9 +280,10 @@ its place in the list.
 
 ### Shown from game code
 
-A class can show one itself with [`ctx.show_widget`](ActorContext.md#show_widget),
-which gives a handle, change its text with `ctx.set_text(handle, "Clock", text)`,
-and take it away with `ctx.hide_widget(handle)`; the same in [C++](Cpp.md). These
+A class can show one itself with [`ctx.widgets().show`](ActorContext.md#widgetsshow),
+which gives a handle, change its text with `ctx.widgets().set_text(handle, "Clock", text)`,
+and take it away with `ctx.widgets().hide(handle)`; in [C++](Cpp.md) `widgets.show`,
+`widgets.set_text` and `widgets.hide`. These
 are drawn in front of World Settings' widgets, and go when you stop. The handle is
 an entity with `CodeWidget` (its file and order) and, once text is set,
 `WidgetTexts` (part name and text), which are put back each time it's built again.
@@ -324,9 +325,9 @@ the mouse button. Something solid in front of it hides it; the wall it hangs on
 doesn't.
 
 What its controls do goes to the class on the same object (**Details > Actor
-class**), in Rust or C++, as `on_event(event, from)`, with `from` the object itself:
+class**), in Rust or C++, as `on_event(name, from)`, with `from` the object itself:
 
-| Control | `event` |
+| Control | `name` |
 |---|---|
 | Button clicked | `"Clicked <name>"`, e.g. `"Clicked Key1"` |
 | Check box ticked / unticked | `"Checked <name>"` / `"Unchecked <name>"` |
@@ -338,18 +339,18 @@ for game code.
 
 **Example** (Rust)
 ```rust
-fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
-    if event == "Clicked Key1" {
-        ctx.play_sound(&self.beep);
+fn on_event(&mut self, ctx: &mut ActorContext, name: &str, _from: Entity) {
+    if name == "Clicked Key1" {
+        ctx.sound().play(&self.beep);
     }
 }
 ```
 
 **Example** (C++, the Apartment's `Keypad`, shortened)
 ```cpp
-void Keypad::on_event(ps2::Context& ctx, const std::string& event, ps2::Entity) {
-    if (event == "Clicked Key1") {
-        ctx.play_sound(key_sound);
+void Keypad::on_event(const std::string& name, ps2::Entity) {
+    if (name == "Clicked Key1") {
+        sound.play(key_sound);
     }
 }
 ```

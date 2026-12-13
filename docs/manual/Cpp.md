@@ -1,8 +1,12 @@
 # C++
 
-Game code in C++, with the engine staying Rust (rule 11). The functions have the
-same names as the Rust ones on the other pages; this page shows how they're written
-in C++. Include one header:
+Game code in C++, with the engine staying Rust (rule 11), written like Unreal C++
+(rule 16): a class inherits from the engine's (`ps2::Actor`, `ps2::Pawn`,
+`ps2::Character`), overrides its events (`on_begin`, `on_tick`, `on_event`,
+`on_end`) and calls the engine through its own members, grouped by system:
+`transform.location()`, `tags.has(door, "Open")`, `world.despawn(thing)`. The
+groups and functions have the same names as the Rust ones on the
+[ActorContext](ActorContext.md) page, which explains each in full. Include one header:
 
 ```cpp
 #include <ps2/actor.hpp>   // crates/ps2_engine/include/ps2/actor.hpp
@@ -18,7 +22,7 @@ They're the best examples.
 #pragma once
 #include <ps2/actor.hpp>
 
-/// Flickers when the player is near.
+/// Buzzes when the player is near.
 class Lamp : public ps2::Actor {
 public:
     /// Metres. Shown in Details, saved with the level.
@@ -30,7 +34,7 @@ public:
         f.add("buzz_sound", &Lamp::buzz_sound);
     }
 
-    void tick(ps2::Context& ctx) override;
+    void on_tick(float dt) override;
 
 private:
     bool buzzing = false;   // not in `fields`: only while playing
@@ -41,9 +45,9 @@ private:
 // Lamp.cpp
 #include "Lamp.h"
 
-void Lamp::tick(ps2::Context& ctx) {
-    bool near = ctx.distance_to(ctx.player()) < range;
-    if (near && !buzzing) ctx.play_sound(buzz_sound);
+void Lamp::on_tick(float) {
+    bool near = transform.distance_to(world.player_pawn()) < range;
+    if (near && !buzzing) sound.play(buzz_sound);
     buzzing = near;
 }
 ```
@@ -56,23 +60,29 @@ PS2_GAME_CLASSES(PS2_CLASS(Door), PS2_CLASS(Lamp))
 
 It shows up in the editor under **Details > Actor class**, with its fields.
 
-**Unity:** a `MonoBehaviour` · **Unreal:** a `UCLASS` deriving from `AActor`
+**Unity:** a `MonoBehaviour` · **Unreal:** a C++ class deriving from `AActor`
 
-## ps2::Actor
+## Classes to build on
+
+| C++ | What the engine adds to the object | Rust | Unreal |
+|---|---|---|---|
+| `ps2::Actor` | nothing | `impl Actor` | `AActor` |
+| `ps2::Pawn` | a `Pawn`: can be told where to go and look | `#[require(Pawn)]` | `APawn` |
+| `ps2::Character` | a `Character` (and its `Pawn`): walks, collides, climbs steps | `#[require(Character)]` | `ACharacter` |
+
+`class Stalker : public ps2::Character`. See [Characters](Characters.md).
+
+## Events
 
 Override what the class needs; all are optional.
 
 | C++ | Rust | Unreal |
 |---|---|---|
-| `void begin_play(ps2::Context& ctx)` | `begin_play` | `BeginPlay` |
-| `void tick(ps2::Context& ctx)` | `tick` | `Tick` |
-| `void on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons-with-e)) |
-| `void end_play(ps2::Context& ctx)` | `end_play` | `EndPlay` |
+| `void on_begin()` | `on_begin` | `BeginPlay` |
+| `void on_tick(float dt)` | `on_tick` | `Tick(float DeltaSeconds)` |
+| `void on_event(const std::string& name, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons-with-e)) |
+| `void on_end()` | `on_end` | `EndPlay` |
 | `static constexpr bool ticks = false;` | `const TICKS: bool = false;` | `bCanEverTick = false` |
-
-`ps2::Character` is an actor that walks, collides and climbs steps, like
-`ACharacter`: `class Stalker : public ps2::Character`. In Rust that's
-`#[require(Character)]`.
 
 ### Fields
 
@@ -83,62 +93,128 @@ same name as the member, in `snake_case`, so levels made with Rust classes still
 
 **Unreal:** `UPROPERTY(EditAnywhere)`
 
-## ps2::Context
+## The members
 
-Given to every callback, as `ctx`. Only valid during that callback: don't keep it.
+Every `ps2::Actor` has these, `protected`, so its own functions use them. They
+only work inside its events (anywhere else they throw, and the exception is
+logged); don't call them from the constructor.
 
 | C++ | What it does |
 |---|---|
-| `ctx.entity()` | this actor |
-| `ctx.dt()`, `ctx.time()` | seconds since the last frame / since the start |
-| `ctx.key_pressed("E")`, `ctx.key_just_pressed("1")` | keys by the name on them: `"A"`–`"Z"`, `"0"`–`"9"`, `"Space"`, `"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"Shift"`, `"Ctrl"`, `"Alt"`, `"Up"`, `"Down"`, `"Left"`, `"Right"`, `"F1"`–`"F12"` |
-| `ctx.send(e, "event")` | `on_event` of another actor, next frame |
-| `ctx.after(seconds, "event")` | your own `on_event`, later |
-| `ctx.play_sound(sound)` | a sound file or folder, once, here; gives the voice |
-| `ctx.start_sound(e)`, `ctx.stop_sound(e, seconds)` | a sound placed in the level |
-| `ctx.transform()`, `ctx.set_transform(t)`, `ctx.position()` | this object |
-| `ctx.transform_of(e)`, `ctx.set_transform_of(e, t)` | another object (Rust: `get::<Transform>` / `get_mut`) |
-| `ctx.position_of(e)`, `ctx.distance_to(e)` | where another object is |
-| `ctx.find("Name")`, `ctx.player()` | another object, by its Outliner name |
-| `ctx.has_tag(e, "Item.Key")` | it has the tag, or one under it (`Item.Key.Red`) |
-| `ctx.tag_count(e)`, `ctx.tag_of(e, i)`, `ctx.tags_of(e)` | its tags, one at a time or as a `std::vector<std::string>` |
-| `ctx.find_tagged("Candle")`, `ctx.find_all_tagged("Candle")` | the first object with the tag, or all of them (`std::vector<ps2::Entity>`), in the Outliner's order |
-| `ctx.add_tag(e, "Open")`, `ctx.remove_tag(e, "Open")` | changes its tags until play stops |
-| `ctx.ray(from, direction, max)`, `ctx.ray(from, direction, max, {a, b})` | the first solid thing along a ray, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>` |
-| `ctx.look_ray(max)` | what the player looks at, from their eyes: `std::optional<ps2::Hit>` |
-| `ctx.view_transform()` | where the player's view is and the way it faces (`.forward()`) |
-| `ctx.set_solid(e, false)` | walked through and missed by rays, until play stops |
-| `ctx.set_draw_mode(ps2::DrawMode::Wireframe)`, `ctx.draw_mode()` | how surfaces are drawn, until play stops |
-| `ctx.set_show_flag(ps2::ShowFlag::Fog, false)`, `ctx.show_flag(flag)` | fog, sky or particles drawn or not, until play stops |
-| `ctx.bounds_of(e)` | the box its meshes fill: `std::optional<ps2::Bounds>` |
-| `ctx.overlap_box(center, half_size)`, `ctx.overlap_box(center, half_size, rotation, {a, b})` | the solid objects in a box, nearest first, leaving out this actor (and `a`, `b`): `std::vector<ps2::Entity>` |
-| `ctx.view()` | the player's camera, to attach things to |
-| `ctx.attach(child, parent, offset)` | moves and turns `child` with `parent`, `offset` from it, until `detach` or play stops |
-| `ctx.detach(child)` | lets go of it where it is |
-| `ctx.destroy(e)` | removes an object until play stops |
-| `ctx.walk(direction)`, `ctx.walk_to(point, stop_at)` | move, for a `ps2::Character` |
-| `ctx.can_see(e)`, `ctx.seen_by_player()` | line of sight |
-| `ctx.walk_speed_of(e)`, `ctx.set_walk_speed_of(e, speed)` | a character's speed (Rust: `get_mut::<Character>`) |
-| `ctx.show_widget(path)`, `ctx.hide_widget(w)` | a widget file over the player's view, until hidden or Stop; gives its handle. A second argument, `ps2::WidgetSpace::Screen`, is the default |
-| `ctx.set_text(w, "Clock", text)` | text in a shown widget's parts with that name |
-| `ctx.log(text)`, `ctx.warn(text)`, `ctx.error(text)` | a message in the log, with the actor's name |
+| `self` | this actor's object (`ps2::Entity`) |
+| `input.is_down("E")`, `input.just_pressed("1")` | keys by the name on them: `"A"`–`"Z"`, `"0"`–`"9"`, `"Space"`, `"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"Shift"`, `"Ctrl"`, `"Alt"`, `"Up"`, `"Down"`, `"Left"`, `"Right"`, `"F1"`–`"F12"` |
+| `events.send(e, "name")` | `on_event` of another actor, next frame |
+| `sound.play(sound)` | a sound file or folder, once, here; gives the voice |
+| `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level, or a voice |
+| `widgets.show(path)`, `widgets.hide(w)` | a widget file over the player's view, until hidden or Stop; gives its handle. A second argument, `ps2::WidgetSpace::Screen`, is the default |
+| `widgets.set_text(w, "Clock", text)` | text in a shown widget's parts with that name |
+| `transform.get()`, `transform.set(t)`, `transform.location()` | this actor |
+| `transform.get_of(e)`, `transform.set_of(e, t)`, `transform.location_of(e)` | another object: `std::optional`, `false` if it's gone |
+| `transform.distance_to(e)` | metres to another object |
+| `transform.bounds_of(e)` | the box its meshes fill: `std::optional<ps2::Bounds>` |
+| `transform.attach(child, parent, offset)`, `transform.detach(child)` | moves and turns `child` with `parent`, until detached or Stop |
+| `world.delta_seconds()`, `world.time_seconds()` | seconds since the last frame / since Play started |
+| `world.find("Name")`, `world.player_pawn()` | another object, by its Outliner name; the player's character |
+| `world.despawn(e)` | removes an object until Play stops |
+| `world.first_with_tag("Candle")`, `world.all_with_tag("Candle")` | the first object with the tag, or all of them (`std::vector<ps2::Entity>`), in the Outliner's order |
+| `tags.has(e, "Item.Key")` | it has the tag, or one under it (`Item.Key.Red`) |
+| `tags.count(e)`, `tags.at(e, i)`, `tags.all(e)` | its tags, one at a time or as a `std::vector<std::string>` |
+| `tags.add(e, "Open")`, `tags.remove(e, "Open")` | changes its tags until Play stops |
+| `physics.overlap_box(center, half_size)`, `physics.overlap_box(center, half_size, rotation, {a, b})` | the solid objects in a box, nearest first, leaving out this actor (and `a`, `b`) |
+| `physics.set_collision_enabled(e, false)` | walked through and missed by rays, until Play stops |
+| `camera.view_point()` | where the player's view is and the way it faces (`.forward()`) |
+| `camera.object()` | the player's camera, to attach things to |
+| `screen.set_draw_mode(ps2::DrawMode::Wireframe)`, `screen.draw_mode()` | how surfaces are drawn, until Play stops |
+| `screen.set_show_flag(ps2::ShowFlag::Fog, false)`, `screen.show_flag(flag)` | fog, sky or particles drawn or not, until Play stops |
+| `log.info(text)`, `log.warning(text)`, `log.error(text)` | a message in the log, with the actor's name |
 
-The [ActorContext](ActorContext.md) page explains each one in full; the C++
-version does the same.
+Not in groups yet, being reshaped as Unreal's (roadmap item 13, parts 2 to 4;
+see [ActorContext](ActorContext.md#not-yet-in-groups)):
 
-**Not in C++ yet** ([roadmap/CPP.md](../roadmap/CPP.md) step 2): `spawn`,
-`play_sound_with`, `set_vhs`, the other widget functions, and `get` / `get_mut` for other components.
+| C++ | On | What it does |
+|---|---|---|
+| `after(seconds, "name")` | `ps2::Actor` | your own `on_event`, later |
+| `ray(from, direction, max)`, `ray(from, direction, max, {a, b})` | `ps2::Actor` | the first solid thing along a ray, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>` |
+| `look_ray(max)` | `ps2::Actor` | what the player looks at, from their eyes |
+| `can_see(e)`, `seen_by_player()` | `ps2::Actor` | line of sight |
+| `walk_speed_of(e)`, `set_walk_speed_of(e, speed)` | `ps2::Actor` | a character's speed |
+| `walk(direction)`, `walk_to(point, stop_at)` | `ps2::Pawn` | move |
+
+**Not in C++ yet** ([roadmap/CPP.md](../roadmap/CPP.md) step 2): `world.spawn`,
+`sound.play_with`, `screen.set_vhs`, the other widget functions, and
+`components.get` / `get_mut` for other components.
+
+## Old names
+
+Before rule 16, every function was called on a `ps2::Context& ctx` given to each
+event (`ActorContext` in Rust). Each was checked against the Unreal C++ function
+for the same job:
+
+| Old | Now | Unreal |
+|---|---|---|
+| `begin_play(ctx)` | `on_begin()` | `AActor::BeginPlay` |
+| `tick(ctx)` | `on_tick(dt)` | `AActor::Tick(DeltaSeconds)` |
+| `end_play(ctx)` | `on_end()` | `AActor::EndPlay` |
+| `on_event(ctx, event, from)` | `on_event(name, from)` | none (custom events, interfaces) |
+| `ps2::Context& ctx` | the class's own members | `AActor`'s own functions |
+| `ctx.entity()` | `self` (Rust `ctx.me()`) | `this` |
+| `ctx.dt()` | `on_tick`'s `dt`, `world.delta_seconds()` | `UWorld::GetDeltaSeconds` |
+| `ctx.time()` (since the program started) | `world.time_seconds()` (since Play started) | `UWorld::GetTimeSeconds` |
+| `ctx.key_pressed(k)` | `input.is_down(k)` | `APlayerController::IsInputKeyDown` |
+| `ctx.key_just_pressed(k)` | `input.just_pressed(k)` | `APlayerController::WasInputKeyJustPressed` |
+| `ctx.send(e, event)` | `events.send(e, name)` | none (interface or custom event call) |
+| `ctx.play_sound(s)` | `sound.play(s)` | `UGameplayStatics::SpawnSoundAttached` |
+| `ctx.play_sound_with(s, place)` (Rust) | `sound.play_with(s, place)` | `UGameplayStatics::SpawnSoundAtLocation` |
+| `ctx.start_sound(e)` | `sound.start(e)` | `UAudioComponent::Play` |
+| `ctx.stop_sound(e, seconds)` | `sound.fade_out(e, seconds)` | `UAudioComponent::FadeOut` |
+| `ctx.show_widget(path)` | `widgets.show(path)` | `CreateWidget` + `UUserWidget::AddToViewport` |
+| `ctx.hide_widget(w)` | `widgets.hide(w)` | `UWidget::RemoveFromParent` |
+| `ctx.set_text(w, part, text)` | `widgets.set_text(w, part, text)` | `UTextBlock::SetText` |
+| `ctx.transform()`, `ctx.set_transform(t)` | `transform.get()`, `transform.set(t)` | `AActor::GetActorTransform`, `SetActorTransform` |
+| `ctx.position()` | `transform.location()` | `AActor::GetActorLocation` |
+| `ctx.transform_of(e)`, `ctx.set_transform_of(e, t)` | `transform.get_of(e)`, `transform.set_of(e, t)` | the same on the other actor |
+| `ctx.position_of(e)` | `transform.location_of(e)` | `GetActorLocation` on the other actor |
+| `ctx.distance_to(e)` | `transform.distance_to(e)` | `AActor::GetDistanceTo` |
+| `ctx.bounds_of(e)` | `transform.bounds_of(e)` | `AActor::GetActorBounds` |
+| `ctx.attach(child, parent, offset)` | `transform.attach(child, parent, offset)` | `AActor::AttachToActor` |
+| `ctx.detach(child)` | `transform.detach(child)` | `AActor::DetachFromActor` |
+| `ctx.find(name)` | `world.find(name)` | none (names are editor labels in Unreal) |
+| `ctx.player()` | `world.player_pawn()` | `UGameplayStatics::GetPlayerPawn` |
+| `ctx.spawn(data)` (Rust) | `world.spawn(data)` | `UWorld::SpawnActor` |
+| `ctx.destroy(e)` | `world.despawn(e)` | `AActor::Destroy` |
+| `ctx.find_tagged(tag)` | `world.first_with_tag(tag)` | the first of `GetAllActorsWithTag` |
+| `ctx.find_all_tagged(tag)` | `world.all_with_tag(tag)` | `UGameplayStatics::GetAllActorsWithTag` |
+| `ctx.has_tag(e, tag)` | `tags.has(e, tag)` | `AActor::ActorHasTag` |
+| `ctx.tags_of(e)`, `tag_count`, `tag_of` | `tags.all(e)`, `tags.count(e)`, `tags.at(e, i)` | `AActor::Tags` |
+| `ctx.add_tag(e, tag)`, `ctx.remove_tag(e, tag)` | `tags.add(e, tag)`, `tags.remove(e, tag)` | `Tags.AddUnique`, `Tags.Remove` |
+| `ctx.get::<C>(e)`, `ctx.get_mut::<C>(e)` (Rust) | `components.get::<C>(e)`, `components.get_mut::<C>(e)` | `FindComponentByClass` |
+| `ctx.world` (Rust) | `ctx.ecs` | `GetWorld()` |
+| `ctx.overlap_box(...)` | `physics.overlap_box(...)` | `UKismetSystemLibrary::BoxOverlapActors` |
+| `ctx.set_solid(e, on)` | `physics.set_collision_enabled(e, on)` | `AActor::SetActorEnableCollision` |
+| `ctx.view_transform()` | `camera.view_point()` | `AController::GetPlayerViewPoint` |
+| `ctx.view()` | `camera.object()` | the player's `UCameraComponent` |
+| `ctx.set_draw_mode(m)`, `ctx.draw_mode()` | `screen.set_draw_mode(m)`, `screen.draw_mode()` | view modes (`viewmode`) |
+| `ctx.set_show_flag(f, on)`, `ctx.show_flag(f)` | `screen.set_show_flag(f, on)`, `screen.show_flag(f)` | `FEngineShowFlags` (`show`) |
+| `ctx.set_vhs(look)` (Rust) | `screen.set_vhs(look)` | a post-process material |
+| `ctx.log`, `ctx.warn`, `ctx.error` | `log.info`, `log.warning`, `log.error` | `UE_LOG` Display, Warning, Error |
+| `ctx.after(seconds, event)` | `after` for now; then `timers.after`, `timers.cancel` | `FTimerManager::SetTimer`, `ClearTimer` |
+| `ctx.ray`, `ctx.look_ray` | `ray`, `look_ray` for now; then `physics.cast_ray` | `UWorld::LineTraceSingleByChannel` |
+| `ctx.walk(direction)` | `walk` on `ps2::Pawn` for now; then `motion.add_input` | `APawn::AddMovementInput` |
+| `ctx.walk_to(point, stop_at)` | `walk_to` on `ps2::Pawn` for now; then `nav.move_to(place, within)` with `MoveResult` and `on_move_done` | `AAIController::MoveToLocation`, `MoveToActor`, `OnMoveCompleted` |
+| `ctx.can_see(e)` | `can_see` for now; then a line-of-sight check | `AController::LineOfSightTo` |
+| `ctx.seen_by_player()` | `seen_by_player` for now; then a recently-rendered check | `AActor::WasRecentlyRendered` |
+| `ctx.walk_speed_of(e)`, `ctx.set_walk_speed_of(e, s)` | the same for now; then `movement.max_walk_speed` | `UCharacterMovementComponent::MaxWalkSpeed` |
 
 ## Types
 
 | C++ | What it is |
 |---|---|
-| `ps2::Entity` | any object. False if there is none: `if (ps2::Entity door = ctx.find("Door")) { … }` |
-| `ps2::Hit` | what a ray hit: `object`, `point`, `normal`, `distance`; its tags with `has_tag(hit.object, …)` |
+| `ps2::Entity` | any object. False if there is none: `if (ps2::Entity door = world.find("Door")) { … }` |
+| `ps2::Hit` | what a ray hit: `object`, `point`, `normal`, `distance`; its tags with `tags.has(hit.object, …)` |
 | `ps2::DrawMode` | how surfaces are drawn: `Lit`, `Unlit`, `Wireframe`, `LitWireframe`, `LightingOnly`, `LightComplexity`, `Collision`, `VertexColors`, `BakedLighting` |
 | `ps2::ShowFlag` | `Fog`, `Sky`, `Particles` |
 | `ps2::Bounds` | a box lined up with the world's axes: `center`, `half_size` |
-| `std::optional<T>` | maybe nothing: `position_of` gives `std::nullopt` if the object is gone |
+| `std::optional<T>` | maybe nothing: `transform.location_of` gives `std::nullopt` if the object is gone |
 | `ps2::Vec3` | `x`, `y`, `z`; `+ - *`, `dot`, `cross`, `length`, `distance`, `normalized` |
 | `ps2::Quat` | a rotation: `from_rotation_y(radians)`, `inverse()`, `q * v` turns a point, `a * b` |
 | `ps2::Transform` | `translation`, `rotation`, `scale`, `forward()` |
@@ -149,11 +225,13 @@ Y is up and forward is -Z, as in Bevy and Blender's glTF export.
 ## How it works
 
 The engine describes itself to C++ as a table of plain C functions (`Ps2Api` in
-`include/ps2/engine.h`), and each class describes itself to the engine as another
-(`Ps2Class`), made for you by `PS2_CLASS`. Only numbers, flat structs and text
-cross between them, so calls cost a few nanoseconds. An exception thrown in a
-callback is caught and logged instead of crashing the editor; a bad pointer can
-still crash it.
+`include/ps2/engine.h`, named `group_function`: `tags_has`, `world_find`), and
+each class describes itself to the engine as another (`Ps2Class`), made for you
+by `PS2_CLASS`. Before each event the engine hands the actor its link to the
+engine, which its groups use; afterwards the link is emptied. Only numbers, flat
+structs and text cross between them, so calls cost a few nanoseconds. An
+exception thrown in an event is caught and logged instead of crashing the editor;
+a bad pointer can still crash it.
 
 For now the test level compiles its C++ into its Rust binaries (`test_level/build.rs`,
 with g++ on Linux and Visual Studio's compiler on Windows). Building a game as

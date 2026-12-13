@@ -190,14 +190,16 @@ files showing up when the window comes back, New folder.
       and prefabs using it are updated
 - [x] Right-click menu as Unreal's: Edit, Rename, Duplicate, Delete, Show in
       Explorer, Copy path, Reference Viewer, Size Map; on folders: New folder,
-      Import here, Delete, Show in Explorer (Import here and Reference Viewer are
-      greyed out until their own items below; Size Map is greyed out)
+      Import here, Delete, Show in Explorer (Import here, Reference Viewer and
+      Size Map are greyed out until their own items below)
 - [ ] Import: the Import button, dropping files on the window, Reimport
 - [ ] Undo for all of the above, where files allow it
 - [ ] Filters as Unreal's (by kind, recently opened, unused), favourites, collections
 - [ ] View options: tiles, list, columns (size, triangles, picture size, length)
 - [ ] Tooltip with the asset's facts: file size, triangles, picture size, sound length
 - [ ] Reference Viewer: what uses this asset and what it uses, as a graph
+- [ ] Size Map (Alt+Shift+M): how much memory and disk an asset takes with all it
+      uses, as boxes sized by bytes that you can click into; memory or disk size
 - [ ] Several Content Browsers open at once; the Content Drawer docks as a tab
 - [ ] Pictures kept on disk, so big folders show at once
 

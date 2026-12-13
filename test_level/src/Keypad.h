@@ -23,7 +23,7 @@ public:
         f.add("wrong_sound", &Keypad::wrong_sound);
     }
 
-    void on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from) override;
+    void on_event(const std::string& name, ps2::Entity from) override;
 
 private:
     std::string typed;

@@ -2,7 +2,7 @@
 //! Plan and status: `docs/roadmap/SOUND.md`.
 //!
 //! * [`SoundSource`]: a sound and how it plays. Placed in a level it's what
-//!   Unreal calls an Ambient Sound; code plays one with `ctx.play_sound`.
+//!   Unreal calls an Ambient Sound; code plays one with `sound.play`.
 //! * [`Attenuation`]: how far it carries.
 //! * [`Footsteps`]: what walking on an object sounds like.
 //! * [`Voice`]: a sound that is playing. Works without a sound card too, so

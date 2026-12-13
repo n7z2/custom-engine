@@ -16,9 +16,9 @@ public:
         f.add("asleep", &Stalker::asleep);
     }
 
-    void begin_play(ps2::Context& ctx) override;
-    void on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from) override;
-    void tick(ps2::Context& ctx) override;
+    void on_begin() override;
+    void on_event(const std::string& name, ps2::Entity from) override;
+    void on_tick(float dt) override;
 
 private:
     std::optional<ps2::Vec3> player_start;

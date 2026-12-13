@@ -11,23 +11,25 @@ so a class you write shows up in the editor after a rebuild.
 | Unreal | Here |
 |---|---|
 | `AActor` | a class deriving from `ps2::Actor` (Rust: a struct with `impl Actor`) |
-| `APawn` | `Pawn`: something that can be told to move (`movement`, `run`, `jump`, `yaw`, `pitch`) |
-| `ACharacter` | `Character`: a pawn with a capsule that walks, jumps, climbs steps and pushes props |
+| `APawn` | `ps2::Pawn` (Rust `Pawn`): something that can be told to move (`movement`, `run`, `jump`, `yaw`, `pitch`) |
+| `ACharacter` | `ps2::Character` (Rust `Character`): a pawn with a capsule that walks, jumps, climbs steps and pushes props |
 | `APlayerController` + camera | `PlayerController`: reads the keyboard and mouse, writes to its `Pawn` |
 | `UActorComponent` | a Bevy `Component` |
 | `class AStalker : public ACharacter` | `class Stalker : public ps2::Character` (Rust: `#[require(Character)]`) |
 | `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct) |
-| `BeginPlay`, `Tick`, `EndPlay` | `begin_play`, `tick`, `end_play` |
-| Interact interface, "press E" widget | the game's own: a class on the Player using `ctx.look_ray`, tags and `ctx.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
-| `LineTraceByChannel`, `FHitResult` | `ctx.ray(...)`, `ctx.look_ray(...)`, `Hit` |
-| `SetTimer`, custom events | `ctx.after(...)`, `ctx.send(...)`, `on_event` |
-| `SpawnActor`, `Destroy` | `ctx.spawn(...)`, `ctx.destroy(...)` |
+| `BeginPlay`, `Tick(DeltaSeconds)`, `EndPlay` | `on_begin()`, `on_tick(dt)`, `on_end()` |
+| `GetActorLocation()`, `ActorHasTag()`, `GetWorld()->...` | the class's members, grouped by system: `transform.location()`, `tags.has(e, "Door")`, `world.find("Door")` (Rust: `ctx.transform().location()`) |
+| Interact interface, "press E" widget | the game's own: a class on the Player using `look_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
+| `LineTraceByChannel`, `FHitResult` | `ray(...)`, `look_ray(...)`, `Hit` (becoming `physics.cast_ray`) |
+| `SetTimer`, custom events | `after(...)` (becoming `timers.after`), `events.send(...)`, `on_event` |
+| `SpawnActor`, `Destroy` | `world.spawn(...)` (Rust only for now), `world.despawn(...)` |
 | Trigger Volume | an Empty with the class `EventZone` |
 | Level blueprint | `EventZone`s that send events to objects by name or tag |
 
 Rust has no class inheritance. A class is *built on* others instead: a `Stalker`
 requires `Character`, which requires `Pawn`. You get everything they do, and can
-read or change them with `ctx.get` and `ctx.get_mut`.
+read or change them with `ctx.components().get` and `get_mut`. C++ classes inherit
+as in Unreal.
 
 ## Your first actor
 
@@ -50,15 +52,15 @@ game's plugin, with the Rust syntax in the manual.)
 
        static void fields(ps2::Fields<Spinner>& f) { f.add("speed", &Spinner::speed); }
 
-       void tick(ps2::Context& ctx) override {
+       void on_tick(float dt) override {
            if (stopped) return;
-           ps2::Transform t = ctx.transform();
-           t.rotation = ps2::Quat::from_rotation_y(ps2::radians(speed) * ctx.dt()) * t.rotation;
-           ctx.set_transform(t);
+           ps2::Transform t = transform.get();
+           t.rotation = ps2::Quat::from_rotation_y(ps2::radians(speed) * dt) * t.rotation;
+           transform.set(t);
        }
 
-       void on_event(ps2::Context&, const std::string& event, ps2::Entity) override {
-           if (event == "use") stopped = !stopped;
+       void on_event(const std::string& name, ps2::Entity) override {
+           if (name == "use") stopped = !stopped;
        }
 
    private:
@@ -82,29 +84,35 @@ objects.
 
 ## What an actor can do
 
-All of it goes through `ctx`. The [instruction manual](manual/README.md) has each
-function with its syntax and an example:
+Its members, grouped by system (rule 16); in Rust the same groups hang off `ctx`
+(`ctx.transform().location()`). The [instruction manual](manual/README.md) has
+each function with its syntax, an example and its Unreal equivalent:
 
 | | |
 |---|---|
-| `dt()`, `time()` | seconds since the last frame / since the start |
-| `key_pressed(key)`, `key_just_pressed(key)` | keyboard |
-| `transform()`, `set_transform(t)`, `position()` | this object |
-| `player()`, `find("Name")` | get another object, by its Outliner name |
-| `has_tag(e, "Door")`, `tags_of(e)` | its tags, set in Details (Unity `CompareTag`, Unreal `ActorHasTag`) |
-| `find_tagged("Candle")`, `find_all_tagged("Candle")` | objects by tag (`FindGameObjectsWithTag`, `GetAllActorsWithTag`) |
-| `position_of(e)`, `distance_to(e)` | where another object is |
-| `get::<C>(e)`, `get_mut::<C>(e)` | another object's components, or your own |
-| `walk(direction)`, `walk_to(point, stop_distance)` | move, if built on `Character` |
-| `can_see(e)`, `seen_by_player()` | line of sight through the level's collision |
-| `play_sound(&self.some_sound)` | play a sound here, once |
-| `start_sound(e)`, `stop_sound(e, seconds)` | a sound placed in the level |
-| `send(e, "event")` | call `on_event` of another actor, next frame |
-| `after(seconds, "event")` | call your own `on_event` later |
-| `spawn(&data)`, `destroy(e)` | add or remove objects while playing |
-| `world` | the whole Bevy world, when the rest isn't enough |
+| `self` (Rust `ctx.me()`) | this actor's object |
+| `world.delta_seconds()`, `world.time_seconds()` | seconds since the last frame / since Play started |
+| `input.is_down(key)`, `input.just_pressed(key)` | keyboard |
+| `transform.get()`, `transform.set(t)`, `transform.location()` | this object |
+| `transform.get_of(e)`, `location_of(e)`, `distance_to(e)`, `bounds_of(e)` | another object |
+| `transform.attach(child, parent, offset)`, `transform.detach(child)` | one object following another |
+| `world.player_pawn()`, `world.find("Name")` | get another object, by its Outliner name |
+| `tags.has(e, "Door")`, `tags.all(e)`, `tags.add`, `tags.remove` | its tags, set in Details (Unity `CompareTag`, Unreal `ActorHasTag`) |
+| `world.first_with_tag("Candle")`, `world.all_with_tag("Candle")` | objects by tag (`FindGameObjectsWithTag`, `GetAllActorsWithTag`) |
+| `components.get::<C>(e)`, `components.get_mut::<C>(e)` | another object's components, or your own (Rust) |
+| `physics.overlap_box(...)`, `physics.set_collision_enabled(e, on)` | what's in a box; collision on and off |
+| `camera.view_point()`, `camera.object()` | the player's view |
+| `sound.play(some_sound)` | play a sound here, once |
+| `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level |
+| `widgets.show(path)`, `widgets.set_text(w, part, text)`, `widgets.hide(w)` | a widget over the view |
+| `events.send(e, "event")` | call `on_event` of another actor, next frame |
+| `world.spawn(&data)` (Rust), `world.despawn(e)` | add or remove objects while playing |
+| `log.info(text)`, `log.warning(text)` | the log, with the actor's name |
+| `after(seconds, "event")`, `ray`, `look_ray`, `walk`, `walk_to`, `can_see`, `seen_by_player` | not in groups yet: being reshaped as Unreal's (roadmap item 13) |
+| `ctx.ecs` (Rust) | the whole Bevy world, when the rest isn't enough |
 
-Set `const TICKS: bool = false;` in a class that only reacts to events.
+Set `static constexpr bool ticks = false;` (Rust `const TICKS: bool = false;`) in
+a class that only reacts to events.
 
 ## Events: scares without code
 
@@ -134,7 +142,7 @@ field `Door` closes all doors tagged `Door` (tags are set in Details).
 - **Actor**: things there are a few of, with their own behaviour. Doors,
   monsters, puzzles, a TV.
 - **Component**: data several classes share, such as `Health`. Add it with
-  `#[require(Health)]`, reach it with `ctx.get_mut::<Health>(e)`.
+  `#[require(Health)]`, reach it with `ctx.components().get_mut::<Health>(e)`.
 - **System** (a normal Bevy system in your plugin): the same simple thing for
   hundreds of objects, such as dust, rain or insects. Actors run one at a time;
   a system goes through all of them in one fast loop.
@@ -208,15 +216,15 @@ click_sound: String,
 ```
 
 ```rust
-ctx.play_sound(&self.click_sound);              // once, here
+ctx.sound().play(&self.click_sound);            // once, here (C++: sound.play(click_sound))
 
 // With your own settings, following the player:
-let voice = ctx.play_sound_with(
+let voice = ctx.sound().play_with(
     SoundSource { volume: 0.5, looping: true, ..SoundSource::once(&*self.click_sound) },
     SoundPlace::On(player),
 );
 if let Some(voice) = voice {
-    ctx.stop_sound(voice, 2.0);                 // fade out in 2 seconds
+    ctx.sound().fade_out(voice, 2.0);           // fade out in 2 seconds
 }
 ```
 
@@ -242,8 +250,8 @@ if let Some(voice) = voice {
 - The player has a flashlight (F). To take it away or change it from a class:
 
   ```rust
-  if let Some(player) = ctx.player() {
-      if let Some(mut flashlight) = ctx.get_mut::<Flashlight>(player) {
+  if let Some(player) = ctx.world().player_pawn() {
+      if let Some(mut flashlight) = ctx.components().get_mut::<Flashlight>(player) {
           flashlight.on = false;
           flashlight.owned = false; // F does nothing until you give it back
       }

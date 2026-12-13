@@ -10,8 +10,9 @@
 /// - "Door": sent "use"; "Open" or "Close" by whether it's tagged "Open".
 /// - "Usable": sent "use", for any class of the game that does something on E.
 ///
-/// Written from general engine functions (look_ray, tags, view, attach,
-/// bounds_of, overlap_box, set_solid, widgets): the engine has no E of its own.
+/// Written from general engine functions (look_ray, tags, camera.object,
+/// transform.attach, bounds_of, physics.overlap_box, set_collision_enabled,
+/// widgets): the engine has no E of its own.
 class Hands : public ps2::Actor {
 public:
     /// How far away things can be used, in metres.
@@ -37,8 +38,8 @@ public:
         f.add("put_down_sound", &Hands::put_down_sound);
     }
 
-    void begin_play(ps2::Context& ctx) override;
-    void tick(ps2::Context& ctx) override;
+    void on_begin() override;
+    void on_tick(float dt) override;
 
 private:
     ps2::Entity hud;
@@ -52,10 +53,10 @@ private:
     ps2::Vec3 put_down_at;
 
     /// What E would do now, "" for nothing.
-    std::string prompt_for(ps2::Context& ctx, const std::optional<ps2::Hit>& hit);
-    void show_prompt(ps2::Context& ctx, const std::string& prompt);
-    void pick_up(ps2::Context& ctx, ps2::Entity thing);
+    std::string prompt_for(const std::optional<ps2::Hit>& hit);
+    void show_prompt(const std::string& prompt);
+    void pick_up(ps2::Entity thing);
     /// Room for what's held, standing on what was hit: sets put_down_at.
-    bool room_on(ps2::Context& ctx, const ps2::Hit& on);
-    void put_down(ps2::Context& ctx);
+    bool room_on(const ps2::Hit& on);
+    void put_down();
 };

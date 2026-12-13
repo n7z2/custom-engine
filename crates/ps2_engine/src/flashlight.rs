@@ -26,7 +26,7 @@ impl Plugin for FlashlightPlugin {
     }
 }
 
-/// On every player. Game code can change it with `ctx.get_mut::<Flashlight>`.
+/// On every player. Game code can change it with `components.get_mut::<Flashlight>`.
 #[derive(Component, Clone, Debug, Reflect)]
 pub struct Flashlight {
     /// Whether the player has one at all.

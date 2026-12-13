@@ -1,0 +1,408 @@
+//! What an actor calls, grouped by the system it belongs to (rule 16):
+//! `ctx.tags().has(door, "Open")`, `ctx.transform().location()`,
+//! `ctx.world().despawn(thing)`. In C++ the same groups are members of
+//! `ps2::Actor`: `tags.has(door, "Open")`.
+//!
+//! A group is a short-lived view of the [`ActorContext`]; each call uses it up,
+//! so write `ctx.tags()` again for the next one. Guide:
+//! `docs/manual/ActorContext.md`.
+
+use bevy::{ecs::component::Mutable, prelude::*};
+
+use super::{ActorContext, ActorCreated, ActorData, ActorRegistry, SpawnedInPlay, VhsFromPlay};
+use crate::{
+    level::{clean_tags, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
+    player::{PlayerCamera, PlayerController},
+    render::{
+        draw_mode::{DrawMode, ShowFlag, ShowFlags},
+        vhs::{Vhs, VhsLook},
+    },
+    sound::{self, SoundPlace, SoundSource, Voice},
+    widget::{self, WidgetSpace},
+};
+
+macro_rules! groups {
+    ($($(#[$doc:meta])* $method:ident -> $name:ident;)*) => {$(
+        $(#[$doc])*
+        pub struct $name<'a, 'w> {
+            pub(crate) ctx: &'a mut ActorContext<'w>,
+        }
+
+        impl<'w> ActorContext<'w> {
+            $(#[$doc])*
+            pub fn $method(&mut self) -> $name<'_, 'w> {
+                $name { ctx: self }
+            }
+        }
+    )*};
+}
+
+groups! {
+    /// Keys, like Unreal's `APlayerController` input functions.
+    input -> InputGroup;
+    /// Events to other actors, their `on_event`.
+    events -> EventsGroup;
+    /// Playing sounds, like Unreal's `UGameplayStatics` sound functions and `UAudioComponent`.
+    sound -> SoundGroup;
+    /// Widgets over the player's view, like Unreal's `CreateWidget` and `UUserWidget`.
+    widgets -> WidgetsGroup;
+    /// Where this and other objects are, how big, and what they're attached to,
+    /// like Unreal's `AActor` transform functions.
+    transform -> TransformGroup;
+    /// The level as a whole: time, finding, adding and removing objects, like
+    /// Unreal's `UWorld` and `UGameplayStatics`.
+    world -> WorldGroup;
+    /// The tags set in an object's Details, like Unreal's `AActor::Tags`.
+    tags -> TagsGroup;
+    /// The components (Rust structs) on any object, like Unreal's `FindComponentByClass`.
+    components -> ComponentsGroup;
+    /// Collision and what's in a space, like Unreal's `UWorld` overlap queries.
+    physics -> PhysicsGroup;
+    /// The player's view, like Unreal's `APlayerCameraManager`.
+    camera -> CameraGroup;
+    /// How the picture is drawn, like Unreal's view modes and show flags.
+    screen -> ScreenGroup;
+    /// Messages in the log with the actor's name, like Unreal's `UE_LOG`.
+    log -> LogGroup;
+}
+
+impl InputGroup<'_, '_> {
+    /// True every frame while the key is held. Unreal:
+    /// `APlayerController::IsInputKeyDown`.
+    pub fn is_down(self, key: KeyCode) -> bool {
+        self.ctx.ecs.resource::<ButtonInput<KeyCode>>().pressed(key)
+    }
+
+    /// True only in the frame the key went down. Unreal:
+    /// `APlayerController::WasInputKeyJustPressed`.
+    pub fn just_pressed(self, key: KeyCode) -> bool {
+        self.ctx.ecs.resource::<ButtonInput<KeyCode>>().just_pressed(key)
+    }
+}
+
+impl EventsGroup<'_, '_> {
+    /// Calls `on_event` of another actor next frame, with this actor as `from`.
+    /// Unreal has no one function for it (custom events, interfaces).
+    pub fn send(self, to: Entity, name: &str) {
+        self.ctx.send_after(to, name, 0.0);
+    }
+}
+
+impl SoundGroup<'_, '_> {
+    /// Plays a sound once at this actor, following it. `sound` is a file in
+    /// `assets/` or a folder to pick from; best a field of the class, so it's
+    /// chosen in the editor. Nothing if it's empty. Gives the voice, for
+    /// [`SoundGroup::fade_out`]. Unreal: `UGameplayStatics::SpawnSoundAttached`.
+    pub fn play(self, sound: &str) -> Option<Entity> {
+        let me = self.ctx.entity;
+        self.play_with(SoundSource::once(sound), SoundPlace::On(me))
+    }
+
+    /// Plays a sound with your own settings, anywhere. Unreal:
+    /// `UGameplayStatics::SpawnSoundAtLocation` with its volume and attenuation.
+    pub fn play_with(self, sound: SoundSource, place: SoundPlace) -> Option<Entity> {
+        sound::play(self.ctx.ecs, sound, place)
+    }
+
+    /// Starts a sound placed in the level: `ctx.world().find("Rain")`. Unreal:
+    /// `UAudioComponent::Play`.
+    pub fn start(self, object: Entity) {
+        sound::start_source(self.ctx.ecs, object);
+    }
+
+    /// Fades out a voice, or everything that comes from an object, over
+    /// `seconds`. Unreal: `UAudioComponent::FadeOut`.
+    pub fn fade_out(self, what: Entity, seconds: f32) {
+        if let Some(mut voice) = self.ctx.get_mut::<Voice>(what) {
+            voice.stop(seconds);
+        } else {
+            sound::stop_source(self.ctx.ecs, what, Some(seconds));
+        }
+    }
+}
+
+impl WidgetsGroup<'_, '_> {
+    /// Shows a widget file from `assets/` and gives its handle, until
+    /// [`WidgetsGroup::hide`] or play stops. Later ones are in front. Unreal:
+    /// `CreateWidget` + `UUserWidget::AddToViewport`.
+    pub fn show(self, widget: &str, space: WidgetSpace) -> Entity {
+        widget::code::show(self.ctx.ecs, widget, space)
+    }
+
+    /// Takes away a widget shown with [`WidgetsGroup::show`]. Unreal:
+    /// `UWidget::RemoveFromParent`.
+    pub fn hide(self, widget: Entity) {
+        widget::code::hide(self.ctx.ecs, widget);
+    }
+
+    /// Puts `text` in the widget's text parts named `part`:
+    /// `ctx.widgets().set_text(camcorder, "Clock", "03:14:07")`. Nothing if the
+    /// widget is gone. Unreal: `UTextBlock::SetText`.
+    pub fn set_text(self, widget: Entity, part: &str, text: &str) {
+        widget::code::set_text(self.ctx.ecs, widget, part, text);
+    }
+}
+
+impl TransformGroup<'_, '_> {
+    /// Where this actor is, how it's turned and its size. Unreal:
+    /// `AActor::GetActorTransform`.
+    pub fn get(self) -> Transform {
+        let me = self.ctx.entity;
+        self.get_of(me).unwrap_or_default()
+    }
+
+    /// Moves, turns or sizes this actor. Unreal: `AActor::SetActorTransform`.
+    pub fn set(self, transform: Transform) {
+        let me = self.ctx.entity;
+        self.set_of(me, transform);
+    }
+
+    /// Where this actor is, in metres; Y is up. Unreal: `AActor::GetActorLocation`.
+    pub fn location(self) -> Vec3 {
+        self.get().translation
+    }
+
+    /// Another object's transform; nothing if it's gone. Unreal:
+    /// `GetActorTransform` on the other actor.
+    pub fn get_of(self, of: Entity) -> Option<Transform> {
+        self.ctx.get::<Transform>(of).copied()
+    }
+
+    /// Moves, turns or sizes another object; false if it's gone. Unreal:
+    /// `SetActorTransform` on the other actor.
+    pub fn set_of(self, of: Entity, transform: Transform) -> bool {
+        let Some(mut t) = self.ctx.get_mut::<Transform>(of) else { return false };
+        *t = transform;
+        true
+    }
+
+    /// Where another object is; nothing if it's gone. Unreal:
+    /// `GetActorLocation` on the other actor.
+    pub fn location_of(self, of: Entity) -> Option<Vec3> {
+        self.get_of(of).map(|t| t.translation)
+    }
+
+    /// Metres from this actor to another; infinite if it's gone. Unreal:
+    /// `AActor::GetDistanceTo`.
+    pub fn distance_to(self, other: Entity) -> f32 {
+        let me = self.ctx.entity;
+        match (self.ctx.get::<Transform>(me), self.ctx.get::<Transform>(other)) {
+            (Some(a), Some(b)) => a.translation.distance(b.translation),
+            _ => f32::INFINITY,
+        }
+    }
+}
+
+impl WorldGroup<'_, '_> {
+    /// Seconds since the last frame, as `on_tick` is given. Unreal:
+    /// `UWorld::GetDeltaSeconds`.
+    pub fn delta_seconds(self) -> f32 {
+        self.ctx.ecs.resource::<Time>().delta_secs()
+    }
+
+    /// Seconds since play started. Unreal: `UWorld::GetTimeSeconds`.
+    pub fn time_seconds(self) -> f32 {
+        let now = self.ctx.ecs.resource::<Time>().elapsed_secs();
+        let start = self.ctx.ecs.get_resource::<super::PlayStarted>().map_or(0.0, |s| s.0);
+        (now - start).max(0.0)
+    }
+
+    /// The first level object with this name in the Outliner. Unreal has no
+    /// such function at runtime (names are editor labels there).
+    pub fn find(self, name: &str) -> Option<Entity> {
+        let world = &mut *self.ctx.ecs;
+        let mut query = world.query_filtered::<(Entity, &Name), With<LevelObject>>();
+        query.iter(world).find(|(_, n)| n.as_str() == name).map(|(e, _)| e)
+    }
+
+    /// The character the player controls. Unreal: `UGameplayStatics::GetPlayerPawn`.
+    pub fn player_pawn(self) -> Option<Entity> {
+        let world = &mut *self.ctx.ecs;
+        let mut query = world.query_filtered::<Entity, With<PlayerController>>();
+        query.iter(world).next()
+    }
+
+    /// Adds an object to the level until play stops. Unreal: `UWorld::SpawnActor`.
+    pub fn spawn(self, data: &LevelObjectData) -> Entity {
+        let world = &mut *self.ctx.ecs;
+        let entity = spawn_object(world, data);
+        world.entity_mut(entity).insert(SpawnedInPlay);
+        entity
+    }
+
+    /// Removes an object until play stops; its class's `on_end` runs. Unreal:
+    /// `AActor::Destroy`.
+    pub fn despawn(self, entity: Entity) {
+        let me = self.ctx.entity;
+        let world = &mut *self.ctx.ecs;
+        // This actor's struct is in use right now, so its own `on_end` runs on Stop.
+        if entity != me && world.get::<ActorCreated>(entity).is_some() {
+            let class = world.get::<ActorData>(entity).map(|d| d.class.clone());
+            let registry = world.resource::<ActorRegistry>();
+            if let Some(end) = class.and_then(|c| registry.0.get(&c)).map(|c| c.end) {
+                end(world, entity);
+            }
+        }
+        // Hidden from everything rather than despawned, so Stop can bring it back.
+        let mut stack = vec![entity];
+        while let Some(e) = stack.pop() {
+            if let Some(children) = world.get::<Children>(e) {
+                stack.extend(children.iter());
+            }
+            if let Ok(mut e) = world.get_entity_mut(e) {
+                e.insert(bevy::ecs::entity_disabling::Disabled);
+            }
+        }
+    }
+
+    /// The first object in the Outliner with `tag` (or one under it).
+    /// Unreal: the first of `UGameplayStatics::GetAllActorsWithTag`.
+    pub fn first_with_tag(self, tag: &str) -> Option<Entity> {
+        self.all_with_tag(tag).into_iter().next()
+    }
+
+    /// Every object with `tag` (or one under it), in the Outliner's order.
+    /// Removed ones aren't in it. Unreal: `UGameplayStatics::GetAllActorsWithTag`.
+    pub fn all_with_tag(self, tag: &str) -> Vec<Entity> {
+        let world = &mut *self.ctx.ecs;
+        let mut query = world.query::<(Entity, &Tags, Option<&ListOrder>)>();
+        let mut found: Vec<_> = query
+            .iter(world)
+            .filter(|(_, tags, _)| tags.has(tag))
+            .map(|(e, _, order)| (order.copied(), e))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, e)| e).collect()
+    }
+}
+
+impl TagsGroup<'_, '_> {
+    /// Whether the object has `tag`, or a tag under it: `"Item.Key"` is true
+    /// for `Item.Key.Red`. Unreal: `AActor::ActorHasTag`.
+    pub fn has(self, of: Entity, tag: &str) -> bool {
+        self.ctx.get::<Tags>(of).is_some_and(|tags| tags.has(tag))
+    }
+
+    /// The object's tags, as written in its Details. Unreal: `AActor::Tags`.
+    pub fn all(self, of: Entity) -> Vec<String> {
+        self.ctx.get::<Tags>(of).map(|tags| tags.0.clone()).unwrap_or_default()
+    }
+
+    /// Gives the object a tag until play stops: a door can be tagged `Open`
+    /// while it is. Nothing if it has it. Unreal: `Tags.AddUnique`.
+    pub fn add(self, of: Entity, tag: &str) {
+        let mut tags = self.ctx.tags().all(of);
+        tags.push(tag.to_owned());
+        self.ctx.set_tags(of, tags);
+    }
+
+    /// Takes a tag off the object until play stops; only that exact tag, not
+    /// those under it. Unreal: `Tags.Remove`.
+    pub fn remove(self, of: Entity, tag: &str) {
+        let mut tags = self.ctx.tags().all(of);
+        tags.retain(|t| t != tag.trim());
+        self.ctx.set_tags(of, tags);
+    }
+}
+
+impl ActorContext<'_> {
+    fn set_tags(&mut self, entity: Entity, tags: Vec<String>) {
+        let tags = clean_tags(&tags);
+        let Ok(mut object) = self.ecs.get_entity_mut(entity) else { return };
+        if tags.is_empty() {
+            object.remove::<Tags>();
+        } else if object.get::<Tags>().is_none_or(|t| t.0 != tags) {
+            object.insert(Tags(tags));
+        }
+    }
+}
+
+impl<'a, 'w> ComponentsGroup<'a, 'w> {
+    /// A component of any object, e.g. `ctx.components().get::<Character>(e)`.
+    /// Unreal: `AActor::FindComponentByClass`.
+    pub fn get<C: Component>(self, of: Entity) -> Option<&'a C> {
+        let ctx: &'a mut ActorContext<'w> = self.ctx;
+        let world: &'a World = &*ctx.ecs;
+        world.get::<C>(of)
+    }
+
+    /// The same, to change it.
+    pub fn get_mut<C: Component<Mutability = Mutable>>(self, of: Entity) -> Option<Mut<'a, C>> {
+        let ctx: &'a mut ActorContext<'w> = self.ctx;
+        ctx.ecs.get_mut::<C>(of)
+    }
+}
+
+impl ScreenGroup<'_, '_> {
+    /// How surfaces are drawn: lit as in the game, only their light, their
+    /// wireframe… until play stops. Unreal: view modes (the `viewmode` command).
+    pub fn set_draw_mode(self, mode: DrawMode) {
+        self.ctx.ecs.insert_resource(mode);
+    }
+
+    /// How surfaces are drawn now.
+    pub fn draw_mode(self) -> DrawMode {
+        self.ctx.ecs.get_resource::<DrawMode>().copied().unwrap_or_default()
+    }
+
+    /// Whether fog, the sky or particles are drawn, until play stops. Unreal:
+    /// show flags (the `show` command).
+    pub fn set_show_flag(self, flag: ShowFlag, on: bool) {
+        self.ctx.ecs.get_resource_or_init::<ShowFlags>().set(flag, on);
+    }
+
+    /// Whether fog, the sky or particles are drawn now.
+    pub fn show_flag(self, flag: ShowFlag) -> bool {
+        self.ctx.ecs.get_resource::<ShowFlags>().copied().unwrap_or_default().get(flag)
+    }
+
+    /// Puts a VHS look on what the player sees, or takes it off with `None`,
+    /// until play stops. Unreal: a post-process material on the camera.
+    pub fn set_vhs(self, look: Option<VhsLook>) {
+        let world = &mut *self.ctx.ecs;
+        let mut views = world.query_filtered::<Entity, With<PlayerCamera>>();
+        let views: Vec<Entity> = views.iter(world).collect();
+        for view in views {
+            let mut view = world.entity_mut(view);
+            match look.clone() {
+                Some(look) => view.insert((Vhs(look), VhsFromPlay)),
+                None => view.remove::<(Vhs, VhsFromPlay)>(),
+            };
+        }
+    }
+}
+
+/// How bad a log message is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+impl LogGroup<'_, '_> {
+    /// A message in the log, after the actor's name. Unreal: `UE_LOG` with `Display`.
+    pub fn info(self, message: &str) {
+        self.write(LogLevel::Info, message);
+    }
+
+    /// Unreal: `UE_LOG` with `Warning`.
+    pub fn warning(self, message: &str) {
+        self.write(LogLevel::Warning, message);
+    }
+
+    /// Unreal: `UE_LOG` with `Error`.
+    pub fn error(self, message: &str) {
+        self.write(LogLevel::Error, message);
+    }
+
+    pub(crate) fn write(self, level: LogLevel, message: &str) {
+        let me = self.ctx.entity;
+        let who = self.ctx.get::<Name>(me).map_or_else(|| me.to_string(), |n| n.to_string());
+        match level {
+            LogLevel::Info => info!("{who}: {message}"),
+            LogLevel::Warning => warn!("{who}: {message}"),
+            LogLevel::Error => error!("{who}: {message}"),
+        }
+    }
+}

@@ -255,6 +255,10 @@ a function does and *how* it's shaped, never for what it's called.
   calls the engine through its own members, not through a `ctx` argument:
   `nav.move_to(place, 0.5f)` inside a character, like Unreal's
   `MoveToLocation(...)` inside an AI controller.
+- **Rust is the one exception:** a Rust class keeps one `ctx` argument in its events
+  and reaches the same groups through it (`ctx.tags().has(door, "Open")`), because a
+  Rust object can't safely hold the world while the world is being changed. C++ is
+  the language games are written in, and follows this rule fully.
 - **Grouped by system:** every function sits under the system it belongs to, a
   member named for it: `nav.move_to`, `motion.add_input`, `physics.cast_ray`,
   `transform.location()`, `world.despawn(self)`, `tags.has("Enemy")`,

@@ -1,6 +1,6 @@
-//! Widgets shown by game code (`ctx.show_widget`), like Unreal's `CreateWidget`
-//! and `AddToViewport`. The widget's entity is its handle: `ctx.set_text`
-//! changes its parts by name, `ctx.hide_widget` takes it away, and all of them
+//! Widgets shown by game code (`widgets.show`), like Unreal's `CreateWidget`
+//! and `AddToViewport`. The widget's entity is its handle: `widgets.set_text`
+//! changes its parts by name, `widgets.hide` takes it away, and all of them
 //! go when play stops.
 
 use bevy::prelude::*;
@@ -197,7 +197,7 @@ mod tests {
         let widget = r#"(root: (name: "Clock", kind: Text((text: "00:00", outline: Some((0.0, 0.0, 0.0, 1.0))))))"#;
         app.world_mut().resource_mut::<WidgetLibrary>().insert(path, Widget::from_ron(widget).unwrap());
 
-        // Shown before there's a player view, as from `begin_play`.
+        // Shown before there's a player view, as from `on_begin`.
         let first = show(app.world_mut(), path, WidgetSpace::Screen);
         set_text(app.world_mut(), first, "Clock", "03:14");
         app.update();

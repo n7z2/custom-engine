@@ -27,92 +27,94 @@ struct Example {
 }
 
 impl Actor for Example {
-    fn begin_play(&mut self, ctx: &mut ActorContext) {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
         ctx.after(0.2, "scare");
 
-        // ActorContext.md: spawn
+        // ActorContext.md: world.spawn
         let kind = ObjectKind::Mannequin;
-        let at = Transform::from_translation(ctx.position() + Vec3::X);
-        let ghost = ctx.spawn(&LevelObjectData::new("Ghost", at, kind));
+        let at = Transform::from_translation(ctx.transform().location() + Vec3::X);
+        let ghost = ctx.world().spawn(&LevelObjectData::new("Ghost", at, kind));
         self.spawned = Some(ghost);
     }
 
-    fn tick(&mut self, ctx: &mut ActorContext) {
-        // Actor.md: tick
-        let mut t = ctx.transform();
-        t.rotate_y(1.0 * ctx.dt());
-        ctx.set_transform(t);
+    fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32) {
+        // Actor.md: on_tick
+        let mut t = ctx.transform().get();
+        t.rotate_y(1.0 * dt);
+        ctx.transform().set(t);
 
         // ActorContext.md
-        let _glow = (ctx.time() * 3.0).sin() * 0.5 + 0.5;
-        if ctx.key_pressed(KeyCode::KeyQ) || ctx.key_just_pressed(KeyCode::KeyQ) {}
-        if let Some(door) = ctx.find(&self.door) {
-            ctx.send(door, "open");
+        assert_eq!(dt, ctx.world().delta_seconds());
+        let _glow = (ctx.world().time_seconds() * 3.0).sin() * 0.5 + 0.5;
+        if ctx.input().is_down(KeyCode::KeyQ) || ctx.input().just_pressed(KeyCode::KeyQ) {}
+        if let Some(door) = ctx.world().find(&self.door) {
+            ctx.events().send(door, "open");
         }
-        let other = ctx.entity();
-        let speed = ctx.get::<Character>(other).map_or(0.0, |c| c.walk_speed);
+        let me = ctx.me();
+        let speed = ctx.components().get::<Character>(me).map_or(0.0, |c| c.walk_speed);
         assert!(speed > 0.0);
-        let me = ctx.entity();
-        if let Some(mut character) = ctx.get_mut::<Character>(me) {
+        if let Some(mut character) = ctx.components().get_mut::<Character>(me) {
             character.walk_speed = 4.0;
         }
-        if let Some(player) = ctx.player() {
-            if ctx.distance_to(player) < 2.0 {
-                ctx.send(ctx.entity(), "too_close");
+        if let Some(player) = ctx.world().player_pawn() {
+            if ctx.transform().distance_to(player) < 2.0 {
+                ctx.events().send(me, "too_close");
             }
         }
-        if let Some(at) = ctx.player().and_then(|p| ctx.position_of(p)) {
+        let player = ctx.world().player_pawn();
+        if let Some(at) = player.and_then(|p| ctx.transform().location_of(p)) {
             ctx.walk_to(at, 1.2);
         }
         if ctx.seen_by_player() {
             ctx.walk(Vec3::ZERO);
         }
-        if let Some(radio) = ctx.find(&self.radio) {
-            ctx.start_sound(radio);
-            ctx.stop_sound(radio, 1.0);
+        if let Some(radio) = ctx.world().find(&self.radio) {
+            ctx.sound().start(radio);
+            ctx.sound().fade_out(radio, 1.0);
         }
         let _ = ctx.can_see(me);
+        ctx.log().info("ticking");
 
         // ActorContext.md: rays and the view
         if let Some(hit) = ctx.look_ray(2.5) {
-            if ctx.has_tag(hit.object, "Door") && ctx.key_just_pressed(KeyCode::KeyE) {
-                ctx.send(hit.object, "use");
+            if ctx.tags().has(hit.object, "Door") && ctx.input().just_pressed(KeyCode::KeyE) {
+                ctx.events().send(hit.object, "use");
             }
         }
-        let from = ctx.position() + Vec3::Y;
+        let from = ctx.transform().location() + Vec3::Y;
         if let Some(hit) = ctx.ray(from, Vec3::NEG_Y, 3.0) {
             assert!(hit.distance <= 3.0 && hit.normal.y > 0.9, "the floor: {hit:?}");
             self.events.push("floor".into());
         }
         let _ = ctx.ray_ignoring(from, Vec3::X, 5.0, &[me]);
-        let view = ctx.view_transform();
+        let view = ctx.camera().view_point();
         let _held_at = view.translation + view.forward() * 0.6;
         if let Some(ghost) = self.spawned {
-            ctx.set_solid(ghost, false);
-            ctx.add_tag(ghost, "Held");
-            ctx.remove_tag(ghost, "Held");
+            ctx.physics().set_collision_enabled(ghost, false);
+            ctx.tags().add(ghost, "Held");
+            ctx.tags().remove(ghost, "Held");
         }
-        if let Some(bounds) = ctx.bounds_of(ctx.entity()) {
+        if let Some(bounds) = ctx.transform().bounds_of(me) {
             let _bottom = bounds.center.y - bounds.half_size.y;
         }
         // Room for a 30 cm box on the floor in front?
-        let spot = ctx.position() + Vec3::new(0.0, 0.16, -1.0);
-        let _free = ctx.overlap_box(spot, Vec3::splat(0.15), Quat::IDENTITY, &[]).is_empty();
-        if let (Some(held), Some(view)) = (self.spawned, ctx.view()) {
+        let spot = ctx.transform().location() + Vec3::new(0.0, 0.16, -1.0);
+        let _free = ctx.physics().overlap_box(spot, Vec3::splat(0.15), Quat::IDENTITY, &[]).is_empty();
+        if let (Some(held), Some(view)) = (self.spawned, ctx.camera().object()) {
             // Carried below the middle of the view, half a metre ahead.
-            ctx.attach(held, view, Transform::from_xyz(0.0, -0.2, -0.5));
-            ctx.detach(held);
+            ctx.transform().attach(held, view, Transform::from_xyz(0.0, -0.2, -0.5));
+            ctx.transform().detach(held);
         }
     }
 
-    fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
-        self.events.push(event.to_owned());
-        match event {
+    fn on_event(&mut self, ctx: &mut ActorContext, name: &str, _from: Entity) {
+        self.events.push(name.to_owned());
+        match name {
             "lights_off" => self.on = false,
             "scare" => {
-                ctx.play_sound(&self.scream);
+                ctx.sound().play(&self.scream);
                 if let Some(ghost) = self.spawned.take() {
-                    ctx.destroy(ghost);
+                    ctx.world().despawn(ghost);
                 }
             }
             "use" => self.used(ctx),
@@ -124,7 +126,7 @@ impl Actor for Example {
 impl Example {
     /// Actor.md: on_event, "use" sent by the game's own E.
     fn used(&mut self, ctx: &mut ActorContext) {
-        ctx.play_sound(&self.knock_sound);
+        ctx.sound().play(&self.knock_sound);
         self.on = !self.on;
         if self.on {
             ctx.after(2.0, "close_again");
@@ -132,36 +134,36 @@ impl Example {
         let mut sound = SoundSource::once(&self.whisper);
         sound.volume = 0.5;
         sound.bus = SoundBus::Voice;
-        ctx.play_sound_with(sound, SoundPlace::Everywhere);
+        ctx.sound().play_with(sound, SoundPlace::Everywhere);
 
-        // ActorContext.md: set_vhs, Vhs.md
-        ctx.set_vhs(Some(VhsLook::camcorder()));
+        // ActorContext.md: screen.set_vhs, Vhs.md
+        ctx.screen().set_vhs(Some(VhsLook::camcorder()));
         let look = VhsLook { label: "TAPE 3".into(), date: "OCT. 31 1998".into(), clock: "23:58:00".into(), ..VhsLook::old_tape() };
-        ctx.set_vhs(Some(look));
-        ctx.set_vhs(None);
+        ctx.screen().set_vhs(Some(look));
+        ctx.screen().set_vhs(None);
 
-        // ActorContext.md: set_draw_mode, set_show_flag
-        if ctx.key_just_pressed(KeyCode::F6) {
-            let next = if ctx.draw_mode() == DrawMode::Wireframe { DrawMode::Lit } else { DrawMode::Wireframe };
-            ctx.set_draw_mode(next);
+        // ActorContext.md: screen.set_draw_mode, screen.set_show_flag
+        if ctx.input().just_pressed(KeyCode::F6) {
+            let next = if ctx.screen().draw_mode() == DrawMode::Wireframe { DrawMode::Lit } else { DrawMode::Wireframe };
+            ctx.screen().set_draw_mode(next);
         }
-        ctx.set_draw_mode(DrawMode::LightingOnly);
-        assert_eq!(ctx.draw_mode(), DrawMode::LightingOnly);
-        ctx.set_draw_mode(DrawMode::Lit);
-        ctx.set_show_flag(ShowFlag::Fog, false);
-        ctx.set_show_flag(ShowFlag::Particles, false);
-        assert!(!ctx.show_flag(ShowFlag::Fog) && ctx.show_flag(ShowFlag::Sky));
-        ctx.set_show_flag(ShowFlag::Fog, true);
-        ctx.set_show_flag(ShowFlag::Particles, true);
+        ctx.screen().set_draw_mode(DrawMode::LightingOnly);
+        assert_eq!(ctx.screen().draw_mode(), DrawMode::LightingOnly);
+        ctx.screen().set_draw_mode(DrawMode::Lit);
+        ctx.screen().set_show_flag(ShowFlag::Fog, false);
+        ctx.screen().set_show_flag(ShowFlag::Particles, false);
+        assert!(!ctx.screen().show_flag(ShowFlag::Fog) && ctx.screen().show_flag(ShowFlag::Sky));
+        ctx.screen().set_show_flag(ShowFlag::Fog, true);
+        ctx.screen().set_show_flag(ShowFlag::Particles, true);
 
         // Characters.md
-        let me = ctx.entity();
-        if let Some(mut pawn) = ctx.get_mut::<Pawn>(me) {
+        let me = ctx.me();
+        if let Some(mut pawn) = ctx.components().get_mut::<Pawn>(me) {
             pawn.run = true;
             pawn.jump = true;
         }
-        if let Some(player) = ctx.player() {
-            if let Some(mut controller) = ctx.get_mut::<PlayerController>(player) {
+        if let Some(player) = ctx.world().player_pawn() {
+            if let Some(mut controller) = ctx.components().get_mut::<PlayerController>(player) {
                 controller.view = ViewMode::ThirdPerson;
             }
         }
@@ -183,7 +185,7 @@ fn the_manual_examples_work() {
     let events = &world.get::<Example>(example).expect("the class runs").events;
     assert!(events.iter().any(|e| e == "scare"), "after() came back: {events:?}");
     assert!(events.iter().any(|e| e == "floor"), "ray() found the floor: {events:?}");
-    assert_eq!(world.get::<Character>(example).unwrap().walk_speed, 4.0, "get_mut changed it");
+    assert_eq!(world.get::<Character>(example).unwrap().walk_speed, 4.0, "components().get_mut changed it");
     let ghosts = world
         .query::<(&Name, Has<bevy::ecs::entity_disabling::Disabled>)>()
         .iter(world)
@@ -317,9 +319,9 @@ struct Panel {
 impl Actor for Panel {
     const TICKS: bool = false;
 
-    fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
-        if event == "Clicked Key1" {
-            ctx.play_sound(&self.beep);
+    fn on_event(&mut self, ctx: &mut ActorContext, name: &str, _from: Entity) {
+        if name == "Clicked Key1" {
+            ctx.sound().play(&self.beep);
         }
     }
 }

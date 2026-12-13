@@ -26,8 +26,8 @@ pub struct Lamp {
 }
 
 impl Actor for Lamp {
-    fn on_event(&mut self, _ctx: &mut ActorContext, event: &str, _from: Entity) {
-        if event == "use" {
+    fn on_event(&mut self, _ctx: &mut ActorContext, name: &str, _from: Entity) {
+        if name == "use" {
             self.on = !self.on;
             self.switched += 1;
         }
@@ -35,7 +35,7 @@ impl Actor for Lamp {
 }
 ```
 
-There's no callback for E: the engine doesn't decide what E does (rule 13). A
+There's no event for E: the engine doesn't decide what E does (rule 13). A
 game's own class does it, with [`look_ray`](ActorContext.md#look_ray) and tags,
 and tells the object with an event such as `"use"`, as the Apartment's `Hands`
 does.
@@ -45,7 +45,7 @@ does.
 | `#[derive(Component, Default, Serialize, Deserialize)]` | The engine stores it on the object, makes it, and saves its fields |
 | `#[serde(default)]` | Fields not in the level file get their default |
 | `#[serde(skip)]` on a field | Not shown in Details or saved; for things that only matter while playing |
-| `#[require(Character)]` | Built on another class (Unreal: `class AStalker : public ACharacter`) |
+| `#[require(Character)]` or `#[require(Pawn)]` | Built on another class (C++: `class Stalker : public ps2::Character`) |
 
 ## Registering
 
@@ -65,47 +65,49 @@ app.add_actor::<Lamp>();
 
 **Unity:** nothing needed · **Unreal:** `UCLASS()`
 
-## Callbacks
+## Events
 
 All of them are optional. Each gets [`ctx`](ActorContext.md), the way to reach
-the rest of the game.
+the rest of the game through its groups (`ctx.transform()`, `ctx.tags()`...). In
+C++ the same events are overridden without `ctx`, and the groups are members of
+the class (see [C++](Cpp.md)).
 
-### begin_play
+### on_begin
 
 **Syntax**
 ```rust
-fn begin_play(&mut self, ctx: &mut ActorContext)
+fn on_begin(&mut self, ctx: &mut ActorContext)
 ```
 Runs once, when Play starts or when the actor is spawned while playing.
 
 **Example**
 ```rust
-fn begin_play(&mut self, ctx: &mut ActorContext) {
+fn on_begin(&mut self, ctx: &mut ActorContext) {
     ctx.after(5.0, "scare"); // on_event("scare") in 5 seconds
 }
 ```
 
-**Unity:** `Start` · **Unreal:** `BeginPlay`
+**Unity:** `Start` · **Unreal:** `AActor::BeginPlay`
 
-### tick
+### on_tick
 
 **Syntax**
 ```rust
-fn tick(&mut self, ctx: &mut ActorContext)
+fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32)
 ```
-Runs every frame while playing. Use [`ctx.dt()`](ActorContext.md#dt) for
-movement, so speed doesn't depend on the frame rate.
+Runs every frame while playing; `dt` is the seconds since the last frame. Multiply
+speeds by it, so they don't depend on the frame rate.
 
 **Example**
 ```rust
-fn tick(&mut self, ctx: &mut ActorContext) {
-    let mut t = ctx.transform();
-    t.rotate_y(1.0 * ctx.dt()); // one radian per second
-    ctx.set_transform(t);
+fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32) {
+    let mut t = ctx.transform().get();
+    t.rotate_y(1.0 * dt); // one radian per second
+    ctx.transform().set(t);
 }
 ```
 
-**Unity:** `Update` · **Unreal:** `Tick`
+**Unity:** `Update` · **Unreal:** `AActor::Tick(float DeltaSeconds)`
 
 ### TICKS
 
@@ -113,8 +115,8 @@ fn tick(&mut self, ctx: &mut ActorContext) {
 ```rust
 const TICKS: bool = false;
 ```
-Put inside `impl Actor` for classes without a `tick`, so the engine doesn't call
-it every frame. Default `true`.
+Put inside `impl Actor` for classes without an `on_tick`, so the engine doesn't
+call it every frame. Default `true`. C++: `static constexpr bool ticks = false;`.
 
 **Unreal:** `PrimaryActorTick.bCanEverTick = false`
 
@@ -122,33 +124,35 @@ it every frame. Default `true`.
 
 **Syntax**
 ```rust
-fn on_event(&mut self, ctx: &mut ActorContext, event: &str, from: Entity)
+fn on_event(&mut self, ctx: &mut ActorContext, name: &str, from: Entity)
 ```
-Another actor called [`ctx.send`](ActorContext.md#send) on this one, an
-`EventZone` in the level sent it, or a timer from [`ctx.after`](ActorContext.md#after)
+Another actor called [`events.send`](ActorContext.md#eventssend) on this one, an
+`EventZone` in the level sent it, or a timer from [`after`](ActorContext.md#after)
 ran out (then `from` is this actor). Events are plain text, so they can be typed
 in the editor.
 
 **Example**
 ```rust
-fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
-    match event {
+fn on_event(&mut self, ctx: &mut ActorContext, name: &str, _from: Entity) {
+    match name {
         "lights_off" => self.on = false,
-        "scare" => { ctx.play_sound(&self.scream); }
+        "scare" => { ctx.sound().play(&self.scream); }
         _ => {}
     }
 }
 ```
 
-**Unity:** `SendMessage` receiver · **Unreal:** custom events, interface calls
+**Unity:** `SendMessage` receiver · **Unreal:** none as one event: custom events,
+interface calls
 
-### end_play
+### on_end
 
 **Syntax**
 ```rust
-fn end_play(&mut self, ctx: &mut ActorContext)
+fn on_end(&mut self, ctx: &mut ActorContext)
 ```
-Runs when Play stops or the actor is destroyed. Stop puts the level back by
-itself; use this for things outside it, such as a sound that should stop.
+Runs when Play stops or the actor is removed ([`world.despawn`](ActorContext.md#worlddespawn)).
+Stop puts the level back by itself; use this for things outside it, such as a
+sound that should stop.
 
-**Unity:** `OnDestroy` · **Unreal:** `EndPlay`
+**Unity:** `OnDestroy` · **Unreal:** `AActor::EndPlay`

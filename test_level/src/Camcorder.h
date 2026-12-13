@@ -17,9 +17,9 @@ public:
         f.add("start", &Camcorder::start);
     }
 
-    void begin_play(ps2::Context& ctx) override;
-    void tick(ps2::Context& ctx) override;
-    void end_play(ps2::Context& ctx) override;
+    void on_begin() override;
+    void on_tick(float dt) override;
+    void on_end() override;
 
 private:
     ps2::Entity shown;

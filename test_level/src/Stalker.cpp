@@ -1,17 +1,17 @@
 #include "Stalker.h"
 
-void Stalker::begin_play(ps2::Context& ctx) {
-    ctx.set_walk_speed_of(ctx.entity(), speed);
+void Stalker::on_begin() {
+    set_walk_speed_of(self, speed);
 }
 
-void Stalker::on_event(ps2::Context&, const std::string& event, ps2::Entity) {
-    if (event == "wake") asleep = false;
-    else if (event == "sleep") asleep = true;
+void Stalker::on_event(const std::string& name, ps2::Entity) {
+    if (name == "wake") asleep = false;
+    else if (name == "sleep") asleep = true;
 }
 
-void Stalker::tick(ps2::Context& ctx) {
-    ps2::Entity player = ctx.player();
-    auto target = ctx.position_of(player);
+void Stalker::on_tick(float) {
+    ps2::Entity player = world.player_pawn();
+    auto target = transform.location_of(player);
     if (!target) {
         return;
     }
@@ -19,16 +19,16 @@ void Stalker::tick(ps2::Context& ctx) {
         player_start = *target;
     }
 
-    float distance = ctx.distance_to(player);
-    if (asleep || distance > notice_distance || ctx.seen_by_player()) {
-        ctx.walk(ps2::Vec3::zero());
+    float distance = transform.distance_to(player);
+    if (asleep || distance > notice_distance || seen_by_player()) {
+        walk(ps2::Vec3::zero());
         return;
     }
-    ctx.walk_to(*target, 0.5f);
+    walk_to(*target, 0.5f);
     if (distance < 1.0f) {
-        if (auto transform = ctx.transform_of(player)) {
-            transform->translation = *player_start;
-            ctx.set_transform_of(player, *transform);
+        if (auto at = transform.get_of(player)) {
+            at->translation = *player_start;
+            transform.set_of(player, *at);
         }
     }
 }

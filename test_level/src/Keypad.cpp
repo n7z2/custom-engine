@@ -1,14 +1,14 @@
 #include "Keypad.h"
 
-void Keypad::on_event(ps2::Context& ctx, const std::string& event, ps2::Entity) {
+void Keypad::on_event(const std::string& name, ps2::Entity) {
     const std::string pressed = "Clicked Key";
-    if (event.rfind(pressed, 0) != 0 || event.size() != pressed.size() + 1) {
+    if (name.rfind(pressed, 0) != 0 || name.size() != pressed.size() + 1) {
         return;
     }
-    char key = event.back();
+    char key = name.back();
     if (key == '*') {
         typed.clear();
-        ctx.set_text(ctx.entity(), "Code", typed);
+        widgets.set_text(self, "Code", typed);
         return;
     }
     if (key < '0' || key > '9') {
@@ -18,15 +18,15 @@ void Keypad::on_event(ps2::Context& ctx, const std::string& event, ps2::Entity) 
         typed.clear(); // the last try was shown until a key was pressed
     }
     typed += key;
-    ctx.play_sound(key_sound);
-    ctx.set_text(ctx.entity(), "Code", typed);
+    sound.play(key_sound);
+    widgets.set_text(self, "Code", typed);
     if (typed.size() < code.size()) {
         return;
     }
     if (typed == code) {
-        ctx.send(ctx.find(door), "unlock");
-        ctx.play_sound(right_sound);
+        events.send(world.find(door), "unlock");
+        sound.play(right_sound);
     } else {
-        ctx.play_sound(wrong_sound);
+        sound.play(wrong_sound);
     }
 }

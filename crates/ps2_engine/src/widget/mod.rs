@@ -7,7 +7,7 @@
 //! [`WidgetPointer`]) and keys, and send [`WidgetEvent`]s.
 //!
 //! Put [`ShownWidget`] on an entity to draw a widget over a camera's picture.
-//! Game code shows them with `ctx.show_widget` (see `code.rs`).
+//! Game code shows them with `widgets.show` (see `code.rs`).
 //! Sizes are in pixels of a picture [`Widget::design_height`] lines high, and
 //! grow or shrink with the real picture, so a widget made for the player's view
 //! still reads on a small security camera.

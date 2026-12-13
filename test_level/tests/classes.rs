@@ -366,6 +366,29 @@ fn stalker_only_moves_unseen() {
     assert!(position(&mut hidden, "Stalker").z > -6.0);
 }
 
+extern "C" {
+    /// The test-only C++ class in tests/cpp/Nesting.cpp.
+    fn nesting_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+}
+
+#[test]
+fn cpp_groups_still_work_after_events_nest() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(nesting_test_classes);
+    let nesting = |name: &str, other: &str, first: bool| {
+        let fields = [("other", format!("\"{other}\"")), ("first", first.to_string())];
+        let fields: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        LevelObjectData::new(name, Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Nesting", &fields))
+    };
+    let a = spawn_object(app.world_mut(), &nesting("A", "B", true));
+    spawn_object(app.world_mut(), &nesting("B", "A", false));
+    run(&mut app, 0.3);
+    // A's on_tick removed B, B's on_end removed A, so A's on_end ran inside A's
+    // on_tick; the rest of A's on_tick could still reach the engine.
+    let tags = app.world().get::<ps2_engine::level::Tags>(a).map(|t| t.0.clone()).unwrap_or_default();
+    assert_eq!(tags, ["StillLinked"]);
+}
+
 #[test]
 fn everything_in_the_apartment_exists() {
     let mut level = Level::load(&level_path("Apartment")).unwrap();

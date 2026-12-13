@@ -70,7 +70,7 @@ pub struct WorldCollider {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ColliderOwner(pub Entity);
 
-/// Taken out of collision by game code (`ctx.set_solid(e, false)`), until play
+/// Taken out of collision by game code (`physics.set_collision_enabled(e, false)`), until play
 /// stops. On the object's root; all its colliders are turned off.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct NotSolid;

@@ -21,6 +21,9 @@
 //!   `--select "Lamp"` selects an object by name, `--open "Lights,Props"`
 //!   opens folders in the Outliner (all at frame 60).
 //!
+//! * `--play` presses Play (at frame 60), to see the game's own classes at work:
+//!   its widgets over the view, what they say.
+//!
 //! * `--asset-menu "Meshes/sofa.glb"` shows the right-click menu of a file or
 //!   folder in the Content Browser (opening its folder), and
 //!   `--delete-asset "Meshes/sofa.glb"` its Delete Assets window, with what uses
@@ -131,6 +134,7 @@ struct AutoScreenshot {
     open: Option<String>,
     asset_menu: Option<String>,
     delete_asset: Option<String>,
+    play: bool,
 }
 
 impl AutoScreenshot {
@@ -149,6 +153,7 @@ impl AutoScreenshot {
             open: value_after("--open"),
             asset_menu: value_after("--asset-menu"),
             delete_asset: value_after("--delete-asset"),
+            play: args.iter().any(|a| a == "--play"),
             save_level: value_after("--save-level").map(PathBuf::from),
             pick: value_after("--pick").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
@@ -224,8 +229,12 @@ fn auto_screenshot(
     mut levels: EventWriter<ps2_engine::prelude::LevelCommand>,
     mirror: Query<&EguiRenderToImage, With<Mirror>>,
     objects: Query<(Entity, &Name), With<ps2_engine::prelude::LevelObject>>,
+    mut mode: ResMut<NextState<ps2_engine::EngineMode>>,
 ) {
     if auto.elapsed == 60 {
+        if auto.play {
+            mode.set(ps2_engine::EngineMode::Playing);
+        }
         if let Some(folder) = &auto.folder {
             state.content.show(folder);
         }

@@ -30,9 +30,9 @@ public:
         f.add("locked_sound", &Door::locked_sound);
     }
 
-    void begin_play(ps2::Context& ctx) override;
-    void on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from) override;
-    void tick(ps2::Context& ctx) override;
+    void on_begin() override;
+    void on_event(const std::string& name, ps2::Entity from) override;
+    void on_tick(float dt) override;
 
 private:
     // Not in `fields`: only used while playing; the editor doesn't show them.
@@ -49,7 +49,7 @@ private:
     /// Where it would be `degrees` open.
     ps2::Transform at_angle(float degrees) const;
     /// Something solid is where the door would be.
-    bool in_the_way(ps2::Context& ctx, const ps2::Transform& at);
+    bool in_the_way(const ps2::Transform& at);
 
-    void use(ps2::Context& ctx, ps2::Entity by);
+    void use(ps2::Entity by);
 };
