@@ -50,7 +50,8 @@ How it's built: `crates/editor/src/details.rs` edits a copy of the object's
 - [ ] Several behaviours on one object
 - [ ] Ready-made: spin, float up and down, move between points, open and close
 - [ ] Can be picked up, inspected, thrown
-- [ ] Tags, to find objects by
+- [ ] Tags, to find objects by and to choose what E does (the Details side of
+      [GAME_CODE.md](GAME_CODE.md) 1)
 - [ ] Attach to another object, or to a bone
 
 ## 7. The panel

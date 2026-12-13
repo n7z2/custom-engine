@@ -10,8 +10,13 @@ function gets its C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
 
 ## 1. Finding and changing objects
 - [x] `find("Name")`, `player()`, `get` / `get_mut`, `spawn(&data)`, `destroy(e)`
-- [ ] Tags: `ctx.find_tagged("Candle")`, `ctx.has_tag(e, "Enemy")` (Unity tags, Unreal
-      actor tags), set in Details
+- [ ] Tags, like Unreal's actor tags: any number per object (`Pickup`, `Door`,
+      `Readable`, `Enemy`), added in Details and saved in the level. Dotted names
+      allowed (`Item.Key.Red`) and matched by their start, like Gameplay Tags.
+      `ctx.has_tag(e, "Pickup")`, `ctx.tags_of(e)`, `ctx.find_tagged("Candle")`,
+      `ctx.find_all_tagged("Candle")`; in C++ too (`has_tag`, `tag_count` and
+      `tag_of(e, i)` to list them). *Wanted for choosing what E does by the tag of
+      what the player looks at (see 3)*
 - [ ] `spawn_prefab("Characters/Rat", at)`, like `Instantiate` / `SpawnActor`,
       with the prefab chosen in Details, not written in code
 - [ ] `destroy_after(e, seconds)`, `set_visible(e, bool)`, `set_solid(e, bool)`
@@ -26,8 +31,16 @@ function gets its C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
 - [ ] Tweens: `ctx.move_to(e, point, seconds, Ease::InOut)`, `rotate_to`, `fade_light`
 ## 3. Physics
 - [x] `can_see(e)`, `seen_by_player()`
-- [ ] Ray casts: `ctx.ray(from, direction, max)` gives what it hits, where and its normal
-      (`Physics.Raycast`, `LineTraceByChannel`)
+- [ ] Ray casts: `ctx.ray(from, direction, max)` gives what it hits, where, its normal
+      and distance (`Physics.Raycast`, `LineTraceByChannel`); objects to ignore; in C++
+      as a flat `Ps2Hit` struct
+- [ ] The player's look: `ctx.look_ray(max)`, the same ray from the eyes that E uses
+      now, giving the object hit (its root, not a collider), where, and its tags
+- [ ] Using things by tag: game code decides what the player does with what they
+      look at, from its tags (`Pickup` picks up, `Door` opens, `Readable` shows a
+      note), the prompt text included. A player class (or the `Game` class) does it,
+      and a setting turns off the engine's own E → `interact`, which stays the
+      default. The Apartment's E done this way in C++
 - [ ] `ctx.overlap_sphere(at, radius)`, `overlap_box` (`OverlapSphere`)
 - [ ] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`)
 - [ ] Callbacks: `on_hit(other, speed)`, `on_enter(other)`, `on_exit(other)` for
