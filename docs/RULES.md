@@ -234,3 +234,33 @@ the editor *looks and feels*.
   game-resolution viewport (rule 6), and anything Unreal does with tools we leave
   to Blender (modelling, animation, effects authoring: see EDITOR.md, "Left to Blender").
 - Each part checked by eye next to how Unreal does it (rule 5).
+
+## 16. Engine functions follow Unreal's C++ API
+
+Game code calls the engine the way Unreal C++ calls Unreal: the same kinds of
+objects, the same function names, inputs and results. Not Blueprint node names, and
+never names taken from a mechanic (rule 13).
+
+- **Unreal's C++ name, not the Blueprint node:** Blueprint's "AI MoveTo" is
+  `AAIController::MoveToLocation` / `MoveToActor` in C++, so ours are those, not
+  `walk_to`. Look each function up in Unreal's public C++ API reference
+  (dev.epicgames.com, "Unreal Engine API") before adding or renaming one.
+- **The same names:** `ps2/actor.hpp` uses Unreal's names as they are
+  (`MoveToLocation`, `AddMovementInput`, `LineOfSightTo`, `GetDistanceTo`); Rust uses
+  the same words in snake_case (`move_to_location`); the C API mirrors Rust.
+- **The same shape:** the same inputs (an acceptance radius, an actor or a location,
+  what to ignore), the same results (`EPathFollowingRequestResult`: request
+  successful, already at goal, failed) and completion told the way Unreal tells it,
+  as an event like its delegates (`on_move_completed` with `Arrived` / `Failed`).
+- **On the same kind of object:** a function lives on the equivalent of the Unreal
+  class it's on (actor, pawn, character, character movement, controller, AI
+  controller, player controller, a component, gameplay statics, the timer
+  manager). If we don't have that class yet, add the matching one rather than
+  hanging the function somewhere else; if that's a big change, ask first.
+- **Only names and signatures, never Unreal's code:** the API reference is public;
+  Unreal's source code is under Epic's licence and is never copied into this engine.
+- **Where Unreal has no such function,** name it generically for what it does
+  (rule 13) and say so in the manual. Every manual entry names the Unreal C++
+  function it matches (rule 8).
+- Functions added before this rule that don't follow it are renamed and reshaped
+  (roadmap: "Engine functions as Unreal's C++ API"), not kept under old names.
