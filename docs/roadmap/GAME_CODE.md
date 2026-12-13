@@ -37,7 +37,7 @@ does, notes) are written by the game from these, never added to the engine.
 - [ ] Slow motion and pause: `ctx.set_time_scale(0.3)`
 - [ ] Tweens: `ctx.move_to(e, point, seconds, Ease::InOut)`, `rotate_to`, `fade_light`
 ## 3. Physics
-- [x] `can_see(e)`, `seen_by_player()`
+- [x] `can_see(e)`, `seen_by_player()` (now `sight.has_line_to`, `rendering.was_drawn`: 10)
 - [x] Ray casts: `ctx.ray(from, direction, max)` gives what it hits, where, its normal
       and distance (`Physics.Raycast`, `LineTraceByChannel`); objects to ignore; in C++
       as a flat `Ps2Hit` struct
@@ -143,10 +143,15 @@ and leaving the Apartment working:
       `nav` module straight at the goal for now; `movement.max_walk_speed()` /
       `set_max_walk_speed` (`UCharacterMovementComponent::MaxWalkSpeed`). Replaced
       `walk`, `walk_to`, `walk_speed_of`; the Stalker moved over. C API version 8
-- [ ] Part 3, senses: a line-of-sight check (`AController::LineOfSightTo`) and a
-      recently-rendered check (`AActor::WasRecentlyRendered(tolerance)`, from what
-      the renderer really drew), replacing `can_see` and `seen_by_player`; the
-      Stalker moved over
+- [x] Part 3, senses: `sight.has_line_to(e)` / `sight.has_line_from(place, e)` on
+      `ps2::Pawn` (`AController::LineOfSightTo(Other, ViewPoint)`: to the target's
+      eyes, or else its middle, leaving out the two) and `rendering.was_drawn(within)`
+      / `was_drawn_of(e, within)` on `ps2::Actor`
+      (`AActor::WasRecentlyRendered(Tolerance)`), from what the renderer really
+      drew: each active 3D camera's `VisibleEntities` after Bevy's visibility check,
+      noted per level object every frame (no occlusion culling yet, so behind a wall
+      in the view counts). Replaced `can_see` and `seen_by_player`; the Stalker is
+      seen when `was_drawn(0.2)` and `has_line_to(player)`. C API version 9
 - [ ] Part 4, timers and traces: `timers.after(seconds, fn)` / `timers.every`
       giving a handle, `timers.cancel(handle)` (`FTimerManager::SetTimer`,
       `ClearTimer`); `physics.cast_ray(start, end, ignore)` giving a hit

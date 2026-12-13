@@ -5,12 +5,12 @@ use test_level::GamePlugin;
 use ps2_engine::{
     level::{collect_level, replace_level},
     prelude::*,
-    testing::{check_sounds, floor, key, run, solid, stop, test_app_with},
+    testing::{check_sounds, floor, key, player_camera, run, solid, stop, test_app_with},
 };
 
 fn app(objects: &[LevelObjectData]) -> App {
     let mut app = test_app_with(60.0, GamePlugin);
-    app.world_mut().spawn((Transform::default(), PlayerCamera));
+    app.world_mut().spawn(player_camera());
     for object in objects {
         spawn_object(app.world_mut(), object);
     }
@@ -279,7 +279,7 @@ fn apartment_doors_and_things_have_tags() {
 fn keypad_shows_the_code_and_unlocks_its_door() {
     use ps2_engine::widget::{WidgetEvent, WidgetFile, WidgetPlugin, WidgetSays};
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
-    app.world_mut().spawn((Transform::default(), PlayerCamera));
+    app.world_mut().spawn(player_camera());
     let panel = PlacedWidget { path: "widgets/keypad.widget.ron".into(), ..default() };
     let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Widget(panel))
         .with_actor(actor("Keypad", &[("door", "\"Door\""), ("code", "\"1999\"")]));
@@ -397,6 +397,8 @@ extern "C" {
     fn nesting_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/Mover.cpp.
     fn mover_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/Watcher.cpp.
+    fn watcher_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -404,7 +406,7 @@ extern "C" {
 fn mover_moves(extra: &[LevelObjectData]) -> (Vec<String>, Vec3, f32) {
     let mut app = test_app_with(60.0, GamePlugin);
     app.add_cpp_game(mover_test_classes);
-    app.world_mut().spawn((Transform::default(), PlayerCamera));
+    app.world_mut().spawn(player_camera());
     for object in [floor(), player(Vec3::new(5.0, 0.0, 5.0))].iter().chain(extra) {
         spawn_object(app.world_mut(), object);
     }
@@ -432,6 +434,39 @@ fn cpp_characters_hear_how_their_moves_ended() {
     let (tags, at, _) = mover_moves(&[wall]);
     assert_eq!(tags, ["Speed", "OtherSpeed", "Going", "Move1.Blocked", "Move2.Arrived"]);
     assert!(at.xz().length() < 0.25, "{at}");
+}
+
+#[test]
+fn cpp_senses_say_what_is_drawn_and_in_sight() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(watcher_test_classes);
+    // No player: the camera stays here, looking down -Z.
+    let view = app.world_mut().spawn(player_camera()).insert(Transform::from_xyz(0.0, 1.5, 0.0)).id();
+    spawn_object(app.world_mut(), &floor());
+    let other = LevelObjectData { name: "Box".into(), ..solid(Shape::Cuboid { size: [1.0; 3] }, Transform::from_xyz(0.0, 1.5, -10.0)) };
+    spawn_object(app.world_mut(), &other);
+    let watcher = LevelObjectData::new("Watcher", Transform::from_xyz(0.0, 0.0, -4.0), ObjectKind::Mannequin)
+        .with_actor(actor("Watcher", &[("other", "\"Box\"")]));
+    let watcher = spawn_object(app.world_mut(), &watcher);
+    let tags = |app: &mut App| {
+        let mut tags = app.world().get::<ps2_engine::level::Tags>(watcher).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    run(&mut app, 0.5);
+    assert_eq!(tags(&mut app), ["Drawn", "OtherDrawn", "SeesFromAbove", "SeesOther"]);
+
+    // A wall between them: no line, but over it; the box is still drawn (in the
+    // view is enough, it's behind a wall).
+    let wall = solid(Shape::Cuboid { size: [3.0, 3.0, 0.2] }, Transform::from_xyz(0.0, 1.5, -7.0));
+    spawn_object(app.world_mut(), &wall);
+    run(&mut app, 0.5);
+    assert_eq!(tags(&mut app), ["Drawn", "OtherDrawn", "SeesFromAbove"]);
+
+    // The camera turned away: nothing drawn once 0.2 s have gone by.
+    app.world_mut().entity_mut(view).insert(Transform::from_xyz(0.0, 1.5, 0.0).looking_to(Vec3::Z, Vec3::Y));
+    run(&mut app, 0.5);
+    assert_eq!(tags(&mut app), ["SeesFromAbove"]);
 }
 
 #[test]

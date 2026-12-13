@@ -72,7 +72,7 @@ Requires `Pawn`. All sizes in metres, speeds in metres per second.
 | `turn_speed` | `f32` | How fast it turns to face where it walks |
 | `radius` | `f32` | Of the capsule |
 | `height` | `f32` | Of the capsule |
-| `eye_height` | `f32` | Where it sees from, for [`can_see`](ActorContext.md#can_see) and the player's view |
+| `eye_height` | `f32` | Where it sees from, for [`sight`](ActorContext.md#sight) and the player's view |
 | `step_height` | `f32` | Tallest ledge walked up without jumping |
 | `max_slope_degrees` | `f32` | Steeper is a wall |
 | `jump_height` | `f32` | |

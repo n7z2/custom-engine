@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 8;
+pub const PS2_API_VERSION: u32 = 9;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -254,14 +254,18 @@ pub struct Ps2Api {
     pub movement_max_walk_speed_of: extern "C" fn(Ctx, u64) -> f32,
     /// False if it isn't a character.
     pub movement_set_max_walk_speed_of: extern "C" fn(Ctx, u64, f32) -> bool,
-    // Still to be reshaped as Unreal's (roadmap item 13, parts 3 and 4).
+    /// Target; from this pawn's eyes.
+    pub sight_has_line_to: extern "C" fn(Ctx, u64) -> bool,
+    /// From, target.
+    pub sight_has_line_from: extern "C" fn(Ctx, Ps2Vec3, u64) -> bool,
+    /// Of any object, within seconds.
+    pub rendering_was_drawn_of: extern "C" fn(Ctx, u64, f32) -> bool,
+    // Still to be reshaped as Unreal's (roadmap item 13, part 4).
     pub after: extern "C" fn(Ctx, f32, Text),
     /// From, direction, max, `ignore_count` objects to leave out at `ignore`;
     /// fills `out` and gives true if it hit something.
     pub ray: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, f32, *const u64, u32, *mut Ps2Hit) -> bool,
     pub look_ray: extern "C" fn(Ctx, f32, *mut Ps2Hit) -> bool,
-    pub can_see: extern "C" fn(Ctx, u64) -> bool,
-    pub seen_by_player: extern "C" fn(Ctx) -> bool,
 }
 
 // --- The API, on top of ActorContext ---
@@ -555,8 +559,17 @@ extern "C" fn api_movement_max_walk_speed_of(ctx: Ctx, of: u64) -> f32 {
 extern "C" fn api_movement_set_max_walk_speed_of(ctx: Ctx, of: u64, speed: f32) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|of| ctx.movement().set_max_walk_speed_of(of, speed)))
 }
+extern "C" fn api_sight_has_line_to(ctx: Ctx, target: u64) -> bool {
+    with(ctx, |ctx| entity(target).is_some_and(|t| ctx.sight().has_line_to(t)))
+}
+extern "C" fn api_sight_has_line_from(ctx: Ctx, from: Ps2Vec3, target: u64) -> bool {
+    with(ctx, |ctx| entity(target).is_some_and(|t| ctx.sight().has_line_from(from.into(), t)))
+}
+extern "C" fn api_rendering_was_drawn_of(ctx: Ctx, of: u64, within: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().was_drawn_of(of, within)))
+}
 
-// Still to be reshaped as Unreal's (roadmap item 13, parts 3 and 4).
+// Still to be reshaped as Unreal's (roadmap item 13, part 4).
 extern "C" fn api_after(ctx: Ctx, seconds: f32, event: Text) {
     with(ctx, |ctx| ctx.after(seconds, text(event)))
 }
@@ -583,12 +596,6 @@ extern "C" fn api_ray(
 }
 extern "C" fn api_look_ray(ctx: Ctx, max: f32, out: *mut Ps2Hit) -> bool {
     put_hit(with(ctx, |ctx| ctx.look_ray(max)), out)
-}
-extern "C" fn api_can_see(ctx: Ctx, target: u64) -> bool {
-    with(ctx, |ctx| entity(target).is_some_and(|t| ctx.can_see(t)))
-}
-extern "C" fn api_seen_by_player(ctx: Ctx) -> bool {
-    with(ctx, |ctx| ctx.seen_by_player())
 }
 
 static API: Ps2Api = Ps2Api {
@@ -635,11 +642,12 @@ static API: Ps2Api = Ps2Api {
     nav_stop: api_nav_stop,
     movement_max_walk_speed_of: api_movement_max_walk_speed_of,
     movement_set_max_walk_speed_of: api_movement_set_max_walk_speed_of,
+    sight_has_line_to: api_sight_has_line_to,
+    sight_has_line_from: api_sight_has_line_from,
+    rendering_was_drawn_of: api_rendering_was_drawn_of,
     after: api_after,
     ray: api_ray,
     look_ray: api_look_ray,
-    can_see: api_can_see,
-    seen_by_player: api_seen_by_player,
 };
 
 // --- C++ objects in the world ---
@@ -1260,6 +1268,33 @@ mod tests {
         assert!(!(API.screen_show_flag)(ctx, 0) && (API.screen_show_flag)(ctx, 1) && !(API.screen_show_flag)(ctx, 7));
         assert_eq!(*app.world().resource::<DrawMode>(), DrawMode::LightingOnly);
         assert!(!app.world().resource::<crate::render::draw_mode::ShowFlags>().fog);
+    }
+
+    #[test]
+    fn senses_from_cpp() {
+        let mut app = test_app(60.0);
+        app.world_mut().spawn(crate::testing::player_camera()).insert(Transform::from_xyz(0.0, 1.5, 0.0));
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        let mannequin = |name, x, z| LevelObjectData::new(name, Transform::from_xyz(x, 0.0, z), ObjectKind::Mannequin);
+        let me = spawn_object(app.world_mut(), &mannequin("Me", 0.0, -4.0));
+        let behind = spawn_object(app.world_mut(), &mannequin("Behind", -3.0, 4.0));
+        let wall = crate::testing::solid(crate::level::Shape::Cuboid { size: [3.0, 3.0, 0.2] }, Transform::from_xyz(0.0, 1.5, 6.0));
+        let far = spawn_object(app.world_mut(), &mannequin("Far", 0.0, 8.0));
+        spawn_object(app.world_mut(), &wall);
+        for e in [me, behind, far] {
+            app.world_mut().entity_mut(e).insert(Character::default());
+        }
+        run(&mut app, 0.3);
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!((API.rendering_was_drawn_of)(ctx, me.to_bits(), 0.2), "in front of the camera");
+        assert!(!(API.rendering_was_drawn_of)(ctx, behind.to_bits(), 0.2), "behind it");
+        assert!(!(API.rendering_was_drawn_of)(ctx, 0, 1.0), "no object");
+        assert!((API.sight_has_line_to)(ctx, behind.to_bits()));
+        assert!(!(API.sight_has_line_to)(ctx, far.to_bits()), "behind the wall");
+        assert!(!(API.sight_has_line_to)(ctx, 0));
+        let above = Ps2Vec3 { x: 0.0, y: 20.0, z: 4.0 };
+        assert!((API.sight_has_line_from)(ctx, above, far.to_bits()), "over the wall");
     }
 
     #[test]

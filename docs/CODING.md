@@ -112,7 +112,9 @@ each function with its syntax, an example and its Unreal equivalent:
 | `motion.add_input(direction, scale)` | a pawn: move that way this frame (Unreal `AddMovementInput`) |
 | `nav.move_to(place, within)`, `nav.move_to_object(e, within)`, `nav.stop()` | a character: go there by itself; `on_move_done` says how it ended (Unreal `MoveToLocation`, `MoveToActor`) |
 | `movement.max_walk_speed()`, `movement.set_max_walk_speed(s)`, `max_walk_speed_of(e)`, `set_max_walk_speed_of(e, s)` | a character's walking speed, its own or another's (Unreal `MaxWalkSpeed`) |
-| `after(seconds, "event")`, `ray`, `look_ray`, `can_see`, `seen_by_player` | not in groups yet: being reshaped as Unreal's (roadmap item 13) |
+| `sight.has_line_to(e)`, `sight.has_line_from(place, e)` | a pawn: nothing solid between its eyes (or `place`) and `e` (Unreal `LineOfSightTo`) |
+| `rendering.was_drawn(within)`, `rendering.was_drawn_of(e, within)` | a 3D camera drew it in the last `within` seconds (Unreal `WasRecentlyRendered`) |
+| `after(seconds, "event")`, `ray`, `look_ray` | not in groups yet: being reshaped as Unreal's (roadmap item 13) |
 | `ctx.ecs` (Rust) | the whole Bevy world, when the rest isn't enough |
 
 Set `static constexpr bool ticks = false;` (Rust `const TICKS: bool = false;`) in

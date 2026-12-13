@@ -20,7 +20,10 @@ void Stalker::on_tick(float) {
     }
 
     float distance = transform.distance_to(player);
-    if (asleep || distance > notice_distance || seen_by_player()) {
+    // Seen: drawn lately (in the player's view, or a watched security camera),
+    // and nothing solid between it and the player.
+    bool seen = rendering.was_drawn(0.2f) && sight.has_line_to(player);
+    if (asleep || distance > notice_distance || seen) {
         nav.stop(); // on_move_done(Stopped) clears `chasing`
         return;
     }

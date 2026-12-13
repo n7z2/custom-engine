@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 8
+#define PS2_API_VERSION 9
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -163,8 +163,16 @@ struct Ps2Api {
     float (*movement_max_walk_speed_of)(void*, Ps2Entity of);
     /* Returns false if `of` isn't a character. */
     bool (*movement_set_max_walk_speed_of)(void*, Ps2Entity of, float speed);
+    /* Nothing solid between this pawn's eyes and `target` (its eyes, or else its
+       middle), leaving out the two; false if it's gone. Unreal: LineOfSightTo. */
+    bool (*sight_has_line_to)(void*, Ps2Entity target);
+    /* The same from `from`, such as a camera. Unreal: LineOfSightTo's ViewPoint. */
+    bool (*sight_has_line_from)(void*, Ps2Vec3 from, Ps2Entity target);
+    /* A 3D camera drew the object in the last `within` seconds; false if it's
+       gone. Unreal: WasRecentlyRendered(Tolerance). */
+    bool (*rendering_was_drawn_of)(void*, Ps2Entity of, float within);
 
-    /* Still to be reshaped as Unreal's (roadmap item 13, parts 3 and 4). */
+    /* Still to be reshaped as Unreal's (roadmap item 13, part 4). */
     void (*after)(void*, float seconds, const char* event);
     /* The first solid thing along a ray, leaving out this actor and `ignore_count`
        objects at `ignore`; fills `out` (may be NULL) and returns true if it hit. */
@@ -172,8 +180,6 @@ struct Ps2Api {
                 uint32_t ignore_count, Ps2Hit* out);
     /* The same from the player's eyes the way they look, leaving out the player. */
     bool (*look_ray)(void*, float max, Ps2Hit* out);
-    bool (*can_see)(void*, Ps2Entity target);
-    bool (*seen_by_player)(void*);
 };
 
 typedef struct Ps2Class {

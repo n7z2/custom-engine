@@ -69,8 +69,17 @@ impl Actor for Example {
                 self.chasing = ctx.nav().move_to_object(player, 1.2) == MoveResult::Done;
             }
         }
-        if ctx.seen_by_player() {
-            ctx.nav().stop(); // freeze
+        // ActorContext.md: sight, rendering
+        if let Some(player) = ctx.world().player_pawn() {
+            if ctx.rendering().was_drawn(0.2) && ctx.sight().has_line_to(player) {
+                ctx.nav().stop(); // seen: freeze
+            }
+            if ctx.sight().has_line_to(player) {
+                ctx.log().info("I see you");
+            }
+            let view = ctx.camera().view_point().translation;
+            let _ = ctx.sight().has_line_from(view, me);
+            let _ = ctx.rendering().was_drawn_of(player, 0.2);
         }
         let result = ctx.nav().move_to(Vec3::new(4.0, 0.0, -2.0), 0.5);
         assert_eq!(result, MoveResult::Done);
@@ -92,7 +101,6 @@ impl Actor for Example {
             ctx.sound().start(radio);
             ctx.sound().fade_out(radio, 1.0);
         }
-        let _ = ctx.can_see(me);
         ctx.log().info("ticking");
 
         // ActorContext.md: rays and the view

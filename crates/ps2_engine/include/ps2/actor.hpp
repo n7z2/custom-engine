@@ -521,6 +521,35 @@ public:
     }
 };
 
+/// `sight` (on ps2::Pawn): what it can see from its eyes. Unreal:
+/// AController::LineOfSightTo.
+class SightGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Nothing solid between this pawn's eyes and `target`: its eyes, or else its
+    /// middle. Leaves out the two of them; doesn't look at which way it faces.
+    /// False if it's gone. Unreal: LineOfSightTo(Other).
+    bool has_line_to(Entity target) const { return api().sight_has_line_to(ctx(), target.bits()); }
+    /// The same from another place, such as a camera. Unreal: LineOfSightTo(Other, ViewPoint).
+    bool has_line_from(Vec3 from, Entity target) const {
+        return api().sight_has_line_from(ctx(), detail::c(from), target.bits());
+    }
+};
+
+/// `rendering`: whether objects were drawn lately. Unreal: AActor's rendering functions.
+class RenderingGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// A 3D camera (the player's view, a security camera on screen) drew this
+    /// actor in the last `within` seconds. In the view is enough: behind a wall
+    /// still counts, so ask sight.has_line_to too. Unreal: WasRecentlyRendered(Tolerance).
+    bool was_drawn(float within = 0.2f) const { return was_drawn_of(self(), within); }
+    /// The same for another object; false if it's gone. Unreal: Other->WasRecentlyRendered.
+    bool was_drawn_of(Entity of, float within = 0.2f) const {
+        return api().rendering_was_drawn_of(ctx(), of.bits(), within);
+    }
+};
+
 // --- Classes to build on -------------------------------------------------------
 
 /// A class of game object, like Unreal's AActor: override the events it needs
@@ -570,10 +599,10 @@ protected:
     CameraGroup camera{link_};
     ScreenGroup screen{link_};
     LogGroup log{link_};
+    RenderingGroup rendering{link_};
 
     // Still to be reshaped as Unreal's and moved into groups (roadmap item 13,
-    // parts 3 and 4): timers.after, physics.cast_ray, a line-of-sight check, a
-    // recently-rendered check.
+    // part 4): timers.after, physics.cast_ray.
 
     /// Calls this actor's own on_event in `seconds`.
     void after(float seconds, const std::string& event) { link_.api().after(link_.inner, seconds, event.c_str()); }
@@ -593,10 +622,6 @@ protected:
         if (!link_.api().look_ray(link_.inner, max, &out)) return std::nullopt;
         return detail::hit(out);
     }
-    /// Nothing solid between this actor's eyes and `target`'s.
-    bool can_see(Entity target) { return link_.api().can_see(link_.inner, target.bits()); }
-    /// It's in the player's view and nothing solid is in the way.
-    bool seen_by_player() { return link_.api().seen_by_player(link_.inner); }
 };
 
 /// An actor that can be told where to go and look, like Unreal's APawn. A
@@ -607,6 +632,7 @@ public:
 
 protected:
     MotionGroup motion{link_};
+    SightGroup sight{link_};
 };
 
 /// A pawn that walks, collides and climbs steps, like Unreal's ACharacter (with

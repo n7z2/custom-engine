@@ -11,12 +11,10 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::{
     ecs::{
         component::{ComponentId, Mutable},
         entity_disabling::Disabled,
-        system::SystemState,
     },
     prelude::*,
 };
@@ -27,16 +25,15 @@ mod attach;
 pub mod cpp;
 pub mod group;
 mod looking;
+mod senses;
 
 pub use looking::{Bounds, Hit};
 
 pub use group::LogLevel;
 
 use crate::{
-    character::{Character, CharacterMotion},
     nav::MoveEnd,
     level::{apply_object, object_data, LevelObject, LevelObjectData},
-    player::PlayerCamera,
     render::vhs::Vhs,
     shadows::BlobShadow,
     EngineMode,
@@ -47,6 +44,7 @@ pub struct ActorPlugin;
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         attach::build(app);
+        senses::build(app);
         app.init_resource::<ActorRegistry>()
             .init_resource::<ActorEvents>()
             .configure_sets(
@@ -155,7 +153,7 @@ pub trait Actor:
     /// When play stops or the actor is removed. Unreal: `AActor::EndPlay`.
     fn on_end(&mut self, ctx: &mut ActorContext) {}
     /// A move from `ctx.nav().move_to` ended: arrived, blocked or stopped. For
-    /// classes built on [`Character`]. Unreal: `AAIController::OnMoveCompleted`.
+    /// classes built on [`Character`](crate::character::Character). Unreal: `AAIController::OnMoveCompleted`.
     fn on_move_done(&mut self, ctx: &mut ActorContext, how: MoveEnd) {}
 }
 
@@ -567,10 +565,6 @@ impl ActorContext<'_> {
         self.ecs.get_mut::<C>(entity)
     }
 
-    fn position(&self) -> Vec3 {
-        self.get::<Transform>(self.entity).map_or(Vec3::ZERO, |t| t.translation)
-    }
-
     fn send_after(&mut self, to: Entity, event: &str, delay: f32) {
         let event = Event {
             to,
@@ -581,69 +575,11 @@ impl ActorContext<'_> {
         self.ecs.resource_mut::<ActorEvents>().waiting.push(event);
     }
 
-    // --- Still to be reshaped as Unreal's (roadmap item 13, parts 3 and 4) ---
+    // --- Still to be reshaped as Unreal's (roadmap item 13, part 4) ---
 
     /// Calls this actor's own `on_event` in `seconds`. Becomes `timers.after`.
     pub fn after(&mut self, seconds: f32, event: &str) {
         self.send_after(self.entity, event, seconds);
-    }
-
-    /// Where an entity's eyes are, or its middle if it has none.
-    fn eyes(&self, entity: Entity) -> Option<Vec3> {
-        let height = self.get::<Character>(entity).map_or(0.0, |c| c.eye_height);
-        Some(self.get::<Transform>(entity)?.translation + Vec3::Y * height)
-    }
-
-    /// Nothing solid between this actor's eyes and `target`'s. Becomes a
-    /// line-of-sight check (Unreal `LineOfSightTo`).
-    pub fn can_see(&mut self, target: Entity) -> bool {
-        match (self.eyes(self.entity), self.eyes(target)) {
-            (Some(from), Some(to)) => self.clear_line(from, to, target),
-            _ => false,
-        }
-    }
-
-    /// It's in the player's view and nothing solid is in the way. Becomes a
-    /// recently-rendered check (Unreal `WasRecentlyRendered`).
-    pub fn seen_by_player(&mut self) -> bool {
-        let mut cameras = self
-            .ecs
-            .query_filtered::<(&Transform, Option<&Camera>, Option<&GlobalTransform>), With<PlayerCamera>>();
-        let Some((camera, lens, global)) = cameras.iter(self.ecs).next() else {
-            return false;
-        };
-        let (from, forward) = (camera.translation, *camera.forward());
-        let Some(to) = self.eyes(self.entity) else {
-            return false;
-        };
-        // Head or feet on screen; without a real camera, a 90 degree cone.
-        let on_screen = [to, self.position()].into_iter().any(|point| {
-            match (lens, global) {
-                (Some(lens), Some(global)) if lens.logical_viewport_size().is_some() => lens
-                    .world_to_ndc(global, point)
-                    .is_some_and(|p| p.x.abs() <= 1.0 && p.y.abs() <= 1.0 && p.z > 0.0),
-                _ => (point - from).normalize_or_zero().dot(forward) > 0.7,
-            }
-        });
-        let Some(player) = self.world().player_pawn() else {
-            return false;
-        };
-        on_screen && self.clear_line(from, to, player)
-    }
-
-    /// No collision between two points, not counting this actor and `other`.
-    fn clear_line(&mut self, from: Vec3, to: Vec3, other: Entity) -> bool {
-        let Ok((direction, length)) = Dir3::new_and_length(to - from) else {
-            return true;
-        };
-        let own: Vec<Entity> = [self.entity, other]
-            .into_iter()
-            .filter_map(|e| self.get::<CharacterMotion>(e).map(|m| m.body))
-            .collect();
-        let filter = SpatialQueryFilter::from_excluded_entities(own);
-        let mut state = SystemState::<SpatialQuery>::new(self.ecs);
-        let query = state.get_mut(self.ecs);
-        query.cast_ray(from, direction, length, true, &filter).is_none()
     }
 }
 
@@ -651,6 +587,7 @@ impl ActorContext<'_> {
 mod tests {
     use super::*;
     use crate::{
+        character::Character,
         level::{collect_level, spawn_object, ObjectKind},
         testing::{run, stop, test_app},
     };

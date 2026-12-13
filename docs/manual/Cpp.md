@@ -67,7 +67,7 @@ It shows up in the editor under **Details > Actor class**, with its fields.
 | C++ | What the engine adds to the object | Rust | Unreal |
 |---|---|---|---|
 | `ps2::Actor` | nothing | `impl Actor` | `AActor` |
-| `ps2::Pawn` | a `Pawn`: can be told where to go and look; adds the member `motion` | `#[require(Pawn)]` | `APawn` |
+| `ps2::Pawn` | a `Pawn`: can be told where to go and look; adds the members `motion` and `sight` | `#[require(Pawn)]` | `APawn` (with its controller's `LineOfSightTo`) |
 | `ps2::Character` | a `Character` (and its `Pawn`): walks, collides, climbs steps; adds `nav`, `movement` and the event `on_move_done` | `#[require(Character)]` | `ACharacter` (with an `AAIController`'s moves) |
 
 `class Stalker : public ps2::Character`. See [Characters](Characters.md).
@@ -128,12 +128,16 @@ logged); don't call them from the constructor.
 | `screen.set_draw_mode(ps2::DrawMode::Wireframe)`, `screen.draw_mode()` | how surfaces are drawn, until Play stops |
 | `screen.set_show_flag(ps2::ShowFlag::Fog, false)`, `screen.show_flag(flag)` | fog, sky or particles drawn or not, until Play stops |
 | `log.info(text)`, `log.warning(text)`, `log.error(text)` | a message in the log, with the actor's name |
+| `rendering.was_drawn()`, `rendering.was_drawn(within)` | a 3D camera drew this actor in the last `within` seconds (0.2 if left out); behind a wall in the view still counts |
+| `rendering.was_drawn_of(e)`, `rendering.was_drawn_of(e, within)` | the same for another object; `false` if it's gone |
 
 `ps2::Pawn` adds, and `ps2::Character` has too:
 
 | C++ | What it does |
 |---|---|
 | `motion.add_input(direction)`, `motion.add_input(direction, 0.5f)` | moves this frame that way, at full (or part) speed; call it every frame |
+| `sight.has_line_to(e)` | nothing solid between its eyes and `e`'s eyes (or else `e`'s middle), leaving out the two; whichever way it faces |
+| `sight.has_line_from(place, e)` | the same from `place`, such as `camera.view_point().translation` |
 
 `ps2::Character` adds:
 
@@ -144,7 +148,7 @@ logged); don't call them from the constructor.
 | `movement.max_walk_speed()`, `movement.set_max_walk_speed(speed)` | its walking speed, metres per second |
 | `movement.max_walk_speed_of(e)`, `movement.set_max_walk_speed_of(e, speed)` | another character's (the player's); 0, or `false`, if `e` isn't one |
 
-Not in groups yet, being reshaped as Unreal's (roadmap item 13, parts 3 and 4;
+Not in groups yet, being reshaped as Unreal's (roadmap item 13, part 4;
 see [ActorContext](ActorContext.md#not-yet-in-groups)):
 
 | C++ | On | What it does |
@@ -152,7 +156,6 @@ see [ActorContext](ActorContext.md#not-yet-in-groups)):
 | `after(seconds, "name")` | `ps2::Actor` | your own `on_event`, later |
 | `ray(from, direction, max)`, `ray(from, direction, max, {a, b})` | `ps2::Actor` | the first solid thing along a ray, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>` |
 | `look_ray(max)` | `ps2::Actor` | what the player looks at, from their eyes |
-| `can_see(e)`, `seen_by_player()` | `ps2::Actor` | line of sight |
 
 **Not in C++ yet** ([roadmap/CPP.md](../roadmap/CPP.md) step 2): `world.spawn`,
 `sound.play_with`, `screen.set_vhs`, the other widget functions, and
@@ -215,8 +218,8 @@ for the same job:
 | `ctx.ray`, `ctx.look_ray` | `ray`, `look_ray` for now; then `physics.cast_ray` | `UWorld::LineTraceSingleByChannel` |
 | `ctx.walk(direction)` (kept walking until told otherwise) | `motion.add_input(direction, scale)` on `ps2::Pawn`, for this frame only | `APawn::AddMovementInput` |
 | `ctx.walk_to(point, stop_at)` (called every frame) | `nav.move_to(place, within)` / `nav.move_to_object(e, within)` on `ps2::Character`, once, giving `MoveResult`; `nav.stop()`; the event `on_move_done(MoveEnd)` | `AAIController::MoveToLocation`, `MoveToActor`, `StopMovement`, `OnMoveCompleted` |
-| `ctx.can_see(e)` | `can_see` for now; then a line-of-sight check | `AController::LineOfSightTo` |
-| `ctx.seen_by_player()` | `seen_by_player` for now; then a recently-rendered check | `AActor::WasRecentlyRendered` |
+| `ctx.can_see(e)` | `sight.has_line_to(e)` on `ps2::Pawn`, to its eyes or else its middle; `sight.has_line_from(place, e)` from elsewhere | `AController::LineOfSightTo(Other, ViewPoint)` |
+| `ctx.seen_by_player()` (a guess from the player camera's view and a ray) | `rendering.was_drawn(within)` / `was_drawn_of(e, within)` on `ps2::Actor`, from what the 3D cameras really drew; with `sight.has_line_to(player)` for "nothing in the way" | `AActor::WasRecentlyRendered(Tolerance)` |
 | `ctx.walk_speed_of(e)`, `ctx.set_walk_speed_of(e, s)` | `movement.max_walk_speed_of(e)`, `movement.set_max_walk_speed_of(e, s)` on `ps2::Character`; its own: `movement.max_walk_speed()`, `set_max_walk_speed(s)` | `UCharacterMovementComponent::MaxWalkSpeed` (`Other->GetCharacterMovement()` for another) |
 
 ## Types

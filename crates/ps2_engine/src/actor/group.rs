@@ -73,6 +73,10 @@ groups! {
     nav -> NavGroup;
     /// How a character moves, like Unreal's `UCharacterMovementComponent`.
     movement -> MovementGroup;
+    /// What a pawn can see from its eyes, like Unreal's `AController::LineOfSightTo`.
+    sight -> SightGroup;
+    /// Whether objects were drawn lately, like Unreal's `AActor::WasRecentlyRendered`.
+    rendering -> RenderingGroup;
 }
 
 impl InputGroup<'_, '_> {

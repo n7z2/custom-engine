@@ -9,6 +9,7 @@ use bevy::{
         ButtonState, InputPlugin,
     },
     prelude::*,
+    render::view::{update_frusta, VisibilityPlugin, VisibilitySystems},
     state::app::StatesPlugin,
     time::TimeUpdateStrategy,
     window::CursorMoved,
@@ -21,7 +22,7 @@ use crate::{
     level::{LevelObjectData, ObjectKind, Shape},
     nav::NavPlugin,
     physics::PhysicsPlugin,
-    player::PlayerPlugin,
+    player::{PlayerCamera, PlayerPlugin},
     sound::SoundPlugin,
     render::{Ps2Environment, Ps2Material},
     EngineMode,
@@ -51,12 +52,27 @@ pub fn test_app_with<M>(fps: f64, plugins: impl Plugins<M>) -> App {
     .add_event::<CursorMoved>()
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / fps)))
     .insert_state(EngineMode::Playing)
+    // What Bevy's renderer would draw (`rendering().was_drawn`), without a GPU:
+    // its visibility check, and each camera's view from its projection.
+    .add_plugins(VisibilityPlugin)
+    .add_systems(
+        PostUpdate,
+        update_frusta.in_set(VisibilitySystems::UpdateFrusta).after(TransformSystem::TransformPropagate),
+    )
     .add_plugins((ActorPlugin, PhysicsPlugin, CharacterPlugin, NavPlugin, PlayerPlugin, FlashlightPlugin))
     .add_plugins(SoundPlugin { silent: true })
     .add_plugins(plugins);
     app.finish();
     app.cleanup();
     app
+}
+
+/// A player camera like the game's (60 degrees across, square), which the
+/// test app really culls with, so `rendering().was_drawn` works in tests. The
+/// player's view moves it, as in the game.
+pub fn player_camera() -> impl Bundle {
+    let lens = PerspectiveProjection { fov: 60f32.to_radians(), near: 0.1, far: 500.0, ..default() };
+    (Name::new("Player Camera"), PlayerCamera, Camera3d::default(), Projection::from(lens))
 }
 
 /// A 40 m floor at height 0.

@@ -33,7 +33,9 @@ because a struct can't hold the world while the world is being changed.
 | [`motion`](#motion) | `add_input` | `APawn` movement input |
 | [`nav`](#nav) | `move_to`, `move_to_object`, `stop` | `AAIController` moves |
 | [`movement`](#movement) | `max_walk_speed`, `set_max_walk_speed`, `max_walk_speed_of`, `set_max_walk_speed_of` | `UCharacterMovementComponent` |
-| [Not yet in groups](#not-yet-in-groups) | `after`, `ray`, `ray_ignoring`, `look_ray`, `can_see`, `seen_by_player` | being reshaped as Unreal's |
+| [`sight`](#sight) | `has_line_to`, `has_line_from` | `AController::LineOfSightTo` |
+| [`rendering`](#rendering) | `was_drawn`, `was_drawn_of` | `AActor::WasRecentlyRendered` |
+| [Not yet in groups](#not-yet-in-groups) | `after`, `ray`, `ray_ignoring`, `look_ray` | being reshaped as Unreal's |
 | [`ecs`](#ecs) | the whole Bevy world | `GetWorld()` |
 
 The names before this page was grouped, and what they are now, are in
@@ -917,8 +919,8 @@ move is under way.
 
 **Example**
 ```rust
-if ctx.seen_by_player() {
-    ctx.nav().stop(); // freeze
+if ctx.rendering().was_drawn(0.2) && ctx.sight().has_line_to(player) {
+    ctx.nav().stop(); // seen: freeze
 }
 ```
 
@@ -977,17 +979,131 @@ if let Some(player) = ctx.world().player_pawn() {
 
 ---
 
+## sight
+
+What a pawn can see from its eyes, for classes built on [`Pawn` or
+`Character`](Characters.md) (C++: a member of `ps2::Pawn`). Unreal has this on
+the pawn's controller.
+
+### sight.has_line_to
+
+**Syntax**
+```rust
+ctx.sight().has_line_to(target: Entity) -> bool
+```
+True if nothing solid is between this pawn's eyes and `target`: a straight line
+to the target's eyes, or, if that's blocked, to its middle (halfway up a
+character; where any other object is). The eyes are a character's
+[`eye_height`](Characters.md) above its feet, or where the object is. The two of
+them are left out of the check, so their own bodies don't block it. It doesn't
+look at which way the pawn faces, how far it is or how dark it is: a game adds
+those (a cone, a distance, a light level). `false` if `target` is gone.
+
+**Example**
+```rust
+if let Some(player) = ctx.world().player_pawn() {
+    if ctx.sight().has_line_to(player) {
+        ctx.log().info("I see you");
+    }
+}
+```
+
+**Unity:** `Physics.Linecast` · **Unreal:** `AController::LineOfSightTo(Other)`
+(it also tries the sides of a far, wide target; this checks two points)
+
+### sight.has_line_from
+
+**Syntax**
+```rust
+ctx.sight().has_line_from(from: Vec3, target: Entity) -> bool
+```
+The same from another place, such as a camera or a window, instead of this
+pawn's eyes. This actor and `target` are still left out. `false` if `from` isn't
+a real point.
+
+**Example**
+```rust
+// Could the player's view see this actor?
+let view = ctx.camera().view_point().translation;
+let me = ctx.me();
+let in_sight = ctx.sight().has_line_from(view, me);
+```
+
+**Unity:** `Physics.Linecast(from, target.position)` · **Unreal:**
+`AController::LineOfSightTo(Other, ViewPoint)`
+
+---
+
+## rendering
+
+Whether objects were drawn (C++: a member of `ps2::Actor`).
+
+### rendering.was_drawn
+
+**Syntax**
+```rust
+ctx.rendering().was_drawn(within: f32) -> bool
+```
+True if the renderer drew this actor in the last `within` seconds: one of its
+own meshes was in a 3D camera's view and not hidden, in the list Bevy's renderer
+draws from (each camera's `VisibleEntities`). Any 3D camera counts: the player's
+view, and a security camera (a `Camera` object) while its picture is on a
+screen; 2D cameras (widgets) don't. What was drawn last frame always counts,
+even with `within` 0 (Unreal too allows at least one frame); 0.2 seconds is
+Unreal's default and C++'s (`rendering.was_drawn()`). Things attached to it
+count for themselves, not for it. Only drawing while playing counts: Play starts
+with nothing drawn, so what the editor's view showed before doesn't.
+
+**Being in the view is enough:** the engine has no occlusion culling yet, so an
+actor behind a wall but inside the view is drawn (and then covered). To know the
+player could really see it, ask [`sight`](#sight) too, as the Apartment's
+`Stalker` does:
+
+**Example**
+```rust
+// A monster that only moves while nobody looks at it.
+fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+    let Some(player) = ctx.world().player_pawn() else { return };
+    if ctx.rendering().was_drawn(0.2) && ctx.sight().has_line_to(player) {
+        ctx.nav().stop(); // seen: freeze
+    }
+}
+```
+
+**Unity:** `Renderer.isVisible` (also any camera, by its view) · **Godot:**
+`VisibleOnScreenNotifier3D.is_on_screen()` · **Unreal:**
+`AActor::WasRecentlyRendered(Tolerance)` (Unreal's occlusion culling also leaves
+out many hidden ones)
+
+### rendering.was_drawn_of
+
+**Syntax**
+```rust
+ctx.rendering().was_drawn_of(of: Entity, within: f32) -> bool
+```
+The same for another object; `false` if it's gone.
+
+**Example**
+```rust
+if let Some(player) = ctx.world().player_pawn() {
+    let on_screen = ctx.rendering().was_drawn_of(player, 0.2);
+}
+```
+
+**Unity:** `other.GetComponent<Renderer>().isVisible` · **Unreal:**
+`Other->WasRecentlyRendered(Tolerance)`
+
+---
+
 ## Not yet in groups
 
 These are being reshaped as Unreal's own functions for the same job (roadmap
-item 13, parts 3 and 4) and keep their old names until then:
+item 13, part 4) and keep their old names until then:
 
 | Now | Becomes | Unreal |
 |---|---|---|
 | `ctx.after(seconds, event)` | `timers.after`, `timers.cancel` | `FTimerManager::SetTimer`, `ClearTimer` |
 | `ctx.ray(from, direction, max)`, `ray_ignoring`, `look_ray` | `physics.cast_ray` | `UWorld::LineTraceSingleByChannel` |
-| `ctx.can_see(target)` | a line-of-sight check | `AController::LineOfSightTo` |
-| `ctx.seen_by_player()` | a recently-rendered check | `AActor::WasRecentlyRendered` |
 
 ### after
 
@@ -1070,37 +1186,6 @@ if let Some(hit) = ctx.look_ray(2.5) {
 
 **Unity:** `Physics.Raycast(Camera.main.ScreenPointToRay(...))` · **Unreal:**
 `LineTraceSingleByChannel` from `GetPlayerViewPoint`
-
-### can_see
-
-**Syntax**
-```rust
-ctx.can_see(target: Entity) -> bool
-```
-Nothing solid between this actor's eyes and the target's. Doesn't check which
-way it's facing.
-
-**Unreal:** `AController::LineOfSightTo`
-
-### seen_by_player
-
-**Syntax**
-```rust
-ctx.seen_by_player() -> bool
-```
-This actor is on the player's screen and nothing solid is in the way. For
-monsters that only move when you don't look.
-
-**Example**
-```rust
-fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
-    if ctx.seen_by_player() {
-        ctx.nav().stop(); // freeze
-    }
-}
-```
-
-**Unity:** `Renderer.isVisible` + `Physics.Linecast` · **Unreal:** `AActor::WasRecentlyRendered` + a line trace
 
 ---
 

@@ -5,6 +5,74 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 41, engine functions in our own style, part 3 of 4 (roadmap item 13)
+
+**Done** (part 3, senses; plan in [Game code](roadmap/GAME_CODE.md) 10)
+- `sight.has_line_to(e)` / `sight.has_line_from(place, e)` (Unreal
+  `AController::LineOfSightTo(Other, ViewPoint)`): nothing solid between the pawn's
+  eyes (or `place`) and the target's eyes, or else its middle; the two are left out.
+  On `ps2::Pawn` in C++ (Unreal has it on the pawn's controller; no controller class
+  was needed). Unreal's extra side checks on a far, wide target are left out (in the
+  manual).
+- `rendering.was_drawn(within)` / `was_drawn_of(e, within)` (Unreal
+  `AActor::WasRecentlyRendered(Tolerance)`, 0.2 by default in C++), on `ps2::Actor`.
+  **From what the renderer really drew:** a PostUpdate system after Bevy's
+  `CheckVisibility` reads each active `Camera3d`'s `VisibleEntities` (the lists the
+  renderer queues meshes from) and notes the time on the nearest level object of each
+  mesh (`DrawnAt`). Not `ViewVisibility`: that is set by every camera, and the 2D
+  cameras (the window's picture, world widgets) list the 3D meshes in their box too.
+  Bevy has no occlusion culling here, so an object behind a wall but in the view
+  counts as drawn; the manual says so and the Stalker also asks `sight`.
+- New module `actor/senses.rs`; groups `sight` and `rendering` in Rust
+  (`ctx.sight()`, `ctx.rendering()`), C API v9 (`sight_has_line_to`,
+  `sight_has_line_from`, `rendering_was_drawn_of`), C++ `SightGroup` on `ps2::Pawn`,
+  `RenderingGroup` on `ps2::Actor`. `can_see` and `seen_by_player` are gone (and
+  their 90 degree cone guess when there was no real camera).
+- The Stalker: seen = `rendering.was_drawn(0.2f) && sight.has_line_to(player)`.
+- `testing::test_app` now runs Bevy's `VisibilityPlugin` and frustum update, and
+  `testing::player_camera()` gives a real culling camera, so tests see what would
+  be drawn without a GPU; test_level's tests use it.
+- Manual: ActorContext (`sight`, `rendering`, `nav.stop` example), Cpp (members,
+  classes, old -> new table), Characters, README; CODING.md.
+- Tests (Windows cargo): engine 126 (new: drawn is what the 3D camera drew
+  lately, with `within` (also 0, also on a clock past 100 s), hidden and camera off;
+  only drawn in Play; 2D cameras draw no level; line of
+  sight over a low wall, under a beam to the middle, blocked, from above; the C API
+  senses), editor 54, manual 3, test_level 22 (new: a test-only C++
+  `ps2::Character`, `tests/cpp/Watcher.cpp`, tags itself with what `sight` and
+  `rendering` say, and a wall and a turned camera change them; the Stalker tests
+  now run with a real culling camera).
+- After review: drawing is only noted while playing (the editor's view is the same
+  camera), and `DrawnAt` is cleared when Play starts and stops, so what the editor
+  showed doesn't count; `within` always allows at least last frame (Unreal's
+  `max(Tolerance, DeltaTime)`), so `was_drawn(0.0)` is true for what was drawn
+  last frame; the per-frame set is an `EntityHashSet`. Tests for both.
+- Second review: the drawn time is kept in f64 (`elapsed_secs_f64`), with Unreal's
+  slack of a frame + 1e-4 s: in f32, after a few seconds of app time, last frame's
+  stamp could be more than one `delta` ago and `was_drawn(0.0)` failed every other
+  frame. A test runs the clock past 100 s first.
+- The sight line now leaves out the two objects whole (all their colliders) and
+  removed objects, through the same ray code as `ray` (Unreal ignores both actors).
+
+**Checked by eye**: `screenshots/item13-p3.png`, the Apartment in Play from the
+editor (`--play --frames 240`): the clock ticked to 03:14:08 and the Hands crosshair
+shows, so the C++ classes run on API v9. The Stalker is asleep in another room,
+so it isn't in the picture; its freezing is covered by tests only.
+
+**Unverified**
+- By hand: the Stalker freezing when looked at in the real game, and a security
+  camera's picture on screen counting as drawn (covered by tests of the camera
+  lists only, not with a GPU).
+- RULES.md still names `can_see` (rule 13's table) and `walk_speed_of` (rule 11);
+  to be updated when item 13 is ticked (part 4).
+- `.claude/` changes are the user's / coordinator's, left alone. Not committed.
+
+**Next**
+- Roadmap item 13, part 4: timers (`timers.after` / `cancel`) and
+  `physics.cast_ray`, then tick item 13.
+
+---
+
 ## 2026-12-13: Session 40, engine functions in our own style, part 2 of 4 (roadmap item 13)
 
 **Done** (part 2, movement; plan in [Game code](roadmap/GAME_CODE.md) 10)
