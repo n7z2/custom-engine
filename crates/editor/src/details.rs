@@ -105,6 +105,7 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
             panel.clouds(object);
             panel.particles(object);
             panel.physics(object, &mut commands);
+            panel.collision_volume(object);
             panel.rendering(object);
             panel.tags(object);
             panel.class(object, world.resource::<ActorRegistry>(), &mut commands);
@@ -833,6 +834,76 @@ impl Panel<'_> {
         });
     }
 
+    /// A box, sphere or capsule that blocks nothing and tells the class what
+    /// comes in and goes out: Unreal's Box, Sphere and Capsule Collision
+    /// components (until Details gets + Add, one per object).
+    fn collision_volume(&mut self, object: &mut LevelObjectData) {
+        let words = "trigger overlap box sphere capsule zone volume extent radius half height begin end pawn preset";
+        self.section("Collision Volume", words, |ui, _| {
+            let shapes = [
+                VolumeShape::default(),
+                VolumeShape::Sphere { radius: 1.0 },
+                VolumeShape::Capsule { radius: 0.5, half_height: 1.0 },
+            ];
+            let chosen = object.volume.as_ref().map_or("None", |v| v.shape.name());
+            grid(ui, "volume", |ui| {
+                ui.label("Shape").on_hover_text(
+                    "Blocks nothing; the class hears what comes in and goes out (on_overlap_begin, on_overlap_end)",
+                );
+                egui::ComboBox::from_id_salt("volume shape").selected_text(chosen).show_ui(ui, |ui| {
+                    if ui.radio(object.volume.is_none(), "None").clicked() {
+                        object.volume = None;
+                    }
+                    for shape in shapes {
+                        if ui.radio(chosen == shape.name(), shape.name()).clicked() && chosen != shape.name() {
+                            let volume = object.volume.get_or_insert_with(CollisionVolume::default);
+                            volume.shape = shape;
+                        }
+                    }
+                });
+                ui.end_row();
+                let Some(volume) = &mut object.volume else { return };
+                let metres = |ui: &mut egui::Ui, v: &mut f32| {
+                    ui.add(number(v, 0.01, 0.0..=1000.0).suffix(" m"));
+                };
+                match &mut volume.shape {
+                    VolumeShape::Box { half_size } => {
+                        field(ui, "Box Extent", "From the middle to each side: half the size", half_size, &[1.0; 3], |ui, v| {
+                            xyz(ui, v, 0.01, 0.0..=1000.0);
+                        });
+                    }
+                    VolumeShape::Sphere { radius } => {
+                        field(ui, "Sphere Radius", "", radius, &1.0, metres);
+                    }
+                    VolumeShape::Capsule { radius, half_height } => {
+                        let hint = "From the middle to the top, the rounded end included";
+                        field(ui, "Capsule Half Height", hint, half_height, &1.0, metres);
+                        field(ui, "Capsule Radius", "", radius, &0.5, metres);
+                    }
+                }
+                let any = f32::NEG_INFINITY..=f32::INFINITY;
+                field(ui, "Location", "Its middle, from the object in its own directions", &mut volume.offset, &[0.0; 3], |ui, v| {
+                    xyz(ui, v, 0.01, any);
+                });
+                let presets = ["OverlapAll", "OverlapOnlyPawn"];
+                let hint = "What counts: anything solid but Static walls and floors, or only characters (the player and others)";
+                field(ui, "Collision Presets", hint, &mut volume.only_pawns, &false, |ui, pawns| {
+                    egui::ComboBox::from_id_salt("volume preset").selected_text(presets[*pawns as usize]).show_ui(ui, |ui| {
+                        for (i, name) in presets.into_iter().enumerate() {
+                            if ui.radio(*pawns as usize == i, name).clicked() {
+                                *pawns = i == 1;
+                            }
+                        }
+                    });
+                });
+                let hint = "Only objects with this tag count (Item counts Item.Key too). Empty for any";
+                field(ui, "Only Tag", hint, &mut volume.only_tag, &String::new(), |ui, v| {
+                    ui.add(egui::TextEdit::singleline(v).hint_text("Any").desired_width(150.0));
+                });
+            });
+        });
+    }
+
     fn rendering(&mut self, object: &mut LevelObjectData) {
         let solid = has_surface(&object.kind);
         self.section("Rendering", "static baked blob shadow hidden in game visible", |ui, _| {
@@ -1042,6 +1113,7 @@ fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &L
     }
     copy_kind_changes(&mut to.kind, &before.kind, &after.kind);
     copy_changes!(to, before, after, flicker hidden_in_game);
+    copy_volume_changes(&mut to.volume, &before.volume, &after.volume);
     if has_surface(&to.kind) {
         copy_changes!(to, before, after, static_geometry blob_shadow);
     }
@@ -1072,6 +1144,58 @@ fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &L
     if before.actor != after.actor {
         to.actor = actor_changes(to.actor.as_ref(), before.actor.as_ref(), after.actor.as_ref());
     }
+}
+
+/// Only the parts of the volume that were edited. The whole volume only when
+/// the main object's was added (to those without one) or taken away; the whole shape only when another
+/// kind of shape was chosen (and this one hasn't that kind already); a size only
+/// on a volume of the same kind.
+fn copy_volume_changes(to: &mut Option<CollisionVolume>, before: &Option<CollisionVolume>, after: &Option<CollisionVolume>) {
+    let (Some(before), Some(after)) = (before, after) else {
+        match (before, after) {
+            (None, Some(added)) if to.is_none() => *to = Some(added.clone()),
+            (Some(_), None) => *to = None,
+            _ => {} // nothing changed, or this one has its own already
+        }
+        return;
+    };
+    // Edited, but this one has none: nothing to edit.
+    let Some(to) = to else { return };
+    let axes = |to: &mut [f32; 3], before: &[f32; 3], after: &[f32; 3]| {
+        for i in 0..3 {
+            if before[i] != after[i] {
+                to[i] = after[i];
+            }
+        }
+    };
+    use std::mem::discriminant as kind;
+    use VolumeShape as V;
+    if kind(&before.shape) != kind(&after.shape) {
+        if kind(&to.shape) != kind(&after.shape) {
+            to.shape = after.shape;
+        }
+    } else {
+        // Same kind on both sides: its sizes, on a volume of that kind only.
+        match (&mut to.shape, &before.shape, &after.shape) {
+            (V::Box { half_size: to }, V::Box { half_size: before }, V::Box { half_size: after }) => axes(to, before, after),
+            (V::Sphere { radius }, V::Sphere { radius: r0 }, V::Sphere { radius: r1 }) => {
+                if r0 != r1 {
+                    *radius = *r1;
+                }
+            }
+            (V::Capsule { radius, half_height }, V::Capsule { radius: r0, half_height: h0 }, V::Capsule { radius: r1, half_height: h1 }) => {
+                if r0 != r1 {
+                    *radius = *r1;
+                }
+                if h0 != h1 {
+                    *half_height = *h1;
+                }
+            }
+            _ => {} // another kind than the main object's: left alone
+        }
+    }
+    axes(&mut to.offset, &before.offset, &after.offset);
+    copy_changes!(to, before, after, only_pawns only_tag);
 }
 
 fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKind) {
@@ -1358,6 +1482,81 @@ mod tests {
         let (color, texture) = ([1.0; 4], None);
         let kind = ObjectKind::Primitive { shape, color, texture, vertex_color_is_lighting: true, glow: false };
         LevelObjectData::new("Cube", Transform::from_xyz(5.0, 1.0, 0.0), kind)
+    }
+
+    #[test]
+    fn others_only_take_over_what_was_edited_of_their_volume() {
+        let zone = |x: f32| cube().with_volume(CollisionVolume::cuboid(Vec3::new(x, 1.0, 2.0)).at(Vec3::new(x, 0.0, 0.0)));
+        let before = zone(1.0);
+        let mut after = before.clone();
+        let volume = after.volume.as_mut().unwrap();
+        (volume.only_pawns, volume.only_tag) = (true, "Player".into());
+        let mut other = zone(3.0);
+        copy_changes_to(&mut other, &before, &after);
+        let edited = other.volume.clone().unwrap();
+        assert_eq!((edited.shape, edited.offset), (VolumeShape::Box { half_size: [3.0, 1.0, 2.0] }, [3.0, 0.0, 0.0]), "its own size and place");
+        assert!(edited.only_pawns && edited.only_tag == "Player");
+
+        // One axis of the extent: only that axis.
+        let mut deeper = before.clone();
+        deeper.volume.as_mut().unwrap().shape = VolumeShape::Box { half_size: [1.0, 1.0, 5.0] };
+        copy_changes_to(&mut other, &before, &deeper);
+        assert_eq!(other.volume.as_ref().unwrap().shape, VolumeShape::Box { half_size: [3.0, 1.0, 5.0] });
+        // Another kind of shape: the whole shape.
+        let mut round = before.clone();
+        round.volume.as_mut().unwrap().shape = VolumeShape::Sphere { radius: 2.0 };
+        copy_changes_to(&mut other, &before, &round);
+        assert_eq!(other.volume.as_ref().unwrap().shape, VolumeShape::Sphere { radius: 2.0 });
+        // ... but one that has that kind already keeps its own size.
+        let mut ball = cube().with_volume(CollisionVolume::sphere(3.0));
+        copy_changes_to(&mut ball, &before, &round);
+        assert_eq!(ball.volume.as_ref().unwrap().shape, VolumeShape::Sphere { radius: 3.0 });
+
+        // A field edited: one without a volume doesn't get one.
+        let mut bare = cube();
+        copy_changes_to(&mut bare, &before, &after);
+        copy_changes_to(&mut bare, &before, &deeper);
+        assert_eq!(bare.volume, None);
+
+        // The main one a Sphere, the other a Box: its radius edited leaves the Box
+        // a Box of its own size; the tag still goes over.
+        let sphere = cube().with_volume(CollisionVolume::sphere(1.0));
+        let mut bigger = sphere.clone();
+        let volume = bigger.volume.as_mut().unwrap();
+        (volume.shape, volume.only_tag) = (VolumeShape::Sphere { radius: 4.0 }, "Player".into());
+        let mut boxed = zone(3.0);
+        copy_changes_to(&mut boxed, &sphere, &bigger);
+        let kept = boxed.volume.unwrap();
+        assert_eq!((kept.shape, kept.only_tag.as_str()), (VolumeShape::Box { half_size: [3.0, 1.0, 2.0] }, "Player"));
+        let mut capsule = cube().with_volume(CollisionVolume::capsule(0.5, 1.0));
+        copy_changes_to(&mut capsule, &sphere, &bigger);
+        assert_eq!(capsule.volume.unwrap().shape, VolumeShape::Capsule { radius: 0.5, half_height: 1.0 });
+
+        // Added to the main one: to those without one, not over another's own.
+        let mut own = zone(3.0);
+        let mut none = cube();
+        copy_changes_to(&mut own, &cube(), &before);
+        copy_changes_to(&mut none, &cube(), &before);
+        assert_eq!((own.volume, none.volume), (zone(3.0).volume, before.volume.clone()));
+
+        // Taken away from the main one: from the others too.
+        let mut gone = zone(3.0);
+        copy_changes_to(&mut gone, &before, &cube());
+        assert_eq!(gone.volume, None);
+    }
+
+    #[test]
+    fn volumes_of_others() {
+        let before = cube();
+        let after = cube().with_volume(CollisionVolume::sphere(2.0));
+        let (mut lamp, mut other) = (lamp("L", 1.0, 5.0), cube().with_volume(CollisionVolume::cuboid(Vec3::ONE)));
+        copy_changes_to(&mut lamp, &before, &after);
+        assert_eq!(lamp.volume, after.volume, "any object can have one");
+        copy_changes_to(&mut other, &before, &after);
+        assert_eq!(other.volume, Some(CollisionVolume::cuboid(Vec3::ONE)), "keeps its own");
+        let mut untouched = cube().with_volume(CollisionVolume::cuboid(Vec3::ONE));
+        copy_changes_to(&mut untouched, &after, &after);
+        assert_eq!(untouched.volume, Some(CollisionVolume::cuboid(Vec3::ONE)), "not edited: kept");
     }
 
     #[test]

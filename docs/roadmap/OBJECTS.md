@@ -38,7 +38,8 @@ one class from game code.
       PhysicsActor, Trigger, Custom; channels (player, enemies, things, sight,
       camera) each Block, Overlap or Ignore; channels and presets named in Project
       Settings
-- [ ] Generate overlap events on and off ([Game code](GAME_CODE.md) 3, collision volumes)
+- [ ] Generate overlap events on and off ([Game code](GAME_CODE.md) 3, collision volumes);
+      until then Static objects never generate them and everything else does
 - [ ] Show collision in the viewport (Collision view mode, [EDITOR.md](EDITOR.md) 2)
 - [ ] Camera collision: what the third-person camera doesn't go through
 

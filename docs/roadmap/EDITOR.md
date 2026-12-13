@@ -174,6 +174,14 @@ part is about the panel itself, as Unreal's Details.
 - [ ] Remember which sections are folded
 - [ ] A component list at the top, as Unreal's, once objects have components
       ([Object settings](OBJECTS.md) 6)
+- [x] Collision Volume section (Next up 15): Shape (None, Box, Sphere, Capsule, a
+      dropdown with radio buttons), Box Extent / Sphere Radius / Capsule Half Height
+      and Radius, Location, Collision Presets (`OverlapAll`, `OverlapOnlyPawn`) and
+      Only Tag (ours). Unreal adds a Box Collision with **+ Add** and shows its
+      settings when the component is selected; until objects have components
+      ([Object settings](OBJECTS.md) 6) we differ: one volume per object, in its
+      own section. Volumes are drawn pink (Unreal's shape colour) while editing
+      (Show > Volumes and zones) and in the Collision view mode, also while playing
 - [ ] Property Matrix: several objects' settings side by side in a table
 
 ## 5. World Settings

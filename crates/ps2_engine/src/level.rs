@@ -36,6 +36,7 @@ use crate::{
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
     video::{VideoScreen, VideoSource},
+    volume::CollisionVolume,
     widget::PlacedWidget,
     EngineMode,
 };
@@ -592,6 +593,9 @@ pub struct LevelObjectData {
     /// What game code finds it by: `Door`, `Pickup`, `Item.Key.Red`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// A space that blocks nothing and tells its class what comes in and goes out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<CollisionVolume>,
 }
 
 impl LevelObjectData {
@@ -626,6 +630,7 @@ impl LevelObjectData {
             no_collision: false,
             locked: false,
             tags: Vec::new(),
+            volume: None,
         }
     }
 
@@ -636,6 +641,11 @@ impl LevelObjectData {
 
     pub fn with_actor(mut self, actor: ActorData) -> Self {
         self.actor = Some(actor);
+        self
+    }
+
+    pub fn with_volume(mut self, volume: CollisionVolume) -> Self {
+        self.volume = Some(volume);
         self
     }
 
@@ -890,6 +900,9 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     if let Some(actor) = &data.actor {
         entity.insert(actor.clone());
     }
+    if let Some(volume) = &data.volume {
+        entity.insert(volume.clone());
+    }
     if data.look.is_default() {
         entity.remove::<Look>();
     } else if entity.get::<Look>() != Some(&data.look) {
@@ -1091,6 +1104,7 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         no_collision: entity.contains::<NoCollision>(),
         locked: entity.contains::<Locked>(),
         tags: entity.get::<Tags>().map(|t| t.0.clone()).unwrap_or_default(),
+        volume: entity.get::<CollisionVolume>().cloned(),
     })
 }
 
@@ -1152,6 +1166,12 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
         Some(actor) => entity.insert(actor.clone()),
         None => entity.remove::<ActorData>(),
     };
+    if data.volume != current.volume {
+        match &data.volume {
+            Some(volume) => entity.insert(volume.clone()),
+            None => entity.remove::<CollisionVolume>(),
+        };
+    }
     if let Some(light) = light_from_kind(&data.kind) {
         if data.flicker {
             entity.insert(DemoFlicker { base_intensity: light.intensity });

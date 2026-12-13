@@ -5,6 +5,78 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 46, collision volumes (roadmap item 15 done)
+
+**Done** (one run; plan in [Game code](roadmap/GAME_CODE.md) 3)
+- Engine `volume.rs`: `CollisionVolume` (shape `Box` / `Sphere` / `Capsule` as
+  Unreal's Box Extent, Sphere Radius, Capsule Half Height and Radius; `offset`;
+  `only_pawns` = `OverlapOnlyPawn`; `only_tag`), one per object, saved in the level
+  (`LevelObjectData::volume`), sized and turned with its object; drawn pink in the
+  Collision view mode (also while playing, `VolumePlugin`).
+- `actor/overlaps.rs`: once a frame while playing (`PlaySet::Overlaps`, after
+  movement, once the level can be collided with, a class only after `on_begin`)
+  what's in each volume, and the events `on_overlap_begin(other)` /
+  `on_overlap_end(other)` (Unreal `NotifyActorBeginOverlap` / `EndOverlap`), one at a
+  time as Unreal; an object removed while inside, or the volume taken away, ends
+  it, and one removed by an earlier event that frame never comes in. Only the
+  volume's own class hears it (unlike Unreal, the one walking in isn't told). Static objects (Details > Rendering > Static: the level's walls and floors)
+  never count, as Unreal's static meshes have Generate Overlap Events off (asked by
+  the coordinator after review); per-object overlap events and channels come with
+  item 30. `physics.set_volume`, `remove_volume`, `overlapping`, `overlapping_of`,
+  `is_overlapping` (Unreal adding a `UBoxComponent`, `DestroyComponent`,
+  `GetOverlappingActors`, `IsOverlappingActor`). Nothing while editing; Stop forgets
+  what's inside and takes away volumes set by code (level objects get theirs back).
+- C API 12 (`Ps2Volume`, `PS2_VOLUME_*`, `physics_set_volume`, `_remove_volume`,
+  `_overlapping_of`, `_is_overlapping_of`; `Ps2Class::on_overlap_begin/_end`) and C++
+  (`ps2::CollisionVolume`, `ps2::VolumeShape`, the `physics` members, the virtual
+  events on `ps2::Actor`). Manual: ActorContext.md (CollisionVolume and the
+  functions), Actor.md (the events), Cpp.md, README, CODING.md; examples in
+  `tests/manual.rs`.
+- Editor: Details > **Collision Volume** (Shape dropdown with radio buttons, Box
+  Extent / Sphere Radius / Capsule Half Height and Radius, Location, Collision
+  Presets `OverlapAll` / `OverlapOnlyPawn`, Only Tag); volumes drawn while editing
+  (Show > Volumes and zones). With several selected, others take over only the
+  parts of the volume that were edited (an axis of the extent, the preset, the
+  tag), and a size only on a volume of the same kind; a volume added goes to
+  those without one, a removed one goes from all, another kind of shape goes to
+  those not of that kind; one without a volume never gains one from an edit. One per object in its own section until + Add
+  (noted in EDITOR.md 4 as a difference).
+- Apartment: `EventZone` now fires from `on_overlap_begin` when the player comes
+  into its volume (set in Details; its width/height/depth fields gone, the level's
+  two zones and the Event Zone prefab got a box, OverlapOnlyPawn). `Door` gives
+  itself a volume where it sweeps (`physics.set_volume` in `on_begin`) and waits while
+  `physics.overlapping()` isn't empty, instead of `overlap_box` at the next angle.
+- Tests (Windows cargo): engine 150 (new: volumes placed with scale; events in, out,
+  removed; only pawns, only tag, from code, taken away, Stop, nothing while
+  editing; an OverlapAll volume through a Static floor and wall hears nothing of
+  them, and of the wall once it isn't Static; an object removed by another's
+  begin event never comes in), editor 60 (volumes copied to other selected
+  objects, only what was edited, mixed selections), manual 3 (the
+  new examples), test_level 28 (new: test-only C++ class `tests/cpp/Gatekeeper.cpp`
+  through the C++ path: set_volume, events, overlapping, is_overlapping,
+  remove_volume; the Apartment's zones have volumes; zone and door tests now on
+  volumes).
+
+**Checked by eye** (`screenshots/`, 1600 x 900 window in a 2400 x 1350 picture as
+before): `item15-zone-details.png` (zone selected: pink box in the viewport,
+Details > Collision Volume with Box, Box Extent 1 / 1.35 / 1.75, OverlapOnlyPawn);
+`item15-collision-view.png` (Collision view mode while editing: the zones' boxes);
+`item15-collision-play.png` (Collision view mode while playing: a zone and a door's
+sweep volume). Compared with Unreal 5 from memory: shape components drawn as
+wireframes in their colour, Details names as Box Collision / Sphere Collision /
+Capsule Collision and the presets; Unreal's + Add component flow is not there yet.
+
+**Unverified**
+- By hand: opening the Shape and Collision Presets dropdowns and editing the
+  fields with the mouse (no screenshot of them open); walking into a zone in the
+  real Apartment and a door waiting for the player (only in tests). Not done: a tag filter on `overlapping` (Unreal's class filter), left for later. Not committed;
+  `.claude/` left alone.
+
+**Next**
+- Item 16: widgets from code.
+
+---
+
 ## 2026-12-13: Session 45, modern resolution and screen, part 3 of 3 (roadmap item 14 done)
 
 **Done** (part 3, the editor's preview switch; plan in [Rendering](roadmap/RENDERING.md) 6)

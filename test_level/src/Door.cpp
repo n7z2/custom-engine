@@ -4,7 +4,6 @@
 
 void Door::on_begin() {
     closed = transform.get();
-    sweep_half_size = ps2::Vec3();
     auto bounds = transform.bounds_of(self);
     if (!bounds) return;
     // Its size in its own directions (doors are set square to the world).
@@ -16,8 +15,15 @@ void Door::on_begin() {
     // touching it (leaning on it, standing where it shuts) isn't in the way.
     float away = hinge >= 0.0f ? -1.0f : 1.0f;
     float width = half.x * 2.0f;
-    sweep_middle = ps2::Vec3(middle.x + away * width * 0.125f, middle.y, middle.z);
-    sweep_half_size = ps2::Vec3(width * 0.325f, half.y * 0.85f, half.z * 0.5f);
+    ps2::Vec3 sweep_middle(middle.x + away * width * 0.125f, middle.y, middle.z);
+    ps2::Vec3 sweep_half_size(width * 0.325f, half.y * 0.85f, half.z * 0.5f);
+    // A volume on the door, which swings with it, notices them. Its size is
+    // before the door's scale.
+    auto unscaled = [&](ps2::Vec3 v) {
+        ps2::Vec3 s = closed.scale;
+        return ps2::Vec3(s.x != 0.0f ? v.x / s.x : 0.0f, s.y != 0.0f ? v.y / s.y : 0.0f, s.z != 0.0f ? v.z / s.z : 0.0f);
+    };
+    physics.set_volume(self, ps2::CollisionVolume::cuboid(unscaled(sweep_half_size)).at(unscaled(sweep_middle)));
 }
 
 ps2::Transform Door::at_angle(float degrees) const {
@@ -30,11 +36,6 @@ ps2::Transform Door::at_angle(float degrees) const {
     return at;
 }
 
-bool Door::in_the_way(const ps2::Transform& at) {
-    if (sweep_half_size.x <= 0.0f) return false;
-    ps2::Vec3 middle = at.translation + at.rotation * sweep_middle;
-    return !physics.overlap_box(middle, sweep_half_size, at.rotation).empty();
-}
 
 void Door::use(ps2::Entity by) {
     if (locked) {
@@ -68,12 +69,12 @@ void Door::on_tick(float dt) {
     if (current == target) {
         return;
     }
+    if (!physics.overlapping().empty()) {
+        return;  // someone in its way: waits until they move
+    }
     float step = speed * dt;
     float next = current + std::clamp(target - current, -step, step);
     ps2::Transform at = at_angle(next);
-    if (in_the_way(at)) {
-        return;  // waits until they move
-    }
     if (current == 0.0f) {
         sound.play(open_sound);
     }

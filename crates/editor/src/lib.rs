@@ -111,7 +111,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                 gizmo::drop_to_floor,
                 content::place_assets,
                 gizmo::draw_selection_bounds,
-                (gizmo::draw_lights, gizmo::draw_markers),
+                (gizmo::draw_lights, gizmo::draw_markers, gizmo::draw_volumes),
                 sound_ui::draw_sounds,
                 ui::save_shortcut,
             )

@@ -67,13 +67,22 @@ does, notes) are written by the game from these, never added to the engine.
       (`AttachToActor`, `transform.SetParent`); what's held follows the view the same frame
       (now `camera.object()`, `transform.attach`, `transform.detach`: 10)
 - [ ] `overlap_sphere(at, radius)`, `overlap_capsule` (`SphereOverlapActors`)
-- [ ] Collision volumes (roadmap item 9): box, sphere and capsule volumes on any
-      object, set in Details or added from code, that block nothing; the class gets
-      `on_overlap_begin(other)` / `on_overlap_end(other)`, and `overlapping(volume)`
-      lists what's inside (Unreal's Box and Sphere Collision components,
-      `OnComponentBeginOverlap`, `GetOverlappingActors`; Unity's trigger colliders).
-      Which objects count, by tag or characters only, chosen per volume. Then the
-      Apartment's `EventZone` and doors use them
+- [x] Collision volumes (Next up 15): box, sphere and capsule volumes on any
+      object (`CollisionVolume`, one per object), set in Details > Collision Volume
+      or with `physics.set_volume(of, volume)` / `physics.remove_volume(of)`, that
+      block nothing; the class gets `on_overlap_begin(other)` /
+      `on_overlap_end(other)` (also when something in it is removed or the volume
+      goes), and `physics.overlapping()`, `overlapping_of(e)`,
+      `is_overlapping(other)` say what's inside (Unreal's Box, Sphere and Capsule
+      Collision components, `NotifyActorBeginOverlap`, `GetOverlappingActors`,
+      `IsOverlappingActor`; Unity's trigger colliders). Which objects count chosen
+      per volume: `OverlapAll` or `OverlapOnlyPawn`, and a tag; Static objects (the
+      level's walls and floors) never count, as Unreal's static meshes with
+      Generate Overlap Events off (per object, and channels: item 30, [Object
+      settings](OBJECTS.md) 2). Only while playing,
+      forgotten on Stop. The Apartment's `EventZone` (a volume set in Details,
+      `on_overlap_begin`) and doors (a volume each gives itself where it sweeps,
+      `physics.overlapping()`) use them
 - [ ] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`)
 - [ ] Callbacks for solid things: `on_hit(other, speed)` (`OnCollisionEnter`, `OnHit`)
 ## 4. Input

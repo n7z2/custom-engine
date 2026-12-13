@@ -66,7 +66,7 @@ It shows up in the editor under **Details > Actor class**, with its fields.
 
 | C++ | What the engine adds to the object | Rust | Unreal |
 |---|---|---|---|
-| `ps2::Actor` | nothing | `impl Actor` | `AActor` |
+| `ps2::Actor` | nothing; every actor has the events `on_overlap_begin` and `on_overlap_end` for its collision volume | `impl Actor` | `AActor` |
 | `ps2::Pawn` | a `Pawn`: can be told where to go and look; adds the members `motion` and `sight` | `#[require(Pawn)]` | `APawn` (with its controller's `LineOfSightTo`) |
 | `ps2::Character` | a `Character` (and its `Pawn`): walks, collides, climbs steps; adds `nav`, `movement` and the event `on_move_done` | `#[require(Character)]` | `ACharacter` (with an `AAIController`'s moves) |
 
@@ -83,6 +83,7 @@ Override what the class needs; all are optional.
 | `void on_event(const std::string& name, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons-with-e)) |
 | `void on_end()` | `on_end` | `EndPlay` |
 | `void on_move_done(ps2::MoveEnd how)` (on `ps2::Character`) | [`on_move_done`](Actor.md#on_move_done) | `AAIController::OnMoveCompleted` |
+| `void on_overlap_begin(ps2::Entity other)`, `void on_overlap_end(ps2::Entity other)` | [`on_overlap_begin`](Actor.md#on_overlap_begin), [`on_overlap_end`](Actor.md#on_overlap_end) | `NotifyActorBeginOverlap`, `NotifyActorEndOverlap` |
 | `static constexpr bool ticks = false;` | `const TICKS: bool = false;` | `bCanEverTick = false` |
 
 ### Fields
@@ -124,6 +125,8 @@ logged); don't call them from the constructor.
 | `physics.cast_ray(start, end)`, `physics.cast_ray(start, end, {a, b})` | the first solid thing on the line, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>`. What the player looks at: from `camera.view_point()` along its `forward()` |
 | `physics.overlap_box(center, half_size)`, `physics.overlap_box(center, half_size, rotation, {a, b})` | the solid objects in a box, nearest first, leaving out this actor (and `a`, `b`) |
 | `physics.set_collision_enabled(e, false)` | walked through and missed by rays, until Play stops |
+| `physics.set_volume(e, ps2::CollisionVolume::cuboid({1, 1, 1}).at({0, 1, 0}))`, `physics.remove_volume(e)` | gives `e` a [collision volume](ActorContext.md#collisionvolume) (or takes it away) until Play stops; its class gets `on_overlap_begin` / `on_overlap_end` (Unreal: adding a `UBoxComponent`, `DestroyComponent`) |
+| `physics.overlapping()`, `physics.overlapping_of(e)`, `physics.is_overlapping(other)` | what is in this actor's (or `e`'s) volume, in the order it came in: `std::vector<ps2::Entity>`; whether `other` is (Unreal: `GetOverlappingActors`, `IsOverlappingActor`) |
 | `camera.view_point()` | where the player's view is and the way it faces (`.forward()`) |
 | `camera.object()` | the player's camera, to attach things to |
 | `screen.set_draw_mode(ps2::DrawMode::Wireframe)`, `screen.draw_mode()` | how surfaces are drawn, until Play stops |
@@ -235,6 +238,7 @@ for the same job:
 | `ps2::MoveResult` | what `nav.move_to` gives: `Done`, `AtGoal`, `Failed` (Unreal `EPathFollowingRequestResult`) |
 | `ps2::MoveEnd` | how a move ended, for `on_move_done`: `Arrived`, `Blocked`, `Stopped` (Unreal `EPathFollowingResult`) |
 | `ps2::Bounds` | a box lined up with the world's axes: `center`, `half_size` |
+| `ps2::CollisionVolume` | a collision volume: `shape` (`ps2::VolumeShape::Box`, `Sphere`, `Capsule`), `half_size`, `radius`, `half_height`, `offset`, `only_pawns`, `only_tag` (Static walls and floors never count); made with `cuboid(half_size)`, `sphere(radius)`, `capsule(radius, half_height)`, moved with `at(offset)` (Unreal `UBoxComponent`, `USphereComponent`, `UCapsuleComponent`) |
 | `ps2::UVec2` | a size in whole pixels, `x`, `y`, such as a screen resolution (Unreal `FIntPoint`) |
 | `ps2::WindowMode` | `Windowed`, `Borderless`, `Fullscreen` (Unreal `EWindowMode`) |
 | `std::optional<T>` | maybe nothing: `transform.location_of` gives `std::nullopt` if the object is gone |

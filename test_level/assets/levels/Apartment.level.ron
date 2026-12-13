@@ -1751,12 +1751,17 @@
                 class: "EventZone",
                 fields: {
                     "delay": 0.6,
-                    "depth": 3.5,
                     "event": "close",
-                    "height": 2.7,
                     "target": "Storage Door",
-                    "width": 2.0,
                 },
+            )),
+            volume: Some((
+                shape: Box(
+                    half_size: (1.0, 1.35, 1.75),
+                ),
+                offset: (0.0, 0.0, 0.0),
+                only_pawns: true,
+                only_tag: "",
             )),
         ),
         (
@@ -1778,12 +1783,17 @@
                 class: "EventZone",
                 fields: {
                     "delay": 3.0,
-                    "depth": 3.5,
                     "event": "wake",
-                    "height": 2.7,
                     "target": "Stalker",
-                    "width": 2.0,
                 },
+            )),
+            volume: Some((
+                shape: Box(
+                    half_size: (1.0, 1.35, 1.75),
+                ),
+                offset: (0.0, 0.0, 0.0),
+                only_pawns: true,
+                only_tag: "",
             )),
         ),
         (

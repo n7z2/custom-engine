@@ -14,7 +14,7 @@ use bevy::{
     render::{primitives::Aabb, view::RenderLayers},
 };
 use bevy_egui::egui;
-use ps2_engine::prelude::*;
+use ps2_engine::{prelude::*, volume::VOLUME_COLOR};
 use transform_gizmo_egui::{
     math::{DMat4, DQuat, DVec3, Transform as GizmoTransform},
     config::GizmoModeKind, Gizmo, GizmoConfig, GizmoExt, GizmoMode, GizmoOrientation,
@@ -432,6 +432,24 @@ pub fn draw_markers(
             let area = Transform::from_scale(Vec3::from(area).max(Vec3::splat(0.01)));
             gizmos.cuboid(global.mul_transform(area), color);
         }
+    }
+}
+
+/// Collision volumes, as Unreal draws shape components: their edges, while
+/// editing. In the Collision view mode the engine draws them (also while playing).
+pub fn draw_volumes(
+    state: Res<EditorState>,
+    settings: Res<ViewportSettings>,
+    mode: Res<DrawMode>,
+    mut gizmos: Gizmos<LightShapes>,
+    volumes: Query<(Entity, &CollisionVolume, &GlobalTransform), Without<HiddenInEditor>>,
+) {
+    if state.game_view || !settings.show.volumes || *mode == DrawMode::Collision {
+        return;
+    }
+    for (entity, volume, global) in &volumes {
+        let alpha = if state.selected.contains(entity) { 1.0 } else { 0.6 };
+        volume.placed(&global.compute_transform()).draw(&mut gizmos, VOLUME_COLOR.with_alpha(alpha));
     }
 }
 

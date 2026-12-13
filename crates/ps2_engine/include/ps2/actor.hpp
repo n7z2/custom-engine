@@ -190,6 +190,64 @@ struct Bounds {
     Vec3 half_size;
 };
 
+/// The shape of a collision volume.
+enum class VolumeShape : uint32_t {
+    Box = PS2_VOLUME_BOX,
+    Sphere = PS2_VOLUME_SPHERE,
+    Capsule = PS2_VOLUME_CAPSULE,
+};
+
+/// A space on an object that blocks nothing and tells its class what comes in
+/// and goes out (on_overlap_begin, on_overlap_end): physics.set_volume, or set in
+/// Details. One per object; it moves, turns and sizes with it. Anything solid
+/// but the object itself and Static walls and floors counts (as Unreal's static
+/// meshes, which don't generate overlaps), unless only_pawns or only_tag says
+/// otherwise.
+/// Unreal: UBoxComponent, USphereComponent, UCapsuleComponent.
+struct CollisionVolume {
+    VolumeShape shape = VolumeShape::Box;
+    /// A box's size from its middle to each side, metres (Unreal: Box Extent).
+    Vec3 half_size{1.0f, 1.0f, 1.0f};
+    /// A sphere's or capsule's.
+    float radius = 0.5f;
+    /// A capsule's, standing up: from its middle to the top, rounded end included.
+    float half_height = 1.0f;
+    /// Where its middle is, from the object's position in its own directions.
+    Vec3 offset;
+    /// Only characters count (Unreal: the preset OverlapOnlyPawn).
+    bool only_pawns = false;
+    /// Only objects with this tag (or one under it) count; empty for any.
+    std::string only_tag;
+
+    /// Unreal: SetBoxExtent.
+    static CollisionVolume cuboid(Vec3 half_size) {
+        CollisionVolume v;
+        v.half_size = half_size;
+        return v;
+    }
+    /// Unreal: SetSphereRadius.
+    static CollisionVolume sphere(float radius) {
+        CollisionVolume v;
+        v.shape = VolumeShape::Sphere;
+        v.radius = radius;
+        return v;
+    }
+    /// Unreal: SetCapsuleSize(Radius, HalfHeight).
+    static CollisionVolume capsule(float radius, float half_height) {
+        CollisionVolume v;
+        v.shape = VolumeShape::Capsule;
+        v.radius = radius;
+        v.half_height = half_height;
+        return v;
+    }
+    /// The same with its middle `where` from the object. Unreal: SetRelativeLocation.
+    CollisionVolume at(Vec3 where) const {
+        CollisionVolume v = *this;
+        v.offset = where;
+        return v;
+    }
+};
+
 /// What nav.move_to gives back. Unreal: EPathFollowingRequestResult.
 enum class MoveResult : uint32_t {
     /// It can't go: it isn't a character, or the goal isn't there.
@@ -455,7 +513,8 @@ public:
     void remove(Entity of, const std::string& tag) { api().tags_remove(ctx(), of.bits(), tag.c_str()); }
 };
 
-/// `physics`: collision and what's in a space. Unreal: UWorld's overlap queries.
+/// `physics`: collision, what's in a space and collision volumes. Unreal:
+/// UWorld's traces and overlap queries, shape components' overlaps.
 class PhysicsGroup : public detail::Group {
 public:
     using Group::Group;
@@ -487,6 +546,30 @@ public:
                                     static_cast<uint32_t>(left_out.size()), &out))
             return std::nullopt;
         return detail::hit(out);
+    }
+    /// Gives `of` a collision volume, or changes its one, until play stops; its
+    /// class hears what comes in and goes out from the next frame. Unreal:
+    /// adding a UBoxComponent (USphereComponent, UCapsuleComponent).
+    void set_volume(Entity of, const CollisionVolume& volume) {
+        Ps2Volume v{static_cast<uint32_t>(volume.shape), detail::c(volume.half_size), volume.radius,
+                    volume.half_height, detail::c(volume.offset), volume.only_pawns, volume.only_tag.c_str()};
+        api().physics_set_volume(ctx(), of.bits(), &v);
+    }
+    /// Takes its volume away until play stops; what was in it gets on_overlap_end.
+    /// Unreal: DestroyComponent.
+    void remove_volume(Entity of) { api().physics_remove_volume(ctx(), of.bits()); }
+    /// What is in this actor's volume, in the order it came in. Unreal:
+    /// GetOverlappingActors.
+    std::vector<Entity> overlapping() const { return overlapping_of(self()); }
+    /// What is in another object's volume.
+    std::vector<Entity> overlapping_of(Entity of) const {
+        return detail::entities([&](Ps2Entity* out, uint32_t max) {
+            return api().physics_overlapping_of(ctx(), of.bits(), out, max);
+        });
+    }
+    /// `other` is in this actor's volume. Unreal: IsOverlappingActor.
+    bool is_overlapping(Entity other) const {
+        return api().physics_is_overlapping_of(ctx(), self().bits(), other.bits());
     }
 };
 
@@ -726,6 +809,12 @@ public:
     virtual void on_event(const std::string& /*name*/, Entity /*from*/) {}
     /// When play stops or the actor is removed. Unreal: EndPlay.
     virtual void on_end() {}
+    /// Something came into the collision volume on this actor's object: `other`
+    /// is that object. Unreal: NotifyActorBeginOverlap.
+    virtual void on_overlap_begin(Entity /*other*/) {}
+    /// Something left the volume, or was removed while in it. Unreal:
+    /// NotifyActorEndOverlap.
+    virtual void on_overlap_end(Entity /*other*/) {}
 
 private:
     template <class>
@@ -907,6 +996,12 @@ struct Class {
     static void on_timer(void* o, Ps2Context* c, uint64_t timer) {
         event(o, c, [timer](Actor& a) { a.timers.call(timer); });
     }
+    static void on_overlap_begin(void* o, Ps2Context* c, Ps2Entity other) {
+        event(o, c, [other](Actor& a) { a.on_overlap_begin(Entity(other)); });
+    }
+    static void on_overlap_end(void* o, Ps2Context* c, Ps2Entity other) {
+        event(o, c, [other](Actor& a) { a.on_overlap_end(Entity(other)); });
+    }
 
     static const Ps2Class* table(const char* name) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from ps2::Actor");
@@ -919,6 +1014,7 @@ struct Class {
             T::base,
             create, destroy, get_field, set_field,
             on_begin, on_tick, on_event, on_end, on_move_done, on_timer,
+            on_overlap_begin, on_overlap_end,
         };
         return &t;
     }

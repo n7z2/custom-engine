@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 11
+#define PS2_API_VERSION 12
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -40,6 +40,24 @@ typedef struct Ps2Bounds {
     Ps2Vec3 center;
     Ps2Vec3 half_size;
 } Ps2Bounds;
+
+/* A collision volume for physics_set_volume: blocks nothing, tells the class
+   what comes in and goes out (Unreal: Box, Sphere and Capsule Collision).
+   `half_size` for PS2_VOLUME_BOX, `radius` for PS2_VOLUME_SPHERE, `radius` and
+   `half_height` (rounded end included) for PS2_VOLUME_CAPSULE; `offset` from the
+   object in its own directions; Static objects (walls, floors) never count;
+   only characters count with `only_pawns`, only
+   objects with the tag `only_tag` (NULL or "" for any). */
+enum { PS2_VOLUME_BOX = 0, PS2_VOLUME_SPHERE = 1, PS2_VOLUME_CAPSULE = 2 };
+typedef struct Ps2Volume {
+    uint32_t shape;
+    Ps2Vec3 half_size;
+    float radius;
+    float half_height;
+    Ps2Vec3 offset;
+    bool only_pawns;
+    const char* only_tag;
+} Ps2Volume;
 
 /* What nav_move_to gives back (Unreal: EPathFollowingRequestResult). */
 enum { PS2_MOVE_FAILED = 0, PS2_MOVE_AT_GOAL = 1, PS2_MOVE_DONE = 2 };
@@ -140,6 +158,16 @@ struct Ps2Api {
        and returns true if it hit. Unreal: LineTraceSingleByChannel. */
     bool (*physics_cast_ray)(void*, Ps2Vec3 start, Ps2Vec3 end, const Ps2Entity* ignore,
                              uint32_t ignore_count, Ps2Hit* out);
+    /* Gives `of` a collision volume, or changes its one, until play stops; an
+       unknown shape is left alone. Unreal: adding a UBoxComponent. */
+    void (*physics_set_volume)(void*, Ps2Entity of, const Ps2Volume* volume);
+    /* Unreal: DestroyComponent. */
+    void (*physics_remove_volume)(void*, Ps2Entity of);
+    /* What is in the volume of `of`, in the order it came in; puts up to `max`
+       in `out` and returns how many there are in all. Unreal: GetOverlappingActors. */
+    uint32_t (*physics_overlapping_of)(void*, Ps2Entity of, Ps2Entity* out, uint32_t max);
+    /* `other` is in the volume of `of`. Unreal: IsOverlappingActor. */
+    bool (*physics_is_overlapping_of)(void*, Ps2Entity of, Ps2Entity other);
 
     /* Where the player's view is and the way it faces. */
     Ps2Transform (*camera_view_point)(void*);
@@ -252,6 +280,9 @@ typedef struct Ps2Class {
     void (*on_move_done)(void* object, Ps2Context* ctx, uint32_t how);
     /* One of its timers ran out: the handle timers_after or timers_every gave. */
     void (*on_timer)(void* object, Ps2Context* ctx, uint64_t timer);
+    /* Something came into its object's collision volume, or left it. */
+    void (*on_overlap_begin)(void* object, Ps2Context* ctx, Ps2Entity other);
+    void (*on_overlap_end)(void* object, Ps2Context* ctx, Ps2Entity other);
 } Ps2Class;
 
 #ifdef __cplusplus

@@ -33,7 +33,7 @@ pub struct Hit {
 
 /// The level object a collider belongs to, as in the Outliner; also when it's
 /// attached to something.
-fn root_of(world: &World, collider: Entity) -> Entity {
+pub(super) fn root_of(world: &World, collider: Entity) -> Entity {
     let owner = world.get::<ColliderOwner>(collider).map_or(collider, |owner| owner.0);
     object_of(owner, |e| world.get::<ChildOf>(e).map(ChildOf::parent), |e| world.get::<LevelObject>(e).is_some())
 }

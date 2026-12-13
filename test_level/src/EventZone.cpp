@@ -1,23 +1,11 @@
 #include "EventZone.h"
 
-#include <cmath>
-
-void EventZone::on_tick(float) {
-    auto player = transform.location_of(world.player_pawn());
-    if (!player) {
+void EventZone::on_overlap_begin(ps2::Entity other) {
+    if (other != world.player_pawn() || (once && done)) {
         return;
     }
-    ps2::Transform zone = transform.get();
-    ps2::Vec3 offset = zone.rotation.inverse() * (*player - zone.translation);
-    bool inside = std::abs(offset.x) < width / 2 && std::abs(offset.y) < height / 2 &&
-                  std::abs(offset.z) < depth / 2;
-
-    bool entered = inside && !was_inside;
-    was_inside = inside;
-    if (entered && !(once && done)) {
-        done = true;
-        timers.after(delay, [this] { fire(); });
-    }
+    done = true;
+    timers.after(delay, [this] { fire(); });
 }
 
 void EventZone::fire() {

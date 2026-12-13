@@ -26,7 +26,7 @@ because a struct can't hold the world while the world is being changed.
 | [`world`](#world) | `delta_seconds`, `time_seconds`, `find`, `player_pawn`, `spawn`, `despawn`, `first_with_tag`, `all_with_tag` | `UWorld`, `UGameplayStatics` |
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
 | [`components`](#components) | `get`, `get_mut` | `FindComponentByClass` |
-| [`physics`](#physics) | `cast_ray`, `overlap_box`, `set_collision_enabled` | line traces, overlap queries, collision |
+| [`physics`](#physics) | `cast_ray`, `overlap_box`, `set_collision_enabled`, `set_volume`, `remove_volume`, `overlapping`, `overlapping_of`, `is_overlapping` | line traces, overlap queries, collision, Box / Sphere / Capsule Collision components |
 | [`camera`](#camera) | `view_point`, `object` | `APlayerCameraManager` |
 | [`screen`](#screen) | `set_vhs`, `set_draw_mode`, `draw_mode`, `set_show_flag`, `show_flag` | view modes, show flags, post-process |
 | [`log`](#log) | `info`, `warning`, `error` | `UE_LOG` |
@@ -728,6 +728,129 @@ ctx.physics().set_collision_enabled(held, false); // picked up
 ```
 
 **Unity:** `Collider.enabled` · **Unreal:** `AActor::SetActorEnableCollision`
+
+### CollisionVolume
+
+**Syntax**
+```rust
+pub struct CollisionVolume {
+    pub shape: VolumeShape,  // Box { half_size }, Sphere { radius }, Capsule { radius, half_height }
+    pub offset: [f32; 3],    // its middle, from the object in its own directions
+    pub only_pawns: bool,    // only characters count
+    pub only_tag: String,    // only objects with this tag (or one under it) count; "" for any
+}
+CollisionVolume::cuboid(half_size: Vec3) -> CollisionVolume
+CollisionVolume::sphere(radius: f32) -> CollisionVolume
+CollisionVolume::capsule(radius: f32, half_height: f32) -> CollisionVolume
+volume.at(offset: Vec3) -> CollisionVolume
+```
+A space on an object that blocks nothing and notices what's in it: a trigger, a
+zone that wakes a monster, the space a door swings through. One per object, set
+in **Details > Collision Volume** or with [`physics.set_volume`](#physicsset_volume).
+It moves, turns and sizes with its object; a capsule stands up along Y, and its
+`half_height` goes from the middle to the top, the rounded end included.
+
+What counts as in it: anything solid (characters, physics props, other objects)
+except its own object, removed objects, those whose collision is off, and
+**Static** ones (Details > Rendering > Static: the level's walls and floors), which
+don't generate overlaps, as Unreal's static meshes have Generate Overlap Events
+off. Turning that on and off per object, and collision channels, come with
+collision presets (roadmap item 30). With
+`only_pawns` only characters count (Details: Collision Presets `OverlapOnlyPawn`;
+off is `OverlapAll`); with `only_tag` only objects with that tag. Volumes don't
+notice each other. While playing, the engine works out once a frame what's in each
+one, after the characters move, and tells the class on the volume's object (only
+that one: unlike Unreal, the object that came in isn't told):
+[`on_overlap_begin`](Actor.md#on_overlap_begin) and
+[`on_overlap_end`](Actor.md#on_overlap_end). Nothing happens while editing. The
+editor draws volumes as pink lines (Show > Volumes and zones), and the Collision
+view mode draws them too, also while playing. In C++: `ps2::CollisionVolume`,
+with the same fields and `cuboid`, `sphere`, `capsule`, `at`.
+
+**Example**
+```rust
+// Only the player and other characters, a metre above the object.
+let volume = CollisionVolume { only_pawns: true, ..CollisionVolume::cuboid(Vec3::new(1.0, 1.35, 1.75)) };
+let volume = volume.at(Vec3::Y);
+```
+
+**Unity:** a `BoxCollider` / `SphereCollider` / `CapsuleCollider` with `isTrigger`
+· **Unreal:** `UBoxComponent` (Box Extent), `USphereComponent`, `UCapsuleComponent`
+with Generate Overlap Events and the presets `OverlapAll` / `OverlapOnlyPawn`
+
+### physics.set_volume
+
+**Syntax**
+```rust
+ctx.physics().set_volume(of: Entity, volume: CollisionVolume)
+```
+Gives an object a [collision volume](#collisionvolume), or changes the one it has,
+until Play stops (a level object then gets its own from Details back). Its class
+hears what comes in and goes out from the next frame. Nothing if it's gone.
+
+**Example**
+```rust
+// The space in front of a door, which swings with it.
+let me = ctx.me();
+ctx.physics().set_volume(me, CollisionVolume::cuboid(Vec3::new(0.3, 1.0, 0.05)).at(Vec3::new(-0.1, 0.0, 0.0)));
+```
+
+**Unity:** `AddComponent<BoxCollider>()` with `isTrigger = true` · **Unreal:**
+adding a `UBoxComponent` (`USphereComponent`, `UCapsuleComponent`): `NewObject`
+and `RegisterComponent`, or `CreateDefaultSubobject` in the constructor; then
+`SetBoxExtent`, `SetCollisionProfileName`
+
+### physics.remove_volume
+
+**Syntax**
+```rust
+ctx.physics().remove_volume(of: Entity)
+```
+Takes an object's volume away until Play stops. What was in it gets
+`on_overlap_end` next frame.
+
+**Unity:** `Destroy(collider)` · **Unreal:** `UActorComponent::DestroyComponent`
+
+### physics.overlapping, overlapping_of
+
+**Syntax**
+```rust
+ctx.physics().overlapping() -> Vec<Entity>
+ctx.physics().overlapping_of(of: Entity) -> Vec<Entity>
+```
+What is in this actor's volume (or another object's), in the order it came in:
+the objects `on_overlap_begin` told about and `on_overlap_end` not yet. Empty if
+there's no volume, before the level has loaded, and while editing. Unlike
+[`overlap_box`](#physicsoverlap_box) it asks nothing new: it's what the engine
+worked out this frame.
+
+**Example**
+```rust
+// A door waits while anyone is where it swings.
+if !ctx.physics().overlapping().is_empty() {
+    return;
+}
+```
+
+**Unity:** none (keep a list in `OnTriggerEnter` / `OnTriggerExit`) · **Unreal:**
+`AActor::GetOverlappingActors`, `UPrimitiveComponent::GetOverlappingActors`
+
+### physics.is_overlapping
+
+**Syntax**
+```rust
+ctx.physics().is_overlapping(other: Entity) -> bool
+```
+`other` is in this actor's volume.
+
+**Example**
+```rust
+if let Some(player) = ctx.world().player_pawn() {
+    let inside = ctx.physics().is_overlapping(player);
+}
+```
+
+**Unity:** none · **Unreal:** `AActor::IsOverlappingActor`
 
 ---
 

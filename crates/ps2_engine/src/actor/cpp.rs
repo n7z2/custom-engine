@@ -26,12 +26,13 @@ use crate::{
     nav::MoveResult,
     render::draw_mode::{DrawMode, ShowFlag},
     settings::WindowMode,
+    volume::CollisionVolume,
     widget::WidgetSpace,
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 11;
+pub const PS2_API_VERSION: u32 = 12;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -144,6 +145,40 @@ pub struct Ps2Bounds {
     pub half_size: Ps2Vec3,
 }
 
+/// `Ps2Volume::shape`: [`VolumeShape`] as a number.
+pub const PS2_VOLUME_BOX: u32 = 0;
+pub const PS2_VOLUME_SPHERE: u32 = 1;
+pub const PS2_VOLUME_CAPSULE: u32 = 2;
+
+/// A collision volume ([`CollisionVolume`]) as it crosses: `half_size` for a
+/// box, `radius` for a sphere, `radius` and `half_height` for a capsule.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Ps2Volume {
+    pub shape: u32,
+    pub half_size: Ps2Vec3,
+    pub radius: f32,
+    pub half_height: f32,
+    pub offset: Ps2Vec3,
+    pub only_pawns: bool,
+    /// May be null for none.
+    pub only_tag: *const c_char,
+}
+
+impl Ps2Volume {
+    /// Nothing for a shape it doesn't know.
+    fn volume(&self) -> Option<CollisionVolume> {
+        let volume = match self.shape {
+            PS2_VOLUME_BOX => CollisionVolume::cuboid(self.half_size.into()),
+            PS2_VOLUME_SPHERE => CollisionVolume::sphere(self.radius),
+            PS2_VOLUME_CAPSULE => CollisionVolume::capsule(self.radius, self.half_height),
+            _ => return None,
+        };
+        let only_tag = text(self.only_tag).trim().to_owned();
+        Some(CollisionVolume { only_pawns: self.only_pawns, only_tag, ..volume.at(self.offset.into()) })
+    }
+}
+
 impl From<Ps2Quat> for Quat {
     fn from(q: Ps2Quat) -> Self {
         Quat::from_xyzw(q.x, q.y, q.z, q.w).normalize()
@@ -194,6 +229,10 @@ pub struct Ps2Class {
     pub on_move_done: extern "C" fn(*mut c_void, *mut Ps2Context, u32),
     /// One of its timers ran out: the handle `timers_after` or `timers_every` gave.
     pub on_timer: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
+    /// Something came into its object's collision volume: that object.
+    pub on_overlap_begin: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
+    /// Something left it.
+    pub on_overlap_end: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
 }
 
 // SAFETY: class and field tables are constant data and functions, never
@@ -258,6 +297,13 @@ pub struct Ps2Api {
     /// Start, end, `ignore_count` objects to leave out at `ignore`; fills `out`
     /// and gives true if it hit something.
     pub physics_cast_ray: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, *const u64, u32, *mut Ps2Hit) -> bool,
+    /// Of, the volume; nothing for an unknown shape.
+    pub physics_set_volume: extern "C" fn(Ctx, u64, *const Ps2Volume),
+    pub physics_remove_volume: extern "C" fn(Ctx, u64),
+    /// Of; puts up to `max` in `out` and gives how many there are in all.
+    pub physics_overlapping_of: extern "C" fn(Ctx, u64, *mut u64, u32) -> u32,
+    /// Of, other.
+    pub physics_is_overlapping_of: extern "C" fn(Ctx, u64, u64) -> bool,
     pub camera_view_point: extern "C" fn(Ctx) -> Ps2Transform,
     /// 0 without a player camera.
     pub camera_object: extern "C" fn(Ctx) -> u64,
@@ -563,6 +609,23 @@ extern "C" fn api_physics_cast_ray(
     true
 }
 
+extern "C" fn api_physics_set_volume(ctx: Ctx, of: u64, volume: *const Ps2Volume) {
+    // SAFETY: C++ passes a pointer to its own Ps2Volume, or null.
+    let Some(volume) = (unsafe { volume.as_ref() }).and_then(Ps2Volume::volume) else { return };
+    with(ctx, |ctx| entity(of).map(|e| ctx.physics().set_volume(e, volume)));
+}
+extern "C" fn api_physics_remove_volume(ctx: Ctx, of: u64) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.physics().remove_volume(e)));
+}
+extern "C" fn api_physics_overlapping_of(ctx: Ctx, of: u64, out: *mut u64, max: u32) -> u32 {
+    let found = with(ctx, |ctx| entity(of).map(|e| ctx.physics().overlapping_of(e)).unwrap_or_default());
+    put_entities(&found, out, max)
+}
+extern "C" fn api_physics_is_overlapping_of(ctx: Ctx, of: u64, other: u64) -> bool {
+    let (Some(of), Some(other)) = (entity(of), entity(other)) else { return false };
+    with(ctx, |ctx| ctx.physics().overlapping_of(of).contains(&other))
+}
+
 // camera
 extern "C" fn api_camera_view_point(ctx: Ctx) -> Ps2Transform {
     with(ctx, |ctx| ctx.camera().view_point().into())
@@ -737,6 +800,10 @@ static API: Ps2Api = Ps2Api {
     physics_overlap_box: api_physics_overlap_box,
     physics_set_collision_enabled: api_physics_set_collision_enabled,
     physics_cast_ray: api_physics_cast_ray,
+    physics_set_volume: api_physics_set_volume,
+    physics_remove_volume: api_physics_remove_volume,
+    physics_overlapping_of: api_physics_overlapping_of,
+    physics_is_overlapping_of: api_physics_is_overlapping_of,
     camera_view_point: api_camera_view_point,
     camera_object: api_camera_object,
     screen_set_draw_mode: api_screen_set_draw_mode,
@@ -838,6 +905,8 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
         Call::End => (class.on_end)(ptr, ctx),
         Call::MoveDone(how) => (class.on_move_done)(ptr, ctx, how as u32),
         Call::Timer(handle, _) => (class.on_timer)(ptr, ctx, handle.0),
+        Call::OverlapBegin(other) => (class.on_overlap_begin)(ptr, ctx, other.to_bits()),
+        Call::OverlapEnd(other) => (class.on_overlap_end)(ptr, ctx, other.to_bits()),
     }
 }
 
@@ -1100,6 +1169,7 @@ mod tests {
     extern "C" fn on_move_done(_: *mut c_void, _: *mut Ps2Context, how: u32) {
         log(format!("move done {how}"));
     }
+    extern "C" fn on_other(_: *mut c_void, _: *mut Ps2Context, _: u64) {}
     extern "C" fn on_timer(_: *mut c_void, c: *mut Ps2Context, handle: u64) {
         let (api, ctx) = api(c);
         assert!(!(api.timers_is_active)(ctx, handle), "a one-off timer is done while it runs");
@@ -1122,6 +1192,8 @@ mod tests {
         on_end,
         on_move_done,
         on_timer,
+        on_overlap_begin: on_other,
+        on_overlap_end: on_other,
     };
 
     /// The same class built on Pawn instead.

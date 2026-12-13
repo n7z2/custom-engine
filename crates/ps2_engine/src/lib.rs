@@ -8,6 +8,7 @@
 //! * [`video`]   – video textures: play a video on any mesh (e.g. a TV).
 //! * [`anim`]    – glTF / Mixamo animation playback and a keyframe sequencer.
 //! * [`physics`] – collision for level geometry (`avian3d`).
+//! * [`volume`]  – collision volumes that block nothing and notice what's in them.
 //! * [`actor`]   – game code: actor classes with on_begin / on_tick / on_event / on_end and the engine grouped by system.
 //! * [`character`] – pawns and walking characters, for players and AI.
 //! * [`nav`]     – sending characters to a place or an object.
@@ -40,6 +41,7 @@ pub mod shadows;
 pub mod sound;
 pub mod testing;
 pub mod video;
+pub mod volume;
 pub mod widget;
 
 use bevy::{
@@ -84,7 +86,7 @@ impl Plugin for Ps2EnginePlugin {
             player::PlayerPlugin,
             flashlight::FlashlightPlugin,
             object_light::ObjectLightPlugin,
-            (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin, cctv::CctvPlugin),
+            (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin, cctv::CctvPlugin, volume::VolumePlugin),
         ))
         .add_plugins((sound::SoundPlugin::default(), widget::WidgetPlugin));
     }
@@ -190,5 +192,6 @@ pub mod prelude {
         zone::SoundZone, Attenuation, FalloffCurve, Footsteps, SoundBus, SoundPlace, SoundShape, SoundSource, SoundVolumes,
     };
     pub use crate::video::{VideoScreen, VideoSource};
+    pub use crate::volume::{CollisionVolume, VolumeShape};
     pub use crate::{asset_root, default_plugins, EngineMode, Ps2EnginePlugin, ASSET_DIR};
 }

@@ -4,8 +4,9 @@
 /// Swings open and shut on the event "use" (sent by Hands when the player
 /// presses E on it), away from whoever sent it; also on "open", "close", "lock"
 /// and "unlock". Tagged "Open" while open. Waits while something solid (a
-/// person) is in its way, instead of swinging through them. Attach it to a
-/// door-shaped object tagged "Door".
+/// person) is in its way, instead of swinging through them: a collision volume
+/// it gives itself where it sweeps tells it. Attach it to a door-shaped object
+/// tagged "Door".
 class Door : public ps2::Actor {
 public:
     /// Degrees it opens.
@@ -41,15 +42,9 @@ private:
     bool tagged_open = false;
     float current = 0.0f;
     ps2::Transform closed;
-    /// The part of the door that sweeps through the room, from its position in
-    /// its own directions: away from the hinge, so the frame doesn't count.
-    ps2::Vec3 sweep_middle;
-    ps2::Vec3 sweep_half_size;
 
     /// Where it would be `degrees` open.
     ps2::Transform at_angle(float degrees) const;
-    /// Something solid is where the door would be.
-    bool in_the_way(const ps2::Transform& at);
 
     void use(ps2::Entity by);
 };

@@ -226,13 +226,19 @@ fn door_waits_for_someone_in_its_way() {
     assert!(door.distance(Vec3::new(0.0, 1.1, -2.0)) < 0.01, "shut once it's gone: {door} {me}");
 }
 
+/// The box an EventZone is given in Details: 2 x 3 x 2 m, only characters.
+fn zone_volume() -> CollisionVolume {
+    CollisionVolume { only_pawns: true, ..CollisionVolume::cuboid(Vec3::new(1.0, 1.5, 1.0)) }
+}
+
 #[test]
 fn locked_door_ignores_the_player_but_not_events() {
     let zone = LevelObjectData::new("Zone", Transform::from_xyz(0.0, 1.0, 3.0), ObjectKind::Empty)
         .with_actor(actor(
             "EventZone",
             &[("target", "\"Door\""), ("event", "\"open\""), ("delay", "0.5")],
-        ));
+        ))
+        .with_volume(zone_volume());
     let objects = [floor(), player(Vec3::ZERO), door(&[("locked", "true")]), zone];
     let mut app = app(&objects);
     tap(&mut app, KeyCode::KeyE);
@@ -251,7 +257,8 @@ fn locked_door_ignores_the_player_but_not_events() {
 #[test]
 fn zone_tells_every_object_with_its_tag() {
     let zone = LevelObjectData::new("Zone", Transform::from_xyz(0.0, 1.0, 0.0), ObjectKind::Empty)
-        .with_actor(actor("EventZone", &[("tag", "\"Door\""), ("event", "\"open\"")]));
+        .with_actor(actor("EventZone", &[("tag", "\"Door\""), ("event", "\"open\"")]))
+        .with_volume(zone_volume());
     let tagged = |mut door: LevelObjectData, name: &str, x: f32, tag: &str| {
         door.name = name.into();
         door.transform.translation[0] = x;
@@ -284,6 +291,18 @@ fn apartment_doors_and_things_have_tags() {
     assert_eq!(tagged("Keypad"), ["Bedroom Keypad"]);
     assert_eq!(tagged("Pickup"), ["Tape"]);
     assert_eq!(tagged("Item"), ["Tape"]);
+}
+
+#[test]
+fn apartment_event_zones_have_volumes() {
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let zones: Vec<&LevelObjectData> =
+        level.objects.iter().filter(|o| o.actor.as_ref().is_some_and(|a| a.class == "EventZone")).collect();
+    assert_eq!(zones.len(), 2);
+    for zone in zones {
+        let volume = zone.volume.as_ref().unwrap_or_else(|| panic!("{} has no volume", zone.name));
+        assert!(volume.only_pawns, "{}: only the player and characters", zone.name);
+    }
 }
 
 #[test]
@@ -414,6 +433,8 @@ extern "C" {
     fn timekeeper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/SettingsProbe.cpp.
     fn settings_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/Gatekeeper.cpp.
+    fn gatekeeper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -514,6 +535,56 @@ fn cpp_timers_call_back_and_rays_hit() {
     run(&mut app, 1.5);
     assert_eq!(tags(&mut app, keeper), ["After", "Beat3", "CancelledAtOnce", "EveryZeroRefused", "Waiting"]);
 
+}
+
+#[test]
+fn cpp_volumes_from_code_tell_what_comes_and_goes() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(gatekeeper_test_classes);
+    spawn_object(app.world_mut(), &floor());
+    let keeper = LevelObjectData::new("Gatekeeper", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Gatekeeper", &[]));
+    let keeper = spawn_object(app.world_mut(), &keeper);
+    let block = |name: &str, tag: &str, at: Vec3| LevelObjectData {
+        name: name.into(),
+        tags: if tag.is_empty() { vec![] } else { vec![tag.into()] },
+        ..solid(Shape::Cuboid { size: [0.3; 3] }, Transform::from_translation(at))
+    };
+    let away = |x: f32| Vec3::new(x, 1.0, 5.0);
+    let a = spawn_object(app.world_mut(), &block("A", "Thing", away(0.0)));
+    let b = spawn_object(app.world_mut(), &block("B", "Thing.Small", away(2.0)));
+    let plain = spawn_object(app.world_mut(), &block("Plain", "", Vec3::new(0.0, 1.0, 0.4)));
+    let tags = |app: &App, e: Entity| {
+        let mut tags = app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    let put = |app: &mut App, e: Entity, at: Vec3| app.world_mut().get_mut::<Transform>(e).unwrap().translation = at;
+    run(&mut app, 0.5);
+    assert!(app.world().get::<CollisionVolume>(keeper).is_some(), "physics.set_volume from C++");
+    assert!(tags(&app, keeper).is_empty() && tags(&app, plain).is_empty(), "only tagged Thing counts");
+
+    put(&mut app, a, Vec3::new(0.0, 1.0, -0.4));
+    run(&mut app, 0.2);
+    assert_eq!(tags(&app, a), ["Inside", "Thing"]);
+    assert_eq!(tags(&app, keeper), ["Count1", "Knows"]);
+
+    put(&mut app, a, away(0.0));
+    run(&mut app, 0.2);
+    assert_eq!(tags(&app, a), ["Thing"]);
+    assert_eq!(tags(&app, keeper), ["Count1", "Empty", "Knows", "Left"]);
+
+    // Two at once, told one at a time (Count1, then Count2): it takes its
+    // volume away, and both leave.
+    app.world_mut().get_mut::<ps2_engine::level::Tags>(keeper).unwrap().0.clear();
+    put(&mut app, a, Vec3::new(0.0, 1.0, -0.4));
+    put(&mut app, b, Vec3::new(0.4, 1.0, 0.0));
+    run(&mut app, 0.3);
+    assert_eq!(tags(&app, keeper), ["Count1", "Count2", "Empty", "Knows", "Left"]);
+    assert_eq!((tags(&app, a), tags(&app, b)), (vec!["Thing".to_string()], vec!["Thing.Small".to_string()]));
+    assert!(app.world().get::<CollisionVolume>(keeper).is_none(), "physics.remove_volume from C++");
+
+    stop(&mut app);
+    assert!(app.world().get::<CollisionVolume>(keeper).is_none(), "none in the level");
 }
 
 #[test]

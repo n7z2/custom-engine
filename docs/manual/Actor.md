@@ -183,3 +183,61 @@ fn on_move_done(&mut self, _ctx: &mut ActorContext, how: MoveEnd) {
 
 **Unity:** none (check `NavMeshAgent.remainingDistance`) · **Unreal:**
 `AAIController::OnMoveCompleted(RequestID, Result)`
+
+### on_overlap_begin
+
+**Syntax**
+```rust
+fn on_overlap_begin(&mut self, ctx: &mut ActorContext, other: Entity)
+```
+Something came into the [collision volume](ActorContext.md#collisionvolume) on
+this actor's object; `other` is that object (its root, as in the Outliner). What
+counts is set on the volume (anything solid but Static walls and floors, only
+characters, only a tag). It
+comes once a frame at most for each, after the characters move, and only while
+playing; what's already in the volume when play starts comes in too. When several
+come in at once, each is in [`physics.overlapping()`](ActorContext.md#physicsoverlapping-overlapping_of)
+by its own event; one removed by an earlier event never comes in. Only the
+class on the volume's object hears it: unlike Unreal, where both actors get
+`NotifyActorBeginOverlap`, the object that walked in isn't told (give it a volume
+of its own if it should be; volumes don't notice each other). In C++,
+`void on_overlap_begin(ps2::Entity other) override`.
+
+**Example**
+```rust
+// An event zone: the player walked in.
+fn on_overlap_begin(&mut self, ctx: &mut ActorContext, other: Entity) {
+    if Some(other) == ctx.world().player_pawn() {
+        if let Some(door) = ctx.world().find(&self.door) {
+            ctx.events().send(door, "close");
+        }
+    }
+}
+```
+
+**Unity:** `OnTriggerEnter` · **Unreal:** `AActor::NotifyActorBeginOverlap`
+(`OnActorBeginOverlap`; per component `OnComponentBeginOverlap`)
+
+### on_overlap_end
+
+**Syntax**
+```rust
+fn on_overlap_end(&mut self, ctx: &mut ActorContext, other: Entity)
+```
+Something left the volume: it moved out, it was removed
+([`world.despawn`](ActorContext.md#worlddespawn)), it stopped counting (its
+collision or tag), or the volume was taken away. Nothing comes when Play stops.
+In C++, `void on_overlap_end(ps2::Entity other) override`.
+
+**Example**
+```rust
+fn on_overlap_end(&mut self, ctx: &mut ActorContext, other: Entity) {
+    if ctx.physics().overlapping().is_empty() {
+        self.on = false; // the last one left
+    }
+    let _ = other;
+}
+```
+
+**Unity:** `OnTriggerExit` · **Unreal:** `AActor::NotifyActorEndOverlap`
+(`OnActorEndOverlap`; per component `OnComponentEndOverlap`)

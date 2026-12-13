@@ -25,6 +25,7 @@ mod attach;
 pub mod cpp;
 pub mod group;
 mod looking;
+mod overlaps;
 mod senses;
 mod timers;
 
@@ -46,6 +47,7 @@ pub struct ActorPlugin;
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         attach::build(app);
+        overlaps::build(app);
         senses::build(app);
         timers::build(app);
         app.init_resource::<ActorRegistry>()
@@ -57,6 +59,7 @@ impl Plugin for ActorPlugin {
                     PlaySet::Input,
                     PlaySet::Actors,
                     PlaySet::Movement,
+                    PlaySet::Overlaps,
                     PlaySet::Camera,
                 )
                     .chain()
@@ -116,6 +119,8 @@ pub enum PlaySet {
     Actors,
     /// Characters walk.
     Movement,
+    /// What is in each collision volume: `on_overlap_begin` and `on_overlap_end`.
+    Overlaps,
     Camera,
 }
 
@@ -158,6 +163,13 @@ pub trait Actor:
     /// A move from `ctx.nav().move_to` ended: arrived, blocked or stopped. For
     /// classes built on [`Character`](crate::character::Character). Unreal: `AAIController::OnMoveCompleted`.
     fn on_move_done(&mut self, ctx: &mut ActorContext, how: MoveEnd) {}
+    /// Something came into the collision volume on this actor's object
+    /// ([`CollisionVolume`](crate::volume::CollisionVolume)): `other` is that
+    /// object. Unreal: `AActor::NotifyActorBeginOverlap`.
+    fn on_overlap_begin(&mut self, ctx: &mut ActorContext, other: Entity) {}
+    /// Something left the volume, or was removed while in it. Unreal:
+    /// `AActor::NotifyActorEndOverlap`.
+    fn on_overlap_end(&mut self, ctx: &mut ActorContext, other: Entity) {}
 }
 
 /// The class attached to a level object, and the fields that differ from the
@@ -421,6 +433,10 @@ pub(crate) enum Call<'a> {
     Tick(f32),
     End,
     MoveDone(MoveEnd),
+    /// Something came into its collision volume.
+    OverlapBegin(Entity),
+    /// Something left its collision volume.
+    OverlapEnd(Entity),
     /// A timer of its own ran out, with the Rust function it calls (none for C++).
     Timer(TimerHandle, Option<&'a (dyn std::any::Any + Send + Sync)>),
 }
@@ -455,6 +471,8 @@ fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
         Call::Tick(dt) => actor.on_tick(ctx, dt),
         Call::End => actor.on_end(ctx),
         Call::MoveDone(how) => actor.on_move_done(ctx, how),
+        Call::OverlapBegin(other) => actor.on_overlap_begin(ctx, other),
+        Call::OverlapEnd(other) => actor.on_overlap_end(ctx, other),
         Call::Timer(_, function) => {
             if let Some(function) = function.and_then(|f| f.downcast_ref::<TimerFunction<T>>()) {
                 function(actor, ctx);

@@ -24,7 +24,7 @@ so a class you write shows up in the editor after a rebuild.
 | `SetTimer`, `ClearTimer`, `FTimerHandle`; custom events | `timers.after(seconds, fn)`, `timers.every`, `timers.cancel(handle)`, `TimerHandle`; `events.send(...)`, `on_event` |
 | `SpawnActor`, `Destroy` | `world.spawn(...)` (Rust only for now), `world.despawn(...)` |
 | `AddMovementInput`, AI `MoveToLocation` / `MoveToActor`, `OnMoveCompleted` | `motion.add_input(...)`, `nav.move_to(...)` / `nav.move_to_object(...)`, `on_move_done(how)` |
-| Trigger Volume | an Empty with the class `EventZone` |
+| Trigger Volume, Box Collision | an object with a Collision Volume (Details) and a class with `on_overlap_begin` / `on_overlap_end`, such as the Apartment's `EventZone` |
 | Level blueprint | `EventZone`s that send events to objects by name or tag |
 
 Rust has no class inheritance. A class is *built on* others instead: a `Stalker`
@@ -103,6 +103,7 @@ each function with its syntax, an example and its Unreal equivalent:
 | `components.get::<C>(e)`, `components.get_mut::<C>(e)` | another object's components, or your own (Rust) |
 | `physics.cast_ray(start, end, ignore)` | the first solid thing on a line: what the player looks at (from `camera.view_point()`) (Unreal `LineTraceSingleByChannel`) |
 | `physics.overlap_box(...)`, `physics.set_collision_enabled(e, on)` | what's in a box; collision on and off |
+| `physics.set_volume(e, volume)`, `physics.overlapping()`, `on_overlap_begin(other)` / `on_overlap_end(other)` | collision volumes: what comes in and goes out (Unity `OnTriggerEnter`, Unreal `NotifyActorBeginOverlap`, `GetOverlappingActors`) |
 | `camera.view_point()`, `camera.object()` | the player's view |
 | `sound.play(some_sound)` | play a sound here, once |
 | `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level |

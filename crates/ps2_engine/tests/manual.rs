@@ -73,6 +73,44 @@ impl Actor for Example {
         let at = Transform::from_translation(ctx.transform().location() + Vec3::X);
         let ghost = ctx.world().spawn(&LevelObjectData::new("Ghost", at, kind));
         self.spawned = Some(ghost);
+
+        // ActorContext.md: CollisionVolume, physics.set_volume (it reaches the floor)
+        let volume = CollisionVolume { only_pawns: true, ..CollisionVolume::cuboid(Vec3::new(1.0, 1.35, 1.75)) };
+        let volume = volume.at(Vec3::Y);
+        assert!(volume.only_pawns && volume.offset == [0.0, 1.0, 0.0]);
+        let me = ctx.me();
+        ctx.physics().set_volume(me, CollisionVolume::cuboid(Vec3::new(0.3, 1.0, 0.05)).at(Vec3::new(-0.1, 0.0, 0.0)));
+    }
+
+    // Actor.md: on_overlap_begin
+    fn on_overlap_begin(&mut self, ctx: &mut ActorContext, other: Entity) {
+        if Some(other) == ctx.world().player_pawn() {
+            if let Some(door) = ctx.world().find(&self.door) {
+                ctx.events().send(door, "close");
+            }
+        }
+        self.events.push("overlap begin".into());
+        // ActorContext.md: physics.overlapping, is_overlapping
+        assert!(ctx.physics().is_overlapping(other));
+        if !ctx.physics().overlapping().is_empty() {
+            let me = ctx.me();
+            assert_eq!(ctx.physics().overlapping_of(me), [other]);
+        }
+        if let Some(player) = ctx.world().player_pawn() {
+            let _inside = ctx.physics().is_overlapping(player);
+        }
+        // ActorContext.md: physics.remove_volume
+        let me = ctx.me();
+        ctx.physics().remove_volume(me);
+    }
+
+    // Actor.md: on_overlap_end
+    fn on_overlap_end(&mut self, ctx: &mut ActorContext, other: Entity) {
+        if ctx.physics().overlapping().is_empty() {
+            self.on = false; // the last one left
+        }
+        let _ = other;
+        self.events.push("overlap end".into());
     }
 
     fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32) {
@@ -284,6 +322,8 @@ fn the_manual_examples_work() {
     assert_eq!(world.get::<Example>(example).unwrap().flickers, 2, "timers.every() until cancelled");
     assert!(events.iter().any(|e| e == "floor"), "physics.cast_ray() found the floor: {events:?}");
     assert!(events.iter().any(|e| e == "move Stopped"), "nav.stop() ended the move: {events:?}");
+    let overlaps: Vec<_> = events.iter().filter(|e| e.starts_with("overlap")).collect();
+    assert_eq!(overlaps, ["overlap begin", "overlap end"], "the floor in its volume, until it was taken away");
     assert_eq!(world.get::<Character>(example).unwrap().walk_speed, 4.0, "components().get_mut changed it");
     let ghosts = world
         .query::<(&Name, Has<bevy::ecs::entity_disabling::Disabled>)>()
