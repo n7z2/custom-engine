@@ -23,6 +23,7 @@ mod details;
 mod gizmo;
 mod history;
 mod outliner;
+mod references;
 mod screenshot;
 mod selection;
 mod sound_ui;

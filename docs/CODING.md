@@ -166,9 +166,12 @@ prefabs: objects with all their settings. Any other layout works.
 
 - Add files in Windows Explorer; they show up when you come back to the editor.
 - Make a prefab: right-click an object or folder in the Outliner > **Save as asset**.
-- Move and rename in the Content Browser, not in Explorer: levels refer to
-  assets by path and only the editor corrects them. Paths written in Rust code
-  have to be changed by hand.
+- Move (drag onto a folder), rename (F2), duplicate (Ctrl+D) and delete (Delete)
+  in the Content Browser, not in Explorer: levels, prefabs and widgets refer to
+  assets by path and only the editor corrects them. Deleting shows what uses it
+  first (Unreal's Delete Assets window): **Replace References** puts another asset
+  in its place, **Force Delete** leaves them without it. Paths written in Rust or
+  C++ code (a class's defaults) are listed there but have to be changed by hand.
 - `levels` and `sequences` have to stay where they are.
 - A `.gltf` and the files next to it only move together, as a folder. A `.glb`
   moves alone.

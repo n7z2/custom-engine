@@ -519,6 +519,7 @@ fn panel(
     parts: &dyn Fn(Entity) -> Vec<Item>,
     selected: &mut Selection,
     editing: bool,
+    keys: bool,
 ) -> Option<Action> {
     let mut view = View {
         items,
@@ -619,7 +620,7 @@ fn panel(
     };
     ui.label(egui::RichText::new(text).size(11.5).color(theme::TEXT_DIM));
 
-    if editing && !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F2)) {
+    if editing && keys && !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F2)) {
         if let Some(item) = items.iter().find(|i| Some(i.entity) == selected.main() && i.in_level) {
             outliner.renaming = Some((Node::Object(item.entity), item.name.clone()));
         } else if let Some(folder) = outliner.folder.clone() {
@@ -705,9 +706,11 @@ pub fn ui_outliner(
 
     let state = &mut *state;
     let mut action = None;
+    // F2 is the Content Browser's while it has the keys.
+    let keys = !state.content.has_keys();
     egui::SidePanel::left("outliner").default_width(270.0).min_width(180.0).resizable(true).show(ctx, |ui| {
         action =
-            panel(ui, &mut state.outliner, &items, &folders, &parts, &mut state.selected, editing);
+            panel(ui, &mut state.outliner, &items, &folders, &parts, &mut state.selected, editing, keys);
     });
     if let Some(action) = action {
         commands.queue(move |world: &mut World| apply(world, action));
@@ -1002,7 +1005,7 @@ mod tests {
             let mut action = None;
             let output = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let new = panel(ui, outliner, items, folders, &|_| vec![], selected, true);
+                    let new = panel(ui, outliner, items, folders, &|_| vec![], selected, true, true);
                     action = new.or(action.take());
                 });
             });

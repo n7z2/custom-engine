@@ -190,7 +190,9 @@ files showing up when the window comes back, New folder.
       and prefabs using it are updated
 - [ ] Right-click menu as Unreal's: Edit, Rename, Duplicate, Delete, Show in
       Explorer, Copy path, Reference Viewer, Size Map; on folders: New folder,
-      Import here, Delete, Show in Explorer
+      Import here, Delete, Show in Explorer (built; Import here and Reference
+      Viewer are greyed out until their own items below, Size Map greyed out)
+      (these three lines: built and tested, only the check by eye is left)
 - [ ] Import: the Import button, dropping files on the window, Reimport
 - [ ] Undo for all of the above, where files allow it
 - [ ] Filters as Unreal's (by kind, recently opened, unused), favourites, collections

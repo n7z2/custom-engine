@@ -2,7 +2,8 @@
 //!
 //! Assets can live in any folder. Objects refer to them by path, so moving or
 //! renaming here also corrects the saved levels, the open one and undo steps.
-//! (Doing it in Windows Explorer doesn't.)
+//! (Doing it in Windows Explorer doesn't.) Deleting first shows what uses it, as
+//! Unreal's Delete Assets window, with Force Delete and Replace References.
 
 use std::{collections::HashSet, path::Path};
 
@@ -19,6 +20,7 @@ use crate::{
     camera::EditorCamera,
     history::EditorHistory,
     outliner::add_objects,
+    references::{self, is_in, Referencer},
     sound_ui::listen_to_file,
     theme::{self, icons, Row},
     thumbs::{Picture, Thumbnails},
@@ -113,6 +115,21 @@ pub struct Content {
     open: HashSet<String>,
     /// The name being typed for a new folder (`None`) or an existing path.
     naming: Option<(Option<String>, String)>,
+    /// The Delete Assets window, when it's open.
+    deleting: Option<Deleting>,
+    /// It was clicked last, so it has the keys (Delete), as a panel in Unreal.
+    focused: bool,
+}
+
+/// The Delete Assets window: what's to go and what uses it.
+pub struct Deleting {
+    /// The file or folder chosen.
+    path: String,
+    /// The files that go: that one, or all in the folder.
+    files: Vec<String>,
+    users: Vec<Referencer>,
+    /// What to put in its place (Replace References), once chosen.
+    replacement: Option<String>,
 }
 
 impl Default for Content {
@@ -129,6 +146,8 @@ impl Default for Content {
             scroll_to_selected: false,
             open: HashSet::from([String::new()]),
             naming: None,
+            deleting: None,
+            focused: false,
         }
     }
 }
@@ -139,7 +158,13 @@ enum Action {
     /// Ask for the name of a new folder in this one.
     AskFolder(String),
     NewFolder(String),
+    /// Open the Delete Assets window for a file or folder.
     Delete(String),
+    /// Delete it, putting `replace_with` where it's used, or leaving what
+    /// uses it without it (Force Delete).
+    ConfirmDelete { path: String, replace_with: Option<String> },
+    /// Copy a file beside it, then rename the copy.
+    Duplicate(String),
     Move { from: String, to: String },
     Place(String),
     PlaceAnimated(String),
@@ -149,6 +174,10 @@ enum Action {
     OpenWidget(String),
     /// Make a new, empty widget in this folder and open it.
     NewWidget(String),
+    /// Open Windows Explorer there, with the file chosen.
+    ShowInExplorer(String),
+    /// Put the file's whole path on the disk in the clipboard.
+    CopyFilePath(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +250,16 @@ impl Content {
         self.selected = Some(path.to_owned());
         self.scroll_to_selected = true;
         self.scanned = false;
+    }
+
+    /// It was clicked last, so its keys (Delete) aren't the level's.
+    pub fn has_keys(&self) -> bool {
+        self.focused
+    }
+
+    /// Something else was clicked, or it was hidden.
+    pub fn lose_keys(&mut self) {
+        self.focused = false;
     }
 
     pub fn folder_for_new_files(&self) -> String {
@@ -310,38 +349,39 @@ fn create_folder(root: &Path, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Only empty ones, so nothing in use can disappear.
-fn delete_folder(root: &Path, path: &str) -> Result<(), String> {
-    if is_fixed(path) {
-        return Err(format!("The engine needs {path}"));
+/// Deletes a file, or a folder with all in it. With `replace_with`, what used
+/// it uses that instead (Unreal's Replace References); otherwise what used it
+/// is left without it (Force Delete). Ask first with [`references::referencers`].
+/// Returns how many files were corrected.
+fn delete_on_disk(root: &Path, path: &str, replace_with: Option<&str>) -> Result<usize, String> {
+    if path.is_empty() || FIXED.contains(&path) {
+        return Err(format!("The engine needs {}", shown_name(path, None)));
     }
-    let dir = root.join(path);
-    let mut entries = std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten();
-    if entries.any(|entry| entry.file_name() != ".gitkeep") {
-        return Err(format!("{path} isn't empty"));
+    let target = root.join(path);
+    if !target.exists() {
+        return Err(format!("{path} isn't there any more"));
     }
-    let _ = std::fs::remove_file(dir.join(".gitkeep"));
-    std::fs::remove_dir(&dir).map_err(|e| format!("Can't delete {path}: {e}"))
+    let corrected = match replace_with {
+        Some(_) if target.is_dir() => return Err("Replace References works on one asset".into()),
+        Some(to) if !root.join(to).is_file() || to == path => return Err(format!("{to} isn't there")),
+        Some(to) => references::retarget_on_disk(root, path, to)?,
+        None => Vec::new(),
+    };
+    // Correct first: if that fails, nothing is lost.
+    for (file, text) in &corrected {
+        std::fs::write(file, text).map_err(|e| format!("Nothing deleted, can't correct {}: {e}", file.display()))?;
+    }
+    if target.is_dir() {
+        std::fs::remove_dir_all(&target)
+    } else {
+        std::fs::remove_file(&target)
+    }
+    .map_err(|e| format!("Can't delete {path}: {e}"))?;
+    Ok(corrected.len())
 }
 
-/// Levels and prefabs, which refer to other files.
-fn files_with_paths(dir: &Path) -> Vec<std::path::PathBuf> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if entry.path().is_dir() {
-            found.extend(files_with_paths(&entry.path()));
-        } else if matches!(
-            kind_of(&entry.file_name().to_string_lossy()),
-            ContentKind::Level | ContentKind::Prefab
-        ) {
-            found.push(entry.path());
-        }
-    }
-    found
-}
-
-/// Moves or renames a file or folder and corrects all saved levels. Returns how
-/// many levels that were.
+/// Moves or renames a file or folder and corrects the levels, prefabs and
+/// widgets that use it. Returns how many files that were.
 fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
     check_name(file_name(to))?;
     if is_fixed(from) || is_fixed(to) {
@@ -365,17 +405,7 @@ fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
     }
 
     // Prepare everything that can fail before touching a file.
-    let mut levels = Vec::new();
-    for path in files_with_paths(root) {
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| format!("Nothing moved, can't read {}: {e}", path.display()))?;
-        let corrected = text
-            .replace(&format!("\"{from}\""), &format!("\"{to}\""))
-            .replace(&format!("\"{from}/"), &format!("\"{to}/"));
-        if corrected != text {
-            levels.push((path, corrected));
-        }
-    }
+    let levels = references::retarget_on_disk(root, from, to).map_err(|e| format!("Nothing moved: {e}"))?;
     std::fs::rename(&source, &target).map_err(|e| format!("Can't move {from}: {e}"))?;
     for (path, text) in &levels {
         // It may be inside what just moved.
@@ -388,6 +418,81 @@ fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
             .map_err(|e| format!("Moved, but couldn't correct {}: {e}", path.display()))?;
     }
     Ok(levels.len())
+}
+
+/// A file's name and the ending that says what kind it is:
+/// `("sofa", ".glb")`, `("Hall", ".prefab.ron")`.
+fn split_ending(name: &str) -> (&str, &str) {
+    let lower = name.to_ascii_lowercase();
+    for ending in [LEVEL_EXTENSION, PREFAB_EXTENSION, WIDGET_EXTENSION] {
+        let ending = format!(".{ending}");
+        if lower.ends_with(&ending) && lower.len() > ending.len() {
+            return name.split_at(name.len() - ending.len());
+        }
+    }
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+/// Where a copy of `path` goes beside it, as Unreal names one: "sofa.glb" gives
+/// "sofa2.glb", "bed2.glb" gives "bed3.glb", or the next number that's free.
+fn copy_name(path: &str, taken: impl Fn(&str) -> bool) -> String {
+    let (stem, ending) = split_ending(file_name(path));
+    let base = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    let (base, number) = match stem[base.len()..].parse::<u64>() {
+        Ok(number) => (base, number),
+        Err(_) => (stem, 1),
+    };
+    (number + 1..)
+        .map(|n| join(parent(path), &format!("{base}{n}{ending}")))
+        .find(|copy| !taken(copy))
+        .unwrap_or_default()
+}
+
+/// Copies a file beside it (Unreal's Duplicate). What it names stays the same:
+/// a copy of a level uses the same models. Gives the copy's path.
+fn duplicate_on_disk(root: &Path, path: &str) -> Result<String, String> {
+    let source = root.join(path);
+    if !source.is_file() {
+        return Err(format!("Only files can be duplicated, {path} isn't one"));
+    }
+    let copy = copy_name(path, |copy| root.join(copy).exists());
+    std::fs::copy(&source, root.join(&copy)).map_err(|e| format!("Can't copy {path}: {e}"))?;
+    Ok(copy)
+}
+
+/// The whole path of something in `assets/` on the disk, as Windows writes it.
+fn disk_path(root: &Path, path: &str) -> String {
+    let full = root.join(path);
+    let full = std::path::absolute(&full).unwrap_or(full);
+    let text = full.to_string_lossy().into_owned();
+    if cfg!(windows) { text.replace('/', "\\") } else { text }
+}
+
+/// Opens the folder in Windows Explorer, with the file chosen in it.
+fn show_in_explorer(root: &Path, path: &str) -> Result<(), String> {
+    let full = disk_path(root, path);
+    let mut command;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command = std::process::Command::new("explorer");
+        // Explorer wants the quotes after the comma.
+        if root.join(path).is_file() {
+            command.raw_arg(format!("/select,\"{full}\""));
+        } else {
+            command.raw_arg(format!("\"{full}\""));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let folder = if root.join(path).is_file() { disk_path(root, parent(path)) } else { full };
+        command = std::process::Command::new("xdg-open");
+        command.arg(folder);
+    }
+    command.spawn().map(drop).map_err(|e| format!("Can't open the folder: {e}"))
 }
 
 /// Corrects the open level and the undo steps after [`move_asset`].
@@ -415,9 +520,61 @@ pub fn follow_move(world: &mut World, from: &str, to: &str) {
             actor.texts_mut().for_each(correct);
         }
     }
+    // Widgets on the screen, in World Settings.
+    if let Some(mut environment) = world.get_resource_mut::<Ps2Environment>() {
+        if environment.screen_widgets.iter().any(|w| after_move(w, from, to).is_some()) {
+            environment.screen_widgets.iter_mut().for_each(correct);
+        }
+    }
     if let Some(mut history) = world.get_resource_mut::<EditorHistory>() {
         history.for_each_object(|data| data.asset_paths_mut().into_iter().for_each(correct));
+        history.for_each_environment(|environment| environment.screen_widgets.iter_mut().for_each(correct));
     }
+}
+
+/// Opens the Delete Assets window for a file or folder, with what uses it.
+pub fn ask_delete(world: &mut World, path: String) {
+    let root = assets_root();
+    let open = references::open_level_file(world, &root);
+    let refused = if path.is_empty() || FIXED.contains(&path.as_str()) {
+        Some(format!("The engine needs {}", shown_name(&path, None)))
+    } else if open.as_deref().is_some_and(|open| is_in(open, &path)) {
+        Some(format!("{path} is the level that's open: open another one first"))
+    } else if !root.join(&path).exists() {
+        Some(format!("{path} isn't there any more"))
+    } else {
+        None
+    };
+    if let Some(refused) = refused {
+        world.resource_mut::<EditorState>().status = refused;
+        return;
+    }
+    let users = references::referencers(world, &root, &path);
+    let content = &mut world.resource_mut::<EditorState>().into_inner().content;
+    let files = if root.join(&path).is_dir() {
+        content.files.iter().filter(|f| is_in(&f.path, &path)).map(|f| f.path.clone()).collect()
+    } else {
+        vec![path.clone()]
+    };
+    content.deleting = Some(Deleting { path, files, users, replacement: None });
+}
+
+/// Deletes a file or folder after the Delete Assets window, in the files and
+/// in the open level.
+pub fn delete_asset(world: &mut World, path: &str, replace_with: Option<&str>) {
+    let result = delete_on_disk(&assets_root(), path, replace_with).map(|files| match replace_with {
+        Some(to) => {
+            let objects = references::retarget_open_level(world, path, to);
+            format!("Deleted {path}, {to} in its place (files corrected: {files}, objects in the open level: {objects})")
+        }
+        None => format!("Deleted {path}"),
+    });
+    let mut state = world.resource_mut::<EditorState>();
+    if result.is_ok() && state.content.selected.as_deref().is_some_and(|s| is_in(s, path)) {
+        state.content.selected = None;
+    }
+    state.content.scanned = false;
+    state.status = result.unwrap_or_else(|e| e);
 }
 
 // ---------------------------------------------------------------------------
@@ -488,68 +645,105 @@ fn handle(
         }
     }
     response.context_menu(|ui| {
-        let mut button = |ui: &mut egui::Ui, icon: &str, label: &str, hint: &str, then: Action| {
-            let mut response = ui.button(format!("{icon}  {label}"));
-            if !hint.is_empty() {
-                response = response.on_hover_text(hint);
-            }
+        // A line of the menu, with its keys on the right; "Not yet" if it's off.
+        let entry = |ui: &mut egui::Ui, icon: &str, label: &str, keys: &str, enabled: bool| {
+            let button = egui::Button::new(format!("{icon}  {label}")).shortcut_text(keys);
+            let response = ui.add_enabled(enabled, button).on_disabled_hover_text("Not yet");
             if response.clicked() {
-                action = Some(then);
                 ui.close_menu();
             }
+            response.clicked()
         };
         let own = || path.to_owned();
+        let removable = !path.is_empty() && !FIXED.contains(&path);
         if let Some(kind) = kind {
-            if kind == ContentKind::Sound {
-                button(ui, icons::PLAY, "Listen", "", Action::Listen(own()));
+            // What this kind of asset does, then Unreal's sections.
+            if kind == ContentKind::Sound && entry(ui, icons::PLAY, "Listen", "", true) {
+                action = Some(Action::Listen(own()));
             }
-            match kind {
-                ContentKind::Level => button(ui, icons::FOLDER_OPEN, "Open", "", Action::OpenLevel(own())),
-                ContentKind::Sequence => {
-                    button(ui, icons::FILM_STRIP, "Open in Sequencer", "", Action::OpenSequence(own()));
+            if kind.can_place() {
+                // In the middle of the view; or drag it there.
+                if entry(ui, icons::PLUS, "Place in the level", "", true) {
+                    action = Some(Action::Place(own()));
                 }
-                ContentKind::Widget => {
-                    button(ui, icons::LAYOUT, "Open in Widget Designer", "", Action::OpenWidget(own()));
-                }
-                _ if kind.can_place() => {
-                    let hint = "In the middle of the view. Or drag it there.";
-                    button(ui, icons::PLUS, "Place in the level", hint, Action::Place(own()));
-                }
-                _ => {}
             }
-            if kind == ContentKind::Model {
-                let hint = "A character or prop that plays its animations";
-                button(ui, icons::PERSON, "Place animated", hint, Action::PlaceAnimated(own()));
+            if kind == ContentKind::Model && entry(ui, icons::PERSON, "Place animated", "", true) {
+                action = Some(Action::PlaceAnimated(own()));
             }
-        } else if !is_fixed(path) {
-            button(ui, icons::FOLDER_PLUS, "New folder in it", "", Action::AskFolder(own()));
-            button(ui, icons::LAYOUT, "New widget in it", "", Action::NewWidget(own()));
-        }
-        if !movable {
-            return;
-        }
-        ui.separator();
-        if ui.button(format!("{}  Rename", icons::PENCIL_SIMPLE)).clicked() {
-            content.naming = Some((Some(path.to_owned()), file_name(path).to_owned()));
-            ui.close_menu();
-        }
-        ui.menu_button(format!("{}  Move to", icons::FOLDER), |ui| {
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                for target in std::iter::once(&String::new()).chain(&content.folders) {
-                    let name = if target.is_empty() { "Assets" } else { target };
-                    if !is_fixed(target) && ui.button(name).clicked() {
-                        action = into_folder(path, target);
-                        ui.close_menu();
-                    }
+            heading(ui, "COMMON");
+            let edit = match kind {
+                ContentKind::Level => Some((icons::FOLDER_OPEN, "Open Level", Action::OpenLevel(own()))),
+                ContentKind::Sequence => Some((icons::FILM_STRIP, "Edit...", Action::OpenSequence(own()))),
+                ContentKind::Widget => Some((icons::LAYOUT, "Edit...", Action::OpenWidget(own()))),
+                _ => None,
+            };
+            if let Some((icon, label, then)) = edit {
+                if entry(ui, icon, label, "", true) {
+                    action = Some(then);
                 }
-            });
-        });
-        if folder && ui.button(format!("{}  Delete empty folder", icons::TRASH)).clicked() {
-            action = Some(Action::Delete(path.to_owned()));
-            ui.close_menu();
+            }
+            if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", movable) {
+                content.naming = Some((Some(own()), file_name(path).to_owned()));
+            }
+            if entry(ui, icons::COPY, "Duplicate", "Ctrl+D", true) {
+                action = Some(Action::Duplicate(own()));
+            }
+            if entry(ui, icons::TRASH, "Delete", "Delete", true) {
+                action = Some(Action::Delete(own()));
+            }
+            heading(ui, "EXPLORE");
+            if entry(ui, icons::FOLDER_OPEN, "Show in Explorer", "", true) {
+                action = Some(Action::ShowInExplorer(own()));
+            }
+            heading(ui, "REFERENCES");
+            if entry(ui, icons::CLIPBOARD_TEXT, "Copy File Path", "", true) {
+                action = Some(Action::CopyFilePath(own()));
+            }
+            entry(ui, icons::GRAPH, "Reference Viewer...", "Alt+Shift+R", false);
+            entry(ui, icons::CHART_PIE, "Size Map...", "Alt+Shift+M", false);
+        } else {
+            heading(ui, "FOLDER");
+            let fixed = is_fixed(path);
+            if entry(ui, icons::FOLDER_PLUS, "New Folder", "", !fixed) {
+                action = Some(Action::AskFolder(own()));
+            }
+            if entry(ui, icons::LAYOUT, "New Widget", "", !fixed) {
+                action = Some(Action::NewWidget(own()));
+            }
+            entry(ui, icons::DOWNLOAD_SIMPLE, "Import here...", "", false);
+            if removable {
+                if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", movable) {
+                    content.naming = Some((Some(own()), file_name(path).to_owned()));
+                }
+                if entry(ui, icons::TRASH, "Delete", "Delete", true) {
+                    action = Some(Action::Delete(own()));
+                }
+            }
+            if movable {
+                ui.menu_button(format!("{}  Move to", icons::FOLDER), |ui| {
+                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        for target in std::iter::once(&String::new()).chain(&content.folders) {
+                            let name = if target.is_empty() { "Assets" } else { target };
+                            if !is_fixed(target) && ui.button(name).clicked() {
+                                action = into_folder(path, target);
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                });
+            }
+            heading(ui, "EXPLORE");
+            if entry(ui, icons::FOLDER_OPEN, "Show in Explorer", "", true) {
+                action = Some(Action::ShowInExplorer(own()));
+            }
         }
     });
     action
+}
+
+/// A section's name in a menu, as Unreal's.
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).small().strong().color(theme::TEXT_DIM));
 }
 
 fn folder_tree(ui: &mut egui::Ui, content: &mut Content, at: &str, depth: usize) -> Option<Action> {
@@ -697,19 +891,115 @@ fn naming_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
     };
     // Keep the ending, which says what kind of file it is.
     let is_file = content.files.iter().any(|f| f.path == from);
-    let ending = if from.ends_with(&format!(".{PREFAB_EXTENSION}")) {
-        Some(format!(".{PREFAB_EXTENSION}"))
-    } else if from.ends_with(&format!(".{WIDGET_EXTENSION}")) {
-        Some(format!(".{WIDGET_EXTENSION}"))
-    } else {
-        file_name(&from).rsplit_once('.').map(|(_, ending)| format!(".{ending}"))
-    };
-    let name = match ending {
-        Some(ending) if is_file && !name.ends_with(&ending) => format!("{name}{ending}"),
-        _ => name.to_owned(),
+    let ending = split_ending(file_name(&from)).1;
+    let name = match is_file && !name.ends_with(ending) {
+        true => format!("{name}{ending}"),
+        false => name.to_owned(),
     };
     let to = join(parent(&from), &name);
     (to != from).then_some(Action::Move { from, to })
+}
+
+/// Unreal's Delete Assets window: what's to go, what uses it, and Delete, or
+/// Replace References and Force Delete.
+fn delete_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
+    let Content { deleting, files, .. } = content;
+    let state = deleting.as_mut()?;
+    let one_file = state.files.len() == 1 && state.files[0] == state.path;
+    let kind = kind_of(file_name(&state.path));
+    let can_replace = one_file && state.users.iter().any(Referencer::can_replace);
+    let (mut open, mut chosen) = (true, None);
+    egui::Window::new("Delete Assets")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(420.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, |ui| {
+            heading(ui, "PENDING DELETED ASSETS");
+            egui::ScrollArea::vertical().id_salt("pending").max_height(110.0).show(ui, |ui| {
+                if state.files.is_empty() {
+                    ui.weak(format!("{} (an empty folder)", state.path));
+                }
+                for file in &state.files {
+                    let kind = kind_of(file_name(file));
+                    ui.label(format!("{}  {file}", kind.icon()));
+                }
+            });
+            ui.separator();
+            if state.users.is_empty() {
+                ui.label("No assets reference the assets being deleted.");
+            } else {
+                heading(ui, "ASSET REFERENCERS");
+                egui::ScrollArea::vertical().id_salt("referencers").max_height(150.0).show(ui, |ui| {
+                    for user in &state.users {
+                        let (name, about) = references::describe(user);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(name).strong());
+                            ui.weak(about);
+                        });
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Force Delete leaves what uses it without it: an object loses its model, \
+                         sound or texture.",
+                    )
+                    .color(theme::TEXT_DIM),
+                );
+                if can_replace {
+                    ui.horizontal(|ui| {
+                        ui.label("Replace with");
+                        let shown = state.replacement.as_deref().unwrap_or("Choose an asset...");
+                        egui::ComboBox::from_id_salt("replacement")
+                            .selected_text(shown)
+                            .width(260.0)
+                            .show_ui(ui, |ui| {
+                                for file in files.iter().filter(|f| f.kind == kind && f.path != state.path) {
+                                    let on = state.replacement.as_ref() == Some(&file.path);
+                                    if ui.radio(on, &file.path).clicked() {
+                                        state.replacement = Some(file.path.clone());
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                    });
+                }
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let confirm = |replace_with| Action::ConfirmDelete { path: state.path.clone(), replace_with };
+                if state.users.is_empty() {
+                    if ui.button("Delete").clicked() {
+                        chosen = Some(Some(confirm(None)));
+                    }
+                } else {
+                    let replace = egui::Button::new("Replace References");
+                    let hint = if can_replace {
+                        "What uses it uses the asset chosen above instead"
+                    } else {
+                        "Only for one file, used by levels, prefabs or widgets"
+                    };
+                    let enabled = can_replace && state.replacement.is_some();
+                    if ui.add_enabled(enabled, replace).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+                        chosen = Some(Some(confirm(state.replacement.clone())));
+                    }
+                    if ui.button("Force Delete").clicked() {
+                        chosen = Some(Some(confirm(None)));
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    chosen = Some(None);
+                }
+            });
+        });
+    if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        chosen = Some(None);
+    }
+    let action = chosen?;
+    *deleting = None;
+    action
 }
 
 /// Assets > Meshes > Kitchen
@@ -742,7 +1032,8 @@ fn breadcrumbs(ui: &mut egui::Ui, content: &mut Content) -> Option<Action> {
 }
 
 fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pictures) -> Option<Action> {
-    let mut action = naming_window(ui.ctx(), content);
+    let area = ui.max_rect();
+    let mut action = naming_window(ui.ctx(), content).or(delete_window(ui.ctx(), content));
     ui.horizontal(|ui| {
         let allowed = editing && !is_fixed(&content.folder);
         let button = egui::Button::new(format!("{}  New folder", icons::FOLDER_PLUS));
@@ -861,7 +1152,39 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
             content.scroll_to_selected = false;
         });
     });
-    action
+    focus_and_keys(ui, content, area, editing).or(action)
+}
+
+/// Clicking in it gives it the keys, clicking elsewhere (the level, the
+/// Outliner) takes them away, as Unreal's panels. With them: Delete, F2 to
+/// rename and Ctrl+D to duplicate what's chosen.
+fn focus_and_keys(ui: &egui::Ui, content: &mut Content, area: egui::Rect, editing: bool) -> Option<Action> {
+    let ctx = ui.ctx();
+    let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+    if let Some(at) = pressed {
+        // Its own menus and windows float above it and don't count.
+        let floating = ctx.layer_id_at(at).is_some_and(|layer| layer.order != egui::Order::Background);
+        if !floating {
+            content.focused = area.contains(at);
+        }
+    }
+    let busy = content.naming.is_some() || content.deleting.is_some() || ctx.wants_keyboard_input();
+    if !content.focused || !editing || busy {
+        return None;
+    }
+    let path = content.selected.clone()?;
+    let key = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+    if key(egui::Modifiers::NONE, egui::Key::Delete) {
+        return Some(Action::Delete(path));
+    }
+    let is_file = content.files.iter().any(|f| f.path == path);
+    if key(egui::Modifiers::COMMAND, egui::Key::D) && is_file {
+        return Some(Action::Duplicate(path));
+    }
+    if key(egui::Modifiers::NONE, egui::Key::F2) && !is_fixed(&path) {
+        content.naming = Some((Some(path.clone()), file_name(&path).to_owned()));
+    }
+    None
 }
 
 pub fn content_browser(
@@ -884,6 +1207,8 @@ pub fn content_browser(
         Action::NewFolder(_)
         | Action::NewWidget(_)
         | Action::Delete(_)
+        | Action::ConfirmDelete { .. }
+        | Action::Duplicate(_)
         | Action::Move { .. }
         | Action::Place(_)
         | Action::PlaceAnimated(_)
@@ -904,7 +1229,29 @@ pub fn content_browser(
             state.content.show(parent(&path));
             format!("Created {path}")
         }),
-        Action::Delete(path) => delete_folder(&root, &path).map(|()| format!("Deleted {path}")),
+        Action::Delete(path) => {
+            commands.queue(move |world: &mut World| ask_delete(world, path));
+            return;
+        }
+        Action::ConfirmDelete { path, replace_with } => {
+            commands.queue(move |world: &mut World| delete_asset(world, &path, replace_with.as_deref()));
+            return;
+        }
+        Action::Duplicate(path) => duplicate_on_disk(&root, &path).map(|copy| {
+            state.content.reveal(&copy);
+            // Named straight away, as in Unreal.
+            if !is_fixed(&copy) {
+                state.content.naming = Some((Some(copy.clone()), file_name(&copy).to_owned()));
+            }
+            format!("Duplicated {path} as {copy}")
+        }),
+        Action::ShowInExplorer(path) => show_in_explorer(&root, &path).map(|()| format!("Showing {path}")),
+        Action::CopyFilePath(path) => {
+            let full = disk_path(&root, &path);
+            ui.ctx().copy_text(full.clone());
+            state.status = format!("Copied {full}");
+            return;
+        }
         Action::Move { from, to } => move_asset(&root, &from, &to).map(|count| {
             if let Some(folder) = after_move(&state.content.folder, &from, &to) {
                 state.content.folder = folder;
@@ -1173,11 +1520,67 @@ mod tests {
         }
         assert_eq!(level(&root), before);
         assert!(move_asset(&root, "gltf", "Kitchen/gltf").is_ok());
-        assert!(delete_folder(&root, "Kitchen").is_err(), "not empty");
         create_folder(&root, "New").unwrap();
         assert!(create_folder(&root, "New").is_err(), "exists");
-        delete_folder(&root, "New").unwrap();
-        assert!(!root.join("New").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn delete_with_force_or_replace_references() {
+        let root = assets("delete");
+        let users = references::referencers_on_disk(&root, "models/sofa.glb");
+        assert_eq!(users, [("levels/A.level.ron".to_owned(), 1)]);
+        assert_eq!(references::referencers_on_disk(&root, "models").len(), 1, "what's in a folder");
+        assert!(references::referencers_on_disk(&root, "Kitchen").is_empty());
+
+        // Refused, and nothing changes.
+        let before = level(&root);
+        for (path, replace_with) in [
+            ("", None),
+            ("levels", None),
+            ("models/missing.glb", None),
+            ("models", Some("models/sofa2.glb")),         // a folder can't be replaced
+            ("models/sofa.glb", Some("models/other.glb")), // not there
+            ("models/sofa.glb", Some("models/sofa.glb")),
+        ] {
+            assert!(delete_on_disk(&root, path, replace_with).is_err(), "{path} {replace_with:?}");
+        }
+        assert_eq!(level(&root), before);
+        assert!(root.join("models/sofa.glb").exists());
+
+        // Replace References: what used it uses the other one.
+        assert_eq!(delete_on_disk(&root, "models/sofa.glb", Some("models/sofa2.glb")), Ok(1));
+        assert!(!root.join("models/sofa.glb").exists());
+        let expected = r#"a: "models/sofa2.glb", b: "models/sofa2.glb", c: "other/models/sofa.glb""#;
+        assert_eq!(level(&root), expected);
+        // Force Delete: what used it is left as it was.
+        assert_eq!(delete_on_disk(&root, "models/sofa2.glb", None), Ok(0));
+        assert_eq!(level(&root), expected);
+        // A folder with all in it.
+        assert_eq!(delete_on_disk(&root, "gltf", None), Ok(0));
+        assert!(!root.join("gltf").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn duplicate_names_the_copy_as_unreal() {
+        assert_eq!(split_ending("sofa.glb"), ("sofa", ".glb"));
+        assert_eq!(split_ending("Hall.prefab.ron"), ("Hall", ".prefab.ron"));
+        assert_eq!(split_ending("A.level.ron"), ("A", ".level.ron"));
+        assert_eq!(split_ending("README"), ("README", ""));
+        let free = |_: &str| false;
+        assert_eq!(copy_name("models/sofa.glb", free), "models/sofa2.glb");
+        assert_eq!(copy_name("bed9.png", free), "bed10.png");
+        assert_eq!(copy_name("Hall.prefab.ron", free), "Hall2.prefab.ron");
+        assert_eq!(copy_name("a.png", |p| ["a2.png", "a3.png"].contains(&p)), "a4.png");
+
+        let root = assets("duplicate");
+        assert_eq!(duplicate_on_disk(&root, "models/sofa.glb"), Ok("models/sofa3.glb".to_owned()));
+        assert_eq!(std::fs::read_to_string(root.join("models/sofa3.glb")).unwrap(), "x");
+        assert_eq!(duplicate_on_disk(&root, "levels/A.level.ron"), Ok("levels/A2.level.ron".to_owned()));
+        assert_eq!(std::fs::read_to_string(root.join("levels/A2.level.ron")).unwrap(), level(&root));
+        assert!(duplicate_on_disk(&root, "models").is_err(), "not a folder");
+        assert!(duplicate_on_disk(&root, "models/missing.glb").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1207,6 +1610,13 @@ mod tests {
         assert_eq!(world.get::<Footsteps>(object).unwrap().0, "Shared/Audio/Wood");
         let mut actor = world.get_mut::<ActorData>(object).unwrap();
         assert_eq!(actor.texts_mut().next().unwrap(), "Shared/Audio/Open");
+
+        // Widgets on the screen, in World Settings.
+        let widgets = vec!["UI/hud.widget.ron".to_owned(), "UI2/a.widget.ron".to_owned()];
+        world.insert_resource(Ps2Environment { screen_widgets: widgets, ..default() });
+        follow_move(&mut world, "UI", "Screens");
+        let moved = &world.resource::<Ps2Environment>().screen_widgets;
+        assert_eq!(moved, &["Screens/hud.widget.ron", "UI2/a.widget.ron"]);
     }
 
     /// Draws the panel; returns what the user did and where each text is.
@@ -1309,5 +1719,103 @@ mod tests {
         let expected = Action::Move { from: "models/sofa.glb".into(), to: "Kitchen/sofa.glb".into() };
         assert_eq!(action, Some(expected));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    #[test]
+    fn keys_once_clicked() {
+        let root = assets("keys");
+        let mut content = Content::default();
+        content.scan(&root);
+        content.folder = "models".into();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let texts = (0..3).map(|_| frame(&ctx, &mut content, vec![]).1).last().unwrap();
+        let sofa = texts.iter().find(|(t, _)| t == "Sofa").unwrap().1;
+        let none = egui::Modifiers::NONE;
+
+        // Not clicked yet: the keys are the level's.
+        content.selected = Some("models/sofa.glb".into());
+        assert_eq!(frame(&ctx, &mut content, vec![key(egui::Key::Delete, none)]).0, None);
+        assert!(!content.has_keys());
+
+        let click = |pressed| egui::Event::PointerButton {
+            pos: sofa,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: none,
+        };
+        frame(&ctx, &mut content, vec![egui::Event::PointerMoved(sofa)]);
+        frame(&ctx, &mut content, vec![click(true)]);
+        frame(&ctx, &mut content, vec![click(false)]);
+        assert!(content.has_keys());
+        let sofa = || "models/sofa.glb".to_owned();
+        let (action, _) = frame(&ctx, &mut content, vec![key(egui::Key::Delete, none)]);
+        assert_eq!(action, Some(Action::Delete(sofa())));
+        let (action, _) = frame(&ctx, &mut content, vec![key(egui::Key::D, egui::Modifiers::COMMAND)]);
+        assert_eq!(action, Some(Action::Duplicate(sofa())));
+        frame(&ctx, &mut content, vec![key(egui::Key::F2, none)]);
+        assert_eq!(content.naming, Some((Some(sofa()), "sofa.glb".to_owned())));
+        content.naming = None;
+        content.lose_keys();
+        assert_eq!(frame(&ctx, &mut content, vec![key(egui::Key::Delete, none)]).0, None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn delete_assets_window() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut content = Content::default();
+        content.files = ["models/sofa.glb", "models/bed.glb"]
+            .map(|path| ContentEntry { path: path.into(), kind: ContentKind::Model })
+            .to_vec();
+        content.scanned = true;
+        let used = Referencer::File { path: "levels/A.level.ron".into(), uses: 2 };
+        let ask = |users: Vec<Referencer>| Deleting {
+            path: "models/sofa.glb".into(),
+            files: vec!["models/sofa.glb".into()],
+            users,
+            replacement: None,
+        };
+        // Clicks the button with this text; gives what that did.
+        let press = |content: &mut Content, text: &str| {
+            let texts = (0..3).map(|_| frame(&ctx, content, vec![]).1).last().unwrap();
+            let Some(&(_, at)) = texts.iter().find(|(t, _)| t == text) else { return Err(texts) };
+            let click = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: default(),
+            };
+            frame(&ctx, content, vec![egui::Event::PointerMoved(at)]);
+            frame(&ctx, content, vec![click(true)]);
+            Ok(frame(&ctx, content, vec![click(false)]).0)
+        };
+
+        content.deleting = Some(ask(vec![]));
+        let confirm = |replace_with: Option<&str>| Action::ConfirmDelete {
+            path: "models/sofa.glb".into(),
+            replace_with: replace_with.map(str::to_owned),
+        };
+        assert_eq!(press(&mut content, "Delete").unwrap(), Some(confirm(None)));
+        assert!(content.deleting.is_none(), "closed");
+
+        content.deleting = Some(ask(vec![used.clone()]));
+        assert!(press(&mut content, "Delete").is_err(), "only Force Delete when it's used");
+        assert_eq!(press(&mut content, "Force Delete").unwrap(), Some(confirm(None)));
+
+        // Replace References needs an asset chosen first.
+        content.deleting = Some(ask(vec![used.clone()]));
+        assert_eq!(press(&mut content, "Replace References").unwrap(), None);
+        content.deleting.as_mut().unwrap().replacement = Some("models/bed.glb".into());
+        assert_eq!(press(&mut content, "Replace References").unwrap(), Some(confirm(Some("models/bed.glb"))));
+
+        content.deleting = Some(ask(vec![used]));
+        assert_eq!(press(&mut content, "Cancel").unwrap(), None);
+        assert!(content.deleting.is_none());
     }
 }

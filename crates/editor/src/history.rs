@@ -163,6 +163,43 @@ impl EditorHistory {
             baseline.objects.values_mut().for_each(change);
         }
     }
+
+    /// Changes every remembered World Settings, without that becoming a step.
+    pub fn for_each_environment(&mut self, mut change: impl FnMut(&mut EnvironmentData)) {
+        for step in self.undo.iter_mut().chain(&mut self.redo) {
+            if let Some(Change { before, after }) = &mut step.environment {
+                change(before);
+                change(after);
+            }
+        }
+        if let Some(baseline) = &mut self.baseline {
+            change(&mut baseline.environment);
+        }
+    }
+}
+
+/// Builds an object again from `data` where [`apply_object`] can't change it in
+/// place (another model file), keeping its undo steps and its place in the
+/// Outliner. Gives the new entity.
+pub fn rebuild_object(world: &mut World, entity: Entity, data: &LevelObjectData) -> Entity {
+    let id = world.get::<HistoryId>(entity).copied();
+    let order = world.get::<ListOrder>(entity).copied();
+    world.entity_mut(entity).despawn();
+    if let Some(mut state) = world.get_resource_mut::<EditorState>() {
+        state.selected.remove(entity);
+    }
+    let new = spawn_object(world, data);
+    if let Some(id) = id {
+        world.entity_mut(new).insert(id);
+    }
+    if let Some(order) = order {
+        world.entity_mut(new).insert(order);
+    }
+    // A fresh mesh has no baked lighting yet.
+    if let (true, Some(mut bake)) = (data.static_geometry, world.get_resource_mut::<BakeCountdown>()) {
+        bake.0 = Some(3);
+    }
+    new
 }
 
 fn read_input(

@@ -554,6 +554,9 @@ pub fn ui_bottom_panel(
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)) {
         state.bottom_hidden = !state.bottom_hidden;
     }
+    if state.bottom_hidden {
+        state.content.lose_keys();
+    }
     egui::TopBottomPanel::bottom("bottom_panel")
         .resizable(true)
         .default_height(290.0)
@@ -579,6 +582,9 @@ pub fn ui_bottom_panel(
             });
             ui.separator();
             let tab = state.bottom_tab;
+            if tab != BottomTab::Content {
+                state.content.lose_keys();
+            }
             match tab {
                 BottomTab::Content => {
                     content_browser(
