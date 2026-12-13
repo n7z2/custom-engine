@@ -3,6 +3,9 @@
 Goal: the 10 minute game in [FEATURE_COMPLETE.md](../FEATURE_COMPLETE.md), on a
 friend's computer.
 
+Rule 13: the engine gives pause, level loading, saving values, settings storage and
+the build; the menus, what is saved and when are written in the game.
+
 ## 1. Around the game
 - [ ] Main menu, pause, quit
 - [ ] Settings: volumes (the groups exist), mouse, resolution, brightness

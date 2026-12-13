@@ -143,3 +143,43 @@ the build and tests then run on Windows. What's never used is WSL2's own Linux
 `cargo`: a result from Linux doesn't say the engine works where it runs. If the
 Windows toolchain can't be reached, say the tests weren't run rather than running
 them on Linux.
+
+## 13. The engine gives building blocks; games make the mechanics
+
+Game mechanics are game code in the game's own folder (the Apartment's in
+`test_level/src`, in C++), never built into the engine. That covers picking up,
+inspecting, inventory, keys and locks, doors, notes, a flashlight, stamina, health,
+hiding, what E does and what the screen says about it, how a monster hunts, menus.
+The engine gives general functions that these, and many other mechanics nobody has
+thought of yet, are built from, like Unreal gives line traces, attachments, tags and
+widgets but no inventory.
+
+- **The test for an engine function:** would a game without this mechanic still use
+  it? `look_ray`, `attach`, `add_tag`, `show_widget`, `set_light`, `save_value` pass;
+  `pick_up`, `add_to_inventory`, `unlock_door`, `drain_stamina` don't, and are
+  written in the game instead.
+- **Named for what they do, not what they were made for:** `attach(child, to)`, not
+  `hold_item`; `make_noise(at, range)`, not `alert_monsters`.
+- **A roadmap item that names a mechanic** ("Player 2: pick up, inventory, keys")
+  means two parts: the general engine functions it needs (each in Rust and C++, in
+  the manual, tested, rule 8 and 11), then the mechanic itself built in `test_level/`
+  from them, as one example of what they can make. The mechanic's code never moves
+  into the engine afterwards.
+- **No mechanic runs by itself:** the engine doesn't read gameplay keys or decide
+  what happens in a game on its own. Character movement (walk, run, jump, steps,
+  collide) is a building block, like Unreal's Character Movement; which key does what
+  is the game's.
+- **Engine plugins stay general:** a plugin per module (rule 2) is for things like
+  physics, sound, widgets, characters, never for one mechanic.
+- What was built into the engine before this rule and isn't general is listed in the
+  roadmap ("Mechanics out of the engine") and moved to `test_level/`.
+
+| Mechanic (game code) | Built from (engine) |
+|---|---|
+| Use with E, the prompt | `look_ray`, tags, `send`, `key_just_pressed`, a screen widget with `set_text` |
+| Pick up, inspect | `attach` to the view, `set_solid`, `set_visible`, physics on and off |
+| Inventory, keys | the game's own data, tags, widgets, saved values |
+| Flashlight | a light attached to the view, `set_light`, a key |
+| Notes, subtitles | `show_widget`, `set_text`, `set_image` |
+| A monster that hears and hunts | `make_noise` and hearing, `can_see`, `walk_to` with paths, timers |
+| Menus, pause | widgets, time scale, `load_level`, `quit` |

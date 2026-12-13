@@ -13,11 +13,14 @@ Goal: something that hunts you believably.
 ## 2. Finding the way
 - [ ] Navigation mesh made from the level, shown in the editor
 - [ ] Walk around obstacles, open doors
-## 3. Senses
+Rule 13: the engine gives characters ways to move, see and hear; how a monster
+behaves is the game's own class (the Apartment's `Stalker`).
+
+## 3. Senses (engine)
 - [x] Line of sight, being looked at
 - [ ] View cone, light and crouching make a difference
 - [ ] Hearing (with [SOUND.md](SOUND.md) step 5)
-## 4. Behaviour
+## 4. Behaviour (game code, in the Apartment)
 - [ ] Patrol between points placed in the editor
 - [ ] Suspicious, search, chase, lose you
 - [ ] Getting caught: death scene, back to checkpoint

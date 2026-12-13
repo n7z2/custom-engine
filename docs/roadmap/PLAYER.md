@@ -3,22 +3,35 @@
 Goal: walking around, using and carrying things feels as good as in the games in
 [FEATURE_COMPLETE.md](../FEATURE_COMPLETE.md).
 
+Rule 13: every mechanic here (using, picking up, inventory, keys, stamina, hiding)
+is game code, written in the Apartment's C++ as an example. The engine only gets the
+general functions under **Engine**, each in Rust and C++ and usable for many other
+things. **Game** lists what the Apartment builds from them.
+
 ## 1. Seeing what you can use
-- [x] "E: open" prompt with a text per class (`Actor::prompt`), crosshair
-- [ ] Change the text per object in Details
-- [ ] Outline or glint on things you can use
+- [x] "E: open" prompt with a text per class (`Actor::prompt`), crosshair. *Built into
+      the engine before rule 13; moved to game code in ROADMAP item 8*
+- [ ] Engine: `look_ray`, tags, screen widgets with `set_text` (see
+      [GAME_CODE.md](GAME_CODE.md) 1 and 3, [UI.md](UI.md))
+- [ ] Game: the Apartment's E, prompt and crosshair, chosen by the tag of what the
+      player looks at; the text per object a field of its class
+- [ ] Engine: an outline or glint on any object, `set_outline(e, colour)`. Game:
+      shown on what can be used
 ## 2. Picking up
-- [ ] Pick up, turn around and look at, put back
-- [ ] Carry and throw physics props
-- [ ] Inventory: item assets with name, picture and model
-- [ ] Keys for locked doors, batteries for the flashlight
-- [ ] Notes and diary
+- [ ] Engine: `attach(child, to)` and objects held in front of the view, `set_solid`,
+      `set_visible`, physics on and off from code, forces
+- [ ] Engine: data files a game defines for itself (an item's name, picture and
+      model), read from code; a 3D object shown inside a widget
+- [ ] Game: pick up, turn around and look at, put back
+- [ ] Game: carry and throw physics props
+- [ ] Game: inventory, keys for locked doors, batteries for the flashlight
+- [ ] Game: notes and diary, from widgets
 ## 3. Body
-- [x] Walk, run, jump, steps, slopes, first and third person
-- [ ] Crouch and lean
-- [ ] Head bob, landing dip, all adjustable and possible to turn off
-- [ ] Stamina
-- [ ] Hiding places: under the bed, in the wardrobe
-- [ ] Ladders, ledge grab
+- [x] Engine: walk, run, jump, steps, slopes, first and third person
+- [ ] Engine: change a character's height from code (crouch), move the view from
+      code (lean, head bob, landing dip), movement modes (climbing for ladders,
+      hanging from a ledge)
+- [ ] Game: crouch and lean, head bob (adjustable, can be turned off), stamina,
+      hiding places (under the bed, in the wardrobe), ladders, ledge grab
 ## 4. Other devices
-- [ ] Controller, key bindings
+- [ ] Engine: controller and key bindings, as input actions ([GAME_CODE.md](GAME_CODE.md) 4)

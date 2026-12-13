@@ -34,7 +34,7 @@ placed sound, on a floor, or in a field of a class.
 ## 2. More that makes sound
 - [ ] Landing, jumping, and crouching quietly (with crouch)
 - [ ] Physics props: hit sounds by how hard, scraping
-- [ ] Flashlight click, tape and other pick-ups (with picking up)
+- [ ] Flashlight click, tape and other pick-ups: chosen in the game's classes (rule 13)
 - [ ] Surface presets: one asset with footsteps, hits and scrapes per material
 - [ ] Sound on any object without placing a second one
 - [ ] Sound of a video on its TV
@@ -52,7 +52,8 @@ placed sound, on a floor, or in a field of a class.
 - [ ] Heartbeat and breathing by stamina and fear
 
 ## 5. Gameplay
-- [ ] Monsters hear: steps, doors and thrown things make noise with a range
+- [ ] Noise: `make_noise(at, range)` and footsteps, doors and hits making it; a
+      class gets `on_noise(at, loudness)`. Game: the monster that listens (rule 13)
 - [ ] Phone, radio and tape player: a "small speaker" filter
 - [ ] Voice lines with subtitles
 

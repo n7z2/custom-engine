@@ -25,4 +25,5 @@ in the [manual](../manual/README.md).
 - [ ] Field tooltips in Details from the C++ comments
 - [ ] Editor: "New C++ class" makes the `.h` and `.cpp`, "Open in Visual Studio / VS Code"
 - [ ] Debugging guide: breakpoints in C++ with Visual Studio attached to the editor
-- [ ] Other components from C++: health, inventory and your own data shared between classes
+- [ ] Your own data shared between classes (a game's health or inventory, written
+      in the game, rule 13)

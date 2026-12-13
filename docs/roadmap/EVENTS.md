@@ -12,7 +12,8 @@ Goal: build a scare or a puzzle in the editor without code.
 - [ ] Only with an item, only after another event, only when not looking
 - [ ] Counters and story flags, saved with the game
 ## 3. Scares
-- [ ] Jumpscare class: animation, sound, camera shake, light
+- [ ] Jumpscare class in the Apartment (rule 13), from engine animation, sound,
+      camera shake and light functions
 - [ ] Anomalies (*Alternate Watch*): objects that change unseen, and reporting them
 ## 4. Story
 - [ ] Dialogue with choices, subtitles

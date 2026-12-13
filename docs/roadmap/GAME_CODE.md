@@ -8,6 +8,10 @@ gets a line in [CODING.md](../CODING.md) with the Unity and Unreal name next to 
 Everything goes through `ActorContext` (`ctx.`) unless it says otherwise, and every
 function gets its C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
 
+Every function here is general (rule 13): it isn't made for one mechanic, and a game
+without that mechanic would still use it. Mechanics (picking up, inventory, what E
+does, notes) are written by the game from these, never added to the engine.
+
 ## 1. Finding and changing objects
 - [x] `find("Name")`, `player()`, `get` / `get_mut`, `spawn(&data)`, `destroy(e)`
 - [x] Tags, like Unreal's actor tags: any number per object (`Pickup`, `Door`,
@@ -36,17 +40,20 @@ function gets its C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
       as a flat `Ps2Hit` struct
 - [ ] The player's look: `ctx.look_ray(max)`, the same ray from the eyes that E uses
       now, giving the object hit (its root, not a collider), where, and its tags
-- [ ] Using things by tag: game code decides what the player does with what they
-      look at, from its tags (`Pickup` picks up, `Door` opens, `Readable` shows a
-      note), the prompt text included. A player class (or the `Game` class) does it,
-      and a setting turns off the engine's own E → `interact`, which stays the
-      default. The Apartment's E done this way in C++
+- [ ] Using things by tag, in game code only (rule 13): the engine's own E →
+      `interact`, `Actor::interact` / `prompt` and the built-in prompt and crosshair
+      go. The Apartment's C++ class on the Player does it: what it looks at
+      (`look_ray`) and its tags decide what E does (`Door`: sends it "use";
+      `Pickup`: held in front of the view, following it, until E again puts it
+      down), and a screen widget shows the prompt and crosshair. Engine functions
+      this needs: `look_ray`, `view_transform()` (where the player's view is and
+      faces, like `Camera.main.transform`), `set_solid(e, bool)`
 - [ ] `ctx.overlap_sphere(at, radius)`, `overlap_box` (`OverlapSphere`)
 - [ ] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`)
 - [ ] Callbacks: `on_hit(other, speed)`, `on_enter(other)`, `on_exit(other)` for
       solid and non-solid shapes (`OnCollisionEnter`, `OnTriggerEnter`, `OnActorBeginOverlap`)
 ## 4. Input
-- [x] `key_pressed(key)`, `key_just_pressed(key)`, `interact`
+- [x] `key_pressed(key)`, `key_just_pressed(key)`
 - [ ] Actions instead of keys: `ctx.action("Use")`, `ctx.axis("Move")`, keys and
       gamepad set in one place and changeable in the options menu (Unity Input System,
       Unreal Enhanced Input)
@@ -57,10 +64,13 @@ function gets its C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
       switching to a placed camera and back (`SetViewTargetWithBlend`)
 - [ ] Screen: `fade_out(seconds)`, `fade_in`, `flash(colour)`
 ## 6. Things on screen
-- [x] The "press E" text: `prompt()`
-- [ ] `ctx.show_text("It's locked.", seconds)`, subtitles with who speaks
-- [ ] `ctx.show_note(image_or_text)` for letters and notes, closed with E
-- [ ] Simple menus from code: list of choices, gives back what was picked
+Messages, subtitles, notes and menus are made by the game from widgets (rule 13);
+the engine only adds what widgets lack.
+- [x] `show_widget`, `hide_widget`, `set_text`
+- [ ] `set_image(widget, part, file)`, `set_visible_part`, colours and animations from code
+- [ ] Widgets that give back what was clicked, for menus made by the game
+- [ ] Game: "It's locked." text, subtitles with who speaks, notes closed with E,
+      written in the Apartment
 ## 7. Sound, light, animation
 - [x] `play_sound`, `start_sound`, `stop_sound`
 - [ ] `play_sound_at(sound, point)`, music: `play_music(file, fade)`, `stop_music`

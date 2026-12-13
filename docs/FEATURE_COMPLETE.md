@@ -9,6 +9,11 @@ behaviour in your game's own crate (like `test_level/`).
 to an ending, quit, and continue.** When that works, the engine is feature
 complete. Everything after it is polish.
 
+The list says what a game made with the engine can do. The mechanics in it
+(flashlight, inventory, keys, notes, hiding, menus) are written as game code in the
+game's own folder from general engine functions (rule 13), and the Apartment shows
+each one; none of them is built into the engine.
+
 ## The list
 
 **Make a place**

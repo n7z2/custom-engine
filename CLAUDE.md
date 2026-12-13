@@ -11,7 +11,9 @@ editor (`crates/editor`). See README.md for features and layout.
   level in its own `test_level/` folder that the engine never mentions; every game
   code function also callable from C++ (rule 11), the test level's classes being C++;
   built and tested only with the Windows toolchain (Windows `cargo.exe`, fine to start
-  from WSL2), never WSL2's Linux cargo (rule 12).
+  from WSL2), never WSL2's Linux cargo (rule 12); the engine only gives general
+  building blocks and every game mechanic (pick up, inventory, keys, flashlight,
+  what E does) is game code in `test_level/`, built from them (rule 13).
 - This is a long-term project. Each session does **one small task**: the
   next unticked item in `docs/ROADMAP.md`, or a part of one. Don't start
   extra features unasked.
