@@ -183,16 +183,15 @@ files showing up when the window comes back, New folder.
 - [x] Folder tree, path on top, search, only one kind, size of the pictures
 - [x] Drag into the level, onto the surface under the mouse
 - [x] New files show up when you come back to the window
-- [ ] **Delete** (Delete key and right-click) with Unreal's check: if a level,
+- [x] **Delete** (Delete key and right-click) with Unreal's check: if a level,
       prefab or class field uses it, a window lists where, with "Force delete" and
       "Replace references" (choose another asset in its place)
-- [ ] Rename (F2), duplicate (Ctrl+D), move by dragging onto a folder; the levels
+- [x] Rename (F2), duplicate (Ctrl+D), move by dragging onto a folder; the levels
       and prefabs using it are updated
-- [ ] Right-click menu as Unreal's: Edit, Rename, Duplicate, Delete, Show in
+- [x] Right-click menu as Unreal's: Edit, Rename, Duplicate, Delete, Show in
       Explorer, Copy path, Reference Viewer, Size Map; on folders: New folder,
-      Import here, Delete, Show in Explorer (built; Import here and Reference
-      Viewer are greyed out until their own items below, Size Map greyed out)
-      (these three lines: built and tested, only the check by eye is left)
+      Import here, Delete, Show in Explorer (Import here and Reference Viewer are
+      greyed out until their own items below; Size Map is greyed out)
 - [ ] Import: the Import button, dropping files on the window, Reimport
 - [ ] Undo for all of the above, where files allow it
 - [ ] Filters as Unreal's (by kind, recently opened, unused), favourites, collections

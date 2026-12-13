@@ -21,6 +21,11 @@
 //!   `--select "Lamp"` selects an object by name, `--open "Lights,Props"`
 //!   opens folders in the Outliner (all at frame 60).
 //!
+//! * `--asset-menu "Meshes/sofa.glb"` shows the right-click menu of a file or
+//!   folder in the Content Browser (opening its folder), and
+//!   `--delete-asset "Meshes/sofa.glb"` its Delete Assets window, with what uses
+//!   it (at frame 60). Nothing is deleted unless a button is clicked.
+//!
 //! Bevy captures a frame before egui draws the panels. So for the whole window,
 //! what egui is about to draw is copied to a second target, which is captured.
 
@@ -124,6 +129,8 @@ struct AutoScreenshot {
     folder: Option<String>,
     select: Option<String>,
     open: Option<String>,
+    asset_menu: Option<String>,
+    delete_asset: Option<String>,
 }
 
 impl AutoScreenshot {
@@ -140,6 +147,8 @@ impl AutoScreenshot {
             folder: value_after("--folder"),
             select: value_after("--select"),
             open: value_after("--open"),
+            asset_menu: value_after("--asset-menu"),
+            delete_asset: value_after("--delete-asset"),
             save_level: value_after("--save-level").map(PathBuf::from),
             pick: value_after("--pick").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
@@ -227,6 +236,14 @@ fn auto_screenshot(
             // Several: "Fridge,Sofa".
             let find = |name: &str| objects.iter().find(|(_, n)| n.as_str() == name.trim());
             state.selected.set(name.split(',').filter_map(find).map(|(e, _)| e));
+        }
+        if let Some(path) = &auto.asset_menu {
+            state.content.show(crate::content::parent(path));
+            state.content.open_menu(path);
+        }
+        if let Some(path) = auto.delete_asset.clone() {
+            state.content.show(crate::content::parent(&path));
+            commands.queue(move |world: &mut World| crate::content::ask_delete(world, path));
         }
         if let Some(path) = auto.save_level.clone() {
             levels.write(ps2_engine::prelude::LevelCommand::Save(path));

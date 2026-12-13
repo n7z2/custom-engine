@@ -119,6 +119,9 @@ pub struct Content {
     deleting: Option<Deleting>,
     /// It was clicked last, so it has the keys (Delete), as a panel in Unreal.
     focused: bool,
+    /// A file or folder whose right-click menu is shown without a right-click
+    /// (screenshots).
+    menu_open: Option<String>,
 }
 
 /// The Delete Assets window: what's to go and what uses it.
@@ -148,6 +151,7 @@ impl Default for Content {
             naming: None,
             deleting: None,
             focused: false,
+            menu_open: None,
         }
     }
 }
@@ -255,6 +259,13 @@ impl Content {
     /// It was clicked last, so its keys (Delete) aren't the level's.
     pub fn has_keys(&self) -> bool {
         self.focused
+    }
+
+    /// Shows the right-click menu of a file or folder in the folder on show,
+    /// as if it had been right-clicked (`--asset-menu`, for screenshots).
+    pub fn open_menu(&mut self, path: &str) {
+        self.selected = Some(path.to_owned());
+        self.menu_open = Some(path.to_owned());
     }
 
     /// Something else was clicked, or it was hidden.
@@ -645,104 +656,127 @@ fn handle(
         }
     }
     response.context_menu(|ui| {
-        // A line of the menu, with its keys on the right; "Not yet" if it's off.
-        let entry = |ui: &mut egui::Ui, icon: &str, label: &str, keys: &str, enabled: bool| {
-            let button = egui::Button::new(format!("{icon}  {label}")).shortcut_text(keys);
-            let response = ui.add_enabled(enabled, button).on_disabled_hover_text("Not yet");
-            if response.clicked() {
-                ui.close_menu();
+        action = menu(ui, content, path, kind).or(action.take());
+    });
+    action
+}
+
+/// The right-click menu shown without a right-click, for screenshots
+/// (`--asset-menu`), until something is clicked.
+fn forced_menu(ui: &egui::Ui, content: &mut Content, response: &egui::Response, path: &str, kind: Option<ContentKind>) -> Option<Action> {
+    if content.menu_open.as_deref() != Some(path) {
+        return None;
+    }
+    let ctx = ui.ctx().clone();
+    // Drawn as egui draws a right-click menu.
+    let shown = egui::Area::new(egui::Id::new("forced_asset_menu"))
+        .kind(egui::UiKind::Menu)
+        .order(egui::Order::Foreground)
+        .fixed_pos(response.rect.center())
+        .show(&ctx, |ui| {
+            theme::menu_style(ui.style_mut());
+            egui::Frame::menu(ui.style())
+                .show(ui, |ui| {
+                    let layout = egui::Layout::top_down_justified(egui::Align::LEFT);
+                    ui.with_layout(layout, |ui| menu(ui, content, path, kind)).inner
+                })
+                .inner
+        });
+    if shown.inner.is_some() || ctx.input(|i| i.pointer.any_pressed()) && !shown.response.hovered() {
+        content.menu_open = None;
+    }
+    shown.inner
+}
+
+/// The right-click menu of a file or folder, as Unreal's Content Browser.
+fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<ContentKind>) -> Option<Action> {
+    let mut action = None;
+    let movable = !path.is_empty() && !is_fixed(path);
+    // A line of the menu, as Unreal's.
+    let entry = |ui: &mut egui::Ui, icon: &str, label: &str, keys: &str, enabled: bool| {
+        theme::menu_row(ui, icon, label, keys, enabled).clicked()
+    };
+    ui.set_min_width(260.0);
+    let own = || path.to_owned();
+    let removable = !path.is_empty() && !FIXED.contains(&path);
+    if let Some(kind) = kind {
+        // What this kind of asset does, then Unreal's sections.
+        if kind == ContentKind::Sound || kind.can_place() {
+            heading(ui, "ASSET ACTIONS");
+        }
+        if kind == ContentKind::Sound && entry(ui, icons::PLAY, "Listen", "", true) {
+            action = Some(Action::Listen(own()));
+        }
+        if kind.can_place() {
+            // In the middle of the view; or drag it there.
+            if entry(ui, icons::PLUS, "Place in the level", "", true) {
+                action = Some(Action::Place(own()));
             }
-            response.clicked()
+        }
+        if kind == ContentKind::Model && entry(ui, icons::PERSON, "Place animated", "", true) {
+            action = Some(Action::PlaceAnimated(own()));
+        }
+        heading(ui, "COMMON");
+        let edit = match kind {
+            ContentKind::Level => Some((icons::FOLDER_OPEN, "Open Level", Action::OpenLevel(own()))),
+            ContentKind::Sequence => Some((icons::FILM_STRIP, "Edit...", Action::OpenSequence(own()))),
+            ContentKind::Widget => Some((icons::LAYOUT, "Edit...", Action::OpenWidget(own()))),
+            _ => None,
         };
-        let own = || path.to_owned();
-        let removable = !path.is_empty() && !FIXED.contains(&path);
-        if let Some(kind) = kind {
-            // What this kind of asset does, then Unreal's sections.
-            if kind == ContentKind::Sound && entry(ui, icons::PLAY, "Listen", "", true) {
-                action = Some(Action::Listen(own()));
+        if let Some((icon, label, then)) = edit {
+            if entry(ui, icon, label, "", true) {
+                action = Some(then);
             }
-            if kind.can_place() {
-                // In the middle of the view; or drag it there.
-                if entry(ui, icons::PLUS, "Place in the level", "", true) {
-                    action = Some(Action::Place(own()));
-                }
-            }
-            if kind == ContentKind::Model && entry(ui, icons::PERSON, "Place animated", "", true) {
-                action = Some(Action::PlaceAnimated(own()));
-            }
-            heading(ui, "COMMON");
-            let edit = match kind {
-                ContentKind::Level => Some((icons::FOLDER_OPEN, "Open Level", Action::OpenLevel(own()))),
-                ContentKind::Sequence => Some((icons::FILM_STRIP, "Edit...", Action::OpenSequence(own()))),
-                ContentKind::Widget => Some((icons::LAYOUT, "Edit...", Action::OpenWidget(own()))),
-                _ => None,
-            };
-            if let Some((icon, label, then)) = edit {
-                if entry(ui, icon, label, "", true) {
-                    action = Some(then);
-                }
-            }
+        }
+        if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", movable) {
+            content.naming = Some((Some(own()), file_name(path).to_owned()));
+        }
+        if entry(ui, icons::COPY, "Duplicate", "Ctrl+D", true) {
+            action = Some(Action::Duplicate(own()));
+        }
+        if entry(ui, icons::TRASH, "Delete", "Delete", true) {
+            action = Some(Action::Delete(own()));
+        }
+        heading(ui, "EXPLORE");
+        if entry(ui, icons::FOLDER_OPEN, "Show in Explorer", "", true) {
+            action = Some(Action::ShowInExplorer(own()));
+        }
+        heading(ui, "REFERENCES");
+        if entry(ui, icons::CLIPBOARD_TEXT, "Copy File Path", "", true) {
+            action = Some(Action::CopyFilePath(own()));
+        }
+        entry(ui, icons::GRAPH, "Reference Viewer...", "Alt+Shift+R", false);
+        entry(ui, icons::CHART_PIE, "Size Map...", "Alt+Shift+M", false);
+    } else {
+        heading(ui, "FOLDER");
+        let fixed = is_fixed(path);
+        if entry(ui, icons::FOLDER_PLUS, "New Folder", "", !fixed) {
+            action = Some(Action::AskFolder(own()));
+        }
+        if entry(ui, icons::LAYOUT, "New Widget", "", !fixed) {
+            action = Some(Action::NewWidget(own()));
+        }
+        entry(ui, icons::DOWNLOAD_SIMPLE, "Import here...", "", false);
+        if removable {
             if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", movable) {
                 content.naming = Some((Some(own()), file_name(path).to_owned()));
-            }
-            if entry(ui, icons::COPY, "Duplicate", "Ctrl+D", true) {
-                action = Some(Action::Duplicate(own()));
             }
             if entry(ui, icons::TRASH, "Delete", "Delete", true) {
                 action = Some(Action::Delete(own()));
             }
-            heading(ui, "EXPLORE");
-            if entry(ui, icons::FOLDER_OPEN, "Show in Explorer", "", true) {
-                action = Some(Action::ShowInExplorer(own()));
-            }
-            heading(ui, "REFERENCES");
-            if entry(ui, icons::CLIPBOARD_TEXT, "Copy File Path", "", true) {
-                action = Some(Action::CopyFilePath(own()));
-            }
-            entry(ui, icons::GRAPH, "Reference Viewer...", "Alt+Shift+R", false);
-            entry(ui, icons::CHART_PIE, "Size Map...", "Alt+Shift+M", false);
-        } else {
-            heading(ui, "FOLDER");
-            let fixed = is_fixed(path);
-            if entry(ui, icons::FOLDER_PLUS, "New Folder", "", !fixed) {
-                action = Some(Action::AskFolder(own()));
-            }
-            if entry(ui, icons::LAYOUT, "New Widget", "", !fixed) {
-                action = Some(Action::NewWidget(own()));
-            }
-            entry(ui, icons::DOWNLOAD_SIMPLE, "Import here...", "", false);
-            if removable {
-                if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", movable) {
-                    content.naming = Some((Some(own()), file_name(path).to_owned()));
-                }
-                if entry(ui, icons::TRASH, "Delete", "Delete", true) {
-                    action = Some(Action::Delete(own()));
-                }
-            }
-            if movable {
-                ui.menu_button(format!("{}  Move to", icons::FOLDER), |ui| {
-                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                        for target in std::iter::once(&String::new()).chain(&content.folders) {
-                            let name = if target.is_empty() { "Assets" } else { target };
-                            if !is_fixed(target) && ui.button(name).clicked() {
-                                action = into_folder(path, target);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                });
-            }
-            heading(ui, "EXPLORE");
-            if entry(ui, icons::FOLDER_OPEN, "Show in Explorer", "", true) {
-                action = Some(Action::ShowInExplorer(own()));
-            }
         }
-    });
+        // No "Move to", as in Unreal: drag it onto a folder.
+        heading(ui, "EXPLORE");
+        if entry(ui, icons::FOLDER_OPEN, "Show in Explorer", "", true) {
+            action = Some(Action::ShowInExplorer(own()));
+        }
+    }
     action
 }
 
 /// A section's name in a menu, as Unreal's.
 fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(3.0);
     ui.label(egui::RichText::new(text).small().strong().color(theme::TEXT_DIM));
 }
 
@@ -1136,6 +1170,7 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
                         if selected { response.scroll_to_me(None) } else { content.scroll_to_selected = true }
                     }
                     action = handle(ui, content, &response, path, kind).or(action.take());
+                    action = forced_menu(ui, content, &response, path, kind).or(action.take());
                     if response.double_clicked() {
                         action = match kind {
                             None => Some(Action::Show(path.clone())),
@@ -1763,6 +1798,65 @@ mod tests {
         content.lose_keys();
         assert_eq!(frame(&ctx, &mut content, vec![key(egui::Key::Delete, none)]).0, None);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn right_click_menus_shown_for_screenshots() {
+        let root = assets("menu");
+        let mut content = Content::default();
+        content.scan(&root);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let has = |texts: &[(String, egui::Pos2)], label: &str| texts.iter().any(|(t, _)| t.ends_with(label));
+
+        content.show("models");
+        content.open_menu("models/sofa.glb");
+        let texts = (0..3).map(|_| frame(&ctx, &mut content, vec![]).1).last().unwrap();
+        for label in ["ASSET ACTIONS", "Place in the level", "Place animated", "COMMON", "Rename", "Duplicate", "Delete", "EXPLORE", "Show in Explorer", "REFERENCES", "Copy File Path", "Reference Viewer...", "Size Map..."] {
+            assert!(has(&texts, label), "{label} in the file's menu: {texts:?}");
+        }
+        assert!(!has(&texts, "New Folder"));
+
+        content.show("");
+        content.open_menu("Kitchen");
+        let texts = (0..3).map(|_| frame(&ctx, &mut content, vec![]).1).last().unwrap();
+        for label in ["FOLDER", "New Folder", "Import here...", "Rename", "Delete", "Show in Explorer"] {
+            assert!(has(&texts, label), "{label} in the folder's menu: {texts:?}");
+        }
+        assert!(!has(&texts, "Move to"), "dragged, as in Unreal");
+        assert!(!has(&texts, "Duplicate"));
+
+        // A click elsewhere closes it.
+        let away = egui::pos2(1190.0, 390.0);
+        frame(&ctx, &mut content, vec![egui::Event::PointerMoved(away)]);
+        let click = egui::Event::PointerButton { pos: away, button: egui::PointerButton::Primary, pressed: true, modifiers: default() };
+        frame(&ctx, &mut content, vec![click]);
+        assert_eq!(content.menu_open, None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn menu_rows_are_as_wide_as_the_menu() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut widths = Vec::new();
+        for _ in 0..3 {
+            widths.clear();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::Area::new("menu".into()).show(ctx, |ui| {
+                    ui.set_min_width(260.0);
+                    ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                        for (icon, label, keys, on) in
+                            [(icons::PENCIL_SIMPLE, "Rename", "F2", true), (icons::GRAPH, "Reference Viewer...", "Alt+Shift+R", false)]
+                        {
+                            widths.push(theme::menu_row(ui, icon, label, keys, on).rect.width());
+                        }
+                    });
+                });
+            });
+        }
+        assert_eq!(widths[0], widths[1], "{widths:?}");
+        assert!(widths[0] >= 260.0, "{widths:?}");
     }
 
     #[test]

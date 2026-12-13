@@ -353,3 +353,55 @@ pub fn drag_label(ui: &egui::Ui, icon: &str, text: &str) {
             });
         });
 }
+
+/// A line of a right-click menu as Unreal's: as wide as the menu and lit across
+/// when hovered, the icon in a column on the left, the shortcut grey on the
+/// right. Greyed out with "Not yet" when it isn't `enabled`. Closes the menu
+/// when clicked.
+pub fn menu_row(ui: &mut egui::Ui, icon: &str, label: &str, shortcut: &str, enabled: bool) -> egui::Response {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let small = egui::FontId::proportional(font.size - 1.0);
+    let measure = |text: &str, font: &egui::FontId| {
+        ui.painter().layout_no_wrap(text.to_owned(), font.clone(), TEXT).size().x
+    };
+    const ICON_COLUMN: f32 = 28.0;
+    let wanted = ICON_COLUMN + measure(label, &font) + 28.0 + measure(shortcut, &small) + 8.0;
+    let width = if ui.is_sizing_pass() { wanted } else { ui.available_width().max(wanted) };
+    let height = ui.spacing().interact_size.y.max(24.0);
+    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), sense);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if ui.is_rect_visible(rect) {
+        let lit = enabled && response.hovered();
+        let (text, keys) = match (enabled, lit) {
+            (false, _) => (TEXT_DIM.gamma_multiply(0.55), TEXT_DIM.gamma_multiply(0.55)),
+            (true, true) => (Color32::WHITE, TEXT),
+            (true, false) => (TEXT, TEXT_DIM),
+        };
+        let painter = ui.painter();
+        if lit {
+            painter.rect_filled(rect, 3.0, BG_HOVER);
+        }
+        let middle = rect.center().y;
+        let icon_at = egui::pos2(rect.left() + ICON_COLUMN / 2.0, middle);
+        painter.text(icon_at, egui::Align2::CENTER_CENTER, icon, font.clone(), text);
+        let label_at = egui::pos2(rect.left() + ICON_COLUMN, middle);
+        painter.text(label_at, egui::Align2::LEFT_CENTER, label, font, text);
+        let keys_at = egui::pos2(rect.right() - 8.0, middle);
+        painter.text(keys_at, egui::Align2::RIGHT_CENTER, shortcut, small, keys);
+    }
+    let response = if enabled { response } else { response.on_hover_text("Not yet") };
+    if response.clicked() {
+        ui.close_menu();
+    }
+    response
+}
+
+/// The look egui gives its own menus, for a menu shown in an [`egui::Area`].
+pub fn menu_style(style: &mut egui::Style) {
+    style.spacing.button_padding = egui::vec2(2.0, 0.0);
+    style.visuals.widgets.active.bg_stroke = Stroke::NONE;
+    style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+    style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+}

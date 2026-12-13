@@ -5,7 +5,7 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
-## 2026-12-12: Session 38, Content Browser file work (roadmap item 12, built; not ticked)
+## 2026-12-12: Session 38, Content Browser file work (roadmap item 12)
 
 **Done** (editor only; no game-code functions, so no manual or C++ changes)
 - `references.rs`: Unreal's referencers. What uses an asset or folder: levels,
@@ -22,32 +22,49 @@ lines: what was done, what's broken or unverified, and the next step.
 - Duplicate (Ctrl+D, right-click) copies beside it as Unreal names copies (`sofa2.glb`,
   `bed9` gives `bed10`) and starts renaming it. F2 renames. Moving by dragging onto a
   folder already worked; now `.gltf` files and screen widgets are corrected too.
-- Right-click menus as Unreal's: kind actions, COMMON (Open Level / Edit..., Rename,
-  Duplicate, Delete), EXPLORE (Show in Explorer), REFERENCES (Copy File Path; Reference
-  Viewer and Size Map greyed out). Folders: FOLDER (New Folder, New Widget, Import
-  here greyed out, Rename, Delete, Move to), EXPLORE.
+- Right-click menus as Unreal's: ASSET ACTIONS (Listen, Place in the level, Place
+  animated), COMMON (Open Level / Edit..., Rename, Duplicate, Delete), EXPLORE (Show in
+  Explorer), REFERENCES (Copy File Path; Reference Viewer and Size Map greyed out).
+  Folders: FOLDER (New Folder, New Widget, Import here greyed out, Rename, Delete),
+  EXPLORE. Each line is `theme::menu_row`: as wide as the menu, lit across on hover,
+  icon in a column, shortcut grey on the right. The folders' "Move to" is gone, as in
+  Unreal: drag onto a folder (tree, tiles or path) instead.
 - The Content Browser takes the keys when clicked, as Unreal's panels. While it has
   them, all the level's shortcuts are off (Delete, Ctrl+D, F, End, H, Ctrl+H, Ctrl+A)
   and so is the Outliner's F2.
-- Tests: editor 52 (delete with force / replace, a `.gltf`'s %20 paths, duplicate names, keys once clicked,
-  the Delete Assets window's buttons, the open level retargeted, screen widgets
-  following a move), engine 113, test_level 18, manual 3.
+- Screenshot flags for the check by eye (`screenshot.rs`): `--asset-menu PATH` shows a
+  file's or folder's right-click menu without a right-click, `--delete-asset PATH`
+  opens its Delete Assets window with the real used-by lookup (both at frame 60;
+  nothing is deleted unless a button is clicked).
+- Tests (Windows cargo): editor 54 (delete with force / replace, a `.gltf`'s %20
+  paths, duplicate names, keys once clicked, the Delete Assets window's buttons, the
+  menus shown for screenshots, menu rows as wide as the menu, the open level
+  retargeted, screen widgets following a move), engine 113, test_level 18, manual 3.
 
-**Unverified** (why item 12 and its three EDITOR.md lines stay unticked, rule 5)
-- Nothing checked by eye: the Delete Assets window, the menus and the shortcuts were
-  only driven by egui tests, not seen. This session couldn't launch the editor. Show in Explorer and Copy File Path not tried
-  on Windows. Replace References on an open-level object whose model changes (rebuilt
-  with `rebuild_object`) isn't tested (needs the asset server).
+**Checked by eye** (pictures taken by the coordinator with the flags above, next to
+Unreal 5.8's Content Browser): the Delete Assets window for an unused asset
+(`screenshots/item12-delete-unused.png`) and for a used one with Asset Referencers,
+Replace References / Force Delete / Cancel (`screenshots/item12-delete-used.png`);
+the file menu (`screenshots/item12-file-menu.png`) and the folder menu
+(`screenshots/item12-folder-menu.png`). The first menu pictures showed narrow buttons
+with the shortcut right after the label and no header over the asset actions; fixed
+as above and photographed again.
+
+**Unverified**
+- The shortcuts (Delete, F2, Ctrl+D, focus) were only driven by egui tests, not by
+  hand. Show in Explorer and Copy File Path not tried on Windows. Replace References
+  on an open-level object whose model changes (rebuilt with `rebuild_object`) isn't
+  tested (needs the asset server).
 - Not undoable (EDITOR.md 6 "Undo for all of the above" is its own line).
 - Not in the Apartment (rule 4): it's editor file work, nothing in a level uses it.
-- `test_level/assets/NewWidget.widget.ron` and the `.claude/` changes are the user's,
-  left uncommitted. Not committed.
+- The `.claude/` changes are the user's, left uncommitted.
 
 **Next**
-- Finish roadmap item 12: screenshots (`--ui-screenshot`, a flag to open them if
-  needed) of the Delete Assets window, unused and used (Replace References / Force
-  Delete), and of the file and folder right-click menus; look at them, then tick it.
-- Then roadmap item 13: engine functions as Unreal's C++ API (rule 16).
+- Roadmap item 13: engine functions as Unreal's C++ API (rule 16).
+- To photograph the Content Browser again: run the Windows cargo.exe directly from WSL
+  (`run.cmd` splits paths with spaces), e.g.
+  `cargo.exe run -q -p test_level --bin apartment-editor -- --ui-screenshot screenshots/item12-file-menu.png --asset-menu "Meshes/Living Room/Living Room Furniture/sofa.glb"`;
+  `--delete-asset PATH` for the Delete Assets window.
 
 ---
 
