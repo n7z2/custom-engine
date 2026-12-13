@@ -57,6 +57,13 @@ fn position(app: &mut App, name: &str) -> Vec3 {
     found.unwrap().1.translation
 }
 
+/// Where it is in the world, also when it's attached to something.
+fn world_position(app: &mut App, name: &str) -> Vec3 {
+    let mut query = app.world_mut().query_filtered::<(&Name, &GlobalTransform), With<LevelObject>>();
+    let found = query.iter(app.world()).find(|(n, _)| n.as_str() == name);
+    found.unwrap().1.translation()
+}
+
 fn tap(app: &mut App, code: KeyCode) {
     key(app, code, ButtonState::Pressed);
     run(app, 0.05);
@@ -129,14 +136,15 @@ fn things_tagged_pickup_are_carried_in_front_of_the_view() {
     look_down(&mut app, 0.0);
     run(&mut app, 0.1);
     let in_front = eyes(&mut app) + Vec3::new(0.0, -0.2, -0.55);
-    assert!(position(&mut app, "Tape").distance(in_front) < 0.05, "held: {}", position(&mut app, "Tape"));
+    let held = world_position(&mut app, "Tape");
+    assert!(held.distance(in_front) < 0.05, "held: {held}");
     assert_eq!(prompt(&mut app), "", "nothing facing up to put it on");
 
     walk(&mut app, 0.5);
     let player_z = position(&mut app, "Player").z;
     assert!(player_z < -0.5, "walked forward, not stopped by the tape: {player_z}");
     let in_front = eyes(&mut app) + Vec3::new(0.0, -0.2, -0.55);
-    assert!(position(&mut app, "Tape").distance(in_front) < 0.1, "follows the view");
+    assert!(world_position(&mut app, "Tape").distance(in_front) < 0.01, "follows the view, the same frame");
 
     // Down on the floor in front.
     look_down(&mut app, -1.0);
@@ -144,12 +152,67 @@ fn things_tagged_pickup_are_carried_in_front_of_the_view() {
     assert_eq!(prompt(&mut app), "[E] Put down");
     tap(&mut app, KeyCode::KeyE);
     let down = position(&mut app, "Tape");
-    assert!(down.y.abs() < 0.05 && down.z < player_z - 0.5, "on the floor: {down}");
+    assert!((down.y - 0.07).abs() < 0.01 && down.z < player_z - 0.5, "on the floor: {down}");
     run(&mut app, 0.2);
     assert_eq!(prompt(&mut app), "[E] Pick up", "solid again, so the look finds it");
 
     stop(&mut app);
     assert_eq!(position(&mut app, "Tape"), Vec3::new(0.0, 1.6, -1.5));
+}
+
+#[test]
+fn nowhere_to_put_it_down_where_something_is() {
+    let mut app = app(&[floor(), player(Vec3::ZERO), pickup()]);
+    let player = {
+        let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
+        query.single(app.world()).unwrap()
+    };
+    let look_down = |app: &mut App, pitch: f32| app.world_mut().get_mut::<Pawn>(player).unwrap().pitch = pitch;
+    let eyes = app.world().get::<Character>(player).unwrap().eye_height;
+    look_down(&mut app, ((1.6 - eyes) / 1.5f32).atan());
+    run(&mut app, 0.1);
+    tap(&mut app, KeyCode::KeyE);
+    // A box on the floor, where the look meets it.
+    let mut block = solid(Shape::Cuboid { size: [0.6, 0.02, 0.6] }, Transform::from_xyz(0.0, 0.01, -1.0));
+    block.name = "Mat".into();
+    let mut post = solid(Shape::Cuboid { size: [0.05, 1.0, 0.05] }, Transform::from_xyz(0.1, 0.5, -1.0));
+    post.name = "Post".into();
+    spawn_object(app.world_mut(), &block);
+    let post = spawn_object(app.world_mut(), &post);
+    run(&mut app, 0.3);
+    look_down(&mut app, -(eyes / 0.95f32).atan());
+    run(&mut app, 0.1);
+    assert_eq!(prompt(&mut app), "", "a post stands where it would go");
+    app.world_mut().despawn(post);
+    run(&mut app, 0.2);
+    assert_eq!(prompt(&mut app), "[E] Put down", "room for it now");
+}
+
+#[test]
+fn door_waits_for_someone_in_its_way() {
+    let mut app = app(&[floor(), player(Vec3::ZERO), door(&[])]);
+    walk(&mut app, 0.6);
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    // Something where it swings back through.
+    let mut crate_ = solid(Shape::Cuboid { size: [0.3, 1.0, 0.3] }, Transform::from_xyz(-0.1, 0.5, -2.6));
+    crate_.name = "Crate".into();
+    let crate_ = spawn_object(app.world_mut(), &crate_);
+    run(&mut app, 0.3);
+    // Look right, at the open door, to close it.
+    let mut players = app.world_mut().query_filtered::<&mut Pawn, With<PlayerController>>();
+    players.single_mut(app.world_mut()).unwrap().yaw = -0.44;
+    run(&mut app, 0.1);
+    assert_eq!(prompt(&mut app), "[E] Close");
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    let held_open = position(&mut app, "Door");
+    assert!(held_open.z < -2.3, "still open, not swung through it: {held_open}");
+
+    app.world_mut().despawn(crate_);
+    run(&mut app, 1.5);
+    let (door, me) = (position(&mut app, "Door"), position(&mut app, "Player"));
+    assert!(door.distance(Vec3::new(0.0, 1.1, -2.0)) < 0.01, "shut once it's gone: {door} {me}");
 }
 
 #[test]
@@ -213,7 +276,7 @@ fn apartment_doors_and_things_have_tags() {
 }
 
 #[test]
-fn keypad_opens_its_door_with_the_right_code() {
+fn keypad_shows_the_code_and_unlocks_its_door() {
     use ps2_engine::widget::{WidgetEvent, WidgetFile, WidgetPlugin, WidgetSays};
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
     app.world_mut().spawn((Transform::default(), PlayerCamera));
@@ -233,12 +296,28 @@ fn keypad_opens_its_door_with_the_right_code() {
             run(app, 0.05);
         }
     };
-    press(&mut app, "1234");
+    let shown = |app: &mut App| {
+        use ps2_engine::widget::WidgetTexts;
+        let texts = app.world().get::<WidgetTexts>(widget).map(|t| t.0.clone()).unwrap_or_default();
+        texts.into_iter().find(|(part, _)| part == "Code").map(|(_, text)| text).unwrap_or_default()
+    };
+    press(&mut app, "12");
+    assert_eq!(shown(&mut app), "12", "what's typed shows");
+    press(&mut app, "34");
     run(&mut app, 1.0);
+    assert_eq!(shown(&mut app), "1234", "the wrong code stays until the next key");
     assert_eq!(position(&mut app, "Door").x, 0.0, "wrong code");
-    press(&mut app, "19*1999");
+    press(&mut app, "19*");
+    assert_eq!(shown(&mut app), "");
+    press(&mut app, "1999");
     run(&mut app, 1.0);
-    assert!(position(&mut app, "Door").x > 0.4, "unlocked and opened");
+    assert_eq!(position(&mut app, "Door").x, 0.0, "unlocked, not opened by itself");
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    assert!(position(&mut app, "Door").x > 0.4, "the player opens it");
+
+    stop(&mut app);
+    assert_eq!(app.world().get::<ps2_engine::widget::WidgetTexts>(widget), None, "typed code gone on Stop");
 }
 
 #[test]

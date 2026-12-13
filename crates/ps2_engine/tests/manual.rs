@@ -92,6 +92,17 @@ impl Actor for Example {
             ctx.add_tag(ghost, "Held");
             ctx.remove_tag(ghost, "Held");
         }
+        if let Some(bounds) = ctx.bounds_of(ctx.entity()) {
+            let _bottom = bounds.center.y - bounds.half_size.y;
+        }
+        // Room for a 30 cm box on the floor in front?
+        let spot = ctx.position() + Vec3::new(0.0, 0.16, -1.0);
+        let _free = ctx.overlap_box(spot, Vec3::splat(0.15), Quat::IDENTITY, &[]).is_empty();
+        if let (Some(held), Some(view)) = (self.spawned, ctx.view()) {
+            // Carried below the middle of the view, half a metre ahead.
+            ctx.attach(held, view, Transform::from_xyz(0.0, -0.2, -0.5));
+            ctx.detach(held);
+        }
     }
 
     fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {

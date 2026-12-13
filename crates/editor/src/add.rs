@@ -148,12 +148,18 @@ fn groups() -> Vec<Group> {
             zone("Hall Echo", SoundZone::hall()),
         ] },
         Group { name: "Characters", icon: icons::PERSON, items: vec![player, person] },
-        Group { name: "Gameplay", icon: icons::LIGHTNING, items: vec![
+        Group { name: "Helpers", icon: icons::CUBE_TRANSPARENT, items: vec![
             blocker,
             item("Empty", 0.0, ObjectKind::Empty, "Only a place, for game code"),
         ] },
+        // Filled from the game's classes in `add_menu`.
+        Group { name: CUSTOM_SCRIPTS, icon: icons::CODE, items: Vec::new() },
     ]
 }
+
+/// The game's own classes (its mechanics, made in game code): each is added as
+/// an Empty with the class attached. Nothing in it comes from the engine.
+const CUSTOM_SCRIPTS: &str = "Custom Scripts";
 
 /// From its middle to the floor it stands on.
 fn half_height(shape: &Shape) -> f32 {
@@ -201,10 +207,12 @@ pub fn add_menu(
                     add(ui, object);
                 }
             }
-            if group.name == "Gameplay" {
-                ui.separator();
+            if group.name == CUSTOM_SCRIPTS {
+                if classes.0.is_empty() {
+                    ui.weak("The game has no classes yet");
+                }
                 for class in classes.0.keys() {
-                    if entry(ui, icons::LIGHTNING, theme::kind::EVENT, class).clicked() {
+                    if entry(ui, icons::CODE, theme::kind::EVENT, class).clicked() {
                         let mut object = item(class, 0.0, ObjectKind::Empty, "").object;
                         object.actor = Some(ActorData::new(class));
                         add(ui, object);

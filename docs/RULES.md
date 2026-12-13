@@ -183,3 +183,21 @@ widgets but no inventory.
 | Notes, subtitles | `show_widget`, `set_text`, `set_image` |
 | A monster that hears and hunts | `make_noise` and hearing, `can_see`, `walk_to` with paths, timers |
 | Menus, pause | widgets, time scale, `load_level`, `quit` |
+
+## 14. Look at how big engines do it before adding an engine function
+
+When a mechanic needs something the engine doesn't have, first look at how
+established engines give it (Unreal first, then Unity and Godot) and add the general
+building block they offer, not something shaped like the mechanic. A door that
+mustn't swing through people needs Unreal's `BoxOverlapActors`, not a "door
+blocked" check; a carried thing needs `AttachToActor`, not `hold_item`; a keypad
+showing digits needs `SetText` on a widget, not a keypad feature.
+
+- Ask: which Unreal function or component would a developer reach for? Give ours the
+  same job and inputs, named for what it does (rule 13), with nothing in it about the
+  mechanic that asked for it.
+- Keep it as general as theirs: options a second game would need (what to ignore,
+  a rotation, a filter) go in from the start when they're cheap.
+- Its manual entry names the Unreal and Unity equivalents (rule 8), so people coming
+  from them find it.
+- If no big engine has such a function, that's a sign it belongs in game code.

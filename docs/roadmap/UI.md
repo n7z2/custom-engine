@@ -1,69 +1,57 @@
 # Widgets and screen effects
 
-Goal: like Unreal's UMG. Any game builds its own interface (menus, a camcorder's
-REC and clock, notes, health, subtitles) from engine building blocks, designed in
-the editor and saved as assets, and controlled from game code. The engine has no
-look of its own built in.
+Goal: any game builds its own interface (menus, a camcorder's REC and clock, notes,
+health, subtitles, a keypad's display) **from game code**, out of engine building
+blocks, like building UMG or Slate widgets in Unreal C++, or Unity's UI Toolkit from
+script. The engine has no look of its own built in.
 
-The first test: the VHS look moves out of the engine (`render/vhs.rs`) into the
-test level, built only with what this plan adds.
+**Changed (2026-12-12):** the first version was designed in an editor (the Widget
+Designer) and saved as `.widget.ron` files. It was hard to use (a text set to the
+centre stayed at the top left) and kept the interface away from the code that runs
+it. It is replaced: widgets are made and changed from code only, and the designer,
+widget files and their loading are removed. What was learnt stays: anchors,
+alignment, padding, pixel fonts, the PS2 look, and the three places a widget shows.
 
 Terms, as in Unreal:
-- **Screen space**: drawn flat over the player's view (Unreal: added to the viewport,
-  or a Widget Component in *Screen* space).
+- **Screen space**: drawn flat over the player's view (added to the viewport).
 - **World space**: a flat panel in the level that you can walk around, such as a
-  sign, a computer screen or a note on a wall (Unreal: Widget Component in *World*
+  sign, a computer screen or a keypad on a wall (a Widget Component in *World*
   space).
 - **On a camera**: drawn over a placed camera's picture, so it shows on the TVs
-  that show that camera (Unreal: a widget drawn into a render target).
+  that show that camera (a widget drawn into a render target).
 
-## 1. Building blocks
-- [x] Panels that hold others: canvas (free placement with anchors), horizontal and
-      vertical box, overlay (on top of each other), grid, scroll box
-      (`UCanvasPanel`, `UHorizontalBox`, `UOverlay`…). *A scroll bar to drag is still
-      to come; the wheel scrolls.*
-- [x] Elements: text, image, border (a box with an edge, background and round
-      corners), button, text box to type in, check box, slider, progress bar, spacer
-- [x] Layout: anchors, alignment, padding, size to content or fill, min and max size
-- [x] Looks: colours, pixel fonts from `assets/`, outline and shadow on text, the
-      PS2 look (low resolution, no smoothing) by default
-## 2. Widget assets and the designer
-- [x] `.widget.ron` files in `assets/`, made of the building blocks, each with a name
-      (Unreal: Widget Blueprint)
-- [x] Widget designer in the editor: the widget on a canvas, a palette to drag
-      elements from, a hierarchy, Details for the selected element, preview at the
-      game's resolution. *Not yet: dragging elements around in the picture itself
-      (they move by their offset in Details).*
-- [x] Widgets inside widgets (a "Battery" widget used in a "Camcorder" widget)
-- [x] Simple animations made in the designer: blink, fade, move, played from code
-      (Unreal: widget animations)
-## 3. Where widgets show
-- [x] Screen space: over the player's view, chosen in World Settings (`screen_widgets`)
-- [x] World space: a Widget object placed in the level, lit or glowing
-- [x] World space: looking at a placed widget and pressing E clicks its buttons. The
-      click reaches the class on the same object as `on_event("Clicked <part>", widget)`,
-      which C++ classes already get, so it needs no new C++ function
-- [x] On a camera: over a placed camera's picture
-- [x] In the editor: placed and previewed without pressing Play
-## 4. Game code
-- [x] `ctx.show_widget(&self.widget, WidgetSpace::Screen)` gives a handle;
-      `ctx.hide_widget(handle)` (`CreateWidget` + `AddToViewport`). *Only the
-      player's view so far; `WidgetSpace::Camera` to come*
-- [ ] Change parts by name: `ctx.set_text(handle, "Clock", "03:14:07")`, `set_image`,
-      `set_visible`, `set_colour`, `play_widget_animation` (UMG bindings). *`set_text`
-      done, in Rust and C++*
-- [ ] Events back from widgets: a button sends an event to the actor that showed it
-      (`OnClicked`)
-- [ ] A widget field in a class, chosen in Details, so no path is written in code
-- [ ] Manual pages for all of it (rule 8)
-- [ ] Every one in C++ in the same commit (rule 11). They're made to cross: a shown
-      widget is an entity (`u64`), parts are named by text, events arrive at
-      `on_event`. So `Ps2Api` gets `show_widget(ctx, path, space) -> u64`,
-      `hide_widget`, `set_widget_text(ctx, widget, part, text)`, `set_widget_visible`,
-      `set_widget_colour` (four floats), `play_widget_animation(ctx, widget, name)`,
-      and `ps2::Context` gets the same names as Rust. *`show_widget`, `hide_widget`
-      and `set_widget_text` done (API version 2)* The Bevy-level `ShownWidget`,
-      `WidgetPlayer` and `WidgetEvent` stay for Rust tools, not game code
+## 1. Building blocks, made from code
+- [ ] Elements: text, image, box (background, edge, round corners), button, progress
+      bar, spacer; panels that hold others: canvas (anchors), horizontal and vertical
+      box, overlay, grid (`UTextBlock`, `UImage`, `UBorder`, `UButton`, `UCanvasPanel`…)
+- [ ] Layout: anchors (centre really centres), alignment, offset, padding, size to
+      content, fill, fixed size, in pixels of a 480-line picture
+- [ ] Looks: colours, pixel fonts from `assets/`, outline and shadow on text, no
+      smoothing
+- [ ] Each element has a handle (an entity, `u64` in C++); children are added to a
+      parent: `ctx.add_text(parent, "Prompt", style)`, `ctx.add_box(parent, …)`,
+      `ctx.remove_widget(handle)` (`CreateWidget`, `AddChild`, `RemoveFromParent`)
+## 2. Where widgets show
+- [ ] Screen space: a root over the player's view (`ctx.screen_widget()`)
+- [ ] World space: a root on a panel in the level, lit or glowing; a level object
+      "Panel" (size, lines, glow) that game code fills
+- [ ] On a camera: a root over a placed camera's picture
+- [ ] Looking at a world-space button and pressing the game's use key clicks it; the
+      click reaches the class as `on_event("Clicked <name>", widget)`
+## 3. Changing them while playing
+- [ ] `set_text`, `set_colour`, `set_visible`, `set_image`, `set_layout` by handle,
+      or by name under a root (UMG bindings)
+- [ ] Simple animations from code: blink, fade, move over time
+- [ ] Events back: a button sends an event to the actor that made it (`OnClicked`)
+## 4. Removing the old designer, every function in C++
+- [ ] The Widget Designer, `.widget.ron` files, `WidgetLibrary` and the editor's
+      widget screens removed; World Settings' screen widgets and the cameras' widget
+      setting go too (game code shows them)
+- [ ] The Apartment rebuilt in C++: crosshair and prompt (Hands), keypad (Keypad),
+      camcorder and battery (Camcorder), CCTV overlay, the storage notice, the
+      options menu
+- [ ] Manual page "Widgets" rewritten for code (rule 8); every function in C++ in the
+      same commit (rule 11)
 ## 5. Screen effects (post-process materials)
 - [ ] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's
       picture (Unreal: post-process material)
@@ -71,9 +59,8 @@ Terms, as in Unreal:
       in the level (Unreal: Post Process Volume)
 - [ ] Settings changed from Details and from code: `ctx.set_effect_value(...)`
 - [ ] Hot reload: change the shader file, see it without restarting
-## 6. The engine's own interface as assets
-- [ ] The crosshair and "[E] Open" (`hud.rs`) become a default widget asset that a
-      game can replace
+## 6. The VHS look out of the engine
+- [x] The crosshair and "[E] Open" are the Apartment's own (its `Hands` class)
 - [ ] The VHS look rebuilt in `test_level/`: a post-process shader, a "Camcorder"
-      widget and a class that runs the clock. `render/vhs.rs` and the `vhs` setting
+      widget made from code and a class that runs the clock. `render/vhs.rs` and the `vhs` setting
       of cameras removed from the engine

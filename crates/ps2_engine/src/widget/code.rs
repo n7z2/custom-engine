@@ -5,7 +5,11 @@
 
 use bevy::prelude::*;
 
-use super::{build::show_widgets, world::WidgetFile, ShownWidget, WidgetLibrary, WidgetPart};
+use super::{
+    build::show_widgets,
+    world::{WidgetFile, WidgetFiles, WidgetPanel},
+    ShownWidget, WidgetLibrary, WidgetPart,
+};
 use crate::{
     actor::{PlaySet, StopSet},
     player::PlayerCamera,
@@ -62,7 +66,11 @@ pub fn hide(world: &mut World, widget: Entity) {
 }
 
 /// Puts `text` in the widget's parts named `part`. Nothing if the widget is gone.
+/// `widget` is one that code showed, or a widget placed in the level (its object).
 pub fn set_text(world: &mut World, widget: Entity, part: &str, text: &str) {
+    for shown in placed_widget(world, widget) {
+        set_text(world, shown, part, text);
+    }
     let Ok(mut entity) = world.get_entity_mut(widget) else { return };
     if entity.get::<ShownWidget>().is_none() && entity.get::<CodeWidget>().is_none() {
         return;
@@ -121,9 +129,30 @@ fn set_texts(
     }
 }
 
-fn hide_all(mut commands: Commands, widgets: Query<Entity, With<CodeWidget>>) {
+/// The shown widget of a widget placed in the level, if `object` is one.
+fn placed_widget(world: &World, object: Entity) -> Vec<Entity> {
+    let Some(children) = world.get::<Children>(object) else { return Vec::new() };
+    children
+        .iter()
+        .filter(|c| world.get::<WidgetPanel>(*c).is_some())
+        .filter_map(|c| world.get::<WidgetFiles>(c))
+        .flat_map(|files| files.iter())
+        .collect()
+}
+
+/// Code's widgets go; text code put in other widgets goes too, and they are
+/// built again as their files say.
+fn hide_all(
+    mut commands: Commands,
+    widgets: Query<Entity, With<CodeWidget>>,
+    mut written: Query<(Entity, &mut ShownWidget), (With<WidgetTexts>, Without<CodeWidget>)>,
+) {
     for entity in &widgets {
         commands.entity(entity).despawn();
+    }
+    for (entity, mut shown) in &mut written {
+        commands.entity(entity).remove::<WidgetTexts>();
+        shown.set_changed();
     }
 }
 

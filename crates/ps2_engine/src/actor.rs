@@ -22,10 +22,11 @@ use bevy::{
 use ron::Value;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
+mod attach;
 pub mod cpp;
 mod looking;
 
-pub use looking::Hit;
+pub use looking::{Bounds, Hit};
 
 use crate::{
     character::{Character, CharacterMotion, Pawn},
@@ -42,6 +43,7 @@ pub struct ActorPlugin;
 
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
+        attach::build(app);
         app.init_resource::<ActorRegistry>()
             .init_resource::<ActorEvents>()
             .configure_sets(

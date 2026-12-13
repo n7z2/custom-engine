@@ -15,12 +15,14 @@ things. **Game** lists what the Apartment builds from them.
       [GAME_CODE.md](GAME_CODE.md) 1 and 3, [UI.md](UI.md))
 - [x] Game: the Apartment's E, prompt and crosshair (`Hands`), chosen by the tag of
       what the player looks at: `Door`, `Usable`, and `Pickup` carried in front of
-      the view and put down again (engine: `view_transform`, `set_solid`)
+      the view and put down again where there's room (engine: `view`, `attach`,
+      `bounds_of`, `overlap_box`, `set_solid`)
 - [ ] Engine: an outline or glint on any object, `set_outline(e, colour)`. Game:
       shown on what can be used
 ## 2. Picking up
-- [ ] Engine: `attach(child, to)` and objects held in front of the view, `set_solid`,
-      `set_visible`, physics on and off from code, forces
+- [x] Engine: `attach(child, parent, offset)` and `view()` for objects held in front
+      of the view, `set_solid`, `bounds_of`, `overlap_box`
+- [ ] Engine: `set_visible`, physics on and off from code, forces
 - [ ] Engine: data files a game defines for itself (an item's name, picture and
       model), read from code; a 3D object shown inside a widget
 - [ ] Game: pick up, turn around and look at, put back

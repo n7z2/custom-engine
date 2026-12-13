@@ -2,14 +2,15 @@
 //! general functions a game builds "use with E", picking up and the like from
 //! (rule 13). Guide: `docs/manual/ActorContext.md`, "Rays and the view".
 
-use avian3d::prelude::{SpatialQueryFilter, SpatialQueryPipeline};
-use bevy::{ecs::entity_disabling::Disabled, prelude::*};
+use avian3d::prelude::{Collider, SpatialQueryFilter, SpatialQueryPipeline};
+use bevy::{ecs::entity_disabling::Disabled, prelude::*, render::mesh::MeshAabb};
 
 use super::ActorContext;
 use crate::{
     character::{Character, Pawn},
-    level::Tags,
-    physics::{ColliderOwner, NotSolid},
+    level::{LevelObject, Tags},
+    physics::{object_of, ColliderOwner, NotSolid},
+    shadows::Effect,
     player::{eye_ray, PlayerCamera, PlayerController, ViewMode},
 };
 
@@ -29,13 +30,11 @@ pub struct Hit {
     pub tags: Vec<String>,
 }
 
-/// The level object a collider belongs to: its root.
+/// The level object a collider belongs to, as in the Outliner; also when it's
+/// attached to something.
 fn root_of(world: &World, collider: Entity) -> Entity {
-    let mut e = world.get::<ColliderOwner>(collider).map_or(collider, |owner| owner.0);
-    while let Some(parent) = world.get::<ChildOf>(e) {
-        e = parent.parent();
-    }
-    e
+    let owner = world.get::<ColliderOwner>(collider).map_or(collider, |owner| owner.0);
+    object_of(owner, |e| world.get::<ChildOf>(e).map(ChildOf::parent), |e| world.get::<LevelObject>(e).is_some())
 }
 
 /// The first solid thing along a ray, leaving out the objects in `ignore` and
@@ -59,7 +58,85 @@ pub(crate) fn cast(world: &World, from: Vec3, direction: Vec3, max: f32, ignore:
     })
 }
 
+/// A box around an object, lined up with the world's axes:
+/// [`ActorContext::bounds_of`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bounds {
+    pub center: Vec3,
+    /// From the center to a side, along each axis: half the size.
+    pub half_size: Vec3,
+}
+
+/// Where an entity is in the world, from its own and its parents' transforms:
+/// right even before the engine works out `GlobalTransform` at the end of the frame.
+pub(crate) fn world_transform(world: &World, entity: Entity) -> Transform {
+    let mut transform = world.get::<Transform>(entity).copied().unwrap_or_default();
+    let mut at = entity;
+    while let Some(parent) = world.get::<ChildOf>(at) {
+        at = parent.parent();
+        if let Some(up) = world.get::<Transform>(at) {
+            transform = up.mul_transform(transform);
+        }
+    }
+    transform
+}
+
 impl ActorContext<'_> {
+    /// The box its meshes fill in the world, like Unreal's `GetActorBounds`:
+    /// how big a thing is, where its bottom is. Nothing if it has no meshes yet
+    /// (a model still loading) or is gone. Particles are left out.
+    pub fn bounds_of(&mut self, of: Entity) -> Option<Bounds> {
+        let world = &*self.world;
+        world.get_entity(of).ok()?;
+        let meshes = world.get_resource::<Assets<Mesh>>()?;
+        let mut parts = vec![of];
+        let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        while let Some(part) = parts.pop() {
+            if world.get::<Effect>(part).is_some() {
+                continue;
+            }
+            parts.extend(world.get::<Children>(part).into_iter().flat_map(|c| c.iter()));
+            let Some(mesh) = world.get::<Mesh3d>(part).and_then(|m| meshes.get(&m.0)) else { continue };
+            let Some(aabb) = mesh.compute_aabb() else { continue };
+            let place = world_transform(world, part);
+            let (centre, half) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents));
+            for corner in 0..8 {
+                let sign = Vec3::new(
+                    if corner & 1 == 0 { -1.0 } else { 1.0 },
+                    if corner & 2 == 0 { -1.0 } else { 1.0 },
+                    if corner & 4 == 0 { -1.0 } else { 1.0 },
+                );
+                let point = place.transform_point(centre + half * sign);
+                (low, high) = (low.min(point), high.max(point));
+            }
+        }
+        (low.x <= high.x).then(|| Bounds { center: (low + high) / 2.0, half_size: (high - low) / 2.0 })
+    }
+
+    /// The solid objects in a box, like Unreal's `BoxOverlapActors`: is there
+    /// room to put something down, is anyone in a doorway. `half_size` is half
+    /// the box's size along each of its axes, turned by `rotation`. Characters
+    /// count; this actor's own object, those in `ignore`, destroyed ones and
+    /// those that aren't solid are left out. Nearest first. Models collide by
+    /// their surface, so a box wholly inside one, not touching it, isn't in it.
+    pub fn overlap_box(&mut self, center: Vec3, half_size: Vec3, rotation: Quat, ignore: &[Entity]) -> Vec<Entity> {
+        let world = &*self.world;
+        let Some(pipeline) = world.get_resource::<SpatialQueryPipeline>() else { return Vec::new() };
+        let size = (half_size.abs() * 2.0).max(Vec3::splat(0.001));
+        let shape = Collider::cuboid(size.x, size.y, size.z);
+        let mut found: Vec<Entity> = Vec::new();
+        for collider in pipeline.shape_intersections(&shape, center, rotation, &SpatialQueryFilter::default()) {
+            let object = root_of(world, collider);
+            let left_out = object == self.entity || ignore.contains(&object) || world.get::<Disabled>(object).is_some();
+            if !left_out && !found.contains(&object) {
+                found.push(object);
+            }
+        }
+        let away = |e: &Entity| world_transform(world, *e).translation.distance_squared(center);
+        found.sort_by(|a, b| away(a).total_cmp(&away(b)));
+        found
+    }
+
     /// The first solid thing along a ray from `from`, up to `max` metres away,
     /// like Unity's `Physics.Raycast` or Unreal's `LineTraceByChannel`. This
     /// actor's own object is left out (Unreal's "Ignore Self").

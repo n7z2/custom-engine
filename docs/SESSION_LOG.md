@@ -5,6 +5,51 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 35, fixes from checking item 8; rule 14; roadmap for volumes and widgets from code
+
+**Done** (from the user's eye check of item 8: crosshair, prompt, storage door and Stop worked)
+- Held things lagged and stuttered: they were moved in `tick`, before the player walked.
+  New general functions (rule 14, modelled on Unreal): `view()`, `attach(child, parent,
+  offset)`, `detach(child)` (`AttachToActor`). Hands attaches the held thing to the view,
+  so it moves the same frame. Attached objects are let go of on Stop; rays and
+  `set_solid` find the nearest level object, not the camera it hangs from.
+- The tape could be put down inside the TV: new `bounds_of(e)` (`GetActorBounds`) and
+  `overlap_box(center, half_size, rotation, ignore)` (`BoxOverlapActors`). Hands puts things
+  down with their bottom on the surface, only where the box they fill is free. The TV
+  does collide (it's part of `tv_stand.glb`); the old put-down only used a point.
+- The NPC went through the storage door as it closed: the Door class now checks the part
+  it sweeps (`overlap_box`) and waits while something's in the way.
+- Keypad: `set_text` now also reaches widgets placed in the level (and is undone on Stop);
+  the keypad shows what's typed in a "Code" text, and the right code only unlocks the
+  door: the player opens it.
+- Add menu: "Gameplay" split into "Helpers" (Invisible Wall, Empty: engine) and "Custom
+  Scripts" (the game's classes: Door, Hands, Keypad…). The echo zones under Sounds are
+  engine reverb zones (general, like Unreal's Audio Volume presets).
+- Rule 14: look at how Unreal (Unity, Godot) give a feature before adding an engine
+  function; also in CLAUDE.md.
+- Roadmap: 9 collision volumes with overlap events (the user's idea; doors and EventZone
+  then use them), 10 widgets made from code replacing the Widget Designer and
+  `.widget.ron` files (asked for by the user: centring text in the designer didn't work),
+  11 mechanics out of the engine (was 9), 12 screen effects. UI.md rewritten for it.
+- C++ API version 5; manual (ActorContext "bounds_of", "overlap_box", "Attaching"; Cpp.md);
+  tests: engine 109, test_level 18 (held thing follows the same frame, no room under a
+  post, door waits for a crate, keypad shows and only unlocks).
+
+**Unverified**
+- By eye in play: the tape following without stutter, putting it down near the TV,
+  the storage door waiting for the NPC, the keypad's digits in the level. Only the keypad
+  widget with "19" was seen in a screenshot (centred in its green box).
+- A box wholly inside a model isn't found by `overlap_box` (models collide by surface).
+- The designer's centring bug isn't fixed: the designer is to be removed (item 10).
+- `test_level/assets/NewWidget.widget.ron` (made by the user while testing) is left
+  uncommitted. Not pushed.
+
+**Next**
+- Roadmap item 9: collision volumes and overlap events, then the Apartment's doors and
+  EventZone using them.
+
+---
+
 ## 2026-12-12: Session 34, rule 13 and E by tag (item 8 done)
 
 **Done**

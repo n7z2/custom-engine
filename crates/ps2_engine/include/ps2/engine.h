@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 4
+#define PS2_API_VERSION 5
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -32,6 +32,12 @@ typedef struct Ps2Hit {
     Ps2Vec3 normal;
     float distance;
 } Ps2Hit;
+
+/* A box lined up with the world's axes. */
+typedef struct Ps2Bounds {
+    Ps2Vec3 center;
+    Ps2Vec3 half_size;
+} Ps2Bounds;
 
 /* Where show_widget shows a widget. */
 enum { PS2_SCREEN = 0 };
@@ -109,6 +115,21 @@ struct Ps2Api {
     Ps2Transform (*view_transform)(void*);
     /* Not solid: walked through and missed by rays, until play stops. */
     void (*set_solid)(void*, Ps2Entity of, bool solid);
+    /* The player's camera, to attach things to; 0 if there's none. */
+    Ps2Entity (*view)(void*);
+    /* Moves and turns `child` with `parent`, `offset` from it, until detach or
+       play stops. */
+    void (*attach)(void*, Ps2Entity child, Ps2Entity parent, Ps2Transform offset);
+    /* Lets go of it where it is. */
+    void (*detach)(void*, Ps2Entity child);
+    /* The box its meshes fill; fills `out` (may be NULL), false if it has none. */
+    bool (*bounds_of)(void*, Ps2Entity of, Ps2Bounds* out);
+    /* The solid objects in a box, leaving out this actor and `ignore_count`
+       objects at `ignore`, nearest first; puts up to `max` in `out` and returns
+       how many there are in all. */
+    uint32_t (*overlap_box)(void*, Ps2Vec3 center, Ps2Vec3 half_size, Ps2Quat rotation,
+                            const Ps2Entity* ignore, uint32_t ignore_count, Ps2Entity* out,
+                            uint32_t max);
 };
 
 typedef struct Ps2Class {

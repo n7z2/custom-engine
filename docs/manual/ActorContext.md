@@ -636,8 +636,8 @@ if let Some(hit) = ctx.look_ray(2.5) {
 ctx.view_transform() -> Transform
 ```
 Where the player's view is and the way it faces (`.forward()`). In first person,
-the eyes. To keep something in front of the view, set its transform from this
-every `tick`.
+the eyes. To keep something in front of the view, [`attach`](#attach) it to
+[`view`](#view) instead: it then moves the same frame as the camera.
 
 **Example**
 ```rust
@@ -663,6 +663,105 @@ ctx.set_solid(held, false); // picked up
 ```
 
 **Unity:** `Collider.enabled` · **Unreal:** `SetActorEnableCollision`
+
+### bounds_of
+
+**Syntax**
+```rust
+ctx.bounds_of(entity: Entity) -> Option<Bounds>
+
+pub struct Bounds {
+    pub center: Vec3,
+    pub half_size: Vec3, // from the center to a side, along each axis
+}
+```
+The box its meshes fill in the world, lined up with the world's axes: how big a
+thing is, where its bottom is. `None` if it has no meshes yet (a model still
+loading) or is gone. Particles are left out. In C++ it's `ps2::Bounds`.
+
+**Example**
+```rust
+if let Some(bounds) = ctx.bounds_of(ctx.entity()) {
+    let bottom = bounds.center.y - bounds.half_size.y;
+}
+```
+
+**Unity:** `Renderer.bounds` · **Unreal:** `GetActorBounds`
+
+### overlap_box
+
+**Syntax**
+```rust
+ctx.overlap_box(center: Vec3, half_size: Vec3, rotation: Quat, ignore: &[Entity]) -> Vec<Entity>
+```
+The solid objects in a box, nearest first: is there room to put something down,
+is anyone in a doorway. `half_size` is half the box's size along each of its own
+axes, turned by `rotation`. Characters count. This actor's own object, those in
+`ignore`, destroyed ones and those that aren't solid are left out. Models collide
+by their surface, so a box wholly inside one, not touching it, finds nothing.
+
+**Example**
+```rust
+// Room for a 30 cm box on the floor in front?
+let spot = ctx.position() + Vec3::new(0.0, 0.16, -1.0);
+let free = ctx.overlap_box(spot, Vec3::splat(0.15), Quat::IDENTITY, &[]).is_empty();
+```
+
+**Unity:** `Physics.OverlapBox` · **Unreal:** `BoxOverlapActors`
+
+---
+
+## Attaching
+
+One object follows another: something carried in front of the view, a torch in
+a hand, a lamp on a moving lift. What's attached moves the same frame as what
+it's attached to.
+
+### view
+
+**Syntax**
+```rust
+ctx.view() -> Option<Entity>
+```
+The player's view, the camera they see through, as something to
+[`attach`](#attach) to: what's attached to it stays in the same place on screen.
+`None` if there's no player camera.
+
+**Unity:** `Camera.main` · **Unreal:** the player's `UCameraComponent`
+
+### attach
+
+**Syntax**
+```rust
+ctx.attach(child: Entity, parent: Entity, offset: Transform)
+```
+Attaches `child` to `parent`, `offset` from it in the parent's own directions
+(−Z ahead, +Y up). From then on it moves and turns with it, until
+[`detach`](#detach) or Play stops. While attached, its transform is `offset`,
+relative to the parent. Nothing if either is gone, or `parent` is attached to
+`child`. Make a carried thing not solid ([`set_solid`](#set_solid)) so the
+player doesn't bump into it.
+
+**Example**
+```rust
+// Carried below the middle of the view, half a metre ahead.
+if let Some(view) = ctx.view() {
+    ctx.attach(held, view, Transform::from_xyz(0.0, -0.2, -0.5));
+}
+```
+
+**Unity:** `transform.SetParent` · **Unreal:** `AttachToActor`, `AttachToComponent`
+
+### detach
+
+**Syntax**
+```rust
+ctx.detach(child: Entity)
+```
+Lets go of an attached object where it is now in the world. Nothing if it isn't
+attached.
+
+**Unity:** `transform.SetParent(null)` · **Unreal:** `DetachFromActor` (Keep World)
 
 ---
 
@@ -727,8 +826,11 @@ or if `widget` is anything else.
 ctx.set_text(widget: Entity, part: &str, text: &str)
 ```
 Puts `text` in the widget's text elements named `part` (the name given in the
-Widget Designer), outline included. It stays when the widget is built again, such
-as when its file is saved while playing. Nothing happens if the widget is gone.
+Widget Designer), outline included. `widget` is one from
+[`show_widget`](#show_widget), or a widget placed in the level (its object: a
+keypad showing what's typed). It stays when the widget is built again, such as
+when its file is saved while playing, and goes when Play stops. Nothing happens
+if the widget is gone.
 
 **Example**
 ```rust

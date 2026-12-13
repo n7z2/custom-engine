@@ -49,10 +49,22 @@ does, notes) are written by the game from these, never added to the engine.
       down), and a screen widget shows the prompt and crosshair. Engine functions
       this needs: `look_ray`, `view_transform()` (where the player's view is and
       faces, like `Camera.main.transform`), `set_solid(e, bool)`
-- [ ] `ctx.overlap_sphere(at, radius)`, `overlap_box` (`OverlapSphere`)
+- [x] `overlap_box(center, half_size, rotation, ignore)`: the solid objects in a box
+      (`BoxOverlapActors`, `Physics.OverlapBox`); `bounds_of(e)` (`GetActorBounds`).
+      The Apartment's Hands only puts things down where there's room; its doors wait
+      for whoever is in their way
+- [x] Attaching: `view()`, `attach(child, parent, offset)`, `detach(child)`
+      (`AttachToActor`, `transform.SetParent`); what's held follows the view the same frame
+- [ ] `overlap_sphere(at, radius)`, `overlap_capsule` (`SphereOverlapActors`)
+- [ ] Collision volumes (roadmap item 9): box, sphere and capsule volumes on any
+      object, set in Details or added from code, that block nothing; the class gets
+      `on_overlap_begin(other)` / `on_overlap_end(other)`, and `overlapping(volume)`
+      lists what's inside (Unreal's Box and Sphere Collision components,
+      `OnComponentBeginOverlap`, `GetOverlappingActors`; Unity's trigger colliders).
+      Which objects count, by tag or characters only, chosen per volume. Then the
+      Apartment's `EventZone` and doors use them
 - [ ] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`)
-- [ ] Callbacks: `on_hit(other, speed)`, `on_enter(other)`, `on_exit(other)` for
-      solid and non-solid shapes (`OnCollisionEnter`, `OnTriggerEnter`, `OnActorBeginOverlap`)
+- [ ] Callbacks for solid things: `on_hit(other, speed)` (`OnCollisionEnter`, `OnHit`)
 ## 4. Input
 - [x] `key_pressed(key)`, `key_just_pressed(key)`
 - [ ] Actions instead of keys: `ctx.action("Use")`, `ctx.axis("Move")`, keys and
@@ -66,9 +78,11 @@ does, notes) are written by the game from these, never added to the engine.
 - [ ] Screen: `fade_out(seconds)`, `fade_in`, `flash(colour)`
 ## 6. Things on screen
 Messages, subtitles, notes and menus are made by the game from widgets (rule 13);
-the engine only adds what widgets lack.
-- [x] `show_widget`, `hide_widget`, `set_text`
-- [ ] `set_image(widget, part, file)`, `set_visible_part`, colours and animations from code
+the engine only adds what widgets lack. Widgets are being rebuilt to be made from
+code instead of designed in files ([Widgets](UI.md), roadmap item 10).
+- [x] `show_widget`, `hide_widget`, `set_text` (also on widgets placed in the level)
+- [ ] Widgets built from code: elements made, changed and taken away while playing
+      ([Widgets](UI.md) 1 to 4)
 - [ ] Widgets that give back what was clicked, for menus made by the game
 - [ ] Game: "It's locked." text, subtitles with who speaks, notes closed with E,
       written in the Apartment

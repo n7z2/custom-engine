@@ -5,13 +5,13 @@
 /// tags. Attach it to the Player. Shows `widget` over the view, with the
 /// crosshair and "[E] ..." in its text part "Prompt".
 ///
-/// - "Pickup": picked up and held in front of the view, following it, until E
-///   puts it down on a surface facing up.
+/// - "Pickup": picked up and held in front of the view, attached to it, until E
+///   puts it down on a surface facing up with room for it.
 /// - "Door": sent "use"; "Open" or "Close" by whether it's tagged "Open".
 /// - "Usable": sent "use", for any class of the game that does something on E.
 ///
-/// Written from general engine functions (look_ray, tags, view_transform,
-/// set_solid, set_transform_of, widgets): the engine has no E of its own.
+/// Written from general engine functions (look_ray, tags, view, attach,
+/// bounds_of, overlap_box, set_solid, widgets): the engine has no E of its own.
 class Hands : public ps2::Actor {
 public:
     /// How far away things can be used, in metres.
@@ -43,15 +43,19 @@ public:
 private:
     ps2::Entity hud;
     std::string shown;
-    /// What's carried, its turn from the view, and how it lay before.
+    /// What's carried and how it lay before: its turn, the box it fills from its
+    /// origin, and where it would go down now.
     ps2::Entity held;
-    ps2::Quat held_turn;
     ps2::Quat rest_rotation;
+    ps2::Vec3 rest_middle;
+    ps2::Vec3 rest_half_size;
+    ps2::Vec3 put_down_at;
 
     /// What E would do now, "" for nothing.
     std::string prompt_for(ps2::Context& ctx, const std::optional<ps2::Hit>& hit);
     void show_prompt(ps2::Context& ctx, const std::string& prompt);
     void pick_up(ps2::Context& ctx, ps2::Entity thing);
-    void hold(ps2::Context& ctx);
-    void put_down(ps2::Context& ctx, const ps2::Hit& on);
+    /// Room for what's held, standing on what was hit: sets put_down_at.
+    bool room_on(ps2::Context& ctx, const ps2::Hit& on);
+    void put_down(ps2::Context& ctx);
 };

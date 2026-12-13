@@ -24,7 +24,7 @@ use super::{
 use crate::{character::Character, widget::WidgetSpace, EngineMode};
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 4;
+pub const PS2_API_VERSION: u32 = 5;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -106,6 +106,20 @@ impl From<&super::Hit> for Ps2Hit {
             normal: hit.normal.into(),
             distance: hit.distance,
         }
+    }
+}
+
+/// A box lined up with the world's axes ([`super::Bounds`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ps2Bounds {
+    pub center: Ps2Vec3,
+    pub half_size: Ps2Vec3,
+}
+
+impl From<Ps2Quat> for Quat {
+    fn from(q: Ps2Quat) -> Self {
+        Quat::from_xyzw(q.x, q.y, q.z, q.w).normalize()
     }
 }
 
@@ -215,6 +229,16 @@ pub struct Ps2Api {
     pub look_ray: extern "C" fn(Ctx, f32, *mut Ps2Hit) -> bool,
     pub view_transform: extern "C" fn(Ctx) -> Ps2Transform,
     pub set_solid: extern "C" fn(Ctx, u64, bool),
+    /// 0 without a player camera.
+    pub view: extern "C" fn(Ctx) -> u64,
+    /// Child, parent, offset.
+    pub attach: extern "C" fn(Ctx, u64, u64, Ps2Transform),
+    pub detach: extern "C" fn(Ctx, u64),
+    /// Fills `out` and gives true if the object has meshes.
+    pub bounds_of: extern "C" fn(Ctx, u64, *mut Ps2Bounds) -> bool,
+    /// Center, half size, rotation, `ignore_count` objects at `ignore`; puts up
+    /// to `max` in `out` and gives how many there are in all.
+    pub overlap_box: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, Ps2Quat, *const u64, u32, *mut u64, u32) -> u32,
 }
 
 // --- The API, on top of ActorContext ---
@@ -457,13 +481,7 @@ extern "C" fn api_ray(
     ignore_count: u32,
     out: *mut Ps2Hit,
 ) -> bool {
-    let ignore: Vec<Entity> = if ignore.is_null() || ignore_count == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: C++ gives `ignore_count` entities at `ignore`.
-        let bits = unsafe { std::slice::from_raw_parts(ignore, ignore_count as usize) };
-        bits.iter().filter_map(|b| entity(*b)).collect()
-    };
+    let ignore = entities(ignore, ignore_count);
     let hit = with(ctx, |ctx| ctx.ray_ignoring(from.into(), direction.into(), max, &ignore));
     put_hit(hit, out)
 }
@@ -475,6 +493,58 @@ extern "C" fn api_view_transform(ctx: Ctx) -> Ps2Transform {
 }
 extern "C" fn api_set_solid(ctx: Ctx, of: u64, solid: bool) {
     with(ctx, |ctx| entity(of).map(|e| ctx.set_solid(e, solid)));
+}
+
+/// `count` entities from C++ at `at`, those that are real.
+fn entities(at: *const u64, count: u32) -> Vec<Entity> {
+    if at.is_null() || count == 0 {
+        return Vec::new();
+    }
+    // SAFETY: C++ gives `count` entities at `at`.
+    let bits = unsafe { std::slice::from_raw_parts(at, count as usize) };
+    bits.iter().filter_map(|b| entity(*b)).collect()
+}
+extern "C" fn api_view(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| ctx.view().map_or(0, Entity::to_bits))
+}
+extern "C" fn api_attach(ctx: Ctx, child: u64, parent: u64, offset: Ps2Transform) {
+    with(ctx, |ctx| {
+        if let (Some(child), Some(parent)) = (entity(child), entity(parent)) {
+            ctx.attach(child, parent, offset.into());
+        }
+    });
+}
+extern "C" fn api_detach(ctx: Ctx, child: u64) {
+    with(ctx, |ctx| entity(child).map(|e| ctx.detach(e)));
+}
+extern "C" fn api_bounds_of(ctx: Ctx, of: u64, out: *mut Ps2Bounds) -> bool {
+    let Some(bounds) = with(ctx, |ctx| entity(of).and_then(|e| ctx.bounds_of(e))) else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ passes a pointer to its own Ps2Bounds.
+        unsafe { *out = Ps2Bounds { center: bounds.center.into(), half_size: bounds.half_size.into() } };
+    }
+    true
+}
+#[allow(clippy::too_many_arguments)]
+extern "C" fn api_overlap_box(
+    ctx: Ctx,
+    center: Ps2Vec3,
+    half_size: Ps2Vec3,
+    rotation: Ps2Quat,
+    ignore: *const u64,
+    ignore_count: u32,
+    out: *mut u64,
+    max: u32,
+) -> u32 {
+    let ignore = entities(ignore, ignore_count);
+    let found = with(ctx, |ctx| ctx.overlap_box(center.into(), half_size.into(), rotation.into(), &ignore));
+    if !out.is_null() {
+        for (i, e) in found.iter().take(max as usize).enumerate() {
+            // SAFETY: C++ gives room for `max` entities at `out`.
+            unsafe { *out.add(i) = e.to_bits() };
+        }
+    }
+    found.len() as u32
 }
 
 static API: Ps2Api = Ps2Api {
@@ -517,6 +587,11 @@ static API: Ps2Api = Ps2Api {
     look_ray: api_look_ray,
     view_transform: api_view_transform,
     set_solid: api_set_solid,
+    view: api_view,
+    attach: api_attach,
+    detach: api_detach,
+    bounds_of: api_bounds_of,
+    overlap_box: api_overlap_box,
 };
 
 // --- C++ objects in the world ---
@@ -968,6 +1043,41 @@ mod tests {
         let mut actx = ActorContext { world: app.world_mut(), entity: behind };
         let ctx = &mut actx as *mut ActorContext as Ctx;
         assert!((API.look_ray)(ctx, 10.0, &mut hit) && hit.object == behind.to_bits(), "through it");
+    }
+
+    #[test]
+    fn attach_bounds_and_overlaps_from_cpp() {
+        let mut app = test_app(60.0);
+        let view = app.world_mut().spawn((Transform::from_xyz(0.0, 1.5, 0.0), PlayerCamera)).id();
+        let shape = crate::level::Shape::Cuboid { size: [1.0; 3] };
+        let thing = spawn_object(app.world_mut(), &crate::testing::solid(shape.clone(), Transform::from_xyz(0.0, 0.5, -3.0)));
+        let me = spawn_object(app.world_mut(), &crate::testing::solid(shape, Transform::from_xyz(5.0, 0.5, 0.0)));
+        run(&mut app, 0.2);
+        let mut actx = ActorContext { world: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+
+        let mut bounds = Ps2Bounds::default();
+        assert!((API.bounds_of)(ctx, thing.to_bits(), &mut bounds));
+        assert_eq!((Vec3::from(bounds.center), Vec3::from(bounds.half_size)), (Vec3::new(0.0, 0.5, -3.0), Vec3::splat(0.5)));
+        assert!(!(API.bounds_of)(ctx, 0, &mut bounds));
+
+        // Across its surface: a box wholly inside a mesh touches none of it.
+        let (centre, half) = (Ps2Vec3 { x: 0.0, y: 1.0, z: -3.0 }, Ps2Vec3 { x: 0.2, y: 0.2, z: 0.2 });
+        let turn = Ps2Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+        let mut out = [0u64; 2];
+        assert_eq!((API.overlap_box)(ctx, centre, half, turn, std::ptr::null(), 0, out.as_mut_ptr(), 2), 1);
+        assert_eq!(out[0], thing.to_bits());
+        let ignore = [thing.to_bits()];
+        assert_eq!((API.overlap_box)(ctx, centre, half, turn, ignore.as_ptr(), 1, std::ptr::null_mut(), 0), 0);
+
+        assert_eq!((API.view)(ctx), view.to_bits());
+        let ahead: Ps2Transform = Transform::from_xyz(0.0, 0.0, -1.0).into();
+        (API.attach)(ctx, thing.to_bits(), view.to_bits(), ahead);
+        assert_eq!(actx.get::<ChildOf>(thing).map(ChildOf::parent), Some(view));
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        (API.detach)(ctx, thing.to_bits());
+        assert!(actx.get::<ChildOf>(thing).is_none());
+        assert_eq!(actx.get::<Transform>(thing).unwrap().translation, Vec3::new(0.0, 1.5, -1.0));
     }
 
     #[test]

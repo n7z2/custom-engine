@@ -154,6 +154,13 @@ struct Hit {
     float distance = 0;
 };
 
+/// A box lined up with the world's axes: Context::bounds_of.
+struct Bounds {
+    Vec3 center;
+    /// From the center to a side along each axis: half the size.
+    Vec3 half_size;
+};
+
 /// Where show_widget shows a widget.
 enum class WidgetSpace : uint32_t {
     /// Over the player's view.
@@ -293,6 +300,41 @@ public:
     Transform view_transform() { return detail::cpp(api_->view_transform(inner_)); }
     /// Not solid: the player walks through it and rays miss it, until play stops.
     void set_solid(Entity of, bool solid) { api_->set_solid(inner_, of.bits(), solid); }
+
+    // Attaching
+    /// The player's camera, to attach things to: they stay put on screen.
+    Entity view() { return Entity(api_->view(inner_)); }
+    /// Moves and turns `child` with `parent`, `offset` from it in the parent's
+    /// directions (-Z ahead), the same frame, until detach or play stops.
+    void attach(Entity child, Entity parent, const Transform& offset = {}) {
+        api_->attach(inner_, child.bits(), parent.bits(), detail::c(offset));
+    }
+    /// Lets go of it where it is now.
+    void detach(Entity child) { api_->detach(inner_, child.bits()); }
+
+    // Space
+    /// The box its meshes fill in the world; nothing if it has none yet.
+    std::optional<Bounds> bounds_of(Entity of) {
+        Ps2Bounds out{};
+        if (!api_->bounds_of(inner_, of.bits(), &out)) return std::nullopt;
+        return Bounds{detail::cpp(out.center), detail::cpp(out.half_size)};
+    }
+    /// The solid objects in a box (half its size along each axis, turned by
+    /// `rotation`), nearest first. Characters count; this actor's object and
+    /// those in `ignore` are left out.
+    std::vector<Entity> overlap_box(Vec3 center, Vec3 half_size, Quat rotation = {},
+                                    const std::vector<Entity>& ignore = {}) {
+        std::vector<Ps2Entity> left_out;
+        for (Entity e : ignore) left_out.push_back(e.bits());
+        Ps2Quat turn{rotation.x, rotation.y, rotation.z, rotation.w};
+        auto ask = [&](Ps2Entity* out, uint32_t max) {
+            return api_->overlap_box(inner_, detail::c(center), detail::c(half_size), turn, left_out.data(),
+                                     static_cast<uint32_t>(left_out.size()), out, max);
+        };
+        std::vector<Ps2Entity> found(ask(nullptr, 0));
+        found.resize(ask(found.data(), static_cast<uint32_t>(found.size())));
+        return std::vector<Entity>(found.begin(), found.end());
+    }
 
     // Characters
     /// Walks in a direction (length 1 = full speed) until told otherwise.

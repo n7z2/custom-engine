@@ -368,6 +368,7 @@ fn apply_not_solid(
     new: Query<(), Added<ColliderOwner>>,
     colliders: Query<(Entity, &ColliderOwner, Has<ColliderDisabled>)>,
     parents: Query<&ChildOf>,
+    objects: Query<(), With<LevelObject>>,
     not_solid: Query<(), With<NotSolid>>,
 ) {
     let was_removed = removed.read().count() > 0;
@@ -375,7 +376,8 @@ fn apply_not_solid(
         return;
     }
     for (collider, owner, disabled) in &colliders {
-        let off = not_solid.contains(parents.root_ancestor(owner.0));
+        let object = object_of(owner.0, |e| parents.get(e).ok().map(ChildOf::parent), |e| objects.contains(e));
+        let off = not_solid.contains(object);
         match (off, disabled) {
             (true, false) => {
                 commands.entity(collider).insert(ColliderDisabled);
@@ -384,6 +386,24 @@ fn apply_not_solid(
                 commands.entity(collider).remove::<ColliderDisabled>();
             }
             _ => {}
+        }
+    }
+}
+
+/// The level object a mesh or collider owner is part of: the nearest one going
+/// up, so an object attached to another is still itself. Its root if there's none.
+pub(crate) fn object_of(
+    mut entity: Entity,
+    parent: impl Fn(Entity) -> Option<Entity>,
+    is_object: impl Fn(Entity) -> bool,
+) -> Entity {
+    loop {
+        if is_object(entity) {
+            return entity;
+        }
+        match parent(entity) {
+            Some(up) => entity = up,
+            None => return entity,
         }
     }
 }
