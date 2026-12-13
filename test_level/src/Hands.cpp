@@ -1,5 +1,7 @@
 #include "Hands.h"
 
+#include <algorithm>
+
 void Hands::on_begin() {
     hud = widgets.show(widget);
     shown.clear();
@@ -8,8 +10,7 @@ void Hands::on_begin() {
 
 void Hands::on_tick(float) {
     if (held && !transform.get_of(held)) held = ps2::Entity();  // removed by something else
-    // A held thing doesn't collide, so the ray goes past it.
-    std::optional<ps2::Hit> hit = look_ray(reach);
+    std::optional<ps2::Hit> hit = look_at();
     std::string prompt = prompt_for(hit);
     show_prompt(prompt);
     if (prompt.empty() || !input.just_pressed("E")) {
@@ -18,6 +19,23 @@ void Hands::on_tick(float) {
     if (held) put_down();
     else if (tags.has(hit->object, "Pickup")) pick_up(hit->object);
     else events.send(hit->object, "use");
+}
+
+std::optional<ps2::Hit> Hands::look_at() {
+    // Along the player's view. In third person the view is behind the player,
+    // looking at its head, so the reach counts from where the view's line passes
+    // the player (in first person that's the view itself).
+    ps2::Transform view = camera.view_point();
+    ps2::Vec3 ahead = view.forward();
+    ps2::Entity player = world.player_pawn();
+    ps2::Vec3 start = view.translation;
+    float flat = ahead.x * ahead.x + ahead.z * ahead.z;
+    if (auto at = transform.location_of(player); at && flat > 1e-4f) {
+        ps2::Vec3 away = *at - view.translation;
+        start += ahead * std::max(0.0f, (away.x * ahead.x + away.z * ahead.z) / flat);
+    }
+    // The player is left out; a held thing doesn't collide, so the ray goes past it.
+    return physics.cast_ray(start, start + ahead * reach, {player});
 }
 
 std::string Hands::prompt_for(const std::optional<ps2::Hit>& hit) {

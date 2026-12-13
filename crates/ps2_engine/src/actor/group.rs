@@ -77,6 +77,9 @@ groups! {
     sight -> SightGroup;
     /// Whether objects were drawn lately, like Unreal's `AActor::WasRecentlyRendered`.
     rendering -> RenderingGroup;
+    /// This actor's functions called later, once or again and again, like
+    /// Unreal's `FTimerManager` (`GetWorldTimerManager()`).
+    timers -> TimersGroup;
 }
 
 impl InputGroup<'_, '_> {
@@ -97,7 +100,7 @@ impl EventsGroup<'_, '_> {
     /// Calls `on_event` of another actor next frame, with this actor as `from`.
     /// Unreal has no one function for it (custom events, interfaces).
     pub fn send(self, to: Entity, name: &str) {
-        self.ctx.send_after(to, name, 0.0);
+        self.ctx.send(to, name);
     }
 }
 
@@ -257,11 +260,13 @@ impl WorldGroup<'_, '_> {
             }
         }
         // Hidden from everything rather than despawned, so Stop can bring it back.
+        // Its timers go (also this actor's own, whose `on_end` waits for Stop).
         let mut stack = vec![entity];
         while let Some(e) = stack.pop() {
             if let Some(children) = world.get::<Children>(e) {
                 stack.extend(children.iter());
             }
+            world.resource_mut::<super::timers::Timers>().clear_for(e);
             if let Ok(mut e) = world.get_entity_mut(e) {
                 e.insert(bevy::ecs::entity_disabling::Disabled);
             }

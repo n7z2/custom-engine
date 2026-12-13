@@ -21,6 +21,8 @@
 #include <cmath>
 #include <cstdint>
 #include <exception>
+#include <functional>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -144,7 +146,7 @@ inline Transform cpp(const Ps2Transform& t) {
 }
 }  // namespace detail
 
-/// What a ray hit: ps2::Actor::ray, ps2::Actor::look_ray.
+/// What physics.cast_ray hit. Unreal: FHitResult.
 struct Hit {
     /// The level object hit, its root as in the Outliner. Its tags: tags.has.
     Entity object;
@@ -154,6 +156,21 @@ struct Hit {
     Vec3 normal;
     /// How far from the start of the ray.
     float distance = 0;
+};
+
+/// Which timer: what timers.after and timers.every give, for timers.cancel.
+/// False if it names none. Unreal: FTimerHandle.
+class TimerHandle {
+public:
+    constexpr TimerHandle() = default;
+    constexpr explicit TimerHandle(uint64_t bits) : bits_(bits) {}
+    constexpr explicit operator bool() const { return bits_ != 0; }
+    constexpr bool operator==(TimerHandle o) const { return bits_ == o.bits_; }
+    constexpr bool operator!=(TimerHandle o) const { return bits_ != o.bits_; }
+    constexpr uint64_t bits() const { return bits_; }
+
+private:
+    uint64_t bits_ = 0;
 };
 
 /// A box lined up with the world's axes: transform.bounds_of.
@@ -439,6 +456,18 @@ public:
     void set_collision_enabled(Entity of, bool enabled) {
         api().physics_set_collision_enabled(ctx(), of.bits(), enabled);
     }
+    /// The first solid thing on the line from `start` to `end`: what the player
+    /// looks at (from camera.view_point()), whether a shot hits. This actor's
+    /// object and those in `ignore` are left out. Nothing if it hits nothing.
+    /// Unreal: LineTraceSingleByChannel with FCollisionQueryParams.
+    std::optional<Hit> cast_ray(Vec3 start, Vec3 end, const std::vector<Entity>& ignore = {}) {
+        std::vector<Ps2Entity> left_out = detail::bits_of(ignore);
+        Ps2Hit out{};
+        if (!api().physics_cast_ray(ctx(), detail::c(start), detail::c(end), left_out.data(),
+                                    static_cast<uint32_t>(left_out.size()), &out))
+            return std::nullopt;
+        return detail::hit(out);
+    }
 };
 
 /// `camera`: the player's view. Unreal: APlayerCameraManager.
@@ -550,6 +579,60 @@ public:
     }
 };
 
+/// `timers`: this actor's functions called later, once or again and again:
+/// `timers.after(2.0f, [this] { close(); })`. They only call while the actor is
+/// there: removed or play stopped, its timers are gone. Unreal: FTimerManager
+/// (GetWorldTimerManager()).
+class TimersGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Calls `function` once, `seconds` from now (0 or less: next frame). Gives
+    /// its handle, for cancel. Unreal: SetTimer.
+    TimerHandle after(float seconds, std::function<void()> function) {
+        return keep(api().timers_after(ctx(), seconds), std::move(function));
+    }
+    /// Calls `function` every `seconds`, the first time `seconds` from now,
+    /// until cancelled; at most once a frame. None for 0 seconds or less.
+    /// Unreal: SetTimer with bLoop.
+    TimerHandle every(float seconds, std::function<void()> function) {
+        return keep(api().timers_every(ctx(), seconds), std::move(function));
+    }
+    /// It won't be called (again). Nothing if it ran out already. Unreal: ClearTimer.
+    void cancel(TimerHandle timer) {
+        functions_.erase(timer.bits());
+        api().timers_cancel(ctx(), timer.bits());
+    }
+    /// It will still be called: false once a one-off timer was called (also
+    /// while it runs) or any was cancelled. Unreal: IsTimerActive.
+    bool is_active(TimerHandle timer) const { return api().timers_is_active(ctx(), timer.bits()); }
+    /// Seconds until it's called next; nothing if it isn't active. Unreal: GetTimerRemaining.
+    std::optional<float> remaining(TimerHandle timer) const {
+        float left = api().timers_remaining(ctx(), timer.bits());
+        if (left < 0) return std::nullopt;
+        return left;
+    }
+
+private:
+    template <class>
+    friend struct detail::Class;
+
+    TimerHandle keep(uint64_t bits, std::function<void()> function) {
+        if (bits != 0 && function) functions_[bits] = std::move(function);
+        return TimerHandle(bits);
+    }
+    /// The engine says the timer ran out.
+    void call(uint64_t bits) {
+        auto found = functions_.find(bits);
+        if (found == functions_.end()) return;
+        // A copy: the function may cancel or set timers while it runs.
+        std::function<void()> function = found->second;
+        if (!api().timers_is_active(ctx(), bits)) functions_.erase(found);
+        function();
+    }
+
+    std::map<uint64_t, std::function<void()>> functions_;
+};
+
 // --- Classes to build on -------------------------------------------------------
 
 /// A class of game object, like Unreal's AActor: override the events it needs
@@ -570,8 +653,8 @@ public:
     /// Every frame, with the seconds since the last one. Add
     /// `static constexpr bool ticks = false;` if unused. Unreal: Tick.
     virtual void on_tick(float /*dt*/) {}
-    /// Another actor sent it an event, or a timer from `after` ran out (then
-    /// `from` is itself).
+    /// Another actor sent it an event, or one of its placed widgets' controls
+    /// was used (then `from` is itself).
     virtual void on_event(const std::string& /*name*/, Entity /*from*/) {}
     /// When play stops or the actor is removed. Unreal: EndPlay.
     virtual void on_end() {}
@@ -600,28 +683,7 @@ protected:
     ScreenGroup screen{link_};
     LogGroup log{link_};
     RenderingGroup rendering{link_};
-
-    // Still to be reshaped as Unreal's and moved into groups (roadmap item 13,
-    // part 4): timers.after, physics.cast_ray.
-
-    /// Calls this actor's own on_event in `seconds`.
-    void after(float seconds, const std::string& event) { link_.api().after(link_.inner, seconds, event.c_str()); }
-    /// The first solid thing along a ray, up to `max` metres; this actor's own
-    /// object and those in `ignore` are left out.
-    std::optional<Hit> ray(Vec3 from, Vec3 direction, float max, const std::vector<Entity>& ignore = {}) {
-        std::vector<Ps2Entity> bits = detail::bits_of(ignore);
-        Ps2Hit out{};
-        if (!link_.api().ray(link_.inner, detail::c(from), detail::c(direction), max, bits.data(),
-                             static_cast<uint32_t>(bits.size()), &out))
-            return std::nullopt;
-        return detail::hit(out);
-    }
-    /// What the player looks at, up to `max` metres from their eyes. Leaves out the player.
-    std::optional<Hit> look_ray(float max) {
-        Ps2Hit out{};
-        if (!link_.api().look_ray(link_.inner, max, &out)) return std::nullopt;
-        return detail::hit(out);
-    }
+    TimersGroup timers{link_};
 };
 
 /// An actor that can be told where to go and look, like Unreal's APawn. A
@@ -773,6 +835,9 @@ struct Class {
             event(o, c, [how](Actor& a) { static_cast<Character&>(a).on_move_done(static_cast<MoveEnd>(how)); });
         }
     }
+    static void on_timer(void* o, Ps2Context* c, uint64_t timer) {
+        event(o, c, [timer](Actor& a) { a.timers.call(timer); });
+    }
 
     static const Ps2Class* table(const char* name) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from ps2::Actor");
@@ -784,7 +849,7 @@ struct Class {
             ticks<T>::value,
             T::base,
             create, destroy, get_field, set_field,
-            on_begin, on_tick, on_event, on_end, on_move_done,
+            on_begin, on_tick, on_event, on_end, on_move_done, on_timer,
         };
         return &t;
     }

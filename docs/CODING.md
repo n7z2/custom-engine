@@ -19,9 +19,9 @@ so a class you write shows up in the editor after a rebuild.
 | `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct) |
 | `BeginPlay`, `Tick(DeltaSeconds)`, `EndPlay` | `on_begin()`, `on_tick(dt)`, `on_end()` |
 | `GetActorLocation()`, `ActorHasTag()`, `GetWorld()->...` | the class's members, grouped by system: `transform.location()`, `tags.has(e, "Door")`, `world.find("Door")` (Rust: `ctx.transform().location()`) |
-| Interact interface, "press E" widget | the game's own: a class on the Player using `look_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
-| `LineTraceByChannel`, `FHitResult` | `ray(...)`, `look_ray(...)`, `Hit` (becoming `physics.cast_ray`) |
-| `SetTimer`, custom events | `after(...)` (becoming `timers.after`), `events.send(...)`, `on_event` |
+| Interact interface, "press E" widget | the game's own: a class on the Player using `camera.view_point()`, `physics.cast_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
+| `LineTraceSingleByChannel`, `FHitResult` | `physics.cast_ray(start, end, ignore)`, `Hit` |
+| `SetTimer`, `ClearTimer`, `FTimerHandle`; custom events | `timers.after(seconds, fn)`, `timers.every`, `timers.cancel(handle)`, `TimerHandle`; `events.send(...)`, `on_event` |
 | `SpawnActor`, `Destroy` | `world.spawn(...)` (Rust only for now), `world.despawn(...)` |
 | `AddMovementInput`, AI `MoveToLocation` / `MoveToActor`, `OnMoveCompleted` | `motion.add_input(...)`, `nav.move_to(...)` / `nav.move_to_object(...)`, `on_move_done(how)` |
 | Trigger Volume | an Empty with the class `EventZone` |
@@ -101,6 +101,7 @@ each function with its syntax, an example and its Unreal equivalent:
 | `tags.has(e, "Door")`, `tags.all(e)`, `tags.add`, `tags.remove` | its tags, set in Details (Unity `CompareTag`, Unreal `ActorHasTag`) |
 | `world.first_with_tag("Candle")`, `world.all_with_tag("Candle")` | objects by tag (`FindGameObjectsWithTag`, `GetAllActorsWithTag`) |
 | `components.get::<C>(e)`, `components.get_mut::<C>(e)` | another object's components, or your own (Rust) |
+| `physics.cast_ray(start, end, ignore)` | the first solid thing on a line: what the player looks at (from `camera.view_point()`) (Unreal `LineTraceSingleByChannel`) |
 | `physics.overlap_box(...)`, `physics.set_collision_enabled(e, on)` | what's in a box; collision on and off |
 | `camera.view_point()`, `camera.object()` | the player's view |
 | `sound.play(some_sound)` | play a sound here, once |
@@ -114,7 +115,7 @@ each function with its syntax, an example and its Unreal equivalent:
 | `movement.max_walk_speed()`, `movement.set_max_walk_speed(s)`, `max_walk_speed_of(e)`, `set_max_walk_speed_of(e, s)` | a character's walking speed, its own or another's (Unreal `MaxWalkSpeed`) |
 | `sight.has_line_to(e)`, `sight.has_line_from(place, e)` | a pawn: nothing solid between its eyes (or `place`) and `e` (Unreal `LineOfSightTo`) |
 | `rendering.was_drawn(within)`, `rendering.was_drawn_of(e, within)` | a 3D camera drew it in the last `within` seconds (Unreal `WasRecentlyRendered`) |
-| `after(seconds, "event")`, `ray`, `look_ray` | not in groups yet: being reshaped as Unreal's (roadmap item 13) |
+| `timers.after(seconds, fn)`, `timers.every(seconds, fn)`, `timers.cancel(handle)` | call one of the class's functions later, or again and again (Unreal `SetTimer`, `ClearTimer`) |
 | `ctx.ecs` (Rust) | the whole Bevy world, when the rest isn't enough |
 
 Set `static constexpr bool ticks = false;` (Rust `const TICKS: bool = false;`) in

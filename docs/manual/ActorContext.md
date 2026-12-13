@@ -26,7 +26,7 @@ because a struct can't hold the world while the world is being changed.
 | [`world`](#world) | `delta_seconds`, `time_seconds`, `find`, `player_pawn`, `spawn`, `despawn`, `first_with_tag`, `all_with_tag` | `UWorld`, `UGameplayStatics` |
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
 | [`components`](#components) | `get`, `get_mut` | `FindComponentByClass` |
-| [`physics`](#physics) | `overlap_box`, `set_collision_enabled` | overlap queries, collision |
+| [`physics`](#physics) | `cast_ray`, `overlap_box`, `set_collision_enabled` | line traces, overlap queries, collision |
 | [`camera`](#camera) | `view_point`, `object` | `APlayerCameraManager` |
 | [`screen`](#screen) | `set_vhs`, `set_draw_mode`, `draw_mode`, `set_show_flag`, `show_flag` | view modes, show flags, post-process |
 | [`log`](#log) | `info`, `warning`, `error` | `UE_LOG` |
@@ -35,7 +35,7 @@ because a struct can't hold the world while the world is being changed.
 | [`movement`](#movement) | `max_walk_speed`, `set_max_walk_speed`, `max_walk_speed_of`, `set_max_walk_speed_of` | `UCharacterMovementComponent` |
 | [`sight`](#sight) | `has_line_to`, `has_line_from` | `AController::LineOfSightTo` |
 | [`rendering`](#rendering) | `was_drawn`, `was_drawn_of` | `AActor::WasRecentlyRendered` |
-| [Not yet in groups](#not-yet-in-groups) | `after`, `ray`, `ray_ignoring`, `look_ray` | being reshaped as Unreal's |
+| [`timers`](#timers) | `after`, `every`, `cancel`, `is_active`, `remaining` | `FTimerManager` |
 | [`ecs`](#ecs) | the whole Bevy world | `GetWorld()` |
 
 The names before this page was grouped, and what they are now, are in
@@ -86,7 +86,8 @@ ctx.input().just_pressed(key: KeyCode) -> bool
 **Unity:** `Input.GetKeyDown` · **Unreal:** `APlayerController::WasInputKeyJustPressed`
 
 The engine doesn't do anything with E by itself: what E does is the game's, made
-from [`look_ray`](#look_ray), tags and this (see the example there).
+from [`physics.cast_ray`](#physicscast_ray) along the
+[view](#cameraview_point), tags and this (see the example there).
 
 ---
 
@@ -630,6 +631,64 @@ if let Some(mut character) = ctx.components().get_mut::<Character>(me) {
 
 ## physics
 
+### physics.cast_ray
+
+**Syntax**
+```rust
+ctx.physics().cast_ray(start: Vec3, end: Vec3, ignore: &[Entity]) -> Option<Hit>
+```
+The first solid thing on the line from `start` to `end`: what the player looks
+at, whether a shot hits, what's below. This actor's own object, those in
+`ignore`, removed ones and those whose collision is off are left out;
+characters count. `None` if it hits nothing, or `start` and `end` are the same.
+There are no trace channels yet: everything solid stops it.
+
+What the player looks at is a ray from [`camera.view_point`](#cameraview_point):
+the engine has no "use" or "pick up" of its own; a game writes those from this,
+tags and events. The Apartment's `Hands` class (`test_level/src/Hands.cpp`) is a
+whole example: E on a `Door` sends it `"use"`, E on a `Pickup` carries it in
+front of the view.
+
+**Example**
+```rust
+// In the game's player class: E on a door within 2.5 m tells it to open.
+let view = ctx.camera().view_point();
+let end = view.translation + view.forward() * 2.5;
+if let Some(hit) = ctx.physics().cast_ray(view.translation, end, &[]) {
+    if ctx.tags().has(hit.object, "Door") && ctx.input().just_pressed(KeyCode::KeyE) {
+        ctx.events().send(hit.object, "use");
+    }
+}
+
+// How high something is above the floor, leaving out what it carries.
+let from = ctx.transform().location() + Vec3::Y;
+if let Some(hit) = ctx.physics().cast_ray(from, from + Vec3::NEG_Y * 3.0, &[held]) {
+    let height = hit.distance - 1.0;
+}
+```
+
+**Unity:** `Physics.Linecast`, `Physics.Raycast` · **Unreal:**
+`UWorld::LineTraceSingleByChannel` with `FCollisionQueryParams::AddIgnoredActors`
+(and Blueprint's "Ignore Self"); from `GetPlayerViewPoint` for what the player
+looks at
+
+### Hit
+
+**Syntax**
+```rust
+pub struct Hit {
+    pub object: Entity,     // the level object, its root as in the Outliner
+    pub point: Vec3,        // where the ray hit it
+    pub normal: Vec3,       // the way that surface faces, length 1
+    pub distance: f32,      // from the start of the ray
+    pub tags: Vec<String>,  // the object's tags
+}
+```
+What [`physics.cast_ray`](#physicscast_ray) hit. In C++ `ps2::Hit` has the same,
+without `tags`: ask [`tags.has`](#tagshas).
+
+**Unity:** `RaycastHit` · **Unreal:** `FHitResult`
+
 ### physics.overlap_box
 
 **Syntax**
@@ -1095,97 +1154,113 @@ if let Some(player) = ctx.world().player_pawn() {
 
 ---
 
-## Not yet in groups
+## timers
 
-These are being reshaped as Unreal's own functions for the same job (roadmap
-item 13, part 4) and keep their old names until then:
+This actor's own functions called later, once or again and again: a door that
+closes by itself, a light that flickers, a countdown. A timer calls a function
+of the class that set it; in C++ any function, usually a lambda:
+`timers.after(2.0f, [this] { close(); })`. Timers belong to their actor: when
+it's removed, or Play stops, its timers are gone and never call (Unreal clears an
+actor's timers in `EndPlay` too).
 
-| Now | Becomes | Unreal |
-|---|---|---|
-| `ctx.after(seconds, event)` | `timers.after`, `timers.cancel` | `FTimerManager::SetTimer`, `ClearTimer` |
-| `ctx.ray(from, direction, max)`, `ray_ignoring`, `look_ray` | `physics.cast_ray` | `UWorld::LineTraceSingleByChannel` |
+**Unity:** `Invoke`, `InvokeRepeating`, `CancelInvoke` · **Unreal:**
+`FTimerManager` (`GetWorldTimerManager()`)
 
-### after
+### timers.after
 
 **Syntax**
 ```rust
-ctx.after(seconds: f32, event: &str)
+ctx.timers().after(seconds: f32, function: TimerFunction<Self>) -> TimerHandle
+// with fn function(&mut self, ctx: &mut ActorContext)
 ```
-Calls this actor's own `on_event` in `seconds`, with `from` set to itself.
+Calls `function` once, `seconds` from now; 0 or less is next frame. Gives its
+[handle](#timerhandle), for [`timers.cancel`](#timerscancel). In Rust the
+function is one of the class's own, `Self::name`; a function of another class
+gives no handle and a warning.
 
 **Example**
 ```rust
-if name == "use" {
-    ctx.after(2.0, "close_again");
-}
-```
-
-**Unity:** `Invoke` · **Unreal:** `FTimerManager::SetTimer`, the Delay node
-
-### Hit
-
-**Syntax**
-```rust
-pub struct Hit {
-    pub object: Entity,     // the level object, its root as in the Outliner
-    pub point: Vec3,        // where the ray hit it
-    pub normal: Vec3,       // the way that surface faces, length 1
-    pub distance: f32,      // from the start of the ray
-    pub tags: Vec<String>,  // the object's tags
-}
-```
-What a ray hit. In C++ `ps2::Hit` has the same, without `tags`: ask
-[`tags.has`](#tagshas).
-
-**Unity:** `RaycastHit` · **Unreal:** `FHitResult`
-
-### ray
-
-**Syntax**
-```rust
-ctx.ray(from: Vec3, direction: Vec3, max: f32) -> Option<Hit>
-ctx.ray_ignoring(from: Vec3, direction: Vec3, max: f32, ignore: &[Entity]) -> Option<Hit>
-```
-The first solid thing along a ray from `from`, up to `max` metres. This actor's
-own object is left out, and those in `ignore`. `direction` needn't be length 1;
-`None` if it's zero, or nothing is hit.
-
-**Example**
-```rust
-let from = ctx.transform().location() + Vec3::Y;
-if let Some(hit) = ctx.ray(from, Vec3::NEG_Y, 3.0) {
-    // How high it is above the floor.
-    let height = hit.distance - 1.0;
-}
-```
-
-**Unity:** `Physics.Raycast` · **Unreal:** `UWorld::LineTraceSingleByChannel` ("Ignore Self" on)
-
-### look_ray
-
-**Syntax**
-```rust
-ctx.look_ray(max: f32) -> Option<Hit>
-```
-What the player looks at: a ray from their eyes the way they look, up to `max`
-metres, leaving out the player. The ray for a "press E" of your own. The
-engine has no "use" or "pick up" of its own; a game writes those from this,
-tags and events. The Apartment's `Hands` class (`test_level/src/Hands.cpp`) is a
-whole example: E on a `Door` sends it `"use"`, E on a `Pickup` carries it in
-front of the view.
-
-**Example**
-```rust
-// In the game's player class: E on a door tells it to open.
-if let Some(hit) = ctx.look_ray(2.5) {
-    if ctx.tags().has(hit.object, "Door") && ctx.input().just_pressed(KeyCode::KeyE) {
-        ctx.events().send(hit.object, "use");
+fn on_event(&mut self, ctx: &mut ActorContext, name: &str, _from: Entity) {
+    if name == "use" {
+        self.open = true;
+        ctx.timers().after(2.0, Self::close_again);
     }
 }
+
+fn close_again(&mut self, _ctx: &mut ActorContext) {
+    self.open = false;
+}
 ```
 
-**Unity:** `Physics.Raycast(Camera.main.ScreenPointToRay(...))` · **Unreal:**
-`LineTraceSingleByChannel` from `GetPlayerViewPoint`
+**Unity:** `Invoke` · **Unreal:** `FTimerManager::SetTimer` (not looping), the
+Delay node
+
+### timers.every
+
+**Syntax**
+```rust
+ctx.timers().every(seconds: f32, function: TimerFunction<Self>) -> TimerHandle
+```
+Calls `function` every `seconds`, the first time `seconds` from now, until
+[cancelled](#timerscancel); at most once a frame. 0 seconds or less gives no
+handle: what runs every frame belongs in `on_tick`.
+
+**Example**
+```rust
+self.flicker = ctx.timers().every(0.1, Self::flicker);
+```
+
+**Unity:** `InvokeRepeating` · **Unreal:** `FTimerManager::SetTimer` with `bLoop`
+
+### timers.cancel
+
+**Syntax**
+```rust
+ctx.timers().cancel(handle: TimerHandle)
+```
+Stops a timer: it won't call (again). Nothing if it already ran out, was
+cancelled, or is none. Fine from inside the timer's own function.
+
+**Example**
+```rust
+ctx.timers().cancel(self.flicker);
+```
+
+**Unity:** `CancelInvoke` · **Unreal:** `FTimerManager::ClearTimer`
+
+### timers.is_active, timers.remaining
+
+**Syntax**
+```rust
+ctx.timers().is_active(handle: TimerHandle) -> bool
+ctx.timers().remaining(handle: TimerHandle) -> Option<f32>
+```
+Whether the timer will still call: false once a one-off timer has called (also
+while its function runs) or any was cancelled. `remaining` is the seconds until
+its next call, `None` if it isn't active (C++: `std::nullopt`).
+
+**Example**
+```rust
+if let Some(left) = ctx.timers().remaining(self.fuse) {
+    let shown = format!("{:.0}", left.ceil()); // a countdown on a widget
+}
+```
+
+**Unity:** `IsInvoking` · **Unreal:** `FTimerManager::IsTimerActive`,
+`GetTimerRemaining` (-1 there for none)
+
+### TimerHandle
+
+**Syntax**
+```rust
+pub struct TimerHandle; // Copy, Default (none)
+handle.is_none() -> bool
+```
+Which timer. The default, and what a timer that couldn't be set gives, is none.
+A handle is never used again for another timer. In C++ `ps2::TimerHandle`, false
+if it names none.
+
+**Unreal:** `FTimerHandle`
 
 ---
 

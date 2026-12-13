@@ -19,7 +19,7 @@ use ron::{value::Number, Value};
 
 use super::{
     end_actor_with, run_actor, ActorClass, ActorContext, ActorRegistry, Begun, Call,
-    Driver, LogLevel, PlaySet, StopSet,
+    Driver, LogLevel, PlaySet, StopSet, TimerHandle,
 };
 use crate::{
     character::{Character, Pawn},
@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 9;
+pub const PS2_API_VERSION: u32 = 10;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -171,6 +171,8 @@ pub struct Ps2Class {
     pub on_end: extern "C" fn(*mut c_void, *mut Ps2Context),
     /// How a move from `nav_move_to` ended: [`MoveEnd`] as a number.
     pub on_move_done: extern "C" fn(*mut c_void, *mut Ps2Context, u32),
+    /// One of its timers ran out: the handle `timers_after` or `timers_every` gave.
+    pub on_timer: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
 }
 
 // SAFETY: class and field tables are constant data and functions, never
@@ -232,6 +234,9 @@ pub struct Ps2Api {
     /// to `max` in `out` and gives how many there are in all.
     pub physics_overlap_box: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, Ps2Quat, *const u64, u32, *mut u64, u32) -> u32,
     pub physics_set_collision_enabled: extern "C" fn(Ctx, u64, bool),
+    /// Start, end, `ignore_count` objects to leave out at `ignore`; fills `out`
+    /// and gives true if it hit something.
+    pub physics_cast_ray: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, *const u64, u32, *mut Ps2Hit) -> bool,
     pub camera_view_point: extern "C" fn(Ctx) -> Ps2Transform,
     /// 0 without a player camera.
     pub camera_object: extern "C" fn(Ctx) -> u64,
@@ -260,12 +265,14 @@ pub struct Ps2Api {
     pub sight_has_line_from: extern "C" fn(Ctx, Ps2Vec3, u64) -> bool,
     /// Of any object, within seconds.
     pub rendering_was_drawn_of: extern "C" fn(Ctx, u64, f32) -> bool,
-    // Still to be reshaped as Unreal's (roadmap item 13, part 4).
-    pub after: extern "C" fn(Ctx, f32, Text),
-    /// From, direction, max, `ignore_count` objects to leave out at `ignore`;
-    /// fills `out` and gives true if it hit something.
-    pub ray: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, f32, *const u64, u32, *mut Ps2Hit) -> bool,
-    pub look_ray: extern "C" fn(Ctx, f32, *mut Ps2Hit) -> bool,
+    /// Seconds; gives the handle, which the class's `on_timer` gets then, or 0.
+    pub timers_after: extern "C" fn(Ctx, f32) -> u64,
+    /// Seconds between calls; 0 for 0 or less.
+    pub timers_every: extern "C" fn(Ctx, f32) -> u64,
+    pub timers_cancel: extern "C" fn(Ctx, u64),
+    pub timers_is_active: extern "C" fn(Ctx, u64) -> bool,
+    /// Seconds until it's called; -1 if it isn't active.
+    pub timers_remaining: extern "C" fn(Ctx, u64) -> f32,
 }
 
 // --- The API, on top of ActorContext ---
@@ -501,6 +508,22 @@ extern "C" fn api_physics_overlap_box(
 extern "C" fn api_physics_set_collision_enabled(ctx: Ctx, of: u64, enabled: bool) {
     with(ctx, |ctx| entity(of).map(|e| ctx.physics().set_collision_enabled(e, enabled)));
 }
+extern "C" fn api_physics_cast_ray(
+    ctx: Ctx,
+    start: Ps2Vec3,
+    end: Ps2Vec3,
+    ignore: *const u64,
+    ignore_count: u32,
+    out: *mut Ps2Hit,
+) -> bool {
+    let ignore = entities(ignore, ignore_count);
+    let Some(hit) = with(ctx, |ctx| ctx.physics().cast_ray(start.into(), end.into(), &ignore)) else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ passes a pointer to its own Ps2Hit.
+        unsafe { *out = (&hit).into() };
+    }
+    true
+}
 
 // camera
 extern "C" fn api_camera_view_point(ctx: Ctx) -> Ps2Transform {
@@ -569,33 +592,23 @@ extern "C" fn api_rendering_was_drawn_of(ctx: Ctx, of: u64, within: f32) -> bool
     with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().was_drawn_of(of, within)))
 }
 
-// Still to be reshaped as Unreal's (roadmap item 13, part 4).
-extern "C" fn api_after(ctx: Ctx, seconds: f32, event: Text) {
-    with(ctx, |ctx| ctx.after(seconds, text(event)))
+
+// timers: the C++ header keeps each timer's function and is told its handle
+// in the class's `on_timer`.
+extern "C" fn api_timers_after(ctx: Ctx, seconds: f32) -> u64 {
+    with(ctx, |ctx| ctx.timers().set(seconds, false, None).0)
 }
-fn put_hit(hit: Option<super::Hit>, out: *mut Ps2Hit) -> bool {
-    let Some(hit) = hit else { return false };
-    if !out.is_null() {
-        // SAFETY: C++ passes a pointer to its own Ps2Hit.
-        unsafe { *out = (&hit).into() };
-    }
-    true
+extern "C" fn api_timers_every(ctx: Ctx, seconds: f32) -> u64 {
+    with(ctx, |ctx| ctx.timers().set(seconds, true, None).0)
 }
-extern "C" fn api_ray(
-    ctx: Ctx,
-    from: Ps2Vec3,
-    direction: Ps2Vec3,
-    max: f32,
-    ignore: *const u64,
-    ignore_count: u32,
-    out: *mut Ps2Hit,
-) -> bool {
-    let ignore = entities(ignore, ignore_count);
-    let hit = with(ctx, |ctx| ctx.ray_ignoring(from.into(), direction.into(), max, &ignore));
-    put_hit(hit, out)
+extern "C" fn api_timers_cancel(ctx: Ctx, handle: u64) {
+    with(ctx, |ctx| ctx.timers().cancel(TimerHandle(handle)))
 }
-extern "C" fn api_look_ray(ctx: Ctx, max: f32, out: *mut Ps2Hit) -> bool {
-    put_hit(with(ctx, |ctx| ctx.look_ray(max)), out)
+extern "C" fn api_timers_is_active(ctx: Ctx, handle: u64) -> bool {
+    with(ctx, |ctx| ctx.timers().is_active(TimerHandle(handle)))
+}
+extern "C" fn api_timers_remaining(ctx: Ctx, handle: u64) -> f32 {
+    with(ctx, |ctx| ctx.timers().remaining(TimerHandle(handle)).unwrap_or(-1.0))
 }
 
 static API: Ps2Api = Ps2Api {
@@ -629,6 +642,7 @@ static API: Ps2Api = Ps2Api {
     tags_remove: api_tags_remove,
     physics_overlap_box: api_physics_overlap_box,
     physics_set_collision_enabled: api_physics_set_collision_enabled,
+    physics_cast_ray: api_physics_cast_ray,
     camera_view_point: api_camera_view_point,
     camera_object: api_camera_object,
     screen_set_draw_mode: api_screen_set_draw_mode,
@@ -645,9 +659,11 @@ static API: Ps2Api = Ps2Api {
     sight_has_line_to: api_sight_has_line_to,
     sight_has_line_from: api_sight_has_line_from,
     rendering_was_drawn_of: api_rendering_was_drawn_of,
-    after: api_after,
-    ray: api_ray,
-    look_ray: api_look_ray,
+    timers_after: api_timers_after,
+    timers_every: api_timers_every,
+    timers_cancel: api_timers_cancel,
+    timers_is_active: api_timers_is_active,
+    timers_remaining: api_timers_remaining,
 };
 
 // --- C++ objects in the world ---
@@ -712,6 +728,7 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
         Call::Tick(dt) => (class.on_tick)(ptr, ctx, dt),
         Call::End => (class.on_end)(ptr, ctx),
         Call::MoveDone(how) => (class.on_move_done)(ptr, ctx, how as u32),
+        Call::Timer(handle, _) => (class.on_timer)(ptr, ctx, handle.0),
     }
 }
 
@@ -947,7 +964,14 @@ mod tests {
         let f = fake(o);
         let label = f.label.to_str().unwrap();
         log(format!("begin {label} {} {} {}", f.speed, f.count, f.on));
-        (api.after)(ctx, 0.2, c"ring".as_ptr());
+        let ring = (api.timers_after)(ctx, 0.2);
+        assert!(ring != 0 && (api.timers_is_active)(ctx, ring));
+        assert!(((api.timers_remaining)(ctx, ring) - 0.2).abs() < 1e-6);
+        let never = (api.timers_after)(ctx, 0.1);
+        (api.timers_cancel)(ctx, never);
+        assert!(!(api.timers_is_active)(ctx, never) && (api.timers_remaining)(ctx, never) == -1.0);
+        assert_eq!((api.timers_every)(ctx, 0.0), 0, "every frame is on_tick's job");
+        assert!(!(api.timers_is_active)(ctx, 0));
     }
     extern "C" fn on_tick(o: *mut c_void, c: *mut Ps2Context, dt: f32) {
         let (api, ctx) = api(c);
@@ -967,6 +991,11 @@ mod tests {
     extern "C" fn on_move_done(_: *mut c_void, _: *mut Ps2Context, how: u32) {
         log(format!("move done {how}"));
     }
+    extern "C" fn on_timer(_: *mut c_void, c: *mut Ps2Context, handle: u64) {
+        let (api, ctx) = api(c);
+        assert!(!(api.timers_is_active)(ctx, handle), "a one-off timer is done while it runs");
+        log(format!("timer {handle}"));
+    }
 
     static CLASS: Ps2Class = Ps2Class {
         name: c"Fake".as_ptr(),
@@ -983,6 +1012,7 @@ mod tests {
         on_event,
         on_end,
         on_move_done,
+        on_timer,
     };
 
     /// The same class built on Pawn instead.
@@ -1028,7 +1058,7 @@ mod tests {
         assert!(app.world().get::<CppActor>(a).is_none());
         assert!(app.world().get::<Character>(a).is_none(), "Stop takes off what came with it");
         let log = LOG.lock().unwrap().clone();
-        assert_eq!(log, ["begin a 2 3 false", "event poke", "event ring", "end"]);
+        assert_eq!(log, ["begin a 2 3 false", "event poke", "timer 1", "end"]);
 
         // A value of the wrong kind is refused, as for Rust classes.
         let mut wrong = ActorData::new("Fake");
@@ -1186,25 +1216,34 @@ mod tests {
             ..box_data
         });
         run(&mut app, 0.3);
-        let mut actx = ActorContext { ecs: app.world_mut(), entity: thing };
+        // The player's look: from the view point, as the player's own class
+        // (so the player is left out).
+        let player = app.world_mut().query_filtered::<Entity, With<crate::player::PlayerController>>().single(app.world()).unwrap();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: player };
         let ctx = &mut actx as *mut ActorContext as Ctx;
-
-        let mut hit = Ps2Hit::default();
-        assert!((API.look_ray)(ctx, 3.0, &mut hit));
-        assert_eq!(hit.object, thing.to_bits());
-        assert!((hit.normal.z - 1.0).abs() < 0.01 && hit.distance > 1.0);
-        assert!(!(API.look_ray)(ctx, 1.0, &mut hit));
-        assert!((API.look_ray)(ctx, 3.0, std::ptr::null_mut()), "no room for the hit is fine");
-
-        // Between the player and the first box: the box is this actor, so it's left out.
-        let (from, back) = (Ps2Vec3 { x: 0.0, y: 1.5, z: -1.0 }, Ps2Vec3 { x: 0.0, y: 0.0, z: -1.0 });
-        assert!((API.ray)(ctx, from, back, 10.0, std::ptr::null(), 0, &mut hit));
-        assert_eq!(hit.object, behind.to_bits(), "not itself");
-        let ignore = [behind.to_bits()];
-        assert!(!(API.ray)(ctx, from, back, 10.0, ignore.as_ptr(), 1, &mut hit));
-
         let view: Transform = (API.camera_view_point)(ctx).into();
         assert!(view.forward().abs_diff_eq(Vec3::NEG_Z, 0.01));
+        let (eyes, ahead) = (view.translation, |m: f32| Ps2Vec3::from(view.translation + view.forward() * m));
+
+        let mut hit = Ps2Hit::default();
+        assert!((API.physics_cast_ray)(ctx, eyes.into(), ahead(3.0), std::ptr::null(), 0, &mut hit));
+        assert_eq!(hit.object, thing.to_bits());
+        assert!((hit.normal.z - 1.0).abs() < 0.01 && hit.distance > 1.0);
+        assert!(!(API.physics_cast_ray)(ctx, eyes.into(), ahead(1.0), std::ptr::null(), 0, &mut hit));
+        let none = std::ptr::null_mut();
+        assert!((API.physics_cast_ray)(ctx, eyes.into(), ahead(3.0), std::ptr::null(), 0, none), "no room for the hit is fine");
+        let ignore = [thing.to_bits(), 0];
+        assert!((API.physics_cast_ray)(ctx, eyes.into(), ahead(10.0), ignore.as_ptr(), 2, &mut hit));
+        assert_eq!(hit.object, behind.to_bits(), "past the one left out");
+
+        // As the first box's class: it leaves itself out.
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: thing };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let (from, to) = (Ps2Vec3 { x: 0.0, y: 1.5, z: -1.0 }, Ps2Vec3 { x: 0.0, y: 1.5, z: -11.0 });
+        assert!((API.physics_cast_ray)(ctx, from, to, std::ptr::null(), 0, &mut hit));
+        assert_eq!(hit.object, behind.to_bits(), "not itself");
+        let ignore = [behind.to_bits()];
+        assert!(!(API.physics_cast_ray)(ctx, from, to, ignore.as_ptr(), 1, &mut hit));
 
         (API.tags_add)(ctx, thing.to_bits(), c"Held".as_ptr());
         assert_eq!((API.tags_count)(ctx, thing.to_bits()), 2);
@@ -1212,9 +1251,10 @@ mod tests {
         assert!(!(API.tags_has)(ctx, thing.to_bits(), c"Pickup".as_ptr()));
         (API.physics_set_collision_enabled)(ctx, thing.to_bits(), false);
         run(&mut app, 0.1);
-        let mut actx = ActorContext { ecs: app.world_mut(), entity: behind };
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: player };
         let ctx = &mut actx as *mut ActorContext as Ctx;
-        assert!((API.look_ray)(ctx, 10.0, &mut hit) && hit.object == behind.to_bits(), "through it");
+        assert!((API.physics_cast_ray)(ctx, eyes.into(), ahead(10.0), std::ptr::null(), 0, &mut hit));
+        assert_eq!(hit.object, behind.to_bits(), "through it");
     }
 
     #[test]

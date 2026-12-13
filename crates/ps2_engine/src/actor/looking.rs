@@ -1,15 +1,12 @@
-//! Rays, the player's look and view, bounds, overlaps and taking objects out
-//! of collision: the general functions a game builds "use with E", picking up
-//! and the like from (rule 13). Guide: `docs/manual/ActorContext.md`,
-//! "physics", "camera" and "transform".
+//! Rays, the player's view, bounds, overlaps and taking objects out of
+//! collision: the general functions a game builds "use with E", picking up and
+//! the like from (rule 13). Guide: `docs/manual/ActorContext.md`, "physics",
+//! "camera" and "transform".
 
 use avian3d::prelude::{Collider, SpatialQueryFilter, SpatialQueryPipeline};
 use bevy::{ecs::entity_disabling::Disabled, prelude::*, render::mesh::MeshAabb};
 
-use super::{
-    group::{CameraGroup, PhysicsGroup, TransformGroup},
-    ActorContext,
-};
+use super::group::{CameraGroup, PhysicsGroup, TransformGroup};
 use crate::{
     character::{Character, Pawn},
     level::{LevelObject, Tags},
@@ -18,7 +15,7 @@ use crate::{
     player::{eye_ray, PlayerCamera, PlayerController, ViewMode},
 };
 
-/// What a ray hit: [`ActorContext::ray`], [`ActorContext::look_ray`] (to become `physics.cast_ray`).
+/// What a ray hit: [`PhysicsGroup::cast_ray`]. Unreal: `FHitResult`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     /// The level object hit: its root, as in the Outliner, not one of its meshes
@@ -146,6 +143,20 @@ impl PhysicsGroup<'_, '_> {
         found
     }
 
+    /// The first solid thing on the line from `start` to `end`: what the player
+    /// looks at (from `ctx.camera().view_point()`), whether a shot hits, what's
+    /// below. This actor's own object, those in `ignore`, removed ones and those
+    /// that aren't solid are left out; characters count. Nothing if it hits
+    /// nothing, or `start` and `end` are the same. There are no trace channels:
+    /// everything solid blocks it. Unreal: `UWorld::LineTraceSingleByChannel`
+    /// with `FCollisionQueryParams::AddIgnoredActors` (and Blueprint's "Ignore Self").
+    pub fn cast_ray(self, start: Vec3, end: Vec3, ignore: &[Entity]) -> Option<Hit> {
+        let mut left_out = ignore.to_vec();
+        left_out.push(self.ctx.entity);
+        let line = end - start;
+        cast(self.ctx.ecs, start, line, line.length(), &left_out)
+    }
+
     /// Whether the object collides, until play stops: not, and the player
     /// walks through it and rays miss it (a thing being carried). A physics
     /// prop that doesn't collide falls through the floor. Unreal:
@@ -157,38 +168,6 @@ impl PhysicsGroup<'_, '_> {
         } else {
             object.insert(NotSolid);
         }
-    }
-}
-
-impl ActorContext<'_> {
-
-    /// The first solid thing along a ray from `from`, up to `max` metres away,
-    /// like Unity's `Physics.Raycast` or Unreal's `LineTraceByChannel`. This
-    /// actor's own object is left out (Unreal's "Ignore Self").
-    pub fn ray(&mut self, from: Vec3, direction: Vec3, max: f32) -> Option<Hit> {
-        self.ray_ignoring(from, direction, max, &[])
-    }
-
-    /// [`ActorContext::ray`], also leaving out the objects in `ignore`.
-    pub fn ray_ignoring(&mut self, from: Vec3, direction: Vec3, max: f32, ignore: &[Entity]) -> Option<Hit> {
-        let mut left_out = ignore.to_vec();
-        left_out.push(self.entity);
-        cast(self.ecs, from, direction, max, &left_out)
-    }
-
-    /// What the player looks at, up to `max` metres from their eyes: the ray a
-    /// game uses for "press E". Leaves out the player.
-    pub fn look_ray(&mut self, max: f32) -> Option<Hit> {
-        let mut players =
-            self.ecs.query_filtered::<(Entity, &Transform, &Character, &Pawn), With<PlayerController>>();
-        let (player, eye, forward) = players
-            .iter(self.ecs)
-            .next()
-            .map(|(player, transform, character, pawn)| {
-                let (eye, forward) = eye_ray(transform, character, pawn);
-                (player, eye, forward)
-            })?;
-        cast(self.ecs, eye, *forward, max, &[player])
     }
 }
 
@@ -216,6 +195,7 @@ impl CameraGroup<'_, '_> {
 mod tests {
     use super::*;
     use crate::{
+        actor::ActorContext,
         level::{spawn_object, LevelObjectData, ObjectKind, Shape},
         testing::{floor, run, solid, stop, test_app},
     };
@@ -238,16 +218,22 @@ mod tests {
         let mut ctx = ActorContext { ecs: world, entity: me };
         let from = Vec3::new(0.0, 1.0, 0.0);
 
-        let hit = ctx.ray(from, Vec3::NEG_Z * 5.0, 10.0).expect("the near box");
+        let ahead = |metres: f32| from + Vec3::NEG_Z * metres;
+
+        let hit = ctx.physics().cast_ray(from, ahead(10.0), &[]).expect("the near box");
         assert_eq!((hit.object, hit.tags.clone()), (near, vec!["Crate".to_string()]), "not itself");
         assert!((hit.distance - 2.5).abs() < 0.01, "{hit:?}");
         assert!(hit.point.abs_diff_eq(Vec3::new(0.0, 1.0, -2.5), 0.01) && hit.normal.abs_diff_eq(Vec3::Z, 0.01));
 
-        assert_eq!(ctx.ray(from, Vec3::NEG_Z, 2.0), None, "too short");
-        assert_eq!(ctx.ray_ignoring(from, Vec3::NEG_Z, 10.0, &[near]).map(|h| h.object), Some(far));
-        assert_eq!(ctx.ray(from, Vec3::ZERO, 10.0), None, "no direction");
+        assert_eq!(ctx.physics().cast_ray(from, ahead(2.0), &[]), None, "ends before it");
+        assert_eq!(ctx.physics().cast_ray(from, ahead(10.0), &[near]).map(|h| h.object), Some(far));
+        assert_eq!(ctx.physics().cast_ray(from, from, &[]), None, "no length");
+        assert_eq!(ctx.physics().cast_ray(from, Vec3::NAN, &[]), None, "nowhere");
+        let back = ctx.physics().cast_ray(ahead(10.0), from, &[]).expect("the far box, from behind it");
+        assert_eq!(back.object, far);
+        assert!((back.distance - 3.5).abs() < 0.01 && back.normal.abs_diff_eq(Vec3::NEG_Z, 0.01), "{back:?}");
         ctx.world().despawn(near);
-        assert_eq!(ctx.ray(from, Vec3::NEG_Z, 10.0).map(|h| h.object), Some(far), "destroyed");
+        assert_eq!(ctx.physics().cast_ray(from, ahead(10.0), &[]).map(|h| h.object), Some(far), "destroyed");
     }
 
     #[test]
@@ -259,11 +245,16 @@ mod tests {
         let player = spawn_object(app.world_mut(), &player);
         let crate_ = spawn_object(app.world_mut(), &boxed("Crate", Vec3::new(0.0, 1.5, -2.0), &["Pickup"]));
         run(&mut app, 0.3);
-        let mut ctx = ActorContext { ecs: app.world_mut(), entity: crate_ };
-
-        let hit = ctx.look_ray(3.0).expect("the crate in front of the eyes");
+        // What the player looks at: from the view point, leaving out the player.
+        let look = |app: &mut App, max: f32| {
+            let mut ctx = ActorContext { ecs: app.world_mut(), entity: player };
+            let view = ctx.camera().view_point();
+            ctx.physics().cast_ray(view.translation, view.translation + view.forward() * max, &[])
+        };
+        let hit = look(&mut app, 3.0).expect("the crate in front of the eyes");
         assert_eq!((hit.object, hit.tags), (crate_, vec!["Pickup".to_string()]));
-        assert_eq!(ctx.look_ray(1.0), None);
+        assert_eq!(look(&mut app, 1.0), None);
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: crate_ };
         let view = ctx.camera().view_point();
         let eyes = ctx.transform().location_of(player).unwrap() + Vec3::Y * ctx.get::<Character>(player).unwrap().eye_height;
         assert!(view.translation.abs_diff_eq(eyes, 0.01), "{view:?}");
@@ -271,12 +262,12 @@ mod tests {
 
         ctx.physics().set_collision_enabled(crate_, false);
         run(&mut app, 0.1);
+        assert_eq!(look(&mut app, 3.0), None, "not solid: rays miss it");
         let mut ctx = ActorContext { ecs: app.world_mut(), entity: crate_ };
-        assert_eq!(ctx.look_ray(3.0), None, "not solid: rays miss it");
         ctx.physics().set_collision_enabled(crate_, true);
         run(&mut app, 0.1);
+        assert_eq!(look(&mut app, 3.0).map(|h| h.object), Some(crate_));
         let mut ctx = ActorContext { ecs: app.world_mut(), entity: crate_ };
-        assert_eq!(ctx.look_ray(3.0).map(|h| h.object), Some(crate_));
 
         ctx.physics().set_collision_enabled(crate_, false);
         stop(&mut app);

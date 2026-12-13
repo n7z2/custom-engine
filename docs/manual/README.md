@@ -12,7 +12,7 @@ register a class), then come back here to look things up.
 | Page | What's in it | Unity | Unreal |
 |---|---|---|---|
 | [Actor](Actor.md) | A class of game object and its events: `on_begin`, `on_tick`, `on_event`, `on_end`, `on_move_done` | `MonoBehaviour` | `AActor` |
-| [ActorContext](ActorContext.md) | every function an actor calls, grouped by system: `input`, `world`, `transform`, `tags`, `sound`, `physics`, `motion`, `nav`, `movement`, `sight`, `rendering`… | `this`, `GameObject`, `Time`, `Input` | `AActor` functions, `UWorld`, `UGameplayStatics` |
+| [ActorContext](ActorContext.md) | every function an actor calls, grouped by system: `input`, `world`, `transform`, `tags`, `sound`, `physics`, `motion`, `nav`, `movement`, `sight`, `rendering`, `timers`… | `this`, `GameObject`, `Time`, `Input` | `AActor` functions, `UWorld`, `UGameplayStatics` |
 | [Characters](Characters.md) | `Pawn`, `Character`, `PlayerController` and their settings | `CharacterController` | `APawn`, `ACharacter`, `APlayerController` |
 | [Vhs](Vhs.md) | `VhsLook`: the taped look of a camcorder or security camera, with REC, date and clock | post-processing Volume + Canvas | post-process material + UMG widget |
 | [Widget](Widget.md) | `Widget`, `ShownWidget`, `WidgetEvent`: your own interface from building blocks, in `.widget.ron` files, with buttons, sliders and text boxes | Canvas + UI elements | UMG Widget Blueprint |
@@ -39,6 +39,6 @@ Each function has:
 
 ## Coming later
 
-Functions that are planned but not written yet (tags, timers, ray casts, camera
+Functions that are planned but not written yet (sequences, time scale, camera
 shake, saving…) are in [roadmap/GAME_CODE.md](../roadmap/GAME_CODE.md). They get
 a page here the moment they exist.

@@ -16,14 +16,11 @@ void EventZone::on_tick(float) {
     was_inside = inside;
     if (entered && !(once && done)) {
         done = true;
-        after(delay, "fire");
+        timers.after(delay, [this] { fire(); });
     }
 }
 
-void EventZone::on_event(const std::string& name, ps2::Entity) {
-    if (name != "fire") {
-        return;
-    }
+void EventZone::fire() {
     if (!target.empty()) {
         if (ps2::Entity found = world.find(target)) {
             events.send(found, event);

@@ -11,7 +11,7 @@ things. **Game** lists what the Apartment builds from them.
 ## 1. Seeing what you can use
 - [x] "E: open" prompt with a text per class (`Actor::prompt`), crosshair. *Built into
       the engine before rule 13; moved to game code in ROADMAP item 8*
-- [x] Engine: `look_ray`, tags, screen widgets with `set_text` (see
+- [x] Engine: `look_ray` (now `physics.cast_ray` from `camera.view_point()`), tags, screen widgets with `set_text` (see
       [GAME_CODE.md](GAME_CODE.md) 1 and 3, [UI.md](UI.md))
 - [x] Game: the Apartment's E, prompt and crosshair (`Hands`), chosen by the tag of
       what the player looks at: `Door`, `Usable`, and `Pickup` carried in front of

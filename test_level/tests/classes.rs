@@ -105,6 +105,17 @@ fn says_what_e_does() {
     assert_eq!(prompt(&mut app), "[E] Close", "the door tags itself Open");
 }
 
+#[test]
+fn says_what_e_does_in_third_person_too() {
+    // The view is 4.5 m behind the player, but the reach counts from the player.
+    let mut app = app(&[floor(), player(Vec3::ZERO), door(&[])]);
+    assert_eq!(prompt(&mut app), "[E] Open");
+    let mut query = app.world_mut().query::<&mut PlayerController>();
+    query.single_mut(app.world_mut()).unwrap().view = ViewMode::ThirdPerson;
+    run(&mut app, 0.2);
+    assert_eq!(prompt(&mut app), "[E] Open");
+}
+
 /// A thing tagged Pickup at eye height, 1.5 m in front of the origin.
 fn pickup() -> LevelObjectData {
     let mut tape = solid(Shape::Cuboid { size: [0.2, 0.1, 0.1] }, Transform::from_xyz(0.0, 1.6, -1.5));
@@ -399,6 +410,8 @@ extern "C" {
     fn mover_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/Watcher.cpp.
     fn watcher_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/Timekeeper.cpp.
+    fn timekeeper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -467,6 +480,38 @@ fn cpp_senses_say_what_is_drawn_and_in_sight() {
     app.world_mut().entity_mut(view).insert(Transform::from_xyz(0.0, 1.5, 0.0).looking_to(Vec3::Z, Vec3::Y));
     run(&mut app, 0.5);
     assert_eq!(tags(&mut app), ["SeesFromAbove"]);
+}
+
+#[test]
+fn cpp_timers_call_back_and_rays_hit() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(timekeeper_test_classes);
+    let block = |name: &str, z: f32| LevelObjectData {
+        name: name.into(),
+        ..solid(Shape::Cuboid { size: [1.0; 3] }, Transform::from_xyz(0.0, 1.0, z))
+    };
+    let keeper = spawn_object(app.world_mut(), &block("Timekeeper", 0.0).with_actor(actor("Timekeeper", &[])));
+    let near = spawn_object(app.world_mut(), &block("Near", -3.0));
+    let far = spawn_object(app.world_mut(), &block("Far", -6.0));
+    let tags = |app: &mut App, e: Entity| {
+        let mut tags = app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    run(&mut app, 0.1);
+    assert_eq!(tags(&mut app, keeper), ["CancelledAtOnce", "EveryZeroRefused", "Waiting"]);
+    assert!(tags(&mut app, near).is_empty());
+
+    // The one-off timer after 0.2 s, and its rays: not itself, then past Near.
+    run(&mut app, 0.25);
+    assert_eq!(tags(&mut app, keeper), ["After", "CancelledAtOnce", "EveryZeroRefused", "Waiting"]);
+    assert_eq!(tags(&mut app, near), ["Traced"]);
+    assert_eq!(tags(&mut app, far), ["TracedPast"]);
+
+    // The repeating one cancelled itself at its third call; the cancelled one never came.
+    run(&mut app, 1.5);
+    assert_eq!(tags(&mut app, keeper), ["After", "Beat3", "CancelledAtOnce", "EveryZeroRefused", "Waiting"]);
+
 }
 
 #[test]

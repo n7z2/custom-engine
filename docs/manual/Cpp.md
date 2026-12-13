@@ -121,6 +121,7 @@ logged); don't call them from the constructor.
 | `tags.has(e, "Item.Key")` | it has the tag, or one under it (`Item.Key.Red`) |
 | `tags.count(e)`, `tags.at(e, i)`, `tags.all(e)` | its tags, one at a time or as a `std::vector<std::string>` |
 | `tags.add(e, "Open")`, `tags.remove(e, "Open")` | changes its tags until Play stops |
+| `physics.cast_ray(start, end)`, `physics.cast_ray(start, end, {a, b})` | the first solid thing on the line, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>`. What the player looks at: from `camera.view_point()` along its `forward()` |
 | `physics.overlap_box(center, half_size)`, `physics.overlap_box(center, half_size, rotation, {a, b})` | the solid objects in a box, nearest first, leaving out this actor (and `a`, `b`) |
 | `physics.set_collision_enabled(e, false)` | walked through and missed by rays, until Play stops |
 | `camera.view_point()` | where the player's view is and the way it faces (`.forward()`) |
@@ -130,6 +131,9 @@ logged); don't call them from the constructor.
 | `log.info(text)`, `log.warning(text)`, `log.error(text)` | a message in the log, with the actor's name |
 | `rendering.was_drawn()`, `rendering.was_drawn(within)` | a 3D camera drew this actor in the last `within` seconds (0.2 if left out); behind a wall in the view still counts |
 | `rendering.was_drawn_of(e)`, `rendering.was_drawn_of(e, within)` | the same for another object; `false` if it's gone |
+| `timers.after(seconds, [this] { close(); })` | calls the function once, `seconds` from now (0: next frame); gives a `ps2::TimerHandle` |
+| `timers.every(seconds, function)` | calls it every `seconds` until cancelled, at most once a frame; no handle (false) for 0 or less |
+| `timers.cancel(handle)`, `timers.is_active(handle)`, `timers.remaining(handle)` | stops it; whether it will still call; seconds until it does (`std::optional<float>`). An actor's timers go when it's removed or Play stops |
 
 `ps2::Pawn` adds, and `ps2::Character` has too:
 
@@ -147,15 +151,6 @@ logged); don't call them from the constructor.
 | `nav.stop()` | stops the move: `on_move_done(ps2::MoveEnd::Stopped)` |
 | `movement.max_walk_speed()`, `movement.set_max_walk_speed(speed)` | its walking speed, metres per second |
 | `movement.max_walk_speed_of(e)`, `movement.set_max_walk_speed_of(e, speed)` | another character's (the player's); 0, or `false`, if `e` isn't one |
-
-Not in groups yet, being reshaped as Unreal's (roadmap item 13, part 4;
-see [ActorContext](ActorContext.md#not-yet-in-groups)):
-
-| C++ | On | What it does |
-|---|---|---|
-| `after(seconds, "name")` | `ps2::Actor` | your own `on_event`, later |
-| `ray(from, direction, max)`, `ray(from, direction, max, {a, b})` | `ps2::Actor` | the first solid thing along a ray, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>` |
-| `look_ray(max)` | `ps2::Actor` | what the player looks at, from their eyes |
 
 **Not in C++ yet** ([roadmap/CPP.md](../roadmap/CPP.md) step 2): `world.spawn`,
 `sound.play_with`, `screen.set_vhs`, the other widget functions, and
@@ -214,8 +209,9 @@ for the same job:
 | `ctx.set_show_flag(f, on)`, `ctx.show_flag(f)` | `screen.set_show_flag(f, on)`, `screen.show_flag(f)` | `FEngineShowFlags` (`show`) |
 | `ctx.set_vhs(look)` (Rust) | `screen.set_vhs(look)` | a post-process material |
 | `ctx.log`, `ctx.warn`, `ctx.error` | `log.info`, `log.warning`, `log.error` | `UE_LOG` Display, Warning, Error |
-| `ctx.after(seconds, event)` | `after` for now; then `timers.after`, `timers.cancel` | `FTimerManager::SetTimer`, `ClearTimer` |
-| `ctx.ray`, `ctx.look_ray` | `ray`, `look_ray` for now; then `physics.cast_ray` | `UWorld::LineTraceSingleByChannel` |
+| `ctx.after(seconds, event)` (called the actor's own `on_event`) | `timers.after(seconds, fn)` calling a function of the class, giving a `TimerHandle`; `timers.every`, `timers.cancel(handle)`, `timers.is_active`, `timers.remaining` | `FTimerManager::SetTimer`, `ClearTimer`, `IsTimerActive`, `GetTimerRemaining` |
+| `ctx.ray(from, direction, max)`, `ctx.ray_ignoring(..., ignore)` | `physics.cast_ray(start, end, ignore)` | `UWorld::LineTraceSingleByChannel` with `FCollisionQueryParams` |
+| `ctx.look_ray(max)` | `camera.view_point()`, then `physics.cast_ray` along its `forward()` | `GetPlayerViewPoint` + `LineTraceSingleByChannel` |
 | `ctx.walk(direction)` (kept walking until told otherwise) | `motion.add_input(direction, scale)` on `ps2::Pawn`, for this frame only | `APawn::AddMovementInput` |
 | `ctx.walk_to(point, stop_at)` (called every frame) | `nav.move_to(place, within)` / `nav.move_to_object(e, within)` on `ps2::Character`, once, giving `MoveResult`; `nav.stop()`; the event `on_move_done(MoveEnd)` | `AAIController::MoveToLocation`, `MoveToActor`, `StopMovement`, `OnMoveCompleted` |
 | `ctx.can_see(e)` | `sight.has_line_to(e)` on `ps2::Pawn`, to its eyes or else its middle; `sight.has_line_from(place, e)` from elsewhere | `AController::LineOfSightTo(Other, ViewPoint)` |
@@ -227,7 +223,8 @@ for the same job:
 | C++ | What it is |
 |---|---|
 | `ps2::Entity` | any object. False if there is none: `if (ps2::Entity door = world.find("Door")) { … }` |
-| `ps2::Hit` | what a ray hit: `object`, `point`, `normal`, `distance`; its tags with `tags.has(hit.object, …)` |
+| `ps2::Hit` | what `physics.cast_ray` hit: `object`, `point`, `normal`, `distance`; its tags with `tags.has(hit.object, …)` |
+| `ps2::TimerHandle` | which timer, from `timers.after` / `every`; false if none (Unreal `FTimerHandle`) |
 | `ps2::DrawMode` | how surfaces are drawn: `Lit`, `Unlit`, `Wireframe`, `LitWireframe`, `LightingOnly`, `LightComplexity`, `Collision`, `VertexColors`, `BakedLighting` |
 | `ps2::ShowFlag` | `Fog`, `Sky`, `Particles` |
 | `ps2::MoveResult` | what `nav.move_to` gives: `Done`, `AtGoal`, `Failed` (Unreal `EPathFollowingRequestResult`) |
@@ -247,7 +244,9 @@ The engine describes itself to C++ as a table of plain C functions (`Ps2Api` in
 `include/ps2/engine.h`, named `group_function`: `tags_has`, `world_find`), and
 each class describes itself to the engine as another (`Ps2Class`), made for you
 by `PS2_CLASS`. Before each event the engine hands the actor its link to the
-engine, which its groups use; afterwards the link is emptied. Only numbers, flat
+engine, which its groups use; afterwards the link is emptied. A timer's function
+stays on the C++ side (in the actor's `timers`): the engine only counts down its
+handle and calls the class's `on_timer` with it. Only numbers, flat
 structs and text cross between them, so calls cost a few nanoseconds. An
 exception thrown in an event is caught and logged instead of crashing the editor;
 a bad pointer can still crash it.

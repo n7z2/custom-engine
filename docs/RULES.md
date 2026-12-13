@@ -138,7 +138,7 @@ The test level's classes are C++ (`test_level/src/*.h`, `*.cpp`) to prove it.
 - Functions are designed simple enough to cross to C++: numbers, `Vec3`,
   `Transform`, entities, text, flat structs. No Rust generics, closures or
   borrowed data in what game code needs; where Rust uses `get::<C>()`, C++ gets a
-  named function (`walk_speed_of`).
+  named function (`movement.max_walk_speed_of`).
 - A C++ bug must not crash the editor where it can be avoided: exceptions are
   caught at the border and logged.
 - When `Ps2Api` changes, `PS2_API_VERSION` goes up in both files.
@@ -165,10 +165,10 @@ thought of yet, are built from, like Unreal gives line traces, attachments, tags
 widgets but no inventory.
 
 - **The test for an engine function:** would a game without this mechanic still use
-  it? `look_ray`, `attach`, `add_tag`, `show_widget`, `set_light`, `save_value` pass;
+  it? `physics.cast_ray`, `transform.attach`, `tags.add`, `widgets.show`, `set_light`, `save_value` pass;
   `pick_up`, `add_to_inventory`, `unlock_door`, `drain_stamina` don't, and are
   written in the game instead.
-- **Named for what they do, not what they were made for:** `attach(child, to)`, not
+- **Named for what they do, not what they were made for:** `transform.attach(child, to)`, not
   `hold_item`; `make_noise(at, range)`, not `alert_monsters`.
 - **A roadmap item that names a mechanic** ("Player 2: pick up, inventory, keys")
   means two parts: the general engine functions it needs (each in Rust and C++, in
@@ -186,12 +186,12 @@ widgets but no inventory.
 
 | Mechanic (game code) | Built from (engine) |
 |---|---|
-| Use with E, the prompt | `look_ray`, tags, `send`, `key_just_pressed`, a screen widget with `set_text` |
-| Pick up, inspect | `attach` to the view, `set_solid`, `set_visible`, physics on and off |
+| Use with E, the prompt | `camera.view_point` and `physics.cast_ray`, tags, `events.send`, `input.just_pressed`, a screen widget with `widgets.set_text` |
+| Pick up, inspect | `transform.attach` to the view, `physics.set_collision_enabled`, `set_visible`, physics on and off |
 | Inventory, keys | the game's own data, tags, widgets, saved values |
 | Flashlight | a light attached to the view, `set_light`, a key |
-| Notes, subtitles | `show_widget`, `set_text`, `set_image` |
-| A monster that hears and hunts | `make_noise` and hearing, `can_see`, `walk_to` with paths, timers |
+| Notes, subtitles | `widgets.show`, `widgets.set_text`, `set_image` |
+| A monster that hears and hunts | `make_noise` and hearing, `sight.has_line_to`, `nav.move_to` with paths, `timers` |
 | Menus, pause | widgets, time scale, `load_level`, `quit` |
 
 ## 14. Look at how big engines do it before adding an engine function

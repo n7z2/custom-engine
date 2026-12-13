@@ -26,11 +26,27 @@ struct Example {
     spawned: Option<Entity>,
     #[serde(skip)]
     chasing: bool,
+    #[serde(skip)]
+    flicker: TimerHandle,
+    #[serde(skip)]
+    fuse: TimerHandle,
+    #[serde(skip)]
+    flickers: u32,
 }
 
 impl Actor for Example {
     fn on_begin(&mut self, ctx: &mut ActorContext) {
-        ctx.after(0.2, "scare");
+        // Actor.md: on_begin
+        ctx.timers().after(0.2, Self::scare);
+
+        // ActorContext.md: timers
+        self.flicker = ctx.timers().every(0.1, Self::flicker);
+        self.fuse = ctx.timers().after(10.0, Self::close_again);
+        if let Some(left) = ctx.timers().remaining(self.fuse) {
+            let shown = format!("{:.0}", left.ceil()); // a countdown on a widget
+            assert_eq!(shown, "10");
+        }
+        assert!(ctx.timers().is_active(self.fuse) && TimerHandle::default().is_none());
 
         // ActorContext.md: world.spawn
         let kind = ObjectKind::Mannequin;
@@ -103,19 +119,21 @@ impl Actor for Example {
         }
         ctx.log().info("ticking");
 
-        // ActorContext.md: rays and the view
-        if let Some(hit) = ctx.look_ray(2.5) {
+        // ActorContext.md: physics.cast_ray and the view
+        let view = ctx.camera().view_point();
+        let end = view.translation + view.forward() * 2.5;
+        if let Some(hit) = ctx.physics().cast_ray(view.translation, end, &[]) {
             if ctx.tags().has(hit.object, "Door") && ctx.input().just_pressed(KeyCode::KeyE) {
                 ctx.events().send(hit.object, "use");
             }
         }
+        let held = self.spawned.unwrap_or(Entity::PLACEHOLDER);
         let from = ctx.transform().location() + Vec3::Y;
-        if let Some(hit) = ctx.ray(from, Vec3::NEG_Y, 3.0) {
+        if let Some(hit) = ctx.physics().cast_ray(from, from + Vec3::NEG_Y * 3.0, &[held]) {
+            let _height = hit.distance - 1.0;
             assert!(hit.distance <= 3.0 && hit.normal.y > 0.9, "the floor: {hit:?}");
             self.events.push("floor".into());
         }
-        let _ = ctx.ray_ignoring(from, Vec3::X, 5.0, &[me]);
-        let view = ctx.camera().view_point();
         let _held_at = view.translation + view.forward() * 0.6;
         if let Some(ghost) = self.spawned {
             ctx.physics().set_collision_enabled(ghost, false);
@@ -148,12 +166,6 @@ impl Actor for Example {
         self.events.push(name.to_owned());
         match name {
             "lights_off" => self.on = false,
-            "scare" => {
-                ctx.sound().play(&self.scream);
-                if let Some(ghost) = self.spawned.take() {
-                    ctx.world().despawn(ghost);
-                }
-            }
             "use" => self.used(ctx),
             _ => {}
         }
@@ -161,12 +173,34 @@ impl Actor for Example {
 }
 
 impl Example {
+    /// Actor.md: on_begin's timer.
+    fn scare(&mut self, ctx: &mut ActorContext) {
+        self.events.push("scare".into());
+        ctx.sound().play(&self.scream);
+        if let Some(ghost) = self.spawned.take() {
+            ctx.world().despawn(ghost);
+        }
+    }
+
+    /// ActorContext.md: timers.after
+    fn close_again(&mut self, _ctx: &mut ActorContext) {
+        self.on = false;
+    }
+
+    /// ActorContext.md: timers.every, timers.cancel
+    fn flicker(&mut self, ctx: &mut ActorContext) {
+        self.flickers += 1;
+        if self.flickers == 2 {
+            ctx.timers().cancel(self.flicker);
+        }
+    }
+
     /// Actor.md: on_event, "use" sent by the game's own E.
     fn used(&mut self, ctx: &mut ActorContext) {
         ctx.sound().play(&self.knock_sound);
         self.on = !self.on;
         if self.on {
-            ctx.after(2.0, "close_again");
+            ctx.timers().after(2.0, Self::close_again);
         }
         let mut sound = SoundSource::once(&self.whisper);
         sound.volume = 0.5;
@@ -220,8 +254,9 @@ fn the_manual_examples_work() {
 
     let world = app.world_mut();
     let events = &world.get::<Example>(example).expect("the class runs").events;
-    assert!(events.iter().any(|e| e == "scare"), "after() came back: {events:?}");
-    assert!(events.iter().any(|e| e == "floor"), "ray() found the floor: {events:?}");
+    assert!(events.iter().any(|e| e == "scare"), "timers.after() called back: {events:?}");
+    assert_eq!(world.get::<Example>(example).unwrap().flickers, 2, "timers.every() until cancelled");
+    assert!(events.iter().any(|e| e == "floor"), "physics.cast_ray() found the floor: {events:?}");
     assert!(events.iter().any(|e| e == "move Stopped"), "nav.stop() ended the move: {events:?}");
     assert_eq!(world.get::<Character>(example).unwrap().walk_speed, 4.0, "components().get_mut changed it");
     let ghosts = world

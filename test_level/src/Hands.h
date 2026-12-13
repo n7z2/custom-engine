@@ -10,9 +10,9 @@
 /// - "Door": sent "use"; "Open" or "Close" by whether it's tagged "Open".
 /// - "Usable": sent "use", for any class of the game that does something on E.
 ///
-/// Written from general engine functions (look_ray, tags, camera.object,
-/// transform.attach, bounds_of, physics.overlap_box, set_collision_enabled,
-/// widgets): the engine has no E of its own.
+/// Written from general engine functions (camera.view_point, physics.cast_ray,
+/// tags, camera.object, transform.attach, bounds_of, physics.overlap_box,
+/// set_collision_enabled, widgets): the engine has no E of its own.
 class Hands : public ps2::Actor {
 public:
     /// How far away things can be used, in metres.
@@ -52,6 +52,8 @@ private:
     ps2::Vec3 rest_half_size;
     ps2::Vec3 put_down_at;
 
+    /// What the player looks at, within reach.
+    std::optional<ps2::Hit> look_at();
     /// What E would do now, "" for nothing.
     std::string prompt_for(const std::optional<ps2::Hit>& hit);
     void show_prompt(const std::string& prompt);

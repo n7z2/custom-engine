@@ -177,8 +177,8 @@ fn player_look(
     }
 }
 
-/// Where the player's eyes are and the way they look: the ray of
-/// [`ActorContext::look_ray`](crate::actor::ActorContext::look_ray).
+/// Where the player's eyes are and the way they look: in first person, the
+/// view of [`CameraGroup::view_point`](crate::actor::group::CameraGroup::view_point).
 pub(crate) fn eye_ray(transform: &Transform, character: &Character, pawn: &Pawn) -> (Vec3, Dir3) {
     let eye = transform.translation + Vec3::Y * character.eye_height;
     let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);

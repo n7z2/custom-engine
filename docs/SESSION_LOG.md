@@ -5,6 +5,58 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 42, engine functions in our own style, part 4 of 4 (roadmap item 13 done)
+
+**Done** (part 4, timers and traces; plan in [Game code](roadmap/GAME_CODE.md) 10)
+- New module `actor/timers.rs`, group `timers`: `after(seconds, fn)` /
+  `every(seconds, fn)` give a `TimerHandle`, `cancel(handle)`, `is_active`,
+  `remaining` (Unreal `FTimerManager::SetTimer` with and without `bLoop`,
+  `ClearTimer`, `IsTimerActive`, `GetTimerRemaining`, `FTimerHandle`). A Rust timer
+  calls a function of the class (`ctx.timers().after(2.0, Self::close)`); a C++ one
+  any `std::function` (`timers.after(d, [this] { fire(); })`), kept by the header,
+  the engine calling the class's new `on_timer(handle)`. `every(0)` gives no handle
+  (Unreal's rate <= 0); `after(0)` is next frame; at most one call a frame. Timers
+  go when their actor ends or is removed (`world.despawn`, Unreal's `EndPlay`) and
+  on Stop; handles are never reused.
+- `physics.cast_ray(start, end, ignore)` giving a `Hit` (Unreal
+  `LineTraceSingleByChannel` + `FCollisionQueryParams`), leaving out the actor
+  itself like `overlap_box`. The player's look is `camera.view_point()` + `cast_ray`.
+- Gone: `after`, `ray`, `ray_ignoring`, `look_ray`; events no longer carry a delay.
+  C API v10 (`timers_*`, `physics_cast_ray`, `Ps2Class::on_timer`).
+- Hands: looks along `camera.view_point()` with `cast_ray`, leaving out the player;
+  in third person the reach counts from where the view's line passes the player
+  (the old ray started at the eyes). EventZone: `timers.after(delay, ...)` calls
+  its own `fire()` instead of an `on_event("fire")`.
+- Docs: manual ActorContext (`physics.cast_ray`, `Hit`, `timers`, `TimerHandle`;
+  "Not yet in groups" gone), Cpp (members, types, old -> new table), Actor,
+  README; CODING.md; RULES.md examples (rule 11 `movement.max_walk_speed_of`, rule
+  13 `physics.cast_ray`, `tags.add`, `widgets.show`, `sight.has_line_to`,
+  `nav.move_to`...); done roadmap lines say their new names; GAME_CODE.md 2's
+  "timers you can stop" ticked.
+- Tests (Windows cargo): engine 128 (new: timers once / repeating / cancelled from
+  inside / wrong class / every(0); gone on Stop and with their actor; `cast_ray`
+  from both ends, ignore, no length; the C API's timers and `cast_ray`), editor 54,
+  manual 3, test_level 24 (new: a test-only C++ class `tests/cpp/Timekeeper.cpp`
+  whose lambdas set tags, and whose rays leave out itself and then the first box;
+  Hands' prompt in third person).
+
+**Checked by eye**: `screenshots/item13-p4.png`, the Apartment in Play from the
+editor (`--play --frames 240`): the Hands crosshair shows and the clock ticked to
+03:14:08, so the C++ classes run on API v10. Nothing usable is in reach there, so
+the prompt text isn't in the picture (covered by tests).
+
+**Unverified**
+- By hand: E, the prompt and picking up in the real game, in first and third
+  person; an EventZone with a delay in the Apartment.
+- Unreal's `SetTimer` first-delay option and trace channels aren't there (no need
+  yet; the manual says there are no channels).
+- `.claude/` changes are the user's / coordinator's, left alone. Not committed.
+
+**Next**
+- Roadmap item 14: modern resolution and screen (rule 6).
+
+---
+
 ## 2026-12-13: Session 41, engine functions in our own style, part 3 of 4 (roadmap item 13)
 
 **Done** (part 3, senses; plan in [Game code](roadmap/GAME_CODE.md) 10)

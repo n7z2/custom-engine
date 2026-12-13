@@ -21,17 +21,22 @@ does, notes) are written by the game from these, never added to the engine.
       allowed (`Item.Key.Red`) and matched by their start, like Gameplay Tags.
       `ctx.has_tag(e, "Pickup")`, `ctx.tags_of(e)`, `ctx.find_tagged("Candle")`,
       `ctx.find_all_tagged("Candle")`; in C++ too (`has_tag`, `tag_count` and
-      `tag_of(e, i)` to list them). *Wanted for choosing what E does by the tag of
-      what the player looks at (see 3)*
+      `tag_of(e, i)` to list them) (now `tags.has`, `tags.all`, `tags.count` / `at`,
+      `world.first_with_tag`, `world.all_with_tag`: 10). *Wanted for choosing what
+      E does by the tag of what the player looks at (see 3)*
 - [ ] `spawn_prefab("Characters/Rat", at)`, like `Instantiate` / `SpawnActor`,
       with the prefab chosen in Details, not written in code
-- [x] `set_solid(e, bool)`; `add_tag`, `remove_tag` while playing
+- [x] `set_solid(e, bool)`; `add_tag`, `remove_tag` while playing (now
+      `physics.set_collision_enabled`, `tags.add`, `tags.remove`: 10)
 - [ ] `destroy_after(e, seconds)`, `set_visible(e, bool)`
 - [ ] Parent and child: `attach(child, to)`, `detach(child)` (Unreal `AttachToActor`)
 - [ ] `class_of::<Door>(e)` to call another class's functions directly (`GetComponent<Door>()`)
 ## 2. Time
-- [x] `dt()`, `time()`, `after(seconds, "event")`
-- [ ] Timers you can stop: `let t = ctx.timer(2.0, "event")`, `ctx.cancel(t)`, repeating
+- [x] `dt()`, `time()`, `after(seconds, "event")` (now `world.delta_seconds`,
+      `world.time_seconds`, `timers.after`: 10)
+- [x] Timers you can stop, repeating: `timers.after(seconds, fn)` /
+      `timers.every(seconds, fn)` give a `TimerHandle`, `timers.cancel(handle)`,
+      `is_active`, `remaining` (10, part 4)
 - [ ] Sequences without callbacks, like coroutines or Unreal's Delay node:
       `ctx.wait(1.0).then("lights_off").wait(0.5).then("scream")`
 - [ ] Slow motion and pause: `ctx.set_time_scale(0.3)`
@@ -40,23 +45,27 @@ does, notes) are written by the game from these, never added to the engine.
 - [x] `can_see(e)`, `seen_by_player()` (now `sight.has_line_to`, `rendering.was_drawn`: 10)
 - [x] Ray casts: `ctx.ray(from, direction, max)` gives what it hits, where, its normal
       and distance (`Physics.Raycast`, `LineTraceByChannel`); objects to ignore; in C++
-      as a flat `Ps2Hit` struct
-- [x] The player's look: `ctx.look_ray(max)`, `ctx.view_transform()`;, the same ray from the eyes that E uses
+      as a flat `Ps2Hit` struct (now `physics.cast_ray(start, end, ignore)`: 10)
+- [x] The player's look: `ctx.look_ray(max)`, `ctx.view_transform()`; the same ray from the eyes that E uses
       now, giving the object hit (its root, not a collider), where, and its tags
+      (now `camera.view_point()` and `physics.cast_ray` along it: 10)
 - [x] Using things by tag, in game code only (rule 13): the engine's own E →
       `interact`, `Actor::interact` / `prompt` and the built-in prompt and crosshair
       go. The Apartment's C++ class on the Player does it: what it looks at
-      (`look_ray`) and its tags decide what E does (`Door`: sends it "use";
+      (a ray along the view) and its tags decide what E does (`Door`: sends it "use";
       `Pickup`: held in front of the view, following it, until E again puts it
       down), and a screen widget shows the prompt and crosshair. Engine functions
       this needs: `look_ray`, `view_transform()` (where the player's view is and
-      faces, like `Camera.main.transform`), `set_solid(e, bool)`
+      faces, like `Camera.main.transform`), `set_solid(e, bool)` (now
+      `physics.cast_ray`, `camera.view_point()`, `physics.set_collision_enabled`: 10)
 - [x] `overlap_box(center, half_size, rotation, ignore)`: the solid objects in a box
-      (`BoxOverlapActors`, `Physics.OverlapBox`); `bounds_of(e)` (`GetActorBounds`).
+      (`BoxOverlapActors`, `Physics.OverlapBox`); `bounds_of(e)` (`GetActorBounds`)
+      (now `physics.overlap_box`, `transform.bounds_of`: 10).
       The Apartment's Hands only puts things down where there's room; its doors wait
       for whoever is in their way
 - [x] Attaching: `view()`, `attach(child, parent, offset)`, `detach(child)`
       (`AttachToActor`, `transform.SetParent`); what's held follows the view the same frame
+      (now `camera.object()`, `transform.attach`, `transform.detach`: 10)
 - [ ] `overlap_sphere(at, radius)`, `overlap_capsule` (`SphereOverlapActors`)
 - [ ] Collision volumes (roadmap item 9): box, sphere and capsule volumes on any
       object, set in Details or added from code, that block nothing; the class gets
@@ -152,11 +161,17 @@ and leaving the Apartment working:
       noted per level object every frame (no occlusion culling yet, so behind a wall
       in the view counts). Replaced `can_see` and `seen_by_player`; the Stalker is
       seen when `was_drawn(0.2)` and `has_line_to(player)`. C API version 9
-- [ ] Part 4, timers and traces: `timers.after(seconds, fn)` / `timers.every`
+- [x] Part 4, timers and traces: `timers.after(seconds, fn)` / `timers.every`
       giving a handle, `timers.cancel(handle)` (`FTimerManager::SetTimer`,
       `ClearTimer`); `physics.cast_ray(start, end, ignore)` giving a hit
       (`LineTraceSingleByChannel` with `FCollisionQueryParams`), replacing `after`,
       `ray`, `ray_ignoring` and `look_ray` (the player's look is then
       `camera.view_point()` + `physics.cast_ray`); EventZone and Hands moved over.
-      Then nothing is left under an old name: tick Next up 13
+      Then nothing is left under an old name: tick Next up 13. Done: also
+      `timers.is_active` / `remaining` (`IsTimerActive`, `GetTimerRemaining`); a
+      Rust timer calls a function of the class (`Self::close`), a C++ one any
+      `std::function` (the header keeps it; the engine calls the class's
+      `on_timer` with the handle); an actor's timers go when it ends, is removed
+      or play stops (Unreal's `EndPlay`); `cast_ray` leaves out the actor itself
+      like `overlap_box`. C API version 10
 

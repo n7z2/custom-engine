@@ -36,7 +36,7 @@ impl Actor for Lamp {
 ```
 
 There's no event for E: the engine doesn't decide what E does (rule 13). A
-game's own class does it, with [`look_ray`](ActorContext.md#look_ray) and tags,
+game's own class does it, with [`physics.cast_ray`](ActorContext.md#physicscast_ray) and tags,
 and tells the object with an event such as `"use"`, as the Apartment's `Hands`
 does.
 
@@ -83,7 +83,7 @@ Runs once, when Play starts or when the actor is spawned while playing.
 **Example**
 ```rust
 fn on_begin(&mut self, ctx: &mut ActorContext) {
-    ctx.after(5.0, "scare"); // on_event("scare") in 5 seconds
+    ctx.timers().after(5.0, Self::scare); // self.scare(ctx) in 5 seconds
 }
 ```
 
@@ -127,9 +127,10 @@ call it every frame. Default `true`. C++: `static constexpr bool ticks = false;`
 fn on_event(&mut self, ctx: &mut ActorContext, name: &str, from: Entity)
 ```
 Another actor called [`events.send`](ActorContext.md#eventssend) on this one, an
-`EventZone` in the level sent it, or a timer from [`after`](ActorContext.md#after)
-ran out (then `from` is this actor). Events are plain text, so they can be typed
-in the editor.
+`EventZone` in the level sent it, or a control of one of its placed widgets was
+used (then `from` is this actor). Events are plain text, so they can be typed in
+the editor. Something later from the actor itself is a
+[timer](ActorContext.md#timers) calling one of its functions instead.
 
 **Example**
 ```rust

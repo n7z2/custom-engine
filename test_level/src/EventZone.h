@@ -32,9 +32,12 @@ public:
     }
 
     void on_tick(float dt) override;
-    void on_event(const std::string& name, ps2::Entity from) override;
 
 private:
+    /// Tells the target and the tagged objects, `delay` seconds after the player
+    /// walked in.
+    void fire();
+
     bool was_inside = false;
     bool done = false;
 };

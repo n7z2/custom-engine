@@ -26,8 +26,10 @@ pub mod cpp;
 pub mod group;
 mod looking;
 mod senses;
+mod timers;
 
 pub use looking::{Bounds, Hit};
+pub use timers::{TimerFunction, TimerHandle};
 
 pub use group::LogLevel;
 
@@ -45,6 +47,7 @@ impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         attach::build(app);
         senses::build(app);
+        timers::build(app);
         app.init_resource::<ActorRegistry>()
             .init_resource::<ActorEvents>()
             .configure_sets(
@@ -146,9 +149,9 @@ pub trait Actor:
     fn on_begin(&mut self, ctx: &mut ActorContext) {}
     /// Every frame; `dt` is the seconds since the last one. Unreal: `AActor::Tick`.
     fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32) {}
-    /// Something sent it an event with `ctx.events().send`, or a timer it set
-    /// ran out (then `from` is itself). Unreal has no one event for it (custom
-    /// events, interfaces).
+    /// Something sent it an event with `ctx.events().send`, or one of its
+    /// placed widgets' controls was used (then `from` is itself). Unreal has no
+    /// one event for it (custom events, interfaces).
     fn on_event(&mut self, ctx: &mut ActorContext, name: &str, from: Entity) {}
     /// When play stops or the actor is removed. Unreal: `AActor::EndPlay`.
     fn on_end(&mut self, ctx: &mut ActorContext) {}
@@ -264,11 +267,9 @@ struct Event {
     to: Entity,
     from: Entity,
     name: String,
-    /// Seconds left.
-    delay: f32,
 }
 
-/// Events and timers on their way. Those due arrive together next frame.
+/// Events on their way. Those sent this frame arrive together next frame.
 #[derive(Resource, Default)]
 pub(crate) struct ActorEvents {
     waiting: Vec<Event>,
@@ -278,21 +279,13 @@ pub(crate) struct ActorEvents {
 impl ActorEvents {
     /// Calls `on_event` of `to` next frame, as if `from` sent it.
     pub(crate) fn send(&mut self, to: Entity, from: Entity, name: &str) {
-        self.waiting.push(Event { to, from, name: name.to_owned(), delay: 0.0 });
+        self.waiting.push(Event { to, from, name: name.to_owned() });
     }
 }
 
-fn deliver_events(time: Res<Time>, mut events: ResMut<ActorEvents>) {
+fn deliver_events(mut events: ResMut<ActorEvents>) {
     let events = &mut *events;
-    events.due.clear();
-    for event in &mut events.waiting {
-        event.delay -= time.delta_secs();
-    }
-    let (due, waiting) = std::mem::take(&mut events.waiting)
-        .into_iter()
-        .partition(|e| e.delay <= 0.0);
-    events.due = due;
-    events.waiting = waiting;
+    events.due = std::mem::take(&mut events.waiting);
 }
 
 /// The events that arrive this frame, for things that aren't actors.
@@ -303,8 +296,7 @@ pub(crate) fn due_events(world: &World) -> Vec<(Entity, String)> {
 
 #[cfg(test)]
 pub(crate) fn send_event(world: &mut World, to: Entity, name: &str) {
-    let event = Event { to, from: to, name: name.into(), delay: 0.0 };
-    world.resource_mut::<ActorEvents>().waiting.push(event);
+    world.resource_mut::<ActorEvents>().send(to, to, name);
 }
 
 /// How a level object was before play, to put it back on Stop.
@@ -429,6 +421,8 @@ pub(crate) enum Call<'a> {
     Tick(f32),
     End,
     MoveDone(MoveEnd),
+    /// A timer of its own ran out, with the Rust function it calls (none for C++).
+    Timer(TimerHandle, Option<&'a (dyn std::any::Any + Send + Sync)>),
 }
 
 /// Runs an event of the actor on `e`, from outside its own events (the engine's
@@ -461,6 +455,11 @@ fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
         Call::Tick(dt) => actor.on_tick(ctx, dt),
         Call::End => actor.on_end(ctx),
         Call::MoveDone(how) => actor.on_move_done(ctx, how),
+        Call::Timer(_, function) => {
+            if let Some(function) = function.and_then(|f| f.downcast_ref::<TimerFunction<T>>()) {
+                function(actor, ctx);
+            }
+        }
     });
 }
 
@@ -482,7 +481,8 @@ fn run_actors<T: Actor>(world: &mut World, actors: &mut QueryState<(Entity, Has<
     }
 }
 
-/// One frame of one actor: `on_begin` the first time, then events and `on_tick`.
+/// One frame of one actor: `on_begin` the first time, then events, its timers
+/// that ran out and `on_tick`.
 pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &Driver) {
     if !has_begun {
         let Ok(mut entity) = world.get_entity_mut(e) else {
@@ -501,6 +501,12 @@ pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &
     for (name, from) in events {
         (driver.call)(world, e, Call::Event(&name, from));
     }
+    let due = world.resource::<timers::Timers>().due_for(e);
+    for handle in due {
+        // Cancelled by an earlier call this frame: nothing.
+        let Some(callback) = world.resource_mut::<timers::Timers>().start_call(handle) else { continue };
+        (driver.call)(world, e, Call::Timer(handle, callback.as_deref()));
+    }
     if (driver.ticks)(world, e) {
         let dt = world.resource::<Time>().delta_secs();
         (driver.call)(world, e, Call::Tick(dt));
@@ -511,11 +517,13 @@ fn end_actor<T: Actor>(world: &mut World, entity: Entity) {
     end_actor_with(world, entity, &rust_driver::<T>());
 }
 
-/// `on_end`, then takes off what came with the class.
+/// `on_end`, then clears its timers (as Unreal's `AActor::EndPlay`) and takes
+/// off what came with the class.
 pub(crate) fn end_actor_with(world: &mut World, entity: Entity, driver: &Driver) {
     if world.get::<Begun>(entity).is_some() {
         (driver.call)(world, entity, Call::End);
     }
+    world.resource_mut::<timers::Timers>().clear_for(entity);
     if let Ok(mut entity) = world.get_entity_mut(entity) {
         match entity.take::<ActorCreated>() {
             // Also what the class is built on (Character...).
@@ -565,21 +573,9 @@ impl ActorContext<'_> {
         self.ecs.get_mut::<C>(entity)
     }
 
-    fn send_after(&mut self, to: Entity, event: &str, delay: f32) {
-        let event = Event {
-            to,
-            from: self.entity,
-            name: event.to_owned(),
-            delay,
-        };
-        self.ecs.resource_mut::<ActorEvents>().waiting.push(event);
-    }
-
-    // --- Still to be reshaped as Unreal's (roadmap item 13, part 4) ---
-
-    /// Calls this actor's own `on_event` in `seconds`. Becomes `timers.after`.
-    pub fn after(&mut self, seconds: f32, event: &str) {
-        self.send_after(self.entity, event, seconds);
+    fn send(&mut self, to: Entity, event: &str) {
+        let from = self.entity;
+        self.ecs.resource_mut::<ActorEvents>().send(to, from, event);
     }
 }
 
@@ -613,7 +609,7 @@ mod tests {
     impl Actor for Probe {
         fn on_begin(&mut self, ctx: &mut ActorContext) {
             log(ctx, format!("begin {} {}", self.label, self.speed));
-            ctx.after(0.5, "alarm");
+            ctx.timers().after(0.5, Probe::alarm);
         }
         fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32) {
             self.ticks += 1;
@@ -631,6 +627,14 @@ mod tests {
         }
         fn on_end(&mut self, ctx: &mut ActorContext) {
             log(ctx, format!("end {}", self.label));
+        }
+    }
+
+    impl Probe {
+        /// Its timer: does what an event does.
+        fn alarm(&mut self, ctx: &mut ActorContext) {
+            let me = ctx.me();
+            self.on_event(ctx, "alarm", me);
         }
     }
 

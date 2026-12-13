@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 9
+#define PS2_API_VERSION 10
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -24,8 +24,8 @@ typedef struct Ps2Transform {
     Ps2Vec3 scale;
 } Ps2Transform;
 
-/* What a ray hit: the level object (its root), where, the way the surface
-   faces, how far. Its tags: tags_has. */
+/* What physics_cast_ray hit: the level object (its root), where, the way the
+   surface faces, how far from the start. Its tags: tags_has. */
 typedef struct Ps2Hit {
     Ps2Entity object;
     Ps2Vec3 point;
@@ -129,6 +129,11 @@ struct Ps2Api {
                                     uint32_t max);
     /* Not colliding: walked through and missed by rays, until play stops. */
     void (*physics_set_collision_enabled)(void*, Ps2Entity of, bool enabled);
+    /* The first solid thing on the line from `start` to `end`, leaving out this
+       actor and `ignore_count` objects at `ignore`; fills `out` (may be NULL)
+       and returns true if it hit. Unreal: LineTraceSingleByChannel. */
+    bool (*physics_cast_ray)(void*, Ps2Vec3 start, Ps2Vec3 end, const Ps2Entity* ignore,
+                             uint32_t ignore_count, Ps2Hit* out);
 
     /* Where the player's view is and the way it faces. */
     Ps2Transform (*camera_view_point)(void*);
@@ -172,14 +177,18 @@ struct Ps2Api {
        gone. Unreal: WasRecentlyRendered(Tolerance). */
     bool (*rendering_was_drawn_of)(void*, Ps2Entity of, float within);
 
-    /* Still to be reshaped as Unreal's (roadmap item 13, part 4). */
-    void (*after)(void*, float seconds, const char* event);
-    /* The first solid thing along a ray, leaving out this actor and `ignore_count`
-       objects at `ignore`; fills `out` (may be NULL) and returns true if it hit. */
-    bool (*ray)(void*, Ps2Vec3 from, Ps2Vec3 direction, float max, const Ps2Entity* ignore,
-                uint32_t ignore_count, Ps2Hit* out);
-    /* The same from the player's eyes the way they look, leaving out the player. */
-    bool (*look_ray)(void*, float max, Ps2Hit* out);
+    /* A timer of this actor: the class's on_timer gets the handle returned here
+       once, `seconds` from now (0 or less: next frame). 0 if none was set.
+       Unreal: FTimerManager::SetTimer. */
+    uint64_t (*timers_after)(void*, float seconds);
+    /* The same every `seconds` until cancelled; 0 for 0 seconds or less. */
+    uint64_t (*timers_every)(void*, float seconds);
+    /* Unreal: ClearTimer. */
+    void (*timers_cancel)(void*, uint64_t timer);
+    /* It will still be called. Unreal: IsTimerActive. */
+    bool (*timers_is_active)(void*, uint64_t timer);
+    /* Seconds until it's called; -1 if it isn't active. Unreal: GetTimerRemaining. */
+    float (*timers_remaining)(void*, uint64_t timer);
 };
 
 typedef struct Ps2Class {
@@ -200,6 +209,8 @@ typedef struct Ps2Class {
     void (*on_end)(void* object, Ps2Context* ctx);
     /* A move from nav_move_to ended: PS2_MOVE_ARRIVED, _BLOCKED or _STOPPED. */
     void (*on_move_done)(void* object, Ps2Context* ctx, uint32_t how);
+    /* One of its timers ran out: the handle timers_after or timers_every gave. */
+    void (*on_timer)(void* object, Ps2Context* ctx, uint64_t timer);
 } Ps2Class;
 
 #ifdef __cplusplus
