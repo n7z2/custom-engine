@@ -31,7 +31,7 @@ each one; none of them is built into the engine.
 - [ ] Crouch, head bob, stamina
 - [x] Flashlight
 - [ ] Flashlight batteries
-- [ ] "Press E" prompt, crosshair
+- [x] "Press E" prompt, crosshair (the Apartment's `Hands` class)
 - [ ] Pick up, inspect, carry and throw objects
 - [ ] Inventory, keys for locked doors
 - [ ] Notes and diary

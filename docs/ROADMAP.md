@@ -10,7 +10,7 @@ plan with numbered steps:
 | [Events and story](roadmap/EVENTS.md) | zones and events |
 | [Widgets and screen effects](roadmap/UI.md) | widget steps 1 to 3 done (blocks, designer, animations; screen, level, cameras); game code shows widgets and sets text; images, colours, animations from code next |
 | [C++ game code](roadmap/CPP.md) | test level classes in C++; every function next |
-| [Game code](roadmap/GAME_CODE.md) | actors, events, timers, tags; ray casts and E by tag next |
+| [Game code](roadmap/GAME_CODE.md) | actors, events, timers, tags, ray casts, the player's look; the rest of 1 to 3 next |
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
 | [Cameras and video](roadmap/CAMERAS.md) | security cameras on TVs, VHS look |
 | [Cutscenes and story scenes](roadmap/CINEMATICS.md) | nothing yet |
@@ -36,7 +36,7 @@ itself written in `test_level/` from them. The mechanic never goes in the engine
 5. [x] Cameras 1 and 2: a camera on a monitor, VHS overlay
 6. [x] Test level in its own folder (rule 9): `test_level/` with its code and assets; engine and editor without any mention of it
 7. [x] C++ 1 (rule 11): the test level's classes in C++, calling the Rust engine
-8. [ ] Game code, tags and looking: tags, ray casts, the player's look; then E taken out of the engine (rule 13): no more engine E → `interact`, `Actor::interact` / `prompt`, or built-in prompt and crosshair. The Apartment's E, prompt and crosshair written in C++ from `look_ray`, tags, events and a screen widget ([Game code](roadmap/GAME_CODE.md) 1 and 3); tags done
+8. [x] Game code, tags and looking: tags, ray casts, the player's look; then E taken out of the engine (rule 13): no more engine E → `interact`, `Actor::interact` / `prompt`, or built-in prompt and crosshair. The Apartment's E, prompt and crosshair written in C++ from `look_ray`, tags, events and a screen widget ([Game code](roadmap/GAME_CODE.md) 1 and 3); tags done
 9. [ ] Mechanics out of the engine (rule 13): the flashlight becomes an Apartment class, from general functions (a light attached to the view, `set_light`); the gameplay keys the engine reads itself (WASD, Shift, Space, V, F, E on placed widgets) come from input actions the game sets ([Game code](roadmap/GAME_CODE.md) 4)
 10. [ ] Widgets 1 to 4 and screen effects 5: UE-style widgets in screen space, world space and on cameras, post-process shaders; then the VHS look rebuilt in `test_level/` and `render/vhs.rs` removed
 11. [ ] C++ 2: every function so far in C++ (spawn, sound settings, VHS, widgets)

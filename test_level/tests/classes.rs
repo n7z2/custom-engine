@@ -18,8 +18,20 @@ fn app(objects: &[LevelObjectData]) -> App {
     app
 }
 
+/// The player, with the Hands class that does what E does.
 fn player(at: Vec3) -> LevelObjectData {
     LevelObjectData::new("Player", Transform::from_translation(at), ObjectKind::Player)
+        .with_actor(actor("Hands", &[]))
+}
+
+/// What the Hands widget says E does: "[E] Open", or "".
+fn prompt(app: &mut App) -> String {
+    use ps2_engine::widget::{CodeWidget, WidgetTexts};
+    let mut query = app.world_mut().query::<(&CodeWidget, Option<&WidgetTexts>)>();
+    let hands = query.iter(app.world()).find(|(widget, _)| widget.path == "widgets/hands.widget.ron");
+    let (_, texts) = hands.expect("Hands shows its widget");
+    let prompt = texts.and_then(|t| t.0.iter().find(|(part, _)| part == "Prompt"));
+    prompt.map(|(_, text)| text.clone()).unwrap_or_default()
 }
 
 fn actor(class: &str, fields: &[(&str, &str)]) -> ActorData {
@@ -30,11 +42,12 @@ fn actor(class: &str, fields: &[(&str, &str)]) -> ActorData {
     actor
 }
 
-/// A door across the way, 2 m in front of the origin.
+/// A door across the way, 2 m in front of the origin, tagged Door as Hands wants.
 fn door(fields: &[(&str, &str)]) -> LevelObjectData {
     let shape = Shape::Cuboid { size: [1.0, 2.2, 0.1] };
     let mut door = solid(shape, Transform::from_xyz(0.0, 1.1, -2.0));
     door.name = "Door".into();
+    door.tags = vec!["Door".into()];
     door.with_actor(actor("Door", fields))
 }
 
@@ -77,13 +90,66 @@ fn door_blocks_until_used() {
 #[test]
 fn says_what_e_does() {
     let mut app = app(&[floor(), player(Vec3::Z * 2.0), door(&[])]);
-    let prompt = |app: &App| app.world().resource::<LookedAt>().prompt.clone();
     run(&mut app, 0.2);
-    assert_eq!(prompt(&app), "", "too far away");
+    assert_eq!(prompt(&mut app), "", "too far away");
     walk(&mut app, 1.5);
-    assert_eq!(prompt(&app), "Open");
+    assert_eq!(prompt(&mut app), "[E] Open");
     tap(&mut app, KeyCode::KeyE);
-    assert_eq!(prompt(&app), "Close");
+    assert_eq!(prompt(&mut app), "[E] Close", "the door tags itself Open");
+}
+
+/// A thing tagged Pickup at eye height, 1.5 m in front of the origin.
+fn pickup() -> LevelObjectData {
+    let mut tape = solid(Shape::Cuboid { size: [0.2, 0.1, 0.1] }, Transform::from_xyz(0.0, 1.6, -1.5));
+    tape.name = "Tape".into();
+    tape.tags = vec!["Pickup".into(), "Item.Tape".into()];
+    tape
+}
+
+#[test]
+fn things_tagged_pickup_are_carried_in_front_of_the_view() {
+    let mut app = app(&[floor(), player(Vec3::ZERO), pickup()]);
+    let player = {
+        let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
+        query.single(app.world()).unwrap()
+    };
+    let eyes = |app: &mut App| {
+        let height = app.world().get::<Character>(player).unwrap().eye_height;
+        position(app, "Player") + Vec3::Y * height
+    };
+    let look_down = |app: &mut App, pitch: f32| app.world_mut().get_mut::<Pawn>(player).unwrap().pitch = pitch;
+    // Straight ahead at the tape, whatever the eye height.
+    let tape_height = position(&mut app, "Tape").y;
+    let pitch = ((tape_height - eyes(&mut app).y) / 1.5).atan();
+    look_down(&mut app, pitch);
+    run(&mut app, 0.1);
+    assert_eq!(prompt(&mut app), "[E] Pick up");
+
+    tap(&mut app, KeyCode::KeyE);
+    look_down(&mut app, 0.0);
+    run(&mut app, 0.1);
+    let in_front = eyes(&mut app) + Vec3::new(0.0, -0.2, -0.55);
+    assert!(position(&mut app, "Tape").distance(in_front) < 0.05, "held: {}", position(&mut app, "Tape"));
+    assert_eq!(prompt(&mut app), "", "nothing facing up to put it on");
+
+    walk(&mut app, 0.5);
+    let player_z = position(&mut app, "Player").z;
+    assert!(player_z < -0.5, "walked forward, not stopped by the tape: {player_z}");
+    let in_front = eyes(&mut app) + Vec3::new(0.0, -0.2, -0.55);
+    assert!(position(&mut app, "Tape").distance(in_front) < 0.1, "follows the view");
+
+    // Down on the floor in front.
+    look_down(&mut app, -1.0);
+    run(&mut app, 0.1);
+    assert_eq!(prompt(&mut app), "[E] Put down");
+    tap(&mut app, KeyCode::KeyE);
+    let down = position(&mut app, "Tape");
+    assert!(down.y.abs() < 0.05 && down.z < player_z - 0.5, "on the floor: {down}");
+    run(&mut app, 0.2);
+    assert_eq!(prompt(&mut app), "[E] Pick up", "solid again, so the look finds it");
+
+    stop(&mut app);
+    assert_eq!(position(&mut app, "Tape"), Vec3::new(0.0, 1.6, -1.5));
 }
 
 #[test]

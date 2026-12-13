@@ -24,7 +24,7 @@ use super::{
 use crate::{character::Character, widget::WidgetSpace, EngineMode};
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 3;
+pub const PS2_API_VERSION: u32 = 4;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -87,6 +87,28 @@ impl From<Ps2Transform> for Transform {
     }
 }
 
+/// What a ray hit ([`super::Hit`] without its tags; ask `has_tag`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ps2Hit {
+    /// The level object's root.
+    pub object: u64,
+    pub point: Ps2Vec3,
+    pub normal: Ps2Vec3,
+    pub distance: f32,
+}
+
+impl From<&super::Hit> for Ps2Hit {
+    fn from(hit: &super::Hit) -> Self {
+        Self {
+            object: hit.object.to_bits(),
+            point: hit.point.into(),
+            normal: hit.normal.into(),
+            distance: hit.distance,
+        }
+    }
+}
+
 /// `Ps2Field::kind`.
 pub const PS2_FLOAT: u32 = 0;
 pub const PS2_INT: u32 = 1;
@@ -124,9 +146,6 @@ pub struct Ps2Class {
     pub set_field: extern "C" fn(*mut c_void, u32, *const Ps2Value),
     pub begin_play: extern "C" fn(*mut c_void, *mut Ps2Context),
     pub tick: extern "C" fn(*mut c_void, *mut Ps2Context),
-    pub interact: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
-    /// Null for none. Valid until the next call.
-    pub prompt: extern "C" fn(*mut c_void) -> *const c_char,
     pub on_event: extern "C" fn(*mut c_void, *mut Ps2Context, *const c_char, u64),
     pub end_play: extern "C" fn(*mut c_void, *mut Ps2Context),
 }
@@ -188,6 +207,14 @@ pub struct Ps2Api {
     pub tag_of: extern "C" fn(Ctx, u64, u32, *mut c_char, u32) -> u32,
     /// Puts up to `max` of them in `out`; gives how many there are in all.
     pub find_all_tagged: extern "C" fn(Ctx, Text, *mut u64, u32) -> u32,
+    pub add_tag: extern "C" fn(Ctx, u64, Text),
+    pub remove_tag: extern "C" fn(Ctx, u64, Text),
+    /// From, direction, max, `ignore_count` objects to leave out at `ignore`;
+    /// fills `out` and gives true if it hit something.
+    pub ray: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, f32, *const u64, u32, *mut Ps2Hit) -> bool,
+    pub look_ray: extern "C" fn(Ctx, f32, *mut Ps2Hit) -> bool,
+    pub view_transform: extern "C" fn(Ctx) -> Ps2Transform,
+    pub set_solid: extern "C" fn(Ctx, u64, bool),
 }
 
 // --- The API, on top of ActorContext ---
@@ -406,6 +433,50 @@ extern "C" fn api_find_all_tagged(ctx: Ctx, tag: Text, out: *mut u64, max: u32) 
     found.len() as u32
 }
 
+extern "C" fn api_add_tag(ctx: Ctx, of: u64, tag: Text) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.add_tag(e, text(tag))));
+}
+extern "C" fn api_remove_tag(ctx: Ctx, of: u64, tag: Text) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.remove_tag(e, text(tag))));
+}
+
+fn put_hit(hit: Option<super::Hit>, out: *mut Ps2Hit) -> bool {
+    let Some(hit) = hit else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ passes a pointer to its own Ps2Hit.
+        unsafe { *out = (&hit).into() };
+    }
+    true
+}
+extern "C" fn api_ray(
+    ctx: Ctx,
+    from: Ps2Vec3,
+    direction: Ps2Vec3,
+    max: f32,
+    ignore: *const u64,
+    ignore_count: u32,
+    out: *mut Ps2Hit,
+) -> bool {
+    let ignore: Vec<Entity> = if ignore.is_null() || ignore_count == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: C++ gives `ignore_count` entities at `ignore`.
+        let bits = unsafe { std::slice::from_raw_parts(ignore, ignore_count as usize) };
+        bits.iter().filter_map(|b| entity(*b)).collect()
+    };
+    let hit = with(ctx, |ctx| ctx.ray_ignoring(from.into(), direction.into(), max, &ignore));
+    put_hit(hit, out)
+}
+extern "C" fn api_look_ray(ctx: Ctx, max: f32, out: *mut Ps2Hit) -> bool {
+    put_hit(with(ctx, |ctx| ctx.look_ray(max)), out)
+}
+extern "C" fn api_view_transform(ctx: Ctx) -> Ps2Transform {
+    with(ctx, |ctx| ctx.view_transform().into())
+}
+extern "C" fn api_set_solid(ctx: Ctx, of: u64, solid: bool) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.set_solid(e, solid)));
+}
+
 static API: Ps2Api = Ps2Api {
     version: PS2_API_VERSION,
     entity: api_entity,
@@ -440,6 +511,12 @@ static API: Ps2Api = Ps2Api {
     tag_count: api_tag_count,
     tag_of: api_tag_of,
     find_all_tagged: api_find_all_tagged,
+    add_tag: api_add_tag,
+    remove_tag: api_remove_tag,
+    ray: api_ray,
+    look_ray: api_look_ray,
+    view_transform: api_view_transform,
+    set_solid: api_set_solid,
 };
 
 // --- C++ objects in the world ---
@@ -497,7 +574,6 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
     let (ptr, ctx) = (object.ptr, &mut ctx as *mut Ps2Context);
     match call {
         Call::Begin => (class.begin_play)(ptr, ctx),
-        Call::Interact(by) => (class.interact)(ptr, ctx, by.to_bits()),
         Call::Event(name, from) => {
             let name = CString::new(name).unwrap_or_default();
             (class.on_event)(ptr, ctx, name.as_ptr(), from.to_bits());
@@ -509,11 +585,6 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
 
 const DRIVER: Driver = Driver {
     call: call_cpp,
-    prompt: |world, e| {
-        let actor = world.get::<CppActor>(e)?;
-        let prompt = (actor.0.class.0.prompt)(actor.0.ptr);
-        (!prompt.is_null()).then(|| text(prompt).to_owned())
-    },
     ticks: |world, e| world.get::<CppActor>(e).is_some_and(|a| a.0.class.0.ticks),
     remove: |entity| {
         entity.remove::<CppActor>();
@@ -669,8 +740,9 @@ mod tests {
 
     use super::*;
     use crate::{
-        actor::{ActorData, Interactions},
+        actor::{send_event, ActorData},
         level::{spawn_object, LevelObjectData, ObjectKind},
+        player::PlayerCamera,
         testing::{run, stop, test_app},
     };
 
@@ -744,14 +816,6 @@ mod tests {
         t.translation.x += fake(o).speed * (api.dt)(ctx);
         (api.set_transform)(ctx, t);
     }
-    extern "C" fn interact(o: *mut c_void, c: *mut Ps2Context, by: u64) {
-        let (api, ctx) = api(c);
-        fake(o).on = true;
-        log(format!("used by self: {}", by == (api.entity)(ctx)));
-    }
-    extern "C" fn prompt(o: *mut c_void) -> *const c_char {
-        if fake(o).on { c"Turn off".as_ptr() } else { std::ptr::null() }
-    }
     extern "C" fn on_event(_: *mut c_void, _: *mut Ps2Context, event: *const c_char, _: u64) {
         log(format!("event {}", text(event)));
     }
@@ -771,8 +835,6 @@ mod tests {
         set_field,
         begin_play,
         tick,
-        interact,
-        prompt,
         on_event,
         end_play,
     };
@@ -806,7 +868,7 @@ mod tests {
         let a = spawn_object(app.world_mut(), &data);
         run(&mut app, 0.1);
         assert!(app.world().get::<Character>(a).is_some(), "built on Character");
-        app.world_mut().resource_mut::<Interactions>().0.push((a, a));
+        send_event(app.world_mut(), a, "poke");
         run(&mut app, 0.9);
         let x = app.world().get::<Transform>(a).unwrap().translation.x;
         assert!((x - 2.0).abs() < 0.1, "ticked at its speed: {x}");
@@ -815,7 +877,7 @@ mod tests {
         assert!(app.world().get::<CppActor>(a).is_none());
         assert!(app.world().get::<Character>(a).is_none(), "Stop takes off what came with it");
         let log = LOG.lock().unwrap().clone();
-        assert_eq!(log, ["begin a 2 3 false", "used by self: true", "event ring", "end"]);
+        assert_eq!(log, ["begin a 2 3 false", "event poke", "event ring", "end"]);
 
         // A value of the wrong kind is refused, as for Rust classes.
         let mut wrong = ActorData::new("Fake");
@@ -857,6 +919,55 @@ mod tests {
         assert_eq!((API.find_all_tagged)(ctx, t("Pickup").as_ptr(), out.as_mut_ptr(), 1), 2);
         assert_eq!(out, [key], "only as many as there's room for, in order");
         assert_eq!((API.find_all_tagged)(ctx, t("Candle").as_ptr(), out.as_mut_ptr(), 1), 0);
+    }
+
+    #[test]
+    fn rays_view_and_solid_from_cpp() {
+        let mut app = test_app(60.0);
+        app.world_mut().spawn((Transform::default(), PlayerCamera));
+        let player = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player);
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        spawn_object(app.world_mut(), &player);
+        let mut box_data = crate::testing::solid(
+            crate::level::Shape::Cuboid { size: [1.0; 3] },
+            Transform::from_xyz(0.0, 1.5, -2.0),
+        );
+        box_data.tags = vec!["Pickup".into()];
+        let thing = spawn_object(app.world_mut(), &box_data);
+        let behind = spawn_object(app.world_mut(), &LevelObjectData {
+            transform: (&Transform::from_xyz(0.0, 1.5, -5.0)).into(),
+            ..box_data
+        });
+        run(&mut app, 0.3);
+        let mut actx = ActorContext { world: app.world_mut(), entity: thing };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+
+        let mut hit = Ps2Hit::default();
+        assert!((API.look_ray)(ctx, 3.0, &mut hit));
+        assert_eq!(hit.object, thing.to_bits());
+        assert!((hit.normal.z - 1.0).abs() < 0.01 && hit.distance > 1.0);
+        assert!(!(API.look_ray)(ctx, 1.0, &mut hit));
+        assert!((API.look_ray)(ctx, 3.0, std::ptr::null_mut()), "no room for the hit is fine");
+
+        // Between the player and the first box: the box is this actor, so it's left out.
+        let (from, back) = (Ps2Vec3 { x: 0.0, y: 1.5, z: -1.0 }, Ps2Vec3 { x: 0.0, y: 0.0, z: -1.0 });
+        assert!((API.ray)(ctx, from, back, 10.0, std::ptr::null(), 0, &mut hit));
+        assert_eq!(hit.object, behind.to_bits(), "not itself");
+        let ignore = [behind.to_bits()];
+        assert!(!(API.ray)(ctx, from, back, 10.0, ignore.as_ptr(), 1, &mut hit));
+
+        let view: Transform = (API.view_transform)(ctx).into();
+        assert!(view.forward().abs_diff_eq(Vec3::NEG_Z, 0.01));
+
+        (API.add_tag)(ctx, thing.to_bits(), c"Held".as_ptr());
+        assert_eq!((API.tag_count)(ctx, thing.to_bits()), 2);
+        (API.remove_tag)(ctx, thing.to_bits(), c"Pickup".as_ptr());
+        assert!(!(API.has_tag)(ctx, thing.to_bits(), c"Pickup".as_ptr()));
+        (API.set_solid)(ctx, thing.to_bits(), false);
+        run(&mut app, 0.1);
+        let mut actx = ActorContext { world: app.world_mut(), entity: behind };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!((API.look_ray)(ctx, 10.0, &mut hit) && hit.object == behind.to_bits(), "through it");
     }
 
     #[test]

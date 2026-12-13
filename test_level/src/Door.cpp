@@ -6,7 +6,7 @@ void Door::begin_play(ps2::Context& ctx) {
     closed = ctx.transform();
 }
 
-void Door::interact(ps2::Context& ctx, ps2::Entity by) {
+void Door::use(ps2::Context& ctx, ps2::Entity by) {
     if (locked) {
         ctx.play_sound(locked_sound);
         return;
@@ -19,18 +19,21 @@ void Door::interact(ps2::Context& ctx, ps2::Entity by) {
     }
 }
 
-std::optional<std::string> Door::prompt() const {
-    return open ? "Close" : "Open";
-}
-
-void Door::on_event(ps2::Context&, const std::string& event, ps2::Entity) {
-    if (event == "open") open = true;
+void Door::on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from) {
+    if (event == "use") use(ctx, from);
+    else if (event == "open") open = true;
     else if (event == "close") open = false;
     else if (event == "lock") locked = true;
     else if (event == "unlock") locked = false;
 }
 
 void Door::tick(ps2::Context& ctx) {
+    // So others can tell from its tags: Hands shows "Close" instead of "Open".
+    if (open != tagged_open) {
+        tagged_open = open;
+        if (open) ctx.add_tag(ctx.entity(), "Open");
+        else ctx.remove_tag(ctx.entity(), "Open");
+    }
     float target = !open ? 0.0f : backwards ? -angle : angle;
     if (current == target) {
         return;

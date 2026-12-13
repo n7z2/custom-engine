@@ -13,7 +13,7 @@
 //! `SpatialQuery`, once [`CollisionReady::is_ready`].
 
 use avian3d::prelude::{
-    AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderDensity, ComputeMassProperties3d,
+    AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderDensity, ColliderDisabled, ComputeMassProperties3d,
     ExternalImpulse, Friction, GravityScale, LinearDamping, LinearVelocity, LockedAxes, Physics,
     PhysicsPlugins, PhysicsTime, Position, Restitution, RigidBody, Rotation, SweptCcd,
     TransformInterpolation, TrimeshFlags,
@@ -49,7 +49,7 @@ impl Plugin for PhysicsPlugin {
                 PostUpdate,
                 (
                     (move_props, play_hits, end_waiting).before(TransformSystem::TransformPropagate),
-                    (follow_sources, check_loaded, build_props, build_colliders)
+                    (follow_sources, check_loaded, build_props, build_colliders, apply_not_solid)
                         .chain()
                         .after(TransformSystem::TransformPropagate),
                 )
@@ -69,6 +69,11 @@ pub struct WorldCollider {
 /// the entity a `SpatialQuery` hit.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ColliderOwner(pub Entity);
+
+/// Taken out of collision by game code (`ctx.set_solid(e, false)`), until play
+/// stops. On the object's root; all its colliders are turned off.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct NotSolid;
 
 /// Falling this far below its start puts an object (or the player) back there.
 pub const FALL_LIMIT: f32 = 50.0;
@@ -249,8 +254,12 @@ fn stop_physics(
     props: Query<&PropBody>,
     mut transforms: Query<&mut Transform>,
     built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>)>>,
+    not_solid: Query<Entity, With<NotSolid>>,
 ) {
     time.pause();
+    for e in &not_solid {
+        commands.entity(e).remove::<NotSolid>();
+    }
     for prop in &props {
         if let Ok(mut transform) = transforms.get_mut(prop.source) {
             *transform = prop.start;
@@ -347,6 +356,35 @@ fn build_colliders(
             global.compute_transform(),
         ));
         ready.steps = 0;
+    }
+}
+
+/// Turns colliders off while their object is [`NotSolid`], and on again after.
+#[allow(clippy::type_complexity)]
+fn apply_not_solid(
+    mut commands: Commands,
+    added: Query<(), Added<NotSolid>>,
+    mut removed: RemovedComponents<NotSolid>,
+    new: Query<(), Added<ColliderOwner>>,
+    colliders: Query<(Entity, &ColliderOwner, Has<ColliderDisabled>)>,
+    parents: Query<&ChildOf>,
+    not_solid: Query<(), With<NotSolid>>,
+) {
+    let was_removed = removed.read().count() > 0;
+    if added.is_empty() && !was_removed && new.is_empty() {
+        return;
+    }
+    for (collider, owner, disabled) in &colliders {
+        let off = not_solid.contains(parents.root_ancestor(owner.0));
+        match (off, disabled) {
+            (true, false) => {
+                commands.entity(collider).insert(ColliderDisabled);
+            }
+            (false, true) => {
+                commands.entity(collider).remove::<ColliderDisabled>();
+            }
+            _ => {}
+        }
     }
 }
 

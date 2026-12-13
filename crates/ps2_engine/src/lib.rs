@@ -8,7 +8,7 @@
 //! * [`video`]   – video textures: play a video on any mesh (e.g. a TV).
 //! * [`anim`]    – glTF / Mixamo animation playback and a keyframe sequencer.
 //! * [`physics`] – collision for level geometry (`avian3d`).
-//! * [`actor`]   – game code: actor classes with begin_play / tick / interact.
+//! * [`actor`]   – game code: actor classes with begin_play / tick / on_event.
 //! * [`character`] – pawns and walking characters, for players and AI.
 //! * [`player`]  – first / third person controller.
 //! * [`sound`]   – 3D sound, ambience and footsteps.
@@ -22,7 +22,6 @@ pub mod cctv;
 pub mod character;
 pub mod demo;
 pub mod flashlight;
-pub mod hud;
 pub mod level;
 pub mod look;
 pub mod object_light;
@@ -77,7 +76,7 @@ impl Plugin for Ps2EnginePlugin {
             object_light::ObjectLightPlugin,
             (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin, cctv::CctvPlugin),
         ))
-        .add_plugins((sound::SoundPlugin::default(), hud::HudPlugin, widget::WidgetPlugin));
+        .add_plugins((sound::SoundPlugin::default(), widget::WidgetPlugin));
     }
 }
 
@@ -129,7 +128,7 @@ pub fn window_plugin(title: &str) -> WindowPlugin {
 }
 
 pub mod prelude {
-    pub use crate::actor::{Actor, ActorAppExt, ActorContext, ActorData, ActorRegistry};
+    pub use crate::actor::{Actor, ActorAppExt, ActorContext, ActorData, ActorRegistry, Hit};
     pub use crate::actor::cpp::{CppActor, CppAppExt};
     pub use crate::character::{Character, Pawn};
     pub use crate::anim::{
@@ -141,7 +140,6 @@ pub mod prelude {
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
     pub use crate::flashlight::Flashlight;
-    pub use crate::hud::{HudSettings, LookedAt};
     pub use crate::look::Look;
     pub use crate::prefab::{Prefab, PREFAB_EXTENSION};
     pub use crate::level::{

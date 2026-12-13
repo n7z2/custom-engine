@@ -1,8 +1,10 @@
 #pragma once
 #include <ps2/actor.hpp>
 
-/// Swings open and shut when used with E, or on the events "open", "close",
-/// "lock" and "unlock". Attach it to a door-shaped object.
+/// Swings open and shut on the event "use" (sent by Hands when the player
+/// presses E on it), away from whoever sent it; also on "open", "close", "lock"
+/// and "unlock". Tagged "Open" while open. Attach it to a door-shaped object
+/// tagged "Door".
 class Door : public ps2::Actor {
 public:
     /// Degrees it opens.
@@ -28,8 +30,6 @@ public:
     }
 
     void begin_play(ps2::Context& ctx) override;
-    void interact(ps2::Context& ctx, ps2::Entity by) override;
-    std::optional<std::string> prompt() const override;
     void on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from) override;
     void tick(ps2::Context& ctx) override;
 
@@ -37,6 +37,9 @@ private:
     // Not in `fields`: only used while playing; the editor doesn't show them.
     bool open = false;
     bool backwards = false;
+    bool tagged_open = false;
     float current = 0.0f;
     ps2::Transform closed;
+
+    void use(ps2::Context& ctx, ps2::Entity by);
 };

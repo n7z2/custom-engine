@@ -23,7 +23,8 @@ does, notes) are written by the game from these, never added to the engine.
       what the player looks at (see 3)*
 - [ ] `spawn_prefab("Characters/Rat", at)`, like `Instantiate` / `SpawnActor`,
       with the prefab chosen in Details, not written in code
-- [ ] `destroy_after(e, seconds)`, `set_visible(e, bool)`, `set_solid(e, bool)`
+- [x] `set_solid(e, bool)`; `add_tag`, `remove_tag` while playing
+- [ ] `destroy_after(e, seconds)`, `set_visible(e, bool)`
 - [ ] Parent and child: `attach(child, to)`, `detach(child)` (Unreal `AttachToActor`)
 - [ ] `class_of::<Door>(e)` to call another class's functions directly (`GetComponent<Door>()`)
 ## 2. Time
@@ -35,12 +36,12 @@ does, notes) are written by the game from these, never added to the engine.
 - [ ] Tweens: `ctx.move_to(e, point, seconds, Ease::InOut)`, `rotate_to`, `fade_light`
 ## 3. Physics
 - [x] `can_see(e)`, `seen_by_player()`
-- [ ] Ray casts: `ctx.ray(from, direction, max)` gives what it hits, where, its normal
+- [x] Ray casts: `ctx.ray(from, direction, max)` gives what it hits, where, its normal
       and distance (`Physics.Raycast`, `LineTraceByChannel`); objects to ignore; in C++
       as a flat `Ps2Hit` struct
-- [ ] The player's look: `ctx.look_ray(max)`, the same ray from the eyes that E uses
+- [x] The player's look: `ctx.look_ray(max)`, `ctx.view_transform()`;, the same ray from the eyes that E uses
       now, giving the object hit (its root, not a collider), where, and its tags
-- [ ] Using things by tag, in game code only (rule 13): the engine's own E →
+- [x] Using things by tag, in game code only (rule 13): the engine's own E →
       `interact`, `Actor::interact` / `prompt` and the built-in prompt and crosshair
       go. The Apartment's C++ class on the Player does it: what it looks at
       (`look_ray`) and its tags decide what E does (`Door`: sends it "use";

@@ -142,14 +142,26 @@ inline Transform cpp(const Ps2Transform& t) {
 }
 }  // namespace detail
 
-/// What an actor can do: itself, the player, other objects. Only valid during
-/// the callback it was given to.
+/// What a ray hit: Context::ray, Context::look_ray.
+struct Hit {
+    /// The level object hit, its root as in the Outliner. Its tags: has_tag.
+    Entity object;
+    /// Where the ray hit it.
+    Vec3 point;
+    /// The way the surface it hit faces, length 1.
+    Vec3 normal;
+    /// How far from the start of the ray.
+    float distance = 0;
+};
+
 /// Where show_widget shows a widget.
 enum class WidgetSpace : uint32_t {
     /// Over the player's view.
     Screen = PS2_SCREEN,
 };
 
+/// What an actor can do: itself, the player, other objects. Only valid during
+/// the callback it was given to.
 class Context {
 public:
     explicit Context(Ps2Context* ctx) : api_(ctx->api), inner_(ctx->inner) {}
@@ -254,6 +266,34 @@ public:
         return std::vector<Entity>(found.begin(), found.end());
     }
 
+    /// Gives the object a tag until play stops: a door can be tagged "Open" while it is.
+    void add_tag(Entity of, const std::string& tag) { api_->add_tag(inner_, of.bits(), tag.c_str()); }
+    /// Takes that exact tag off the object until play stops.
+    void remove_tag(Entity of, const std::string& tag) { api_->remove_tag(inner_, of.bits(), tag.c_str()); }
+
+    // Rays and the view
+    /// The first solid thing along a ray, up to `max` metres; this actor's own
+    /// object and those in `ignore` are left out.
+    std::optional<Hit> ray(Vec3 from, Vec3 direction, float max, const std::vector<Entity>& ignore = {}) {
+        std::vector<Ps2Entity> bits;
+        for (Entity e : ignore) bits.push_back(e.bits());
+        Ps2Hit out{};
+        if (!api_->ray(inner_, detail::c(from), detail::c(direction), max, bits.data(),
+                       static_cast<uint32_t>(bits.size()), &out))
+            return std::nullopt;
+        return hit(out);
+    }
+    /// What the player looks at, up to `max` metres from their eyes. Leaves out the player.
+    std::optional<Hit> look_ray(float max) {
+        Ps2Hit out{};
+        if (!api_->look_ray(inner_, max, &out)) return std::nullopt;
+        return hit(out);
+    }
+    /// Where the player's view is and the way it faces (forward()).
+    Transform view_transform() { return detail::cpp(api_->view_transform(inner_)); }
+    /// Not solid: the player walks through it and rays miss it, until play stops.
+    void set_solid(Entity of, bool solid) { api_->set_solid(inner_, of.bits(), solid); }
+
     // Characters
     /// Walks in a direction (length 1 = full speed) until told otherwise.
     void walk(Vec3 direction) { api_->walk(inner_, detail::c(direction)); }
@@ -273,6 +313,10 @@ public:
     void error(const std::string& message) { api_->log(inner_, 2, message.c_str()); }
 
 private:
+    static Hit hit(const Ps2Hit& h) {
+        return {Entity(h.object), detail::cpp(h.point), detail::cpp(h.normal), h.distance};
+    }
+
     const Ps2Api* api_;
     void* inner_;
 };
@@ -288,10 +332,6 @@ public:
     virtual void begin_play(Context&) {}
     /// Every frame. Add `static constexpr bool ticks = false;` if unused.
     virtual void tick(Context&) {}
-    /// The player looked at it and pressed E. `by` is the player.
-    virtual void interact(Context&, Entity /*by*/) {}
-    /// What E does with it, shown when the player looks at it: "Open".
-    virtual std::optional<std::string> prompt() const { return std::nullopt; }
     /// Something sent it an event, or a timer from `after` ran out.
     virtual void on_event(Context&, const std::string& /*event*/, Entity /*from*/) {}
     /// When play stops or the actor is destroyed.
@@ -402,20 +442,6 @@ struct Class {
     static void tick(void* o, Ps2Context* c) {
         guarded(c, [&] { Context ctx(c); self(o).tick(ctx); });
     }
-    static void interact(void* o, Ps2Context* c, Ps2Entity by) {
-        guarded(c, [&] { Context ctx(c); self(o).interact(ctx, Entity(by)); });
-    }
-    static const char* prompt(void* o) {
-        static thread_local std::string text;
-        try {
-            auto p = self(o).prompt();
-            if (!p) return nullptr;
-            text = *p;
-            return text.c_str();
-        } catch (...) {
-            return nullptr;
-        }
-    }
     static void on_event(void* o, Ps2Context* c, const char* event, Ps2Entity from) {
         guarded(c, [&] { Context ctx(c); self(o).on_event(ctx, event ? event : "", Entity(from)); });
     }
@@ -433,7 +459,7 @@ struct Class {
             ticks<T>::value,
             T::base,
             create, destroy, get_field, set_field,
-            begin_play, tick, interact, prompt, on_event, end_play,
+            begin_play, tick, on_event, end_play,
         };
         return &t;
     }

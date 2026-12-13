@@ -3,6 +3,7 @@
 #include "Camcorder.h"
 #include "Door.h"
 #include "EventZone.h"
+#include "Hands.h"
 #include "Keypad.h"
 #include "RoomSwitch.h"
 #include "Stalker.h"
@@ -11,6 +12,7 @@ PS2_GAME_CLASSES(
     PS2_CLASS(Camcorder),
     PS2_CLASS(Door),
     PS2_CLASS(EventZone),
+    PS2_CLASS(Hands),
     PS2_CLASS(Keypad),
     PS2_CLASS(RoomSwitch),
     PS2_CLASS(Stalker)

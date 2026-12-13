@@ -136,8 +136,8 @@ ctx.key_just_pressed(key: KeyCode) -> bool
 
 **Unity:** `Input.GetKeyDown` · **Unreal:** `WasInputKeyJustPressed`
 
-E for using things is handled by the engine: write [`interact`](Actor.md#interact)
-instead of checking E yourself.
+The engine doesn't do anything with E by itself: what E does is the game's, made
+from [`look_ray`](#look_ray), tags and this (see the example there).
 
 ---
 
@@ -310,6 +310,39 @@ for candle in ctx.find_all_tagged("Candle") {
 
 **Unity:** `GameObject.FindGameObjectsWithTag` · **Unreal:** `GetAllActorsWithTag`
 
+### add_tag
+
+**Syntax**
+```rust
+ctx.add_tag(entity: Entity, tag: &str)
+```
+Gives the object a tag, until Play stops. For a state others can see without
+knowing the class: a door tagged `Open` while it's open. Nothing if it has it
+already or is gone.
+
+**Example**
+```rust
+ctx.add_tag(ctx.entity(), "Open");
+```
+
+**Unity:** setting `gameObject.tag` · **Unreal:** `Tags.Add`, `AddGameplayTag`
+
+### remove_tag
+
+**Syntax**
+```rust
+ctx.remove_tag(entity: Entity, tag: &str)
+```
+Takes that exact tag off the object, until Play stops; tags under it stay
+(`Item` doesn't take off `Item.Key`).
+
+**Example**
+```rust
+ctx.remove_tag(ctx.entity(), "Open");
+```
+
+**Unity:** setting `gameObject.tag` · **Unreal:** `Tags.Remove`, `RemoveGameplayTag`
+
 ---
 
 ## Adding and removing
@@ -367,7 +400,7 @@ Calls this actor's own `on_event` in `seconds`, with `from` set to itself.
 
 **Example**
 ```rust
-fn interact(&mut self, ctx: &mut ActorContext, _by: Entity) {
+if event == "use" {
     ctx.after(2.0, "close_again");
 }
 ```
@@ -517,6 +550,122 @@ fn tick(&mut self, ctx: &mut ActorContext) {
 
 ---
 
+## Rays and the view
+
+What the player looks at and where things are, for the game's own E, picking up,
+shooting, a monster checking the floor. These are general (rule 13): the engine
+has no "use" or "pick up" of its own; a game writes those from them. The
+Apartment's `Hands` class (`test_level/src/Hands.cpp`) is a whole example: E on
+a `Door` sends it `"use"`, E on a `Pickup` carries it in front of the view.
+
+A [`Hit`](#hit) says what a ray hit.
+
+### Hit
+
+**Syntax**
+```rust
+pub struct Hit {
+    pub object: Entity,     // the level object, its root as in the Outliner
+    pub point: Vec3,        // where the ray hit it
+    pub normal: Vec3,       // the way that surface faces, length 1
+    pub distance: f32,      // from the start of the ray
+    pub tags: Vec<String>,  // the object's tags
+}
+```
+In C++ `ps2::Hit` has the same, without `tags`: ask [`has_tag`](#has_tag).
+
+**Unity:** `RaycastHit` · **Unreal:** `FHitResult`
+
+### ray
+
+**Syntax**
+```rust
+ctx.ray(from: Vec3, direction: Vec3, max: f32) -> Option<Hit>
+```
+The first solid thing along a ray from `from`, up to `max` metres. This actor's
+own object is left out. `direction` needn't be length 1; `None` if it's zero, or
+nothing is hit.
+
+**Example**
+```rust
+let from = ctx.position() + Vec3::Y;
+if let Some(hit) = ctx.ray(from, Vec3::NEG_Y, 3.0) {
+    // How high it is above the floor.
+    let height = hit.distance - 1.0;
+}
+```
+
+**Unity:** `Physics.Raycast` · **Unreal:** `LineTraceByChannel` ("Ignore Self" on)
+
+### ray_ignoring
+
+**Syntax**
+```rust
+ctx.ray_ignoring(from: Vec3, direction: Vec3, max: f32, ignore: &[Entity]) -> Option<Hit>
+```
+[`ray`](#ray), also leaving out the objects in `ignore`.
+
+**Unity:** `Physics.Raycast` with a layer mask · **Unreal:** `ActorsToIgnore`
+
+### look_ray
+
+**Syntax**
+```rust
+ctx.look_ray(max: f32) -> Option<Hit>
+```
+What the player looks at: a ray from their eyes the way they look, up to `max`
+metres, leaving out the player. The ray for a "press E" of your own.
+
+**Example**
+```rust
+// In the game's player class: E on a door tells it to open.
+if let Some(hit) = ctx.look_ray(2.5) {
+    if ctx.has_tag(hit.object, "Door") && ctx.key_just_pressed(KeyCode::KeyE) {
+        ctx.send(hit.object, "use");
+    }
+}
+```
+
+**Unity:** `Physics.Raycast(Camera.main.ScreenPointToRay(...))` · **Unreal:**
+`LineTraceByChannel` from `GetPlayerViewPoint`
+
+### view_transform
+
+**Syntax**
+```rust
+ctx.view_transform() -> Transform
+```
+Where the player's view is and the way it faces (`.forward()`). In first person,
+the eyes. To keep something in front of the view, set its transform from this
+every `tick`.
+
+**Example**
+```rust
+let view = ctx.view_transform();
+let held_at = view.translation + view.forward() * 0.6;
+```
+
+**Unity:** `Camera.main.transform` · **Unreal:** `GetPlayerViewPoint`
+
+### set_solid
+
+**Syntax**
+```rust
+ctx.set_solid(entity: Entity, solid: bool)
+```
+Whether the object collides, until Play stops. Not solid, the player walks
+through it and rays miss it: a thing being carried. A physics prop that isn't
+solid falls through the floor.
+
+**Example**
+```rust
+ctx.set_solid(held, false); // picked up
+```
+
+**Unity:** `Collider.enabled` · **Unreal:** `SetActorEnableCollision`
+
+---
+
 ## Screen
 
 ### set_vhs
@@ -531,10 +680,8 @@ Play stops.
 
 **Example**
 ```rust
-fn interact(&mut self, ctx: &mut ActorContext, _by: Entity) {
-    // Picked up the camcorder: everything is seen through it now.
-    ctx.set_vhs(Some(VhsLook::camcorder()));
-}
+// Picked up the camcorder: everything is seen through it now.
+ctx.set_vhs(Some(VhsLook::camcorder()));
 ```
 
 **Unity:** a Volume with post-processing + a Canvas · **Unreal:** a post-process

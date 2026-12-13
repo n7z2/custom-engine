@@ -66,8 +66,6 @@ Override what the class needs; all are optional.
 |---|---|---|
 | `void begin_play(ps2::Context& ctx)` | `begin_play` | `BeginPlay` |
 | `void tick(ps2::Context& ctx)` | `tick` | `Tick` |
-| `void interact(ps2::Context& ctx, ps2::Entity by)` | `interact` | interact interface |
-| `std::optional<std::string> prompt() const` | `prompt` | text of the "press E" widget |
 | `void on_event(ps2::Context& ctx, const std::string& event, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons-with-e)) |
 | `void end_play(ps2::Context& ctx)` | `end_play` | `EndPlay` |
 | `static constexpr bool ticks = false;` | `const TICKS: bool = false;` | `bCanEverTick = false` |
@@ -105,6 +103,11 @@ Given to every callback, as `ctx`. Only valid during that callback: don't keep i
 | `ctx.has_tag(e, "Item.Key")` | it has the tag, or one under it (`Item.Key.Red`) |
 | `ctx.tag_count(e)`, `ctx.tag_of(e, i)`, `ctx.tags_of(e)` | its tags, one at a time or as a `std::vector<std::string>` |
 | `ctx.find_tagged("Candle")`, `ctx.find_all_tagged("Candle")` | the first object with the tag, or all of them (`std::vector<ps2::Entity>`), in the Outliner's order |
+| `ctx.add_tag(e, "Open")`, `ctx.remove_tag(e, "Open")` | changes its tags until play stops |
+| `ctx.ray(from, direction, max)`, `ctx.ray(from, direction, max, {a, b})` | the first solid thing along a ray, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>` |
+| `ctx.look_ray(max)` | what the player looks at, from their eyes: `std::optional<ps2::Hit>` |
+| `ctx.view_transform()` | where the player's view is and the way it faces (`.forward()`) |
+| `ctx.set_solid(e, false)` | walked through and missed by rays, until play stops |
 | `ctx.destroy(e)` | removes an object until play stops |
 | `ctx.walk(direction)`, `ctx.walk_to(point, stop_at)` | move, for a `ps2::Character` |
 | `ctx.can_see(e)`, `ctx.seen_by_player()` | line of sight |
@@ -124,6 +127,7 @@ version does the same.
 | C++ | What it is |
 |---|---|
 | `ps2::Entity` | any object. False if there is none: `if (ps2::Entity door = ctx.find("Door")) { … }` |
+| `ps2::Hit` | what a ray hit: `object`, `point`, `normal`, `distance`; its tags with `has_tag(hit.object, …)` |
 | `std::optional<T>` | maybe nothing: `position_of` gives `std::nullopt` if the object is gone |
 | `ps2::Vec3` | `x`, `y`, `z`; `+ - *`, `dot`, `cross`, `length`, `distance`, `normalized` |
 | `ps2::Quat` | a rotation: `from_rotation_y(radians)`, `inverse()`, `q * v` turns a point, `a * b` |

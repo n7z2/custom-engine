@@ -18,8 +18,8 @@ so a class you write shows up in the editor after a rebuild.
 | `class AStalker : public ACharacter` | `class Stalker : public ps2::Character` (Rust: `#[require(Character)]`) |
 | `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct) |
 | `BeginPlay`, `Tick`, `EndPlay` | `begin_play`, `tick`, `end_play` |
-| Interact interface | `interact` |
-| Text of the "press E" widget | `prompt`: return `Some("Open".into())` |
+| Interact interface, "press E" widget | the game's own: a class on the Player using `ctx.look_ray`, tags and `ctx.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
+| `LineTraceByChannel`, `FHitResult` | `ctx.ray(...)`, `ctx.look_ray(...)`, `Hit` |
 | `SetTimer`, custom events | `ctx.after(...)`, `ctx.send(...)`, `on_event` |
 | `SpawnActor`, `Destroy` | `ctx.spawn(...)`, `ctx.destroy(...)` |
 | Trigger Volume | an Empty with the class `EventZone` |
@@ -41,7 +41,8 @@ game's plugin, with the Rust syntax in the manual.)
    #pragma once
    #include <ps2/actor.hpp>
 
-   /// Turns around. E switches it on and off.
+   /// Turns around. The event "use" switches it on and off: the Apartment's
+   /// Hands class sends it when the player presses E on an object tagged Usable.
    class Spinner : public ps2::Actor {
    public:
        /// Degrees per second. Editable in Details.
@@ -56,7 +57,9 @@ game's plugin, with the Rust syntax in the manual.)
            ctx.set_transform(t);
        }
 
-       void interact(ps2::Context&, ps2::Entity) override { stopped = !stopped; }
+       void on_event(ps2::Context&, const std::string& event, ps2::Entity) override {
+           if (event == "use") stopped = !stopped;
+       }
 
    private:
        bool stopped = false;   // not in `fields`: not shown or saved
@@ -67,7 +70,8 @@ game's plugin, with the Rust syntax in the manual.)
 2. Register it in `test_level/src/Game.cpp`: `#include "Spinner.h"` and add
    `PS2_CLASS(Spinner)` to the list.
 3. Rebuild and start the editor (`.\run`). Select an object, choose **Spinner**
-   under **Details > Actor class**, set its fields and press Play.
+   under **Details > Actor class**, set its fields, give it the tag `Usable` under
+   **Tags**, and press Play.
 
 C++ itself: [manual/Cpp.md](manual/Cpp.md).
 

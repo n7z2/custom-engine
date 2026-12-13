@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 3
+#define PS2_API_VERSION 4
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -23,6 +23,15 @@ typedef struct Ps2Transform {
     Ps2Quat rotation;
     Ps2Vec3 scale;
 } Ps2Transform;
+
+/* What a ray hit: the level object (its root), where, the way the surface
+   faces, how far. Its tags: has_tag. */
+typedef struct Ps2Hit {
+    Ps2Entity object;
+    Ps2Vec3 point;
+    Ps2Vec3 normal;
+    float distance;
+} Ps2Hit;
 
 /* Where show_widget shows a widget. */
 enum { PS2_SCREEN = 0 };
@@ -87,6 +96,19 @@ struct Ps2Api {
     /* Puts up to `max` objects with the tag in `out`, in the Outliner's order;
        returns how many there are in all. */
     uint32_t (*find_all_tagged)(void*, const char* tag, Ps2Entity* out, uint32_t max);
+    /* Until play stops. */
+    void (*add_tag)(void*, Ps2Entity of, const char* tag);
+    void (*remove_tag)(void*, Ps2Entity of, const char* tag);
+    /* The first solid thing along a ray, leaving out this actor and `ignore_count`
+       objects at `ignore`; fills `out` (may be NULL) and returns true if it hit. */
+    bool (*ray)(void*, Ps2Vec3 from, Ps2Vec3 direction, float max, const Ps2Entity* ignore,
+                uint32_t ignore_count, Ps2Hit* out);
+    /* The same from the player's eyes the way they look, leaving out the player. */
+    bool (*look_ray)(void*, float max, Ps2Hit* out);
+    /* Where the player's view is and the way it faces. */
+    Ps2Transform (*view_transform)(void*);
+    /* Not solid: walked through and missed by rays, until play stops. */
+    void (*set_solid)(void*, Ps2Entity of, bool solid);
 };
 
 typedef struct Ps2Class {
@@ -102,8 +124,6 @@ typedef struct Ps2Class {
     void (*set_field)(void* object, uint32_t index, const Ps2Value* value);
     void (*begin_play)(void* object, Ps2Context* ctx);
     void (*tick)(void* object, Ps2Context* ctx);
-    void (*interact)(void* object, Ps2Context* ctx, Ps2Entity by);
-    const char* (*prompt)(void* object);
     void (*on_event)(void* object, Ps2Context* ctx, const char* event, Ps2Entity from);
     void (*end_play)(void* object, Ps2Context* ctx);
 } Ps2Class;

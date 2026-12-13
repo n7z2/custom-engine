@@ -26,12 +26,19 @@ pub struct Lamp {
 }
 
 impl Actor for Lamp {
-    fn interact(&mut self, _ctx: &mut ActorContext, _by: Entity) {
-        self.on = !self.on;
-        self.switched += 1;
+    fn on_event(&mut self, _ctx: &mut ActorContext, event: &str, _from: Entity) {
+        if event == "use" {
+            self.on = !self.on;
+            self.switched += 1;
+        }
     }
 }
 ```
+
+There's no callback for E: the engine doesn't decide what E does (rule 13). A
+game's own class does it, with [`look_ray`](ActorContext.md#look_ray) and tags,
+and tells the object with an event such as `"use"`, as the Apartment's `Hands`
+does.
 
 | Needed | Why |
 |---|---|
@@ -110,41 +117,6 @@ Put inside `impl Actor` for classes without a `tick`, so the engine doesn't call
 it every frame. Default `true`.
 
 **Unreal:** `PrimaryActorTick.bCanEverTick = false`
-
-### interact
-
-**Syntax**
-```rust
-fn interact(&mut self, ctx: &mut ActorContext, by: Entity)
-```
-The player looked at this object and pressed E. `by` is the player.
-
-**Example**
-```rust
-fn interact(&mut self, ctx: &mut ActorContext, _by: Entity) {
-    ctx.play_sound(&self.click_sound);
-}
-```
-
-**Unreal:** an Interact interface function
-
-### prompt
-
-**Syntax**
-```rust
-fn prompt(&self) -> Option<String>
-```
-The text after "[E]" when the player looks at this object. `None` (the default)
-shows no text, only the bigger crosshair.
-
-**Example**
-```rust
-fn prompt(&self) -> Option<String> {
-    Some(if self.open { "Close" } else { "Open" }.into())
-}
-```
-
-**Unreal:** the text of an interaction widget
 
 ### on_event
 

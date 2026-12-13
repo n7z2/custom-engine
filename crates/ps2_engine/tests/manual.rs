@@ -72,11 +72,52 @@ impl Actor for Example {
             ctx.stop_sound(radio, 1.0);
         }
         let _ = ctx.can_see(me);
+
+        // ActorContext.md: rays and the view
+        if let Some(hit) = ctx.look_ray(2.5) {
+            if ctx.has_tag(hit.object, "Door") && ctx.key_just_pressed(KeyCode::KeyE) {
+                ctx.send(hit.object, "use");
+            }
+        }
+        let from = ctx.position() + Vec3::Y;
+        if let Some(hit) = ctx.ray(from, Vec3::NEG_Y, 3.0) {
+            assert!(hit.distance <= 3.0 && hit.normal.y > 0.9, "the floor: {hit:?}");
+            self.events.push("floor".into());
+        }
+        let _ = ctx.ray_ignoring(from, Vec3::X, 5.0, &[me]);
+        let view = ctx.view_transform();
+        let _held_at = view.translation + view.forward() * 0.6;
+        if let Some(ghost) = self.spawned {
+            ctx.set_solid(ghost, false);
+            ctx.add_tag(ghost, "Held");
+            ctx.remove_tag(ghost, "Held");
+        }
     }
 
-    fn interact(&mut self, ctx: &mut ActorContext, _by: Entity) {
+    fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
+        self.events.push(event.to_owned());
+        match event {
+            "lights_off" => self.on = false,
+            "scare" => {
+                ctx.play_sound(&self.scream);
+                if let Some(ghost) = self.spawned.take() {
+                    ctx.destroy(ghost);
+                }
+            }
+            "use" => self.used(ctx),
+            _ => {}
+        }
+    }
+}
+
+impl Example {
+    /// Actor.md: on_event, "use" sent by the game's own E.
+    fn used(&mut self, ctx: &mut ActorContext) {
         ctx.play_sound(&self.knock_sound);
-        ctx.after(2.0, "close_again");
+        self.on = !self.on;
+        if self.on {
+            ctx.after(2.0, "close_again");
+        }
         let mut sound = SoundSource::once(&self.whisper);
         sound.volume = 0.5;
         sound.bus = SoundBus::Voice;
@@ -100,24 +141,6 @@ impl Actor for Example {
             }
         }
     }
-
-    fn prompt(&self) -> Option<String> {
-        Some(if self.on { "Close" } else { "Open" }.into())
-    }
-
-    fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
-        self.events.push(event.to_owned());
-        match event {
-            "lights_off" => self.on = false,
-            "scare" => {
-                ctx.play_sound(&self.scream);
-                if let Some(ghost) = self.spawned.take() {
-                    ctx.destroy(ghost);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 #[test]
@@ -134,6 +157,7 @@ fn the_manual_examples_work() {
     let world = app.world_mut();
     let events = &world.get::<Example>(example).expect("the class runs").events;
     assert!(events.iter().any(|e| e == "scare"), "after() came back: {events:?}");
+    assert!(events.iter().any(|e| e == "floor"), "ray() found the floor: {events:?}");
     assert_eq!(world.get::<Character>(example).unwrap().walk_speed, 4.0, "get_mut changed it");
     let ghosts = world
         .query::<(&Name, Has<bevy::ecs::entity_disabling::Disabled>)>()

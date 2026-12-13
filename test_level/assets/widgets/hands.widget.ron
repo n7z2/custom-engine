@@ -1,0 +1,22 @@
+// The crosshair and what E does, over the player's view. Shown by the Hands
+// class, which writes "[E] Open" and the like into "Prompt".
+// Sizes are in pixels of a 480-line picture.
+(
+    design_height: 480.0,
+    root: (
+        name: "Hands",
+        kind: Canvas,
+        children: [
+            (
+                name: "Crosshair",
+                kind: Border(background: (0.92, 0.92, 0.88, 0.6)),
+                layout: (anchor: Centre, width: Px(3.0), height: Px(3.0)),
+            ),
+            (
+                name: "Prompt",
+                kind: Text((text: "", size: 22.0, colour: (0.92, 0.92, 0.88, 1.0), shadow: Some((offset: (2.0, 2.0))))),
+                layout: (anchor: Centre, offset: (0.0, 56.0)),
+            ),
+        ],
+    ),
+)

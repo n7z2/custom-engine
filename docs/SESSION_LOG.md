@@ -5,6 +5,41 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 34, rule 13 and E by tag (item 8 done)
+
+**Done**
+- Rule 13 (asked for by the user): the engine gives general building blocks, games make
+  the mechanics (pick up, inventory, keys, flashlight, what E does), in `test_level/`.
+  In RULES.md, CLAUDE.md, ROADMAP (two-part wording, new item 9 "Mechanics out of the
+  engine") and the plans (PLAYER, GAME_CODE, SOUND, ENEMIES, EVENTS, SHIPPING, CPP).
+- Engine: `ctx.ray`, `ray_ignoring`, `look_ray` → `Hit` (root object, point, normal,
+  distance, tags); `view_transform` (worked out from the look in first person, so it
+  isn't a frame late); `set_solid` (`NotSolid`, colliders off until Stop);
+  `add_tag` / `remove_tag` (back on Stop).
+- Taken out of the engine (rule 13): E → `interact`, `Actor::interact` / `prompt`,
+  `Interactions`, `LookedAt`, `hud.rs` (built-in prompt and crosshair).
+- C++: `Ps2Hit`, `ray`, `look_ray`, `view_transform`, `set_solid`, `add_tag`,
+  `remove_tag`; `interact` / `prompt` gone from `Ps2Class`; API version 4.
+- Apartment: C++ class `Hands` on the Player: E by tag (`Door` sent "use", "Open" /
+  "Close" from the door's own `Open` tag; `Usable` sent "use"; `Pickup` carried in
+  front of the view, not solid, put down with E on a surface facing up), prompt and
+  crosshair in `widgets/hands.widget.ron`. `Door` opens on "use" and tags itself `Open`.
+- Manual (Actor, ActorContext "Rays and the view", Cpp, CODING), manual.rs. Tests:
+  rays, look, view, solid, tags while playing, C API; Apartment pickup, doors by tag,
+  prompt text. All tests pass (Windows cargo).
+
+**Unverified / limits**
+- By eye: only the widget's look (crosshair and "[E] Pick up" over the Apartment, via
+  `--widget`). Not seen while playing: picking up the tape, it following the view,
+  putting it down, doors by E. No pickup sounds chosen (none in the assets).
+- A held thing goes through walls (it isn't solid); it's put down where the look hits,
+  its middle `put_down_lift` above the surface, so thick things sink in.
+- Still in the engine against rule 13: the flashlight, hard-coded keys (item 9).
+- Not pushed.
+
+**Next**
+- Item 9: mechanics out of the engine (flashlight as an Apartment class, input actions).
+
 ## 2026-12-12: Session 33, tags (item 8, part 1)
 
 **Done**

@@ -1,7 +1,7 @@
 //! Game code: actor classes, in the style of Unreal. Guide: `docs/CODING.md`.
 //!
-//! An [`Actor`] is a struct with `begin_play`, `tick`, `interact`, `on_event`
-//! and `end_play`. Register it with `app.add_actor::<Door>()`, and the editor can
+//! An [`Actor`] is a struct with `begin_play`, `tick`, `on_event` and
+//! `end_play`. Register it with `app.add_actor::<Door>()`, and the editor can
 //! attach it to any level object and edit its fields.
 //!
 //! While editing, an object only stores the class name and the changed fields
@@ -23,11 +23,13 @@ use ron::Value;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 pub mod cpp;
+mod looking;
+
+pub use looking::Hit;
 
 use crate::{
-    hud::LookedAt,
     character::{Character, CharacterMotion, Pawn},
-    level::{apply_object, object_data, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
+    level::{apply_object, clean_tags, object_data, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
     player::{PlayerCamera, PlayerController},
     render::vhs::{Vhs, VhsLook},
     shadows::BlobShadow,
@@ -41,8 +43,6 @@ pub struct ActorPlugin;
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActorRegistry>()
-            .init_resource::<Interactions>()
-            .init_resource::<LookedAt>()
             .init_resource::<ActorEvents>()
             .configure_sets(
                 Update,
@@ -68,10 +68,7 @@ impl Plugin for ActorPlugin {
             )
             .add_systems(
                 Update,
-                (
-                    (remember_level, create_actors, deliver_events).chain().in_set(PlaySet::Begin),
-                    clear_interactions.after(PlaySet::Actors).before(PlaySet::Movement),
-                ),
+                (remember_level, create_actors, deliver_events).chain().in_set(PlaySet::Begin),
             )
             .add_systems(
                 OnExit(EngineMode::Playing),
@@ -100,7 +97,7 @@ pub enum PlaySet {
     Begin,
     /// Keyboard and mouse are turned into what the player's pawn should do.
     Input,
-    /// `begin_play`, `interact` and `tick` of every actor.
+    /// `begin_play`, `on_event` and `tick` of every actor.
     Actors,
     /// Characters walk.
     Movement,
@@ -133,12 +130,6 @@ pub trait Actor:
     fn begin_play(&mut self, ctx: &mut ActorContext) {}
     /// Every frame.
     fn tick(&mut self, ctx: &mut ActorContext) {}
-    /// The player looked at it and pressed E. `by` is the player.
-    fn interact(&mut self, ctx: &mut ActorContext, by: Entity) {}
-    /// What E does with it, shown when the player looks at it: "Open".
-    fn prompt(&self) -> Option<String> {
-        None
-    }
     /// Something called [`ActorContext::send`] on it, or a timer it set with
     /// [`ActorContext::after`] ran out (then `from` is itself).
     fn on_event(&mut self, ctx: &mut ActorContext, event: &str, from: Entity) {}
@@ -246,10 +237,6 @@ fn class_name<T>() -> String {
     path.rsplit("::").next().unwrap_or(path).to_owned()
 }
 
-/// `(target, who)`: E was pressed on these this frame.
-#[derive(Resource, Default, Debug)]
-pub struct Interactions(pub Vec<(Entity, Entity)>);
-
 struct Event {
     to: Entity,
     from: Entity,
@@ -295,10 +282,6 @@ pub(crate) fn due_events(world: &World) -> Vec<(Entity, String)> {
 pub(crate) fn send_event(world: &mut World, to: Entity, name: &str) {
     let event = Event { to, from: to, name: name.into(), delay: 0.0 };
     world.resource_mut::<ActorEvents>().waiting.push(event);
-}
-
-fn clear_interactions(mut interactions: ResMut<Interactions>) {
-    interactions.0.clear();
 }
 
 /// How a level object was before play, to put it back on Stop.
@@ -418,7 +401,6 @@ fn with_actor<T: Actor>(
 /// One callback of an actor, whatever language its class is written in.
 pub(crate) enum Call<'a> {
     Begin,
-    Interact(Entity),
     Event(&'a str, Entity),
     Tick,
     End,
@@ -427,7 +409,6 @@ pub(crate) enum Call<'a> {
 /// How to reach the actors of one class (Rust) or of all C++ classes.
 pub(crate) struct Driver {
     pub call: fn(&mut World, Entity, Call),
-    pub prompt: fn(&World, Entity) -> Option<String>,
     pub ticks: fn(&World, Entity) -> bool,
     /// Takes the class's struct off the entity.
     pub remove: fn(&mut EntityWorldMut),
@@ -436,7 +417,6 @@ pub(crate) struct Driver {
 fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
     with_actor::<T>(world, entity, |actor, ctx| match call {
         Call::Begin => actor.begin_play(ctx),
-        Call::Interact(by) => actor.interact(ctx, by),
         Call::Event(name, from) => actor.on_event(ctx, name, from),
         Call::Tick => actor.tick(ctx),
         Call::End => actor.end_play(ctx),
@@ -446,7 +426,6 @@ fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
 fn rust_driver<T: Actor>() -> Driver {
     Driver {
         call: call_rust::<T>,
-        prompt: |world, e| world.get::<T>(e).and_then(|actor| actor.prompt()),
         ticks: |_, _| T::TICKS,
         remove: |entity| {
             entity.remove::<T>();
@@ -462,8 +441,7 @@ fn run_actors<T: Actor>(world: &mut World, actors: &mut QueryState<(Entity, Has<
     }
 }
 
-/// One frame of one actor: `begin_play` the first time, then E presses,
-/// events, `tick`, and the prompt if the player looks at it.
+/// One frame of one actor: `begin_play` the first time, then events and `tick`.
 pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &Driver) {
     if !has_begun {
         let Ok(mut entity) = world.get_entity_mut(e) else {
@@ -471,16 +449,6 @@ pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &
         };
         entity.insert(Begun);
         (driver.call)(world, e, Call::Begin);
-    }
-    let used_by: Vec<Entity> = world
-        .resource::<Interactions>()
-        .0
-        .iter()
-        .filter(|(target, _)| *target == e)
-        .map(|(_, by)| *by)
-        .collect();
-    for by in used_by {
-        (driver.call)(world, e, Call::Interact(by));
     }
     let events: Vec<_> = world
         .resource::<ActorEvents>()
@@ -494,11 +462,6 @@ pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &
     }
     if (driver.ticks)(world, e) {
         (driver.call)(world, e, Call::Tick);
-    }
-    if world.resource::<LookedAt>().object == Some(e) {
-        if let Some(prompt) = (driver.prompt)(world, e) {
-            world.resource_mut::<LookedAt>().prompt = prompt;
-        }
     }
 }
 
@@ -707,6 +670,32 @@ impl ActorContext<'_> {
         self.get::<Tags>(entity).map(|tags| tags.0.clone()).unwrap_or_default()
     }
 
+    /// Gives the object a tag until play stops, like adding to an Unreal actor's
+    /// `Tags`: a door can be tagged `Open` while it is. Nothing if it has it.
+    pub fn add_tag(&mut self, entity: Entity, tag: &str) {
+        let mut tags = self.tags_of(entity);
+        tags.push(tag.to_owned());
+        self.set_tags(entity, tags);
+    }
+
+    /// Takes a tag off the object until play stops; only that exact tag, not
+    /// those under it.
+    pub fn remove_tag(&mut self, entity: Entity, tag: &str) {
+        let mut tags = self.tags_of(entity);
+        tags.retain(|t| t != tag.trim());
+        self.set_tags(entity, tags);
+    }
+
+    fn set_tags(&mut self, entity: Entity, tags: Vec<String>) {
+        let tags = clean_tags(&tags);
+        let Ok(mut object) = self.world.get_entity_mut(entity) else { return };
+        if tags.is_empty() {
+            object.remove::<Tags>();
+        } else if object.get::<Tags>().is_none_or(|t| t.0 != tags) {
+            object.insert(Tags(tags));
+        }
+    }
+
     /// The first object in the Outliner with `tag` (or one under it).
     pub fn find_tagged(&mut self, tag: &str) -> Option<Entity> {
         self.find_all_tagged(tag).into_iter().next()
@@ -873,9 +862,6 @@ mod tests {
             t.translation.x += self.speed * ctx.dt();
             ctx.set_transform(t);
         }
-        fn interact(&mut self, ctx: &mut ActorContext, _by: Entity) {
-            log(ctx, format!("interact {}", self.label));
-        }
         fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
             log(ctx, format!("{event} {} after {} ticks", self.label, self.ticks));
             if let Some(target) = ctx.find(&self.destroys) {
@@ -921,11 +907,12 @@ mod tests {
         let data = probe("a", &[("speed", Value::Number(2.into()))]);
         let a = spawn_object(app.world_mut(), &data);
         run(&mut app, 0.1);
-        app.world_mut().resource_mut::<Interactions>().0.push((a, a));
+        send_event(app.world_mut(), a, "poke");
         run(&mut app, 0.9);
         assert!((app.world().get::<Transform>(a).unwrap().translation.x - 2.0).abs() < 0.1);
         let log = app.world().resource::<Log>().0.clone();
-        assert_eq!(log[..2], ["begin a 2", "interact a"]);
+        assert_eq!(log[0], "begin a 2");
+        assert!(log[1].starts_with("poke a after"), "{log:?}");
         assert!(log[2].starts_with("alarm a after 3"), "{log:?}");
 
         stop(&mut app);

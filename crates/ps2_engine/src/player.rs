@@ -4,7 +4,6 @@
 
 use std::collections::HashSet;
 
-use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::{
     input::{common_conditions::input_just_pressed, mouse::AccumulatedMouseMotion, InputSystem},
     picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings},
@@ -13,11 +12,9 @@ use bevy::{
 };
 
 use crate::{
-    actor::{Interactions, PlaySet},
-    character::{Character, CharacterMotion, Pawn},
+    actor::PlaySet,
+    character::{Character, Pawn},
     flashlight::Flashlight,
-    hud::LookedAt,
-    physics::ColliderOwner,
     shadows::Effect,
     EngineMode,
 };
@@ -73,7 +70,7 @@ pub struct PlayerController {
     /// Third person boom length.
     pub distance: f32,
     pub mouse_sensitivity: f32,
-    /// How far away things can be used with E.
+    /// How far away placed widgets can be clicked with E.
     pub reach: f32,
 }
 
@@ -180,24 +177,20 @@ fn player_look(
     }
 }
 
+/// Where the player's eyes are and the way they look: the ray of
+/// [`ActorContext::look_ray`](crate::actor::ActorContext::look_ray).
+pub(crate) fn eye_ray(transform: &Transform, character: &Character, pawn: &Pawn) -> (Vec3, Dir3) {
+    let eye = transform.translation + Vec3::Y * character.eye_height;
+    let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
+    (eye, Dir3::new(look * Vec3::NEG_Z).unwrap_or(Dir3::NEG_Z))
+}
+
 fn player_input(
     keys: Res<ButtonInput<KeyCode>>,
-    query: SpatialQuery,
-    mut interactions: ResMut<Interactions>,
-    mut looked_at: ResMut<LookedAt>,
-    mut players: Query<(
-        Entity,
-        &Transform,
-        &PlayerController,
-        &Character,
-        &mut Pawn,
-        Option<&CharacterMotion>,
-    )>,
-    owners: Query<&ColliderOwner>,
-    parents: Query<&ChildOf>,
+    mut players: Query<&mut Pawn, With<PlayerController>>,
 ) {
     let axis = |plus, minus| keys.pressed(plus) as i8 as f32 - keys.pressed(minus) as i8 as f32;
-    for (entity, transform, player, character, mut pawn, motion) in &mut players {
+    for mut pawn in &mut players {
         let wish = Vec3::new(
             axis(KeyCode::KeyD, KeyCode::KeyA),
             0.0,
@@ -206,22 +199,6 @@ fn player_input(
         pawn.movement = Quat::from_rotation_y(pawn.yaw) * wish.normalize_or_zero();
         pawn.run = keys.pressed(KeyCode::ShiftLeft);
         pawn.jump = keys.just_pressed(KeyCode::Space);
-
-        // What's in front of the eyes; E uses it.
-        let own_body = motion.map(|m| m.body);
-        let filter = SpatialQueryFilter::from_excluded_entities(own_body);
-        let eye = transform.translation + Vec3::Y * character.eye_height;
-        let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
-        let forward = Dir3::new(look * Vec3::NEG_Z).unwrap_or(Dir3::NEG_Z);
-        let object = query
-            .cast_ray(eye, forward, player.reach, true, &filter)
-            .and_then(|hit| owners.get(hit.entity).ok())
-            .map(|owner| parents.root_ancestor(owner.0));
-        // Its class fills in the prompt.
-        *looked_at = LookedAt { object, prompt: String::new() };
-        if let Some(object) = object.filter(|_| keys.just_pressed(KeyCode::KeyE)) {
-            interactions.0.push((object, entity));
-        }
     }
 }
 
