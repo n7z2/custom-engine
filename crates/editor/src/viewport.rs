@@ -1,0 +1,821 @@
+//! The viewport toolbar, as Unreal 5.8's: along the top of the viewport.
+//!
+//! Left: the Options menu (Game View, FPS, screenshot), the view type
+//! (Perspective, Top, Bottom, Left, Right, Front, Back), the view mode (Lit,
+//! Unlit, Wireframe…) and Show (what's drawn). Right: Move / Rotate / Scale,
+//! World / Local, snapping for each with its step, and the camera's speed.
+//!
+//! Shortcuts as Unreal's: Alt+2 to Alt+7 for view modes; Alt+G perspective,
+//! Alt+J top, Alt+H front, Alt+K left (with Shift: bottom, back, right); G game
+//! view. The settings are kept in `.editor/viewport.ron`, like Unreal's
+//! per-project editor settings.
+//!
+//! The view modes and the engine's show flags are the engine's ([`DrawMode`],
+//! [`ShowFlags`]): game code can set them too.
+
+use bevy::{
+    input::mouse::AccumulatedMouseScroll,
+    prelude::*,
+    render::camera::ScalingMode,
+};
+use bevy_egui::{egui, EguiContexts};
+use ps2_engine::prelude::*;
+use serde::{Deserialize, Serialize};
+use transform_gizmo_egui::{config::GizmoModeKind, GizmoOrientation};
+
+use crate::{
+    camera::EditorCamera,
+    gizmo::GizmoSettings,
+    theme::{self, icons},
+    ui::EditorState,
+};
+
+/// Steps chosen from the snapping dropdowns, as Unreal's.
+pub const MOVE_STEPS: [f32; 8] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0, 10.0];
+pub const ROTATE_STEPS: [f32; 7] = [1.0, 5.0, 10.0, 15.0, 30.0, 45.0, 90.0];
+pub const SCALE_STEPS: [f32; 5] = [0.0625, 0.125, 0.25, 0.5, 1.0];
+/// Metres per second for camera speeds 1 to 8.
+pub const CAMERA_SPEEDS: [f32; 8] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
+/// How far an orthographic camera stays back from what it looks at.
+pub const ORTHO_BACK: f32 = 500.0;
+/// The field of view the game sees through (`ps2_camera`).
+const GAME_FOV: f32 = 60.0;
+
+/// Moving, turning and scaling in steps: each on or off, with its step.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Snapping {
+    pub move_on: bool,
+    /// Metres.
+    pub move_step: f32,
+    pub rotate_on: bool,
+    /// Degrees.
+    pub rotate_step: f32,
+    pub scale_on: bool,
+    pub scale_step: f32,
+}
+
+impl Default for Snapping {
+    fn default() -> Self {
+        Self { move_on: false, move_step: 0.5, rotate_on: false, rotate_step: 15.0, scale_on: false, scale_step: 0.25 }
+    }
+}
+
+impl Snapping {
+    /// Whether the gizmo snaps while doing `kind`.
+    pub fn on_for(&self, kind: GizmoModeKind) -> bool {
+        match kind {
+            GizmoModeKind::Translate => self.move_on,
+            GizmoModeKind::Rotate => self.rotate_on,
+            GizmoModeKind::Scale => self.scale_on,
+            _ => false,
+        }
+    }
+}
+
+/// Where the viewport looks from (Unreal: viewport type).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViewType {
+    #[default]
+    Perspective,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Front,
+    Back,
+}
+
+impl ViewType {
+    pub const ALL: [ViewType; 7] = [
+        ViewType::Perspective,
+        ViewType::Top,
+        ViewType::Bottom,
+        ViewType::Left,
+        ViewType::Right,
+        ViewType::Front,
+        ViewType::Back,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ViewType::Perspective => "Perspective",
+            ViewType::Top => "Top",
+            ViewType::Bottom => "Bottom",
+            ViewType::Left => "Left",
+            ViewType::Right => "Right",
+            ViewType::Front => "Front",
+            ViewType::Back => "Back",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.name().eq_ignore_ascii_case(name.trim()))
+    }
+
+    fn shortcut(self) -> &'static str {
+        match self {
+            ViewType::Perspective => "Alt+G",
+            ViewType::Top => "Alt+J",
+            ViewType::Bottom => "Alt+Shift+J",
+            ViewType::Left => "Alt+K",
+            ViewType::Right => "Alt+Shift+K",
+            ViewType::Front => "Alt+H",
+            ViewType::Back => "Alt+Shift+H",
+        }
+    }
+
+    /// The way an orthographic view looks, and which way is up in it. The
+    /// front of a level faces +Z (Bevy looks along -Z).
+    pub fn looking(self) -> Option<(Vec3, Vec3)> {
+        match self {
+            ViewType::Perspective => None,
+            ViewType::Top => Some((Vec3::NEG_Y, Vec3::NEG_Z)),
+            ViewType::Bottom => Some((Vec3::Y, Vec3::Z)),
+            ViewType::Left => Some((Vec3::X, Vec3::Y)),
+            ViewType::Right => Some((Vec3::NEG_X, Vec3::Y)),
+            ViewType::Front => Some((Vec3::NEG_Z, Vec3::Y)),
+            ViewType::Back => Some((Vec3::Z, Vec3::Y)),
+        }
+    }
+
+    pub fn is_ortho(self) -> bool {
+        self != ViewType::Perspective
+    }
+}
+
+/// What the editor draws over the level (the editor's show flags).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditorShow {
+    /// Lines a metre apart on the ground, or behind an orthographic view.
+    pub grid: bool,
+    /// The box around each selected object.
+    pub selection: bool,
+    /// The box around every object.
+    pub bounds: bool,
+    /// The shapes of lights and how far they reach.
+    pub lights: bool,
+    /// How far sounds carry.
+    pub sounds: bool,
+    /// Sound zones and particle areas.
+    pub volumes: bool,
+    /// What security cameras see.
+    pub cameras: bool,
+    /// Empties' crosses.
+    pub helpers: bool,
+}
+
+impl Default for EditorShow {
+    fn default() -> Self {
+        Self { grid: true, selection: true, bounds: false, lights: true, sounds: true, volumes: true, cameras: true, helpers: true }
+    }
+}
+
+/// The viewport toolbar's settings.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewportSettings {
+    pub draw_mode: DrawMode,
+    pub show: EditorShow,
+    /// Fog, sky and particles.
+    pub engine_show: ShowFlags,
+    pub snapping: Snapping,
+    /// 1 to 8.
+    pub camera_speed: usize,
+    /// Times the speed (Unreal: camera speed scalar).
+    pub speed_scale: f32,
+    /// Degrees, from top to bottom, of the perspective view.
+    pub fov: f32,
+    /// Frames per second in the viewport's corner.
+    pub show_fps: bool,
+    #[serde(skip)]
+    pub view: ViewType,
+    /// Metres an orthographic view shows from top to bottom.
+    #[serde(skip)]
+    pub ortho_height: f32,
+}
+
+impl Default for ViewportSettings {
+    fn default() -> Self {
+        Self {
+            draw_mode: DrawMode::Lit,
+            show: EditorShow::default(),
+            engine_show: ShowFlags::default(),
+            snapping: Snapping::default(),
+            camera_speed: 5,
+            speed_scale: 1.0,
+            fov: GAME_FOV,
+            show_fps: false,
+            view: ViewType::Perspective,
+            ortho_height: 20.0,
+        }
+    }
+}
+
+impl ViewportSettings {
+    /// Metres per second the camera flies.
+    pub fn fly_speed(&self) -> f32 {
+        CAMERA_SPEEDS[self.camera_speed.clamp(1, 8) - 1] * self.speed_scale
+    }
+
+    /// What the engine is told to draw: no fog or sky looking from afar.
+    pub fn engine_draw(&self) -> (DrawMode, ShowFlags) {
+        let mut show = self.engine_show;
+        if self.view.is_ortho() {
+            show.fog = false;
+            show.sky = false;
+        }
+        (self.draw_mode, show)
+    }
+}
+
+fn settings_file() -> std::path::PathBuf {
+    crate::ui::editor_dir().join("viewport.ron")
+}
+
+/// Settings given on the command line (`--view-mode`, `--viewport`) are for
+/// this run only, not kept.
+#[derive(Resource)]
+pub struct KeepSettings(bool);
+
+pub fn load_settings(mut commands: Commands) {
+    let mut settings: ViewportSettings = std::fs::read_to_string(settings_file())
+        .ok()
+        .and_then(|text| ron::from_str(&text).ok())
+        .unwrap_or_default();
+    let args: Vec<String> = std::env::args().collect();
+    let value_after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+    let mut keep = true;
+    if let Some(mode) = value_after("--view-mode") {
+        match DrawMode::from_name(mode) {
+            Some(mode) => settings.draw_mode = mode,
+            None => warn!("--view-mode {mode}: not a view mode"),
+        }
+        keep = false;
+    }
+    if let Some(view) = value_after("--viewport") {
+        match ViewType::from_name(view) {
+            Some(view) => settings.view = view,
+            None => warn!("--viewport {view}: expected Perspective, Top, Bottom, Left, Right, Front or Back"),
+        }
+        keep = false;
+    }
+    commands.insert_resource(settings);
+    commands.insert_resource(KeepSettings(keep));
+}
+
+pub fn save_settings(settings: Res<ViewportSettings>, keep: Res<KeepSettings>, mut saved: Local<Option<String>>) {
+    if !settings.is_changed() || !keep.0 {
+        return;
+    }
+    let Ok(text) = ron::ser::to_string_pretty(&*settings, Default::default()) else { return };
+    if saved.as_ref() == Some(&text) {
+        return;
+    }
+    if saved.is_some() {
+        let _ = std::fs::create_dir_all(crate::ui::editor_dir());
+        if let Err(e) = std::fs::write(settings_file(), &text) {
+            warn!("Can't keep the viewport settings: {e}");
+        }
+    }
+    *saved = Some(text);
+}
+
+/// Tells the engine how to draw when the settings say something new.
+pub fn apply_draw_settings(
+    settings: Res<ViewportSettings>,
+    mut draw: ResMut<DrawMode>,
+    mut show: ResMut<ShowFlags>,
+    mut last: Local<Option<(DrawMode, ShowFlags)>>,
+) {
+    let wanted = settings.engine_draw();
+    if *last == Some(wanted) && !settings.is_changed() {
+        return;
+    }
+    *last = Some(wanted);
+    draw.set_if_neq(wanted.0);
+    show.set_if_neq(wanted.1);
+}
+
+/// Back to the editor's own after Play, whatever game code set.
+pub fn after_play(mut settings: ResMut<ViewportSettings>) {
+    settings.set_changed();
+}
+
+/// The game sees through its own lens: perspective, as `ps2_camera` makes it.
+pub fn game_projection(mut cameras: Query<&mut Projection, With<EditorCamera>>) {
+    for mut projection in &mut cameras {
+        *projection = perspective(GAME_FOV);
+    }
+}
+
+fn perspective(fov: f32) -> Projection {
+    Projection::from(PerspectiveProjection { fov: fov.to_radians(), near: 0.1, far: 500.0, ..default() })
+}
+
+/// Puts the editor's camera where the view type says, with its lens.
+pub fn apply_view(
+    settings: Res<ViewportSettings>,
+    mut was: Local<ViewType>,
+    // Where the perspective camera was, to go back to.
+    mut perspective_pose: Local<Option<Transform>>,
+    mut cameras: Query<(&mut Transform, &mut Projection, &mut EditorCamera)>,
+) {
+    if !settings.is_changed() {
+        return;
+    }
+    let turned = *was != settings.view;
+    let before = *was;
+    *was = settings.view;
+    for (mut transform, mut projection, mut camera) in &mut cameras {
+        let Some((dir, up)) = settings.view.looking() else {
+            *projection = perspective(settings.fov);
+            if turned {
+                if let Some(pose) = perspective_pose.take() {
+                    *transform = pose;
+                    *camera = EditorCamera::from_transform(&pose);
+                }
+            }
+            continue;
+        };
+        if turned {
+            // Keep looking at the same place.
+            let pivot = if before.is_ortho() {
+                transform.translation + transform.forward() * ORTHO_BACK
+            } else {
+                *perspective_pose = Some(*transform);
+                transform.translation + transform.forward() * 10.0
+            };
+            *transform = Transform::from_translation(pivot - dir * ORTHO_BACK).looking_to(dir, up);
+        }
+        *projection = Projection::from(OrthographicProjection {
+            near: 0.1,
+            far: ORTHO_BACK * 2.0,
+            scaling_mode: ScalingMode::FixedVertical { viewport_height: settings.ortho_height.max(0.1) },
+            ..OrthographicProjection::default_3d()
+        });
+    }
+}
+
+/// Alt+2 to Alt+7 for view modes, Alt+G/J/H/K for views, as in Unreal.
+pub fn viewport_shortcuts(
+    mut contexts: EguiContexts,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    state: Res<EditorState>,
+    mut settings: ResMut<ViewportSettings>,
+) {
+    if mouse.pressed(MouseButton::Right)
+        || state.designing
+        || contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input())
+    {
+        return;
+    }
+    if !keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) {
+        return;
+    }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    for (key, mode) in DRAW_SHORTCUTS {
+        if keys.just_pressed(key) {
+            settings.draw_mode = mode;
+        }
+    }
+    let view = [
+        (KeyCode::KeyG, ViewType::Perspective, ViewType::Perspective),
+        (KeyCode::KeyJ, ViewType::Top, ViewType::Bottom),
+        (KeyCode::KeyH, ViewType::Front, ViewType::Back),
+        (KeyCode::KeyK, ViewType::Left, ViewType::Right),
+    ];
+    for (key, plain, shifted) in view {
+        if keys.just_pressed(key) {
+            settings.view = if shift { shifted } else { plain };
+        }
+    }
+}
+
+/// Unreal's: Alt+2 wireframe, 3 unlit, 4 lit, 5 (detail lighting there) lit
+/// wireframe, 6 lighting only, 7 light complexity.
+const DRAW_SHORTCUTS: [(KeyCode, DrawMode); 6] = [
+    (KeyCode::Digit2, DrawMode::Wireframe),
+    (KeyCode::Digit3, DrawMode::Unlit),
+    (KeyCode::Digit4, DrawMode::Lit),
+    (KeyCode::Digit5, DrawMode::LitWireframe),
+    (KeyCode::Digit6, DrawMode::LightingOnly),
+    (KeyCode::Digit7, DrawMode::LightComplexity),
+];
+
+fn draw_shortcut(mode: DrawMode) -> &'static str {
+    match mode {
+        DrawMode::Wireframe => "Alt+2",
+        DrawMode::Unlit => "Alt+3",
+        DrawMode::Lit => "Alt+4",
+        DrawMode::LitWireframe => "Alt+5",
+        DrawMode::LightingOnly => "Alt+6",
+        DrawMode::LightComplexity => "Alt+7",
+        _ => "",
+    }
+}
+
+fn draw_icon(mode: DrawMode) -> &'static str {
+    match mode {
+        DrawMode::Lit => icons::SUN,
+        DrawMode::Unlit => icons::CIRCLE_HALF,
+        DrawMode::Wireframe | DrawMode::LitWireframe => icons::CUBE,
+        DrawMode::LightingOnly | DrawMode::BakedLighting => icons::LIGHTBULB,
+        DrawMode::LightComplexity => icons::GAUGE,
+        DrawMode::Collision => icons::BOUNDING_BOX,
+        DrawMode::VertexColors => icons::PALETTE,
+    }
+}
+
+/// Mouse wheel over the view while not flying: forward and back, or nearer
+/// and further in an orthographic view (flying, it changes the speed).
+pub fn wheel_in_view(
+    state: Res<EditorState>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    scroll: Res<AccumulatedMouseScroll>,
+    mut settings: ResMut<ViewportSettings>,
+    mut cameras: Query<&mut Transform, With<EditorCamera>>,
+) {
+    let notches = scroll.delta.y.clamp(-3.0, 3.0);
+    if notches == 0.0 || !state.viewport_hovered {
+        return;
+    }
+    if mouse.pressed(MouseButton::Right) {
+        // Flying: one step of speed a notch.
+        let speed = settings.camera_speed as f32 + notches.signum();
+        settings.camera_speed = speed.clamp(1.0, 8.0) as usize;
+        return;
+    }
+    if settings.view.is_ortho() {
+        settings.ortho_height = (settings.ortho_height * (1.0 - 0.12 * notches)).clamp(0.5, 2000.0);
+    } else if let Ok(mut transform) = cameras.single_mut() {
+        let step = transform.forward() * notches * (settings.fly_speed() * 0.25).max(0.25);
+        transform.translation += step;
+    }
+}
+
+/// The grid's lines: drawn a little in front of what they lie on, so a floor
+/// at the same height doesn't cut them up.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct GridLines;
+
+pub fn setup_grid(mut store: ResMut<GizmoConfigStore>) {
+    store.config_mut::<GridLines>().0.depth_bias = -0.002;
+}
+
+/// The grid: on the ground in perspective, behind everything in an
+/// orthographic view, its lines further apart when zoomed out.
+pub fn draw_grid(
+    settings: Res<ViewportSettings>,
+    state: Res<EditorState>,
+    mut gizmos: Gizmos<GridLines>,
+    cameras: Query<&GlobalTransform, With<EditorCamera>>,
+) {
+    if !settings.show.grid || state.game_view {
+        return;
+    }
+    let Ok(camera) = cameras.single() else { return };
+    let at = camera.translation();
+    let faint = Color::srgba(0.7, 0.72, 0.8, 0.12);
+    let strong = Color::srgba(0.7, 0.72, 0.8, 0.3);
+    match settings.view.looking() {
+        None => {
+            let flat = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+            let centre = |step: f32| Vec3::new((at.x / step).round() * step, 0.0, (at.z / step).round() * step);
+            gizmos.grid(Isometry3d::new(centre(1.0), flat), UVec2::splat(80), Vec2::ONE, faint);
+            gizmos.grid(Isometry3d::new(centre(10.0), flat), UVec2::splat(16), Vec2::splat(10.0), strong);
+        }
+        Some((dir, _)) => {
+            let step = grid_step(settings.ortho_height);
+            let pivot = at + dir * ORTHO_BACK;
+            // Far behind what's looked at, still before the far end.
+            let place = (pivot / step).round() * step;
+            let place = place - dir * place.dot(dir) + dir * (pivot.dot(dir) + ORTHO_BACK * 0.8);
+            let turn = Quat::from_rotation_arc(Vec3::Z, dir);
+            let cells = ((settings.ortho_height * 2.0 / step).ceil() as u32 + 2).min(400);
+            gizmos.grid(Isometry3d::new(place, turn), UVec2::splat(cells), Vec2::splat(step), faint);
+            let big = step * 10.0;
+            let place = place - (place - (place / big).round() * big).reject_from(dir);
+            gizmos.grid(Isometry3d::new(place, turn), UVec2::splat(cells / 10 + 2), Vec2::splat(big), strong);
+        }
+    }
+}
+
+/// Metres between grid lines for a view this many metres high: about 40 lines.
+pub fn grid_step(height: f32) -> f32 {
+    10f32.powf((height / 40.0).max(0.001).log10().ceil()).max(0.01)
+}
+
+// ---------------------------------------------------------------------------
+// The toolbar
+// ---------------------------------------------------------------------------
+
+/// One line of a dropdown: a radio button and its shortcut at the right.
+fn radio_row(ui: &mut egui::Ui, on: bool, text: &str, shortcut: &str) -> bool {
+    let clicked = ui
+        .horizontal(|ui| {
+            let clicked = ui.radio(on, text).clicked();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(shortcut).small().color(theme::TEXT_DIM));
+            });
+            clicked
+        })
+        .inner;
+    if clicked {
+        ui.close_menu();
+    }
+    clicked
+}
+
+fn check_row(ui: &mut egui::Ui, on: &mut bool, text: &str) {
+    ui.checkbox(on, text);
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).small().strong().color(theme::TEXT_DIM));
+}
+
+/// A dropdown button on the toolbar.
+fn dropdown<R>(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, hint: &str, add: impl FnOnce(&mut egui::Ui) -> R) {
+    let response = ui.menu_button(text, |ui| {
+        ui.set_min_width(210.0);
+        add(ui)
+    });
+    response.response.on_hover_text(hint);
+}
+
+fn step_text(value: f32, unit: &str) -> String {
+    let text = format!("{value:.4}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    format!("{text}{unit}")
+}
+
+/// A snap: a toggle showing its step, and a dropdown of steps beside it.
+#[allow(clippy::too_many_arguments)]
+fn snap_group(
+    ui: &mut egui::Ui,
+    icon: &str,
+    on: &mut bool,
+    step: &mut f32,
+    steps: &[f32],
+    unit: &str,
+    what: &str,
+    range: std::ops::RangeInclusive<f32>,
+) {
+    // Added right to left: the dropdown first.
+    ui.menu_button(egui::RichText::new(step_text(*step, unit)).small(), |ui| {
+        ui.set_min_width(150.0);
+        heading(ui, &format!("{what} snap"));
+        for value in steps {
+            if radio_row(ui, *step == *value, &step_text(*value, unit), "") {
+                *step = *value;
+                *on = true;
+            }
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Custom");
+            let field = egui::DragValue::new(step).range(range).speed(0.01).max_decimals(4).suffix(unit);
+            if ui.add(field).changed() {
+                *on = true;
+            }
+        });
+    })
+    .response
+    .on_hover_text(format!("{what} step"));
+    if theme::toggle(ui, *on, egui::RichText::new(icon).size(15.0), &format!("{what} snapping")).clicked() {
+        *on = !*on;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn ui_viewport_toolbar(
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mut settings: ResMut<ViewportSettings>,
+    mut gizmo: ResMut<GizmoSettings>,
+    mode: Res<State<EngineMode>>,
+) {
+    let Some(ctx) = contexts.try_ctx_mut() else { return };
+    let playing = *mode.get() == EngineMode::Playing;
+    // Changed only when something is picked, so it's saved only then.
+    let mut edited = settings.clone();
+    let mut edited_gizmo = *gizmo;
+
+    egui::TopBottomPanel::top("viewport_toolbar")
+        .frame(egui::Frame::default().fill(theme::BG_BAR).inner_margin(egui::Margin::symmetric(6, 3)))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                dropdown(ui, egui::RichText::new(icons::LIST).size(15.0), "Options", |ui| {
+                    let mut game_view = state.game_view;
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut game_view, "Game View");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new("G").small().color(theme::TEXT_DIM));
+                        });
+                    });
+                    if game_view != state.game_view {
+                        state.game_view = game_view;
+                    }
+                    check_row(ui, &mut edited.show_fps, "Show FPS");
+                    ui.separator();
+                    let shot = egui::Button::new("Screenshot").shortcut_text("F12");
+                    if ui.add(shot).clicked() {
+                        state.take_screenshot = true;
+                        ui.close_menu();
+                    }
+                });
+
+                let view_text = format!("{}  {}", icons::PERSPECTIVE, edited.view.name());
+                ui.add_enabled_ui(!playing, |ui| {
+                    dropdown(ui, view_text, "Where the view looks from", |ui| {
+                        heading(ui, "PERSPECTIVE");
+                        if radio_row(ui, edited.view == ViewType::Perspective, "Perspective", ViewType::Perspective.shortcut()) {
+                            edited.view = ViewType::Perspective;
+                        }
+                        heading(ui, "ORTHOGRAPHIC");
+                        for view in &ViewType::ALL[1..] {
+                            if radio_row(ui, edited.view == *view, view.name(), view.shortcut()) {
+                                edited.view = *view;
+                            }
+                        }
+                        ui.separator();
+                        ui.add_enabled_ui(!edited.view.is_ortho(), |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Field of View");
+                                ui.add(egui::Slider::new(&mut edited.fov, 30.0..=120.0).suffix("°").max_decimals(0));
+                            });
+                        });
+                    });
+                });
+
+                let mode_text = format!("{}  {}", draw_icon(edited.draw_mode), edited.draw_mode.name());
+                dropdown(ui, mode_text, "View mode: how surfaces are drawn", |ui| {
+                    heading(ui, "VIEW MODE");
+                    for mode in DrawMode::ALL {
+                        if radio_row(ui, edited.draw_mode == mode, mode.name(), draw_shortcut(mode)) {
+                            edited.draw_mode = mode;
+                        }
+                    }
+                });
+
+                dropdown(ui, format!("{}  Show", icons::EYE), "What's drawn", |ui| {
+                    if ui.button("Use Defaults").clicked() {
+                        edited.show = EditorShow::default();
+                        edited.engine_show = ShowFlags::default();
+                    }
+                    ui.separator();
+                    heading(ui, "COMMON");
+                    let show = &mut edited.show;
+                    check_row(ui, &mut show.grid, "Grid");
+                    check_row(ui, &mut show.selection, "Selection");
+                    check_row(ui, &mut show.bounds, "Bounds");
+                    heading(ui, "EDITOR SHAPES");
+                    check_row(ui, &mut show.lights, "Lights");
+                    check_row(ui, &mut show.sounds, "Sounds");
+                    check_row(ui, &mut show.volumes, "Volumes and zones");
+                    check_row(ui, &mut show.cameras, "Cameras");
+                    check_row(ui, &mut show.helpers, "Helpers");
+                    heading(ui, "WORLD");
+                    let engine = &mut edited.engine_show;
+                    check_row(ui, &mut engine.fog, "Fog");
+                    check_row(ui, &mut engine.sky, "Sky");
+                    check_row(ui, &mut engine.particles, "Particles");
+                });
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let speed = format!("{}  {}", icons::VIDEO_CAMERA, edited.camera_speed);
+                    dropdown(ui, speed, "Camera speed (mouse wheel while flying)", |ui| {
+                        heading(ui, "CAMERA SPEED");
+                        ui.add(egui::Slider::new(&mut edited.camera_speed, 1..=8));
+                        heading(ui, "SPEED SCALAR");
+                        ui.add(egui::Slider::new(&mut edited.speed_scale, 0.1..=10.0).logarithmic(true).max_decimals(2));
+                        ui.label(
+                            egui::RichText::new(format!("{:.1} m/s", edited.fly_speed()))
+                                .small()
+                                .color(theme::TEXT_DIM),
+                        );
+                    });
+                    ui.separator();
+                    let snap = &mut edited.snapping;
+                    snap_group(ui, icons::RESIZE, &mut snap.scale_on, &mut snap.scale_step, &SCALE_STEPS, "", "Scale", 0.001..=100.0);
+                    snap_group(ui, icons::ANGLE, &mut snap.rotate_on, &mut snap.rotate_step, &ROTATE_STEPS, "°", "Rotation", 0.1..=180.0);
+                    snap_group(ui, icons::GRID_FOUR, &mut snap.move_on, &mut snap.move_step, &MOVE_STEPS, " m", "Grid", 0.001..=1000.0);
+                    ui.separator();
+                    let world = edited_gizmo.orientation == GizmoOrientation::Global;
+                    let (icon, hint) = if world {
+                        (icons::GLOBE, "World: along the axes of the world (Ctrl+`)")
+                    } else {
+                        (icons::CUBE, "Local: along the object's own axes (Ctrl+`)")
+                    };
+                    if theme::toggle(ui, false, egui::RichText::new(icon).size(15.0), hint).clicked() {
+                        edited_gizmo.orientation = if world { GizmoOrientation::Local } else { GizmoOrientation::Global };
+                    }
+                    ui.separator();
+                    for (kind, icon, hint) in [
+                        (GizmoModeKind::Scale, icons::RESIZE, "Scale (R)"),
+                        (GizmoModeKind::Rotate, icons::ARROW_CLOCKWISE, "Rotate (E)"),
+                        (GizmoModeKind::Translate, icons::ARROWS_OUT_CARDINAL, "Move (W)"),
+                    ] {
+                        let on = edited_gizmo.kind == kind;
+                        if theme::toggle(ui, on, egui::RichText::new(icon).size(15.0), hint).clicked() {
+                            edited_gizmo.kind = kind;
+                        }
+                    }
+                });
+            });
+        });
+
+    edited.speed_scale = edited.speed_scale.clamp(0.1, 10.0);
+    settings.set_if_neq(edited);
+    gizmo.set_if_neq(edited_gizmo);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapping_follows_the_tool() {
+        let snap = Snapping { move_on: true, rotate_on: false, scale_on: true, ..default() };
+        assert!(snap.on_for(GizmoModeKind::Translate));
+        assert!(!snap.on_for(GizmoModeKind::Rotate));
+        assert!(snap.on_for(GizmoModeKind::Scale));
+    }
+
+    #[test]
+    fn settings_are_kept_and_read_back() {
+        let mut settings = ViewportSettings {
+            draw_mode: DrawMode::LightingOnly,
+            camera_speed: 7,
+            view: ViewType::Top,
+            ..default()
+        };
+        settings.snapping.rotate_step = 45.0;
+        settings.engine_show.fog = false;
+        settings.show.bounds = true;
+        let text = ron::ser::to_string(&settings).unwrap();
+        let back: ViewportSettings = ron::from_str(&text).unwrap();
+        // The view type isn't kept: the editor opens in perspective.
+        assert_eq!(back, ViewportSettings { view: ViewType::Perspective, ..settings });
+        // Settings from before a field was added still load.
+        let old: ViewportSettings = ron::from_str("(camera_speed: 2)").unwrap();
+        assert_eq!((old.camera_speed, old.fov), (2, GAME_FOV));
+    }
+
+    #[test]
+    fn orthographic_views_leave_out_fog_and_sky() {
+        let mut settings = ViewportSettings { draw_mode: DrawMode::Unlit, ..default() };
+        assert_eq!(settings.engine_draw(), (DrawMode::Unlit, ShowFlags::default()));
+        settings.view = ViewType::Front;
+        let (_, show) = settings.engine_draw();
+        assert!(!show.fog && !show.sky && show.particles);
+    }
+
+    #[test]
+    fn grid_lines_spread_when_zoomed_out() {
+        assert_eq!(grid_step(20.0), 1.0);
+        assert_eq!(grid_step(40.0), 1.0);
+        assert_eq!(grid_step(300.0), 10.0);
+        assert_eq!(grid_step(3.0), 0.1);
+    }
+
+    #[test]
+    fn views_look_along_their_axis_and_back() {
+        for view in &ViewType::ALL[1..] {
+            let (dir, up) = view.looking().unwrap();
+            assert_eq!(dir.dot(up), 0.0, "{view:?}");
+            assert_eq!(ViewType::from_name(&view.name().to_lowercase()), Some(*view));
+        }
+        assert_eq!(ViewType::Top.looking().unwrap().0, Vec3::NEG_Y);
+    }
+
+    #[test]
+    fn views_and_lens_follow_the_settings() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<ViewportSettings>().add_systems(Update, apply_view);
+        let start = Transform::from_xyz(0.0, 2.0, 10.0).looking_at(Vec3::new(0.0, 2.0, 0.0), Vec3::Y);
+        let camera = app
+            .world_mut()
+            .spawn((start, Projection::from(PerspectiveProjection::default()), EditorCamera::from_transform(&start)))
+            .id();
+        app.update();
+        app.world_mut().resource_mut::<ViewportSettings>().view = ViewType::Top;
+        app.update();
+        let transform = *app.world().get::<Transform>(camera).unwrap();
+        assert!(transform.forward().abs_diff_eq(Vec3::NEG_Y, 1e-4));
+        // Above what the perspective camera looked at, 10 m ahead of it.
+        let pivot = transform.translation + transform.forward() * ORTHO_BACK;
+        assert!(pivot.abs_diff_eq(Vec3::new(0.0, 2.0, 0.0), 1e-3), "{pivot}");
+        assert!(matches!(app.world().get::<Projection>(camera), Some(Projection::Orthographic(_))));
+
+        app.world_mut().resource_mut::<ViewportSettings>().view = ViewType::Perspective;
+        app.update();
+        assert_eq!(*app.world().get::<Transform>(camera).unwrap(), start, "back where it was");
+        assert!(matches!(app.world().get::<Projection>(camera), Some(Projection::Perspective(_))));
+    }
+}

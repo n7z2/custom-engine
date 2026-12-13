@@ -349,8 +349,10 @@ fn simulate(
     mut materials: ResMut<Assets<Ps2Material>>,
     mut images: ResMut<Assets<Image>>,
     server: Res<AssetServer>,
+    show: Option<Res<crate::render::draw_mode::ShowFlags>>,
     mut dot: Local<Option<Handle<Image>>>,
 ) {
+    let shown = show.is_none_or(|s| s.particles);
     let camera = cameras.iter().next().copied().unwrap_or_default();
     for (entity, mut cloud, mesh, mut visibility) in &mut clouds {
         let Ok((LevelObject(ObjectKind::Particles(settings)), at, visible)) = emitters.get(cloud.emitter)
@@ -358,8 +360,9 @@ fn simulate(
             commands.entity(entity).despawn();
             continue;
         };
-        visibility.set_if_neq(if visible.get() { Visibility::Inherited } else { Visibility::Hidden });
-        if !visible.get() {
+        let visible = visible.get() && shown;
+        visibility.set_if_neq(if visible { Visibility::Inherited } else { Visibility::Hidden });
+        if !visible {
             continue;
         }
         if cloud.made_for.as_ref() != Some(settings) {

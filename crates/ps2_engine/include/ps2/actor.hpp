@@ -167,6 +167,26 @@ enum class WidgetSpace : uint32_t {
     Screen = PS2_SCREEN,
 };
 
+/// How surfaces are drawn (Unreal: view modes).
+enum class DrawMode : uint32_t {
+    Lit = 0,
+    Unlit = 1,
+    Wireframe = 2,
+    LitWireframe = 3,
+    LightingOnly = 4,
+    LightComplexity = 5,
+    Collision = 6,
+    VertexColors = 7,
+    BakedLighting = 8,
+};
+
+/// What set_show_flag turns on and off (Unreal: show flags).
+enum class ShowFlag : uint32_t {
+    Fog = 0,
+    Sky = 1,
+    Particles = 2,
+};
+
 /// What an actor can do: itself, the player, other objects. Only valid during
 /// the callback it was given to.
 class Context {
@@ -335,6 +355,14 @@ public:
         found.resize(ask(found.data(), static_cast<uint32_t>(found.size())));
         return std::vector<Entity>(found.begin(), found.end());
     }
+
+    // Screen
+    /// How surfaces are drawn: lit, only their light, wireframe… until play stops.
+    void set_draw_mode(DrawMode mode) { api_->set_draw_mode(inner_, static_cast<uint32_t>(mode)); }
+    DrawMode draw_mode() const { return static_cast<DrawMode>(api_->draw_mode(inner_)); }
+    /// Whether fog, the sky or particles are drawn, until play stops.
+    void set_show_flag(ShowFlag flag, bool on) { api_->set_show_flag(inner_, static_cast<uint32_t>(flag), on); }
+    bool show_flag(ShowFlag flag) const { return api_->show_flag(inner_, static_cast<uint32_t>(flag)); }
 
     // Characters
     /// Walks in a direction (length 1 = full speed) until told otherwise.

@@ -108,6 +108,8 @@ Given to every callback, as `ctx`. Only valid during that callback: don't keep i
 | `ctx.look_ray(max)` | what the player looks at, from their eyes: `std::optional<ps2::Hit>` |
 | `ctx.view_transform()` | where the player's view is and the way it faces (`.forward()`) |
 | `ctx.set_solid(e, false)` | walked through and missed by rays, until play stops |
+| `ctx.set_draw_mode(ps2::DrawMode::Wireframe)`, `ctx.draw_mode()` | how surfaces are drawn, until play stops |
+| `ctx.set_show_flag(ps2::ShowFlag::Fog, false)`, `ctx.show_flag(flag)` | fog, sky or particles drawn or not, until play stops |
 | `ctx.bounds_of(e)` | the box its meshes fill: `std::optional<ps2::Bounds>` |
 | `ctx.overlap_box(center, half_size)`, `ctx.overlap_box(center, half_size, rotation, {a, b})` | the solid objects in a box, nearest first, leaving out this actor (and `a`, `b`): `std::vector<ps2::Entity>` |
 | `ctx.view()` | the player's camera, to attach things to |
@@ -133,6 +135,8 @@ version does the same.
 |---|---|
 | `ps2::Entity` | any object. False if there is none: `if (ps2::Entity door = ctx.find("Door")) { … }` |
 | `ps2::Hit` | what a ray hit: `object`, `point`, `normal`, `distance`; its tags with `has_tag(hit.object, …)` |
+| `ps2::DrawMode` | how surfaces are drawn: `Lit`, `Unlit`, `Wireframe`, `LitWireframe`, `LightingOnly`, `LightComplexity`, `Collision`, `VertexColors`, `BakedLighting` |
+| `ps2::ShowFlag` | `Fog`, `Sky`, `Particles` |
 | `ps2::Bounds` | a box lined up with the world's axes: `center`, `half_size` |
 | `std::optional<T>` | maybe nothing: `position_of` gives `std::nullopt` if the object is gone |
 | `ps2::Vec3` | `x`, `y`, `z`; `+ - *`, `dot`, `cross`, `length`, `distance`, `normalized` |

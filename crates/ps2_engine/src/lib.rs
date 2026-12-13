@@ -114,6 +114,16 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
             ..default()
         })
         .set(window_plugin(title))
+        .set(bevy::render::RenderPlugin {
+            // Edges drawn as lines: `DrawMode::Wireframe`.
+            render_creation: bevy::render::settings::WgpuSettings {
+                features: bevy::render::settings::WgpuFeatures::POLYGON_MODE_LINE,
+                ..default()
+            }
+            .into(),
+            ..default()
+        })
+        .add(bevy::pbr::wireframe::WireframePlugin::default())
 }
 
 pub fn window_plugin(title: &str) -> WindowPlugin {
@@ -154,6 +164,7 @@ pub mod prelude {
         ps2_camera, KeepStandardMaterial, EDITOR_LAYER, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,
         Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2SpotLight,
     };
+    pub use crate::render::draw_mode::{DrawMode, ShowFlag, ShowFlags};
     pub use crate::render::sky::{Clouds, Sky};
     pub use crate::render::vhs::{Vhs, VhsLook};
     pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};

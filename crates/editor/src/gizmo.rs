@@ -3,7 +3,8 @@
 //! * Left-click in the viewport selects the clicked object's root (hold
 //!   **Alt** to select the exact mesh). Clicking empty space deselects. With
 //!   **Ctrl** or **Shift** it adds. Dragging selects everything in a box.
-//! * **W / E / R**: move / rotate / scale. Toolbar has world/local + snapping.
+//! * **W / E / R**: move / rotate / scale; **Ctrl+`** world / local. The
+//!   viewport toolbar has them too, with snapping (`viewport`).
 //! * The gizmo is drawn by egui on top of the viewport image
 //!   (`transform-gizmo-egui`), and the selection gets a yellow bounding box.
 
@@ -23,13 +24,13 @@ use crate::{
     camera::EditorCamera,
     selection::{adding, Selection},
     ui::{EditorHidden, EditorState},
+    viewport::{Snapping, ViewportSettings},
 };
 
-#[derive(Resource, Clone, Copy)]
+#[derive(Resource, Clone, Copy, PartialEq)]
 pub struct GizmoSettings {
     pub kind: GizmoModeKind,
     pub orientation: GizmoOrientation,
-    pub snapping: bool,
 }
 
 impl Default for GizmoSettings {
@@ -37,7 +38,6 @@ impl Default for GizmoSettings {
         Self {
             kind: GizmoModeKind::Translate,
             orientation: GizmoOrientation::Global,
-            snapping: false,
         }
     }
 }
@@ -66,6 +66,7 @@ pub fn viewport_gizmo(
     ui: &egui::Ui,
     gizmo: &mut Gizmo,
     settings: &GizmoSettings,
+    snapping: &Snapping,
     viewport: egui::Rect,
     camera: (&Camera, &GlobalTransform),
     objects: &[Entity],
@@ -80,7 +81,6 @@ pub fn viewport_gizmo(
     }
     let (cam, cam_global) = camera;
 
-    let (snap_angle, snap_distance, snap_scale) = (15f32.to_radians(), 0.5, 0.25);
     gizmo.update_config(GizmoConfig {
         view_matrix: to_dmat4(cam_global.compute_matrix().inverse()).into(),
         projection_matrix: to_dmat4(cam.clip_from_view()).into(),
@@ -90,10 +90,10 @@ pub fn viewport_gizmo(
         ),
         modes: GizmoMode::all_from_kind(settings.kind),
         orientation: settings.orientation,
-        snapping: settings.snapping,
-        snap_angle,
-        snap_distance,
-        snap_scale,
+        snapping: snapping.on_for(settings.kind),
+        snap_angle: snapping.rotate_step.to_radians(),
+        snap_distance: snapping.move_step,
+        snap_scale: snapping.scale_step,
         ..*gizmo.config()
     });
 
@@ -353,10 +353,11 @@ pub fn setup_light_shapes(mut store: ResMut<GizmoConfigStore>) {
 /// Shape of every light; the selected one also shows how far it reaches.
 pub fn draw_lights(
     state: Res<EditorState>,
+    settings: Res<ViewportSettings>,
     mut gizmos: Gizmos<LightShapes>,
     lights: Query<(Entity, &Ps2PointLight, &GlobalTransform), Without<HiddenInEditor>>,
 ) {
-    if state.game_view {
+    if state.game_view || !settings.show.lights {
         return;
     }
     for (entity, light, global) in &lights {
@@ -402,20 +403,22 @@ fn only_lines(kind: &ObjectKind) -> bool {
 /// Where particles come from, and where objects without any shape are.
 pub fn draw_markers(
     state: Res<EditorState>,
+    settings: Res<ViewportSettings>,
     mut gizmos: Gizmos<LightShapes>,
     objects: Query<(Entity, &LevelObject, &GlobalTransform), Without<HiddenInEditor>>,
 ) {
     if state.game_view {
         return;
     }
+    let show = settings.show;
     for (entity, object, global) in &objects {
         let selected = state.selected.contains(entity);
         let alpha = if selected { 1.0 } else { 0.5 };
         let (color, area) = match &object.0 {
-            ObjectKind::Particles(particles) => (Color::srgba(0.93, 0.67, 0.86, alpha), Some(particles.area)),
-            ObjectKind::SoundZone(zone) => (Color::srgba(0.3, 0.78, 0.67, alpha), Some(zone.size)),
-            ObjectKind::Empty => (Color::srgba(0.77, 0.53, 0.94, alpha), None),
-            ObjectKind::Camera(camera) => {
+            ObjectKind::Particles(particles) if show.volumes => (Color::srgba(0.93, 0.67, 0.86, alpha), Some(particles.area)),
+            ObjectKind::SoundZone(zone) if show.volumes => (Color::srgba(0.3, 0.78, 0.67, alpha), Some(zone.size)),
+            ObjectKind::Empty if show.helpers => (Color::srgba(0.77, 0.53, 0.94, alpha), None),
+            ObjectKind::Camera(camera) if show.cameras => {
                 draw_view(&mut gizmos, global, camera, Color::srgba(0.85, 0.85, 0.9, alpha), selected);
                 continue;
             }
@@ -463,6 +466,21 @@ pub fn gizmo_hotkeys(
     {
         return;
     }
+    let held = keys.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::AltLeft,
+        KeyCode::AltRight,
+    ]);
+    if keys.just_pressed(KeyCode::Backquote) && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+        settings.orientation = match settings.orientation {
+            GizmoOrientation::Global => GizmoOrientation::Local,
+            _ => GizmoOrientation::Global,
+        };
+    }
+    if held {
+        return; // Alt+G is the perspective view, Ctrl+… other shortcuts
+    }
     if keys.just_pressed(KeyCode::KeyG) {
         state.game_view = !state.game_view;
     }
@@ -475,16 +493,28 @@ pub fn gizmo_hotkeys(
     }
 }
 
-/// Yellow bounding boxes around every mesh of the selection.
+/// Yellow bounding boxes around every mesh of the selection, and grey ones
+/// around everything else when Show > Bounds is on.
 pub fn draw_selection_bounds(
     state: Res<EditorState>,
+    settings: Res<ViewportSettings>,
     mut gizmos: Gizmos,
     children: Query<&Children>,
     bounds: Query<(&Aabb, &GlobalTransform)>,
+    objects: Query<Entity, (With<LevelObject>, Without<HiddenInEditor>, Without<ChildOf>)>,
 ) {
-    for &selected in state.selected.all() {
+    let show = settings.show;
+    let all: Vec<Entity> = if show.bounds && !state.game_view { objects.iter().collect() } else { Vec::new() };
+    let selected = if show.selection { state.selected.all() } else { &[] };
+    let others = all.iter().filter(|e| !selected.contains(e));
+    let boxes = selected.iter().map(|e| (*e, true)).chain(others.map(|e| (*e, false)));
+    for (selected, chosen) in boxes {
         let main = state.selected.main() == Some(selected);
-        let color = if main { Color::srgb(1.0, 0.8, 0.1) } else { Color::srgb(0.85, 0.5, 0.1) };
+        let color = match (chosen, main) {
+            (false, _) => Color::srgba(0.6, 0.65, 0.75, 0.35),
+            (true, true) => Color::srgb(1.0, 0.8, 0.1),
+            (true, false) => Color::srgb(0.85, 0.5, 0.1),
+        };
         for entity in std::iter::once(selected).chain(children.iter_descendants(selected)) {
             if let Ok((aabb, global)) = bounds.get(entity) {
                 let local = Transform::from_translation(Vec3::from(aabb.center))

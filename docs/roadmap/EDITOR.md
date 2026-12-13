@@ -61,33 +61,42 @@ simple particle emitters stay, because levels and scenes are put together here.
 - [ ] Tooltips on every button with its shortcut, as Unreal's
 
 ## 2. Viewport
-What there is: move, rotate and scale with a gizmo (W / E / R), world or local,
-snapping on and off with fixed steps (0.5 m, 15°, 0.25), the fly camera, focus (F),
+What there is: move, rotate and scale with a gizmo (W / E / R), world or local
+(Ctrl+`), snapping for each with its own step, the fly camera, focus (F),
 selecting by clicking or a box, dropping to the floor (End), dragging models,
 prefabs and textures in.
 
 **The viewport toolbar** (along the viewport's top, as in Unreal 5.8):
-- [ ] **View mode** dropdown with radio buttons: Lit, Unlit, Wireframe, Lit
+- [x] **View mode** dropdown with radio buttons: Lit, Unlit, Wireframe, Lit
       Wireframe, Lighting Only, Light Complexity (how many lights reach a surface),
-      Collision (what's solid, coloured by who it stops), Vertex Colours, Baked
-      Lighting (the bake alone); shortcuts Alt+2 to Alt+8 as Unreal's
-- [ ] **Snapping**, each a toggle with a dropdown of steps beside it, chosen with
+      Collision (what's solid: blue stays put, orange is a physics prop), Vertex
+      Colours, Baked Lighting (the bake alone); Alt+2 to Alt+7 as Unreal's (Alt+5,
+      Unreal's Detail Lighting, is Lit Wireframe). The engine's `DrawMode`, also set
+      from game code
+- [ ] Collision coloured by who it stops, once there are collision channels
+      ([Objects](OBJECTS.md))
+- [x] **Snapping**, each a toggle with a dropdown of steps beside it, chosen with
       radio buttons and shown on the button: move (0.01, 0.05, 0.1, 0.25, 0.5, 1, 5,
       10 m), rotate (1, 5, 10, 15, 30, 45, 90°), scale (0.0625, 0.125, 0.25, 0.5, 1),
-      and a custom step; remembered with the editor settings. Snapping to surfaces
-      (rotate to the surface, offset from it) as its own toggle
-- [ ] **Perspective** dropdown with radio buttons: Perspective, Top, Bottom, Left,
-      Right, Front, Back (orthographic, with a grid in metres), and the field of view
-- [ ] **Show** dropdown with check boxes (Unreal's show flags): grid, icons of lights
-      and sounds, collision, volumes and zones, sound ranges, navigation, fog,
-      particles, sky, weather, bounds, selection outline, the game's own HUD; a
-      "Use defaults" button
-- [ ] **Camera speed** dropdown: a slider from 1 to 8 and a multiplier, also changed
-      with the mouse wheel while flying, as Unreal's
-- [ ] **Options** (Unreal's hamburger menu): Realtime on and off, show FPS and stats,
-      Game View (G: hides icons and gizmos), Immersive (F11), high-resolution
-      screenshot, viewport layouts (one, two, three or four viewports), maximise
-- [ ] World / Local and the gizmo buttons move from the main toolbar into the
+      and a custom step; remembered in `.editor/viewport.ron`
+- [ ] Snapping to surfaces (rotate to the surface, offset from it) as its own toggle
+- [x] **Perspective** dropdown with radio buttons: Perspective, Top, Bottom, Left,
+      Right, Front, Back (orthographic, with a grid in metres that spreads out when
+      zoomed out; right mouse pans, the wheel zooms), and the field of view;
+      Alt+G, Alt+J, Alt+H, Alt+K (Shift for the opposite side) as Unreal's
+- [x] **Show** dropdown with check boxes (Unreal's show flags) and "Use Defaults":
+      grid, selection, bounds, lights, sounds, volumes and zones, cameras, helpers;
+      fog, sky and particles (the engine's `ShowFlags`, also set from game code)
+- [ ] Show flags still to come: collision, navigation, weather, the game's own HUD
+- [x] **Camera speed** dropdown: a slider from 1 to 8 and a speed scalar, also
+      changed with the mouse wheel while flying, as Unreal's. The wheel without
+      flying moves forward and back
+- [x] **Options** (Unreal's hamburger menu): Game View (G: hides the grid and the
+      shapes of lights and sounds), Show FPS, Screenshot (F12)
+- [ ] Options still to come: Realtime on and off, stats, Immersive (F11),
+      high-resolution screenshot, viewport layouts (one, two, three or four
+      viewports), maximise
+- [x] World / Local and the gizmo buttons move from the main toolbar into the
       viewport toolbar, as in Unreal 5.8
 
 **Working in the viewport:**

@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 5
+#define PS2_API_VERSION 6
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -130,6 +130,14 @@ struct Ps2Api {
     uint32_t (*overlap_box)(void*, Ps2Vec3 center, Ps2Vec3 half_size, Ps2Quat rotation,
                             const Ps2Entity* ignore, uint32_t ignore_count, Ps2Entity* out,
                             uint32_t max);
+    /* How surfaces are drawn (0 lit, 1 unlit, 2 wireframe, 3 lit wireframe,
+       4 lighting only, 5 light complexity, 6 collision, 7 vertex colours,
+       8 baked lighting), until play stops; an unknown one is left alone. */
+    void (*set_draw_mode)(void*, uint32_t mode);
+    uint32_t (*draw_mode)(void*);
+    /* Whether 0 fog, 1 the sky or 2 particles are drawn, until play stops. */
+    void (*set_show_flag)(void*, uint32_t flag, bool on);
+    bool (*show_flag)(void*, uint32_t flag);
 };
 
 typedef struct Ps2Class {

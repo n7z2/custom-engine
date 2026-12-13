@@ -21,10 +21,15 @@ use super::{
     end_actor_with, run_actor, ActorClass, ActorContext, ActorRegistry, Begun, Call,
     Driver, PlaySet, StopSet,
 };
-use crate::{character::Character, widget::WidgetSpace, EngineMode};
+use crate::{
+    character::Character,
+    render::draw_mode::{DrawMode, ShowFlag},
+    widget::WidgetSpace,
+    EngineMode,
+};
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 5;
+pub const PS2_API_VERSION: u32 = 6;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -239,6 +244,12 @@ pub struct Ps2Api {
     /// Center, half size, rotation, `ignore_count` objects at `ignore`; puts up
     /// to `max` in `out` and gives how many there are in all.
     pub overlap_box: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, Ps2Quat, *const u64, u32, *mut u64, u32) -> u32,
+    /// [`DrawMode::index`]; one it doesn't know is left alone.
+    pub set_draw_mode: extern "C" fn(Ctx, u32),
+    pub draw_mode: extern "C" fn(Ctx) -> u32,
+    /// [`ShowFlag`] as a number: 0 fog, 1 sky, 2 particles.
+    pub set_show_flag: extern "C" fn(Ctx, u32, bool),
+    pub show_flag: extern "C" fn(Ctx, u32) -> bool,
 }
 
 // --- The API, on top of ActorContext ---
@@ -547,6 +558,26 @@ extern "C" fn api_overlap_box(
     found.len() as u32
 }
 
+extern "C" fn api_set_draw_mode(ctx: Ctx, mode: u32) {
+    if let Some(mode) = DrawMode::from_index(mode) {
+        with(ctx, |ctx| ctx.set_draw_mode(mode));
+    }
+}
+
+extern "C" fn api_draw_mode(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.draw_mode().index())
+}
+
+extern "C" fn api_set_show_flag(ctx: Ctx, flag: u32, on: bool) {
+    if let Some(flag) = ShowFlag::from_index(flag) {
+        with(ctx, |ctx| ctx.set_show_flag(flag, on));
+    }
+}
+
+extern "C" fn api_show_flag(ctx: Ctx, flag: u32) -> bool {
+    ShowFlag::from_index(flag).is_some_and(|flag| with(ctx, |ctx| ctx.show_flag(flag)))
+}
+
 static API: Ps2Api = Ps2Api {
     version: PS2_API_VERSION,
     entity: api_entity,
@@ -592,6 +623,10 @@ static API: Ps2Api = Ps2Api {
     detach: api_detach,
     bounds_of: api_bounds_of,
     overlap_box: api_overlap_box,
+    set_draw_mode: api_set_draw_mode,
+    draw_mode: api_draw_mode,
+    set_show_flag: api_set_show_flag,
+    show_flag: api_show_flag,
 };
 
 // --- C++ objects in the world ---
@@ -1078,6 +1113,24 @@ mod tests {
         (API.detach)(ctx, thing.to_bits());
         assert!(actx.get::<ChildOf>(thing).is_none());
         assert_eq!(actx.get::<Transform>(thing).unwrap().translation, Vec3::new(0.0, 1.5, -1.0));
+    }
+
+    #[test]
+    fn draw_mode_and_show_flags_from_cpp() {
+        let mut app = test_app(60.0);
+        let me = app.world_mut().spawn(Transform::default()).id();
+        let mut actx = ActorContext { world: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert_eq!((API.draw_mode)(ctx), DrawMode::Lit.index());
+        (API.set_draw_mode)(ctx, DrawMode::LightingOnly.index());
+        (API.set_draw_mode)(ctx, 99); // not one: left alone
+        assert_eq!((API.draw_mode)(ctx), 4);
+        assert!((API.show_flag)(ctx, 0));
+        (API.set_show_flag)(ctx, 0, false);
+        (API.set_show_flag)(ctx, 7, false);
+        assert!(!(API.show_flag)(ctx, 0) && (API.show_flag)(ctx, 1) && !(API.show_flag)(ctx, 7));
+        assert_eq!(*app.world().resource::<DrawMode>(), DrawMode::LightingOnly);
+        assert!(!app.world().resource::<crate::render::draw_mode::ShowFlags>().fog);
     }
 
     #[test]

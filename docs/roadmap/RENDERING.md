@@ -24,6 +24,9 @@ textures with mipmaps.
 - [ ] Material settings in the editor: texture, tint, tiling, glow, transparency
 - [ ] Sphere-map reflections, wet floors
 - [ ] Decals: blood, dirt, posters
+- [ ] PBR-style textures as a switch (rule 6): normal, roughness and metal maps
+      from Blender, lit by the same lights, off by default, to compare a more
+      modern surface with the plain PS2 one in the same level
 ## 3. Air and weather
 - [ ] Particles: dust, smoke, sparks, breath
 - [ ] Rain on windows and outside (its sound is there)

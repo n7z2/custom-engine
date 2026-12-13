@@ -184,11 +184,11 @@ fn screenshot_hotkey(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
     target: Res<Ps2RenderTarget>,
+    mut state: ResMut<crate::ui::EditorState>,
 ) {
-    if !keys.just_pressed(KeyCode::F12) {
-        return;
-    }
-    if contexts.try_ctx_mut().is_some_and(|c| c.wants_keyboard_input()) {
+    let asked = std::mem::take(&mut state.take_screenshot);
+    let typing = contexts.try_ctx_mut().is_some_and(|c| c.wants_keyboard_input());
+    if !asked && (!keys.just_pressed(KeyCode::F12) || typing) {
         return;
     }
     let dir = screenshots_dir();

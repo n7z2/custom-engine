@@ -207,7 +207,7 @@ rooms, **F9** switches the render resolution (640x448, 960x672, 1280x896).
 | H / Ctrl+H | hide the selection while editing / show everything. The game and the baked light aren't affected. Also the eye in the Outliner, for whole folders too |
 | Lock (Outliner) | can't be clicked in the viewport, moved or deleted. Good for walls and floors |
 | End | drop the selection to the floor, or onto what is below it |
-| W / E / R | move / rotate / scale gizmo (toolbar: World/Local, Snap) |
+| W / E / R | move / rotate / scale gizmo (viewport toolbar: World/Local, snapping steps, view modes, Top/Front/Side views, Show) |
 | F | focus selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
 | Ctrl+D / Delete / F2 | duplicate / delete / rename |

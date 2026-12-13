@@ -9,6 +9,7 @@
 //! * glTF imports from Blender automatically have their `StandardMaterial`
 //!   swapped for a [`Ps2Material`].
 
+pub mod draw_mode;
 mod mipmap;
 pub mod sky;
 pub mod vhs;
@@ -42,6 +43,8 @@ const FLAG_UNLIT: u32 = 1;
 const FLAG_VCOL_IS_LIGHTING: u32 = 2;
 const FLAG_ALPHA_MASK: u32 = 4;
 const FLAG_ADD: u32 = 8;
+/// Bits 8 to 11: the [`DrawMode`](draw_mode::DrawMode)'s index.
+const DRAW_MODE_SHIFT: u32 = 8;
 
 pub struct Ps2RenderPlugin;
 
@@ -49,7 +52,7 @@ impl Plugin for Ps2RenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ps2_vertex_lit.wgsl");
 
-        app.add_plugins((sky::SkyPlugin, vhs::VhsPlugin)).add_plugins(MaterialPlugin::<Ps2Material> {
+        app.add_plugins((sky::SkyPlugin, vhs::VhsPlugin, draw_mode::DrawModePlugin)).add_plugins(MaterialPlugin::<Ps2Material> {
             // We don't use Bevy's shadow maps or prepasses: shadows are
             // baked into vertex colours or drawn as blobs.
             prepass_enabled: false,
@@ -384,10 +387,12 @@ struct FrameLighting {
     light_count: u32,
     color_levels: f32,
     dither: f32,
+    /// The draw mode, in its place among the flags.
+    draw_flags: u32,
 }
 
 fn build_uniform(frame: &FrameLighting, mat: &Ps2Material) -> Ps2MaterialUniform {
-    let mut flags = 0;
+    let mut flags = frame.draw_flags;
     if mat.unlit {
         flags |= FLAG_UNLIT;
     }
@@ -429,6 +434,8 @@ fn build_uniform(frame: &FrameLighting, mat: &Ps2Material) -> Ps2MaterialUniform
 /// docs/ROADMAP.md.
 fn sync_material_uniforms(
     env: Res<Ps2Environment>,
+    draw: Option<Res<draw_mode::DrawMode>>,
+    show: Option<Res<draw_mode::ShowFlags>>,
     lights: Query<(&Ps2PointLight, &GlobalTransform, &InheritedVisibility)>,
     spots: Query<(&Ps2SpotLight, &GlobalTransform, &InheritedVisibility)>,
     mut materials: ResMut<Assets<Ps2Material>>,
@@ -459,6 +466,8 @@ fn sync_material_uniforms(
         count += 1;
     }
 
+    let draw = draw.map_or_else(default, |d| *d);
+    let fog_shown = env.fog_enabled && draw.shows_fog() && show.is_none_or(|s| s.fog);
     let sun_dir = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
     let frame = FrameLighting {
         ambient: (linear_rgb(env.ambient_color) * env.ambient_intensity).extend(1.0),
@@ -468,7 +477,7 @@ fn sync_material_uniforms(
         fog_params: Vec4::new(
             env.fog_start,
             env.fog_end,
-            if env.fog_enabled { 1.0 } else { 0.0 },
+            if fog_shown { 1.0 } else { 0.0 },
             0.0,
         ),
         point_pos,
@@ -481,6 +490,7 @@ fn sync_material_uniforms(
         light_count: count as u32,
         color_levels: env.color_levels,
         dither: if env.dither { 1.0 } else { 0.0 },
+        draw_flags: draw.index() << DRAW_MODE_SHIFT,
     };
 
     // Only touch materials whose uniform actually changed (get_mut marks the
@@ -658,12 +668,18 @@ pub fn ps2_camera(target: &Ps2RenderTarget, env: &Ps2Environment) -> impl Bundle
 /// Things only the game camera shows, not security cameras: the editor's lines.
 pub const EDITOR_LAYER: usize = 2;
 
-fn sync_clear_color(env: Res<Ps2Environment>, mut cameras: Query<&mut Camera, With<Ps2Camera>>) {
-    if !env.is_changed() {
+/// Behind everything: the fog's colour, black when drawing wireframes or such.
+fn sync_clear_color(
+    env: Res<Ps2Environment>,
+    draw: Res<draw_mode::DrawMode>,
+    mut cameras: Query<&mut Camera, With<Ps2Camera>>,
+) {
+    if !env.is_changed() && !draw.is_changed() {
         return;
     }
+    let behind = if draw.shows_air() { env.fog_color } else { Color::BLACK };
     for mut camera in &mut cameras {
-        camera.clear_color = ClearColorConfig::Custom(env.fog_color);
+        camera.clear_color = ClearColorConfig::Custom(behind);
     }
 }
 

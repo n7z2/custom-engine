@@ -58,10 +58,15 @@ Unreal's First Person template:
 
 ## 6. Keep the PS2 look
 
+The engine is for AA games with a PS2 core look (the user's choice, 2026-12-12).
+
 - New graphics keep the look: low resolution, light per vertex, 16-bit colour with
   dither, fog.
 - Modern effects (bloom, sharp shadows, realistic materials) only as an option,
   off by default.
+- PBR-style textures (normal and roughness maps on the same per-vertex light) are
+  wanted as such an option, to compare a more modern surface with the plain PS2
+  one: the look is still being decided, so both must stay easy to switch.
 
 ## 7. Only free-to-use assets, credited
 

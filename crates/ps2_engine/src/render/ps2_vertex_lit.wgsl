@@ -25,6 +25,37 @@ const FLAG_ALPHA_MASK: u32 = 4u;
 // Added to what's behind it: fire, sparks.
 const FLAG_ADD: u32 = 8u;
 
+// How surfaces are drawn (`DrawMode`), in bits 8 to 11 of the flags.
+const DRAW_LIT: u32 = 0u;
+const DRAW_UNLIT: u32 = 1u;
+const DRAW_WIREFRAME: u32 = 2u;
+const DRAW_LIT_WIREFRAME: u32 = 3u;
+const DRAW_LIGHTING_ONLY: u32 = 4u;
+const DRAW_LIGHT_COMPLEXITY: u32 = 5u;
+const DRAW_COLLISION: u32 = 6u;
+const DRAW_VERTEX_COLORS: u32 = 7u;
+const DRAW_BAKED_LIGHTING: u32 = 8u;
+// `MeshTag`s in DRAW_COLLISION.
+const COLLISION_STAYS: u32 = 1u;
+const COLLISION_MOVES: u32 = 2u;
+
+fn draw_mode() -> u32 {
+    return (material.flags >> 8u) & 15u;
+}
+
+// Black for none, then blue, green, yellow, red; white for 5 or more.
+fn complexity_color(count: u32) -> vec3<f32> {
+    var ramp = array<vec3<f32>, 6>(
+        vec3<f32>(0.0, 0.0, 0.0),
+        vec3<f32>(0.0, 0.15, 0.8),
+        vec3<f32>(0.0, 0.7, 0.1),
+        vec3<f32>(0.9, 0.85, 0.0),
+        vec3<f32>(0.9, 0.1, 0.0),
+        vec3<f32>(1.0, 1.0, 1.0),
+    );
+    return ramp[min(count, 5u)];
+}
+
 struct Ps2Material {
     base_color: vec4<f32>,
     ambient: vec4<f32>,
@@ -118,8 +149,34 @@ fn vertex(vertex: Vertex) -> Ps2VertexOutput {
     vcol = vertex.color;
 #endif
 
+    let mode = draw_mode();
     var light = vcol.rgb;
-    if (material.flags & FLAG_UNLIT) == 0u {
+    // How many dynamic lights reach it, for DRAW_LIGHT_COMPLEXITY.
+    var reaching = 0u;
+    if mode == DRAW_UNLIT {
+        light = vec3<f32>(1.0);
+#ifdef VERTEX_COLORS
+        if (material.flags & FLAG_VCOL_IS_LIGHTING) == 0u {
+            light = vcol.rgb; // a tint, part of its colour
+        }
+#endif
+    } else if mode == DRAW_VERTEX_COLORS {
+        light = vcol.rgb;
+    } else if mode == DRAW_COLLISION {
+        let code = mesh_functions::get_tag(vertex.instance_index);
+        var tint = vec3<f32>(0.25, 0.55, 1.0);
+        if code == COLLISION_MOVES {
+            tint = vec3<f32>(1.0, 0.55, 0.15);
+        }
+        // Shaded by which way it faces, so shapes read.
+        let facing = 0.55 + 0.45 * max(dot(n, normalize(vec3<f32>(0.4, 1.0, 0.3))), 0.0);
+        var shown = 0.0;
+        if code == COLLISION_STAYS || code == COLLISION_MOVES {
+            shown = 1.0;
+        }
+        light = tint * facing;
+        vcol.a = shown;
+    } else if (material.flags & FLAG_UNLIT) == 0u {
         // Static / "sky" light: ambient + sun.
         var static_light = material.ambient.rgb
             + material.sun_color.rgb * max(dot(n, material.sun_dir.xyz), 0.0);
@@ -154,9 +211,20 @@ fn vertex(vertex: Vertex) -> Ps2VertexOutput {
                 cone = smoothstep(0.0, 0.7, inside);
             }
             dynamic_light = dynamic_light + material.point_color[i].rgb * ndl * atten * atten * cone;
+            if atten * cone > 0.0 {
+                reaching = reaching + 1u;
+            }
+        }
+        if mode == DRAW_BAKED_LIGHTING {
+            dynamic_light = vec3<f32>(0.0);
         }
         // PS2 vertex colours are 2x overbright (0x80 == 1.0), so allow up to 2.
         light = min(static_light + dynamic_light, vec3<f32>(2.0, 2.0, 2.0));
+        if mode == DRAW_LIGHT_COMPLEXITY {
+            light = complexity_color(reaching);
+        }
+    } else if mode == DRAW_LIGHT_COMPLEXITY {
+        light = vec3<f32>(0.0); // lights don't reach it
     }
     out.light = vec4<f32>(light, vcol.a);
     out.world_position = world_position.xyz;
@@ -186,7 +254,9 @@ fn bayer4(p: vec2<f32>) -> f32 {
 
 // The flashlight. Per pixel, where the PS2 would have projected a texture.
 fn spot_light(in: Ps2VertexOutput) -> vec3<f32> {
-    if (material.flags & FLAG_UNLIT) != 0u || material.spot_color.a == 0.0 {
+    let mode = draw_mode();
+    let lit = mode == DRAW_LIT || mode == DRAW_LIT_WIREFRAME || mode == DRAW_LIGHTING_ONLY;
+    if !lit || (material.flags & FLAG_UNLIT) != 0u || material.spot_color.a == 0.0 {
         return vec3<f32>(0.0);
     }
     let to_light = material.spot_pos.xyz - in.world_position;
@@ -203,9 +273,22 @@ fn spot_light(in: Ps2VertexOutput) -> vec3<f32> {
 
 @fragment
 fn fragment(in: Ps2VertexOutput) -> @location(0) vec4<f32> {
+    let mode = draw_mode();
+    if mode == DRAW_WIREFRAME || (mode == DRAW_COLLISION && in.light.a < 0.5) {
+        discard; // only the edges, drawn after; nothing that isn't solid
+    }
     let tex = textureSample(base_texture, base_sampler, in.uv);
     var color = tex * material.base_color;
-    color = vec4<f32>(color.rgb * min(in.light.rgb + spot_light(in), vec3<f32>(2.0)), color.a * in.light.a);
+    // Modes that show something other than the surface's colours.
+    if mode >= DRAW_LIGHTING_ONLY {
+        color = vec4<f32>(1.0, 1.0, 1.0, color.a);
+    }
+    var light = in.light;
+    if mode == DRAW_COLLISION {
+        light.a = 1.0;
+        color.a = 1.0;
+    }
+    color = vec4<f32>(color.rgb * min(light.rgb + spot_light(in), vec3<f32>(2.0)), color.a * light.a);
 
     if (material.flags & FLAG_ALPHA_MASK) != 0u && color.a < 0.5 {
         discard;

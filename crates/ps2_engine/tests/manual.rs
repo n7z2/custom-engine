@@ -140,6 +140,20 @@ impl Example {
         ctx.set_vhs(Some(look));
         ctx.set_vhs(None);
 
+        // ActorContext.md: set_draw_mode, set_show_flag
+        if ctx.key_just_pressed(KeyCode::F6) {
+            let next = if ctx.draw_mode() == DrawMode::Wireframe { DrawMode::Lit } else { DrawMode::Wireframe };
+            ctx.set_draw_mode(next);
+        }
+        ctx.set_draw_mode(DrawMode::LightingOnly);
+        assert_eq!(ctx.draw_mode(), DrawMode::LightingOnly);
+        ctx.set_draw_mode(DrawMode::Lit);
+        ctx.set_show_flag(ShowFlag::Fog, false);
+        ctx.set_show_flag(ShowFlag::Particles, false);
+        assert!(!ctx.show_flag(ShowFlag::Fog) && ctx.show_flag(ShowFlag::Sky));
+        ctx.set_show_flag(ShowFlag::Fog, true);
+        ctx.set_show_flag(ShowFlag::Particles, true);
+
         // Characters.md
         let me = ctx.entity();
         if let Some(mut pawn) = ctx.get_mut::<Pawn>(me) {

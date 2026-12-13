@@ -32,7 +32,10 @@ use crate::{
     character::{Character, CharacterMotion, Pawn},
     level::{apply_object, clean_tags, object_data, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
     player::{PlayerCamera, PlayerController},
-    render::vhs::{Vhs, VhsLook},
+    render::{
+        draw_mode::{DrawMode, ShowFlag, ShowFlags},
+        vhs::{Vhs, VhsLook},
+    },
     shadows::BlobShadow,
     sound::{self, SoundPlace, SoundSource, Voice},
     widget::{self, WidgetSpace},
@@ -581,6 +584,28 @@ impl ActorContext<'_> {
     }
 
     // --- Screen ---
+
+    /// How surfaces are drawn: lit as in the game, only their light, their
+    /// wireframe… Until play stops (Unreal: the `viewmode` console command).
+    pub fn set_draw_mode(&mut self, mode: DrawMode) {
+        self.world.insert_resource(mode);
+    }
+
+    /// How surfaces are drawn now.
+    pub fn draw_mode(&self) -> DrawMode {
+        self.world.get_resource::<DrawMode>().copied().unwrap_or_default()
+    }
+
+    /// Whether fog, the sky or particles are drawn. Until play stops (Unreal:
+    /// the `show` console command).
+    pub fn set_show_flag(&mut self, flag: ShowFlag, on: bool) {
+        self.world.get_resource_or_init::<ShowFlags>().set(flag, on);
+    }
+
+    /// Whether fog, the sky or particles are drawn now.
+    pub fn show_flag(&self, flag: ShowFlag) -> bool {
+        self.world.get_resource::<ShowFlags>().copied().unwrap_or_default().get(flag)
+    }
 
     /// Puts a VHS look on what the player sees, or takes it off with `None`.
     /// Until play stops.

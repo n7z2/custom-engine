@@ -28,7 +28,8 @@ impl Plugin for ObjectLightPlugin {
             PostUpdate,
             light_moving_objects
                 .after(TransformSystem::TransformPropagate)
-                .run_if(resource_exists::<StaticOccluders>),
+                .run_if(resource_exists::<StaticOccluders>)
+                .run_if(crate::render::draw_mode::not_drawing_collision),
         );
     }
 }

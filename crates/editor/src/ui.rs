@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use bevy::{prelude::*, window::WindowCloseRequested};
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::prelude::*;
-use transform_gizmo_egui::{config::GizmoModeKind, Gizmo, GizmoOrientation};
+use transform_gizmo_egui::Gizmo;
 
 use crate::{
     add::add_menu,
@@ -19,6 +19,7 @@ use crate::{
     sound_ui::volume_menu,
     theme::{self, icons},
     thumbs::Thumbnails,
+    viewport::ViewportSettings,
 };
 
 /// Entities hidden from the outliner (editor cameras etc.).
@@ -39,6 +40,8 @@ pub enum BottomTab {
 pub struct EditorState {
     /// Draw only what the game draws, without the shapes of lights (G).
     pub game_view: bool,
+    /// Save a picture of the view next frame (F12, or the viewport's Options).
+    pub take_screenshot: bool,
     pub selected: Selection,
     pub viewport_hovered: bool,
     pub bottom_tab: BottomTab,
@@ -296,7 +299,6 @@ pub fn ui_menu_bar(
     mut bake: EventWriter<BakeLightingRequest>,
     report: Res<BakeReport>,
     time: Res<Time>,
-    mut gizmo_settings: ResMut<GizmoSettings>,
     current: Res<CurrentLevel>,
     mut levels: EventWriter<LevelCommand>,
     mut commands: Commands,
@@ -390,11 +392,14 @@ pub fn ui_menu_bar(
             });
             ui.menu_button("Help", |ui| {
                 ui.label(
-                    "Viewport: hold RMB + WASD / Q E to fly, scroll = speed, Shift = fast\n\
-                     Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale\n\
+                    "Viewport: hold RMB + WASD / Q E to fly, wheel while flying = speed, Shift = fast\n\
+                     Wheel: forward and back (top, front… views: zoom)   RMB drag in top, front… views: pan\n\
+                     Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale   Ctrl+`: world/local\n\
+                     Alt+2 wireframe, Alt+3 unlit, Alt+4 lit, Alt+5 lit wireframe, Alt+6 lighting only, Alt+7 light complexity\n\
+                     Alt+G perspective, Alt+J top, Alt+H front, Alt+K left (Shift: bottom, back, right)\n\
                      Ctrl or Shift+click: several   Drag over the view: everything in the box   Ctrl+A: all\n\
                      H: hide   Ctrl+H: show all hidden   F: focus selected   End: drop to the floor\n\
-                     G: hide light and sound shapes   F12: screenshot\n\
+                     G: Game View (hides the grid and the shapes of lights and sounds)   F12: screenshot\n\
                      F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Content Browser on / off\n\
                      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
                      Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop",
@@ -426,34 +431,6 @@ pub fn ui_menu_bar(
                 }
                 ui.separator();
                 ui.spacing_mut().item_spacing.x = 4.0;
-                // Gizmo mode (W / E / R), space and snapping.
-                for (kind, icon, hint) in [
-                    (GizmoModeKind::Translate, icons::ARROWS_OUT_CARDINAL, "Move (W)"),
-                    (GizmoModeKind::Rotate, icons::ARROW_CLOCKWISE, "Rotate (E)"),
-                    (GizmoModeKind::Scale, icons::RESIZE, "Scale (R)"),
-                ] {
-                    let icon = egui::RichText::new(icon).size(17.0);
-                    let on = gizmo_settings.kind == kind;
-                    if theme::toggle(ui, on, icon, hint).clicked() {
-                        gizmo_settings.kind = kind;
-                    }
-                }
-                ui.separator();
-                let world = gizmo_settings.orientation == GizmoOrientation::Global;
-                let axes = if world {
-                    format!("{}  World", icons::GLOBE)
-                } else {
-                    format!("{}  Local", icons::CUBE)
-                };
-                if theme::toggle(ui, false, axes, "Along the axes of the world or of the object").clicked() {
-                    gizmo_settings.orientation =
-                        if world { GizmoOrientation::Local } else { GizmoOrientation::Global };
-                }
-                let snap = format!("{}  Snap", icons::MAGNET);
-                if theme::toggle(ui, gizmo_settings.snapping, snap, "Steps of 0.5 m, 15° and 0.25").clicked() {
-                    gizmo_settings.snapping = !gizmo_settings.snapping;
-                }
-                ui.separator();
                 let add = format!("{}  Add", icons::PLUS);
                 ui.add_enabled_ui(!playing, |ui| {
                     ui.menu_button(add, |ui| add_menu(ui, &pose, &classes, &mut commands))
@@ -799,6 +776,7 @@ pub fn ui_viewport(
     target: Res<Ps2RenderTarget>,
     mode: Res<State<EngineMode>>,
     gizmo_settings: Res<GizmoSettings>,
+    viewport: Res<ViewportSettings>,
     mut gizmo: Local<Gizmo>,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     mut transforms: Query<&mut Transform>,
@@ -838,6 +816,16 @@ pub fn ui_viewport(
                 egui::FontId::proportional(11.5),
                 egui::Color32::from_white_alpha(110),
             );
+            if viewport.show_fps {
+                let fps = ui.input(|i| 1.0 / i.stable_dt.max(1e-4));
+                ui.painter().text(
+                    image_rect.right_top() + egui::vec2(-10.0, 8.0),
+                    egui::Align2::RIGHT_TOP,
+                    format!("{fps:.0} FPS  {:.1} ms", 1000.0 / fps),
+                    egui::FontId::monospace(12.0),
+                    egui::Color32::from_rgb(120, 230, 120),
+                );
+            }
             // Hover / click are read from raw pointer state rather than the
             // egui response: the gizmo places its own widget under the cursor,
             // which would otherwise steal hover and clicks from the viewport.
@@ -890,6 +878,7 @@ pub fn ui_viewport(
                     &ui,
                     &mut gizmo,
                     &gizmo_settings,
+                    &viewport.snapping,
                     image_rect,
                     camera,
                     &objects,

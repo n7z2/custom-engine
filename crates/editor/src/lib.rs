@@ -9,7 +9,8 @@
 //! `cargo run -p editor` runs it with no game classes, on `crates/editor/assets/`.
 //!
 //! Layout: toolbar (Play / Stop / Bake) · Outliner (left) · Viewport
-//! (centre, the real game image) · Details / World Settings (right) ·
+//! (centre, the real game image, with its toolbar: `viewport`) · Details /
+//! World Settings (right) ·
 //! Content Browser + Sequencer (bottom). Widgets open in the Widget Designer
 //! (`designer`), a window of its own.
 
@@ -28,6 +29,7 @@ mod sound_ui;
 mod theme;
 mod thumbs;
 mod ui;
+mod viewport;
 
 use bevy::{app::Plugins, prelude::*};
 use bevy_egui::{EguiContextPass, EguiContexts, EguiPlugin};
@@ -57,8 +59,10 @@ pub fn run<M>(game: impl Plugins<M>) {
         .init_resource::<SavedEditorCamera>()
         .init_resource::<gizmo::GizmoSettings>()
         .init_gizmo_group::<gizmo::LightShapes>()
-        .add_systems(Startup, (setup_editor, gizmo::setup_light_shapes))
+        .init_gizmo_group::<viewport::GridLines>()
+        .add_systems(Startup, (setup_editor, (viewport::setup_grid, gizmo::setup_light_shapes).chain(), viewport::load_settings))
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
+        .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings))
         .add_systems(
             EguiContextPass,
             (
@@ -68,6 +72,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                     outliner::ui_outliner,
                     details::ui_details,
                     ui::ui_bottom_panel,
+                    viewport::ui_viewport_toolbar,
                     ui::ui_viewport,
                     designer::ui_designer,
                     ui::ui_unsaved,
@@ -81,9 +86,16 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_systems(
             Update,
             (
-                camera::editor_fly_camera,
+                (
+                    viewport::viewport_shortcuts,
+                    viewport::wheel_in_view,
+                    viewport::apply_view,
+                    camera::editor_fly_camera,
+                )
+                    .chain(),
                 camera::editor_shortcuts,
                 gizmo::gizmo_hotkeys,
+                viewport::draw_grid,
                 gizmo::process_viewport_pick,
                 gizmo::process_viewport_box,
                 gizmo::drop_to_floor,
@@ -96,8 +108,8 @@ pub fn run<M>(game: impl Plugins<M>) {
                 .run_if(in_state(EngineMode::Editing)),
         )
         .add_systems(Update, camera::stop_play_on_escape.run_if(in_state(EngineMode::Playing)))
-        .add_systems(OnEnter(EngineMode::Playing), camera::save_editor_camera)
-        .add_systems(OnExit(EngineMode::Playing), camera::restore_editor_camera)
+        .add_systems(OnEnter(EngineMode::Playing), (camera::save_editor_camera, viewport::game_projection))
+        .add_systems(OnExit(EngineMode::Playing), (camera::restore_editor_camera, viewport::after_play))
         .run();
 }
 

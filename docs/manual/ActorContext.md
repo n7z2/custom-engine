@@ -20,7 +20,7 @@ the player or the rest of the level goes through it.
 | [Sound](#sound) | `play_sound`, `play_sound_with`, `start_sound`, `stop_sound` |
 | [Characters](#characters) | `walk`, `walk_to` |
 | [Seeing](#seeing) | `can_see`, `seen_by_player` |
-| [Screen](#screen) | `set_vhs`, `show_widget`, `hide_widget`, `set_text` |
+| [Screen](#screen) | `set_vhs`, `set_draw_mode`, `draw_mode`, `set_show_flag`, `show_flag`, `show_widget`, `hide_widget`, `set_text` |
 | [Anything else](#world) | `world` |
 
 ---
@@ -785,6 +785,62 @@ ctx.set_vhs(Some(VhsLook::camcorder()));
 
 **Unity:** a Volume with post-processing + a Canvas · **Unreal:** a post-process
 material + a UMG widget on the viewport
+
+### set_draw_mode
+
+**Syntax**
+```rust
+ctx.set_draw_mode(mode: DrawMode)
+ctx.draw_mode() -> DrawMode
+```
+How surfaces are drawn, until Play stops: the same choice as the viewport
+toolbar's view mode. For a debug key, or a "see the level's bones" effect.
+
+| `DrawMode` | Draws |
+|---|---|
+| `Lit` | as in the game (the default) |
+| `Unlit` | textures and colours only, no light or fog |
+| `Wireframe` | only the edges of the triangles, on black |
+| `LitWireframe` | as in the game, with the edges on top |
+| `LightingOnly` | the light alone, on white surfaces |
+| `LightComplexity` | how many dynamic lights reach each surface: black none, then blue, green, yellow, red, white for 5 or more |
+| `Collision` | only what's solid: blue stays put, orange is a physics prop |
+| `VertexColors` | the colours stored in the meshes' vertices |
+| `BakedLighting` | the baked light alone, without dynamic lights or the flashlight |
+
+`DrawMode::from_name("lighting only")` finds one by name.
+
+**Example**
+```rust
+if ctx.key_just_pressed(KeyCode::F6) {
+    let next = if ctx.draw_mode() == DrawMode::Wireframe { DrawMode::Lit } else { DrawMode::Wireframe };
+    ctx.set_draw_mode(next);
+}
+```
+
+**Unity:** Scene view draw modes (editor only) · **Unreal:** the `viewmode`
+console command (`ExecuteConsoleCommand`) · **Godot:** `Viewport.debug_draw`
+
+### set_show_flag
+
+**Syntax**
+```rust
+ctx.set_show_flag(flag: ShowFlag, on: bool)
+ctx.show_flag(flag: ShowFlag) -> bool
+```
+Whether `ShowFlag::Fog`, `ShowFlag::Sky` or `ShowFlag::Particles` are drawn,
+until Play stops. The level's settings stay as they are: World Settings' fog is
+only not drawn.
+
+**Example**
+```rust
+// Stepped into the dream: no fog, no rain.
+ctx.set_show_flag(ShowFlag::Fog, false);
+ctx.set_show_flag(ShowFlag::Particles, false);
+```
+
+**Unity:** `RenderSettings.fog` · **Unreal:** the `show fog` console command,
+`FEngineShowFlags`
 
 ### show_widget
 

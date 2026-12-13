@@ -226,10 +226,11 @@ pub fn volume_menu(ui: &mut egui::Ui, volumes: &mut SoundVolumes, commands: &mut
 /// A small cross where each sound is; the selected one shows how far it carries.
 pub fn draw_sounds(
     state: Res<EditorState>,
+    settings: Res<crate::viewport::ViewportSettings>,
     mut gizmos: Gizmos<LightShapes>,
     sounds: Query<(Entity, &SoundSource, &GlobalTransform), Without<HiddenInEditor>>,
 ) {
-    if state.game_view {
+    if state.game_view || !settings.show.sounds {
         return;
     }
     for (entity, source, global) in &sounds {

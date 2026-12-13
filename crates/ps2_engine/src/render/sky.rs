@@ -336,6 +336,8 @@ fn update_sky(
     env: Res<Ps2Environment>,
     time: Res<Time>,
     server: Res<AssetServer>,
+    draw: Option<Res<super::draw_mode::DrawMode>>,
+    show: Option<Res<super::draw_mode::ShowFlags>>,
     balls: Query<(Entity, &MeshMaterial3d<SkyMaterial>), With<SkyBall>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<SkyMaterial>>,
@@ -349,7 +351,8 @@ fn update_sky(
         }
     }
     let ball = balls.single().ok();
-    if sky.is_none() && clouds.is_none() {
+    let shown = draw.is_none_or(|d| d.shows_air()) && show.is_none_or(|s| s.sky);
+    if (sky.is_none() && clouds.is_none()) || !shown {
         if let Some((ball, _)) = ball {
             commands.entity(ball).despawn();
         }

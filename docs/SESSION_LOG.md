@@ -5,6 +5,48 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 37, the viewport toolbar as Unreal 5.8's (roadmap item 11)
+
+**Done**
+- Engine (rule 2, 14): `DrawMode` (Unreal's view modes: Lit, Unlit, Wireframe, Lit
+  Wireframe, Lighting Only, Light Complexity, Collision, Vertex Colors, Baked
+  Lighting), in the PS2 shader (flag bits 8–11) and Bevy's `WireframePlugin`
+  (`POLYGON_MODE_LINE` asked for in `default_plugins`); Collision colours meshes by
+  `MeshTag` as `build_colliders` would (blue stays, orange prop, the rest not drawn).
+  `ShowFlags` for fog, sky, particles. Game code: `ctx.set_draw_mode` / `draw_mode` /
+  `set_show_flag` / `show_flag`, in C++ too (API version 6); put back on Stop. Manual
+  (ActorContext "set_draw_mode", "set_show_flag"; Cpp.md).
+- Editor: `viewport.rs`, a toolbar along the viewport's top: Options (Game View,
+  Show FPS, Screenshot), Perspective / Top / Bottom / Left / Right / Front / Back with
+  field of view (orthographic: RMB pans, wheel zooms, grid behind, no fog or sky),
+  view mode and Show dropdowns with radio buttons and check boxes, Move / Rotate /
+  Scale and World / Local moved there from the main toolbar, a snap toggle and step
+  dropdown (with custom) for each, camera speed 1–8 with a scalar. Shortcuts:
+  Alt+2–7 view modes, Alt+G/J/H/K views, Ctrl+` world/local. A grid in metres on the
+  ground. Settings kept in `.editor/viewport.ron`; `--view-mode` and `--viewport`
+  for screenshots (not kept).
+- Rule 6 and RENDERING.md: the user's choice, AA with a PS2 core, with PBR-style
+  textures wanted as a switch to compare.
+- Tests: engine 113, editor 44, test_level 18, manual 3.
+
+**Checked by eye** (screenshots from inside the Apartment): all nine view modes, the
+toolbar, the Top view and the floor grid (it z-fought the floor; fixed with a depth bias).
+
+**Unverified**
+- By hand: opening the dropdowns, clicking snaps and steps, RMB pan and wheel zoom
+  in orthographic views, Alt shortcuts, camera speed by wheel, focus (F) in an
+  orthographic view, Play from an orthographic view and back.
+- Not next to Unreal 5.8 itself (rule 15): names and order are from Unreal 5.
+- Not placed in the Apartment (rule 4): no game code there uses `set_draw_mode`.
+- Light Complexity is per vertex, so its edges are jagged.
+- `test_level/assets/NewWidget.widget.ron` and the `.claude/` changes are the user's,
+  left uncommitted. Not pushed.
+
+**Next**
+- Roadmap item 12: Content Browser file work.
+
+---
+
 ## 2026-12-12: Session 36, rule 15 and the roadmap built out like Unreal 5.8
 
 **Done** (planning only, asked for by the user; no code changed)
