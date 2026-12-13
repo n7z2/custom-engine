@@ -71,7 +71,7 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
 
     egui::SidePanel::right("details").default_width(320.0).min_width(240.0).resizable(true).show(&ctx, |ui| {
         let Some(entity) = main else {
-            egui::ScrollArea::vertical().show(ui, |ui| world_settings(ui, &mut edited_environment));
+            egui::ScrollArea::vertical().show(ui, |ui| world_settings(ui, &mut edited_environment, &files.widgets));
             return;
         };
         theme::panel_title(ui, "Details", |ui| {
@@ -1227,7 +1227,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color) {
     ui.end_row();
 }
 
-fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
+fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment, widgets: &[String]) {
     theme::panel_title(ui, "World Settings", |_| ());
     ui.small("Select something in the Outliner to edit it.");
     ui.separator();
@@ -1267,6 +1267,36 @@ fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
     });
     ui.small("Sun and ambient light everything at once. For full control set both to 0 and place lights.");
     ui.small("Changes affect baked meshes after a re-bake.");
+    ui.separator();
+    screen_widgets(ui, &mut env.screen_widgets, widgets);
+}
+
+/// The widgets over the player's view while playing, the last in front.
+fn screen_widgets(ui: &mut egui::Ui, list: &mut Vec<String>, widgets: &[String]) {
+    ui.strong("Screen widgets").on_hover_text("Drawn over the player's view while playing, the last in front");
+    let mut remove = None;
+    for (i, path) in list.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let mut file = Some(path.clone());
+            file_picker(ui, &format!("screen_widget_{i}"), "None", &mut file, widgets);
+            match file {
+                Some(file) => *path = file,
+                None => remove = Some(i),
+            }
+            if theme::icon_button(ui, icons::X, "Take it off the screen").clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        list.remove(i);
+    }
+    let mut added = None;
+    file_picker(ui, "screen_widget_new", "Add a widget...", &mut added, widgets);
+    list.extend(added);
+    if list.is_empty() && widgets.is_empty() {
+        ui.small("Make one with New widget in the Content Browser.");
+    }
 }
 
 #[cfg(test)]

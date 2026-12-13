@@ -38,7 +38,7 @@ Terms, as in Unreal:
 - [x] Simple animations made in the designer: blink, fade, move, played from code
       (Unreal: widget animations)
 ## 3. Where widgets show
-- [ ] Screen space: over the player's view
+- [x] Screen space: over the player's view, chosen in World Settings (`screen_widgets`)
 - [x] World space: a Widget object placed in the level, lit or glowing
 - [x] World space: looking at a placed widget and pressing E clicks its buttons. The
       click reaches the class on the same object as `on_event("Clicked <part>", widget)`,

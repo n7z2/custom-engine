@@ -124,6 +124,9 @@ pub struct Ps2Environment {
     /// Levels per colour channel. 31 = RGB555 (16-bit), 0 = disabled.
     pub color_levels: f32,
     pub dither: bool,
+    /// Widget files in `assets/` drawn over the player's view while playing,
+    /// the first at the back (Unreal: widgets added to the viewport).
+    pub screen_widgets: Vec<String>,
 }
 
 impl Default for Ps2Environment {
@@ -140,6 +143,7 @@ impl Default for Ps2Environment {
             fog_end: 55.0,
             color_levels: 31.0,
             dither: true,
+            screen_widgets: Vec::new(),
         }
     }
 }

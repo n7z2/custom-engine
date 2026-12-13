@@ -253,6 +253,35 @@ fn fade_out_the_menu(mut players: Query<&mut WidgetPlayer>, menu: Single<Entity,
 }
 ```
 
+## Over the player's view
+
+Widgets drawn flat over the whole picture while playing: a camcorder's REC and
+clock, a health bar. Choose them in **World Settings** (select nothing in the
+Outliner) under **Screen widgets**: **Add a widget...** adds one, the cross takes it
+off. The last in the list is in front. They show once you press Play and go when
+you stop. Changing the list while playing shows the change at once, and saving a
+widget in the designer shows its new version within a second.
+
+They're drawn at the game's own low resolution, grown or shrunk from
+`design_height` to fit the picture. Its animations that play at once play there.
+The mouse can't press their buttons yet, as it's held by the player's look.
+
+In the level file they're the environment's `screen_widgets`, paths in `assets/`:
+
+```ron
+environment: (
+    // ...
+    screen_widgets: ["widgets/camcorder.widget.ron"],
+),
+```
+
+Each one shown is an entity with `ShownWidget`, `WidgetFile` and `ScreenWidget(n)`,
+its place in the list. Showing and hiding one from game code comes with the widget
+functions (`ctx.show_widget`).
+
+**Unity:** a Screen Space - Overlay canvas · **Unreal:** a widget added to the
+viewport (`AddToViewport`)
+
 ## Placed in the level
 
 A widget on a flat panel in the world: a sign, a notice, a screen, a keypad.

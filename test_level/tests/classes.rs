@@ -329,4 +329,9 @@ fn every_widget_loads() {
     for placed in placed {
         assert!(Widget::load(&asset_root().join(&placed.path)).is_ok(), "{} is there", placed.path);
     }
+    // And the ones over the player's view.
+    assert!(!level.environment.screen_widgets.is_empty(), "the camcorder is over the view");
+    for path in &level.environment.screen_widgets {
+        assert!(Widget::load(&asset_root().join(path)).is_ok(), "{path} is there");
+    }
 }

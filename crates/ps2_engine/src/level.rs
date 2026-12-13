@@ -132,6 +132,9 @@ pub struct EnvironmentData {
     pub fog_end: f32,
     pub color_levels: f32,
     pub dither: bool,
+    /// Widget files drawn over the player's view while playing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screen_widgets: Vec<String>,
 }
 
 fn srgb3(c: Color) -> [f32; 3] {
@@ -157,6 +160,7 @@ impl From<&Ps2Environment> for EnvironmentData {
             fog_end: e.fog_end,
             color_levels: e.color_levels,
             dither: e.dither,
+            screen_widgets: e.screen_widgets.clone(),
         }
     }
 }
@@ -175,6 +179,7 @@ impl From<&EnvironmentData> for Ps2Environment {
             fog_end: d.fog_end,
             color_levels: d.color_levels,
             dither: d.dither,
+            screen_widgets: d.screen_widgets.clone(),
         }
     }
 }

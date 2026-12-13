@@ -12,6 +12,7 @@
         fog_end: 22.0,
         color_levels: 31.0,
         dither: true,
+        screen_widgets: ["widgets/camcorder.widget.ron"],
     ),
     folders: [],
     objects: [

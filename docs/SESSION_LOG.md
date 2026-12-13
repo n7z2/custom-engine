@@ -5,6 +5,33 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 31, widgets over the player's view (item 8, widget step 3, last part)
+
+**Done**
+- World Settings has **Screen widgets**: widget files drawn over the player's view
+  while playing, the last in front (`Ps2Environment::screen_widgets`, saved as the
+  level's `environment.screen_widgets`, left out when empty). `widget/screen.rs`
+  shows them over the player's camera, follows changes to the list while playing,
+  and takes them away when play stops. Each is a `WidgetFile`, so saving it in the
+  designer shows the new version.
+- Editor: the list in World Settings, a file picker per widget, a cross to remove,
+  "Add a widget..." to add.
+- Apartment: the camcorder widget over the player's view.
+- Manual: "Over the player's view" in `Widget.md`. Tests: list shown on the player
+  camera at its size, changed while playing, gone on stop (engine); the
+  Apartment's screen widgets load (test level). All tests pass.
+- No game-code function added (a level setting), so nothing new for C++ (rule 11).
+- Checked by eye (Windows): the World Settings panel with the camcorder in the list.
+
+**Unverified / limits**
+- Not seen while playing: no flag starts Play from the command line, so the
+  camcorder over the game view is untested by eye. Next session, press Play.
+- The camcorder still reads "CAM 2"; the mouse can't press screen widgets' buttons.
+- Not pushed.
+
+**Next**
+- Widget step 4: `ctx.show_widget` / `hide_widget` and `set_text`, in Rust and C++.
+
 ## 2026-12-12: Session 30, pressing a placed widget's buttons with E (item 8, widget step 3, part 3)
 
 **Done**
