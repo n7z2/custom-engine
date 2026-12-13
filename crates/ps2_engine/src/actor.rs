@@ -32,6 +32,7 @@ use crate::{
     render::vhs::{Vhs, VhsLook},
     shadows::BlobShadow,
     sound::{self, SoundPlace, SoundSource, Voice},
+    widget::{self, WidgetSpace},
     EngineMode,
 };
 
@@ -628,6 +629,25 @@ impl ActorContext<'_> {
                 None => view.remove::<(Vhs, VhsFromPlay)>(),
             };
         }
+    }
+
+    /// Shows a widget file from `assets/` and gives its handle, until
+    /// [`ActorContext::hide_widget`] or play stops (`CreateWidget` +
+    /// `AddToViewport`). Later ones are in front.
+    pub fn show_widget(&mut self, widget: &str, space: WidgetSpace) -> Entity {
+        widget::code::show(self.world, widget, space)
+    }
+
+    /// Takes away a widget shown with [`ActorContext::show_widget`].
+    pub fn hide_widget(&mut self, widget: Entity) {
+        widget::code::hide(self.world, widget);
+    }
+
+    /// Puts `text` in the widget's text parts named `part`:
+    /// `ctx.set_text(camcorder, "Clock", "03:14:07")`. It stays when the
+    /// widget's file is saved. Nothing if the widget is gone.
+    pub fn set_text(&mut self, widget: Entity, part: &str, text: &str) {
+        widget::code::set_text(self.world, widget, part, text);
     }
 
     // --- Position ---

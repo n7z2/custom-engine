@@ -276,8 +276,19 @@ environment: (
 ```
 
 Each one shown is an entity with `ShownWidget`, `WidgetFile` and `ScreenWidget(n)`,
-its place in the list. Showing and hiding one from game code comes with the widget
-functions (`ctx.show_widget`).
+its place in the list.
+
+### Shown from game code
+
+A class can show one itself with [`ctx.show_widget`](ActorContext.md#show_widget),
+which gives a handle, change its text with `ctx.set_text(handle, "Clock", text)`,
+and take it away with `ctx.hide_widget(handle)`; the same in [C++](Cpp.md). These
+are drawn in front of World Settings' widgets, and go when you stop. The handle is
+an entity with `CodeWidget` (its file and order) and, once text is set,
+`WidgetTexts` (part name and text), which are put back each time it's built again.
+
+The Apartment's `Camcorder` class shows the camcorder widget this way and runs its
+clock from its `start` field.
 
 **Unity:** a Screen Space - Overlay canvas · **Unreal:** a widget added to the
 viewport (`AddToViewport`)

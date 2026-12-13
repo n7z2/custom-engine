@@ -8,7 +8,7 @@ plan with numbered steps:
 | [Sound](roadmap/SOUND.md) | step 1 done, echo zones |
 | [Player and interaction](roadmap/PLAYER.md) | walking, flashlight, using things |
 | [Events and story](roadmap/EVENTS.md) | zones and events |
-| [Widgets and screen effects](roadmap/UI.md) | widget steps 1 and 2 done (blocks, designer, nesting, animations), on cameras and placed in the level with E pressing their buttons; screen space next |
+| [Widgets and screen effects](roadmap/UI.md) | widget steps 1 to 3 done (blocks, designer, animations; screen, level, cameras); game code shows widgets and sets text; images, colours, animations from code next |
 | [C++ game code](roadmap/CPP.md) | test level classes in C++; every function next |
 | [Game code](roadmap/GAME_CODE.md) | actors, events, timers; Unity / Unreal style functions next |
 | [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |

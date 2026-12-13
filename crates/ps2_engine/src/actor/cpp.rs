@@ -21,10 +21,10 @@ use super::{
     end_actor_with, run_actor, ActorClass, ActorContext, ActorRegistry, Begun, Call,
     Driver, PlaySet, StopSet,
 };
-use crate::{character::Character, EngineMode};
+use crate::{character::Character, widget::WidgetSpace, EngineMode};
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 1;
+pub const PS2_API_VERSION: u32 = 2;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -177,6 +177,10 @@ pub struct Ps2Api {
     pub set_walk_speed_of: extern "C" fn(Ctx, u64, f32) -> bool,
     /// 0 info, 1 warning, 2 error.
     pub log: extern "C" fn(Ctx, u32, Text),
+    /// `space`: 0 the player's view ([`WidgetSpace::Screen`]).
+    pub show_widget: extern "C" fn(Ctx, Text, u32) -> u64,
+    pub hide_widget: extern "C" fn(Ctx, u64),
+    pub set_widget_text: extern "C" fn(Ctx, u64, Text, Text),
 }
 
 // --- The API, on top of ActorContext ---
@@ -351,6 +355,20 @@ extern "C" fn api_log(ctx: Ctx, level: u32, message: Text) {
     }
 }
 
+extern "C" fn api_show_widget(ctx: Ctx, widget: Text, space: u32) -> u64 {
+    if space != 0 {
+        warn!("show_widget: no widget space {space}; 0 is the player's view");
+        return 0;
+    }
+    with(ctx, |ctx| ctx.show_widget(text(widget), WidgetSpace::Screen).to_bits())
+}
+extern "C" fn api_hide_widget(ctx: Ctx, widget: u64) {
+    with(ctx, |ctx| entity(widget).map(|w| ctx.hide_widget(w)));
+}
+extern "C" fn api_set_widget_text(ctx: Ctx, widget: u64, part: Text, value: Text) {
+    with(ctx, |ctx| entity(widget).map(|w| ctx.set_text(w, text(part), text(value))));
+}
+
 static API: Ps2Api = Ps2Api {
     version: PS2_API_VERSION,
     entity: api_entity,
@@ -378,6 +396,9 @@ static API: Ps2Api = Ps2Api {
     walk_speed_of: api_walk_speed_of,
     set_walk_speed_of: api_set_walk_speed_of,
     log: api_log,
+    show_widget: api_show_widget,
+    hide_widget: api_hide_widget,
+    set_widget_text: api_set_widget_text,
 };
 
 // --- C++ objects in the world ---

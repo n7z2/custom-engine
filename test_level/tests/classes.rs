@@ -138,6 +138,27 @@ fn keypad_opens_its_door_with_the_right_code() {
 }
 
 #[test]
+fn camcorder_shows_its_widget_and_runs_the_clock() {
+    use ps2_engine::widget::{CodeWidget, WidgetPlugin, WidgetTexts};
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let camcorder = LevelObjectData::new("Camcorder", Transform::default(), ObjectKind::Empty)
+        .with_actor(actor("Camcorder", &[("widget", "\"widgets/camcorder.widget.ron\""), ("start", "\"23:59:58\"")]));
+    spawn_object(app.world_mut(), &camcorder);
+    let shown = |app: &mut App| {
+        let mut query = app.world_mut().query::<(&CodeWidget, Option<&WidgetTexts>)>();
+        let all: Vec<_> = query.iter(app.world()).map(|(c, t)| (c.path.clone(), t.cloned().unwrap_or_default().0)).collect();
+        all
+    };
+    let clock = |text: &str| vec![("widgets/camcorder.widget.ron".to_string(), vec![("Clock".to_string(), text.to_string())])];
+    run(&mut app, 0.5);
+    assert_eq!(shown(&mut app), clock("23:59:58"));
+    run(&mut app, 2.0);
+    assert_eq!(shown(&mut app), clock("00:00:00"), "a second at a time, round midnight");
+    stop(&mut app);
+    assert!(shown(&mut app).is_empty(), "gone on stop");
+}
+
+#[test]
 fn stalker_only_moves_unseen() {
     let at = |z| Transform::from_xyz(0.0, 0.0, z);
     let stalker = |z| {
@@ -311,7 +332,7 @@ fn every_widget_loads() {
     }
 
     // The widgets drawn over the Apartment's cameras are there.
-    let level = Level::load(&level_path("Apartment")).unwrap();
+    let mut level = Level::load(&level_path("Apartment")).unwrap();
     let mut over_cameras = 0;
     for object in &level.objects {
         if let ObjectKind::Camera(SecurityCamera { widget: Some(path), .. }) = &object.kind {
@@ -329,8 +350,11 @@ fn every_widget_loads() {
     for placed in placed {
         assert!(Widget::load(&asset_root().join(&placed.path)).is_ok(), "{} is there", placed.path);
     }
-    // And the ones over the player's view.
-    assert!(!level.environment.screen_widgets.is_empty(), "the camcorder is over the view");
+    // And the camcorder over the player's view, shown by its class.
+    let camcorder = level.objects.iter_mut().filter_map(|o| o.actor.as_mut()).find(|a| a.class == "Camcorder");
+    let mut texts = camcorder.expect("a camcorder in the Apartment").texts_mut();
+    let path = texts.find(|t| t.ends_with(".widget.ron")).expect("the camcorder's widget").clone();
+    assert!(Widget::load(&asset_root().join(&path)).is_ok(), "{path} is there");
     for path in &level.environment.screen_widgets {
         assert!(Widget::load(&asset_root().join(path)).is_ok(), "{path} is there");
     }

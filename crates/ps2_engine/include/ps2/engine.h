@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 1
+#define PS2_API_VERSION 2
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -23,6 +23,9 @@ typedef struct Ps2Transform {
     Ps2Quat rotation;
     Ps2Vec3 scale;
 } Ps2Transform;
+
+/* Where show_widget shows a widget. */
+enum { PS2_SCREEN = 0 };
 
 enum { PS2_FLOAT = 0, PS2_INT = 1, PS2_BOOL = 2, PS2_TEXT = 3 };
 
@@ -71,6 +74,10 @@ struct Ps2Api {
     float (*walk_speed_of)(void*, Ps2Entity of);
     bool (*set_walk_speed_of)(void*, Ps2Entity of, float speed);
     void (*log)(void*, uint32_t level, const char* message);
+    /* A widget file over the player's view (space PS2_SCREEN); its handle. */
+    Ps2Entity (*show_widget)(void*, const char* widget, uint32_t space);
+    void (*hide_widget)(void*, Ps2Entity widget);
+    void (*set_widget_text)(void*, Ps2Entity widget, const char* part, const char* text);
 };
 
 typedef struct Ps2Class {

@@ -12,7 +12,6 @@
         fog_end: 22.0,
         color_levels: 31.0,
         dither: true,
-        screen_widgets: ["widgets/camcorder.widget.ron"],
     ),
     folders: [],
     objects: [
@@ -2308,6 +2307,29 @@
                     "door": "Bedroom Door",
                     "right_sound": "Sounds/Doors/door_unlock.wav",
                     "wrong_sound": "Sounds/Doors/door_locked.wav",
+                },
+            )),
+        ),
+        (
+            name: "Camcorder",
+            folder: "Events",
+            transform: (
+                translation: (0.0, 0.0, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Empty,
+            static_geometry: false,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: Some((
+                class: "Camcorder",
+                fields: {
+                    "start": "03:14:07",
+                    "widget": "widgets/camcorder.widget.ron",
                 },
             )),
         ),

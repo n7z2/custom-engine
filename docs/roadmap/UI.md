@@ -46,10 +46,12 @@ Terms, as in Unreal:
 - [x] On a camera: over a placed camera's picture
 - [x] In the editor: placed and previewed without pressing Play
 ## 4. Game code
-- [ ] `ctx.show_widget(&self.widget, WidgetSpace::Screen)` gives a handle;
-      `ctx.hide_widget(handle)` (`CreateWidget` + `AddToViewport`)
+- [x] `ctx.show_widget(&self.widget, WidgetSpace::Screen)` gives a handle;
+      `ctx.hide_widget(handle)` (`CreateWidget` + `AddToViewport`). *Only the
+      player's view so far; `WidgetSpace::Camera` to come*
 - [ ] Change parts by name: `ctx.set_text(handle, "Clock", "03:14:07")`, `set_image`,
-      `set_visible`, `set_colour`, `play_widget_animation` (UMG bindings)
+      `set_visible`, `set_colour`, `play_widget_animation` (UMG bindings). *`set_text`
+      done, in Rust and C++*
 - [ ] Events back from widgets: a button sends an event to the actor that showed it
       (`OnClicked`)
 - [ ] A widget field in a class, chosen in Details, so no path is written in code
@@ -59,7 +61,8 @@ Terms, as in Unreal:
       `on_event`. So `Ps2Api` gets `show_widget(ctx, path, space) -> u64`,
       `hide_widget`, `set_widget_text(ctx, widget, part, text)`, `set_widget_visible`,
       `set_widget_colour` (four floats), `play_widget_animation(ctx, widget, name)`,
-      and `ps2::Context` gets the same names as Rust. The Bevy-level `ShownWidget`,
+      and `ps2::Context` gets the same names as Rust. *`show_widget`, `hide_widget`
+      and `set_widget_text` done (API version 2)* The Bevy-level `ShownWidget`,
       `WidgetPlayer` and `WidgetEvent` stay for Rust tools, not game code
 ## 5. Screen effects (post-process materials)
 - [ ] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's

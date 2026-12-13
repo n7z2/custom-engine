@@ -144,6 +144,12 @@ inline Transform cpp(const Ps2Transform& t) {
 
 /// What an actor can do: itself, the player, other objects. Only valid during
 /// the callback it was given to.
+/// Where show_widget shows a widget.
+enum class WidgetSpace : uint32_t {
+    /// Over the player's view.
+    Screen = PS2_SCREEN,
+};
+
 class Context {
 public:
     explicit Context(Ps2Context* ctx) : api_(ctx->api), inner_(ctx->inner) {}
@@ -171,6 +177,19 @@ public:
     void start_sound(Entity object) { api_->start_sound(inner_, object.bits()); }
     /// Fades out a voice, or everything that comes from an object.
     void stop_sound(Entity what, float seconds) { api_->stop_sound(inner_, what.bits(), seconds); }
+
+    // Widgets
+    /// Shows a widget file from assets/ and gives its handle, until hide_widget
+    /// or play stops. Later ones are in front.
+    Entity show_widget(const std::string& widget, WidgetSpace space = WidgetSpace::Screen) {
+        return Entity(api_->show_widget(inner_, widget.c_str(), static_cast<uint32_t>(space)));
+    }
+    /// Takes away a widget shown with show_widget.
+    void hide_widget(Entity widget) { api_->hide_widget(inner_, widget.bits()); }
+    /// Puts text in the widget's text parts named `part`.
+    void set_text(Entity widget, const std::string& part, const std::string& text) {
+        api_->set_widget_text(inner_, widget.bits(), part.c_str(), text.c_str());
+    }
 
     // Position
     Transform transform() const { return detail::cpp(api_->transform(inner_)); }

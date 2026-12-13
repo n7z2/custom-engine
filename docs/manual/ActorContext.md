@@ -19,7 +19,7 @@ the player or the rest of the level goes through it.
 | [Sound](#sound) | `play_sound`, `play_sound_with`, `start_sound`, `stop_sound` |
 | [Characters](#characters) | `walk`, `walk_to` |
 | [Seeing](#seeing) | `can_see`, `seen_by_player` |
-| [Screen](#screen) | `set_vhs` |
+| [Screen](#screen) | `set_vhs`, `show_widget`, `hide_widget`, `set_text` |
 | [Anything else](#world) | `world` |
 
 ---
@@ -460,6 +460,62 @@ fn interact(&mut self, ctx: &mut ActorContext, _by: Entity) {
 
 **Unity:** a Volume with post-processing + a Canvas · **Unreal:** a post-process
 material + a UMG widget on the viewport
+
+### show_widget
+
+**Syntax**
+```rust
+ctx.show_widget(widget: &str, space: WidgetSpace) -> Entity
+```
+Shows a [widget file](Widget.md) from `assets/` and gives back its **handle**, for
+`set_text` and `hide_widget`. `WidgetSpace::Screen` draws it over the player's view,
+in front of World Settings' screen widgets; later ones are in front of earlier ones.
+It shows as soon as there's a player view, so it can be called in `begin_play`. It
+goes by itself when Play stops. Best keep the path in a field of the class, so it's
+chosen in the editor.
+
+**Example**
+```rust
+fn begin_play(&mut self, ctx: &mut ActorContext) {
+    self.shown = Some(ctx.show_widget(&self.widget, WidgetSpace::Screen));
+}
+```
+
+**Unity:** `Instantiate` a Canvas prefab · **Unreal:** `CreateWidget` + `AddToViewport`
+
+### hide_widget
+
+**Syntax**
+```rust
+ctx.hide_widget(widget: Entity)
+```
+Takes away a widget shown with `show_widget`. Nothing happens if it's already gone,
+or if `widget` is anything else.
+
+**Unity:** `Destroy` the canvas · **Unreal:** `RemoveFromParent`
+
+### set_text
+
+**Syntax**
+```rust
+ctx.set_text(widget: Entity, part: &str, text: &str)
+```
+Puts `text` in the widget's text elements named `part` (the name given in the
+Widget Designer), outline included. It stays when the widget is built again, such
+as when its file is saved while playing. Nothing happens if the widget is gone.
+
+**Example**
+```rust
+fn tick(&mut self, ctx: &mut ActorContext) {
+    let s = ctx.time() as u32;
+    let clock = format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+    if let Some(shown) = self.shown {
+        ctx.set_text(shown, "Clock", &clock);
+    }
+}
+```
+
+**Unity:** `textComponent.text = ...` · **Unreal:** `SetText` on a bound `UTextBlock`
 
 ---
 

@@ -7,12 +7,14 @@
 //! [`WidgetPointer`]) and keys, and send [`WidgetEvent`]s.
 //!
 //! Put [`ShownWidget`] on an entity to draw a widget over a camera's picture.
+//! Game code shows them with `ctx.show_widget` (see `code.rs`).
 //! Sizes are in pixels of a picture [`Widget::design_height`] lines high, and
 //! grow or shrink with the real picture, so a widget made for the player's view
 //! still reads on a small security camera.
 
 mod anim;
 mod build;
+pub(crate) mod code;
 mod edit;
 mod include;
 mod input;
@@ -27,6 +29,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub use anim::{Change, Ease, Track, WidgetAnimation, WidgetPlayer};
+pub use code::{CodeWidget, WidgetSpace, WidgetTexts};
 pub use include::WidgetLibrary;
 pub use screen::ScreenWidget;
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
@@ -51,6 +54,7 @@ impl Plugin for WidgetPlugin {
         anim::build(app);
         world::build(app);
         screen::build(app);
+        code::build(app);
         app.init_resource::<WidgetLibrary>();
         app.add_systems(PostUpdate, build::show_widgets.before(bevy::ui::UiSystem::Prepare));
     }

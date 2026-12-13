@@ -106,13 +106,15 @@ Given to every callback, as `ctx`. Only valid during that callback: don't keep i
 | `ctx.walk(direction)`, `ctx.walk_to(point, stop_at)` | move, for a `ps2::Character` |
 | `ctx.can_see(e)`, `ctx.seen_by_player()` | line of sight |
 | `ctx.walk_speed_of(e)`, `ctx.set_walk_speed_of(e, speed)` | a character's speed (Rust: `get_mut::<Character>`) |
+| `ctx.show_widget(path)`, `ctx.hide_widget(w)` | a widget file over the player's view, until hidden or Stop; gives its handle. A second argument, `ps2::WidgetSpace::Screen`, is the default |
+| `ctx.set_text(w, "Clock", text)` | text in a shown widget's parts with that name |
 | `ctx.log(text)`, `ctx.warn(text)`, `ctx.error(text)` | a message in the log, with the actor's name |
 
 The [ActorContext](ActorContext.md) page explains each one in full; the C++
 version does the same.
 
 **Not in C++ yet** ([roadmap/CPP.md](../roadmap/CPP.md) step 2): `spawn`,
-`play_sound_with`, `set_vhs`, widgets, and `get` / `get_mut` for other components.
+`play_sound_with`, `set_vhs`, the other widget functions, and `get` / `get_mut` for other components.
 
 ## Types
 

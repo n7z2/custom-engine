@@ -1,5 +1,6 @@
 // The Apartment's classes. Each one listed here shows up in the editor, under
 // Details > Actor class.
+#include "Camcorder.h"
 #include "Door.h"
 #include "EventZone.h"
 #include "Keypad.h"
@@ -7,6 +8,7 @@
 #include "Stalker.h"
 
 PS2_GAME_CLASSES(
+    PS2_CLASS(Camcorder),
     PS2_CLASS(Door),
     PS2_CLASS(EventZone),
     PS2_CLASS(Keypad),

@@ -5,6 +5,36 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 32, widgets shown from game code (item 8, widget step 4, part 1)
+
+**Done**
+- `ctx.show_widget(path, WidgetSpace::Screen)` gives a handle (an entity with
+  `CodeWidget`), `ctx.hide_widget(handle)`, `ctx.set_text(handle, part, text)`
+  (`widget/code.rs`). Shown over the player's view as soon as there is one (works
+  from `begin_play`), in front of World Settings' widgets, later ones in front;
+  all go on Stop. Text is kept in `WidgetTexts` and put back after a rebuild
+  (outline copies too).
+- C / C++ (rule 11): `show_widget`, `hide_widget`, `set_widget_text` in `Ps2Api`,
+  `PS2_SCREEN`, API version 2; `ps2::Context` has `show_widget`, `hide_widget`,
+  `set_text`, `ps2::WidgetSpace`.
+- Apartment: new C++ class `Camcorder` (fields `widget`, `clock`, `start`) shows
+  the camcorder and runs its clock each second; placed as "Camcorder" (Events
+  folder) and taken out of World Settings' screen widgets.
+- Manual: ActorContext (3 functions), Cpp.md table, Widget.md "Shown from game
+  code". Tests: engine (before the view exists, order, hide, text + outline,
+  kept after the file is saved, Stop); test level (Camcorder clock round
+  midnight, gone on Stop). All tests pass.
+
+**Unverified / limits**
+- Not seen by eye: press Play in the Apartment and check the camcorder's clock runs.
+- `set_text` on a missing part does nothing, without a warning.
+- Only the player's view; a placed camera as a `WidgetSpace` is still to come.
+- Not pushed.
+
+**Next**
+- Widget step 4: `set_image`, `set_visible`, `set_colour`, `play_widget_animation`,
+  in Rust and C++.
+
 ## 2026-12-12: Session 31, widgets over the player's view (item 8, widget step 3, last part)
 
 **Done**
