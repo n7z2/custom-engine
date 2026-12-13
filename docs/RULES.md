@@ -136,7 +136,10 @@ The test level's classes are C++ (`test_level/src/*.h`, `*.cpp`) to prove it.
 ## 12. Built and tested on Windows only
 
 The engine runs on Windows, so it's built and tested with the Windows toolchain:
-`run.cmd test` (or the Windows `cargo.exe`, `%USERPROFILE%\.cargo\bin\cargo.exe`).
-Tests are never run with WSL2's Linux `cargo`: a result from Linux doesn't say the
-engine works where it runs. If the Windows toolchain can't be reached, say the
-tests weren't run rather than running them on Linux.
+`run.cmd test`, or the Windows `cargo.exe` (`%USERPROFILE%\.cargo\bin\cargo.exe`).
+Starting that Windows `cargo.exe` from a WSL2 shell is fine (from WSL:
+`/mnt/c/Users/<you>/.cargo/bin/cargo.exe test --workspace --lib --bins --tests`), as
+the build and tests then run on Windows. What's never used is WSL2's own Linux
+`cargo`: a result from Linux doesn't say the engine works where it runs. If the
+Windows toolchain can't be reached, say the tests weren't run rather than running
+them on Linux.

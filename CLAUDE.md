@@ -10,7 +10,8 @@ editor (`crates/editor`). See README.md for features and layout.
   in `docs/blender_guide.md` updated with any change to how models are used; the test
   level in its own `test_level/` folder that the engine never mentions; every game
   code function also callable from C++ (rule 11), the test level's classes being C++;
-  built and tested only with the Windows toolchain, never from WSL2's Linux cargo (rule 12).
+  built and tested only with the Windows toolchain (Windows `cargo.exe`, fine to start
+  from WSL2), never WSL2's Linux cargo (rule 12).
 - This is a long-term project. Each session does **one small task**: the
   next unticked item in `docs/ROADMAP.md`, or a part of one. Don't start
   extra features unasked.
@@ -30,4 +31,5 @@ editor (`crates/editor`). See README.md for features and layout.
 - A game's assets live in `assets/` next to its `Cargo.toml` (`ASSET_DIR` =
   `assets`, relative to the crate being run): the Apartment's in `test_level/assets/`.
 - Engine and editor are checked with `cargo build`/`test` at the root, always with
-  the Windows `cargo.exe` (as in `run.cmd`), never WSL2's Linux `cargo` (rule 12).
+  the Windows `cargo.exe` (as in `run.cmd`; starting it from the WSL2 shell is fine),
+  never WSL2's Linux `cargo` (rule 12).
