@@ -9,7 +9,7 @@ use bevy::{ecs::{system::SystemState, world::CommandQueue}, prelude::*};
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::{
     anim::SkeletonBakeJob,
-    level::{apply_object, object_data, BlobShadowData, EnvironmentData, BUILTIN_CHECKER},
+    level::{apply_object, clean_tags, object_data, BlobShadowData, EnvironmentData, BUILTIN_CHECKER},
     prelude::*,
 };
 use ron::{Number, Value};
@@ -106,6 +106,7 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
             panel.particles(object);
             panel.physics(object, &mut commands);
             panel.rendering(object);
+            panel.tags(object);
             panel.class(object, world.resource::<ActorRegistry>(), &mut commands);
             panel.animation(object, world, entity, &mut commands);
             if panel.shown == 0 {
@@ -868,6 +869,41 @@ impl Panel<'_> {
         });
     }
 
+    fn tags(&mut self, object: &mut LevelObjectData) {
+        self.section("Tags", "tag group label find pickup door", |ui, _| {
+            let mut remove = None;
+            ui.horizontal_wrapped(|ui| {
+                for (i, tag) in object.tags.iter().enumerate() {
+                    let chip = egui::Button::new(egui::RichText::new(format!("{tag}  {}", icons::X)).size(12.0));
+                    if ui.add(chip).on_hover_text("Take this tag off").clicked() {
+                        remove = Some(i);
+                    }
+                }
+                if object.tags.is_empty() {
+                    ui.weak("No tags");
+                }
+            });
+            if let Some(i) = remove {
+                object.tags.remove(i);
+            }
+            let id = egui::Id::new("details new tag");
+            let mut text: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+            let field = egui::TextEdit::singleline(&mut text)
+                .hint_text("Add: Door, Pickup, Item.Key.Red")
+                .desired_width(f32::INFINITY);
+            let hint = "What game code finds it by (ctx.has_tag, find_tagged). Enter adds it. \
+                        Item.Key matches Item.Key.Red too";
+            let field = ui.add(field).on_hover_text(hint);
+            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let typed = text.split([',', ' ']).map(String::from);
+                object.tags = clean_tags(&object.tags.iter().cloned().chain(typed).collect::<Vec<_>>());
+                text.clear();
+                field.request_focus();
+            }
+            ui.data_mut(|d| d.insert_temp(id, text));
+        });
+    }
+
     fn class(&mut self, object: &mut LevelObjectData, classes: &ActorRegistry, commands: &mut Commands) {
         self.section("Actor class", "game code behaviour door zone event", |ui, files| {
             actor_settings(ui, classes, &mut object.actor, &files.sounds, commands);
@@ -1024,6 +1060,14 @@ fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &L
             to.static_geometry = false;
         }
         copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow);
+    }
+    if before.tags != after.tags {
+        to.tags.retain(|t| after.tags.contains(t) || !before.tags.contains(t));
+        for tag in after.tags.iter().filter(|t| !before.tags.contains(t)) {
+            if !to.tags.contains(tag) {
+                to.tags.push(tag.clone());
+            }
+        }
     }
     if before.actor != after.actor {
         to.actor = actor_changes(to.actor.as_ref(), before.actor.as_ref(), after.actor.as_ref());
@@ -1333,6 +1377,23 @@ mod tests {
         copy_changes_to(&mut other, &before, &after);
         assert_eq!(other.transform.translation, [5.0, 4.0, 0.0]);
         assert_eq!(other.kind, cube().kind);
+    }
+
+    #[test]
+    fn tags_of_others() {
+        let tags = |list: &[&str]| list.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let before = LevelObjectData { tags: tags(&["Door", "Old"]), ..cube() };
+        let after = LevelObjectData { tags: tags(&["Door", "Locked"]), ..cube() };
+        // Keeps its own, loses the one taken off, gets the one added.
+        for (other, expected) in [
+            (tags(&["Old", "Pickup"]), tags(&["Pickup", "Locked"])),
+            (tags(&["Locked"]), tags(&["Locked"])),
+            (tags(&[]), tags(&["Locked"])),
+        ] {
+            let mut other = LevelObjectData { tags: other, ..lamp("B", 1.0, 1.0) };
+            copy_changes_to(&mut other, &before, &after);
+            assert_eq!(other.tags, expected);
+        }
     }
 
     #[test]

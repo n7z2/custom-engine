@@ -5,6 +5,35 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 33, tags (item 8, part 1)
+
+**Done**
+- Roadmap: a new item 8, tags, ray casts, the player's look and E by tag, ahead of
+  the rest of widget step 4 (now item 9); the rest of Game code is item 11.
+- Tags: `LevelObjectData::tags` (saved only if there are any), `Tags` component,
+  `tag_matches` / `clean_tags` (`Item.Key` matches `Item.Key.Red`, not
+  `Item.Keypad`). `ctx.has_tag`, `tags_of`, `find_tagged`, `find_all_tagged`
+  (Outliner order, destroyed ones left out).
+- C++ (rule 11): `has_tag`, `tag_count`, `tag_of` (into a buffer), `find_all_tagged`
+  in `Ps2Api`, API version 3; `ps2::Context` has those plus `tags_of`, `find_tagged`.
+- Editor: a Tags section in Details (chips with ✕, a field where Enter adds; commas
+  or spaces split). With several selected, added and removed tags go to all.
+- Apartment: both doors `Door`, the keypad `Keypad`, the tape `Pickup`, `Item.Tape`.
+  `EventZone` got a `tag` field: it tells every object with the tag.
+- Manual: ActorContext "Tags", Cpp.md table, CODING.md. Tests: matching, saving,
+  apply, find order, C API (buffer cut, counts), Details copying, zone by tag,
+  Apartment's tags. All tests pass.
+
+**Unverified / limits**
+- Not seen by eye: the Tags section in Details, adding and removing tags, Ctrl+Z.
+- C++ `tag_of` / `tags_of` compile but no C++ code runs them yet (the Rust side of
+  the API is tested).
+- No list of tags already used in the level to choose from.
+- Not pushed.
+
+**Next**
+- Item 8: ray casts, `ctx.ray(from, direction, max)` and a flat `Ps2Hit` in C++.
+
 ## 2026-12-12: Session 32, widgets shown from game code (item 8, widget step 4, part 1)
 
 **Done**

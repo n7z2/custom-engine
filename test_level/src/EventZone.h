@@ -11,6 +11,8 @@ public:
     float depth = 2.0f;
     /// Name of the object to tell, as in the Outliner.
     std::string target;
+    /// And every object with this tag, e.g. "Door" (set in their Details).
+    std::string tag;
     /// What to tell it, e.g. "close" for a Door.
     std::string event = "open";
     /// Seconds to wait first.
@@ -23,6 +25,7 @@ public:
         f.add("height", &EventZone::height);
         f.add("depth", &EventZone::depth);
         f.add("target", &EventZone::target);
+        f.add("tag", &EventZone::tag);
         f.add("event", &EventZone::event);
         f.add("delay", &EventZone::delay);
         f.add("once", &EventZone::once);

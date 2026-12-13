@@ -10,7 +10,7 @@ function gets its C++ version in the same commit (rule 11, [CPP.md](CPP.md)).
 
 ## 1. Finding and changing objects
 - [x] `find("Name")`, `player()`, `get` / `get_mut`, `spawn(&data)`, `destroy(e)`
-- [ ] Tags, like Unreal's actor tags: any number per object (`Pickup`, `Door`,
+- [x] Tags, like Unreal's actor tags: any number per object (`Pickup`, `Door`,
       `Readable`, `Enemy`), added in Details and saved in the level. Dotted names
       allowed (`Item.Key.Red`) and matched by their start, like Gameplay Tags.
       `ctx.has_tag(e, "Pickup")`, `ctx.tags_of(e)`, `ctx.find_tagged("Candle")`,

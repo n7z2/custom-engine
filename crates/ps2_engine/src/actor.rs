@@ -27,7 +27,7 @@ pub mod cpp;
 use crate::{
     hud::LookedAt,
     character::{Character, CharacterMotion, Pawn},
-    level::{apply_object, object_data, spawn_object, LevelObject, LevelObjectData},
+    level::{apply_object, object_data, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
     player::{PlayerCamera, PlayerController},
     render::vhs::{Vhs, VhsLook},
     shadows::BlobShadow,
@@ -696,6 +696,35 @@ impl ActorContext<'_> {
             .map(|(e, _)| e)
     }
 
+    /// Whether the object has `tag`, or a tag under it: `"Item.Key"` is true
+    /// for `Item.Key.Red`. Tags are set in the object's Details.
+    pub fn has_tag(&self, entity: Entity, tag: &str) -> bool {
+        self.get::<Tags>(entity).is_some_and(|tags| tags.has(tag))
+    }
+
+    /// The object's tags, as written in its Details.
+    pub fn tags_of(&self, entity: Entity) -> Vec<String> {
+        self.get::<Tags>(entity).map(|tags| tags.0.clone()).unwrap_or_default()
+    }
+
+    /// The first object in the Outliner with `tag` (or one under it).
+    pub fn find_tagged(&mut self, tag: &str) -> Option<Entity> {
+        self.find_all_tagged(tag).into_iter().next()
+    }
+
+    /// Every object with `tag` (or one under it), in the Outliner's order.
+    /// Destroyed ones aren't in it.
+    pub fn find_all_tagged(&mut self, tag: &str) -> Vec<Entity> {
+        let mut query = self.world.query::<(Entity, &Tags, Option<&ListOrder>)>();
+        let mut found: Vec<_> = query
+            .iter(self.world)
+            .filter(|(_, tags, _)| tags.has(tag))
+            .map(|(e, _, order)| (order.copied(), e))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, e)| e).collect()
+    }
+
     /// The character the player controls.
     pub fn player(&mut self) -> Option<Entity> {
         let mut query = self.world.query_filtered::<Entity, With<PlayerController>>();
@@ -949,6 +978,29 @@ mod tests {
             assert_eq!(collect_level(app.world_mut(), "").objects, vec![data.clone(), floor.clone()]);
             app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
         }
+    }
+
+    #[test]
+    fn objects_found_by_their_tags() {
+        let mut app = app();
+        let tagged = |name: &str, tags: &[&str]| LevelObjectData {
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            ..LevelObjectData::new(name, Transform::IDENTITY, ObjectKind::Empty)
+        };
+        let red = spawn_object(app.world_mut(), &tagged("Red key", &["Pickup", "Item.Key.Red"]));
+        let door = spawn_object(app.world_mut(), &tagged("Door", &["Door"]));
+        let blue = spawn_object(app.world_mut(), &tagged("Blue key", &["Item.Key.Blue"]));
+        let world = app.world_mut();
+        let mut ctx = ActorContext { world, entity: door };
+        assert!(ctx.has_tag(red, "Item.Key") && ctx.has_tag(red, "Pickup"));
+        assert!(!ctx.has_tag(door, "Item") && !ctx.has_tag(Entity::PLACEHOLDER, "Door"));
+        assert_eq!(ctx.tags_of(red), ["Pickup", "Item.Key.Red"]);
+        assert!(ctx.tags_of(Entity::PLACEHOLDER).is_empty());
+        assert_eq!(ctx.find_all_tagged("Item.Key"), [red, blue], "in the Outliner's order");
+        assert_eq!(ctx.find_tagged("Item"), Some(red));
+        assert_eq!(ctx.find_tagged("Candle"), None);
+        ctx.destroy(red);
+        assert_eq!(ctx.find_all_tagged("Item.Key"), [blue], "destroyed ones aren't found");
     }
 
     #[test]

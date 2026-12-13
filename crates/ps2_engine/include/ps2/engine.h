@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 2
+#define PS2_API_VERSION 3
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -78,6 +78,15 @@ struct Ps2Api {
     Ps2Entity (*show_widget)(void*, const char* widget, uint32_t space);
     void (*hide_widget)(void*, Ps2Entity widget);
     void (*set_widget_text)(void*, Ps2Entity widget, const char* part, const char* text);
+    /* Tags: "Item.Key" matches Item.Key.Red too. */
+    bool (*has_tag)(void*, Ps2Entity of, const char* tag);
+    uint32_t (*tag_count)(void*, Ps2Entity of);
+    /* Copies tag `index` into `out` (`size` bytes with the NUL), cut if it doesn't
+       fit; returns its whole length without the NUL, 0 if there's none. */
+    uint32_t (*tag_of)(void*, Ps2Entity of, uint32_t index, char* out, uint32_t size);
+    /* Puts up to `max` objects with the tag in `out`, in the Outliner's order;
+       returns how many there are in all. */
+    uint32_t (*find_all_tagged)(void*, const char* tag, Ps2Entity* out, uint32_t max);
 };
 
 typedef struct Ps2Class {

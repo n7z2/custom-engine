@@ -23,7 +23,7 @@ so a class you write shows up in the editor after a rebuild.
 | `SetTimer`, custom events | `ctx.after(...)`, `ctx.send(...)`, `on_event` |
 | `SpawnActor`, `Destroy` | `ctx.spawn(...)`, `ctx.destroy(...)` |
 | Trigger Volume | an Empty with the class `EventZone` |
-| Level blueprint | `EventZone`s that send events to objects by name |
+| Level blueprint | `EventZone`s that send events to objects by name or tag |
 
 Rust has no class inheritance. A class is *built on* others instead: a `Stalker`
 requires `Character`, which requires `Pawn`. You get everything they do, and can
@@ -87,6 +87,8 @@ function with its syntax and an example:
 | `key_pressed(key)`, `key_just_pressed(key)` | keyboard |
 | `transform()`, `set_transform(t)`, `position()` | this object |
 | `player()`, `find("Name")` | get another object, by its Outliner name |
+| `has_tag(e, "Door")`, `tags_of(e)` | its tags, set in Details (Unity `CompareTag`, Unreal `ActorHasTag`) |
+| `find_tagged("Candle")`, `find_all_tagged("Candle")` | objects by tag (`FindGameObjectsWithTag`, `GetAllActorsWithTag`) |
 | `position_of(e)`, `distance_to(e)` | where another object is |
 | `get::<C>(e)`, `get_mut::<C>(e)` | another object's components, or your own |
 | `walk(direction)`, `walk_to(point, stop_distance)` | move, if built on `Character` |
@@ -119,6 +121,9 @@ events you build a scare in the editor. The storage room in the Apartment level:
 | any placed Sound | `play`, `stop` |
 
 Give your own classes an `on_event` and they work with zones too.
+
+Instead of one object by name, a zone can tell every object with a tag: its `tag`
+field `Door` closes all doors tagged `Door` (tags are set in Details).
 
 ## Actor, component or system?
 

@@ -102,6 +102,9 @@ Given to every callback, as `ctx`. Only valid during that callback: don't keep i
 | `ctx.transform_of(e)`, `ctx.set_transform_of(e, t)` | another object (Rust: `get::<Transform>` / `get_mut`) |
 | `ctx.position_of(e)`, `ctx.distance_to(e)` | where another object is |
 | `ctx.find("Name")`, `ctx.player()` | another object, by its Outliner name |
+| `ctx.has_tag(e, "Item.Key")` | it has the tag, or one under it (`Item.Key.Red`) |
+| `ctx.tag_count(e)`, `ctx.tag_of(e, i)`, `ctx.tags_of(e)` | its tags, one at a time or as a `std::vector<std::string>` |
+| `ctx.find_tagged("Candle")`, `ctx.find_all_tagged("Candle")` | the first object with the tag, or all of them (`std::vector<ps2::Entity>`), in the Outliner's order |
 | `ctx.destroy(e)` | removes an object until play stops |
 | `ctx.walk(direction)`, `ctx.walk_to(point, stop_at)` | move, for a `ps2::Character` |
 | `ctx.can_see(e)`, `ctx.seen_by_player()` | line of sight |

@@ -24,7 +24,7 @@ use super::{
 use crate::{character::Character, widget::WidgetSpace, EngineMode};
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 2;
+pub const PS2_API_VERSION: u32 = 3;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -181,6 +181,13 @@ pub struct Ps2Api {
     pub show_widget: extern "C" fn(Ctx, Text, u32) -> u64,
     pub hide_widget: extern "C" fn(Ctx, u64),
     pub set_widget_text: extern "C" fn(Ctx, u64, Text, Text),
+    pub has_tag: extern "C" fn(Ctx, u64, Text) -> bool,
+    pub tag_count: extern "C" fn(Ctx, u64) -> u32,
+    /// Copies tag `index` into `out` (`size` bytes with the NUL), cut if it
+    /// doesn't fit; gives its whole length without the NUL, 0 if there's none.
+    pub tag_of: extern "C" fn(Ctx, u64, u32, *mut c_char, u32) -> u32,
+    /// Puts up to `max` of them in `out`; gives how many there are in all.
+    pub find_all_tagged: extern "C" fn(Ctx, Text, *mut u64, u32) -> u32,
 }
 
 // --- The API, on top of ActorContext ---
@@ -369,6 +376,36 @@ extern "C" fn api_set_widget_text(ctx: Ctx, widget: u64, part: Text, value: Text
     with(ctx, |ctx| entity(widget).map(|w| ctx.set_text(w, text(part), text(value))));
 }
 
+extern "C" fn api_has_tag(ctx: Ctx, of: u64, tag: Text) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.has_tag(e, text(tag))))
+}
+extern "C" fn api_tag_count(ctx: Ctx, of: u64) -> u32 {
+    with(ctx, |ctx| entity(of).map_or(0, |e| ctx.tags_of(e).len() as u32))
+}
+extern "C" fn api_tag_of(ctx: Ctx, of: u64, index: u32, out: *mut c_char, size: u32) -> u32 {
+    let tag = with(ctx, |ctx| entity(of).and_then(|e| ctx.tags_of(e).into_iter().nth(index as usize)));
+    let Some(tag) = tag else { return 0 };
+    if !out.is_null() && size > 0 {
+        let n = tag.len().min(size as usize - 1);
+        // SAFETY: C++ gives `size` writable bytes at `out`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(tag.as_ptr().cast::<c_char>(), out, n);
+            *out.add(n) = 0;
+        }
+    }
+    tag.len() as u32
+}
+extern "C" fn api_find_all_tagged(ctx: Ctx, tag: Text, out: *mut u64, max: u32) -> u32 {
+    let found = with(ctx, |ctx| ctx.find_all_tagged(text(tag)));
+    if !out.is_null() {
+        for (i, e) in found.iter().take(max as usize).enumerate() {
+            // SAFETY: C++ gives room for `max` entities at `out`.
+            unsafe { *out.add(i) = e.to_bits() };
+        }
+    }
+    found.len() as u32
+}
+
 static API: Ps2Api = Ps2Api {
     version: PS2_API_VERSION,
     entity: api_entity,
@@ -399,6 +436,10 @@ static API: Ps2Api = Ps2Api {
     show_widget: api_show_widget,
     hide_widget: api_hide_widget,
     set_widget_text: api_set_widget_text,
+    has_tag: api_has_tag,
+    tag_count: api_tag_count,
+    tag_of: api_tag_of,
+    find_all_tagged: api_find_all_tagged,
 };
 
 // --- C++ objects in the world ---
@@ -782,6 +823,40 @@ mod tests {
         let insert = app.world().resource::<ActorRegistry>().0["Fake"].insert.clone();
         let e = app.world_mut().spawn_empty().id();
         assert!(insert(&mut app.world_mut().entity_mut(e), &wrong).is_err());
+    }
+
+    #[test]
+    fn tags_from_cpp() {
+        let mut app = test_app(60.0);
+        let data = LevelObjectData {
+            tags: vec!["Item.Key.Red".into(), "Pickup".into()],
+            ..LevelObjectData::new("key", Transform::IDENTITY, ObjectKind::Empty)
+        };
+        let key = spawn_object(app.world_mut(), &data).to_bits();
+        spawn_object(app.world_mut(), &LevelObjectData { name: "other".into(), ..data });
+        let mut actx = ActorContext { world: app.world_mut(), entity: Entity::from_bits(key) };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let t = |s: &str| CString::new(s).unwrap();
+
+        assert!((API.has_tag)(ctx, key, t("Item.Key").as_ptr()));
+        assert!(!(API.has_tag)(ctx, key, t("Door").as_ptr()));
+        assert!(!(API.has_tag)(ctx, 0, t("Pickup").as_ptr()));
+        assert_eq!((API.tag_count)(ctx, key), 2);
+        assert_eq!((API.tag_count)(ctx, 0), 0);
+
+        // Cut to fit, with the whole length given back.
+        let mut buf = [1 as c_char; 5];
+        assert_eq!((API.tag_of)(ctx, key, 0, buf.as_mut_ptr(), 5), 12);
+        assert_eq!(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str(), Ok("Item"));
+        assert_eq!((API.tag_of)(ctx, key, 1, buf.as_mut_ptr(), 5), 6);
+        assert_eq!((API.tag_of)(ctx, key, 2, buf.as_mut_ptr(), 5), 0);
+        assert_eq!((API.tag_of)(ctx, key, 0, std::ptr::null_mut(), 0), 12);
+
+        let mut out = [0u64; 1];
+        assert_eq!((API.find_all_tagged)(ctx, t("Pickup").as_ptr(), std::ptr::null_mut(), 0), 2);
+        assert_eq!((API.find_all_tagged)(ctx, t("Pickup").as_ptr(), out.as_mut_ptr(), 1), 2);
+        assert_eq!(out, [key], "only as many as there's room for, in order");
+        assert_eq!((API.find_all_tagged)(ctx, t("Candle").as_ptr(), out.as_mut_ptr(), 1), 0);
     }
 
     #[test]

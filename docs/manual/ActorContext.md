@@ -14,6 +14,7 @@ the player or the rest of the level goes through it.
 | [Time](#time) | `dt`, `time` |
 | [Input](#input) | `key_pressed`, `key_just_pressed` |
 | [Other objects](#other-objects) | `find`, `player`, `get`, `get_mut`, `position_of`, `distance_to` |
+| [Tags](#tags) | `has_tag`, `tags_of`, `find_tagged`, `find_all_tagged` |
 | [Adding and removing](#adding-and-removing) | `spawn`, `destroy` |
 | [Events and timers](#events-and-timers) | `send`, `after` |
 | [Sound](#sound) | `play_sound`, `play_sound_with`, `start_sound`, `stop_sound` |
@@ -230,6 +231,84 @@ if let Some(player) = ctx.player() {
 ```
 
 **Unity:** `Vector3.Distance` · **Unreal:** `GetDistanceTo()`
+
+---
+
+## Tags
+
+Words an object is found by, any number of them: `Door`, `Pickup`, `Readable`,
+`Enemy`. They're set in the object's Details, under **Tags** (type one and press
+Enter; a comma or a space starts the next one), and saved in the level.
+
+A tag can have parts, with dots: `Item.Key.Red`. Asking for a tag also finds the
+ones under it, as Unreal's Gameplay Tags do: `Item.Key` finds `Item.Key.Red` and
+`Item.Key.Blue`, and `Item` finds both too. It doesn't find `Item.Keypad`. Upper
+and lower case count: `door` isn't `Door`.
+
+### has_tag
+
+**Syntax**
+```rust
+ctx.has_tag(entity: Entity, tag: &str) -> bool
+```
+Whether the object has `tag`, or a tag under it. False if it's gone.
+
+**Example**
+```rust
+fn on_event(&mut self, ctx: &mut ActorContext, event: &str, from: Entity) {
+    if event == "touched" && ctx.has_tag(from, "Item.Key") {
+        ctx.send(ctx.entity(), "unlock");
+    }
+}
+```
+
+**Unity:** `CompareTag` · **Unreal:** `ActorHasTag`, `HasMatchingGameplayTag`
+
+### tags_of
+
+**Syntax**
+```rust
+ctx.tags_of(entity: Entity) -> Vec<String>
+```
+The object's tags, in the order they are in its Details. Empty if it has none or
+it's gone.
+
+**Unity:** `gameObject.tag` · **Unreal:** `Actor->Tags`
+
+### find_tagged
+
+**Syntax**
+```rust
+ctx.find_tagged(tag: &str) -> Option<Entity>
+```
+The first object in the Outliner with `tag` (or one under it), or `None`.
+
+**Example**
+```rust
+if let Some(phone) = ctx.find_tagged("Phone") {
+    ctx.start_sound(phone);
+}
+```
+
+**Unity:** `GameObject.FindWithTag` · **Unreal:** `GetActorOfClassWithTag`
+
+### find_all_tagged
+
+**Syntax**
+```rust
+ctx.find_all_tagged(tag: &str) -> Vec<Entity>
+```
+Every object with `tag` (or one under it), in the Outliner's order. Objects
+taken away with [`destroy`](#destroy) aren't in it.
+
+**Example**
+```rust
+for candle in ctx.find_all_tagged("Candle") {
+    ctx.send(candle, "blow_out");
+}
+```
+
+**Unity:** `GameObject.FindGameObjectsWithTag` · **Unreal:** `GetAllActorsWithTag`
 
 ---
 

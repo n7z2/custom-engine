@@ -923,6 +923,7 @@
                     "open_sound": "Sounds/Doors/Open",
                 },
             )),
+            tags: ["Door"],
         ),
         (
             name: "Storage Door",
@@ -956,6 +957,7 @@
                     "open_sound": "Sounds/Doors/Open",
                 },
             )),
+            tags: ["Door"],
         ),
         (
             name: "Breakfast Bar",
@@ -1825,6 +1827,7 @@
             physics: None,
             footsteps: "",
             actor: None,
+            tags: ["Pickup", "Item.Tape"],
         ),
         (
             name: "Moonlight",
@@ -2309,6 +2312,7 @@
                     "wrong_sound": "Sounds/Doors/door_locked.wav",
                 },
             )),
+            tags: ["Keypad"],
         ),
         (
             name: "Camcorder",

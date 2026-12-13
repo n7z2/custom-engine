@@ -589,6 +589,9 @@ pub struct LevelObjectData {
     /// Can't be selected in the viewport, moved or deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// What game code finds it by: `Door`, `Pickup`, `Item.Key.Red`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl LevelObjectData {
@@ -622,6 +625,7 @@ impl LevelObjectData {
             look: Look::default(),
             no_collision: false,
             locked: false,
+            tags: Vec::new(),
         }
     }
 
@@ -667,6 +671,36 @@ pub struct LevelObject(pub ObjectKind);
 /// [`LevelObjectData::folder`] of an object that's in one.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct Folder(pub String);
+
+/// [`LevelObjectData::tags`] of an object that has any.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tags(pub Vec<String>);
+
+impl Tags {
+    /// Whether one of them is `tag` or starts with `tag` and a dot:
+    /// `Item.Key` matches `Item.Key.Red`, not `Item.Keypad`.
+    pub fn has(&self, tag: &str) -> bool {
+        self.0.iter().any(|t| tag_matches(t, tag))
+    }
+}
+
+/// Whether `tag` is `wanted` or one under it (`Item.Key.Red` is under `Item.Key`).
+pub fn tag_matches(tag: &str, wanted: &str) -> bool {
+    let wanted = wanted.trim();
+    !wanted.is_empty()
+        && tag.strip_prefix(wanted).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// Tags as they're kept: trimmed, without empty ones or the same one twice.
+pub fn clean_tags(tags: &[String]) -> Vec<String> {
+    let mut clean: Vec<String> = Vec::new();
+    for tag in tags.iter().map(|t| t.trim().trim_matches('.')) {
+        if !tag.is_empty() && !clean.iter().any(|t| t == tag) {
+            clean.push(tag.to_owned());
+        }
+    }
+    clean
+}
 
 /// [`LevelObjectData::hidden_in_editor`].
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -721,6 +755,16 @@ pub fn level_path(name: &str) -> PathBuf {
     asset_root()
         .join("levels")
         .join(format!("{name}.{LEVEL_EXTENSION}"))
+}
+
+/// Gives an object [`Tags`], cleaned; none takes them away.
+pub fn set_tags(entity: &mut EntityWorldMut, tags: &[String]) {
+    let tags = clean_tags(tags);
+    if tags.is_empty() {
+        entity.remove::<Tags>();
+    } else if entity.get::<Tags>().is_none_or(|t| t.0 != tags) {
+        entity.insert(Tags(tags));
+    }
 }
 
 /// Adds or removes a component that's only there or not.
@@ -842,6 +886,7 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     if !data.footsteps.is_empty() {
         entity.insert(Footsteps(data.footsteps.clone()));
     }
+    set_tags(&mut entity, &data.tags);
     if let Some(actor) = &data.actor {
         entity.insert(actor.clone());
     }
@@ -1045,6 +1090,7 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         look: entity.get::<Look>().cloned().unwrap_or_default(),
         no_collision: entity.contains::<NoCollision>(),
         locked: entity.contains::<Locked>(),
+        tags: entity.get::<Tags>().map(|t| t.0.clone()).unwrap_or_default(),
     })
 }
 
@@ -1130,6 +1176,7 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     } else {
         entity.insert(Footsteps(data.footsteps.clone()));
     }
+    set_tags(&mut entity, &data.tags);
     if data.look.is_default() {
         entity.remove::<Look>();
     } else if entity.get::<Look>() != Some(&data.look) {
@@ -1256,6 +1303,41 @@ mod tests {
         crate::testing::stop(&mut app);
         app.update();
         assert_eq!(hidden(&app), [true, false], "editing");
+    }
+
+    #[test]
+    fn tags_match_themselves_and_the_ones_under_them() {
+        let tags = Tags(vec!["Item.Key.Red".into(), "Door".into()]);
+        for yes in ["Door", "Item", "Item.Key", "Item.Key.Red", " Door "] {
+            assert!(tags.has(yes), "{yes}");
+        }
+        for no in ["", "Doo", "Item.Ke", "Item.Keypad", "Item.Key.Red.Big", "door"] {
+            assert!(!tags.has(no), "{no}");
+        }
+        let messy = [" Door", "", "Door", ".Pickup.", "  "].map(String::from);
+        assert_eq!(clean_tags(&messy), ["Door", "Pickup"]);
+    }
+
+    #[test]
+    fn tags_are_saved_and_put_back() {
+        let mut cube = crate::testing::solid(Shape::Cuboid { size: [1.0; 3] }, Transform::IDENTITY);
+        // Written before objects had tags.
+        let text = ron::ser::to_string(&cube).unwrap();
+        assert!(!text.contains("tags"), "no tags, nothing written");
+        assert!(ron::from_str::<LevelObjectData>(&text).unwrap().tags.is_empty());
+
+        cube.tags = vec!["Pickup".into(), "Item.Key.Red".into()];
+        let back: LevelObjectData = ron::from_str(&ron::ser::to_string(&cube).unwrap()).unwrap();
+        assert_eq!(back.tags, cube.tags);
+
+        let mut app = crate::testing::test_app(60.0);
+        let id = spawn_object(app.world_mut(), &cube);
+        assert_eq!(object_data(app.world().entity(id)).unwrap().tags, cube.tags);
+        let changed = LevelObjectData { tags: vec!["Door".into(), " Door".into()], ..cube.clone() };
+        assert!(apply_object(app.world_mut(), id, &changed));
+        assert_eq!(app.world().get::<Tags>(id), Some(&Tags(vec!["Door".into()])));
+        assert!(apply_object(app.world_mut(), id, &LevelObjectData { tags: Vec::new(), ..cube }));
+        assert!(app.world().get::<Tags>(id).is_none());
     }
 
     #[test]

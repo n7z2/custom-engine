@@ -221,6 +221,39 @@ public:
     /// Removes an object until play stops.
     void destroy(Entity what) { api_->destroy(inner_, what.bits()); }
 
+    // Tags, set in the object's Details
+    /// It has `tag`, or a tag under it: "Item.Key" is true for Item.Key.Red.
+    bool has_tag(Entity of, const std::string& tag) const { return api_->has_tag(inner_, of.bits(), tag.c_str()); }
+    uint32_t tag_count(Entity of) const { return api_->tag_count(inner_, of.bits()); }
+    /// Tag number `index`, from 0 to tag_count - 1; empty if there's none.
+    std::string tag_of(Entity of, uint32_t index) const {
+        std::string tag(64, '\0');
+        uint32_t length = api_->tag_of(inner_, of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));
+        if (length >= tag.size()) {
+            tag.assign(length + 1, '\0');
+            api_->tag_of(inner_, of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));
+        }
+        tag.resize(length);
+        return tag;
+    }
+    std::vector<std::string> tags_of(Entity of) const {
+        std::vector<std::string> tags;
+        for (uint32_t i = 0, n = tag_count(of); i < n; ++i) tags.push_back(tag_of(of, i));
+        return tags;
+    }
+    /// The first object in the Outliner with `tag` (or one under it).
+    Entity find_tagged(const std::string& tag) {
+        Ps2Entity found = 0;
+        api_->find_all_tagged(inner_, tag.c_str(), &found, 1);
+        return Entity(found);
+    }
+    /// Every object with `tag` (or one under it), in the Outliner's order.
+    std::vector<Entity> find_all_tagged(const std::string& tag) {
+        std::vector<Ps2Entity> found(api_->find_all_tagged(inner_, tag.c_str(), nullptr, 0));
+        found.resize(api_->find_all_tagged(inner_, tag.c_str(), found.data(), static_cast<uint32_t>(found.size())));
+        return std::vector<Entity>(found.begin(), found.end());
+    }
+
     // Characters
     /// Walks in a direction (length 1 = full speed) until told otherwise.
     void walk(Vec3 direction) { api_->walk(inner_, detail::c(direction)); }

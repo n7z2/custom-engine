@@ -109,6 +109,44 @@ fn locked_door_ignores_the_player_but_not_events() {
 }
 
 #[test]
+fn zone_tells_every_object_with_its_tag() {
+    let zone = LevelObjectData::new("Zone", Transform::from_xyz(0.0, 1.0, 0.0), ObjectKind::Empty)
+        .with_actor(actor("EventZone", &[("tag", "\"Door\""), ("event", "\"open\"")]));
+    let tagged = |mut door: LevelObjectData, name: &str, x: f32, tag: &str| {
+        door.name = name.into();
+        door.transform.translation[0] = x;
+        door.tags = vec![tag.into()];
+        door
+    };
+    let objects = [
+        floor(),
+        player(Vec3::ZERO),
+        tagged(door(&[]), "Door", 0.0, "Door"),
+        tagged(door(&[]), "Back Door", 5.0, "Door"),
+        tagged(door(&[]), "Cupboard", -5.0, "Cupboard"),
+        zone,
+    ];
+    let mut app = app(&objects);
+    run(&mut app, 1.5);
+    assert!(position(&mut app, "Door").x > 0.4);
+    assert!(position(&mut app, "Back Door").x > 5.4);
+    assert_eq!(position(&mut app, "Cupboard").x, -5.0, "not tagged Door");
+}
+
+#[test]
+fn apartment_doors_and_things_have_tags() {
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let tagged = |tag: &str| -> Vec<String> {
+        let has = |o: &&LevelObjectData| o.tags.iter().any(|t| ps2_engine::level::tag_matches(t, tag));
+        level.objects.iter().filter(has).map(|o| o.name.clone()).collect()
+    };
+    assert_eq!(tagged("Door"), ["Bedroom Door", "Storage Door"]);
+    assert_eq!(tagged("Keypad"), ["Bedroom Keypad"]);
+    assert_eq!(tagged("Pickup"), ["Tape"]);
+    assert_eq!(tagged("Item"), ["Tape"]);
+}
+
+#[test]
 fn keypad_opens_its_door_with_the_right_code() {
     use ps2_engine::widget::{WidgetEvent, WidgetFile, WidgetPlugin, WidgetSays};
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
