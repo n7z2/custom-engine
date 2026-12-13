@@ -1,29 +1,42 @@
 # Roadmap
 
-The goal is in [FEATURE_COMPLETE.md](FEATURE_COMPLETE.md). Each area has its own
-plan with numbered steps:
+The goal: an open-source engine for making AA games in C++ with an editor that works
+like Unreal Engine 5.8 (rules 14 and 15), keeping its PS2 look (rule 6). The first
+game it must make is the 10-minute one in [FEATURE_COMPLETE.md](FEATURE_COMPLETE.md).
 
-| Area | Where it stands |
-|---|---|
-| [Sound](roadmap/SOUND.md) | step 1 done, echo zones |
-| [Player and interaction](roadmap/PLAYER.md) | walking, flashlight, using things |
-| [Events and story](roadmap/EVENTS.md) | zones and events |
-| [Widgets and screen effects](roadmap/UI.md) | the designer and widget files are being replaced by widgets built from code |
-| [C++ game code](roadmap/CPP.md) | test level classes in C++; every function next |
-| [Game code](roadmap/GAME_CODE.md) | actors, events, timers, tags, ray casts, the player's look, attaching, bounds and box overlaps; collision volumes next |
-| [Characters and enemies](roadmap/ENEMIES.md) | one that follows you unseen |
-| [Cameras and video](roadmap/CAMERAS.md) | security cameras on TVs, VHS look |
-| [Cutscenes and story scenes](roadmap/CINEMATICS.md) | nothing yet |
-| [Rendering](roadmap/RENDERING.md) | light and PS2 look |
-| [Editor](roadmap/EDITOR.md) | select several, hide, undo, autosave; prefabs started |
-| [Object settings](roadmap/OBJECTS.md) | physics, collision, material, shape |
-| [World building](roadmap/WORLD.md) | shapes, sky, clouds, weather, particles |
-| [A finished game](roadmap/SHIPPING.md) | nothing yet |
+How the work is split, as in many studios using Unreal:
+- **Made in Blender and imported finished:** models, animations, shape keys, effects
+  as pictures in frames or animated meshes (see [Editor](roadmap/EDITOR.md), "Left to
+  Blender", and [blender_guide.md](blender_guide.md)).
+- **Put together in the editor:** levels, lights, sounds, volumes, prefabs, scenes.
+- **Written as game code in C++:** every mechanic (rule 13), from the engine's
+  general building blocks (rule 14).
+
+Each area has its own plan with numbered steps; a step's done items say what there
+is, its open items what comes next.
+
+| Area | What it is (in Unreal) | Where it stands |
+|---|---|---|
+| [Editor](roadmap/EDITOR.md) | the Unreal Editor: viewport, Outliner, Details, World Settings, Content Browser, Play In Editor, Project Settings | Outliner, Details, Content Browser, Sequencer, undo, autosave, prefabs; the viewport toolbar as Unreal's next |
+| [Object settings](roadmap/OBJECTS.md) | what Details sets on an actor: physics, collision, materials, components | physics, collision on and off, material, shape, tags, one class |
+| [World building](roadmap/WORLD.md) | Place Actors: shapes, sky, weather, particles, volumes, landscape | shapes, sky, clouds, weather, particles, sound zones |
+| [Rendering](roadmap/RENDERING.md) | lights, the bake, the look, big levels | baked lights, flashlight, the PS2 look |
+| [Game code](roadmap/GAME_CODE.md) | what C++ classes call: `AActor`, `UGameplayStatics`, traces, overlaps, input | actors, events, timers, tags, ray casts, the player's look, attaching, bounds and box overlaps; collision volumes next |
+| [C++ game code](roadmap/CPP.md) | a project's C++ module, Live Coding | the Apartment's classes in C++; a DLL with hot reload later |
+| [Widgets and screen effects](roadmap/UI.md) | UMG built from C++, post-process materials | being rebuilt to be made from code |
+| [Player and interaction](roadmap/PLAYER.md) | the player character and what it does (game code) | walking, flashlight, E by tag, picking up |
+| [Characters and enemies](roadmap/ENEMIES.md) | Character, animation states, navigation, AI senses | one that follows you unseen |
+| [Sound](roadmap/SOUND.md) | Sound Waves, attenuation, Audio Volumes, mixes | placed sounds, falloff, walls, footsteps, echo and ambience zones |
+| [Events and story](roadmap/EVENTS.md) | triggers and level scripting, without code | zones and events |
+| [Cameras and video](roadmap/CAMERAS.md) | cameras, render targets, media on TVs | security cameras on TVs, VHS look, video |
+| [Cutscenes and story scenes](roadmap/CINEMATICS.md) | Sequencer, cinematic cameras, dialogue | object and bone tracks |
+| [A finished game](roadmap/SHIPPING.md) | menus, saving, packaging | nothing yet |
 
 ## Next up
 
 In this order. Each line is one or two sessions and gets a place in the Apartment
-level. Tick it here and in its plan.
+level (or, for the editor, is checked by eye next to Unreal, rule 15). Tick it here
+and in its plan.
 
 A line that names a mechanic (pick up, inventory, keys, chase) is done in two parts
 (rule 13): the general engine functions it needs, in Rust and C++, then the mechanic
@@ -37,23 +50,40 @@ itself written in `test_level/` from them. The mechanic never goes in the engine
 6. [x] Test level in its own folder (rule 9): `test_level/` with its code and assets; engine and editor without any mention of it
 7. [x] C++ 1 (rule 11): the test level's classes in C++, calling the Rust engine
 8. [x] Game code, tags and looking: tags, ray casts, the player's look; then E taken out of the engine (rule 13): no more engine E → `interact`, `Actor::interact` / `prompt`, or built-in prompt and crosshair. The Apartment's E, prompt and crosshair written in C++ from `look_ray`, tags, events and a screen widget ([Game code](roadmap/GAME_CODE.md) 1 and 3); tags done
-9. [ ] Collision volumes: box, sphere and capsule volumes on any object (set in Details or added from code) that block nothing and tell its class when something enters and leaves (`on_overlap_begin` / `on_overlap_end`), with what's inside them asked from code; in Rust and C++ (Unreal: Box and Sphere Collision components, `OnComponentBeginOverlap`, `GetOverlappingActors`). Then the Apartment uses them: `EventZone` and the doors' "someone's in the way" from a volume ([Game code](roadmap/GAME_CODE.md) 3)
-10. [ ] Widgets from code (replaces the widget designer and `.widget.ron` files): game code builds its interface from elements (text, box, image, button, lists, anchors and alignment) and changes them while playing, over the player's view, on a panel in the level, on a camera's picture; in Rust and C++ (Unreal: building UMG/Slate widgets in C++). The Widget Designer, widget files and their loading removed; the Apartment's crosshair and prompt, keypad, camcorder, CCTV, notice, battery and options rebuilt in C++ ([Widgets](roadmap/UI.md) 1 to 4)
-11. [ ] Mechanics out of the engine (rule 13): the flashlight becomes an Apartment class, from general functions (a light attached to the view, `set_light`); the gameplay keys the engine reads itself (WASD, Shift, Space, V, F, E on placed widgets) come from input actions the game sets ([Game code](roadmap/GAME_CODE.md) 4)
-12. [ ] Screen effects ([Widgets](roadmap/UI.md) 5): post-process shaders; then the VHS look rebuilt in `test_level/` and `render/vhs.rs` removed
-13. [ ] C++ 2: every function so far in C++ (spawn, sound settings, VHS, widgets)
-14. [ ] Game code 1 to 3, the rest: prefabs from code, timers and sequences, forces, hit callbacks, each in Rust and C++
-15. [ ] C++ 3: the game as a DLL, hot reload
-16. [ ] Player 2: the engine functions for holding and showing things (item data files, a 3D object in a widget; `attach`, `bounds_of`, `overlap_box` done); then inspect, inventory and keys written in the Apartment from them (picking up and putting down done)
-17. [ ] Events 1 and 2: more events, conditions
-18. [x] Editor 2 and 7: select several, hide, warning before losing work
-19. [x] Object settings 1 to 5, World building 1 to 5: first version
-20. [ ] Enemies 1 and 2: animation, finding the way (engine: animation from code, navigation mesh, `walk_to` around obstacles)
-21. [ ] Sound 4 and 5: music, stingers, noise (engine: music, `make_noise` and hearing; the monster that listens is the Apartment's)
-22. [ ] Enemies 3 and 4: senses in the engine (view cone, light at a point); search, chase and getting caught written in the Apartment's Stalker
-23. [ ] A finished game 1 to 3: engine pause, level loading, saving values, the build; the Apartment's menus and what it saves written in the game
+9. [x] Editor: select several, hide, warning before losing work ([Editor](roadmap/EDITOR.md) 3 and 13)
+10. [x] Object settings 1 to 5, World building 1 to 5: first version
+11. [ ] Editor, the viewport toolbar as Unreal 5.8's ([Editor](roadmap/EDITOR.md) 2): view mode dropdown with radio buttons (Lit, Unlit, Wireframe, Lit Wireframe, Lighting Only, Light Complexity, Collision, Baked Lighting); snapping toggles for move, rotate and scale, each with a dropdown of steps; Perspective / Top / Front / Side views; Show flags; camera speed; Game View (G). World / Local and the gizmo buttons move into it
+12. [ ] Editor, Content Browser file work ([Editor](roadmap/EDITOR.md) 6): delete with Unreal's "used by" check (force delete, replace references), rename, duplicate, move by dragging into folders, levels and prefabs updated; Unreal's right-click menus
+13. [ ] Collision volumes: box, sphere and capsule volumes on any object (set in Details or added from code) that block nothing and tell its class when something enters and leaves (`on_overlap_begin` / `on_overlap_end`), with what's inside them asked from code; in Rust and C++ (Unreal: Box and Sphere Collision components, `OnComponentBeginOverlap`, `GetOverlappingActors`). Then the Apartment uses them: `EventZone` and the doors' "someone's in the way" from a volume ([Game code](roadmap/GAME_CODE.md) 3)
+14. [ ] Widgets from code (replaces the widget designer and `.widget.ron` files): game code builds its interface from elements (text, box, image, button, lists, anchors and alignment) and changes them while playing, over the player's view, on a panel in the level, on a camera's picture; in Rust and C++ (Unreal: building UMG/Slate widgets in C++). The Widget Designer, widget files and their loading removed; the Apartment's crosshair and prompt, keypad, camcorder, CCTV, notice, battery and options rebuilt in C++ ([Widgets](roadmap/UI.md) 1 to 4)
+15. [ ] Editor, layout as Unreal 5.8's ([Editor](roadmap/EDITOR.md) 1 and 5): tabs that dock, float and close; the Window menu; Unreal's default layout (Outliner top right, Details below, World Settings as its own tab); the menu bar, main toolbar and status bar as Unreal's; toasts instead of status-bar lines
+16. [ ] Mechanics out of the engine (rule 13): the flashlight becomes an Apartment class, from general functions (a light attached to the view, `set_light`); the gameplay keys the engine reads itself (WASD, Shift, Space, V, F, E on placed widgets) come from input actions the game sets ([Game code](roadmap/GAME_CODE.md) 4)
+17. [ ] Editor, Details as Unreal 5.8's ([Editor](roadmap/EDITOR.md) 4): Transform section with locked scale and Mobility, right-click copy and paste, dragging on names, units, asset pickers with thumbnails and "use selected", object pickers with an eyedropper (no typed names), colour picker, arrays, greyed-out fields, tooltips from C++ comments, "show only modified", favourites
+18. [ ] Screen effects ([Widgets](roadmap/UI.md) 5): post-process shaders; then the VHS look rebuilt in `test_level/` and `render/vhs.rs` removed
+19. [ ] Editor, Project Settings and Editor Preferences windows ([Editor](roadmap/EDITOR.md) 10): the game's name, start level, input actions and their keys, collision channels, rendering, sound groups; keyboard shortcuts, camera and mouse, autosave, interface size
+20. [ ] C++ 2: every function so far in C++ (spawn, sound settings, VHS, widgets)
+21. [ ] Game code 1 to 3, the rest: prefabs from code, timers and sequences, forces, hit callbacks, each in Rust and C++
+22. [ ] C++ 3 and 4: the game as a DLL, hot reload (Unreal's Live Coding), **Tools > New C++ Class**, the C++ Classes folder in the Content Browser, building from the toolbar
+23. [ ] Editor, Play In Editor as Unreal's ([Editor](roadmap/EDITOR.md) 9): play options (selected viewport, new window, standalone, Simulate), pause and step, Eject (F8), Play From Here, keep changes made while playing
+24. [ ] Player 2: the engine functions for holding and showing things (item data files, a 3D object in a widget; `attach`, `bounds_of`, `overlap_box` done); then inspect, inventory and keys written in the Apartment from them (picking up and putting down done)
+25. [ ] Editor, assets from Blender ([Editor](roadmap/EDITOR.md) 7): import settings per file, Import and Reimport, reimport when a file changes, model, texture, sound and animation windows; the [Blender guide](blender_guide.md) updated (rule 10)
+26. [ ] Events 1 and 2: more events, conditions
+27. [ ] World, light and rules as Unreal 5's ([World building](roadmap/WORLD.md) 2, [Editor](roadmap/EDITOR.md) 5, [Game code](roadmap/GAME_CODE.md) 5): Directional Light, Sky Light and height fog as placed objects, post-process volumes; World Settings for the game mode, gravity and Kill Z
+28. [ ] Object settings, components and collision presets ([Object settings](roadmap/OBJECTS.md) 2 and 6): several components on one object, added with + Add in Details; collision presets and channels as Unreal's; simple collision shapes from Blender
+29. [ ] Enemies 1 and 2: animation, finding the way (engine: animation states from code, navigation mesh, `walk_to` around obstacles)
+30. [ ] Sound 4 and 5: music, stingers, noise (engine: music, `make_noise` and hearing; the monster that listens is the Apartment's)
+31. [ ] Enemies 3 and 4: senses in the engine (view cone, light at a point); search, chase and getting caught written in the Apartment's Stalker
+32. [ ] Editor, logs and performance ([Editor](roadmap/EDITOR.md) 11): Output Log, console commands, stats over the viewport, a profiler, Message Log
+33. [ ] A finished game 1 to 3: engine pause, level loading, saving values, the build (Platforms > Package Project); the Apartment's menus and what it saves written in the game
 
-Everything else in the plans comes after that, or when a game needs it.
+After that, roughly in this order, each when a game needs it: prefabs that update
+their placed copies ([Editor](roadmap/EDITOR.md) 8); Outliner columns and attaching
+by drag (3); the Place Actors panel ([World building](roadmap/WORLD.md) 8); level
+streaming and sub-levels ([Rendering](roadmap/RENDERING.md) 5); cutscenes, split
+screen, dialogue and action scenes ([Cutscenes](roadmap/CINEMATICS.md)); Landscape and
+Foliage modes ([World building](roadmap/WORLD.md) 6); quality settings for players
+([Rendering](roadmap/RENDERING.md) 6); version control in the editor; everything else
+left unticked in the plans.
 
 The older, more technical list by phase (stencil shadows, additive animation, lock-on
 and so on) is in git: `git show 7c7a62e:docs/ROADMAP.md`.

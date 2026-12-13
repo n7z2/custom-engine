@@ -23,7 +23,11 @@ in the [manual](../manual/README.md).
 - [ ] Hot reload: rebuild while the editor runs, classes update (Unreal Live Coding)
 ## 4. Comfort
 - [ ] Field tooltips in Details from the C++ comments
-- [ ] Editor: "New C++ class" makes the `.h` and `.cpp`, "Open in Visual Studio / VS Code"
+- [ ] Editor: **Tools > New C++ Class** makes the `.h` and `.cpp` from a parent class,
+      "Open in Visual Studio / VS Code", as in Unreal
+- [ ] A "C++ Classes" folder in the Content Browser: the game's classes, dragged into
+      the level like assets
+- [ ] Build the game's C++ from the editor's toolbar, errors in the Output Log
 - [ ] Debugging guide: breakpoints in C++ with Visual Studio attached to the editor
 - [ ] Your own data shared between classes (a game's health or inventory, written
       in the game, rule 13)

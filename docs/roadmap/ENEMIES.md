@@ -5,6 +5,9 @@ Goal: something that hunts you believably.
 ## 1. Animated characters
 - [x] Mixamo models play their clips
 - [ ] Idle, walk, run blended by speed
+- [ ] Animation states, like Unreal's Animation Blueprint state machine but set up as
+      data and driven from game code: which clip plays in which state, blend times.
+      The clips themselves are made in Blender
 - [ ] One-off animations from code and events: attack, open door
 - [ ] Footsteps at the moment the foot lands
 - [ ] Face animation: shape keys made in Blender (blinks, expressions) imported and played

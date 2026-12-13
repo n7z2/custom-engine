@@ -10,9 +10,12 @@ camera, with which sound. Face and lip-sync animation itself is in
 [ENEMIES.md](ENEMIES.md) step 1.
 
 ## 1. Sequences (like Unreal's Sequencer)
-- [ ] Sequence assets: a timeline with tracks, saved as `.sequence.ron`
+- [x] Sequence assets: a timeline with tracks for objects and bones, saved as
+      `.sequence.ron` (`anim/sequence.rs`); more kinds of tracks below
 - [ ] Tracks: camera cuts, object moves, animations, sounds, subtitles, events
-- [ ] Sequence editor in the editor: scrub, play, keyframes
+- [x] Sequence editor in the editor: scrub, play, keyframes ([EDITOR.md](EDITOR.md) 12)
+- [ ] Sequencer as Unreal's: tracks added with **+ Track**, keys on a timeline you
+      can drag, a curve editor, folders of tracks, a camera cut track
 - [ ] Play from game code and events, skip, wait until done
 - [ ] Animations blended in and out where a sequence starts and ends
 ## 2. Cinematic cameras

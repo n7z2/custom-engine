@@ -201,3 +201,31 @@ showing digits needs `SetText` on a widget, not a keypad feature.
 - Its manual entry names the Unreal and Unity equivalents (rule 8), so people coming
   from them find it.
 - If no big engine has such a function, that's a sign it belongs in game code.
+
+## 15. The editor works like Unreal Engine 5.8
+
+The editor's look and use follow Unreal Engine 5.8, so anyone who knows Unreal
+finds their way at once: the same panels and where they sit, the same names, the
+same buttons and menus in the same places, the same shortcuts, the same way of
+choosing options. Rule 14 is about what the engine *does*; this rule is about how
+the editor *looks and feels*.
+
+- **Copy the layout and the controls.** Menu bar, main toolbar, a viewport with its
+  own toolbar along its top, Outliner, Details, World Settings as its own tab, the
+  Content Drawer at the bottom (Ctrl+Space), panels that dock as tabs, a status bar.
+  Options are shown the way Unreal shows them: a dropdown with radio buttons where
+  one is chosen (view mode Lit / Unlit / Wireframe, Perspective / Top / Front), check
+  boxes where several can be on (show flags), a toggle with a dropdown of values
+  next to it (snapping: on or off, and its step).
+- **Same names and shortcuts:** W / E / R, F to focus, G for game view, End to the
+  floor, Ctrl+D, F2, Ctrl+Space, Alt+drag to duplicate, Ctrl+1..9 camera bookmarks,
+  F8 to eject while playing. A name only differs where ours means something else.
+- **Before building or changing a part of the editor,** look at how Unreal 5.8 does
+  it (its documentation, or the editor itself) and describe it in the roadmap item
+  first. If unsure what 5.8 does exactly, say so and ask; don't invent.
+- **Units stay metres and degrees** (1 unit = 1 m, Unreal uses centimetres); snap
+  steps and fields show units (`0.5 m`, `15°`).
+- **Where we deliberately differ,** say so in [EDITOR.md](roadmap/EDITOR.md): the
+  game-resolution viewport (rule 6), and anything Unreal does with tools we leave
+  to Blender (modelling, animation, effects authoring: see EDITOR.md, "Left to Blender").
+- Each part checked by eye next to how Unreal does it (rule 5).

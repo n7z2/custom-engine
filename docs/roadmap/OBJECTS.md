@@ -1,12 +1,17 @@
 # Object settings (Details)
 
 Goal: click anything in the level and change everything about it without code, as in
-Unreal's Details. Each setting also works on several objects at once, can be undone and
-is saved with the level.
+Unreal's Details (rule 15). Each setting also works on several objects at once, can
+be undone and is saved with the level. How the panel itself works is in
+[EDITOR.md](EDITOR.md) 4.
 
 How it's built: `crates/editor/src/details.rs` edits a copy of the object's
 `LevelObjectData`. A new setting is a field there, a widget in Details and a name in
 `copy_changes_to`.
+
+What there is: every object has one kind (a shape, a model, a light, a sound, a
+camera…), a transform, physics, material, rendering switches, footsteps, tags and
+one class from game code.
 
 ## 1. Physics
 - [x] Simulate physics: falls and can be pushed while playing
@@ -14,49 +19,74 @@ How it's built: `crates/editor/src/details.rs` edits a copy of the object's
 - [x] Can't move or turn along chosen directions
 - [x] A push at the start; hang still until touched
 - [x] Sound when it hits something
+- [ ] Physical materials as files (friction, bounciness, footsteps, hit sounds),
+      chosen per object or per part, as Unreal's Physical Materials
 - [ ] Choose where its centre of mass is
-- [ ] Hinges, ropes and springs: swinging lamps, chains
-- [ ] Breaks into pieces when hit hard enough
+- [ ] Constraints: hinges, ropes, springs, sliders, joined between two objects or an
+      object and the world (Unreal's Physics Constraint): swinging lamps, chains, doors
+      that swing when pushed
+- [ ] Breaks into pieces made in Blender when hit hard enough
 - [ ] Wind and push zones; water things float in
+- [ ] Sleep and wake settings; continuous collision for fast things
 
 ## 2. Collision
 - [x] Solid or not
 - [x] Invisible walls (Hidden in game)
-- [ ] Simple shapes instead of the exact mesh: box, ball, capsule
-- [ ] Who it stops: player, enemies, things, sight
-- [ ] Show collision in the viewport
+- [ ] Simple shapes instead of the exact mesh: box, ball, capsule, convex hulls
+      (made on import, or from Blender's `UCX_` parts as in Unreal)
+- [ ] Collision presets as Unreal's: BlockAll, OverlapAll, NoCollision, Pawn,
+      PhysicsActor, Trigger, Custom; channels (player, enemies, things, sight,
+      camera) each Block, Overlap or Ignore; channels and presets named in Project
+      Settings
+- [ ] Generate overlap events on and off ([Game code](GAME_CODE.md) 3, collision volumes)
+- [ ] Show collision in the viewport (Collision view mode, [EDITOR.md](EDITOR.md) 2)
+- [ ] Camera collision: what the third-person camera doesn't go through
 
 ## 3. Material
 - [x] Colour, see-through, texture, tiling, glow, moving textures
 - [x] Drag a texture from the Content Browser onto an object
-- [ ] One material for each part of a model
-- [ ] Materials saved as files, used by many objects
+- [ ] One material for each part of a model (Unreal's material slots)
+- [ ] Materials saved as files, used by many objects, with instances that change a
+      few values (Unreal's Material Instances)
 - [ ] Animated textures (frames), reflections the PS2 way
 - [ ] Cut-out edges for leaves and fences
+- [ ] Changed from code while playing: a value or a texture (`set_material_value`)
 
 ## 4. Rendering
 - [x] Static, blob shadow, hidden in game
-- [ ] Only show within a distance; simpler model far away
+- [ ] Visible on and off; hidden in the game, shown in the editor (exists), only
+      in reflections
+- [ ] Only show within a distance; simpler models far away (levels of detail made in
+      Blender, switched by distance)
 - [ ] Two-sided
-- [ ] Draw outlines or highlight when looked at
+- [ ] Draw outlines or highlight when looked at (custom depth, the PS2 way)
+- [ ] Casts a shadow or not, receives the bake or not, its own bake quality
 
 ## 5. Shape
 - [x] Change size, kind and steps of a shape after placing it
 - [ ] Round edges, more or fewer sides
-- [ ] Join and cut shapes
+- [ ] Join and cut shapes (blocking out only; finished models come from Blender)
 
-## 6. Behaviour without code
+## 6. Components and behaviour
+Unreal builds an actor from components (a mesh, a light, a sound, a collision box)
+and runs its logic in the actor's class. Here an object has one kind and one class;
+this step brings components.
 - [x] Actor class and its settings
-- [ ] Several behaviours on one object
-- [ ] Ready-made: spin, float up and down, move between points, open and close
-- [ ] Can be picked up, inspected, thrown
-- [ ] Tags, to find objects by and to choose what E does (the Details side of
+- [x] Tags, to find objects by and to choose what E does (the Details side of
       [GAME_CODE.md](GAME_CODE.md) 1)
-- [ ] Attach to another object, or to a bone
+- [ ] Components: one object holds several things (a model, a light, a sound,
+      collision volumes, particles), each with its own place relative to the object,
+      added with **+ Add** at the top of Details, as in Unreal
+- [ ] Components made by game code from C++, shown in Details
+- [ ] Several classes on one object (Unreal's Actor Components with logic)
+- [ ] Ready-made classes in the game's Custom Scripts: spin, float up and down,
+      move between points, open and close (game code, rule 13, offered as examples)
+- [ ] Attach to another object, or to a bone or socket, in Details and by dragging in
+      the Outliner
+- [ ] Mobility: Static (baked, can't move), Movable
 
 ## 7. The panel
+The panel's own features (copy and paste, favourites, pickers) are in
+[EDITOR.md](EDITOR.md) 4.
 - [x] Search, back to the default per setting
 - [x] Several objects at once
-- [ ] Copy and paste settings between objects
-- [ ] Remember which sections are folded
-- [ ] Favourite settings on top

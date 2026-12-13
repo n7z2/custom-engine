@@ -69,9 +69,13 @@ does, notes) are written by the game from these, never added to the engine.
 - [x] `key_pressed(key)`, `key_just_pressed(key)`
 - [ ] Actions instead of keys: `ctx.action("Use")`, `ctx.axis("Move")`, keys and
       gamepad set in one place and changeable in the options menu (Unity Input System,
-      Unreal Enhanced Input)
+      Unreal Enhanced Input); the actions and their keys edited in Project Settings
+      ([EDITOR.md](EDITOR.md) 10)
+- [ ] Gamepads: buttons, sticks, rumble
 - [ ] Mouse: `ctx.look_delta()`, holding the cursor free for puzzles
 ## 5. Player and camera
+- [ ] Game mode as Unreal's: a class per level (chosen in World Settings) that holds
+      the rules, which class is the player and which shows the HUD
 - [ ] `ctx.freeze_player(bool)`, `ctx.teleport(e, at)`
 - [ ] Camera: `shake(strength, seconds)`, `look_at(e, seconds)`, `set_fov`,
       switching to a placed camera and back (`SetViewTargetWithBlend`)

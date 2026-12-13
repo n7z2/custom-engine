@@ -1,28 +1,115 @@
 # Editor
 
-Goal: building a level is as quick as in Unreal, and pleasant for hours. How to use
-it: [README, Editor](../../README.md#editor).
+Goal: an editor that works like Unreal Engine 5.8 (rule 15), so building a level is
+as quick as in Unreal and pleasant for hours, and anyone who knows Unreal finds
+their way. How to use it today: [README, Editor](../../README.md#editor).
 
-| Unreal | Here |
-|---|---|
-| Outliner with folders | Outliner |
-| Content Browser / Drawer | Content Browser, Ctrl+Space |
-| Static Mesh, Sound Wave, Texture | files in `assets/` |
-| Blueprint with several components | Prefab (`.prefab.ron`): objects with all their settings |
-| Details | Details |
-| Sequencer | Sequencer |
-| Editor Utility, Plugins | not planned; add a panel in `crates/editor` |
+What there is today: a menu bar (File, Edit, Add, Build, Sound, Help), a toolbar
+(Play, move / rotate / scale, World / Local, Snap, Add, Bake lighting), the Outliner
+on the left, Details or World Settings on the right, the Content Browser and
+Sequencer as tabs at the bottom, and a viewport showing the game's own 960×672
+picture with Unreal's right-mouse fly camera.
 
-## 1. Look and feel
+| Unreal 5.8 | Here | Plan |
+|---|---|---|
+| Level viewport and its toolbar | viewport; snapping on the main toolbar | 2 |
+| View modes (Lit, Unlit, Wireframe…), Show flags | none yet | 2 |
+| Outliner | Outliner, on the left | 3 |
+| Details | Details, on the right | 4 and [Object settings](OBJECTS.md) |
+| World Settings tab | World Settings, where Details is when nothing is selected | 5 |
+| Content Browser / Content Drawer | Content Browser tab, Ctrl+Space | 6 |
+| Asset editors (Static Mesh, Texture, Sound Wave) | pictures and sounds in the Content Browser | 7 |
+| Blueprint with components | Prefab (`.prefab.ron`); components to come ([Object settings](OBJECTS.md) 6) | 8 |
+| Play In Editor | Play / Stop in the toolbar | 9 |
+| Project Settings, Editor Preferences | none yet | 10 |
+| Output Log, console, stats, Insights | log lines in the status bar | 11 |
+| Sequencer | Sequencer tab | 12 and [Cutscenes](CINEMATICS.md) |
+| Landscape, Foliage modes | none yet | [World building](WORLD.md) 6 |
+| Editor Utility widgets, plugins | add a panel in `crates/editor` | 13 |
+
+## Left to Blender
+
+Like many small studios using Unreal, we make assets outside the engine and import
+them finished. The editor does **not** get: modelling (Unreal's Modeling Mode),
+sculpting, UV and texture painting, rigging, animation authoring (Control Rig
+keyframing), or an effects graph like Niagara. Models, animations, shape keys and
+effects such as flipbook pictures or animated meshes come from Blender (guide:
+[blender_guide.md](../blender_guide.md)). The editor arranges them, sets them up,
+and game code (C++) gives them their logic. Blocking-out shapes, the Sequencer and
+simple particle emitters stay, because levels and scenes are put together here.
+
+## 1. Layout and look
 - [x] One theme: font, icons, a colour per kind of thing
 - [x] Pictures of the whole window from a terminal (`--ui-screenshot`)
 - [x] Panels fold away (Ctrl+Space)
+- [ ] Unreal's default layout: Outliner top right, Details below it, World Settings
+      as a tab beside Details, Content Drawer from the bottom, viewport filling the rest
+- [ ] Panels are tabs that can be dragged, docked, floated and closed; the **Window**
+      menu opens them again; **Window > Load Layout** with "Default Editor Layout";
+      the layout is remembered between sessions
+- [ ] Menu bar as Unreal's: File, Edit, Window, Tools, Build, Select, Actor, Help
+      (Add moves to the toolbar's Quick Add button, Sound into Window and Tools)
+- [ ] Main toolbar as Unreal's: Save, mode selector (Selection, Landscape, Foliage),
+      Quick Add (+), C++ classes menu, Cinematics menu, the Play group (Play, its
+      options dropdown, Stop, Pause, Eject), Platforms (build the game)
+- [ ] Status bar as Unreal's: Content Drawer button, Output Log, a console line
+      (`Cmd`), what's being saved or built, version control state
 - [ ] Remember panel sizes, open folders and the camera per level
-- [ ] Panels you can drag and dock
-- [ ] Settings window: text size, mouse speed, key bindings
-- [ ] Messages that fade instead of a line in the status bar
+- [ ] Notifications as Unreal's toasts in the corner: fade away, with a progress bar
+      for long work (baking light) and buttons ("Undo", "Show in Content Browser")
+- [ ] Interface size (DPI scale) and the theme's colours in Editor Preferences
+- [ ] Tooltips on every button with its shortcut, as Unreal's
 
-## 2. Outliner
+## 2. Viewport
+What there is: move, rotate and scale with a gizmo (W / E / R), world or local,
+snapping on and off with fixed steps (0.5 m, 15°, 0.25), the fly camera, focus (F),
+selecting by clicking or a box, dropping to the floor (End), dragging models,
+prefabs and textures in.
+
+**The viewport toolbar** (along the viewport's top, as in Unreal 5.8):
+- [ ] **View mode** dropdown with radio buttons: Lit, Unlit, Wireframe, Lit
+      Wireframe, Lighting Only, Light Complexity (how many lights reach a surface),
+      Collision (what's solid, coloured by who it stops), Vertex Colours, Baked
+      Lighting (the bake alone); shortcuts Alt+2 to Alt+8 as Unreal's
+- [ ] **Snapping**, each a toggle with a dropdown of steps beside it, chosen with
+      radio buttons and shown on the button: move (0.01, 0.05, 0.1, 0.25, 0.5, 1, 5,
+      10 m), rotate (1, 5, 10, 15, 30, 45, 90°), scale (0.0625, 0.125, 0.25, 0.5, 1),
+      and a custom step; remembered with the editor settings. Snapping to surfaces
+      (rotate to the surface, offset from it) as its own toggle
+- [ ] **Perspective** dropdown with radio buttons: Perspective, Top, Bottom, Left,
+      Right, Front, Back (orthographic, with a grid in metres), and the field of view
+- [ ] **Show** dropdown with check boxes (Unreal's show flags): grid, icons of lights
+      and sounds, collision, volumes and zones, sound ranges, navigation, fog,
+      particles, sky, weather, bounds, selection outline, the game's own HUD; a
+      "Use defaults" button
+- [ ] **Camera speed** dropdown: a slider from 1 to 8 and a multiplier, also changed
+      with the mouse wheel while flying, as Unreal's
+- [ ] **Options** (Unreal's hamburger menu): Realtime on and off, show FPS and stats,
+      Game View (G: hides icons and gizmos), Immersive (F11), high-resolution
+      screenshot, viewport layouts (one, two, three or four viewports), maximise
+- [ ] World / Local and the gizmo buttons move from the main toolbar into the
+      viewport toolbar, as in Unreal 5.8
+
+**Working in the viewport:**
+- [x] Move, rotate, scale, snapping, fly camera, focus (F)
+- [x] Duplicate (Ctrl+D)
+- [x] See the object while dragging it in
+- [x] Drop to the floor (End)
+- [x] Drag a texture onto a wall
+- [ ] Alt+drag duplicates; copy and paste (Ctrl+C / Ctrl+V) also between levels
+- [ ] Turn a dragged object to face out of a wall
+- [ ] Vertex snapping (hold V), pivot moved for a while (Alt+middle-drag)
+- [ ] Right-click menu on objects as Unreal's: Edit, Select (all of this kind, all
+      with this material), Transform (snap to floor, mirror), Pivot, Group (Ctrl+G),
+      Attach To, Convert to prefab, Play From Here, Browse to Asset (Ctrl+B)
+- [ ] Camera bookmarks: Ctrl+1..9 saves, 1..9 jumps back, kept with the level
+- [ ] Pilot an object (a camera or light): the view becomes its, moving the view moves it
+- [ ] Measure distances (middle-drag in an orthographic view)
+- [ ] Grid on the floor, with its size following the move snap
+- [ ] Lock an object's movement (it can't be moved by accident)
+- [ ] Highlight what's under the mouse; outline the selection as Unreal's
+
+## 3. Outliner
 - [x] Folders in folders: create, rename, drag into, remove
 - [x] Undo puts things back where they were in the list
 - [x] Icons, counts, rename with F2 or double-click, right-click menu
@@ -30,60 +117,151 @@ it: [README, Editor](../../README.md#editor).
 - [x] Sort loose objects into folders by kind
 - [x] Select several (Ctrl, Shift, a box in the viewport) and move or edit them together
 - [x] Hide and lock objects while editing, for example the ceiling
+- [ ] Columns as Unreal's: visibility (eye), lock, label, type; sortable; pin
+      objects to keep them on top
+- [ ] Attach by dragging one object onto another (parent and child), shown as a tree
+- [ ] Filters: only lights, only sounds, only what has a class, only selected
 - [ ] Drag to change the order
+- [ ] Several levels at once (sub-levels), each with its own list (with
+      [Rendering](RENDERING.md) 5)
 
-## 3. Content Browser
+## 4. Details
+What can be set on an object has its own plan: [Object settings](OBJECTS.md). This
+part is about the panel itself, as Unreal's Details.
+- [x] Sections, name, sound picker, fields of game classes
+- [x] Material: texture, tint, tiling, glow
+- [x] Reset any value to its default
+- [x] Search
+- [x] Several objects at once
+- [ ] Unreal's Transform section: Location, Rotation, Scale with a lock for keeping
+      the scale's proportions, each with a reset arrow; Mobility (Static, Movable)
+- [ ] Right-click on any value: Copy, Paste, Reset; on a section: copy all of it
+- [ ] Drag on a field's name to change it (as Unreal's sliders); sums typed into
+      number fields (`2*1.5`); units shown (m, °, kg, s)
+- [ ] Asset pickers as Unreal's: a thumbnail, a dropdown with search, "Use selected
+      asset from Content Browser" and "Browse to" buttons
+- [ ] Object pickers for fields that name another object: a dropdown of the level's
+      objects and an eyedropper to click one in the viewport (no typed names)
+- [ ] Colour picker as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent colours
+- [ ] Lists in classes (arrays): add, remove, reorder entries
+- [ ] Fields greyed out when they don't apply (Unreal's edit conditions), tooltips
+      from the C++ comments
+- [ ] "Show only modified" filter, favourite settings on top (star)
+- [ ] Remember which sections are folded
+- [ ] A component list at the top, as Unreal's, once objects have components
+      ([Object settings](OBJECTS.md) 6)
+- [ ] Property Matrix: several objects' settings side by side in a table
+
+## 5. World Settings
+What there is: ambient light, sun colour and direction, fog, colour levels, dither,
+and screen widgets, shown where Details is when nothing is selected.
+- [ ] Its own tab beside Details (**Window > World Settings**), as Unreal's
+- [ ] Game Mode section: which class is the player, which runs the HUD and the rules
+      of this level (game code, rule 13), a default per project in Project Settings
+- [ ] World section: gravity, Kill Z (below which things are destroyed or the player
+      dies), time dilation
+- [ ] Lighting section: settings of the bake (bounces, quality, shadow softness)
+- [ ] The sun, sky light, fog and look move into objects placed in the level, as
+      Unreal 5's Directional Light, Sky Light, Exponential Height Fog and Post Process
+      Volume ([World building](WORLD.md) 2 and 7); World Settings keeps the level-wide rules
+- [ ] An Environment Light Mixer window: the sun, sky and fog of the level together
+
+## 6. Content Browser
+What there is: pictures of models, prefabs and textures, waveforms of sounds, a
+folder tree, path, search, kinds to show, picture size, dragging into the level, new
+files showing up when the window comes back, New folder.
 - [x] Pictures of models, prefabs and textures; waveform and length of sounds
 - [x] Folder tree, path on top, search, only one kind, size of the pictures
 - [x] Drag into the level, onto the surface under the mouse
 - [x] New files show up when you come back to the window
-- [ ] Import by dropping files on the window
-- [ ] Delete and duplicate files, with a warning if a level uses them
-- [ ] "Where is this used?"
-- [ ] Favourites and recently used
+- [ ] **Delete** (Delete key and right-click) with Unreal's check: if a level,
+      prefab or class field uses it, a window lists where, with "Force delete" and
+      "Replace references" (choose another asset in its place)
+- [ ] Rename (F2), duplicate (Ctrl+D), move by dragging onto a folder; the levels
+      and prefabs using it are updated
+- [ ] Right-click menu as Unreal's: Edit, Rename, Duplicate, Delete, Show in
+      Explorer, Copy path, Reference Viewer, Size Map; on folders: New folder,
+      Import here, Delete, Show in Explorer
+- [ ] Import: the Import button, dropping files on the window, Reimport
+- [ ] Undo for all of the above, where files allow it
+- [ ] Filters as Unreal's (by kind, recently opened, unused), favourites, collections
+- [ ] View options: tiles, list, columns (size, triangles, picture size, length)
+- [ ] Tooltip with the asset's facts: file size, triangles, picture size, sound length
+- [ ] Reference Viewer: what uses this asset and what it uses, as a graph
+- [ ] Several Content Browsers open at once; the Content Drawer docks as a tab
 - [ ] Pictures kept on disk, so big folders show at once
-- [ ] Import settings per file: scale, filtering, collision
 
-## 4. Prefabs
+## 7. Assets from Blender and asset editors
+Assets come finished from Blender and other tools (see "Left to Blender").
+- [ ] Import settings per file, saved next to it (`.import.ron`): models (scale,
+      up axis, collision made how, merge parts), textures (blocky or smooth, mip
+      levels, largest size, colours), sounds (loop, stream from disk)
+- [ ] Reimport by itself when a file changes on disk; models and textures update in
+      the open level
+- [ ] Model window (Unreal's Static Mesh Editor): turn around the model, see its
+      collision, triangles, materials of each part, sockets to attach things to
+- [ ] Texture window: the picture at full size, its settings, how much memory it takes
+- [ ] Sound window: play, loop points, volume, its group
+- [ ] Animation window: the clips in a model, play them, events on frames (footsteps)
+- [ ] Materials as their own files ([Object settings](OBJECTS.md) 3), opened in a
+      Material window with a preview ball
+
+## 8. Prefabs
+Unreal's Blueprints are code and objects together; here code is C++ (rule 11) and a
+prefab is the objects with all their settings and classes.
 - [x] Save one object or a folder as an asset; place it again
 - [x] Assets made from the Apartment: walls, floors, doors, lights, sounds
 - [ ] Changing a prefab changes the placed ones, except what you changed yourself
-- [ ] Open a prefab on its own to edit it
+      (shown in bold, as Unreal's overrides), with "Revert to prefab"
+- [ ] Open a prefab on its own to edit it, in its own viewport
+- [ ] Prefabs in prefabs
 - [ ] Events inside a prefab find their target in the same prefab
 
-## 5. Viewport
-- [x] Move, rotate, scale, snapping, fly camera, focus (F)
-- [x] Duplicate (Ctrl+D)
-- [ ] Alt+drag duplicates; copy and paste between levels
-- [x] See the object while dragging it in
-- [ ] Turn a dragged object to face out of a wall
-- [x] Drop to the floor (End)
-- [ ] Snap to surfaces; choose the size of the steps
-- [x] Drag a texture onto a wall
-- [ ] View from above and the side, wireframe, light only
-- [ ] Measure distances
+## 9. Play In Editor
+What there is: Play and Stop; the level goes back as it was on Stop.
+- [ ] Play options dropdown as Unreal's: Selected Viewport, New Editor Window,
+      Standalone Game, Simulate (physics and classes run, no player)
+- [ ] Pause and step one frame; Eject (F8) to fly around freely while playing and
+      select things, F8 again to go back to the player
+- [ ] Play From Here (right-click in the viewport): the player starts where you clicked
+- [ ] Keep a change made while playing (Unreal's "Keep Simulation Changes", K)
+- [ ] Esc stops, Alt+P plays, as Unreal's
+- [ ] Live changes: Details edits while playing show at once, and go on Stop
 
-## 6. Details
-What can be set on an object has its own plan: [Object settings](OBJECTS.md).
-- [x] Sections, name, sound picker, fields of game classes
-- [x] Material: texture, tint, tiling, glow
-- [ ] Choose objects and events from a list instead of typing names
-- [x] Reset any value to its default
-- [ ] Copy values to another object
-- [x] Search
+## 10. Project Settings and Editor Preferences
+- [ ] Project Settings window as Unreal's, by section: the game's name and icon,
+      start level, default game mode, input actions and their keys ([Game
+      code](GAME_CODE.md) 4), collision channels and presets, physics, rendering
+      (resolution, colour levels, PS2 switches), sound groups, how the game is built
+- [ ] Editor Preferences window: keyboard shortcuts (all changeable, searched),
+      camera speed and mouse, autosave, interface size, units shown
+- [ ] Saved as files: project settings with the game, preferences per person
 
-## 7. Safety
-- [x] Undo and redo, also for folders
-- [x] Warning before unsaved work is lost
-- [x] Autosave and recovery after a crash
+## 11. Logs, console and performance
+- [ ] Output Log tab: every message with time and source, filters by level and
+      category, search, clear
+- [ ] Console commands typed in the status bar, as Unreal's (`stat fps`,
+      `stat unit`, `show collision`, the game's own commands)
+- [ ] Stats over the viewport: frame time, draw calls, triangles, lights, sounds
+- [ ] A profiler window: time per system and per class over the last seconds
+      (Unreal Insights, simply)
+- [ ] Message Log: problems found in the level (missing assets, events whose
+      target is gone), with a button to select the object (Unreal's Map Check)
 
-## 8. Animation
+## 12. Sequencer
 - [x] Sequencer with keys for objects and bones
 - [ ] Camera cuts, events and sounds on the timeline
 - [ ] Curve editor, choosing bones in the viewport
-- [ ] Animation states as a graph
+- [ ] The rest is in [Cutscenes](CINEMATICS.md)
 
-## 9. Tools
+## 13. Tools
+- [x] Undo and redo, also for folders
+- [x] Warning before unsaved work is lost
+- [x] Autosave and recovery after a crash
+- [ ] Undo History window, as Unreal's: the list of changes, click one to go back to it
+- [ ] Find in level: search objects by name, kind, class, tag, asset used
 - [ ] Reload models and textures when they change on disk
-- [ ] Performance display
-- [ ] Walls and rooms by drawing boxes
+- [ ] Walls and rooms by drawing boxes (blocking out, as Unreal's geometry brushes)
+- [ ] Version control (git) in the status bar: what's changed, commit from the editor
+- [ ] Editor tools written by a game: a panel or button added from the game's code
+      (Unreal's Editor Utility widgets), later

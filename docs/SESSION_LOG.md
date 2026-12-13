@@ -5,6 +5,40 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-12: Session 36, rule 15 and the roadmap built out like Unreal 5.8
+
+**Done** (planning only, asked for by the user; no code changed)
+- Rule 15: the editor's look and use follow Unreal Engine 5.8 (layout, names, toolbars,
+  dropdowns with radio buttons, toggles with step dropdowns, shortcuts); also in CLAUDE.md.
+- Roadmap rewritten: the goal (an open-source engine for AA games in C++, editor like
+  Unreal 5.8, PS2 look), the split (assets, animation and effects made in Blender and
+  imported; levels put together in the editor; mechanics in C++), and an overview table
+  saying what each area is in Unreal and where it stands.
+- EDITOR.md rewritten by Unreal panel: layout, viewport toolbar (view modes, snapping
+  steps, perspective views, show flags, camera speed), Outliner, Details, World Settings,
+  Content Browser (delete with a "used by" check, rename, move), assets from Blender and
+  asset windows, prefabs, Play In Editor, Project Settings and Editor Preferences, logs and
+  profiler, Sequencer, tools; plus "Left to Blender" (no modelling, animation authoring
+  or Niagara-style graph). Every ticked item kept.
+- OBJECTS.md (components, collision presets and channels, physical materials,
+  constraints), WORLD.md (Directional Light, Sky Light, fog as objects; volumes; Place
+  Actors; particles kept simple), RENDERING, ENEMIES, CINEMATICS (Sequencer ticks),
+  GAME_CODE, CPP, SHIPPING extended.
+- Next-up list renumbered: done 1 to 10; editor steps interleaved with the engine ones
+  (11 viewport toolbar, 12 Content Browser file work, 13 collision volumes, 14 widgets
+  from code, 15 layout, 16 mechanics out of the engine, …, 33 a finished game).
+
+**Unverified**
+- What exactly Unreal 5.8 shows in each menu is from general Unreal 5 knowledge; each
+  editor step is to be checked against 5.8 itself before it's built (rule 15).
+- Rule 6 (PS2 look) and "AA–AAA engine" may pull apart; asked the user.
+- Not pushed.
+
+**Next**
+- Roadmap item 11: the viewport toolbar as Unreal 5.8's (view modes, snapping steps).
+
+---
+
 ## 2026-12-12: Session 35, fixes from checking item 8; rule 14; roadmap for volumes and widgets from code
 
 **Done** (from the user's eye check of item 8: crosshair, prompt, storage door and Stop worked)
