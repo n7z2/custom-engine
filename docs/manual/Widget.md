@@ -307,33 +307,38 @@ viewport (`AddToViewport`)
 
 ## Placed in the level
 
-A widget on a flat panel in the world: a sign, a notice, a screen, a keypad.
-**Add > Things > Widget**, or drag a widget file from the Content Browser into the
-level, then set it up under **Details > Widget**. It shows in the editor without
-pressing Play, and saving the file in the designer shows the new version within a
-second.
+A **Panel**: a flat panel in the world that shows widgets: a sign, a notice, a
+screen, a keypad. **Add > Things > Panel**, or drag a widget file from the Content
+Browser into the level, then set it up under **Details > Panel**. Game code fills it
+with [`widgets.create_on_panel`](ActorContext.md#widgetscreate_on_panel), or it shows
+a widget file. The file shows in the editor without pressing Play, and saving it in
+the designer shows the new version within a second.
 
 | Setting | Level file | What it does |
 |---|---|---|
-| Widget | `path` | The widget file in `assets/` |
+| Widget | `path` | The widget file in `assets/`, if it shows one |
 | Size | `size` | Metres across and high. It stands on the object's origin, facing forward (+Z) |
 | Sharpness | `lines` | Pixels from top to bottom (240). Across follows from the size |
 | Glows | `glow` | Full colour in the dark, like a screen. Off: lit by the room, like paper |
 
 ```ron
-kind: Widget((path: "widgets/notice.widget.ron", size: (0.45, 0.6), lines: 240, glow: false)),
+kind: Panel((path: "widgets/notice.widget.ron", size: (0.45, 0.6), lines: 240, glow: false)),
 ```
 
-Its `design_height` decides how big its text is on the panel: with `lines: 240` and
-`design_height: 240`, 13 px text is 13 of the panel's 240 pixels. Parts the widget
-leaves clear are see-through.
+Older level files call it `Widget((...))`; they still load. A file's
+`design_height` decides how big its text is on the panel: with `lines: 240` and
+`design_height: 240`, 13 px text is 13 of the panel's 240 pixels (widgets made from
+code are always in the panel's own pixels). Parts the widget leaves clear are
+see-through.
 
-### Pressing its buttons with E
+### Pressing its buttons
 
-While playing, look at a placed widget within reach (the player's `reach`, 2.5 m)
-and its controls light up under the middle of the view. **E** presses them, like
-the mouse button. Something solid in front of it hides it; the wall it hangs on
-doesn't.
+The engine has no key of its own for this: game code aims a pointer at panels and
+presses it ([`widgets.aim_pointer`, `press_pointer`, `release_pointer`](ActorContext.md#widgetsaim_pointer),
+Unreal's Widget Interaction Component). The Apartment's `Hands` class aims it where
+the player looks, as far as they reach (2.5 m), and **E** presses it: the controls
+light up under the middle of the view, and E presses them like the mouse button.
+Something solid in front of a panel hides it; the wall it hangs on doesn't.
 
 What its controls do goes to the class on the same object (**Details > Actor
 class**), in Rust or C++, as `on_event(name, from)`, with `from` the object itself:
@@ -366,14 +371,15 @@ void Keypad::on_event(const std::string& name, ps2::Entity) {
 }
 ```
 
-**Unity:** a World Space canvas · **Unreal:** a Widget Component in World space, with
-a Widget Interaction Component
+**Unity:** a World Space canvas · **Unreal:** an actor with a Widget Component in
+World space, pressed with a Widget Interaction Component
 
 ## Over a security camera's picture
 
 A Security Camera placed in the level can have a widget drawn over its picture,
-so it shows on every TV tuned to that camera: a label, a warning, a frame. Choose
-it under **Details > Camera > Widget**. It's drawn in the editor too, without
+so it shows on every TV tuned to that camera: a label, a warning, a frame. Game code
+makes one with [`widgets.create_on_camera`](ActorContext.md#widgetscreate_on_camera);
+a widget file is chosen under **Details > Camera > Widget**. It's drawn in the editor too, without
 pressing Play, and when you save the widget in the designer the TV shows the new
 version within a second. Its animations that play at once play there.
 

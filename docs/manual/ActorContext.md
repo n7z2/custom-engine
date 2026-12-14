@@ -21,7 +21,7 @@ because a struct can't hold the world while the world is being changed.
 | [`input`](#input) | `is_down`, `just_pressed` | `APlayerController` input |
 | [`events`](#events) | `send` | custom events, interfaces |
 | [`sound`](#sound) | `play`, `play_with`, `start`, `fade_out` | `UGameplayStatics` sound, `UAudioComponent` |
-| [`widgets`](#widgets) | `create_on_screen`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `on_clicked`; `show`, `hide`, `set_part_text` | `CreateWidget`, building UMG widgets in C++ |
+| [`widgets`](#widgets) | `create_on_screen`, `create_on_panel`, `create_on_camera`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `on_clicked`, `aim_pointer`, `press_pointer`, `release_pointer`; `show`, `hide`, `set_part_text` | `CreateWidget`, widget components, `UWidgetInteractionComponent`, building UMG widgets in C++ |
 | [`transform`](#transform) | `get`, `set`, `location`, `get_of`, `set_of`, `location_of`, `distance_to`, `bounds_of`, `attach`, `detach` | `AActor` transform and attachment |
 | [`world`](#world) | `delta_seconds`, `time_seconds`, `find`, `player_pawn`, `spawn`, `despawn`, `first_with_tag`, `all_with_tag` | `UWorld`, `UGameplayStatics` |
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
@@ -192,18 +192,25 @@ object.
 
 Game code builds its interface element by element, like building UMG widgets in
 Unreal C++: a **root** over the player's view ([`create_on_screen`](#widgetscreate_on_screen)),
-elements added to it and to each other ([`add`](#widgetsadd)), then changed while
+on a Panel in the level ([`create_on_panel`](#widgetscreate_on_panel)) or over a
+placed camera's picture ([`create_on_camera`](#widgetscreate_on_camera)), elements
+added to it and to each other ([`add`](#widgetsadd)), then changed while
 playing. Every element is an entity, its **handle**: keep the ones you change in
 your class. Sizes and positions are in **design pixels**, pixels of a 480-line
 picture, so a widget keeps its share of the screen at any resolution. They're
 drawn at the screen's own size, sharp, whatever the render scale
 (`settings.set_render_scale` makes only the 3D picture's pixels big), as Unreal
 draws UMG whatever `r.ScreenPercentage` is; the mouse is read in the screen's
-pixels. Everything made goes when Play stops.
+pixels. On a panel, sizes are the panel's own pixels instead. A panel's buttons
+are pressed by a pointer the game aims and presses ([`aim_pointer`](#widgetsaim_pointer)),
+with whatever key it chooses. Everything made goes when Play stops.
 
 | Function | Does | Unreal |
 |---|---|---|
 | `create_on_screen(z_order)` | a root over the player's view | `CreateWidget` + `AddToViewport` |
+| `create_on_panel(panel)` | a root on a Panel in the level | `UWidgetComponent::SetWidget`, World space |
+| `create_on_camera(camera)` | a root over a placed camera's picture | a widget drawn into a render target |
+| `aim_pointer(start, end, ignore)`, `press_pointer()`, `release_pointer()` | a pointer for panels: aimed along a line, pressed like the mouse button | `UWidgetInteractionComponent`, `PressPointerKey`, `ReleasePointerKey` |
 | `add(parent, WidgetType, name)` | a new element in another | `ConstructWidget` + `AddChild` |
 | `remove(element)` | takes it away, with what's in it | `RemoveFromParent` |
 | `find(under, name)` | an element by its name | `GetWidgetFromName` |
@@ -272,11 +279,122 @@ A new, empty root over the player's view, filling it: a canvas to
 [`add`](#widgetsadd) elements to. Roots with a higher `z_order` are in front. It
 shows as soon as there's a player view, so it can be made in `on_begin`, and goes
 with [`remove`](#widgetsremove) or when Play stops (not when the actor that made it
-goes, as in Unreal). Until roadmap item 16's part 2 it's drawn into the 3D picture,
-so a low render scale makes its pixels big too; then it's drawn at the screen's size.
+goes, as in Unreal). It's drawn at the screen's own size, sharp, whatever the render
+scale.
 
 **Unity:** a `UIDocument`'s root `VisualElement` (`sortingOrder`) · **Unreal:**
 `CreateWidget` + `UUserWidget::AddToViewport(ZOrder)`
+
+### widgets.create_on_panel
+
+**Syntax**
+```rust
+ctx.widgets().create_on_panel(panel: Entity) -> Option<Entity>
+```
+A new, empty root on a **Panel** placed in the level (`panel` is its object: **Add >
+Things > Panel**, see [Widget](Widget.md#placed-in-the-level)), filling its picture: a
+sign, a computer screen, a keypad on a wall. Sizes and positions in it are the
+panel's own pixels, its **Sharpness** lines high (240 unless changed), as Unreal lays
+a widget component out at its draw size: a 16-pixel text on a 240-line panel is a
+fifteenth of its height. Parts left clear are see-through; **Glows** decides whether
+the room's lights light it. It shows as soon as the panel does, is drawn on the new
+picture if the panel's settings change, and goes with the panel, with
+[`remove`](#widgetsremove) or when Play stops. None (and a warning) if `panel` isn't
+a Panel. Its buttons are pressed with [`aim_pointer`](#widgetsaim_pointer).
+
+**Example**: a class on the panel itself fills it.
+```rust
+fn on_begin(&mut self, ctx: &mut ActorContext) {
+    let me = ctx.me();
+    let Some(root) = ctx.widgets().create_on_panel(me) else { return };
+    if let Some(sign) = ctx.widgets().add(root, WidgetType::Text, "Sign") {
+        ctx.widgets().set_anchor(sign, Anchor::Centre);
+        ctx.widgets().set_text(sign, "EXIT");
+    }
+}
+```
+
+**Unity:** a World Space `Canvas` (or a `UIDocument` on a `PanelSettings` render
+texture) · **Unreal:** `UWidgetComponent::SetWidget` on a widget component in World
+space
+
+### widgets.create_on_camera
+
+**Syntax**
+```rust
+ctx.widgets().create_on_camera(camera: Entity) -> Option<Entity>
+```
+A new, empty root over the picture of a **Security Camera** placed in the level
+(`camera` is its object), so it shows on every TV tuned to that camera: a label, a
+clock, a REC dot. Sizes are design pixels of a 480-line picture, as on the screen,
+so a camera's small picture (144 lines at the normal sharpness) shows them at
+less than a third. They're drawn on top of its VHS look, if it has one, clean. It goes with the
+camera, with [`remove`](#widgetsremove) or when Play stops. None (and a warning) if
+`camera` isn't a placed camera.
+
+**Example**
+```rust
+let camera = ctx.world().find("Hall Camera")?;
+let root = ctx.widgets().create_on_camera(camera)?;
+let label = ctx.widgets().add(root, WidgetType::Text, "Label")?;
+ctx.widgets().set_text(label, "CAM 2");
+ctx.widgets().set_font(label, "", 40.0);
+```
+
+**Unity:** a Screen Space - Camera canvas on a camera that renders to a
+`RenderTexture` · **Unreal:** no one function: a widget drawn into a
+`USceneCaptureComponent2D`'s render target (`FWidgetRenderer::DrawWidget`)
+
+### widgets.aim_pointer
+
+**Syntax**
+```rust
+ctx.widgets().aim_pointer(start: Vec3, end: Vec3, ignore: &[Entity]) -> Option<Entity>
+ctx.widgets().press_pointer()
+ctx.widgets().release_pointer()
+```
+A pointer for the widgets on panels in the level, like a mouse the game moves.
+`aim_pointer` points it along the line from `start` to `end` (what the player looks
+at: from [`camera.view_point`](#cameraview_point) along its `forward()`, as far as
+they reach) **for this frame**, so call it every tick it should stay there; it gives
+the Panel it's on, the first one on the line, or none. Something solid in front of a
+panel hides it (the wall it hangs on doesn't); this actor's object and those in
+`ignore` are left out. While it's on a panel, the controls under it light up as
+under the mouse.
+
+`press_pointer` puts its button down and `release_pointer` lets it go, like the
+mouse's left button: a button it went down on and is still on when let go is
+clicked, and its [`on_clicked`](#widgetson_clicked) function called (a widget file's
+button tells the class on the panel, see [Widget](Widget.md#pressing-its-buttons)).
+They take effect from the next frame. Which key presses it is the game's: the
+engine has no "use" key. Aimed nowhere, the pointer leaves the panel it was on,
+letting go there. There is one such pointer; while it's on a panel the mouse doesn't
+work widgets.
+
+**Example**: the Apartment's `Hands` presses panels with E (in C++).
+```rust
+fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+    if self.pressing && !ctx.input().is_down(KeyCode::KeyE) {
+        ctx.widgets().release_pointer();
+        self.pressing = false;
+    }
+    let view = ctx.camera().view_point();
+    let player = ctx.world().player_pawn();
+    let ignore: Vec<Entity> = player.into_iter().collect();
+    let end = view.translation + view.forward() * 2.5;
+    if ctx.widgets().aim_pointer(view.translation, end, &ignore).is_some()
+        && ctx.input().just_pressed(KeyCode::KeyE)
+    {
+        ctx.widgets().press_pointer();
+        self.pressing = true;
+    }
+}
+```
+
+**Unity:** a world-space canvas's `GraphicRaycaster` with a custom pointer (as the
+XR Interaction Toolkit's ray interactor), `ExecuteEvents` pointer down and up ·
+**Unreal:** `UWidgetInteractionComponent` (its trace, `GetHoveredWidgetComponent`),
+`PressPointerKey(EKeys::LeftMouseButton)`, `ReleasePointerKey`
 
 ### widgets.add
 
@@ -428,7 +546,8 @@ whole canvas. Elsewhere it does nothing.
 ```rust
 ctx.widgets().set_position(element: Entity, x: f32, y: f32)
 ```
-In a canvas: moved from its anchor, `x` design pixels to the right and `y` down.
+In a canvas: moved from its anchor, `x` design pixels to the right and `y` down (on
+a panel, the panel's own pixels).
 
 **Unity:** `style.left`, `style.top` · **Unreal:** `UCanvasPanelSlot::SetPosition`
 
@@ -500,7 +619,7 @@ ctx.widgets().on_clicked(button: Entity, function: ClickFunction<Self>)
 // fn pressed(&mut self, ctx: &mut ActorContext, button: Entity)
 ```
 Calls `function` of this actor each time `button` is clicked (pressed and let go on
-it with the mouse), with the button, so one function can serve many. One function
+it with the mouse, or on a panel with [`press_pointer`](#widgetsaim_pointer)), with the button, so one function can serve many. One function
 per button and actor: calling it again replaces it. Until the button is removed,
 the actor goes or Play stops. In C++ it's any function, such as a lambda:
 `widgets.on_clicked(ok, [this] { close(); })`; an empty one,

@@ -1,9 +1,12 @@
 //! Widgets made from game code, element by element, like building UMG widgets
 //! in Unreal C++: a root over the player's view (`widgets.create_on_screen`,
-//! Unreal `CreateWidget` + `AddToViewport`), elements added to it and to each
-//! other (`widgets.add`, Unreal `ConstructWidget` + `AddChild`), then changed
-//! while playing (`widgets.set_text`, `set_anchor`...). Guide:
-//! `docs/manual/ActorContext.md`, "widgets".
+//! Unreal `CreateWidget` + `AddToViewport`), on a panel in the level
+//! (`widgets.create_on_panel`, a Widget Component in World space) or over a
+//! placed camera's picture (`widgets.create_on_camera`, a widget drawn into a
+//! render target); elements added to it and to each other (`widgets.add`,
+//! Unreal `ConstructWidget` + `AddChild`), then changed while playing
+//! (`widgets.set_text`, `set_anchor`...). Guide: `docs/manual/ActorContext.md`,
+//! "widgets".
 //!
 //! Each element is an entity with a [`WidgetElement`], which is its handle; its
 //! children point at it with [`ElementOf`]. Once a frame the tree of each root
@@ -24,7 +27,10 @@ use super::{
 };
 use crate::{
     actor::{call_actor, ActorContext, Call, PlaySet, StopSet},
+    cctv::Lens,
+    level::{LevelObject, ObjectKind},
     render::Ps2ScreenCamera,
+    widget::world::WidgetPanel,
     EngineMode,
 };
 
@@ -66,6 +72,16 @@ impl ElementChildren {
 pub struct ScreenRoot {
     pub z_order: i32,
 }
+
+/// A root made by `widgets.create_on_panel`: drawn on the panel of this level
+/// object ([`ObjectKind::Panel`]), in the panel's own pixels.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelRoot(pub Entity);
+
+/// A root made by `widgets.create_on_camera`: drawn over the picture of this
+/// placed camera ([`ObjectKind::Camera`]), so it shows on the TVs tuned to it.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CameraRoot(pub Entity);
 
 /// What `widgets.add` makes. In C: `PS2_WIDGET_*`, the same order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -200,6 +216,28 @@ impl WidgetClicks {
 pub(crate) fn create_on_screen(world: &mut World, z_order: i32) -> Entity {
     let root = WidgetElement(Element::new("Root", ElementKind::Canvas));
     world.spawn((Name::new("Widget: Root"), root, ScreenRoot { z_order }, GlobalZIndex(z_order))).id()
+}
+
+fn new_root() -> (Name, WidgetElement) {
+    (Name::new("Widget: Root"), WidgetElement(Element::new("Root", ElementKind::Canvas)))
+}
+
+/// A new root on the panel of `object`; none if it isn't a panel.
+pub(crate) fn create_on_panel(world: &mut World, object: Entity) -> Option<Entity> {
+    if !world.get::<LevelObject>(object).is_some_and(|o| matches!(o.0, ObjectKind::Panel(_))) {
+        warn!("widgets.create_on_panel: that isn't a Panel placed in the level");
+        return None;
+    }
+    Some(world.spawn((new_root(), PanelRoot(object))).id())
+}
+
+/// A new root over the picture of the placed camera `object`; none if it isn't one.
+pub(crate) fn create_on_camera(world: &mut World, object: Entity) -> Option<Entity> {
+    if !world.get::<LevelObject>(object).is_some_and(|o| matches!(o.0, ObjectKind::Camera(_))) {
+        warn!("widgets.create_on_camera: that isn't a Security Camera placed in the level");
+        return None;
+    }
+    Some(world.spawn((new_root(), CameraRoot(object))).id())
 }
 
 /// A new element of type `kind` in `parent`, last; none if `parent` isn't an
@@ -480,19 +518,25 @@ fn tell_clicks(world: &mut World, mut cursor: Local<EventCursor<WidgetEvent>>) {
     }
 }
 
-/// Draws each root on the screen (over the player's view, at the screen's own
-/// size whatever the render scale): once there is one, again when its camera
-/// changes, and when anything in the root changed.
+/// Draws each root where it belongs, once that's there, again when the camera
+/// drawing that place changes, and when anything in the root changed: a screen
+/// root on the screen (at the screen's own size whatever the render scale, in
+/// pixels of a 480-line picture), a panel's on its panel (in the panel's own
+/// pixels, as Unreal lays a widget component out at its draw size), a camera's
+/// over its picture (in pixels of a 480-line picture). A root whose object went
+/// goes with it.
 #[allow(clippy::type_complexity)]
 fn show_roots(
     mut commands: Commands,
-    cameras: Query<Entity, With<Ps2ScreenCamera>>,
-    roots: Query<(Entity, Option<&ShownWidget>), With<ScreenRoot>>,
+    screens: Query<Entity, With<Ps2ScreenCamera>>,
+    roots: Query<(Entity, Option<&ShownWidget>, Option<&PanelRoot>, Option<&CameraRoot>), (With<WidgetElement>, Without<ElementOf>)>,
+    objects: Query<Option<&Children>, With<LevelObject>>,
+    panels: Query<&WidgetPanel>,
+    lenses: Query<(), With<Lens>>,
     changed: Query<Entity, Changed<WidgetElement>>,
     parents: Query<&ElementOf>,
     elements: Query<(&WidgetElement, Option<&ElementChildren>)>,
 ) {
-    let Some(camera) = cameras.iter().next() else { return };
     let mut dirty = HashSet::new();
     for mut element in &changed {
         while let Ok(parent) = parents.get(element) {
@@ -500,11 +544,27 @@ fn show_roots(
         }
         dirty.insert(element);
     }
-    for (root, shown) in &roots {
+    let screen = screens.iter().next();
+    // The camera drawing an object's panel or picture, and its design height.
+    let part_of = |object: Entity, design: &dyn Fn(Entity) -> Option<f32>| -> Result<Option<(Entity, f32)>, ()> {
+        let children = objects.get(object).map_err(|_| ())?;
+        Ok(children.into_iter().flatten().find_map(|c| design(*c).map(|height| (*c, height))))
+    };
+    for (root, shown, panel, camera) in &roots {
+        let place = match (panel, camera) {
+            (Some(panel), _) => part_of(panel.0, &|c| panels.get(c).ok().map(|p| p.settings.picture().y as f32)),
+            (_, Some(camera)) => part_of(camera.0, &|c| lenses.contains(c).then_some(480.0)),
+            _ => Ok(screen.map(|s| (s, 480.0))),
+        };
+        let Ok(place) = place else {
+            commands.entity(root).despawn();
+            continue;
+        };
+        let Some((camera, design_height)) = place else { continue };
         if !dirty.contains(&root) && shown.is_some_and(|s| s.camera == camera) {
             continue;
         }
-        let widget = Widget { design_height: 480.0, root: gather(root, &elements), animations: Vec::new() };
+        let widget = Widget { design_height, root: gather(root, &elements), animations: Vec::new() };
         commands.entity(root).insert(ShownWidget { widget, camera });
     }
 }
@@ -519,7 +579,11 @@ fn gather(element: Entity, elements: &Query<(&WidgetElement, Option<&ElementChil
 }
 
 /// Play stopped: everything made from code goes.
-fn remove_all(mut commands: Commands, roots: Query<Entity, With<ScreenRoot>>, mut clicks: ResMut<WidgetClicks>) {
+fn remove_all(
+    mut commands: Commands,
+    roots: Query<Entity, (With<WidgetElement>, Without<ElementOf>)>,
+    mut clicks: ResMut<WidgetClicks>,
+) {
     for root in &roots {
         commands.entity(root).despawn();
     }
@@ -630,6 +694,55 @@ mod tests {
         assert!(node(&mut app, prompt).is_some() && node(&mut app, column).is_none());
         stop(&mut app);
         assert!(app.world().get_entity(root).is_err() && app.world().get_entity(prompt).is_err());
+    }
+
+    #[test]
+    fn roots_on_panels_and_cameras_are_drawn_on_their_pictures() {
+        use crate::{cctv::CctvPlugin, widget::{PlacedWidget, WidgetRoot}};
+        let mut app = test_app_with(60.0, (WidgetPlugin, CctvPlugin));
+        let settings = PlacedWidget { size: [1.0, 0.5], lines: 120, ..default() };
+        let panel = spawn_object(app.world_mut(), &LevelObjectData::new("Sign", Transform::IDENTITY, ObjectKind::Panel(settings)));
+        let kind = ObjectKind::Camera(crate::cctv::SecurityCamera::default());
+        let camera = spawn_object(app.world_mut(), &LevelObjectData::new("Cam", Transform::IDENTITY, kind));
+        let world = app.world_mut();
+        assert_eq!(create_on_panel(world, camera), None, "not a panel");
+        assert_eq!(create_on_camera(world, panel), None, "not a camera");
+        let on_panel = create_on_panel(world, panel).unwrap();
+        let label = add(world, on_panel, WidgetType::Text, "Label").unwrap();
+        set_text(world, label, "OPEN");
+        let on_camera = create_on_camera(world, camera).unwrap();
+        add(world, on_camera, WidgetType::Text, "Rec").unwrap();
+        app.update();
+        app.update();
+
+        let child = |app: &App, of: Entity, wanted: fn(&App, Entity) -> bool| {
+            app.world().get::<Children>(of).unwrap().iter().find(|c| wanted(app, *c)).unwrap()
+        };
+        let panel_camera = child(&app, panel, |app, c| app.world().get::<super::super::WidgetPanel>(c).is_some());
+        let lens = child(&app, camera, |app, c| app.world().get::<Lens>(c).is_some());
+        let shown = |app: &App, root: Entity| app.world().get::<ShownWidget>(root).map(|s| (s.camera, s.widget.design_height));
+        assert_eq!(shown(&app, on_panel), Some((panel_camera, 120.0)), "in the panel's own pixels");
+        assert_eq!(shown(&app, on_camera), Some((lens, 480.0)));
+        assert_eq!(app.world().get::<WidgetRoot>(on_panel).map(|r| r.height), Some(120));
+        assert_eq!(app.world().get::<WidgetRoot>(on_camera).map(|r| r.height), Some(144), "the camera's picture");
+        let text = node(&mut app, label).expect("drawn");
+        assert_eq!(words(&app, text), "OPEN");
+
+        // The panel built again (another sharpness): drawn on the new one.
+        let sharper = PlacedWidget { size: [1.0, 0.5], lines: 200, ..default() };
+        app.world_mut().entity_mut(panel).insert(LevelObject(ObjectKind::Panel(sharper)));
+        app.update();
+        app.update();
+        let new_camera = child(&app, panel, |app, c| app.world().get::<super::super::WidgetPanel>(c).is_some());
+        assert_ne!(new_camera, panel_camera);
+        assert_eq!(shown(&app, on_panel), Some((new_camera, 200.0)));
+
+        // It goes with its panel; Stop takes the rest.
+        app.world_mut().entity_mut(panel).despawn();
+        app.update();
+        assert!(app.world().get_entity(on_panel).is_err() && app.world().get_entity(label).is_err());
+        stop(&mut app);
+        assert!(app.world().get_entity(on_camera).is_err());
     }
 
     /// Makes a button when it begins, and counts its clicks.

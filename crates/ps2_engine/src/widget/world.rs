@@ -13,19 +13,18 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 
-use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
-
 use super::{ShownWidget, WidgetEvent, WidgetLibrary, WidgetPointer, WidgetSays, WidgetValue};
 use crate::{
     actor::ActorEvents,
-    character::{Character, CharacterMotion, Pawn},
     level::{LevelObject, ObjectKind},
-    player::PlayerController,
     render::Ps2Material,
 };
 
 pub(super) fn build(app: &mut App) {
-    app.add_systems(Update, (reread_widgets, tell_objects.after(super::WidgetSet::Controls)))
+    app.init_resource::<WorldPointer>()
+        .add_systems(Update, (reread_widgets, tell_objects.after(super::WidgetSet::Controls)))
+        .add_systems(Update, use_world_pointer.before(super::WidgetSet::Controls))
+        .add_systems(OnExit(crate::EngineMode::Playing), reset_world_pointer)
         .add_systems(PostUpdate, build_panels.before(super::build::show_widgets));
 }
 
@@ -132,7 +131,7 @@ fn build_panels(
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else { return };
     for (entity, object, children) in &objects {
-        let ObjectKind::Widget(settings) = &object.0 else { continue };
+        let ObjectKind::Panel(settings) = &object.0 else { continue };
         let children: Vec<Entity> = children.into_iter().flatten().copied().collect();
         let old: Vec<Entity> = children.iter().copied().filter(|c| panels.contains(*c) || faces.contains(*c)).collect();
         if children.iter().any(|c| panels.get(*c).is_ok_and(|p| p.settings == *settings)) {
@@ -214,55 +213,106 @@ pub(crate) fn aim_at_panel(eye: Vec3, forward: Vec3, panel: &GlobalTransform, se
     Some((distance * forward.length(), uv * settings.picture().as_vec2()))
 }
 
-/// While playing: when the player looks at a placed widget within reach, the
-/// widget pointer is there, and E clicks.
-#[allow(clippy::type_complexity)]
-pub(crate) fn aim_at_widgets(
-    keys: Res<ButtonInput<KeyCode>>,
-    solid: SpatialQuery,
-    players: Query<(&Transform, &PlayerController, &Character, &Pawn, Option<&CharacterMotion>)>,
-    placed: Query<(&LevelObject, &GlobalTransform, &Children)>,
-    panels: Query<Entity, With<WidgetPanel>>,
-    pointer: Option<ResMut<WidgetPointer>>,
-    mut aimed: Local<Option<Entity>>,
-) {
-    let Some(mut pointer) = pointer else { return };
-    // Looked away: let go, unless the mouse already took the pointer elsewhere.
-    if let Some(was) = aimed.take() {
-        if pointer.camera == Some(was) {
-            *pointer = WidgetPointer { released: pointer.held, ..default() };
+/// The pointer that game code aims at panels in the level and presses, like
+/// Unreal's `UWidgetInteractionComponent`: [`aim_pointer`] each frame it's
+/// meant to be there, [`press_pointer`] and [`release_pointer`] as the game's
+/// key goes down and up. While it's on a panel, the [`WidgetPointer`] is there
+/// instead of on the screen; there is one, shared.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct WorldPointer {
+    /// Where it was aimed since the controls last looked: the panel's camera,
+    /// and the point in its picture's pixels.
+    aimed: Option<(Entity, Vec2)>,
+    held: bool,
+    pressed: bool,
+    released: bool,
+    /// The panel camera it was on when the controls last looked.
+    on: Option<Entity>,
+}
+
+/// Where the line from `start` to `end` first meets a panel's picture, if
+/// nothing solid is in front of it (the wall it hangs on doesn't count): the
+/// panel's object, its camera and the point in its pixels. Objects in `ignore`
+/// don't block it.
+pub(crate) fn panel_on_line(world: &mut World, start: Vec3, end: Vec3, ignore: &[Entity]) -> Option<(Entity, Entity, Vec2)> {
+    let line = end - start;
+    let length = line.length();
+    if length <= 0.0 {
+        return None;
+    }
+    // Each panel's camera, with the settings its picture was built from.
+    let mut panels = world.query::<(Entity, &WidgetPanel, &ChildOf)>();
+    let panels: Vec<(Entity, Entity, PlacedWidget)> =
+        panels.iter(world).map(|(camera, panel, of)| (of.parent(), camera, panel.settings.clone())).collect();
+    let mut best: Option<(f32, Entity, Entity, Vec2)> = None;
+    for (object, camera, settings) in panels {
+        let at = GlobalTransform::from(crate::actor::world_transform(world, object));
+        let Some((distance, point)) = aim_at_panel(start, line, &at, &settings) else { continue };
+        if distance <= length && best.is_none_or(|b| distance < b.0) {
+            best = Some((distance, object, camera, point));
         }
     }
-    let Some((player, controller, character, pawn, motion)) = players.iter().next() else { return };
-    let body = motion.map(|m| m.body);
-    let eye = player.translation + Vec3::Y * character.eye_height;
-    let forward = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0) * Vec3::NEG_Z;
-    let nearest = placed
-        .iter()
-        .filter_map(|(object, at, children)| {
-            let ObjectKind::Widget(settings) = &object.0 else { return None };
-            let camera = children.iter().find(|c| panels.contains(*c))?;
-            let (distance, point) = aim_at_panel(eye, forward, at, settings)?;
-            Some((distance, point, camera))
-        })
-        .filter(|(distance, ..)| *distance <= controller.reach)
-        .min_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((distance, point, camera)) = nearest else { return };
-    // Something solid in front of it hides it; the wall it hangs on doesn't.
-    let filter = SpatialQueryFilter::from_excluded_entities(body);
-    let hidden = Dir3::new(forward).ok().and_then(|dir| solid.cast_ray(eye, dir, distance, true, &filter)).is_some_and(|hit| hit.distance < distance - 0.02);
-    if hidden {
-        return;
+    let (distance, object, camera, point) = best?;
+    let hidden = crate::actor::cast(world, start, line, distance, ignore).is_some_and(|hit| hit.distance < distance - 0.02);
+    (!hidden).then_some((object, camera, point))
+}
+
+/// Points the world pointer along the line from `start` to `end` for this
+/// frame; the panel object it's on, if any.
+pub(crate) fn aim_pointer(world: &mut World, start: Vec3, end: Vec3, ignore: &[Entity]) -> Option<Entity> {
+    let found = panel_on_line(world, start, end, ignore);
+    let mut pointer = world.get_resource_or_init::<WorldPointer>();
+    pointer.aimed = found.map(|(_, camera, point)| (camera, point));
+    found.map(|(object, ..)| object)
+}
+
+/// The world pointer's button goes down, on what it's aimed at.
+pub(crate) fn press_pointer(world: &mut World) {
+    let mut pointer = world.get_resource_or_init::<WorldPointer>();
+    if !pointer.held {
+        pointer.held = true;
+        pointer.pressed = true;
     }
-    *aimed = Some(camera);
-    *pointer = WidgetPointer {
-        camera: Some(camera),
-        position: Some(point),
-        held: keys.pressed(KeyCode::KeyE),
-        pressed: keys.just_pressed(KeyCode::KeyE),
-        released: keys.just_released(KeyCode::KeyE),
-        scroll: 0.0,
-    };
+}
+
+/// The world pointer's button comes up: a button it went down on and is still
+/// over is clicked.
+pub(crate) fn release_pointer(world: &mut World) {
+    let mut pointer = world.get_resource_or_init::<WorldPointer>();
+    if pointer.held {
+        pointer.held = false;
+        pointer.released = true;
+    }
+}
+
+/// Puts the widget pointer where game code aimed the world pointer, with its
+/// button. Aimed nowhere since: it leaves the panel it was on, letting go there.
+fn use_world_pointer(mut world_pointer: ResMut<WorldPointer>, pointer: Option<ResMut<WidgetPointer>>) {
+    let Some(mut pointer) = pointer else { return };
+    let wp = &mut *world_pointer;
+    match wp.aimed.take() {
+        Some((camera, point)) => {
+            *pointer = WidgetPointer {
+                camera: Some(camera),
+                position: Some(point),
+                held: wp.held,
+                pressed: wp.pressed,
+                released: wp.released,
+                scroll: 0.0,
+            };
+            wp.on = Some(camera);
+        }
+        None => {
+            if let Some(was) = wp.on.take() {
+                *pointer = WidgetPointer { camera: Some(was), position: None, released: true, ..default() };
+            }
+        }
+    }
+    (wp.pressed, wp.released) = (false, false);
+}
+
+fn reset_world_pointer(mut pointer: ResMut<WorldPointer>) {
+    *pointer = WorldPointer::default();
 }
 
 /// The name an object's class gets in `on_event` when a control of its placed
@@ -310,7 +360,7 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
 
     fn sign(app: &mut App, settings: PlacedWidget) -> Entity {
-        let data = LevelObjectData::new("Sign", Transform::IDENTITY, ObjectKind::Widget(settings));
+        let data = LevelObjectData::new("Sign", Transform::IDENTITY, ObjectKind::Panel(settings));
         spawn_object(app.world_mut(), &data)
     }
 
@@ -340,34 +390,53 @@ mod tests {
     }
 
     #[test]
-    fn looking_at_a_placed_widget_points_at_it_and_e_presses() {
+    fn the_world_pointer_points_at_panels_and_presses() {
         let mut app = test_app_with(60.0, WidgetPlugin);
-        app.world_mut().resource_mut::<WidgetLibrary>().insert("w.widget.ron", Widget::default());
-        spawn_object(app.world_mut(), &crate::testing::floor());
-        spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
-        // 2 m wide and high, 1.5 m ahead, from the floor up: the eyes look at
-        // its middle across, 1.6 m up.
-        let settings = PlacedWidget { path: "w.widget.ron".into(), size: [2.0, 2.0], lines: 100, glow: true };
+        // 2 m wide and high, 1.5 m ahead, from the floor up; looked at from 1.6 m up.
+        let settings = PlacedWidget { size: [2.0, 2.0], lines: 100, ..default() };
         let at = Transform::from_xyz(0.0, 0.0, -1.5);
-        let object = spawn_object(app.world_mut(), &LevelObjectData::new("Sign", at, ObjectKind::Widget(settings)));
-        app.update();
+        let object = spawn_object(app.world_mut(), &LevelObjectData::new("Sign", at, ObjectKind::Panel(settings)));
         app.update();
         let camera = part::<WidgetPanel>(&app, object).unwrap();
+        let eye = Vec3::new(0.0, 1.6, 0.0);
+        let aim = |app: &mut App, end: Vec3| aim_pointer(app.world_mut(), eye, end, &[]);
+
+        assert_eq!(aim(&mut app, eye + Vec3::NEG_Z * 2.5), Some(object));
+        press_pointer(app.world_mut());
+        app.update();
         let pointer = app.world().resource::<WidgetPointer>().clone();
-        assert_eq!(pointer.camera, Some(camera));
+        assert_eq!((pointer.camera, pointer.held), (Some(camera), true));
         let point = pointer.position.unwrap();
         assert!((point.x - 50.0).abs() < 1.0 && (point.y - 20.0).abs() < 2.0, "{point}");
-        assert!(!pointer.held);
-        crate::testing::key(&mut app, KeyCode::KeyE, bevy::input::ButtonState::Pressed);
-        app.update();
-        assert!(app.world().resource::<WidgetPointer>().held, "E holds");
+        assert!(app.world().resource::<WorldPointer>().on == Some(camera));
 
-        // Too far away: the pointer isn't on it.
-        let far = Transform::from_xyz(0.0, 0.0, -4.0);
-        app.world_mut().entity_mut(object).insert(far);
+        // Still aimed, let go: released there.
+        aim(&mut app, eye + Vec3::NEG_Z * 2.5);
+        release_pointer(app.world_mut());
+        let pointer = app.world().resource::<WorldPointer>().clone();
+        assert!(pointer.released && !pointer.held);
+
+        // Too short a line, or aimed elsewhere: not on it, and the pointer leaves.
+        app.update();
+        assert_eq!(aim(&mut app, eye + Vec3::NEG_Z * 1.0), None);
+        assert_eq!(aim(&mut app, eye + Vec3::Z * 2.5), None);
+        app.update();
+        let left = app.world().resource::<WidgetPointer>().clone();
+        assert_eq!((left.camera, left.position, left.held), (Some(camera), None, false), "let go, off the panel");
+        assert_eq!(app.world().resource::<WorldPointer>().on, None);
+
+        // Something solid in front hides it; the wall right behind it doesn't.
+        let wall = crate::testing::solid(crate::level::Shape::Cuboid { size: [3.0, 3.0, 0.1] }, Transform::from_xyz(0.0, 1.5, -1.56));
+        spawn_object(app.world_mut(), &wall);
         app.update();
         app.update();
-        assert_ne!(app.world().resource::<WidgetPointer>().camera, Some(camera));
+        assert_eq!(aim(&mut app, eye + Vec3::NEG_Z * 2.5), Some(object), "the wall it hangs on");
+        let screen = crate::testing::solid(crate::level::Shape::Cuboid { size: [3.0, 3.0, 0.1] }, Transform::from_xyz(0.0, 1.5, -0.8));
+        let screen = spawn_object(app.world_mut(), &screen);
+        app.update();
+        app.update();
+        assert_eq!(aim(&mut app, eye + Vec3::NEG_Z * 2.5), None, "hidden");
+        assert_eq!(aim_pointer(app.world_mut(), eye, eye + Vec3::NEG_Z * 2.5, &[screen]), Some(object), "unless ignored");
     }
 
     #[test]
@@ -400,6 +469,14 @@ mod tests {
     }
 
     #[test]
+    fn older_level_files_call_a_panel_a_widget() {
+        let old: ObjectKind = ron::from_str(r#"Widget((path: "w.widget.ron", lines: 100))"#).unwrap();
+        let panel = PlacedWidget { path: "w.widget.ron".into(), lines: 100, ..default() };
+        assert_eq!(old, ObjectKind::Panel(panel.clone()));
+        assert!(ron::to_string(&ObjectKind::Panel(panel)).unwrap().starts_with("Panel("));
+    }
+
+    #[test]
     fn a_placed_widget_is_drawn_on_its_panel() {
         let mut app = test_app_with(60.0, WidgetPlugin);
         let notice = Widget::from_ron(r#"(root: (kind: Text((text: "NOTICE"))))"#).unwrap();
@@ -423,7 +500,7 @@ mod tests {
 
         // Lit by the room instead: built again, the old one gone.
         let lit = PlacedWidget { glow: false, ..settings };
-        app.world_mut().entity_mut(object).insert(LevelObject(ObjectKind::Widget(lit)));
+        app.world_mut().entity_mut(object).insert(LevelObject(ObjectKind::Panel(lit)));
         app.update();
         app.update();
         let face = part::<WidgetFace>(&app, object).unwrap();

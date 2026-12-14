@@ -558,3 +558,82 @@ fn the_widgets_from_code_examples_work() {
     assert!(app.world().get::<Crosshair>(hands).unwrap().pressed);
     assert!(app.world().get_entity(*ok).is_err());
 }
+
+/// ActorContext.md, widgets.create_on_panel, create_on_camera and aim_pointer:
+/// a sign that fills its own panel, labels a camera's picture, and presses
+/// panels with E.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Sign {
+    #[serde(skip)]
+    pressing: bool,
+}
+
+impl Actor for Sign {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        assert!(self.label(ctx).is_some());
+
+        // widgets.create_on_panel
+        let me = ctx.me();
+        let Some(root) = ctx.widgets().create_on_panel(me) else { return };
+        if let Some(sign) = ctx.widgets().add(root, WidgetType::Text, "Sign") {
+            ctx.widgets().set_anchor(sign, Anchor::Centre);
+            ctx.widgets().set_text(sign, "EXIT");
+        }
+    }
+
+    // widgets.aim_pointer
+    fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        if self.pressing && !ctx.input().is_down(KeyCode::KeyE) {
+            ctx.widgets().release_pointer();
+            self.pressing = false;
+        }
+        let view = ctx.camera().view_point();
+        let player = ctx.world().player_pawn();
+        let ignore: Vec<Entity> = player.into_iter().collect();
+        let end = view.translation + view.forward() * 2.5;
+        if ctx.widgets().aim_pointer(view.translation, end, &ignore).is_some()
+            && ctx.input().just_pressed(KeyCode::KeyE)
+        {
+            ctx.widgets().press_pointer();
+            self.pressing = true;
+        }
+    }
+}
+
+impl Sign {
+    /// widgets.create_on_camera
+    fn label(&mut self, ctx: &mut ActorContext) -> Option<Entity> {
+        let camera = ctx.world().find("Hall Camera")?;
+        let root = ctx.widgets().create_on_camera(camera)?;
+        let label = ctx.widgets().add(root, WidgetType::Text, "Label")?;
+        ctx.widgets().set_text(label, "CAM 2");
+        ctx.widgets().set_font(label, "", 40.0);
+        Some(label)
+    }
+}
+
+#[test]
+fn the_panel_and_camera_widget_examples_work() {
+    use ps2_engine::{
+        cctv::{CctvPlugin, SecurityCamera},
+        widget::{CameraRoot, PanelRoot, PlacedWidget, ShownWidget, WidgetPanel, WidgetPlugin, WidgetPointer},
+    };
+    let mut app = test_app_with(60.0, (WidgetPlugin, CctvPlugin, |app: &mut App| {
+        app.add_actor::<Sign>();
+    }));
+    let camera = LevelObjectData::new("Hall Camera", Transform::IDENTITY, ObjectKind::Camera(SecurityCamera::default()));
+    spawn_object(app.world_mut(), &camera);
+    // No player here: the view is at the origin looking along -Z, at the
+    // middle of this 2 m panel 1.5 m away.
+    let panel = ObjectKind::Panel(PlacedWidget { size: [2.0, 2.0], ..default() });
+    let data = LevelObjectData::new("Sign", Transform::from_xyz(0.0, -1.0, -1.5), panel).with_actor(ActorData::new("Sign"));
+    let sign = spawn_object(app.world_mut(), &data);
+    run(&mut app, 0.1);
+    let mut roots = app.world_mut().query::<(&ShownWidget, Has<PanelRoot>, Has<CameraRoot>)>();
+    let roots: Vec<_> = roots.iter(app.world()).map(|(s, p, c)| (s.camera, p, c)).collect();
+    let panel_camera = app.world().get::<Children>(sign).unwrap().iter().find(|c| app.world().get::<WidgetPanel>(*c).is_some()).unwrap();
+    assert!(roots.contains(&(panel_camera, true, false)), "on the panel");
+    assert!(roots.iter().any(|(_, p, c)| !p && *c), "over the camera's picture");
+    assert_eq!(app.world().resource::<WidgetPointer>().camera, Some(panel_camera), "aimed at the panel");
+}

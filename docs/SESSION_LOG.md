@@ -5,6 +5,68 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 49, widgets from code, part 3 of 5 (roadmap item 16)
+
+**Done**
+- The placed object "Widget" is now a **Panel** (`ObjectKind::Panel`; older level
+  files saying `Widget((...))` still load; the Apartment's two changed by hand). Editor:
+  Add > Things > Panel, Details > Panel.
+- `widgets.create_on_panel(panel)` (Unreal `UWidgetComponent::SetWidget`, World
+  space): a root on a Panel, laid out in the panel's own pixels (its Sharpness lines,
+  like Unreal's draw size), drawn again on the new picture when the panel changes,
+  gone with the panel. `widgets.create_on_camera(camera)`: a root over a placed
+  Security Camera's picture (480-line design pixels), on every TV tuned to it, drawn
+  on top of its VHS look. Both give none for the wrong kind of object.
+- Rule 13: the engine's own "E presses a placed widget" (`aim_at_widgets` in the
+  player plugin) is gone. In its place a general pointer for panels,
+  `widgets.aim_pointer(start, end, ignore)` (for this frame; the Panel it's on;
+  something solid in front hides a panel), `press_pointer`, `release_pointer`
+  (Unreal `UWidgetInteractionComponent`, `PressPointerKey`, `ReleasePointerKey`).
+  The Apartment's `Hands` (C++) aims it where the player looks within reach and E
+  presses it (the keypad works through it); no prompt over a panel. The engine's
+  `PlayerController::reach`, only used by that, is gone too (Hands has its own
+  `reach`); Characters.md and roadmap item 18's wording updated.
+- All in Rust, the C API (`PS2_API_VERSION` 14) and C++ (`actor.hpp`); manual
+  ActorContext.md (sections with Unreal and Unity names, examples in
+  `tests/manual.rs`), Cpp.md, Widget.md (Panel, pressing its buttons), CODING.md.
+- Part 2 review notes: `resize_render_target` looks at the picture's size before
+  `get_mut`, so the screen isn't sent to the graphics card again on every change
+  (tested); the `--ui-screenshot --window` bug is a line in EDITOR.md 13.
+- Tests (Windows cargo): engine: roots on panels and cameras drawn on their pictures
+  (panel pixels, camera 144 lines, drawn again on a rebuilt panel, gone with it); the
+  world pointer aims, presses, lets go, is hidden by something solid but not the wall
+  behind; older files' `Widget` loads as `Panel`; the screen isn't re-uploaded. C++:
+  `tests/cpp/PanelProbe.cpp` fills its panel and a camera's picture, and the
+  player's Hands press its button with E (`hands_press_a_panels_button_with_e`).
+  Engine 156, manual 5, test_level 30, editor 60, all passing.
+
+**Checked by eye** (`screenshots/`; with a temporary C++ class and two copies of the
+level, removed afterwards; `project.ron` put back to 1; `last_level` unchanged):
+`item16p3-panel-scale1.png` (game 1280 x 720: a Panel filled from C++, a box, "STORAGE",
+"from C++" and an OK button in the panel's pixels, the button lit under the crosshair
+as Hands aims the pointer), `item16p3-tv-scale1.png` (the CCTV monitor: "CODE CAM" and a
+red square from C++ over the Storage Camera's picture, on top of its VHS writing),
+`-scale04.png` of both (panel and TV chunky with the 3D picture, as decided in part 2,
+the camcorder's screen widgets still sharp), `item16p3-editor-panel.png` (Details >
+Panel of the Storage Notice).
+
+**Unverified**
+- By hand: pressing a panel's button with a real E key in the game (only tested in
+  code; the shot shows the hover); the keypad typed with E in the real Apartment. The
+  Add menu's "Panel" item wasn't looked at (no flag opens that menu). While the panel
+  pointer is on a panel, the mouse doesn't work widgets (one shared pointer, said in
+  the manual). Not committed; `.claude/` left alone.
+- The editor's `--ui-screenshot` here saved a 2400 x 1350 picture with the editor in
+  its top-left 1600 x 900 (display scale 1.5); noted with the bug in EDITOR.md.
+
+**Next**
+- Item 16 part 4: the remaining looks and controls (text outline, box edge and
+  corners, button colours, check box, slider, text box, blink / fade / move), then the
+  keypad, camcorder and battery, CCTV overlay, storage notice and options menu rebuilt
+  in C++ (with `create_on_panel` and `create_on_camera`).
+
+---
+
 ## 2026-12-13: Session 48, widgets from code, part 2 of 5 (roadmap item 16)
 
 **Done**

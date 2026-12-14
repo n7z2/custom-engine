@@ -45,7 +45,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(
                 Update,
                 (
-                    (player_look, player_input, crate::widget::world::aim_at_widgets)
+                    (player_look, player_input)
                         .chain()
                         .in_set(PlaySet::Input)
                         .before(crate::widget::WidgetSet::Controls),
@@ -70,8 +70,6 @@ pub struct PlayerController {
     /// Third person boom length.
     pub distance: f32,
     pub mouse_sensitivity: f32,
-    /// How far away placed widgets can be clicked with E.
-    pub reach: f32,
 }
 
 impl Default for PlayerController {
@@ -80,7 +78,6 @@ impl Default for PlayerController {
             view: ViewMode::FirstPerson,
             distance: 4.5,
             mouse_sensitivity: 0.0025,
-            reach: 2.5,
         }
     }
 }

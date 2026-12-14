@@ -623,9 +623,13 @@ impl Ps2RenderTarget {
 }
 
 fn resize_render_target(mut target: ResMut<Ps2RenderTarget>, mut images: ResMut<Assets<Image>>) {
+    // Looked at first: `get_mut` alone marks the picture changed, which uploads
+    // it again.
     let resize = |images: &mut Assets<Image>, image: &Handle<Image>, size: UVec2| {
-        let Some(image) = images.get_mut(image) else { return };
-        if image.size() != size {
+        if !images.get(image).is_some_and(|i| i.size() != size) {
+            return;
+        }
+        if let Some(image) = images.get_mut(image) {
             image.resize(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
         }
     };
@@ -874,11 +878,18 @@ mod tests {
         assert_eq!(target.screen_size(), UVec2::new(1920, 1080));
         assert_eq!(screen_size(&app), UVec2::new(1920, 1080), "widgets drawn at the screen's own size");
 
-        // Only the render scale changes: the screen stays.
+        // Only the render scale changes: the screen stays, and isn't sent to
+        // the graphics card again.
         app.world_mut().resource_mut::<Ps2RenderTarget>().scale = 1.0;
+        app.world_mut().resource_mut::<Events<AssetEvent<Image>>>().clear();
+        app.update();
         app.update();
         assert_eq!(app.world().resource::<Ps2RenderTarget>().size, UVec2::new(1920, 1080));
         assert_eq!(screen_size(&app), UVec2::new(1920, 1080));
+        let screen = app.world().resource::<Ps2RenderTarget>().screen.id();
+        let events = app.world().resource::<Events<AssetEvent<Image>>>();
+        let touched = events.get_cursor().read(events).any(|e| e.is_modified(screen));
+        assert!(!touched, "the screen picture wasn't touched");
     }
 
     #[test]

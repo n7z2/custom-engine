@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 13;
+pub const PS2_API_VERSION: u32 = 14;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -322,6 +322,14 @@ pub struct Ps2Api {
     /// The class's `on_clicked` gets the button when it's clicked; false if it
     /// isn't a button.
     pub widgets_on_clicked: extern "C" fn(Ctx, u64) -> bool,
+    /// A Panel's object; its root, 0 if it isn't one.
+    pub widgets_create_on_panel: extern "C" fn(Ctx, u64) -> u64,
+    /// A placed camera's object; its root, 0 if it isn't one.
+    pub widgets_create_on_camera: extern "C" fn(Ctx, u64) -> u64,
+    /// Start, end, objects left out and how many; the Panel it's on, 0 if none.
+    pub widgets_aim_pointer: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, *const u64, u32) -> u64,
+    pub widgets_press_pointer: extern "C" fn(Ctx),
+    pub widgets_release_pointer: extern "C" fn(Ctx),
     /// Fills `out` and gives true if the object is there.
     pub transform_get_of: extern "C" fn(Ctx, u64, *mut Ps2Transform) -> bool,
     pub transform_set_of: extern "C" fn(Ctx, u64, Ps2Transform) -> bool,
@@ -621,6 +629,22 @@ extern "C" fn api_widgets_on_clicked(ctx: Ctx, button: u64) -> bool {
         entity(button).is_some_and(|b| crate::widget::element::bind_click(ctx.ecs, b, me, None))
     })
 }
+extern "C" fn api_widgets_create_on_panel(ctx: Ctx, panel: u64) -> u64 {
+    with(ctx, |ctx| bits(entity(panel).and_then(|p| ctx.widgets().create_on_panel(p))))
+}
+extern "C" fn api_widgets_create_on_camera(ctx: Ctx, camera: u64) -> u64 {
+    with(ctx, |ctx| bits(entity(camera).and_then(|c| ctx.widgets().create_on_camera(c))))
+}
+extern "C" fn api_widgets_aim_pointer(ctx: Ctx, start: Ps2Vec3, end: Ps2Vec3, ignore: *const u64, ignore_count: u32) -> u64 {
+    let ignore = entities(ignore, ignore_count);
+    with(ctx, |ctx| bits(ctx.widgets().aim_pointer(start.into(), end.into(), &ignore)))
+}
+extern "C" fn api_widgets_press_pointer(ctx: Ctx) {
+    with(ctx, |ctx| ctx.widgets().press_pointer())
+}
+extern "C" fn api_widgets_release_pointer(ctx: Ctx) {
+    with(ctx, |ctx| ctx.widgets().release_pointer())
+}
 
 // transform
 extern "C" fn api_transform_get_of(ctx: Ctx, of: u64, out: *mut Ps2Transform) -> bool {
@@ -919,6 +943,11 @@ static API: Ps2Api = Ps2Api {
     widgets_set_font: api_widgets_set_font,
     widgets_set_shadow: api_widgets_set_shadow,
     widgets_on_clicked: api_widgets_on_clicked,
+    widgets_create_on_panel: api_widgets_create_on_panel,
+    widgets_create_on_camera: api_widgets_create_on_camera,
+    widgets_aim_pointer: api_widgets_aim_pointer,
+    widgets_press_pointer: api_widgets_press_pointer,
+    widgets_release_pointer: api_widgets_release_pointer,
     transform_get_of: api_transform_get_of,
     transform_set_of: api_transform_set_of,
     transform_distance_to: api_transform_distance_to,

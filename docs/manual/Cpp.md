@@ -80,7 +80,7 @@ Override what the class needs; all are optional.
 |---|---|---|
 | `void on_begin()` | `on_begin` | `BeginPlay` |
 | `void on_tick(float dt)` | `on_tick` | `Tick(float DeltaSeconds)` |
-| `void on_event(const std::string& name, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons-with-e)) |
+| `void on_event(const std::string& name, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons)) |
 | `void on_end()` | `on_end` | `EndPlay` |
 | `void on_move_done(ps2::MoveEnd how)` (on `ps2::Character`) | [`on_move_done`](Actor.md#on_move_done) | `AAIController::OnMoveCompleted` |
 | `void on_overlap_begin(ps2::Entity other)`, `void on_overlap_end(ps2::Entity other)` | [`on_overlap_begin`](Actor.md#on_overlap_begin), [`on_overlap_end`](Actor.md#on_overlap_end) | `NotifyActorBeginOverlap`, `NotifyActorEndOverlap` |
@@ -110,6 +110,8 @@ logged); don't call them from the constructor.
 | `sound.play(sound)` | a sound file or folder, once, here; gives the voice |
 | `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level, or a voice |
 | `widgets.create_on_screen(z_order)` | a new root over the player's view (z order 0 if left out), to add elements to; gives its handle (`ps2::Entity`). See [widgets](ActorContext.md#widgets) |
+| `widgets.create_on_panel(panel)`, `widgets.create_on_camera(camera)` | a new root on a Panel placed in the level (sizes in its own pixels), or over a placed Security Camera's picture; false if it isn't one. See [create_on_panel](ActorContext.md#widgetscreate_on_panel) |
+| `widgets.aim_pointer(start, end)`, `widgets.aim_pointer(start, end, {a, b})`, `widgets.press_pointer()`, `widgets.release_pointer()` | the pointer for panels: aimed along the line for this frame, leaving out this actor (and `a`, `b`), gives the Panel it's on; its button down and up like the mouse's. See [aim_pointer](ActorContext.md#widgetsaim_pointer) |
 | `widgets.add(parent, ps2::WidgetType::Text, "Prompt")` | a new element in `parent`: `Canvas`, `Row`, `Column`, `Overlay`, `Grid`, `ScrollBox`, `Text`, `Image`, `Box`, `Button`, `ProgressBar`, `Spacer`; false if `parent` can't hold one |
 | `widgets.remove(e)`, `widgets.find(under, "Name")` | takes an element away with what's in it; an element by name |
 | `widgets.set_text(e, text)`, `widgets.set_font(e, "fonts/x.ttf", 22.0f)`, `widgets.set_shadow(e, 2.0f, 2.0f)` | a text's words, font and size (`""` for the engine's own; size 0 or left out keeps it), shadow (80% black if no colour is given) |

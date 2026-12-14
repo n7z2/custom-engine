@@ -33,11 +33,11 @@ use serde::{Deserialize, Serialize};
 
 pub use anim::{Change, Ease, Track, WidgetAnimation, WidgetPlayer};
 pub use code::{CodeWidget, WidgetSpace, WidgetTexts};
-pub use element::{ClickFunction, ElementChildren, ElementOf, ScreenRoot, WidgetElement, WidgetType};
+pub use element::{CameraRoot, ClickFunction, ElementChildren, ElementOf, PanelRoot, ScreenRoot, WidgetElement, WidgetType};
 pub use include::WidgetLibrary;
 pub use screen::ScreenWidget;
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
-pub use world::{show_widget_file, PlacedWidget, WidgetFace, WidgetFile, WidgetFiles, WidgetPanel};
+pub use world::{show_widget_file, PlacedWidget, WidgetFace, WidgetFile, WidgetFiles, WidgetPanel, WorldPointer};
 pub use input::{covers, PictureCursor, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer, WidgetSays, WidgetValue};
 
 /// Order of the widget systems.

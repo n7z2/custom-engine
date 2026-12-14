@@ -490,8 +490,11 @@ pub enum ObjectKind {
     },
     /// A security camera, shown on TVs tuned to it.
     Camera(SecurityCamera),
-    /// A widget on a flat panel: a sign, a screen, a keypad.
-    Widget(PlacedWidget),
+    /// A flat panel that shows widgets: a sign, a screen, a keypad. Game code
+    /// fills it (`widgets.create_on_panel`), or it shows a widget file.
+    /// Called `Widget` in older level files.
+    #[serde(alias = "Widget")]
+    Panel(PlacedWidget),
     /// A sound that comes from here.
     Sound(SoundSource),
     /// A box with its own echo.
@@ -516,7 +519,7 @@ impl ObjectKind {
             Self::Sound(source) => Some(&mut source.sound),
             Self::Sky(sky) => sky.texture.as_mut(),
             Self::Particles(particles) => particles.texture.as_mut(),
-            Self::Widget(widget) => Some(&mut widget.path),
+            Self::Panel(widget) => Some(&mut widget.path),
             _ => None,
         }
     }
@@ -877,7 +880,7 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         ObjectKind::Mannequin => build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65)),
         // `render::sky`, `particles` and `sound::zone` look at the kind.
         // `widget::world` builds its panel.
-        ObjectKind::Empty | ObjectKind::Camera(_) | ObjectKind::Widget(_) | ObjectKind::SoundZone(_) | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
+        ObjectKind::Empty | ObjectKind::Camera(_) | ObjectKind::Panel(_) | ObjectKind::SoundZone(_) | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
     }
 
     let mut entity = world.entity_mut(id);
@@ -1128,7 +1131,7 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
             | (ObjectKind::Clouds(_), ObjectKind::Clouds(_))
             | (ObjectKind::Particles(_), ObjectKind::Particles(_))
             | (ObjectKind::Camera(_), ObjectKind::Camera(_))
-            | (ObjectKind::Widget(_), ObjectKind::Widget(_))
+            | (ObjectKind::Panel(_), ObjectKind::Panel(_))
     );
     let both_tvs = matches!((&current.kind, &data.kind), (ObjectKind::Tv { .. }, ObjectKind::Tv { .. }));
     if !(both_lights || both_sounds || follows || both_tvs || current.kind == data.kind)

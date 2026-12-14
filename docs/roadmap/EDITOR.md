@@ -300,3 +300,10 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 - [ ] Version control (git) in the status bar: what's changed, commit from the editor
 - [ ] Editor tools written by a game: a panel or button added from the game's code
       (Unreal's Editor Utility widgets), later
+- [ ] Bug: `--ui-screenshot` with `--window` saves a garbled picture at display
+      scales other than 1: `set_up_mirror` (`crates/editor/src/screenshot.rs`) makes
+      the mirror at Startup at the window's physical size, the window is then
+      resized to `--window`'s real pixels, so `save_pixels` reads rows at the wrong
+      width (without `--window`, at a display scale of 1.5, the picture is 1.5 times
+      the editor's size with the editor in its top-left corner, probably the same
+      cause). The mirror should follow the window's size (found in item 16 part 2)

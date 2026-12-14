@@ -108,6 +108,8 @@ each function with its syntax, an example and its Unreal equivalent:
 | `sound.play(some_sound)` | play a sound here, once |
 | `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level |
 | `widgets.create_on_screen()`, `widgets.add(parent, type, name)`, `widgets.set_text(e, text)`, `widgets.on_clicked(button, fn)` | an interface over the view, made from code |
+| `widgets.create_on_panel(panel)`, `widgets.create_on_camera(camera)` | the same on a Panel in the level, or over a placed camera's picture |
+| `widgets.aim_pointer(start, end, ignore)`, `widgets.press_pointer()`, `widgets.release_pointer()` | press a panel's buttons: the game aims and presses (Unreal `UWidgetInteractionComponent`) |
 | `widgets.show(path)`, `widgets.set_part_text(w, part, text)`, `widgets.hide(w)` | a widget file over the view (going away) |
 | `events.send(e, "event")` | call `on_event` of another actor, next frame |
 | `world.spawn(&data)` (Rust), `world.despawn(e)` | add or remove objects while playing |

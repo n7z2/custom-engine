@@ -312,7 +312,7 @@ fn keypad_shows_the_code_and_unlocks_its_door() {
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
     app.world_mut().spawn(player_camera());
     let panel = PlacedWidget { path: "widgets/keypad.widget.ron".into(), ..default() };
-    let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Widget(panel))
+    let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Panel(panel))
         .with_actor(actor("Keypad", &[("door", "\"Door\""), ("code", "\"1999\"")]));
     for object in [floor(), player(Vec3::ZERO), door(&[("locked", "true")]), keypad] {
         spawn_object(app.world_mut(), &object);
@@ -320,7 +320,8 @@ fn keypad_shows_the_code_and_unlocks_its_door() {
     run(&mut app, 0.3);
     let mut files = app.world_mut().query_filtered::<Entity, With<WidgetFile>>();
     let widget = files.single(app.world()).expect("the keypad is shown");
-    // What looking at a key and pressing E sends (the engine's tests cover that part).
+    // What looking at a key and pressing E sends (Hands aims the widget pointer
+    // and presses it: `hands_press_a_panels_button_with_e` covers that part).
     let press = |app: &mut App, keys: &str| {
         for key in keys.chars() {
             app.world_mut().send_event(WidgetEvent { widget, part: format!("Key{key}"), says: WidgetSays::Clicked, element: None });
@@ -438,6 +439,8 @@ extern "C" {
     fn gatekeeper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/Hud.cpp.
     fn hud_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/PanelProbe.cpp.
+    fn panel_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -658,6 +661,74 @@ fn cpp_widgets_are_made_changed_and_clicked_from_code() {
     assert!(app.world().get_entity(root).is_err(), "gone when play stops");
 }
 
+#[test]
+fn hands_press_a_panels_button_with_e() {
+    use ps2_engine::{
+        cctv::{CctvPlugin, Lens, SecurityCamera},
+        widget::{CameraRoot, PanelRoot, ShownWidget, WidgetPanel, WidgetPart, WidgetPlugin},
+    };
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin, CctvPlugin));
+    app.add_cpp_game(panel_probe_test_classes);
+    app.world_mut().spawn(player_camera());
+    // 2 m wide and high, 1.5 m in front of the player, from the floor up: the
+    // eyes look at it 1.6 m up, 20 of its 100 pixels from the top.
+    let settings = PlacedWidget { size: [2.0, 2.0], lines: 100, ..default() };
+    let panel = LevelObjectData::new("Panel", Transform::from_xyz(0.0, 0.0, -1.5), ObjectKind::Panel(settings))
+        .with_actor(actor("PanelProbe", &[("camera", "\"Cam\"")]));
+    let cam = LevelObjectData::new("Cam", Transform::from_xyz(3.0, 2.0, 0.0), ObjectKind::Camera(SecurityCamera::default()));
+    for object in [floor(), player(Vec3::ZERO), cam] {
+        spawn_object(app.world_mut(), &object);
+    }
+    let panel = spawn_object(app.world_mut(), &panel);
+    run(&mut app, 0.3);
+    let tags = |app: &App| {
+        let mut tags = app.world().get::<ps2_engine::level::Tags>(panel).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    assert_eq!(tags(&app), ["CameraIsNoPanel", "OnCamera", "OnPanel", "PanelIsNoCamera"]);
+
+    // Drawn on the panel's picture and over the camera's.
+    let child = |app: &mut App, of: &str, wanted: fn(&App, Entity) -> bool| {
+        let mut query = app.world_mut().query::<(&Name, &Children)>();
+        let children: Vec<Entity> = query.iter(app.world()).find(|(n, _)| n.as_str() == of).unwrap().1.iter().collect();
+        children.into_iter().find(|c| wanted(app, *c)).unwrap()
+    };
+    let panel_camera = child(&mut app, "Panel", |app, c| app.world().get::<WidgetPanel>(c).is_some());
+    let lens = child(&mut app, "Cam", |app, c| app.world().get::<Lens>(c).is_some());
+    let mut roots = app.world_mut().query::<(&ShownWidget, Option<&PanelRoot>, Option<&CameraRoot>)>();
+    let mut drawn: Vec<_> = roots.iter(app.world()).map(|(s, p, c)| (s.camera, p.is_some(), c.is_some())).collect();
+    drawn.sort();
+    let mut wanted = vec![(panel_camera, true, false), (lens, false, true)];
+    wanted.sort();
+    assert_eq!(drawn, wanted);
+
+    // Where layout would put the button (Bevy's UI layout doesn't run here):
+    // over the whole panel.
+    let mut parts = app.world_mut().query::<(Entity, &WidgetPart)>();
+    let button = parts.iter(app.world()).find(|(_, p)| p.name == "Press").unwrap().0;
+    let centre = Vec2::new(50.0, 50.0);
+    app.world_mut().entity_mut(button).insert((
+        bevy::ui::ComputedNode { size: Vec2::splat(100.0), stack_index: 1, ..bevy::ui::ComputedNode::DEFAULT },
+        Transform::from_translation(centre.extend(0.0)),
+        GlobalTransform::from_translation(centre.extend(0.0)),
+        InheritedVisibility::VISIBLE,
+    ));
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 0.1);
+    assert!(tags(&app).contains(&"Clicked1".to_string()), "E pressed the button: {:?}", tags(&app));
+    assert_eq!(prompt(&mut app), "", "no prompt over a panel");
+
+    // Looking away from it, E presses nothing.
+    let mut query = app.world_mut().query_filtered::<&mut Pawn, With<PlayerController>>();
+    query.single_mut(app.world_mut()).unwrap().yaw = std::f32::consts::PI;
+    run(&mut app, 0.1);
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 0.1);
+    assert!(!tags(&app).contains(&"Clicked2".to_string()));
+    stop(&mut app);
+}
+
 fn look_of(element: &ps2_engine::widget::Element) -> ps2_engine::widget::TextLook {
     match &element.kind {
         ps2_engine::widget::ElementKind::Text(look) => look.clone(),
@@ -843,7 +914,7 @@ fn every_widget_loads() {
     assert!(over_cameras >= 1, "a camera shows a widget");
     // And the widgets placed in it.
     let placed: Vec<_> = level.objects.iter().filter_map(|o| match &o.kind {
-        ObjectKind::Widget(placed) => Some(placed),
+        ObjectKind::Panel(placed) => Some(placed),
         _ => None,
     }).collect();
     assert!(!placed.is_empty(), "a widget is placed in the Apartment");

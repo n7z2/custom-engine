@@ -6,6 +6,7 @@ void Hands::on_begin() {
     make_widget();
     shown.clear();
     held = ps2::Entity();
+    pressing = false;
 }
 
 void Hands::make_widget() {
@@ -25,6 +26,10 @@ void Hands::make_widget() {
 
 void Hands::on_tick(float) {
     if (held && !transform.get_of(held)) held = ps2::Entity();  // removed by something else
+    if (use_panels()) {
+        show_prompt("");
+        return;
+    }
     std::optional<ps2::Hit> hit = look_at();
     std::string prompt = prompt_for(hit);
     show_prompt(prompt);
@@ -36,21 +41,43 @@ void Hands::on_tick(float) {
     else events.send(hit->object, "use");
 }
 
-std::optional<ps2::Hit> Hands::look_at() {
+void Hands::view_line(ps2::Vec3& start, ps2::Vec3& end) {
     // Along the player's view. In third person the view is behind the player,
     // looking at its head, so the reach counts from where the view's line passes
     // the player (in first person that's the view itself).
     ps2::Transform view = camera.view_point();
     ps2::Vec3 ahead = view.forward();
-    ps2::Entity player = world.player_pawn();
-    ps2::Vec3 start = view.translation;
+    start = view.translation;
     float flat = ahead.x * ahead.x + ahead.z * ahead.z;
-    if (auto at = transform.location_of(player); at && flat > 1e-4f) {
+    if (auto at = transform.location_of(world.player_pawn()); at && flat > 1e-4f) {
         ps2::Vec3 away = *at - view.translation;
         start += ahead * std::max(0.0f, (away.x * ahead.x + away.z * ahead.z) / flat);
     }
+    end = start + ahead * reach;
+}
+
+std::optional<ps2::Hit> Hands::look_at() {
+    ps2::Vec3 start, end;
+    view_line(start, end);
     // The player is left out; a held thing doesn't collide, so the ray goes past it.
-    return physics.cast_ray(start, start + ahead * reach, {player});
+    return physics.cast_ray(start, end, {world.player_pawn()});
+}
+
+bool Hands::use_panels() {
+    // E let go anywhere lets go of the pointer's button too.
+    if (pressing && !input.is_down("E")) {
+        widgets.release_pointer();
+        pressing = false;
+    }
+    if (held) return false;  // hands full
+    ps2::Vec3 start, end;
+    view_line(start, end);
+    if (!widgets.aim_pointer(start, end, {world.player_pawn()})) return false;
+    if (input.just_pressed("E")) {
+        widgets.press_pointer();
+        pressing = true;
+    }
+    return true;
 }
 
 std::string Hands::prompt_for(const std::optional<ps2::Hit>& hit) {

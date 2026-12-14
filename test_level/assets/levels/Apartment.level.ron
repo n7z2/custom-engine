@@ -2304,7 +2304,7 @@
                 rotation: (0.0, -0.7071068, 0.0, 0.7071068),
                 scale: (1.0, 1.0, 1.0),
             ),
-            kind: Widget((path: "widgets/notice.widget.ron", size: (0.45, 0.6), lines: 240, glow: false)),
+            kind: Panel((path: "widgets/notice.widget.ron", size: (0.45, 0.6), lines: 240, glow: false)),
         ),
         (
             name: "Bedroom Keypad",
@@ -2314,7 +2314,7 @@
                 rotation: (0.0, -0.7071068, 0.0, 0.7071068),
                 scale: (1.0, 1.0, 1.0),
             ),
-            kind: Widget((path: "widgets/keypad.widget.ron", size: (0.3, 0.45), lines: 240, glow: true)),
+            kind: Panel((path: "widgets/keypad.widget.ron", size: (0.3, 0.45), lines: 240, glow: true)),
             actor: Some((
                 class: "Keypad",
                 fields: {

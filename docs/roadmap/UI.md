@@ -52,9 +52,19 @@ old system (files, designer) stays until the Apartment no longer needs it.
       as Unreal's run before the upscale; the same on a security camera), so at a
       low render scale it's chunky like the tape; sharp writing is a widget, as
       the Apartment's camcorder is.
-- [ ] **Part 3: in a level and on a camera**: `widgets.create_on_panel(object)` on a
+- [x] **Part 3: in a level and on a camera**: `widgets.create_on_panel(object)` on a
       level object "Panel" (size, lines, glow), `create_on_camera(camera)` over a
       placed camera's picture; the use key on a panel's button reaches `on_clicked`.
+      Built as: the placed object **Panel** (was "Widget"; older level files still
+      load; Add > Things > Panel, Details > Panel), whose code-made roots are laid
+      out in its own pixels (Unreal's widget component draw size); camera roots in
+      480-line design pixels, over the camera's picture and its VHS look. The
+      engine's own "E presses a placed widget" is gone (rule 13): a general pointer
+      for panels, `widgets.aim_pointer(start, end, ignore)`, `press_pointer`,
+      `release_pointer` (Unreal `UWidgetInteractionComponent`, `PressPointerKey`,
+      `ReleasePointerKey`), in Rust, the C API (`PS2_API_VERSION` 14) and C++; the
+      Apartment's `Hands` aims it where the player looks and E presses it (the
+      keypad works through it). Used for the keypad and CCTV in part 4.
 - [ ] **Part 4: the rest of the looks and controls, and the Apartment in C++**: text
       outline, box edge and corners, button colours, check box, slider and text box
       with value callbacks, blink / fade / move over time; then the keypad, camcorder
@@ -91,11 +101,16 @@ on a camera's picture are part of that picture and stay at its size. Built in pa
 ## 2. Where widgets show
 - [x] Screen space: a root over the player's view (`widgets.create_on_screen(z_order)`,
       item 16 part 1; at the screen's size in part 2)
-- [ ] World space: a root on a panel in the level, lit or glowing; a level object
-      "Panel" (size, lines, glow) that game code fills
-- [ ] On a camera: a root over a placed camera's picture
-- [ ] Looking at a world-space button and pressing the game's use key clicks it; the
-      click reaches the class as `on_event("Clicked <name>", widget)`
+- [x] World space: a root on a panel in the level, lit or glowing; a level object
+      "Panel" (size, lines, glow) that game code fills (`widgets.create_on_panel`,
+      item 16 part 3)
+- [x] On a camera: a root over a placed camera's picture (`widgets.create_on_camera`,
+      item 16 part 3)
+- [x] Looking at a world-space button and pressing the game's use key clicks it: the
+      game aims a pointer and presses it (`widgets.aim_pointer`, `press_pointer`,
+      `release_pointer`); the click reaches the button's `on_clicked` function (a
+      widget file's still reaches the class as `on_event("Clicked <name>", widget)`)
+      (item 16 part 3)
 ## 3. Changing them while playing
 - [x] `set_text`, `set_colour`, `set_visible`, `set_image`, `set_layout` by handle,
       or by name under a root (UMG bindings): by handle, and `widgets.find(root,

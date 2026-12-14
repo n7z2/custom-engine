@@ -460,8 +460,10 @@ public:
 };
 
 /// `widgets`: the interface, made from code element by element over the
-/// player's view, and widget files. Sizes are in design pixels, of a 480-line
-/// picture. Unreal: CreateWidget, building UMG widgets in C++.
+/// player's view, on panels in the level and over placed cameras' pictures,
+/// and widget files. Sizes are in design pixels, of a 480-line picture (on a
+/// panel, its own pixels). Unreal: CreateWidget, widget components, building
+/// UMG widgets in C++.
 class WidgetsGroup : public detail::Group {
 public:
     using Group::Group;
@@ -481,6 +483,29 @@ public:
     /// A new, empty root over the player's view, in front of those with a lower
     /// z_order; until remove or play stops. Unreal: CreateWidget + AddToViewport.
     Entity create_on_screen(int z_order = 0) { return Entity(api().widgets_create_on_screen(ctx(), z_order)); }
+    /// A new, empty root on a Panel placed in the level (its object), filling
+    /// its picture; sizes in it are the panel's own pixels. Goes with the panel,
+    /// remove or Stop; false if `panel` isn't a Panel. Unreal:
+    /// UWidgetComponent::SetWidget, World space.
+    Entity create_on_panel(Entity panel) { return Entity(api().widgets_create_on_panel(ctx(), panel.bits())); }
+    /// A new, empty root over a placed Security Camera's picture (its object),
+    /// on every TV tuned to it; false if `camera` isn't one. Unreal: a widget
+    /// drawn into a scene capture's render target.
+    Entity create_on_camera(Entity camera) { return Entity(api().widgets_create_on_camera(ctx(), camera.bits())); }
+    /// Points the pointer for panels along the line from `start` to `end`, for
+    /// this frame (call it each tick); the Panel it's on. Something solid in
+    /// front hides a panel; this actor and `ignore` are left out. Unreal:
+    /// UWidgetInteractionComponent's trace, GetHoveredWidgetComponent.
+    Entity aim_pointer(Vec3 start, Vec3 end, const std::vector<Entity>& ignore = {}) {
+        std::vector<Ps2Entity> left_out = detail::bits_of(ignore);
+        return Entity(api().widgets_aim_pointer(ctx(), detail::c(start), detail::c(end), left_out.data(),
+                                                static_cast<uint32_t>(left_out.size())));
+    }
+    /// The panel pointer's button down, like the mouse's left button. Unreal:
+    /// UWidgetInteractionComponent::PressPointerKey(EKeys::LeftMouseButton).
+    void press_pointer() { api().widgets_press_pointer(ctx()); }
+    /// And up: a button pressed and still pointed at is clicked. Unreal: ReleasePointerKey.
+    void release_pointer() { api().widgets_release_pointer(ctx()); }
     /// A new element in `parent`, after those already there; false if `parent`
     /// can't hold one. Unreal: ConstructWidget + AddChild.
     Entity add(Entity parent, WidgetType type, const std::string& name) {

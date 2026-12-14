@@ -9,11 +9,14 @@
 ///   puts it down on a surface facing up with room for it.
 /// - "Door": sent "use"; "Open" or "Close" by whether it's tagged "Open".
 /// - "Usable": sent "use", for any class of the game that does something on E.
+/// - A Panel's widgets (a keypad): the widget pointer is aimed where the player
+///   looks, and E presses its buttons like a mouse button.
 ///
 /// Written from general engine functions (camera.view_point, physics.cast_ray,
 /// tags, camera.object, transform.attach, bounds_of, physics.overlap_box,
-/// set_collision_enabled, widgets.create_on_screen / add / set_text): the engine
-/// has no E of its own.
+/// set_collision_enabled, widgets.create_on_screen / add / set_text,
+/// widgets.aim_pointer / press_pointer / release_pointer): the engine has no E
+/// of its own.
 class Hands : public ps2::Actor {
 public:
     /// How far away things can be used, in metres.
@@ -57,8 +60,16 @@ private:
     ps2::Vec3 rest_half_size;
     ps2::Vec3 put_down_at;
 
+    /// E is down on a panel's widgets.
+    bool pressing = false;
+
+    /// The line the player looks along, as far as they reach.
+    void view_line(ps2::Vec3& start, ps2::Vec3& end);
     /// What the player looks at, within reach.
     std::optional<ps2::Hit> look_at();
+    /// Aims the widget pointer at a panel looked at and presses it with E;
+    /// whether it's on one.
+    bool use_panels();
     /// What E would do now, "" for nothing.
     std::string prompt_for(const std::optional<ps2::Hit>& hit);
     /// The crosshair and the prompt, over the player's view.

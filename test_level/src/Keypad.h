@@ -1,9 +1,9 @@
 #pragma once
 #include <ps2/actor.hpp>
 
-/// A code keypad, on an object showing the keypad widget (Add > Things > Widget).
-/// Its keys are buttons named "Key0" to "Key9" and "Key*"; pressing one with E
-/// sends this class "Clicked Key5". What's typed shows in the part "Code". The
+/// A code keypad, on an object showing the keypad widget (Add > Things > Panel).
+/// Its keys are buttons named "Key0" to "Key9" and "Key*"; pressing one (with E,
+/// by Hands) sends this class "Clicked Key5". What's typed shows in the part "Code". The
 /// right code unlocks `door`, which the player then opens; "*" starts again.
 class Keypad : public ps2::Actor {
 public:

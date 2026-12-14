@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 13
+#define PS2_API_VERSION 14
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -177,7 +177,7 @@ struct Ps2Api {
     void (*widgets_set_progress)(void*, Ps2Entity element, float value);
     /* PS2_ANCHOR_*. */
     void (*widgets_set_anchor)(void*, Ps2Entity element, uint32_t anchor);
-    /* Design pixels (of a 480-line picture). */
+    /* Design pixels (of a 480-line picture; on a panel, its own pixels). */
     void (*widgets_set_position)(void*, Ps2Entity element, float x, float y);
     /* 0 for as big as what it holds. */
     void (*widgets_set_size)(void*, Ps2Entity element, float width, float height);
@@ -193,6 +193,17 @@ struct Ps2Api {
     /* The class's on_clicked gets the button each time it's clicked; false if
        it isn't a button. */
     bool (*widgets_on_clicked)(void*, Ps2Entity button);
+    /* A new root on a Panel placed in the level, in its own pixels; 0 if it isn't one. */
+    Ps2Entity (*widgets_create_on_panel)(void*, Ps2Entity panel);
+    /* A new root over a placed Security Camera's picture; 0 if it isn't one. */
+    Ps2Entity (*widgets_create_on_camera)(void*, Ps2Entity camera);
+    /* The pointer for panels along the line, this frame, leaving out this actor
+       and `ignore`; the Panel it's on, 0 if none. */
+    Ps2Entity (*widgets_aim_pointer)(void*, Ps2Vec3 start, Ps2Vec3 end, const Ps2Entity* ignore,
+                                     uint32_t ignore_count);
+    /* Its button down and up, like the mouse's left button. */
+    void (*widgets_press_pointer)(void*);
+    void (*widgets_release_pointer)(void*);
 
     /* Fills `out` (may be NULL); false if the object is gone. */
     bool (*transform_get_of)(void*, Ps2Entity of, Ps2Transform* out);

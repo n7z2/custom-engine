@@ -92,7 +92,6 @@ placed in the level. Find it with [`ctx.world().player_pawn()`](ActorContext.md#
 | `view` | `ViewMode` | `ViewMode::FirstPerson` or `ViewMode::ThirdPerson` |
 | `distance` | `f32` | Camera distance in third person |
 | `mouse_sensitivity` | `f32` | |
-| `reach` | `f32` | How far away things can be used with E |
 
 **Example**
 ```rust

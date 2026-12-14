@@ -30,6 +30,7 @@ mod senses;
 mod timers;
 
 pub use looking::{Bounds, Hit};
+pub(crate) use looking::{cast, world_transform};
 pub use timers::{TimerFunction, TimerHandle};
 
 pub use group::LogLevel;

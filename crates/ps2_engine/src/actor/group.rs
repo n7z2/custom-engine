@@ -49,8 +49,9 @@ groups! {
     events -> EventsGroup;
     /// Playing sounds, like Unreal's `UGameplayStatics` sound functions and `UAudioComponent`.
     sound -> SoundGroup;
-    /// Widgets made from code over the player's view, like Unreal's
-    /// `CreateWidget` and building UMG widgets in C++.
+    /// Widgets made from code over the player's view, on panels in the level
+    /// and over placed cameras' pictures, like Unreal's `CreateWidget`, widget
+    /// components and building UMG widgets in C++.
     widgets -> WidgetsGroup;
     /// Where this and other objects are, how big, and what they're attached to,
     /// like Unreal's `AActor` transform functions.
@@ -175,6 +176,59 @@ impl WidgetsGroup<'_, '_> {
         element::create_on_screen(self.ctx.ecs, z_order)
     }
 
+    /// A new, empty root on a Panel placed in the level (`panel`, its object),
+    /// filling its picture; its handle, to [`WidgetsGroup::add`] elements to.
+    /// Sizes and positions in it are the panel's own pixels (its Sharpness
+    /// lines high), not a 480-line picture's. Drawn as soon as the panel is;
+    /// it goes with the panel, with
+    /// [`WidgetsGroup::remove`] or when play stops. None if `panel` isn't a
+    /// Panel. Its buttons are pressed with [`WidgetsGroup::aim_pointer`] and
+    /// [`WidgetsGroup::press_pointer`]. Unreal: `UWidgetComponent::SetWidget`
+    /// on a widget component in World space (sizes in its draw size).
+    pub fn create_on_panel(self, panel: Entity) -> Option<Entity> {
+        element::create_on_panel(self.ctx.ecs, panel)
+    }
+
+    /// A new, empty root over the picture of a Security Camera placed in the
+    /// level (`camera`, its object), so it shows on every TV tuned to it; its
+    /// handle. Sizes in design pixels of a 480-line picture, like the screen's.
+    /// It goes with the camera, with [`WidgetsGroup::remove`] or when play stops.
+    /// None if `camera` isn't a placed camera. Unreal has no one function: a
+    /// widget drawn into a scene capture's render target (`FWidgetRenderer`).
+    pub fn create_on_camera(self, camera: Entity) -> Option<Entity> {
+        element::create_on_camera(self.ctx.ecs, camera)
+    }
+
+    /// Points the pointer for panels in the level along the line from `start`
+    /// to `end` (what the player looks at: from `ctx.camera().view_point()`),
+    /// for this frame: call it every frame it should stay. Gives the Panel it's
+    /// on, the first one on the line; something solid in front hides a panel
+    /// (the wall it hangs on doesn't), leaving out this actor and those in
+    /// `ignore`. While it's on a panel its controls light up under it, and
+    /// [`WidgetsGroup::press_pointer`] presses them. There is one such pointer;
+    /// while it's on a panel the mouse doesn't work widgets. Unreal:
+    /// `UWidgetInteractionComponent`'s trace (`InteractionDistance`,
+    /// `GetHoveredWidgetComponent`).
+    pub fn aim_pointer(self, start: Vec3, end: Vec3, ignore: &[Entity]) -> Option<Entity> {
+        let mut left_out = ignore.to_vec();
+        left_out.push(self.ctx.entity);
+        widget::world::aim_pointer(self.ctx.ecs, start, end, &left_out)
+    }
+
+    /// The panel pointer's button goes down, like the mouse's left button, on
+    /// what it's aimed at, from the next frame: the game decides which key does
+    /// it. Unreal: `UWidgetInteractionComponent::PressPointerKey(EKeys::LeftMouseButton)`.
+    pub fn press_pointer(self) {
+        widget::world::press_pointer(self.ctx.ecs);
+    }
+
+    /// The panel pointer's button comes up: a button it went down on and is
+    /// still on is clicked, and its `on_clicked` function called. Unreal:
+    /// `UWidgetInteractionComponent::ReleasePointerKey`.
+    pub fn release_pointer(self) {
+        widget::world::release_pointer(self.ctx.ecs);
+    }
+
     /// A new element of type `kind` in `parent` (a root or another element),
     /// after those already there; its handle. `name` is for
     /// [`WidgetsGroup::find`] and the log. None if `parent` isn't an element or
@@ -233,7 +287,7 @@ impl WidgetsGroup<'_, '_> {
     }
 
     /// In a canvas: moved from its anchor, in design pixels (of a 480-line
-    /// picture), `x` to the right and `y` down. Unreal: `UCanvasPanelSlot::SetPosition`.
+    /// picture; on a panel, its own pixels), `x` to the right and `y` down. Unreal: `UCanvasPanelSlot::SetPosition`.
     pub fn set_position(self, element: Entity, x: f32, y: f32) {
         element::set_layout(self.ctx.ecs, element, "set_position", |l| l.offset = [x, y]);
     }

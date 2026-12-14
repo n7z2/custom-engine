@@ -600,12 +600,12 @@ impl Panel<'_> {
     }
 
     fn placed_widget(&mut self, object: &mut LevelObjectData) {
-        let ObjectKind::Widget(widget) = &mut object.kind else { return };
-        self.section("Widget", "sign screen panel ui glow lit size sharpness", |ui, files| {
+        let ObjectKind::Panel(widget) = &mut object.kind else { return };
+        self.section("Panel", "sign screen panel widget ui glow lit size sharpness", |ui, files| {
             let normal = PlacedWidget::default();
             grid(ui, "placed_widget", |ui| {
                 let mut file = Some(widget.path.clone()).filter(|p| !p.is_empty());
-                field(ui, "Widget", "The widget file it shows. Make one with New widget in the Content Browser", &mut file, &None, |ui, v| {
+                field(ui, "Widget", "A widget file it shows (game code can fill it instead, with widgets.create_on_panel). Make one with New widget in the Content Browser", &mut file, &None, |ui, v| {
                     file_picker(ui, "placed_widget_file", "None", v, &files.widgets);
                 });
                 widget.path = file.unwrap_or_default();
