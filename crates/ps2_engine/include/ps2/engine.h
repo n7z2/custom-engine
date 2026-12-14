@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 16
+#define PS2_API_VERSION 17
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -68,9 +68,6 @@ enum { PS2_MOVE_ARRIVED = 0, PS2_MOVE_BLOCKED = 1, PS2_MOVE_STOPPED = 2 };
 /* How the game's window covers the screen, for settings_set_window_mode
    (Unreal: EWindowMode Windowed, WindowedFullscreen, Fullscreen). */
 enum { PS2_WINDOWED = 0, PS2_BORDERLESS = 1, PS2_FULLSCREEN = 2 };
-
-/* Where widgets_show shows a widget. */
-enum { PS2_SCREEN = 0 };
 
 /* What widgets_add makes (Unreal: UCanvasPanel, UHorizontalBox, UVerticalBox,
    UOverlay, UUniformGridPanel, UScrollBox, UTextBlock, UImage, UBorder,
@@ -188,10 +185,6 @@ struct Ps2Api {
     void (*sound_start)(void*, Ps2Entity object);
     void (*sound_fade_out)(void*, Ps2Entity what, float seconds);
 
-    /* A widget file over the player's view (space PS2_SCREEN); its handle. */
-    Ps2Entity (*widgets_show)(void*, const char* widget, uint32_t space);
-    void (*widgets_hide)(void*, Ps2Entity widget);
-    void (*widgets_set_part_text)(void*, Ps2Entity widget, const char* part, const char* text);
     /* Widgets made from code. A new root over the player's view. */
     Ps2Entity (*widgets_create_on_screen)(void*, int32_t z_order);
     /* A new element (PS2_WIDGET_*) in `parent`, last; 0 if it can't hold one. */

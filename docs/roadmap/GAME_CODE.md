@@ -92,6 +92,11 @@ does, notes) are written by the game from these, never added to the engine.
       Unreal Enhanced Input); the actions and their keys edited in Project Settings
       ([EDITOR.md](EDITOR.md) 10)
 - [ ] Gamepads: buttons, sticks, rumble
+- [ ] Widgets that take keys: a widget gets keyboard focus and is told of keys
+      pressed on it (Unreal `UWidget::SetUserFocus`, `SetKeyboardFocus`,
+      `UUserWidget::NativeOnKeyDown`), so a menu open in `InputMode::Widgets` (where
+      the game reads no keys) can close on Esc, and buttons can be chosen with keys
+      and a gamepad
 - [ ] Mouse: `ctx.look_delta()`, holding the cursor free for puzzles (the cursor
       freed for widgets is done: `input.set_mode` with `InputMode::Game`,
       `GameAndWidgets`, `Widgets`, `input.set_mouse_cursor_visible`,
@@ -105,12 +110,14 @@ does, notes) are written by the game from these, never added to the engine.
 - [ ] Screen: `fade_out(seconds)`, `fade_in`, `flash(colour)`
 ## 6. Things on screen
 Messages, subtitles, notes and menus are made by the game from widgets (rule 13);
-the engine only adds what widgets lack. Widgets are being rebuilt to be made from
-code instead of designed in files ([Widgets](UI.md), roadmap item 10).
-- [x] `show_widget`, `hide_widget`, `set_text` (also on widgets placed in the level)
-- [ ] Widgets built from code: elements made, changed and taken away while playing
-      ([Widgets](UI.md) 1 to 4)
-- [ ] Widgets that give back what was clicked, for menus made by the game
+the engine only adds what widgets lack. Widgets are made from code ([Widgets](UI.md),
+roadmap item 16).
+- [x] `show_widget`, `hide_widget`, `set_text` (also on widgets placed in the level);
+      removed with widget files in roadmap item 16 part 5
+- [x] Widgets built from code: elements made, changed and taken away while playing
+      ([Widgets](UI.md) 1 to 4, roadmap item 16)
+- [x] Widgets that give back what was clicked, for menus made by the game
+      (`widgets.on_clicked`, `on_value_changed`... roadmap item 16)
 - [ ] Game: "It's locked." text, subtitles with who speaks, notes closed with E,
       written in the Apartment
 ## 7. Sound, light, animation

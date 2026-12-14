@@ -12,9 +12,8 @@ in the [manual](../manual/README.md).
 ## 2. Every function in C++
 - [ ] `spawn` (level objects and prefabs from C++), `play_sound_with` (sound settings)
 - [ ] `set_vhs` (a `VhsLook` as a flat struct of numbers and texts)
-- [ ] The widget functions come with UI step 4, in C++ from the start (see
-      [UI.md](UI.md) step 4). Widgets placed in the level and on cameras are level
-      settings, so C++ needs nothing for them
+- [x] The widget functions, in C++ from the start (roadmap item 16, [UI.md](UI.md)
+      "Roadmap item 16 in parts"); widget files and their functions removed (API 17)
 - [ ] Each new Rust function after this gets its C++ version at once (rule 11)
 - [ ] Manual pages show a C++ line under every Rust one
 ## 3. The game as a DLL

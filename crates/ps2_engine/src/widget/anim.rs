@@ -1,27 +1,24 @@
-//! Widget animations: parts of a widget that blink, fade or move over a few
-//! seconds, made in the designer and played from code (Unreal: widget animations).
+//! Widget animations: elements that blink, fade or move over a few seconds,
+//! played from code (Unreal: widget animations, `PlayAnimation`).
 //!
-//! An animation's tracks name the parts they change. Fading changes how see-through
-//! a part is, with everything inside it; moving shifts it from where its panel put
-//! it, without moving anything else.
-//!
-//! Elements made from code are faded and moved the same way, in the nodes
-//! already drawn, never built again: by their own opacity and translation
-//! (`widgets.set_opacity`, `set_translation`, Unreal `SetRenderOpacity`,
-//! `SetRenderTranslation`) and by blinks, fades and moves played on them
-//! ([`ElementAnimations`]: `widgets.play_blink`, `play_fade`, `play_move`).
+//! Fading changes how see-through an element is, with everything inside it;
+//! moving shifts it from where its panel put it, without moving anything else.
+//! Both change the nodes already drawn, never build them again: by the
+//! element's own opacity and translation (`widgets.set_opacity`,
+//! `set_translation`, Unreal `SetRenderOpacity`, `SetRenderTranslation`) and by
+//! blinks, fades and moves played on it ([`ElementAnimations`]:
+//! `widgets.play_blink`, `play_fade`, `play_move`).
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
 
 use super::{build::show_widgets, input::show_controls, ShownWidget, WidgetElement, WidgetPart, WidgetRoot};
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (start_on_show, play_elements, animate)
+        (play_elements, animate)
             .chain()
             .after(show_widgets)
             .after(show_controls)
@@ -29,31 +26,24 @@ pub(super) fn build(app: &mut App) {
     );
 }
 
-/// Changes to parts of a widget over `length` seconds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// Changes to an element over `length` seconds.
+#[derive(Clone, Debug, PartialEq)]
 pub struct WidgetAnimation {
-    /// To play it by: "Blink", "FadeIn".
-    pub name: String,
     pub length: f32,
     /// Starts again at the end; otherwise it stays as it ends.
     pub looping: bool,
-    /// Plays as soon as the widget is shown.
-    pub autoplay: bool,
     pub tracks: Vec<Track>,
 }
 
 impl Default for WidgetAnimation {
     fn default() -> Self {
-        Self { name: "Animation".into(), length: 1.0, looping: false, autoplay: false, tracks: Vec::new() }
+        Self { length: 1.0, looping: false, tracks: Vec::new() }
     }
 }
 
-/// One change to the parts with this name.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// One change to an element.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Track {
-    pub part: String,
     pub change: Change,
     /// How the change speeds up and slows down (fades and moves).
     pub ease: Ease,
@@ -61,11 +51,11 @@ pub struct Track {
 
 impl Default for Track {
     fn default() -> Self {
-        Self { part: String::new(), change: Change::Fade { from: 1.0, to: 0.0 }, ease: Ease::Linear }
+        Self { change: Change::Fade { from: 1.0, to: 0.0 }, ease: Ease::Linear }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     /// Shown for the first `shown` part (0 to 1) of every `every` seconds, else gone.
     Blink { every: f32, shown: f32 },
@@ -75,7 +65,7 @@ pub enum Change {
     Move { from: [f32; 2], to: [f32; 2] },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Ease {
     #[default]
     Linear,
@@ -132,40 +122,6 @@ impl WidgetAnimation {
     }
 }
 
-/// On a [`ShownWidget`]: its animations that are playing, and how far in. Given
-/// the widget's autoplay animations when it's first shown.
-#[derive(Component, Clone, Debug, Default, PartialEq)]
-pub struct WidgetPlayer {
-    playing: Vec<(String, f32)>,
-}
-
-impl WidgetPlayer {
-    /// Plays the animation from its start (`PlayAnimation`).
-    pub fn play(&mut self, name: &str) {
-        self.stop(name);
-        self.playing.push((name.to_owned(), 0.0));
-    }
-
-    /// Stops it, and puts its parts back as they were (`StopAnimation`).
-    pub fn stop(&mut self, name: &str) {
-        self.playing.retain(|(n, _)| n != name);
-    }
-
-    pub fn stop_all(&mut self) {
-        self.playing.clear();
-    }
-
-    /// Whether it's playing, or ended and holding its last moment.
-    pub fn is_playing(&self, name: &str) -> bool {
-        self.playing.iter().any(|(n, _)| n == name)
-    }
-
-    /// Seconds into it, if it's playing.
-    pub fn time(&self, name: &str) -> Option<f32> {
-        self.playing.iter().find(|(n, _)| n == name).map(|(_, t)| *t)
-    }
-}
-
 /// On an element made from code: the blink, fade and move playing on it, each
 /// a one-track animation and the seconds it's been playing. A fade or move that
 /// ends leaves the element as it ends (its opacity or translation); a blink goes
@@ -180,8 +136,8 @@ impl ElementAnimations {
         let kind = std::mem::discriminant(&change);
         self.0.retain(|(a, _)| std::mem::discriminant(&a.tracks[0].change) != kind);
         let looping = matches!(change, Change::Blink { .. });
-        let track = Track { part: String::new(), change, ease };
-        self.0.push((WidgetAnimation { name: String::new(), length, looping, autoplay: false, tracks: vec![track] }, 0.0));
+        let track = Track { change, ease };
+        self.0.push((WidgetAnimation { length, looping, tracks: vec![track] }, 0.0));
     }
 
     /// What's playing, how it eases and for how long.
@@ -256,16 +212,6 @@ pub(super) struct Unfaded {
 #[derive(Component, Clone, Copy, Debug)]
 struct Moved;
 
-fn start_on_show(mut commands: Commands, shown: Query<(Entity, &ShownWidget), Without<WidgetPlayer>>) {
-    for (entity, shown) in &shown {
-        let mut player = WidgetPlayer::default();
-        for animation in shown.widget.animations.iter().filter(|a| a.autoplay) {
-            player.play(&animation.name);
-        }
-        commands.entity(entity).insert(player);
-    }
-}
-
 type Looks<'a> = (
     Option<&'a mut BackgroundColor>,
     Option<&'a mut BorderColor>,
@@ -277,8 +223,7 @@ type Looks<'a> = (
 #[allow(clippy::too_many_arguments)]
 fn animate(
     mut commands: Commands,
-    time: Res<Time>,
-    mut players: Query<(Entity, &ShownWidget, &mut WidgetPlayer, Option<&WidgetRoot>)>,
+    shown: Query<(Entity, &ShownWidget, Option<&WidgetRoot>)>,
     parts: Query<(Entity, &WidgetPart)>,
     parents: Query<&ChildOf>,
     children: Query<&Children>,
@@ -293,32 +238,12 @@ fn animate(
         }
         entity
     };
-    for (root, shown, mut player, built) in &mut players {
-        let widget = &shown.widget;
-        let find = |name: &str| widget.animations.iter().find(|a| a.name == name);
-        // On through time.
-        let step = time.delta_secs();
-        player.playing.retain(|(name, _)| find(name).is_some());
-        for (name, at) in &mut player.playing {
-            let animation = find(name).unwrap();
-            *at += step;
-            if animation.looping && animation.length > 0.0 {
-                *at %= animation.length;
-            } else {
-                *at = at.min(animation.length.max(0.0));
-            }
-        }
+    for (root, shown, built) in &shown {
         let Some(built) = built else { continue };
-        let scale = widget.scale(built.height);
+        let scale = shown.widget.scale(built.height);
 
-        // The parts by name, and what the playing animations do to them.
+        // The parts, and what their elements' opacity, translation and animations do to them.
         let mine: Vec<(Entity, &WidgetPart)> = parts.iter().filter(|(entity, _)| root_of(*entity) == root).collect();
-        let mut by_name: HashMap<&str, Vec<Entity>> = HashMap::new();
-        for (entity, part) in &mine {
-            if !part.name.is_empty() {
-                by_name.entry(part.name.as_str()).or_default().push(*entity);
-            }
-        }
         let mut opacity: HashMap<Entity, f32> = HashMap::new();
         let mut offset: HashMap<Entity, Vec2> = HashMap::new();
         let fade = |part: Entity, o: f32, opacity: &mut HashMap<Entity, f32>| {
@@ -341,19 +266,6 @@ fn animate(
             }
             if by != Vec2::ZERO {
                 *offset.entry(*node).or_default() += by;
-            }
-        }
-        for (name, at) in &player.playing {
-            let animation = find(name).unwrap();
-            for track in &animation.tracks {
-                for &part in by_name.get(track.part.as_str()).into_iter().flatten() {
-                    if let Some(o) = animation.opacity(track, *at) {
-                        fade(part, o, &mut opacity);
-                    }
-                    if let Some(by) = animation.offset(track, *at) {
-                        *offset.entry(part).or_default() += by;
-                    }
-                }
             }
         }
 

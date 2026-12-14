@@ -185,8 +185,9 @@ part is about the panel itself, as Unreal's Details.
 - [ ] Property Matrix: several objects' settings side by side in a table
 
 ## 5. World Settings
-What there is: ambient light, sun colour and direction, fog, colour levels, dither,
-and screen widgets, shown where Details is when nothing is selected.
+What there is: ambient light, sun colour and direction, fog, colour levels and
+dither, shown where Details is when nothing is selected. (Its screen widgets went
+with widget files, roadmap item 16 part 5: game code makes them.)
 - [ ] Its own tab beside Details (**Window > World Settings**), as Unreal's
 - [ ] Game Mode section: which class is the player, which runs the HUD and the rules
       of this level (game code, rule 13), a default per project in Project Settings
@@ -261,6 +262,9 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 - [ ] Play From Here (right-click in the viewport): the player starts where you clicked
 - [ ] Keep a change made while playing (Unreal's "Keep Simulation Changes", K)
 - [ ] Esc stops, Alt+P plays, as Unreal's
+- [ ] A cursor game code hides (`input.set_mouse_cursor_visible(false)`, or
+      `InputMode::Game`) hides only over the viewport, as Unreal's PIE does; now it
+      hides over the whole editor window while playing
 - [ ] Live changes: Details edits while playing show at once, and go on Stop
 
 ## 10. Project Settings and Editor Preferences

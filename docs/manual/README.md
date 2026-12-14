@@ -15,7 +15,7 @@ register a class), then come back here to look things up.
 | [ActorContext](ActorContext.md) | every function an actor calls, grouped by system: `input`, `world`, `transform`, `tags`, `sound`, `physics`, `motion`, `nav`, `movement`, `sight`, `rendering`, `timers`, `settings`… | `this`, `GameObject`, `Time`, `Input` | `AActor` functions, `UWorld`, `UGameplayStatics` |
 | [Characters](Characters.md) | `Pawn`, `Character`, `PlayerController` and their settings | `CharacterController` | `APawn`, `ACharacter`, `APlayerController` |
 | [Vhs](Vhs.md) | `VhsLook`: the taped look of a camcorder or security camera, with REC, date and clock | post-processing Volume + Canvas | post-process material + UMG widget |
-| [Widget](Widget.md) | `Widget`, `ShownWidget`, `WidgetEvent`: widget files (`.widget.ron`), going away; game code makes its interface with [`widgets`](ActorContext.md#widgets) | Canvas + UI elements | UMG Widget Blueprint |
+| [Widget](Widget.md) | Widgets made from code with [`widgets`](ActorContext.md#widgets): where they go and their units, the Panel placed in the level, pressing its buttons; `ShownWidget`, `WidgetEvent` for Rust tools | UI Toolkit from a script | UMG widgets built in C++, Widget Component |
 | [C++](Cpp.md) | Writing classes in C++: `ps2::Actor`, `ps2::Pawn`, `ps2::Character`, their grouped members, fields, and the old names | C# scripts | C++ classes |
 | [Sound](Sound.md) | `SoundSource`, `SoundPlace`: playing sounds with your own settings | `AudioSource` | `UGameplayStatics::PlaySoundAtLocation` |
 

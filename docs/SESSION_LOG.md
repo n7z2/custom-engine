@@ -5,6 +5,65 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 53, widgets from code, part 5 of 5 (roadmap item 16 done)
+
+**Done**
+- The old widget-file system removed. Engine: `widget/include.rs` (`WidgetLibrary`,
+  widgets inside widgets), `screen.rs` (World Settings' screen widgets), `code.rs`
+  (`widgets.show` / `hide` / `set_part_text`, `WidgetSpace`); `Widget::load` / `save` /
+  `from_ron`, `WIDGET_EXTENSION`, the `Widget { path }` element, widget files on
+  Panels and cameras (`WidgetFile`, re-reading saved files), `on_event("Clicked
+  <name>")` from a file's controls, the named file animations (`WidgetPlayer`,
+  autoplay; code's `play_blink` / `play_fade` / `play_move` stay), the path-editing
+  functions only the designer used, and serde on the widget tree (only the Panel's
+  settings are saved). Kept: elements, building, input, focus, pointers, animations,
+  Panels. C API: `widgets_show`, `widgets_hide`, `widgets_set_part_text` and
+  `PS2_SCREEN` / `ps2::WidgetSpace` gone from `cpp.rs`, `engine.h` and `actor.hpp` in
+  the same order, `PS2_API_VERSION` 17.
+- Old files still load: a level's `screen_widgets`, a Panel's `path` (and the old
+  `Widget((...))` name) and a camera's `widget` are skipped and not saved again
+  (tests with an old level file, a Panel and a camera).
+- Editor: the Widget Designer (`designer.rs`) and its keys/undo guards, the Content
+  Browser's Widget type, New widget (toolbar and folder menu), Edit... and placing a
+  widget file, World Settings' Screen widgets, Details' Widget fields on Camera and
+  Panel (a line says game code draws on a Panel), widget paths in references and
+  moves, `--widget`.
+- Manual: Widget.md rewritten for code only (where widgets go and the two unit
+  conventions: screen and camera roots in 480-line design pixels, panel roots in the
+  panel's own pixels; the elements; the Panel and pressing its buttons; older files;
+  `ShownWidget` / `WidgetEvent` for Rust tools; mouse and keys); ActorContext.md,
+  Cpp.md, Actor.md, README.md, CODING.md and RULES.md (rule 13's examples now name
+  `widgets.create_on_screen`) no longer name the removed functions. ActorContext's
+  `set_mode` example says "a button closes it".
+- Roadmap: item 16 ticked, UI.md part 5 and section 4 ticked, CPP.md and GAME_CODE.md
+  6 updated; GAME_CODE.md 4 has widgets that take keys (Unreal `SetUserFocus`,
+  `NativeOnKeyDown`, so a `Widgets`-mode menu can close on Esc); EDITOR.md 9 has the
+  hidden cursor hiding only over the viewport in Play, as Unreal's. Session 52's
+  "a key pressed that frame is the game's" corrected (only when a click ends typing).
+- Tests (Windows `cargo.exe` from WSL): engine 158, manual 6, test_level 35, editor
+  56, all passing. Removed with what they tested: widget files, includes, screen
+  widgets, `show`/`set_part_text`, file animations, the designer's tree editing and
+  palette; replaced where the behaviour stays (panels drawn, slider steps, elements
+  by path, animation maths; element fades and moves were already tested from code).
+
+**Checked by eye** (`screenshots/`): `item16p5-editor.png`: menu bar, toolbar,
+Outliner, viewport, World Settings (lighting, fog, colour, dither only) and the
+Content Browser with New folder and refresh, no New widget, no empty tab or window;
+`item16p5-panel-details.png`: the Storage Notice's Details > Panel with Size,
+Sharpness, Glows and the line about `widgets.create_on_panel`, and a folder's
+right-click menu (New Folder, Import here, Rename, Delete, Show in Explorer).
+
+**Unverified**
+- By hand: the editor used with a mouse after the designer went (dragging assets
+  into the viewport, Ctrl+S, undo); the Apartment played (its widgets are code-made
+  and tested, not shot again this session).
+- Not committed; `.claude/` left alone.
+
+**Next**
+- Item 17.
+
+---
+
 ## 2026-12-14: Session 52, widgets from code, part 4b-2 of 5 (roadmap item 16)
 
 **Done** (part 4 now complete)
@@ -20,7 +79,8 @@ lines: what was done, what's broken or unverified, and the next step.
   `UIOnly`, `bShowMouseCursor`, `FlushPressedKeys`). Held keys and mouse buttons
   let go of stay up, keyboard repeat too, until let go of and pressed again; done
   on every mode change and when typing in a text box ends (keys held since before;
-  one pressed that frame is the game's), which was the item-18 note. Back to
+  a key pressed that same frame stays the game's only when a click ended the typing,
+  as the Enter or Escape that ends it is the box's), which was the item-18 note. Back to
   `Game`, cursor hidden, when play starts and stops. In `player.rs` (`PlayerInput`,
   `HeldKeys`, run conditions `game_only` / `widgets_only`); Rust, C
   (`PS2_API_VERSION` 16, `PS2_INPUT_MODE_*`, `input_set_mode`...) and C++

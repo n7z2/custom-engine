@@ -13,7 +13,6 @@ use ps2_engine::{
     level::{apply_object, object_data},
     prelude::*,
     sound::is_sound_file,
-    widget::{Widget, WIDGET_EXTENSION},
 };
 
 use crate::{
@@ -39,7 +38,6 @@ pub enum ContentKind {
     Video,
     Sequence,
     Image,
-    Widget,
     Other,
 }
 
@@ -52,7 +50,6 @@ impl ContentKind {
             Self::Sound => icons::SPEAKER_HIGH,
             Self::Video => icons::TELEVISION,
             Self::Sequence => icons::FILM_STRIP,
-            Self::Widget => icons::LAYOUT,
             Self::Image => icons::IMAGE,
             Self::Other => icons::FILE,
         }
@@ -61,7 +58,6 @@ impl ContentKind {
     pub fn color(self) -> egui::Color32 {
         match self {
             Self::Level | Self::Sequence => theme::kind::LEVEL,
-            Self::Widget => theme::kind::EFFECT,
             Self::Prefab => theme::kind::PREFAB,
             Self::Model | Self::Video => theme::kind::MODEL,
             Self::Sound => theme::kind::SOUND,
@@ -79,7 +75,6 @@ impl ContentKind {
             Self::Sound => "Sound",
             Self::Video => "Video",
             Self::Sequence => "Sequence",
-            Self::Widget => "Widget",
             Self::Other => "File",
         }
     }
@@ -175,9 +170,6 @@ enum Action {
     Listen(String),
     OpenLevel(String),
     OpenSequence(String),
-    OpenWidget(String),
-    /// Make a new, empty widget in this folder and open it.
-    NewWidget(String),
     /// Open Windows Explorer there, with the file chosen.
     ShowInExplorer(String),
     /// Put the file's whole path on the disk in the clipboard.
@@ -215,9 +207,6 @@ pub fn kind_of(name: &str) -> ContentKind {
     }
     if name.ends_with(&format!(".{PREFAB_EXTENSION}")) {
         return ContentKind::Prefab;
-    }
-    if name.ends_with(&format!(".{WIDGET_EXTENSION}")) {
-        return ContentKind::Widget;
     }
     match name.rsplit('.').next().unwrap_or("") {
         "glb" | "gltf" => ContentKind::Model,
@@ -391,8 +380,8 @@ fn delete_on_disk(root: &Path, path: &str, replace_with: Option<&str>) -> Result
     Ok(corrected.len())
 }
 
-/// Moves or renames a file or folder and corrects the levels, prefabs and
-/// widgets that use it. Returns how many files that were.
+/// Moves or renames a file or folder and corrects the levels and prefabs that
+/// use it. Returns how many files that were.
 fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
     check_name(file_name(to))?;
     if is_fixed(from) || is_fixed(to) {
@@ -435,7 +424,7 @@ fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
 /// `("sofa", ".glb")`, `("Hall", ".prefab.ron")`.
 fn split_ending(name: &str) -> (&str, &str) {
     let lower = name.to_ascii_lowercase();
-    for ending in [LEVEL_EXTENSION, PREFAB_EXTENSION, WIDGET_EXTENSION] {
+    for ending in [LEVEL_EXTENSION, PREFAB_EXTENSION] {
         let ending = format!(".{ending}");
         if lower.ends_with(&ending) && lower.len() > ending.len() {
             return name.split_at(name.len() - ending.len());
@@ -531,15 +520,8 @@ pub fn follow_move(world: &mut World, from: &str, to: &str) {
             actor.texts_mut().for_each(correct);
         }
     }
-    // Widgets on the screen, in World Settings.
-    if let Some(mut environment) = world.get_resource_mut::<Ps2Environment>() {
-        if environment.screen_widgets.iter().any(|w| after_move(w, from, to).is_some()) {
-            environment.screen_widgets.iter_mut().for_each(correct);
-        }
-    }
     if let Some(mut history) = world.get_resource_mut::<EditorHistory>() {
         history.for_each_object(|data| data.asset_paths_mut().into_iter().for_each(correct));
-        history.for_each_environment(|environment| environment.screen_widgets.iter_mut().for_each(correct));
     }
 }
 
@@ -611,7 +593,6 @@ fn shown_name(path: &str, kind: Option<ContentKind>) -> String {
     let name = match kind {
         _ if path.is_empty() => "Assets",
         Some(ContentKind::Prefab) => name.strip_suffix(&format!(".{PREFAB_EXTENSION}")).unwrap_or(name),
-        Some(ContentKind::Widget) => name.strip_suffix(&format!(".{WIDGET_EXTENSION}")).unwrap_or(name),
         Some(ContentKind::Level) => name.strip_suffix(&format!(".{LEVEL_EXTENSION}")).unwrap_or(name),
         Some(_) => name.rsplit_once('.').map_or(name, |(stem, _)| stem),
         None => name,
@@ -720,7 +701,6 @@ fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<Conte
         let edit = match kind {
             ContentKind::Level => Some((icons::FOLDER_OPEN, "Open Level", Action::OpenLevel(own()))),
             ContentKind::Sequence => Some((icons::FILM_STRIP, "Edit...", Action::OpenSequence(own()))),
-            ContentKind::Widget => Some((icons::LAYOUT, "Edit...", Action::OpenWidget(own()))),
             _ => None,
         };
         if let Some((icon, label, then)) = edit {
@@ -752,9 +732,6 @@ fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<Conte
         let fixed = is_fixed(path);
         if entry(ui, icons::FOLDER_PLUS, "New Folder", "", !fixed) {
             action = Some(Action::AskFolder(own()));
-        }
-        if entry(ui, icons::LAYOUT, "New Widget", "", !fixed) {
-            action = Some(Action::NewWidget(own()));
         }
         entry(ui, icons::DOWNLOAD_SIMPLE, "Import here...", "", false);
         if removable {
@@ -1013,7 +990,7 @@ fn delete_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
                     let hint = if can_replace {
                         "What uses it uses the asset chosen above instead"
                     } else {
-                        "Only for one file, used by levels, prefabs or widgets"
+                        "Only for one file, used by levels or prefabs"
                     };
                     let enabled = can_replace && state.replacement.is_some();
                     if ui.add_enabled(enabled, replace).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
@@ -1073,10 +1050,6 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
         let button = egui::Button::new(format!("{}  New folder", icons::FOLDER_PLUS));
         if ui.add_enabled(allowed, button).on_hover_text("Inside the folder that's open").clicked() {
             content.naming = Some((None, String::new()));
-        }
-        let button = egui::Button::new(format!("{}  New widget", icons::LAYOUT));
-        if ui.add_enabled(allowed, button).on_hover_text("Inside the folder that's open").clicked() {
-            action = Some(Action::NewWidget(content.folder.clone()));
         }
         if theme::icon_button(ui, icons::ARROWS_CLOCKWISE, "Look for new files").clicked() {
             content.scanned = false;
@@ -1176,7 +1149,6 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
                             None => Some(Action::Show(path.clone())),
                             Some(ContentKind::Level) => Some(Action::OpenLevel(path.clone())),
                             Some(ContentKind::Sequence) => Some(Action::OpenSequence(path.clone())),
-                            Some(ContentKind::Widget) => Some(Action::OpenWidget(path.clone())),
                             Some(ContentKind::Sound) => Some(Action::Listen(path.clone())),
                             Some(kind) if kind.can_place() => Some(Action::Place(path.clone())),
                             _ => None,
@@ -1240,7 +1212,6 @@ pub fn content_browser(
     };
     let result = match action {
         Action::NewFolder(_)
-        | Action::NewWidget(_)
         | Action::Delete(_)
         | Action::ConfirmDelete { .. }
         | Action::Duplicate(_)
@@ -1316,31 +1287,9 @@ pub fn content_browser(
             }
             Err(e) => Err(format!("Load failed: {e}")),
         },
-        Action::OpenWidget(path) => {
-            state.open_widget = Some(path);
-            return;
-        }
-        Action::NewWidget(folder) => new_widget(&root, &folder).map(|path| {
-            state.content.show(&folder);
-            let status = format!("Created {path}");
-            state.open_widget = Some(path);
-            status
-        }),
     };
     state.content.scanned = false;
     state.status = result.unwrap_or_else(|e| e);
-}
-
-/// An empty widget, "NewWidget.widget.ron" or the first such name that's free.
-/// Gives its path in `assets/`.
-fn new_widget(root: &Path, folder: &str) -> Result<String, String> {
-    let name = |n: usize| {
-        let number = if n == 1 { String::new() } else { n.to_string() };
-        join(folder, &format!("NewWidget{number}.{WIDGET_EXTENSION}"))
-    };
-    let path = (1..).map(name).find(|path| !root.join(path).exists()).unwrap_or_default();
-    Widget::default().save(&root.join(&path))?;
-    Ok(path)
 }
 
 /// New files can arrive while the window is in the background.
@@ -1373,7 +1322,6 @@ fn objects_of(path: &str, animated: bool) -> Result<Vec<LevelObjectData>, String
         }
         ContentKind::Sound => vec![one(ObjectKind::Sound(SoundSource::ambient(path)), 1.0)],
         ContentKind::Video => vec![one(ObjectKind::Tv { video: Some(path.to_owned()), camera: None }, 0.0)],
-        ContentKind::Widget => vec![one(ObjectKind::Panel(PlacedWidget { path: path.to_owned(), ..default() }), 0.0)],
         _ => return Err(format!("{} can't be placed in a level", file_name(path))),
     })
 }
@@ -1645,13 +1593,6 @@ mod tests {
         assert_eq!(world.get::<Footsteps>(object).unwrap().0, "Shared/Audio/Wood");
         let mut actor = world.get_mut::<ActorData>(object).unwrap();
         assert_eq!(actor.texts_mut().next().unwrap(), "Shared/Audio/Open");
-
-        // Widgets on the screen, in World Settings.
-        let widgets = vec!["UI/hud.widget.ron".to_owned(), "UI2/a.widget.ron".to_owned()];
-        world.insert_resource(Ps2Environment { screen_widgets: widgets, ..default() });
-        follow_move(&mut world, "UI", "Screens");
-        let moved = &world.resource::<Ps2Environment>().screen_widgets;
-        assert_eq!(moved, &["Screens/hud.widget.ron", "UI2/a.widget.ron"]);
     }
 
     /// Draws the panel; returns what the user did and where each text is.

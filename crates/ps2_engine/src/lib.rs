@@ -165,7 +165,7 @@ pub mod prelude {
         AnimatedModel, AnimationLibrary, PlayAnimation, SkeletonBakeJob,
     };
     pub use crate::cctv::{CameraFeed, SecurityCamera};
-    pub use crate::widget::{Align, Anchor, PlacedWidget, WidgetSpace, WidgetType};
+    pub use crate::widget::{Align, Anchor, PlacedWidget, WidgetType};
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
     pub use crate::flashlight::Flashlight;

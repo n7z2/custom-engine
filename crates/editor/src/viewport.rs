@@ -487,13 +487,9 @@ pub fn viewport_shortcuts(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    state: Res<EditorState>,
     mut settings: ResMut<ViewportSettings>,
 ) {
-    if mouse.pressed(MouseButton::Right)
-        || state.designing
-        || contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input())
-    {
+    if mouse.pressed(MouseButton::Right) || contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input()) {
         return;
     }
     if !keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) {

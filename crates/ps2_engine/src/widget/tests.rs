@@ -22,7 +22,7 @@ fn sample() -> Widget {
         .with_layout(Layout::sized(40.0, 10.0));
     let root = Element::new("Root", ElementKind::Canvas)
         .with_children([corner, bar, text("Label", "CAM 1").with_layout(Layout::at(Anchor::TopLeft, [10.0, 10.0]))]);
-    Widget { design_height: 480.0, root, ..default() }
+    Widget { design_height: 480.0, root }
 }
 
 /// An app that runs widgets without a graphics card, and a camera drawing a
@@ -43,18 +43,13 @@ fn part(app: &mut App, name: &str) -> Entity {
 }
 
 #[test]
-fn files_round_trip() {
-    let widget = sample();
-    let text = ron::ser::to_string_pretty(&widget, ron::ser::PrettyConfig::default().struct_names(false)).unwrap();
-    assert_eq!(Widget::from_ron(&text).unwrap(), widget);
-
-    // Anything left out takes its default.
-    let short = Widget::from_ron(r#"(root: (kind: Text((text: "Hi"))))"#).unwrap();
-    assert_eq!(short.design_height, 480.0);
-    assert!(short.root.visible);
-    assert_eq!(short.root.kind, ElementKind::Text(TextLook::new("Hi")));
-    let image = Widget::from_ron("(root: (kind: Image()))").unwrap();
-    assert_eq!(image.root.kind, ElementKind::Image { path: String::new(), tint: [1.0; 4] });
+fn elements_start_shown_and_solid() {
+    let widget = Widget::default();
+    assert_eq!(widget.design_height, 480.0);
+    let text = Element::new("Hi", ElementKind::Text(TextLook::new("Hi")));
+    assert!(text.visible);
+    assert_eq!((text.opacity, text.translation), (1.0, [0.0; 2]));
+    assert_eq!(widget.scale(1080), 2.25);
 }
 
 #[test]
@@ -207,12 +202,8 @@ fn says(events: &[WidgetEvent]) -> Vec<(String, WidgetSays)> {
 }
 
 #[test]
-fn controls_round_trip_in_files() {
-    let widget = controls();
-    let text = ron::ser::to_string_pretty(&widget, Default::default()).unwrap();
-    assert_eq!(Widget::from_ron(&text).unwrap(), widget);
-    let short = Widget::from_ron("(root: (kind: Slider((max: 10.0, step: 1.0))))").unwrap();
-    let ElementKind::Slider(look) = short.root.kind else { panic!() };
+fn sliders_snap_to_their_steps() {
+    let look = SliderLook { max: 10.0, step: 1.0, ..default() };
     assert_eq!((look.min, look.max, look.handle_width), (0.0, 10.0, 6.0));
     assert_eq!(look.snap(3.4), 3.0);
     assert_eq!(look.snap(12.0), 10.0);
@@ -385,44 +376,15 @@ fn the_mouse_is_on_the_screen_in_its_own_pixels() {
     assert_eq!(at, Vec2::new(960.0, 540.0));
 }
 
-// --- Part 3: changing a widget's elements ---
+// --- Part 3: elements by path ---
 
 #[test]
-fn elements_are_found_by_path_and_name() {
+fn elements_are_found_by_path() {
     let widget = sample();
     assert_eq!(widget.get(&[]).unwrap().name, "Root");
     assert_eq!(widget.get(&[0, 1]).unwrap().name, "Rec");
     assert!(widget.get(&[0, 5]).is_none());
-    assert_eq!(widget.find("Rec"), Some(vec![0, 1]));
-    assert_eq!(widget.find("Nothing"), None);
-    assert_eq!(widget.unique_name("Rec"), "Rec2");
-    assert_eq!(widget.unique_name("Clock"), "Clock");
-}
-
-#[test]
-fn elements_are_added_removed_and_moved() {
-    let mut widget = sample();
-    let spacer = Element::new("Gap", ElementKind::Spacer);
-    assert_eq!(widget.insert(&[0], 1, spacer.clone()), Some(vec![0, 1]));
-    assert_eq!(widget.get(&[0, 2]).unwrap().name, "Rec");
-    assert_eq!(widget.insert(&[0, 2], 0, spacer.clone()), None, "text holds nothing");
-    assert_eq!(widget.remove(&[0, 1]).map(|e| e.name), Some("Gap".into()));
-    assert_eq!(widget.remove(&[]), None, "not the root");
-
-    // Within one box: the dot after the text.
-    assert_eq!(widget.move_to(&[0, 0], &[0], 2), Some(vec![0, 1]));
-    let names: Vec<&str> = widget.get(&[0]).unwrap().children.iter().map(|c| c.name.as_str()).collect();
-    assert_eq!(names, ["Rec", "Dot"]);
-    // Out to the root, before the corner: the corner moves down one.
-    assert_eq!(widget.move_to(&[0, 1], &[], 0), Some(vec![0]));
-    assert_eq!(widget.find("Corner"), Some(vec![1]));
-    // Into an element that comes after it in the same parent.
-    assert_eq!(widget.move_to(&[0], &[1], 0), Some(vec![0, 0]));
-    assert_eq!(widget.find("Dot"), Some(vec![0, 0]));
-    // Not into itself.
-    let before = widget.clone();
-    assert_eq!(widget.move_to(&[0], &[0, 1], 0), None);
-    assert_eq!(widget, before);
+    assert!(ElementKind::Canvas.holds_children() && !ElementKind::Text(TextLook::default()).holds_children());
 }
 
 #[test]
@@ -434,116 +396,14 @@ fn shown_parts_know_their_path() {
     assert_eq!(app.world().get::<WidgetPart>(rec).unwrap().path, [0, 1]);
 }
 
-#[test]
-fn the_palette_has_every_kind_once() {
-    let kinds = ElementKind::every_kind();
-    let mut labels: Vec<&str> = kinds.iter().map(ElementKind::label).collect();
-    labels.sort();
-    labels.dedup();
-    assert_eq!(labels.len(), kinds.len());
-    assert_eq!(kinds.len(), 16);
-}
-
-// --- Part 4: widgets inside widgets ---
-
-fn battery() -> Widget {
-    let cells = Element::new("Cells", ElementKind::HorizontalBox { gap: 2.0 })
-        .with_children([Element::new("Cell1", ElementKind::Spacer), Element::new("Cell2", ElementKind::Spacer)]);
-    Widget { root: Element::new("Battery", ElementKind::Canvas).with_children([cells]), ..default() }
-}
-
-fn holding(path: &str) -> Widget {
-    let inside = Element::new("Power", ElementKind::Widget { path: path.into() }).with_layout(Layout::sized(32.0, 14.0));
-    Widget { root: Element::new("Camcorder", ElementKind::Canvas).with_children([inside]), ..default() }
-}
-
-#[test]
-fn widgets_show_other_widgets() {
-    let camcorder = holding("widgets/battery.widget.ron");
-    assert_eq!(camcorder.includes(), ["widgets/battery.widget.ron"]);
-    let mut find = |path: &str| (path == "widgets/battery.widget.ron").then(battery);
-    let whole = camcorder.expanded(&mut find);
-    let power = whole.get(&[0]).unwrap();
-    assert_eq!(power.children.len(), 1);
-    assert_eq!(power.children[0].name, "Battery");
-    assert_eq!(power.children[0].layout.width, Length::Fill, "fills the element it's in");
-    assert_eq!(whole.find("Cell2"), Some(vec![0, 0, 0, 1]));
-    assert_eq!(camcorder.get(&[0]).unwrap().children.len(), 0, "the widget itself stays as it was");
-
-    // Missing, or none chosen: nothing inside.
-    assert!(holding("widgets/gone.widget.ron").expanded(&mut find).get(&[0, 0]).is_none());
-    assert!(holding("").expanded(&mut find).get(&[0, 0]).is_none());
-}
-
-#[test]
-fn a_widget_is_never_inside_itself() {
-    // A shows B, which shows A again.
-    let mut find = |path: &str| match path {
-        "a" => Some(holding("b")),
-        "b" => Some(holding("a")),
-        _ => None,
-    };
-    let whole = holding("a").expanded(&mut find);
-    // Root > Power(a) > Camcorder > Power(b) > Camcorder > Power(a): empty.
-    assert!(whole.get(&[0, 0, 0, 0, 0]).is_some());
-    assert!(whole.get(&[0, 0, 0, 0, 0, 0]).is_none());
-}
-
-#[test]
-fn shown_widgets_build_what_they_hold() {
-    let (mut app, camera) = app(480);
-    app.world_mut().resource_mut::<WidgetLibrary>().insert("widgets/battery.widget.ron", battery());
-    app.world_mut().spawn(ShownWidget { widget: holding("widgets/battery.widget.ron"), camera });
-    app.update();
-    let cell = part(&mut app, "Cell2");
-    assert_eq!(app.world().get::<WidgetPart>(cell).unwrap().path, [0, 0, 0, 1]);
-}
-
-// --- Part 4b: animations ---
-
-fn animated() -> Widget {
-    let mut widget = sample();
-    let fade = WidgetAnimation {
-        name: "FadeOut".into(),
-        length: 1.0,
-        tracks: vec![Track { part: "Corner".into(), change: Change::Fade { from: 1.0, to: 0.0 }, ease: Ease::Linear }],
-        ..default()
-    };
-    let blink = WidgetAnimation {
-        name: "Blink".into(),
-        looping: true,
-        autoplay: true,
-        tracks: vec![Track { part: "Dot".into(), change: Change::Blink { every: 1.0, shown: 0.5 }, ..default() }],
-        ..default()
-    };
-    let slide = WidgetAnimation {
-        name: "Slide".into(),
-        length: 2.0,
-        tracks: vec![Track { part: "Label".into(), change: Change::Move { from: [0.0, 0.0], to: [100.0, 0.0] }, ..default() }],
-        ..default()
-    };
-    widget.animations = vec![fade, blink, slide];
-    widget
-}
-
-/// Each update moves time on by `step` seconds.
-fn timed_app(step: f32) -> (App, Entity, Entity) {
-    let (mut app, camera) = app(480);
-    let step = std::time::Duration::from_secs_f32(step);
-    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(step));
-    let shown = app.world_mut().spawn(ShownWidget { widget: animated(), camera }).id();
-    app.update(); // the first update has no time
-    (app, camera, shown)
-}
-
-fn play(app: &mut App, shown: Entity, name: &str) {
-    app.world_mut().get_mut::<WidgetPlayer>(shown).unwrap().play(name);
-}
+// --- Part 4b: animations (played on elements, see `element.rs`'s tests) ---
 
 #[test]
 fn tracks_blink_fade_and_move() {
-    let widget = animated();
-    let [fade, blink, slide] = [&widget.animations[0], &widget.animations[1], &widget.animations[2]];
+    let track = |change: Change| Track { change, ease: Ease::Linear };
+    let fade = WidgetAnimation { length: 1.0, tracks: vec![track(Change::Fade { from: 1.0, to: 0.0 })], ..default() };
+    let blink = WidgetAnimation { looping: true, tracks: vec![track(Change::Blink { every: 1.0, shown: 0.5 })], ..default() };
+    let slide = WidgetAnimation { length: 2.0, tracks: vec![track(Change::Move { from: [0.0, 0.0], to: [100.0, 0.0] })], ..default() };
     assert_eq!(fade.opacity(&fade.tracks[0], 0.25), Some(0.75));
     assert_eq!(fade.opacity(&fade.tracks[0], 3.0), Some(0.0), "held at the end");
     assert_eq!(blink.opacity(&blink.tracks[0], 1.2), Some(1.0));
@@ -552,62 +412,4 @@ fn tracks_blink_fade_and_move() {
     assert_eq!(slide.opacity(&slide.tracks[0], 1.0), None);
     assert_eq!(Ease::InOut.apply(0.5), 0.5);
     assert!(Ease::In.apply(0.5) < 0.5 && Ease::Out.apply(0.5) > 0.5);
-
-    let text = ron::ser::to_string(&widget).unwrap();
-    assert_eq!(Widget::from_ron(&text).unwrap(), widget);
-}
-
-#[test]
-fn autoplay_animations_start_when_shown() {
-    let (app, _, shown) = timed_app(0.25);
-    let player = app.world().get::<WidgetPlayer>(shown).unwrap();
-    assert!(player.is_playing("Blink"));
-    assert!(!player.is_playing("FadeOut"));
-}
-
-#[test]
-fn fading_reaches_inside_and_goes_back() {
-    let (mut app, _, shown) = timed_app(0.25);
-    app.world_mut().get_mut::<WidgetPlayer>(shown).unwrap().stop("Blink");
-    play(&mut app, shown, "FadeOut");
-    app.update();
-    app.update();
-    // Half a second in: the dot inside the corner is half as solid.
-    let dot = part(&mut app, "Dot");
-    let alpha = |app: &App| app.world().get::<BackgroundColor>(dot).unwrap().0.alpha();
-    assert!((alpha(&app) - 0.5).abs() < 0.01, "{}", alpha(&app));
-    let rec = part(&mut app, "Rec");
-    let text = app.world().get::<TextColor>(rec).unwrap().0.alpha();
-    assert!((text - 0.5).abs() < 0.01, "{text}");
-
-    for _ in 0..4 {
-        app.update();
-    }
-    assert_eq!(alpha(&app), 0.0, "held at the end");
-    app.world_mut().get_mut::<WidgetPlayer>(shown).unwrap().stop("FadeOut");
-    app.update();
-    assert_eq!(alpha(&app), 1.0, "as it was");
-}
-
-#[test]
-fn moving_shifts_a_part_and_looping_starts_again() {
-    let (mut app, _, shown) = timed_app(0.25);
-    play(&mut app, shown, "Slide");
-    app.update();
-    app.update();
-    let label = part(&mut app, "Label");
-    assert_eq!(app.world().get::<Node>(label).unwrap().left, Val::Px(25.0), "half a second of two");
-    app.world_mut().get_mut::<WidgetPlayer>(shown).unwrap().stop_all();
-    app.update();
-    assert_eq!(app.world().get::<Node>(label).unwrap().left, Val::Auto);
-
-    // Blink loops over one second.
-    play(&mut app, shown, "Blink");
-    let times: Vec<f32> = (0..4)
-        .map(|_| {
-            app.update();
-            app.world().get::<WidgetPlayer>(shown).unwrap().time("Blink").unwrap()
-        })
-        .collect();
-    assert_eq!(times, [0.25, 0.5, 0.75, 0.0]);
 }

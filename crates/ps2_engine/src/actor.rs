@@ -155,9 +155,8 @@ pub trait Actor:
     fn on_begin(&mut self, ctx: &mut ActorContext) {}
     /// Every frame; `dt` is the seconds since the last one. Unreal: `AActor::Tick`.
     fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32) {}
-    /// Something sent it an event with `ctx.events().send`, or one of its
-    /// placed widgets' controls was used (then `from` is itself). Unreal has no
-    /// one event for it (custom events, interfaces).
+    /// Something sent it an event with `ctx.events().send`. Unreal has no one
+    /// event for it (custom events, interfaces).
     fn on_event(&mut self, ctx: &mut ActorContext, name: &str, from: Entity) {}
     /// When play stops or the actor is removed. Unreal: `AActor::EndPlay`.
     fn on_end(&mut self, ctx: &mut ActorContext) {}

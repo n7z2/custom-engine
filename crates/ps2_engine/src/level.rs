@@ -133,9 +133,8 @@ pub struct EnvironmentData {
     pub fog_end: f32,
     pub color_levels: f32,
     pub dither: bool,
-    /// Widget files drawn over the player's view while playing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub screen_widgets: Vec<String>,
+    // Older files may still have `screen_widgets` (widget files over the
+    // player's view, before roadmap item 16 part 5): skipped.
 }
 
 fn srgb3(c: Color) -> [f32; 3] {
@@ -161,7 +160,6 @@ impl From<&Ps2Environment> for EnvironmentData {
             fog_end: e.fog_end,
             color_levels: e.color_levels,
             dither: e.dither,
-            screen_widgets: e.screen_widgets.clone(),
         }
     }
 }
@@ -180,7 +178,6 @@ impl From<&EnvironmentData> for Ps2Environment {
             fog_end: d.fog_end,
             color_levels: d.color_levels,
             dither: d.dither,
-            screen_widgets: d.screen_widgets.clone(),
         }
     }
 }
@@ -491,8 +488,7 @@ pub enum ObjectKind {
     /// A security camera, shown on TVs tuned to it.
     Camera(SecurityCamera),
     /// A flat panel that shows widgets: a sign, a screen, a keypad. Game code
-    /// fills it (`widgets.create_on_panel`), or it shows a widget file.
-    /// Called `Widget` in older level files.
+    /// fills it (`widgets.create_on_panel`). Called `Widget` in older level files.
     #[serde(alias = "Widget")]
     Panel(PlacedWidget),
     /// A sound that comes from here.
@@ -519,7 +515,6 @@ impl ObjectKind {
             Self::Sound(source) => Some(&mut source.sound),
             Self::Sky(sky) => sky.texture.as_mut(),
             Self::Particles(particles) => particles.texture.as_mut(),
-            Self::Panel(widget) => Some(&mut widget.path),
             _ => None,
         }
     }
@@ -1309,6 +1304,43 @@ mod tests {
             assert_eq!(a.static_geometry, b.static_geometry);
             assert_eq!(a.transform.translation, b.transform.translation);
         }
+    }
+
+    #[test]
+    fn older_level_files_with_widget_files_still_load() {
+        // Before roadmap item 16 part 5, World Settings listed screen widgets, a
+        // Panel could show a widget file and a camera one over its picture: all
+        // skipped now, the rest read as it was.
+        let old = r#"(
+            name: "Old",
+            environment: (
+                ambient_color: (0.1, 0.2, 0.3), ambient_intensity: 0.5,
+                sun_direction: (0.0, -1.0, 0.0), sun_color: (1.0, 1.0, 1.0), sun_intensity: 1.0,
+                fog_enabled: false, fog_color: (0.0, 0.0, 0.0), fog_start: 1.0, fog_end: 2.0,
+                color_levels: 31.0, dither: true,
+                screen_widgets: ["widgets/hud.widget.ron"],
+            ),
+            objects: [
+                (name: "Sign", transform: (translation: (1.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+                 kind: Widget((path: "widgets/notice.widget.ron", lines: 120))),
+                (name: "Cam", transform: (translation: (0.0, 2.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+                 kind: Camera((width: 160, widget: Some("widgets/cctv.widget.ron")))),
+            ],
+        )"#;
+        let path = std::env::temp_dir().join(format!("old-widgets-{}.level.ron", std::process::id()));
+        std::fs::write(&path, old).unwrap();
+        let level = Level::load(&path);
+        let _ = std::fs::remove_file(&path);
+        let level = level.unwrap();
+        assert_eq!(level.environment.ambient_intensity, 0.5);
+        assert!(level.environment.dither);
+        let panel = crate::widget::PlacedWidget { lines: 120, ..default() };
+        assert_eq!(level.objects[0].kind, ObjectKind::Panel(panel));
+        assert_eq!(level.objects[0].transform.translation, [1.0, 0.0, 0.0]);
+        let camera = crate::cctv::SecurityCamera { width: 160, ..default() };
+        assert_eq!(level.objects[1].kind, ObjectKind::Camera(camera));
+        let saved = ron::to_string(&level).unwrap();
+        assert!(!saved.contains("widget.ron"), "saved again without them: {saved}");
     }
 
     #[test]

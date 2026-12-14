@@ -28,12 +28,12 @@ use crate::{
     render::draw_mode::{DrawMode, ShowFlag},
     settings::WindowMode,
     volume::CollisionVolume,
-    widget::{element::Listen, Align, Anchor, Ease, WidgetSays, WidgetSpace, WidgetType, WidgetValue},
+    widget::{element::Listen, Align, Anchor, Ease, WidgetSays, WidgetType, WidgetValue},
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 16;
+pub const PS2_API_VERSION: u32 = 17;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -301,11 +301,6 @@ pub struct Ps2Api {
     pub sound_play: extern "C" fn(Ctx, Text) -> u64,
     pub sound_start: extern "C" fn(Ctx, u64),
     pub sound_fade_out: extern "C" fn(Ctx, u64, f32),
-    /// `space`: 0 the player's view ([`WidgetSpace::Screen`]).
-    pub widgets_show: extern "C" fn(Ctx, Text, u32) -> u64,
-    pub widgets_hide: extern "C" fn(Ctx, u64),
-    /// Widget, part, text.
-    pub widgets_set_part_text: extern "C" fn(Ctx, u64, Text, Text),
     /// Z order; the root.
     pub widgets_create_on_screen: extern "C" fn(Ctx, i32) -> u64,
     /// Parent, [`WidgetType`] as a number (`PS2_WIDGET_*`), name; 0 if it can't.
@@ -613,19 +608,6 @@ extern "C" fn api_sound_fade_out(ctx: Ctx, what: u64, seconds: f32) {
 }
 
 // widgets
-extern "C" fn api_widgets_show(ctx: Ctx, widget: Text, space: u32) -> u64 {
-    if space != 0 {
-        warn!("widgets.show: no widget space {space}; 0 is the player's view");
-        return 0;
-    }
-    with(ctx, |ctx| ctx.widgets().show(text(widget), WidgetSpace::Screen).to_bits())
-}
-extern "C" fn api_widgets_hide(ctx: Ctx, widget: u64) {
-    with(ctx, |ctx| entity(widget).map(|w| ctx.widgets().hide(w)));
-}
-extern "C" fn api_widgets_set_part_text(ctx: Ctx, widget: u64, part: Text, value: Text) {
-    with(ctx, |ctx| entity(widget).map(|w| ctx.widgets().set_part_text(w, text(part), text(value))));
-}
 extern "C" fn api_widgets_create_on_screen(ctx: Ctx, z_order: i32) -> u64 {
     with(ctx, |ctx| ctx.widgets().create_on_screen(z_order).to_bits())
 }
@@ -1073,9 +1055,6 @@ static API: Ps2Api = Ps2Api {
     sound_play: api_sound_play,
     sound_start: api_sound_start,
     sound_fade_out: api_sound_fade_out,
-    widgets_show: api_widgets_show,
-    widgets_hide: api_widgets_hide,
-    widgets_set_part_text: api_widgets_set_part_text,
     widgets_create_on_screen: api_widgets_create_on_screen,
     widgets_add: api_widgets_add,
     widgets_remove: api_widgets_remove,

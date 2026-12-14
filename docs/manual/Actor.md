@@ -126,9 +126,9 @@ call it every frame. Default `true`. C++: `static constexpr bool ticks = false;`
 ```rust
 fn on_event(&mut self, ctx: &mut ActorContext, name: &str, from: Entity)
 ```
-Another actor called [`events.send`](ActorContext.md#eventssend) on this one, an
-`EventZone` in the level sent it, or a control of one of its placed widgets was
-used (then `from` is this actor). Events are plain text, so they can be typed in
+Another actor called [`events.send`](ActorContext.md#eventssend) on this one, or an
+`EventZone` in the level sent it. A widget's button calls the function given to
+[`widgets.on_clicked`](ActorContext.md#widgetson_clicked) instead. Events are plain text, so they can be typed in
 the editor. Something later from the actor itself is a
 [timer](ActorContext.md#timers) calling one of its functions instead.
 

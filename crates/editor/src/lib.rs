@@ -11,14 +11,13 @@
 //! Layout: toolbar (Play / Stop / Bake) · Outliner (left) · Viewport
 //! (centre, the real game image, with its toolbar: `viewport`) · Details /
 //! World Settings (right) ·
-//! Content Browser + Sequencer (bottom). Widgets open in the Widget Designer
-//! (`designer`), a window of its own.
+//! Content Browser + Sequencer (bottom). A game's widgets are made by its code
+//! (`widgets.create_on_screen`...), as UMG widgets built in C++.
 
 mod autosave;
 mod camera;
 mod content;
 mod add;
-mod designer;
 mod details;
 mod gizmo;
 mod history;
@@ -63,7 +62,6 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
         .add_plugins(game)
         .init_resource::<EditorState>()
-        .init_resource::<designer::Designer>()
         .init_resource::<theme::ThemeReady>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
@@ -84,7 +82,6 @@ pub fn run<M>(game: impl Plugins<M>) {
                     ui::ui_bottom_panel,
                     viewport::ui_viewport_toolbar,
                     ui::ui_viewport,
-                    designer::ui_designer,
                     ui::ui_unsaved,
                     autosave::ui_recover,
                 )

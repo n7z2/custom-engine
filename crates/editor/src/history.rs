@@ -163,19 +163,6 @@ impl EditorHistory {
             baseline.objects.values_mut().for_each(change);
         }
     }
-
-    /// Changes every remembered World Settings, without that becoming a step.
-    pub fn for_each_environment(&mut self, mut change: impl FnMut(&mut EnvironmentData)) {
-        for step in self.undo.iter_mut().chain(&mut self.redo) {
-            if let Some(Change { before, after }) = &mut step.environment {
-                change(before);
-                change(after);
-            }
-        }
-        if let Some(baseline) = &mut self.baseline {
-            change(&mut baseline.environment);
-        }
-    }
 }
 
 /// Builds an object again from `data` where [`apply_object`] can't change it in
@@ -207,13 +194,9 @@ fn read_input(
     mouse: Res<ButtonInput<MouseButton>>,
     mut contexts: EguiContexts,
     mut history: ResMut<EditorHistory>,
-    state: Res<EditorState>,
 ) {
     let typing = contexts.try_ctx_mut().is_some_and(|c| c.wants_keyboard_input());
     history.busy = typing || mouse.get_pressed().next().is_some();
-    if state.designing {
-        return; // the Widget Designer has its own undo
-    }
     if history.busy || !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
         return;
     }

@@ -1,5 +1,7 @@
-//! Widgets in the world: drawn from a file over a camera's picture
-//! ([`WidgetFile`]), and placed in the level on a flat panel ([`PlacedWidget`]).
+//! Widgets in the world: the Panel placed in the level ([`PlacedWidget`]), a
+//! flat panel whose picture code-made widgets are drawn into
+//! (`widgets.create_on_panel`), and the pointer game code aims at panels
+//! ([`WorldPointer`]).
 
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
@@ -13,76 +15,26 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{ShownWidget, TextCommit, WidgetEvent, WidgetLibrary, WidgetPointer, WidgetSays, WidgetValue};
+use super::WidgetPointer;
 use crate::{
-    actor::ActorEvents,
     level::{LevelObject, ObjectKind},
     render::Ps2Material,
 };
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<WorldPointer>()
-        .add_systems(Update, (reread_widgets, tell_objects.after(super::WidgetSet::Controls)))
         .add_systems(Update, use_world_pointer.before(super::WidgetSet::Controls))
         .add_systems(OnExit(crate::EngineMode::Playing), reset_world_pointer)
         .add_systems(PostUpdate, build_panels.before(super::build::show_widgets));
 }
 
-/// A shown widget read from a file, over `camera`'s picture. It goes when the
-/// camera goes, and is read again when the file is saved.
-#[derive(Component, Clone, Debug)]
-#[relationship(relationship_target = WidgetFiles)]
-pub struct WidgetFile {
-    #[relationship]
-    pub camera: Entity,
-    /// In `assets/`.
-    pub path: String,
-}
-
-/// On a camera: the widgets from files over its picture.
-#[derive(Component, Debug)]
-#[relationship_target(relationship = WidgetFile, linked_spawn)]
-pub struct WidgetFiles(Vec<Entity>);
-
-/// Shows `path` over `camera`'s picture until the camera goes. Empty until the
-/// file can be read.
-pub fn show_widget_file(commands: &mut Commands, library: &mut WidgetLibrary, camera: Entity, path: &str) -> Entity {
-    let widget = library.get(path).unwrap_or_default();
-    commands
-        .spawn((Name::new("Widget"), ShownWidget { widget, camera }, WidgetFile { camera, path: path.to_owned() }))
-        .id()
-}
-
-/// Shows a widget's file again once it's saved, so it can be designed while
-/// watching it in the level. Looks once a second, or when a widget is put in
-/// the library by code.
-fn reread_widgets(
-    time: Res<Time<Real>>,
-    mut wait: Local<f32>,
-    mut library: ResMut<WidgetLibrary>,
-    mut shown: Query<(&WidgetFile, &mut ShownWidget)>,
-) {
-    *wait -= time.delta_secs();
-    if *wait > 0.0 && !library.is_changed() {
-        return;
-    }
-    *wait = 1.0;
-    for (file, mut shown) in &mut shown {
-        if let Some(widget) = library.get(&file.path) {
-            if shown.widget != widget {
-                shown.widget = widget;
-            }
-        }
-    }
-}
-
-/// A widget placed in the level: a flat panel facing forward (+Z), standing on
-/// the object's origin. A sign, a screen, a keypad on a wall.
+/// A Panel placed in the level: a flat panel facing forward (+Z), standing on
+/// the object's origin, that game code fills with widgets
+/// (`widgets.create_on_panel`). A sign, a screen, a keypad on a wall. Older
+/// level files may still name a widget file in it (`path`); that's skipped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlacedWidget {
-    /// The widget file in `assets/`.
-    pub path: String,
     /// Metres across and high.
     pub size: [f32; 2],
     /// Pixels from top to bottom; across follows from the size.
@@ -94,7 +46,7 @@ pub struct PlacedWidget {
 
 impl Default for PlacedWidget {
     fn default() -> Self {
-        Self { path: String::new(), size: [0.8, 0.6], lines: 240, glow: true }
+        Self { size: [0.8, 0.6], lines: 240, glow: true }
     }
 }
 
@@ -107,14 +59,14 @@ impl PlacedWidget {
     }
 }
 
-/// On a placed widget's child camera: what it was built from.
+/// On a Panel's child camera: what it was built from.
 #[derive(Component)]
 pub struct WidgetPanel {
     pub image: Handle<Image>,
     pub settings: PlacedWidget,
 }
 
-/// The panel's mesh, a child of a placed widget.
+/// The panel's mesh, a child of a Panel.
 #[derive(Component)]
 pub struct WidgetFace;
 
@@ -127,7 +79,6 @@ fn build_panels(
     // Not there in an app without 3D drawing, where nothing is placed.
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<Ps2Material>>>,
-    mut library: ResMut<WidgetLibrary>,
 ) {
     let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else { return };
     for (entity, object, children) in &objects {
@@ -152,23 +103,21 @@ fn build_panels(
             TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
         image.sampler = ImageSampler::nearest();
         let image = images.add(image);
-        let camera = commands
-            .spawn((
-                Name::new("Widget Camera"),
-                WidgetPanel { image: image.clone(), settings: settings.clone() },
-                Camera2d,
-                Camera {
-                    target: RenderTarget::Image(image.clone().into()),
-                    clear_color: ClearColorConfig::Custom(Color::NONE),
-                    // Before the cameras that film the level.
-                    order: -2,
-                    ..default()
-                },
-                Msaa::Off,
-                Tonemapping::None,
-                ChildOf(entity),
-            ))
-            .id();
+        commands.spawn((
+            Name::new("Widget Camera"),
+            WidgetPanel { image: image.clone(), settings: settings.clone() },
+            Camera2d,
+            Camera {
+                target: RenderTarget::Image(image.clone().into()),
+                clear_color: ClearColorConfig::Custom(Color::NONE),
+                // Before the cameras that film the level.
+                order: -2,
+                ..default()
+            },
+            Msaa::Off,
+            Tonemapping::None,
+            ChildOf(entity),
+        ));
         let [w, h] = settings.size.map(|s| s.max(0.01));
         let material = materials.add(Ps2Material {
             texture: Some(image),
@@ -185,13 +134,10 @@ fn build_panels(
             Transform::from_xyz(0.0, h / 2.0, 0.0),
             ChildOf(entity),
         ));
-        if !settings.path.is_empty() {
-            show_widget_file(&mut commands, &mut library, camera, &settings.path);
-        }
     }
 }
 
-/// Where a ray from `eye` along `forward` meets a placed widget's panel: how far,
+/// Where a ray from `eye` along `forward` meets a Panel: how far,
 /// and where in its picture (pixels from the top left). `None` if it misses, or
 /// comes from behind.
 pub(crate) fn aim_at_panel(eye: Vec3, forward: Vec3, panel: &GlobalTransform, settings: &PlacedWidget) -> Option<(f32, Vec2)> {
@@ -333,48 +279,13 @@ fn reset_world_pointer(mut pointer: ResMut<WorldPointer>) {
     *pointer = WorldPointer::default();
 }
 
-/// The name an object's class gets in `on_event` when a control of its placed
-/// widget is used: "Clicked Key1", "Checked Sound", "Unchecked Sound",
-/// "Changed Volume", "Sent Name" (Enter only); none for a text box left otherwise.
-pub(crate) fn event_name(event: &WidgetEvent) -> Option<String> {
-    let what = match &event.says {
-        WidgetSays::Clicked => "Clicked",
-        WidgetSays::Changed(WidgetValue::Checked(true)) => "Checked",
-        WidgetSays::Changed(WidgetValue::Checked(false)) => "Unchecked",
-        WidgetSays::Changed(_) => "Changed",
-        WidgetSays::Committed(_, TextCommit::Enter) => "Sent",
-        WidgetSays::Committed(..) => return None,
-    };
-    Some(format!("{what} {}", event.part))
-}
-
-/// Sends what a placed widget's controls do to the class on its object, Rust or
-/// C++ alike, as an event from the object itself.
-fn tell_objects(
-    mut events: EventReader<WidgetEvent>,
-    files: Query<&WidgetFile>,
-    panels: Query<&ChildOf, With<WidgetPanel>>,
-    actor_events: Option<ResMut<ActorEvents>>,
-) {
-    let Some(mut actor_events) = actor_events else {
-        events.clear();
-        return;
-    };
-    for event in events.read() {
-        let object = files.get(event.widget).ok().and_then(|file| panels.get(file.camera).ok()).map(ChildOf::parent);
-        if let (Some(object), Some(name)) = (object, event_name(event)) {
-            actor_events.send(object, object, &name);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         level::{spawn_object, LevelObjectData},
         testing::test_app_with,
-        widget::{Widget, WidgetPlugin, WidgetRoot},
+        widget::WidgetPlugin,
     };
     use std::f32::consts::FRAC_PI_2;
 
@@ -385,11 +296,6 @@ mod tests {
 
     fn part<C: Component>(app: &App, of: Entity) -> Option<Entity> {
         app.world().get::<Children>(of)?.iter().find(|c| app.world().get::<C>(*c).is_some())
-    }
-
-    fn shown(app: &mut App) -> Vec<(Entity, ShownWidget)> {
-        let mut query = app.world_mut().query_filtered::<(Entity, &ShownWidget), With<WidgetFile>>();
-        query.iter(app.world()).map(|(e, s)| (e, s.clone())).collect()
     }
 
     #[test]
@@ -465,28 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn controls_of_a_placed_widget_tell_its_object() {
-        let mut app = test_app_with(60.0, WidgetPlugin);
-        app.world_mut().resource_mut::<WidgetLibrary>().insert("w.widget.ron", Widget::default());
-        let object = sign(&mut app, PlacedWidget { path: "w.widget.ron".into(), ..default() });
-        app.update();
-        let [(widget, _)]: [_; 1] = shown(&mut app).try_into().expect("shown");
-        let says = [
-            (WidgetSays::Clicked, "Clicked Key1"),
-            (WidgetSays::Changed(WidgetValue::Checked(false)), "Unchecked Key1"),
-        ];
-        for (says, name) in says {
-            app.world_mut().send_event(WidgetEvent { widget, part: "Key1".into(), says, element: None });
-            let mut arrived = false;
-            for _ in 0..3 {
-                app.update();
-                arrived |= crate::actor::due_events(app.world()).contains(&(object, name.to_owned()));
-            }
-            assert!(arrived, "{name} reaches the object");
-        }
-    }
-
-    #[test]
     fn picture_follows_the_panels_shape() {
         let wide = PlacedWidget { size: [2.0, 1.0], lines: 100, ..default() };
         assert_eq!(wide.picture(), UVec2::new(200, 100));
@@ -494,24 +378,25 @@ mod tests {
     }
 
     #[test]
-    fn older_level_files_call_a_panel_a_widget() {
+    fn older_level_files_call_a_panel_a_widget_and_name_a_file() {
+        // Before part 5 of roadmap item 16 a panel could show a widget file
+        // (`path`); that's skipped now, the rest still read.
         let old: ObjectKind = ron::from_str(r#"Widget((path: "w.widget.ron", lines: 100))"#).unwrap();
-        let panel = PlacedWidget { path: "w.widget.ron".into(), lines: 100, ..default() };
+        let panel = PlacedWidget { lines: 100, ..default() };
         assert_eq!(old, ObjectKind::Panel(panel.clone()));
-        assert!(ron::to_string(&ObjectKind::Panel(panel)).unwrap().starts_with("Panel("));
+        let saved = ron::to_string(&ObjectKind::Panel(panel)).unwrap();
+        assert!(saved.starts_with("Panel(") && !saved.contains("path"), "{saved}");
     }
 
     #[test]
-    fn a_placed_widget_is_drawn_on_its_panel() {
+    fn a_panel_is_drawn_in_the_level() {
         let mut app = test_app_with(60.0, WidgetPlugin);
-        let notice = Widget::from_ron(r#"(root: (kind: Text((text: "NOTICE"))))"#).unwrap();
-        app.world_mut().resource_mut::<WidgetLibrary>().insert("widgets/notice.widget.ron", notice.clone());
-        let settings = PlacedWidget { path: "widgets/notice.widget.ron".into(), size: [1.0, 0.5], lines: 120, glow: true };
+        let settings = PlacedWidget { size: [1.0, 0.5], lines: 120, glow: true };
         let object = sign(&mut app, settings.clone());
         app.update();
         app.update();
 
-        let camera = part::<WidgetPanel>(&app, object).expect("a camera draws the widget");
+        let camera = part::<WidgetPanel>(&app, object).expect("a camera draws its widgets");
         let image = app.world().get::<WidgetPanel>(camera).unwrap().image.clone();
         assert_eq!(app.world().resource::<Assets<Image>>().get(&image).unwrap().size(), UVec2::new(240, 120));
         let face = part::<WidgetFace>(&app, object).expect("a panel to show it on");
@@ -519,9 +404,6 @@ mod tests {
         let material = app.world().resource::<Assets<Ps2Material>>().get(&material).unwrap();
         assert_eq!(material.texture.as_ref(), Some(&image));
         assert!(material.unlit, "it glows");
-        let [(widget, on)]: [_; 1] = shown(&mut app).try_into().expect("one widget shown");
-        assert_eq!((on.camera, &on.widget), (camera, &notice));
-        assert_eq!(app.world().get::<WidgetRoot>(widget).unwrap().height, 120);
 
         // Lit by the room instead: built again, the old one gone.
         let lit = PlacedWidget { glow: false, ..settings };
@@ -532,11 +414,6 @@ mod tests {
         let material = app.world().get::<MeshMaterial3d<Ps2Material>>(face).unwrap().0.clone();
         assert!(!app.world().resource::<Assets<Ps2Material>>().get(&material).unwrap().unlit);
         assert_eq!(app.world().get::<Children>(object).unwrap().len(), 2, "one camera, one panel");
-        assert!(app.world().get_entity(widget).is_err());
-        assert_eq!(shown(&mut app).len(), 1);
-
-        app.world_mut().entity_mut(object).despawn();
-        app.update();
-        assert!(shown(&mut app).is_empty(), "the widget goes with the object");
+        assert!(app.world().get_entity(camera).is_err());
     }
 }

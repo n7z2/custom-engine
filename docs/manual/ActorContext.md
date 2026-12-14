@@ -21,7 +21,7 @@ because a struct can't hold the world while the world is being changed.
 | [`input`](#input) | `is_down`, `just_pressed` | `APlayerController` input |
 | [`events`](#events) | `send` | custom events, interfaces |
 | [`sound`](#sound) | `play`, `play_with`, `start`, `fade_out` | `UGameplayStatics` sound, `UAudioComponent` |
-| [`widgets`](#widgets) | `create_on_screen`, `create_on_panel`, `create_on_camera`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `set_outline`, `set_edge`, `set_corners`, `set_button_colours`, `on_clicked`, `set_checked`, `is_checked`, `set_value`, `value`, `set_range`, `set_hint`, `set_max_length`, `text`, `on_check_changed`, `on_value_changed`, `on_text_changed`, `on_text_committed`, `set_opacity`, `set_translation`, `play_blink`, `play_fade`, `play_move`, `stop_animations`, `is_animating`, `aim_pointer`, `press_pointer`, `release_pointer`; `show`, `hide`, `set_part_text` | `CreateWidget`, widget components, `UWidgetInteractionComponent`, building UMG widgets in C++ |
+| [`widgets`](#widgets) | `create_on_screen`, `create_on_panel`, `create_on_camera`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `set_outline`, `set_edge`, `set_corners`, `set_button_colours`, `on_clicked`, `set_checked`, `is_checked`, `set_value`, `value`, `set_range`, `set_hint`, `set_max_length`, `text`, `on_check_changed`, `on_value_changed`, `on_text_changed`, `on_text_committed`, `set_opacity`, `set_translation`, `play_blink`, `play_fade`, `play_move`, `stop_animations`, `is_animating`, `aim_pointer`, `press_pointer`, `release_pointer` | `CreateWidget`, widget components, `UWidgetInteractionComponent`, building UMG widgets in C++ |
 | [`transform`](#transform) | `get`, `set`, `location`, `get_of`, `set_of`, `location_of`, `distance_to`, `bounds_of`, `attach`, `detach` | `AActor` transform and attachment |
 | [`world`](#world) | `delta_seconds`, `time_seconds`, `find`, `player_pawn`, `spawn`, `despawn`, `first_with_tag`, `all_with_tag` | `UWorld`, `UGameplayStatics` |
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
@@ -115,7 +115,7 @@ does. `mode` gives the mode now (Unreal keeps it in the game viewport client, wi
 getter). In C++ `input.set_mode(ps2::InputMode::Widgets)`, `input.mode()`.
 
 **Example**: a pause menu opened with Tab and closed with its BACK button (in the
-`Widgets` mode the game reads no keys, so a button or the menu itself closes it).
+`Widgets` mode the game reads no keys, so a button closes it).
 ```rust
 fn open(&mut self, ctx: &mut ActorContext) {
     let Some(menu) = self.menu else { return };
@@ -302,7 +302,6 @@ with whatever key it chooses. Everything made goes when Play stops.
 | `on_check_changed`, `on_value_changed`, `on_text_changed`, `on_text_committed` | a function called when the player changes one | `OnCheckStateChanged`, `OnValueChanged`, `OnTextChanged`, `OnTextCommitted` |
 | `set_opacity`, `set_translation` | how solid, moved from its place, changed where it's drawn | `SetRenderOpacity`, `SetRenderTranslation` |
 | `play_blink`, `play_fade`, `play_move`, `stop_animations`, `is_animating` | blinking, fading and moving over time | `PlayAnimation`, `StopAllAnimations`, `IsAnyAnimationPlaying` |
-| `show`, `hide`, `set_part_text` | [widget files](Widget.md) (going away, roadmap item 16) | |
 
 **Example**: the crosshair and "[E] Open" of the Apartment's `Hands` class, in Rust:
 ```rust
@@ -382,7 +381,7 @@ scale.
 ctx.widgets().create_on_panel(panel: Entity) -> Option<Entity>
 ```
 A new, empty root on a **Panel** placed in the level (`panel` is its object: **Add >
-Things > Panel**, see [Widget](Widget.md#placed-in-the-level)), filling its picture: a
+Things > Panel**, see [Widget](Widget.md#the-panel-placed-in-the-level)), filling its picture: a
 sign, a computer screen, a keypad on a wall. Sizes and positions in it are the
 panel's own pixels, its **Sharpness** lines high (240 unless changed), as Unreal lays
 a widget component out at its draw size: a 16-pixel text on a 240-line panel is a
@@ -459,8 +458,7 @@ under the mouse.
 
 `press_pointer` puts its button down and `release_pointer` lets it go, like the
 mouse's left button: a button it went down on and is still on when let go is
-clicked, and its [`on_clicked`](#widgetson_clicked) function called (a widget file's
-button tells the class on the panel, see [Widget](Widget.md#pressing-its-buttons)).
+clicked, and its [`on_clicked`](#widgetson_clicked) function called.
 They take effect from the next frame. Which key presses it is the game's: the
 engine has no "use" key. Aimed nowhere, the pointer leaves the panel it was on,
 letting go there. There is one such pointer; while it's on a panel the mouse doesn't
@@ -992,24 +990,6 @@ wait for one, or a [timer](#timers) of the same length).
 
 **Unity:** `DOTween.Kill` · **Unreal:** `UUserWidget::StopAllAnimations`,
 `IsAnyAnimationPlaying`
-
-### widgets.show, hide, set_part_text
-
-**Syntax**
-```rust
-ctx.widgets().show(widget: &str, space: WidgetSpace) -> Entity
-ctx.widgets().hide(widget: Entity)
-ctx.widgets().set_part_text(widget: Entity, part: &str, text: &str)
-```
-For [widget files](Widget.md), which go away with roadmap item 16: `show` puts a
-widget file from `assets/` over the player's view (`WidgetSpace::Screen`, in front of
-World Settings' screen widgets, later ones in front) and gives its handle, until
-`hide` or Play stops; `set_part_text` puts text in its text elements named `part`, or
-in those of a widget placed in the level (its object: a keypad showing what's
-typed). Nothing if the widget is gone.
-
-**Unity:** `Instantiate` a Canvas prefab, `Destroy` · **Unreal:** `CreateWidget` +
-`AddToViewport`, `RemoveFromParent`, `UTextBlock::SetText` on `GetWidgetFromName`
 
 ---
 

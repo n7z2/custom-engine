@@ -1,43 +1,33 @@
-//! Widgets: a game's own interface, made of building blocks and kept in a
-//! `.widget.ron` file, like an Unreal Widget Blueprint. Panels hold other
+//! Widgets: a game's own interface, made by game code element by element, like
+//! UMG widgets built in C++ in Unreal. Each element is an entity
+//! ([`WidgetElement`]) under a root over the screen, on a Panel in the level or
+//! over a placed camera's picture (`widgets.create_on_screen`, `create_on_panel`,
+//! `create_on_camera`, then `widgets.add`; see `element.rs`). Panels hold other
 //! elements (canvas, boxes, overlay); elements show something (text, image,
 //! border, progress bar).
 //!
 //! Buttons, check boxes, sliders and text boxes answer the mouse (see
 //! [`WidgetPointer`]) and keys, and send [`WidgetEvent`]s.
 //!
-//! Put [`ShownWidget`] on an entity to draw a widget over a camera's picture.
-//! Game code shows them with `widgets.show` (see `code.rs`), or makes its own
-//! element by element with `widgets.create_on_screen` and `widgets.add` (see
-//! `element.rs`).
-//! Sizes are in pixels of a picture [`Widget::design_height`] lines high, and
-//! grow or shrink with the real picture, so a widget made for the player's view
-//! still reads on a small security camera.
+//! A root's elements are gathered into a [`Widget`] and drawn by a
+//! [`ShownWidget`] over a camera's picture. Sizes are in pixels of a picture
+//! [`Widget::design_height`] lines high, and grow or shrink with the real picture.
 
 mod anim;
 mod build;
-pub(crate) mod code;
 mod edit;
 pub(crate) mod element;
-mod include;
 pub(crate) mod input;
-mod screen;
 pub(crate) mod world;
 #[cfg(test)]
 mod tests;
 
-use std::path::Path;
-
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
 
-pub use anim::{Change, Ease, ElementAnimations, Track, WidgetAnimation, WidgetPlayer};
-pub use code::{CodeWidget, WidgetSpace, WidgetTexts};
+pub use anim::{Change, Ease, ElementAnimations, Track, WidgetAnimation};
 pub use element::{CameraRoot, CheckFunction, ClickFunction, CommitFunction, TextFunction, ValueFunction, ElementChildren, ElementOf, PanelRoot, ScreenRoot, WidgetElement, WidgetType};
-pub use include::WidgetLibrary;
-pub use screen::ScreenWidget;
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
-pub use world::{show_widget_file, PlacedWidget, WidgetFace, WidgetFile, WidgetFiles, WidgetPanel, WorldPointer};
+pub use world::{PlacedWidget, WidgetFace, WidgetPanel, WorldPointer};
 pub use input::{
     covers, text_box_has_keys, KeysTaken, PictureCursor, TextBoxKeys, TextCommit, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer,
     WidgetSays, WidgetValue,
@@ -54,9 +44,6 @@ pub enum WidgetSet {
     Focus,
 }
 
-/// Files end in `.widget.ron`.
-pub const WIDGET_EXTENSION: &str = "widget.ron";
-
 pub struct WidgetPlugin;
 
 impl Plugin for WidgetPlugin {
@@ -64,48 +51,28 @@ impl Plugin for WidgetPlugin {
         input::build(app);
         anim::build(app);
         world::build(app);
-        screen::build(app);
-        code::build(app);
         element::build(app);
-        app.init_resource::<WidgetLibrary>();
         app.add_systems(PostUpdate, build::show_widgets.before(bevy::ui::UiSystem::Prepare));
     }
 }
 
-/// A whole widget: one element, usually a canvas, and what it holds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+/// A whole widget, as a root made from code is drawn: one element, usually a
+/// canvas, and what it holds.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Widget {
     /// Sizes are in pixels of a picture this many lines high.
     pub design_height: f32,
     /// Always fills the picture.
     pub root: Element,
-    /// Blinking, fading and moving parts, played by name.
-    pub animations: Vec<WidgetAnimation>,
 }
 
 impl Default for Widget {
     fn default() -> Self {
-        Self { design_height: 480.0, root: Element::new("Root", ElementKind::Canvas), animations: Vec::new() }
+        Self { design_height: 480.0, root: Element::new("Root", ElementKind::Canvas) }
     }
 }
 
 impl Widget {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Self::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))
-    }
-
-    pub fn from_ron(text: &str) -> Result<Self, String> {
-        ron::from_str(text).map_err(|e| e.to_string())
-    }
-
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        let config = ron::ser::PrettyConfig::default().struct_names(false);
-        let text = ron::ser::to_string_pretty(self, config).map_err(|e| e.to_string())?;
-        crate::level::write_safely(path, &text)
-    }
-
     /// Picture pixels per design pixel, for a picture `height` lines high.
     pub fn scale(&self, height: u32) -> f32 {
         height as f32 / self.design_height.max(1.0)
@@ -113,8 +80,7 @@ impl Widget {
 }
 
 /// One building block, with where it goes and what it holds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Element {
     /// To find it from code: "Clock", "RecDot".
     pub name: String,
@@ -128,9 +94,7 @@ pub struct Element {
     /// y down, without moving anything else. Changed where it's drawn.
     pub translation: [f32; 2],
     pub children: Vec<Element>,
-    /// The element game code made that this one shows (see [`WidgetElement`]);
-    /// none in a widget file.
-    #[serde(skip)]
+    /// The element game code made that this one shows (see [`WidgetElement`]).
     pub handle: Option<Entity>,
 }
 
@@ -179,7 +143,7 @@ pub(crate) fn colour(c: Rgba) -> Color {
 
 /// What an element is. Panels lay out their children; the others show something
 /// (a border or progress bar may still hold children).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ElementKind {
     /// Children placed freely, each by its anchor and offset (`UCanvasPanel`).
     Canvas,
@@ -194,45 +158,34 @@ pub enum ElementKind {
     /// A picture from `assets/`, tinted; without a path, a plain block of the tint
     /// (`UImage`).
     Image {
-        #[serde(default)]
         path: String,
-        #[serde(default = "white")]
         tint: Rgba,
     },
     /// A box with a background, an edge and round corners; its children sit on
     /// top of each other inside it (`UBorder`).
     Border {
-        #[serde(default)]
         background: Rgba,
-        #[serde(default = "white")]
         edge: Rgba,
-        #[serde(default)]
         edge_width: f32,
-        #[serde(default)]
         corners: f32,
     },
     /// Empty space of its size (`USpacer`).
     Spacer,
     /// A bar filled from the left, `value` from 0 to 1 (`UProgressBar`).
     ProgressBar {
-        #[serde(default)]
         value: f32,
-        #[serde(default = "white")]
         fill: Rgba,
-        #[serde(default)]
         background: Rgba,
     },
     /// Children in rows of `columns` cells of the same width, `gap` pixels
     /// apart across and down (`UUniformGridPanel`).
     Grid {
         columns: u16,
-        #[serde(default)]
         gap: [f32; 2],
     },
     /// Children one under the other; the mouse wheel scrolls them when they
     /// don't fit (`UScrollBox`).
     ScrollBox {
-        #[serde(default)]
         gap: f32,
     },
     /// Clicked with the mouse; holds what it shows, such as text (`UButton`).
@@ -244,17 +197,10 @@ pub enum ElementKind {
     /// One line of writing typed in after clicking it; Enter sends it
     /// (`UEditableTextBox`).
     TextBox(TextBoxLook),
-    /// Another widget file from `assets/`, shown here, filling this element: a
-    /// "Battery" used in a "Camcorder" (a User Widget inside another).
-    Widget {
-        #[serde(default)]
-        path: String,
-    },
 }
 
 /// How a button looks, and its colour when the mouse is over it or held on it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ButtonLook {
     pub normal: Rgba,
     pub hovered: Rgba,
@@ -278,8 +224,7 @@ impl Default for ButtonLook {
 }
 
 /// A check box: a square with a mark in it when ticked.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CheckBoxLook {
     pub checked: bool,
     /// Its side, in design pixels.
@@ -304,8 +249,7 @@ impl Default for CheckBoxLook {
 }
 
 /// A slider, across. Without a size of its own it's 100 by 12 pixels.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SliderLook {
     pub value: f32,
     pub min: f32,
@@ -351,8 +295,7 @@ impl SliderLook {
 }
 
 /// A box to type in. Without a width of its own it's 120 pixels wide.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextBoxLook {
     /// What's written in it at first, and how it looks.
     pub text: TextLook,
@@ -383,8 +326,7 @@ fn white() -> Rgba {
 }
 
 /// How writing looks.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextLook {
     pub text: String,
     /// Height in design pixels.
@@ -421,8 +363,7 @@ impl TextLook {
 }
 
 /// A copy of the writing behind it, moved by `offset` design pixels.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shadow {
     pub offset: [f32; 2],
     pub colour: Rgba,
@@ -435,8 +376,7 @@ impl Default for Shadow {
 }
 
 /// Where an element goes in its panel, and its size. In design pixels.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     /// In a canvas: which point of the canvas it's placed from.
     pub anchor: Anchor,
@@ -483,7 +423,7 @@ impl Layout {
 /// The point of a canvas a child is placed from, as Unreal's anchor presets.
 /// The child's own matching point goes there: a child anchored bottom right has
 /// its bottom right corner in the canvas's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Anchor {
     #[default]
     TopLeft,
@@ -519,7 +459,7 @@ impl Anchor {
 }
 
 /// A width or height.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Length {
     /// As big as what it holds.
     #[default]
@@ -531,7 +471,7 @@ pub enum Length {
 }
 
 /// Where along a side.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Align {
     #[default]
     Start,

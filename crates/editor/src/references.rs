@@ -1,7 +1,7 @@
 //! Where assets are used: Unreal's referencers (the "used by" check when
 //! deleting, Replace References, the Reference Viewer).
 //!
-//! Files refer to each other by path in quotes. Levels, prefabs and widgets use
+//! Files refer to each other by path in quotes. Levels and prefabs use
 //! the path in `assets/` (`"Meshes/sofa.glb"`, or a folder of sounds,
 //! `"Sounds/Doors/Open"`); a `.gltf` uses the path from its own folder
 //! (`"plaster.png"`, `"../Shared/wood.png"`). The open level and the defaults
@@ -13,7 +13,6 @@ use bevy::prelude::*;
 use ps2_engine::{
     level::{apply_object, collect_level, object_data, CurrentLevel},
     prelude::*,
-    widget::WIDGET_EXTENSION,
 };
 
 use crate::{
@@ -24,7 +23,7 @@ use crate::{
 /// Something that uses an asset.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Referencer {
-    /// A level, prefab, widget or model in `assets/`, and how many times.
+    /// A level, prefab or model in `assets/`, and how many times.
     File { path: String, uses: usize },
     /// The level open in the editor, where it uses it differently from its
     /// file (changes not saved yet).
@@ -48,7 +47,7 @@ fn is_gltf(file: &str) -> bool {
 /// Whether this file can name other assets.
 pub fn can_refer(file: &str) -> bool {
     let name = file.to_ascii_lowercase();
-    [LEVEL_EXTENSION, PREFAB_EXTENSION, WIDGET_EXTENSION]
+    [LEVEL_EXTENSION, PREFAB_EXTENSION]
         .iter()
         .any(|ending| name.ends_with(&format!(".{ending}")))
         || is_gltf(&name)
@@ -233,8 +232,7 @@ pub fn referencers(world: &mut World, root: &Path, path: &str) -> Vec<Referencer
     found
 }
 
-/// Makes the open level, its undo steps and World Settings name `to` where they
-/// named `from`. Returns how many objects changed.
+/// Makes the open level and its undo steps name `to` where they named `from`. Returns how many objects changed.
 pub fn retarget_open_level(world: &mut World, from: &str, to: &str) -> usize {
     let correct = |path: &mut String| match after_move(path, from, to) {
         Some(new) => {
@@ -262,22 +260,10 @@ pub fn retarget_open_level(world: &mut World, from: &str, to: &str) -> usize {
             rebuild_object(world, entity, &data);
         }
     }
-    if let Some(mut environment) = world.get_resource_mut::<Ps2Environment>() {
-        if environment.screen_widgets.iter().any(|w| is_in(w, from)) {
-            environment.screen_widgets.iter_mut().for_each(|w| {
-                correct(w);
-            });
-        }
-    }
     if let Some(mut history) = world.get_resource_mut::<EditorHistory>() {
         history.for_each_object(|data| {
             data.asset_paths_mut().into_iter().for_each(|p| {
                 correct(p);
-            })
-        });
-        history.for_each_environment(|environment| {
-            environment.screen_widgets.iter_mut().for_each(|w| {
-                correct(w);
             })
         });
     }
@@ -347,30 +333,26 @@ mod tests {
         let used = world.spawn(sound("Sounds/a.wav")).id();
         let other = world.spawn(sound("Sounds/ab.wav")).id();
         let steps = world.spawn((LevelObject(ObjectKind::Empty), Transform::default(), Footsteps("Sounds/a.wav".into()))).id();
-        world.insert_resource(Ps2Environment { screen_widgets: vec!["UI/a.widget.ron".into()], ..default() });
 
         assert_eq!(retarget_open_level(&mut world, "Sounds/a.wav", "Sounds/b.wav"), 2);
         assert_eq!(world.get::<SoundSource>(used).unwrap().sound, "Sounds/b.wav");
         assert_eq!(world.get::<SoundSource>(other).unwrap().sound, "Sounds/ab.wav");
         assert_eq!(world.get::<Footsteps>(steps).unwrap().0, "Sounds/b.wav");
-
-        assert_eq!(retarget_open_level(&mut world, "UI/a.widget.ron", "UI/b.widget.ron"), 0);
-        assert_eq!(world.resource::<Ps2Environment>().screen_widgets, ["UI/b.widget.ron"]);
     }
 
     #[test]
     fn class_defaults_are_found() {
         let class = "Pickup".to_owned();
         let defaults = vec![
-            ("widget".to_owned(), ron::Value::String("widgets/pickup.widget.ron".into())),
+            ("icon".to_owned(), ron::Value::String("Textures/pickup.png".into())),
             ("on".to_owned(), ron::Value::Bool(true)),
             ("sounds".to_owned(), ron::Value::Seq(vec![ron::Value::String("Sounds/Beep".into())])),
         ];
         let classes = || [(&class, defaults.as_slice())];
-        let found = class_defaults_using(classes(), "widgets/pickup.widget.ron");
-        assert_eq!(found, [Referencer::ClassDefault { class: class.clone(), field: "widget".into() }]);
+        let found = class_defaults_using(classes(), "Textures/pickup.png");
+        assert_eq!(found, [Referencer::ClassDefault { class: class.clone(), field: "icon".into() }]);
         assert!(!found[0].can_replace());
         assert_eq!(class_defaults_using(classes(), "Sounds").len(), 1, "inside a list, in a folder");
-        assert!(class_defaults_using(classes(), "widgets/other.widget.ron").is_empty());
+        assert!(class_defaults_using(classes(), "Textures/other.png").is_empty());
     }
 }

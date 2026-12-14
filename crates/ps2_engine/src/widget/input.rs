@@ -136,8 +136,8 @@ struct FocusedElement(Option<Entity>);
 /// - its widget drawn again (an `edit` of it or of anything in its root), it
 ///   moves to the new node showing the same element, as Slate's focus stays on
 ///   a widget that's still there;
-/// - its element removed, it goes (`remove` sees to that; a box from a file
-///   goes when its node does);
+/// - its element removed, it goes (`remove` sees to that; a box shown without
+///   an element goes when its node does);
 /// - hidden (the box, its widget, or the panel object it's on), it goes and the
 ///   box says `Committed(text, FocusLost)`, as Slate drops the focus of a
 ///   collapsed widget.
@@ -222,7 +222,8 @@ pub struct WidgetEvent {
     /// The control's name in the widget.
     pub part: String,
     pub says: WidgetSays,
-    /// The element game code made, if it was made from code (`widgets.add`).
+    /// The element game code made (`widgets.add`); none for a [`ShownWidget`](super::ShownWidget)
+    /// put together by hand.
     pub element: Option<Entity>,
 }
 

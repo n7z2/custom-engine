@@ -63,10 +63,6 @@ pub struct EditorState {
     pub drop_to_floor: bool,
     /// The Content Browser and Sequencer are folded away (Ctrl+Space).
     pub bottom_hidden: bool,
-    /// A widget file to open in the Widget Designer.
-    pub open_widget: Option<String>,
-    /// The Widget Designer is open: it has the keys (Delete, Ctrl+Z…), not the level.
-    pub designing: bool,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
     pub pending_pick: Option<Vec2>,
     /// Box dragged in the viewport (render-target pixels).
@@ -245,7 +241,7 @@ pub fn save_shortcut(
     mut levels: EventWriter<LevelCommand>,
 ) {
     let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-    if ctrl && keys.just_pressed(KeyCode::KeyS) && !state.designing {
+    if ctrl && keys.just_pressed(KeyCode::KeyS) {
         save_level(&mut state, &current, &mut levels);
     }
 }
@@ -875,9 +871,7 @@ pub fn ui_viewport(
             }
             // Something from the Content Browser.
             if egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(ui.ctx()) {
-                // Not when the Widget Designer's window is over it, which takes widgets.
-                let reachable = !state.designing || over_viewport;
-                if let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| image_rect.contains(*p) && reachable) {
+                if let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| image_rect.contains(*p)) {
                     theme::drop_mark(ui, image_rect);
                     if let Some(asset) = egui::DragAndDrop::payload::<DraggedAsset>(ui.ctx()) {
                         let (path, pixel) = (asset.0.clone(), Some(on_target(pos)));

@@ -290,12 +290,6 @@ enum class MoveEnd : uint32_t {
     Stopped = PS2_MOVE_STOPPED,
 };
 
-/// Where widgets.show shows a widget.
-enum class WidgetSpace : uint32_t {
-    /// Over the player's view.
-    Screen = PS2_SCREEN,
-};
-
 /// Who gets the player's mouse and keys: input.set_mode. Unreal: the input
 /// modes given to SetInputMode.
 enum class InputMode : uint32_t {
@@ -524,26 +518,13 @@ public:
 };
 
 /// `widgets`: the interface, made from code element by element over the
-/// player's view, on panels in the level and over placed cameras' pictures,
-/// and widget files. Sizes are in design pixels, of a 480-line picture (on a
-/// panel, its own pixels). Unreal: CreateWidget, widget components, building
+/// player's view, on panels in the level and over placed cameras' pictures.
+/// Sizes are in design pixels, of a 480-line picture (on a panel, its own
+/// pixels). Unreal: CreateWidget, widget components, building
 /// UMG widgets in C++.
 class WidgetsGroup : public detail::Group {
 public:
     using Group::Group;
-    /// Shows a widget file from assets/ and gives its handle, until hide or
-    /// play stops. Later ones are in front. Unreal: CreateWidget + AddToViewport.
-    Entity show(const std::string& widget, WidgetSpace space = WidgetSpace::Screen) {
-        return Entity(api().widgets_show(ctx(), widget.c_str(), static_cast<uint32_t>(space)));
-    }
-    /// Unreal: RemoveFromParent.
-    void hide(Entity widget) { api().widgets_hide(ctx(), widget.bits()); }
-    /// Puts text in the text parts named `part` of a widget file. Unreal:
-    /// UTextBlock::SetText on GetWidgetFromName.
-    void set_part_text(Entity widget, const std::string& part, const std::string& text) {
-        api().widgets_set_part_text(ctx(), widget.bits(), part.c_str(), text.c_str());
-    }
-
     /// A new, empty root over the player's view, in front of those with a lower
     /// z_order; until remove or play stops. Unreal: CreateWidget + AddToViewport.
     Entity create_on_screen(int z_order = 0) { return Entity(api().widgets_create_on_screen(ctx(), z_order)); }
@@ -1199,8 +1180,7 @@ public:
     /// Every frame, with the seconds since the last one. Add
     /// `static constexpr bool ticks = false;` if unused. Unreal: Tick.
     virtual void on_tick(float /*dt*/) {}
-    /// Another actor sent it an event, or one of its placed widgets' controls
-    /// was used (then `from` is itself).
+    /// Another actor sent it an event (events.send).
     virtual void on_event(const std::string& /*name*/, Entity /*from*/) {}
     /// When play stops or the actor is removed. Unreal: EndPlay.
     virtual void on_end() {}

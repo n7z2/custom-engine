@@ -338,39 +338,8 @@ fn the_manual_examples_work() {
 #[test]
 fn the_widget_examples_work() {
     use ps2_engine::widget::*;
-    let file = r#"(
-        design_height: 480.0,
-        root: (
-            kind: Canvas,
-            children: [
-                (
-                    name: "Clock",
-                    kind: Text((text: "03:14:07", size: 18.0, shadow: Some((offset: (1.5, 1.5))))),
-                    layout: (anchor: BottomLeft, offset: (16.0, -16.0)),
-                ),
-                (
-                    name: "RecDot",
-                    kind: Border(background: (0.9, 0.08, 0.05, 1.0), corners: 6.0),
-                    layout: (anchor: TopRight, offset: (-16.0, 16.0), width: Px(12.0), height: Px(12.0)),
-                ),
-            ],
-        ),
-    )"#;
-    let widget = Widget::from_ron(file).unwrap();
-    let path = std::env::temp_dir().join(format!("manual-{}.widget.ron", std::process::id()));
-    widget.save(&path).unwrap();
-    assert_eq!(Widget::load(&path).unwrap(), widget);
-    let _ = std::fs::remove_file(&path);
-
-    let built = Element::new("Battery", ElementKind::Border { background: [0.0; 4], edge: [1.0; 4], edge_width: 2.0, corners: 0.0 })
-        .with_layout(Layout::sized(32.0, 14.0))
-        .with_children([Element::new("Cells", ElementKind::Spacer)]);
-    assert_eq!(built.count(), 2);
-    assert_eq!(Layout::at(Anchor::TopRight, [-16.0, 16.0]).offset, [-16.0, 16.0]);
-
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), WidgetPlugin)).init_asset::<Image>();
-    let camera = app.world_mut().spawn(Camera::default()).id();
     // No window here, so give the camera a picture to draw on.
     let size = bevy::render::render_resource::Extent3d { width: 640, height: 448, depth_or_array_layers: 1 };
     let picture = Image::new_fill(
@@ -381,53 +350,25 @@ fn the_widget_examples_work() {
         bevy::asset::RenderAssetUsages::default(),
     );
     let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
-    app.world_mut().get_mut::<Camera>(camera).unwrap().target = bevy::render::camera::RenderTarget::Image(picture.into());
-    let shown = app.world_mut().spawn(ShownWidget { widget, camera }).id();
+    let target = bevy::render::camera::RenderTarget::Image(picture.into());
+    app.world_mut().spawn(Camera { target, ..default() });
+
+    // For Rust tools: a tree of one's own, drawn with ShownWidget.
+    fn show_clock(mut commands: Commands, camera: Single<Entity, With<Camera>>) {
+        let camera = *camera;
+        let clock = Element::new("Clock", ElementKind::Text(TextLook::new("03:14:07")))
+            .with_layout(Layout::at(Anchor::BottomLeft, [16.0, -16.0]));
+        let root = Element::new("Root", ElementKind::Canvas).with_children([clock]);
+        commands.spawn(ShownWidget { widget: Widget { design_height: 480.0, root }, camera });
+    }
+    app.world_mut().run_system_once(show_clock).unwrap();
     app.update();
-    let mut parts = app.world_mut().query::<&WidgetPart>();
-    let names: Vec<String> = parts.iter(app.world()).map(|p| p.name.clone()).filter(|n| !n.is_empty()).collect();
+    let mut parts = app.world_mut().query::<(Entity, &WidgetPart)>();
+    let names: Vec<String> = parts.iter(app.world()).map(|(_, p)| p.name.clone()).collect();
     assert_eq!(names.len(), 2, "{names:?}");
-    app.world_mut().entity_mut(shown).despawn();
-    app.update();
-    assert_eq!(parts.iter(app.world()).count(), 0);
-
-    // Changing a widget's elements.
-    let mut options = Widget::from_ron(
-        r#"(root: (kind: Canvas, children: [(name: "Back", kind: Button(())), (name: "Title", kind: Text((text: "OPTIONS")))]))"#,
-    )
-    .unwrap();
-    if let Some(path) = options.find("Back") {
-        options.remove(&path);
-    }
-    let quit = Element::new("Quit", ElementKind::Button(ButtonLook::default()));
-    options.insert(&[], 0, quit);
-    let names: Vec<&str> = options.root.children.iter().map(|e| e.name.as_str()).collect();
-    assert_eq!(names, ["Quit", "Title"]);
-
-    // Widgets inside widgets.
-    let battery = Widget::from_ron(r#"(root: (name: "Battery", kind: Border(), children: [(name: "Cell3", kind: Spacer)]))"#).unwrap();
-    let camcorder =
-        Widget::from_ron(r#"(root: (kind: Canvas, children: [(kind: Widget(path: "widgets/battery.widget.ron"))]))"#).unwrap();
-    assert_eq!(camcorder.includes(), ["widgets/battery.widget.ron"]);
-    let whole = camcorder.expanded(&mut |path| (path == "widgets/battery.widget.ron").then(|| battery.clone()));
-    assert!(whole.find("Cell3").is_some());
-    app.world_mut().resource_mut::<WidgetLibrary>().insert("widgets/battery.widget.ron", battery);
-
-    // Animations: the widget playing them is the ShownWidget's entity.
-    fn fade_out_the_menu(mut players: Query<&mut WidgetPlayer>, menu: Single<Entity, With<ShownWidget>>) {
-        if let Ok(mut player) = players.get_mut(*menu) {
-            player.play("FadeOut");
-        }
-    }
-    let menu = Widget::from_ron(
-        r#"(root: (kind: Canvas), animations: [(name: "FadeOut", tracks: [(part: "Root", change: Fade(from: 1.0, to: 0.0))])])"#,
-    )
-    .unwrap();
-    let shown_menu = app.world_mut().spawn(ShownWidget { widget: menu, camera }).id();
-    app.update();
-    app.world_mut().run_system_once(fade_out_the_menu).unwrap();
-    assert!(app.world().get::<WidgetPlayer>(shown_menu).unwrap().is_playing("FadeOut"));
-    app.world_mut().entity_mut(shown_menu).despawn();
+    assert!(names.contains(&"Clock".to_owned()));
+    let mut shown = app.world_mut().query_filtered::<Entity, With<ShownWidget>>();
+    let shown = shown.single(app.world()).unwrap();
 
     // WidgetEvent: the keypad example.
     #[derive(Resource, Default)]
@@ -446,33 +387,11 @@ fn the_widget_examples_work() {
     app.world_mut().send_event(WidgetEvent { widget: shown, part: "Code".into(), says, element: None });
     app.update();
     assert!(app.world().resource::<Opened>().0);
-}
 
-/// Widget.md, "Pressing its buttons with E".
-#[derive(Component, Default, Serialize, Deserialize)]
-#[serde(default)]
-struct Panel {
-    beep: String,
-}
-
-impl Actor for Panel {
-    const TICKS: bool = false;
-
-    fn on_event(&mut self, ctx: &mut ActorContext, name: &str, _from: Entity) {
-        if name == "Clicked Key1" {
-            ctx.sound().play(&self.beep);
-        }
-    }
-}
-
-#[test]
-fn widget_button_example_is_a_class() {
-    // That the events arrive is tested in the engine (widget::world) and with
-    // the Apartment's C++ Keypad; this keeps the example compiling.
-    let mut app = test_app_with(60.0, |app: &mut App| {
-        app.add_actor::<Panel>();
-    });
+    // Taken away with its entity.
+    app.world_mut().entity_mut(shown).despawn();
     app.update();
+    assert_eq!(parts.iter(app.world()).count(), 0);
 }
 
 /// ActorContext.md, "widgets": the crosshair and prompt, a menu, a button.

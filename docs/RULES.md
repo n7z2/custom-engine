@@ -165,7 +165,7 @@ thought of yet, are built from, like Unreal gives line traces, attachments, tags
 widgets but no inventory.
 
 - **The test for an engine function:** would a game without this mechanic still use
-  it? `physics.cast_ray`, `transform.attach`, `tags.add`, `widgets.show`, `set_light`, `save_value` pass;
+  it? `physics.cast_ray`, `transform.attach`, `tags.add`, `widgets.create_on_screen`, `set_light`, `save_value` pass;
   `pick_up`, `add_to_inventory`, `unlock_door`, `drain_stamina` don't, and are
   written in the game instead.
 - **Named for what they do, not what they were made for:** `transform.attach(child, to)`, not
@@ -190,7 +190,7 @@ widgets but no inventory.
 | Pick up, inspect | `transform.attach` to the view, `physics.set_collision_enabled`, `set_visible`, physics on and off |
 | Inventory, keys | the game's own data, tags, widgets, saved values |
 | Flashlight | a light attached to the view, `set_light`, a key |
-| Notes, subtitles | `widgets.show`, `widgets.set_text`, `set_image` |
+| Notes, subtitles | `widgets.create_on_screen`, `widgets.set_text`, `set_image` |
 | A monster that hears and hunts | `make_noise` and hearing, `sight.has_line_to`, `nav.move_to` with paths, `timers` |
 | Menus, pause | widgets, time scale, `load_level`, `quit` |
 

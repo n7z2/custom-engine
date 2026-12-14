@@ -112,7 +112,6 @@ each function with its syntax, an example and its Unreal equivalent:
 | `widgets.aim_pointer(start, end, ignore)`, `widgets.press_pointer()`, `widgets.release_pointer()` | press a panel's buttons: the game aims and presses (Unreal `UWidgetInteractionComponent`) |
 | `widgets.on_check_changed(box, fn)`, `on_value_changed`, `on_text_changed`, `on_text_committed`; `is_checked`, `value`, `text` | check boxes, sliders and text boxes: told when the player changes them, read any time |
 | `widgets.play_blink(e, every, shown)`, `play_fade`, `play_move`, `set_opacity`, `set_translation` | blinking, fading and moving over time, without building the widget again (Unreal widget animations) |
-| `widgets.show(path)`, `widgets.set_part_text(w, part, text)`, `widgets.hide(w)` | a widget file over the view (going away) |
 | `events.send(e, "event")` | call `on_event` of another actor, next frame |
 | `world.spawn(&data)` (Rust), `world.despawn(e)` | add or remove objects while playing |
 | `log.info(text)`, `log.warning(text)` | the log, with the actor's name |
@@ -188,7 +187,7 @@ prefabs: objects with all their settings. Any other layout works.
 - Add files in Windows Explorer; they show up when you come back to the editor.
 - Make a prefab: right-click an object or folder in the Outliner > **Save as asset**.
 - Move (drag onto a folder), rename (F2), duplicate (Ctrl+D) and delete (Delete)
-  in the Content Browser, not in Explorer: levels, prefabs and widgets refer to
+  in the Content Browser, not in Explorer: levels and prefabs refer to
   assets by path and only the editor corrects them. Deleting shows what uses it
   first (Unreal's Delete Assets window): **Replace References** puts another asset
   in its place, **Force Delete** leaves them without it. Paths written in Rust or

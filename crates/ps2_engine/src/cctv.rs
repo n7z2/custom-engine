@@ -2,8 +2,8 @@
 //! the TVs that are tuned to it (`ObjectKind::Tv { camera: Some(name) }`).
 //!
 //! Each Camera object gets a child `Lens` that renders the scene into a small
-//! image. A lens only renders while some screen shows it. A camera can have a
-//! widget drawn over its picture (`SecurityCamera::widget`).
+//! image. A lens only renders while some screen shows it. Game code can draw
+//! widgets over its picture (`widgets.create_on_camera`).
 
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
@@ -24,19 +24,19 @@ use crate::{
         vhs::{Vhs, VhsLook},
         Ps2Environment, Ps2Material,
     },
-    widget::{show_widget_file, WidgetLibrary},
 };
 
 pub struct CctvPlugin;
 
 impl Plugin for CctvPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<WidgetLibrary>();
         app.add_systems(PostUpdate, (build_lenses, show_feeds).chain().before(TransformSystem::TransformPropagate));
     }
 }
 
 /// Settings of a placed camera. It looks along its forward direction (-Z).
+/// Older level files may still name a widget file for its picture (`widget`);
+/// that's skipped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SecurityCamera {
@@ -48,14 +48,11 @@ pub struct SecurityCamera {
     pub far: f32,
     /// How its picture looks: grainy, with a clock. `None` is a clean picture.
     pub vhs: Option<VhsLook>,
-    /// A widget file in `assets/` drawn over its picture, so it shows on its TVs.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub widget: Option<String>,
 }
 
 impl Default for SecurityCamera {
     fn default() -> Self {
-        Self { fov: 70.0, width: 192, far: 80.0, vhs: Some(VhsLook::security()), widget: None }
+        Self { fov: 70.0, width: 192, far: 80.0, vhs: Some(VhsLook::security()) }
     }
 }
 
@@ -87,7 +84,6 @@ fn build_lenses(
     lenses: Query<&Lens>,
     env: Res<Ps2Environment>,
     mut images: ResMut<Assets<Image>>,
-    mut library: ResMut<WidgetLibrary>,
 ) {
     for (entity, object, children) in &cameras {
         let ObjectKind::Camera(settings) = &object.0 else { continue };
@@ -137,9 +133,6 @@ fn build_lenses(
             commands.entity(lens).insert(Vhs(look.clone()));
         }
         commands.entity(entity).add_child(lens);
-        if let Some(path) = settings.widget.as_deref().filter(|p| !p.is_empty()) {
-            show_widget_file(&mut commands, &mut library, lens, path);
-        }
     }
 }
 
@@ -236,52 +229,13 @@ mod tests {
         assert!(!cameras[0].is_active);
     }
 
-    fn camera_widget(app: &mut App) -> Option<(Entity, crate::widget::ShownWidget)> {
-        let mut query = app.world_mut().query_filtered::<(Entity, &crate::widget::ShownWidget), With<crate::widget::WidgetFile>>();
-        query.iter(app.world()).next().map(|(e, s)| (e, s.clone()))
-    }
-
     #[test]
-    fn a_camera_draws_its_widget_over_its_picture() {
-        let mut app = test_app_with(60.0, (CctvPlugin, crate::widget::WidgetPlugin));
-        let label = crate::widget::Widget::from_ron(r#"(root: (kind: Text((text: "CAM 1"))))"#).unwrap();
-        app.world_mut().resource_mut::<WidgetLibrary>().insert("widgets/cam.widget.ron", label.clone());
-        let settings = SecurityCamera { widget: Some("widgets/cam.widget.ron".into()), ..default() };
-        let camera = spawn_object(app.world_mut(), &object("Cam", ObjectKind::Camera(settings)));
-        app.update();
-        app.update();
-        let (shown, widget) = camera_widget(&mut app).expect("the camera's widget is shown");
-        let lens = app.world().get::<Children>(camera).unwrap().iter().find(|c| app.world().get::<Lens>(*c).is_some()).unwrap();
-        assert_eq!(widget.camera, lens, "over the lens's picture");
-        assert_eq!(widget.widget, label);
-        let root = app.world().get::<crate::widget::WidgetRoot>(shown).expect("built");
-        assert_eq!(root.height, 144, "as high as the camera's picture");
-
-        // A new widget file is read again; taking it away removes the widget.
-        let mut bigger = label.clone();
-        bigger.design_height = 240.0;
-        app.world_mut().resource_mut::<WidgetLibrary>().insert("widgets/cam.widget.ron", bigger.clone());
-        app.update();
-        assert_eq!(camera_widget(&mut app).unwrap().1.widget, bigger);
-        let mut data = crate::level::object_data(app.world().entity(camera)).unwrap();
-        let ObjectKind::Camera(settings) = &mut data.kind else { unreachable!() };
-        settings.widget = None;
-        app.world_mut().entity_mut(camera).insert(LevelObject(data.kind.clone()));
-        app.update();
-        assert!(camera_widget(&mut app).is_none(), "no widget any more");
-        assert!(app.world().get_entity(shown).is_err());
-    }
-
-    #[test]
-    fn a_camera_widget_goes_with_the_camera() {
-        let mut app = test_app_with(60.0, (CctvPlugin, crate::widget::WidgetPlugin));
-        let settings = SecurityCamera { widget: Some("widgets/missing.widget.ron".into()), ..default() };
-        let camera = spawn_object(app.world_mut(), &object("Cam", ObjectKind::Camera(settings)));
-        app.update();
-        let (shown, _) = camera_widget(&mut app).expect("shown, empty until the file is there");
-        app.world_mut().entity_mut(camera).despawn();
-        app.update();
-        assert!(app.world().get_entity(shown).is_err());
+    fn older_level_files_with_a_camera_widget_still_load() {
+        // Before part 5 of roadmap item 16 a camera could show a widget file; skipped now.
+        let old: ObjectKind = ron::from_str(r#"Camera((fov: 50.0, widget: Some("widgets/cctv.widget.ron")))"#).unwrap();
+        assert_eq!(old, ObjectKind::Camera(SecurityCamera { fov: 50.0, ..default() }));
+        let saved = ron::to_string(&old).unwrap();
+        assert!(!saved.contains("widget"), "{saved}");
     }
 
     #[test]

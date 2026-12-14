@@ -1040,12 +1040,12 @@ fn every_prefab_can_be_placed() {
 
 #[test]
 fn apartment_widgets_are_made_from_code() {
-    use ps2_engine::widget::WIDGET_EXTENSION;
+    // The engine reads no widget files any more (roadmap item 16, part 5).
     fn widget_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
         for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
             if path.is_dir() {
                 widget_files(&path, found);
-            } else if path.to_string_lossy().ends_with(&format!(".{WIDGET_EXTENSION}")) {
+            } else if path.to_string_lossy().ends_with(".widget.ron") {
                 found.push(path);
             }
         }
@@ -1054,23 +1054,16 @@ fn apartment_widgets_are_made_from_code() {
     widget_files(&asset_root(), &mut files);
     assert!(files.is_empty(), "widget files left: {files:?}");
 
-    // The Apartment's own widgets are made by its classes, not from files: no
-    // camera, panel, World Settings or class shows one.
+    // The Apartment's own widgets are made by its classes: no camera, panel,
+    // World Settings or class field in its level names a widget file, and each
+    // panel has a class that fills it.
+    let text = std::fs::read_to_string(level_path("Apartment")).unwrap();
+    assert!(!text.contains(".widget.ron") && !text.contains("screen_widgets"), "the level names a widget file");
     let level = Level::load(&level_path("Apartment")).unwrap();
     for object in &level.objects {
-        if let ObjectKind::Camera(SecurityCamera { widget: Some(path), .. }) = &object.kind {
-            panic!("{} shows {path}", object.name);
-        }
-        if let ObjectKind::Panel(placed) = &object.kind {
-            assert!(placed.path.is_empty(), "{} shows {}", object.name, placed.path);
+        if let ObjectKind::Panel(_) = &object.kind {
             assert!(object.actor.is_some(), "{} has a class that fills it", object.name);
         }
-    }
-    assert!(level.environment.screen_widgets.is_empty());
-    let mut level = level;
-    for actor in level.objects.iter_mut().filter_map(|o| o.actor.as_mut()) {
-        let class = actor.class.clone();
-        assert!(actor.texts_mut().all(|t| !t.ends_with(".widget.ron")), "{class} shows a widget file");
     }
 }
 

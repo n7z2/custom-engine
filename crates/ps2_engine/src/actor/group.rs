@@ -25,8 +25,7 @@ use crate::{
     sound::{self, SoundPlace, SoundSource, Voice},
     widget::{
         self, element::{self, Listen}, Align, Anchor, Change, CheckFunction, ClickFunction, CommitFunction, Ease, TextFunction,
-        ValueFunction,
-        WidgetSpace, WidgetType,
+        ValueFunction, WidgetType,
     },
 };
 
@@ -195,27 +194,6 @@ impl SoundGroup<'_, '_> {
 }
 
 impl WidgetsGroup<'_, '_> {
-    /// Shows a widget file from `assets/` and gives its handle, until
-    /// [`WidgetsGroup::hide`] or play stops. Later ones are in front. Unreal:
-    /// `CreateWidget` + `UUserWidget::AddToViewport`.
-    pub fn show(self, widget: &str, space: WidgetSpace) -> Entity {
-        widget::code::show(self.ctx.ecs, widget, space)
-    }
-
-    /// Takes away a widget shown with [`WidgetsGroup::show`]. Unreal:
-    /// `UWidget::RemoveFromParent`.
-    pub fn hide(self, widget: Entity) {
-        widget::code::hide(self.ctx.ecs, widget);
-    }
-
-    /// Puts `text` in the text parts named `part` of a widget file shown with
-    /// [`WidgetsGroup::show`] or placed in the level:
-    /// `ctx.widgets().set_part_text(camcorder, "Clock", "03:14:07")`. Nothing if
-    /// the widget is gone. Unreal: `UTextBlock::SetText` on `GetWidgetFromName`.
-    pub fn set_part_text(self, widget: Entity, part: &str, text: &str) {
-        widget::code::set_text(self.ctx.ecs, widget, part, text);
-    }
-
     /// A new, empty root over the player's view, filling it, in front of those
     /// with a lower `z_order`; its handle, to [`WidgetsGroup::add`] elements to.
     /// It shows as soon as there's a player view and goes when play stops or

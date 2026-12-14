@@ -80,7 +80,7 @@ Override what the class needs; all are optional.
 |---|---|---|
 | `void on_begin()` | `on_begin` | `BeginPlay` |
 | `void on_tick(float dt)` | `on_tick` | `Tick(float DeltaSeconds)` |
-| `void on_event(const std::string& name, ps2::Entity from)` | `on_event` | custom events, and a placed widget's buttons (`"Clicked Key1"`, see [Widget](Widget.md#pressing-its-buttons)) |
+| `void on_event(const std::string& name, ps2::Entity from)` | `on_event` | custom events |
 | `void on_end()` | `on_end` | `EndPlay` |
 | `void on_move_done(ps2::MoveEnd how)` (on `ps2::Character`) | [`on_move_done`](Actor.md#on_move_done) | `AAIController::OnMoveCompleted` |
 | `void on_overlap_begin(ps2::Entity other)`, `void on_overlap_end(ps2::Entity other)` | [`on_overlap_begin`](Actor.md#on_overlap_begin), [`on_overlap_end`](Actor.md#on_overlap_end) | `NotifyActorBeginOverlap`, `NotifyActorEndOverlap` |
@@ -125,7 +125,6 @@ logged); don't call them from the constructor.
 | `widgets.set_checked(c, true)`, `widgets.is_checked(c)`, `widgets.set_value(s, 0.5f)`, `widgets.value(s)`, `widgets.set_range(s, 0, 10, 1)`, `widgets.set_hint(t, "Name")`, `widgets.set_max_length(t, 10)`, `widgets.text(e)` (`std::string`) | a check box's tick, a slider's value and range (step 0 if left out), a text box's hint and longest; what a text or text box says. See [controls](ActorContext.md#widgetsset_checked-is_checked) |
 | `widgets.on_check_changed(c, [this](bool on) { ... })`, `widgets.on_value_changed(s, [this](float v) { ... })`, `widgets.on_text_changed(t, [this](const std::string& text) { ... })`, `widgets.on_text_committed(t, [this](const std::string& text, ps2::TextCommit how) { ... })` | called when the player changes it (not when code does); done with a text box: `ps2::TextCommit::Enter`, `FocusLost`, `Escape`; a function for the wrong kind of control is refused; `{}` stops it. While a text box is typed in, `input` reads no keys |
 | `widgets.set_opacity(e, 0.5f)`, `widgets.set_translation(e, {x, y})`, `widgets.play_blink(e, 1.0f, 0.6f)`, `widgets.play_fade(e, 1, 0, 2.0f, ps2::Ease::Out)`, `widgets.play_move(e, {0, 0}, {0, 40}, 1.0f)`, `widgets.stop_animations(e)`, `widgets.is_animating(e)` | how solid, moved, blinking, fading and moving over time, changed where it's drawn (`ps2::Ease`: `Linear` if left out, `In`, `Out`, `InOut`; `ps2::Vec2`). See [set_opacity](ActorContext.md#widgetsset_opacity-set_translation) |
-| `widgets.show(path)`, `widgets.hide(w)`, `widgets.set_part_text(w, "Clock", text)` | widget files (going away, roadmap item 16): one over the player's view, until hidden or Stop; text in its parts with that name |
 | `transform.get()`, `transform.set(t)`, `transform.location()` | this actor |
 | `transform.get_of(e)`, `transform.set_of(e, t)`, `transform.location_of(e)` | another object: `std::optional`, `false` if it's gone |
 | `transform.distance_to(e)` | metres to another object |
@@ -203,9 +202,7 @@ for the same job:
 | `ctx.play_sound_with(s, place)` (Rust) | `sound.play_with(s, place)` | `UGameplayStatics::SpawnSoundAtLocation` |
 | `ctx.start_sound(e)` | `sound.start(e)` | `UAudioComponent::Play` |
 | `ctx.stop_sound(e, seconds)` | `sound.fade_out(e, seconds)` | `UAudioComponent::FadeOut` |
-| `ctx.show_widget(path)` | `widgets.show(path)` | `CreateWidget` + `UUserWidget::AddToViewport` |
-| `ctx.hide_widget(w)` | `widgets.hide(w)` | `UWidget::RemoveFromParent` |
-| `ctx.set_text(w, part, text)` | `widgets.set_part_text(w, part, text)` (`widgets.set_text(w, part, text)` until API 13) | `UTextBlock::SetText` |
+| `ctx.show_widget(path)`, `ctx.hide_widget(w)`, `ctx.set_text(w, part, text)` | none: widget files are gone (API 17); make the widget with `widgets.create_on_screen` and `widgets.add`, change it with `widgets.set_text(element, text)`, take it away with `widgets.remove` | `CreateWidget` + `AddToViewport`, `RemoveFromParent`, `UTextBlock::SetText` |
 | `ctx.transform()`, `ctx.set_transform(t)` | `transform.get()`, `transform.set(t)` | `AActor::GetActorTransform`, `SetActorTransform` |
 | `ctx.position()` | `transform.location()` | `AActor::GetActorLocation` |
 | `ctx.transform_of(e)`, `ctx.set_transform_of(e, t)` | `transform.get_of(e)`, `transform.set_of(e, t)` | the same on the other actor |

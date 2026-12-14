@@ -10,8 +10,8 @@
 //!
 //! Each element is an entity with a [`WidgetElement`], which is its handle; its
 //! children point at it with [`ElementOf`]. Once a frame the tree of each root
-//! that changed is gathered into a [`Widget`] and drawn with [`ShownWidget`],
-//! like a widget file. Text, visibility, a bar's or control's value, opacity and
+//! that changed is gathered into a [`Widget`] and drawn with [`ShownWidget`]
+//! once. Text, visibility, a bar's or control's value, opacity and
 //! translation (and the blinks, fades and moves played on them, see `anim.rs`)
 //! are changed in the nodes already drawn; anything else draws the root again.
 //!
@@ -934,12 +934,12 @@ fn show_roots(
         if !dirty.contains(&root) && shown.is_some_and(|s| s.camera == camera) {
             continue;
         }
-        let widget = Widget { design_height, root: gather(root, &elements), animations: Vec::new() };
+        let widget = Widget { design_height, root: gather(root, &elements) };
         commands.entity(root).insert(ShownWidget { widget, camera });
     }
 }
 
-/// The element and everything in it, as a widget file would have it.
+/// The element and everything in it, as one tree to draw.
 fn gather(element: Entity, elements: &Query<(&WidgetElement, Option<&ElementChildren>)>) -> Element {
     let Ok((held, children)) = elements.get(element) else { return Element::default() };
     let mut gathered = held.0.clone();
@@ -1039,7 +1039,8 @@ mod tests {
         let mut fills = app.world_mut().query_filtered::<&Node, With<ProgressFill>>();
         assert_eq!(fills.single(app.world()).unwrap().width, Val::Percent(25.0));
         let copy = &app.world().get::<ShownWidget>(root).unwrap().widget;
-        assert_eq!(copy.find("Prompt").and_then(|p| copy.get(&p)).map(|e| &e.kind), Some(&ElementKind::Text(TextLook::new("[E] Close"))));
+        let path = &app.world().get::<WidgetPart>(text).unwrap().path;
+        assert_eq!(copy.get(path).map(|e| &e.kind), Some(&ElementKind::Text(TextLook::new("[E] Close"))));
 
         // Where it goes: drawn again, still with its text.
         set_layout(app.world_mut(), prompt, "set_anchor", |l| l.anchor = Anchor::Centre);
@@ -1156,7 +1157,7 @@ mod tests {
             app.update();
         };
         click(&mut app, Some(button));
-        click(&mut app, None); // a widget file's button: not this one's
+        click(&mut app, None); // a button no element made: not this one's
         assert_eq!(app.world().get::<Menu>(menu).unwrap().clicks, [button]);
 
         // Only buttons can be clicked.

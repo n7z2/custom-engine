@@ -122,12 +122,18 @@ old system (files, designer) stays until the Apartment no longer needs it.
           or a click elsewhere uses it), a WINDOW SIZE list of the monitor's sizes,
           BACK closes it; each change applied and saved through `settings`. The keys
           (Alt+Enter, F10, F11) work as before while it's closed.
-- [ ] **Part 5: the old system removed**: the Widget Designer, `.widget.ron` files,
+- [x] **Part 5: the old system removed**: the Widget Designer, `.widget.ron` files,
       `WidgetLibrary`, World Settings' screen widgets, cameras' widget setting,
       placed widget files, `widgets.show` / `hide` / `set_part_text`; the manual's
       Widget page rewritten for code (its widget-file examples, the camcorder,
       notice, cctv and keypad files, the Panel's `path` and the camera's `widget`,
-      go; the Apartment no longer has any). Then item 16 is ticked.
+      go; the Apartment no longer has any). Then item 16 is ticked. Done: also the
+      named animations of widget files (`WidgetPlayer`), `Widget::load` / `save`,
+      the `Widget` element (a widget file inside another), the Content Browser's
+      Widget asset type and New Widget, `--widget`, and `on_event("Clicked <name>")`
+      from a placed file's controls; `PS2_API_VERSION` 17. Older level and prefab
+      files with `screen_widgets`, a Panel's `path` or a camera's `widget` still
+      load, those skipped.
 
 **Units, in one place** (for the rewritten Widget page): sizes and positions in a
 root on a **Panel** (`create_on_panel`) are the panel's own pixels, its Sharpness
@@ -145,7 +151,7 @@ pixels uses a pixel font and whole design pixels. Widgets on a panel in the leve
 on a camera's picture are part of that picture and stay at its size. Built in part 2.
 
 ## 1. Building blocks, made from code
-- [ ] Elements: text, image, box (background, edge, round corners), button, progress
+- [x] Elements: text, image, box (background, edge, round corners), button, progress
       bar, spacer; panels that hold others: canvas (anchors), horizontal and vertical
       box, overlay, grid (`UTextBlock`, `UImage`, `UBorder`, `UButton`, `UCanvasPanel`…)
       (all made from code in part 1, `WidgetType`; a box's edge and corners from
@@ -171,8 +177,7 @@ on a camera's picture are part of that picture and stay at its size. Built in pa
       item 16 part 3)
 - [x] Looking at a world-space button and pressing the game's use key clicks it: the
       game aims a pointer and presses it (`widgets.aim_pointer`, `press_pointer`,
-      `release_pointer`); the click reaches the button's `on_clicked` function (a
-      widget file's still reaches the class as `on_event("Clicked <name>", widget)`)
+      `release_pointer`); the click reaches the button's `on_clicked` function
       (item 16 part 3)
 ## 3. Changing them while playing
 - [x] `set_text`, `set_colour`, `set_visible`, `set_image`, `set_layout` by handle,
@@ -185,14 +190,14 @@ on a camera's picture are part of that picture and stay at its size. Built in pa
       check boxes, sliders and text boxes too (`on_check_changed`,
       `on_value_changed`, `on_text_changed`, `on_text_committed`, part 4a)
 ## 4. Removing the old designer, every function in C++
-- [ ] The Widget Designer, `.widget.ron` files, `WidgetLibrary` and the editor's
+- [x] The Widget Designer, `.widget.ron` files, `WidgetLibrary` and the editor's
       widget screens removed; World Settings' screen widgets and the cameras' widget
-      setting go too (game code shows them)
-- [ ] The Apartment rebuilt in C++: crosshair and prompt (Hands), keypad (Keypad),
+      setting go too (game code shows them) (item 16 part 5)
+- [x] The Apartment rebuilt in C++: crosshair and prompt (Hands), keypad (Keypad),
       camcorder and battery (Camcorder), CCTV overlay (CctvOverlay), the storage
-      notice (Notice) (item 16 parts 1 and 4b-1); the options menu left (4b-2)
-- [ ] Manual page "Widgets" rewritten for code (rule 8); every function in C++ in the
-      same commit (rule 11)
+      notice (Notice), the options menu (ScreenOptions) (item 16 parts 1, 4b-1, 4b-2)
+- [x] Manual page "Widgets" rewritten for code (rule 8); every function in C++ in the
+      same commit (rule 11) (item 16 part 5)
 ## 5. Screen effects (post-process materials)
 - [ ] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's
       picture (Unreal: post-process material)
