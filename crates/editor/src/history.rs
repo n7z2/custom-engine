@@ -395,7 +395,7 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
         HistoryRequest::Redo => ("Redo", history.redo.pop()),
     };
     let Some(step) = step else {
-        world.resource_mut::<EditorState>().status = format!("Nothing to {}", verb.to_lowercase());
+        world.resource_mut::<EditorState>().toasts.info(format!("Nothing to {}", verb.to_lowercase()));
         return;
     };
 
@@ -446,7 +446,7 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
         world.resource_mut::<BakeCountdown>().0 = Some(3);
     }
 
-    world.resource_mut::<EditorState>().status = format!("{verb}: {}", step.label);
+    world.resource_mut::<EditorState>().toasts.info(format!("{verb}: {}", step.label));
     match request {
         HistoryRequest::Undo => history.redo.push(step),
         HistoryRequest::Redo => history.undo.push(step),

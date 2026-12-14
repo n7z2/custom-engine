@@ -125,7 +125,7 @@ fn keep(world: &mut World, now: bool) {
         }
         Err(e) => {
             error!("Autosave: {e}");
-            world.resource_mut::<EditorState>().status = format!("Autosave failed: {e}");
+            world.resource_mut::<EditorState>().toasts.fail(format!("Autosave failed: {e}"));
         }
     }
 }
@@ -137,12 +137,15 @@ fn recover(world: &mut World) {
     autosave.written = true;
     replace_level(world, &copy.level);
     let mut current = world.resource_mut::<CurrentLevel>();
-    current.message = Some(format!("Recovered {} objects", copy.level.objects.len()));
+    let recovered = format!("Recovered {} objects", copy.level.objects.len());
+    current.message = Some(recovered.clone());
     current.name = copy.name;
     // Windows and WSL write paths differently.
     current.path = copy.path.filter(|path| path.exists());
     world.resource_mut::<EditorHistory>().opens_unsaved = true;
-    world.resource_mut::<EditorState>().selected.clear();
+    let mut state = world.resource_mut::<EditorState>();
+    state.selected.clear();
+    state.toasts.success(recovered);
 }
 
 /// "The editor didn't close normally."

@@ -43,6 +43,10 @@
 //!   `--drawer-auto-hide` ticks its Auto-hide (for this run). Screenshot
 //!   runs start from the default layout and don't save it (`layout`).
 //!
+//! * `--build-lighting` runs Build > Build Lighting Only (at frame 60), and
+//!   `--toasts` shows one toast of each kind (information, pending, success,
+//!   fail) with texts the editor uses, to see how they look (`toast`).
+//!
 //! Bevy captures a frame before egui draws the panels. So for the whole window,
 //! what egui is about to draw is copied to a second target, which is captured.
 
@@ -151,6 +155,8 @@ struct AutoScreenshot {
     drawer_size: Option<String>,
     drawer_auto_hide: bool,
     play: bool,
+    build_lighting: bool,
+    toasts: bool,
 }
 
 impl AutoScreenshot {
@@ -172,6 +178,8 @@ impl AutoScreenshot {
             float_tab: value_after("--float-tab"),
             close_tab: value_after("--close-tab"),
             play: args.iter().any(|a| a == "--play"),
+            build_lighting: args.iter().any(|a| a == "--build-lighting"),
+            toasts: args.iter().any(|a| a == "--toasts"),
             content_drawer: args.iter().any(|a| a == "--content-drawer"),
             drawer_size: value_after("--drawer-size"),
             drawer_auto_hide: args.iter().any(|a| a == "--drawer-auto-hide"),
@@ -283,6 +291,17 @@ fn auto_screenshot(
         }
         if let Some(path) = auto.save_level.clone() {
             levels.write(ps2_engine::prelude::LevelCommand::Save(path));
+        }
+        if auto.build_lighting {
+            commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BuildLighting));
+        }
+        if auto.toasts {
+            use crate::toast::ToastKind;
+            let toasts = &mut state.toasts;
+            toasts.info("Undo: Move Sofa");
+            toasts.push(ToastKind::Success, "Saved Apartment", "Apartment.level.ron");
+            toasts.fail("Can't save the asset: the folder is read-only");
+            toasts.pending("Baking Walk");
         }
         if let Some(pick) = auto.pick {
             info!("Simulated viewport click at {pick}");

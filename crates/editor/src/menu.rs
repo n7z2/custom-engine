@@ -553,7 +553,11 @@ pub fn run(world: &mut World, command: MenuCommand) {
         Delete => crate::outliner::delete(world, &selected),
         BuildLighting => {
             world.send_event(BakeLightingRequest);
-            world.resource_mut::<EditorState>().status = "Baking lighting…".into();
+            // Unreal's "Building lighting" toast, until the bake reports (`toast`).
+            let mut state = world.resource_mut::<EditorState>();
+            if state.lighting_build.is_none() {
+                state.lighting_build = Some(state.toasts.pending("Building lighting"));
+            }
         }
         SelectAll | InvertSelection => {
             let mut selectable =
@@ -580,11 +584,9 @@ pub fn run(world: &mut World, command: MenuCommand) {
         SnapToFloor => world.resource_mut::<EditorState>().drop_to_floor = true,
         Play => {
             world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
-            world.resource_mut::<EditorState>().status = "Press Esc to stop".into();
         }
         Stop => {
             world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
-            world.resource_mut::<EditorState>().status.clear();
         }
     }
 }
@@ -918,6 +920,16 @@ mod tests {
 
         run(&mut world, C::BuildLighting);
         assert_eq!(world.resource::<Events<BakeLightingRequest>>().len(), 1);
+        // Unreal's pending toast, until the bake reports (`toast::report_work`).
+        let state = world.resource::<EditorState>();
+        let building = state.lighting_build.and_then(|id| state.toasts.get(id)).expect("a toast");
+        assert_eq!((building.kind, building.text.as_str()), (crate::toast::ToastKind::Pending, "Building lighting"));
+        run(&mut world, C::BuildLighting);
+        let pending = |world: &World| {
+            let toasts = world.resource::<EditorState>().toasts.list().iter();
+            toasts.filter(|t| t.kind == crate::toast::ToastKind::Pending).count()
+        };
+        assert_eq!(pending(&world), 1, "one toast for one build at a time");
 
         let next = |world: &World| match world.resource::<NextState<EngineMode>>() {
             NextState::Pending(mode) => Some(*mode),
@@ -925,10 +937,8 @@ mod tests {
         };
         run(&mut world, C::Play);
         assert_eq!(next(&world), Some(EngineMode::Playing));
-        assert_eq!(world.resource::<EditorState>().status, "Press Esc to stop");
         run(&mut world, C::Stop);
         assert_eq!(next(&world), Some(EngineMode::Editing));
-        assert!(world.resource::<EditorState>().status.is_empty());
 
         // Not saved yet: Save asks for a name, as Save As does.
         run(&mut world, C::SaveLevel);

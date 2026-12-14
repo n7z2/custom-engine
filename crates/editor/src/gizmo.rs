@@ -190,7 +190,7 @@ pub fn process_viewport_pick(
     // A locked wall isn't selected, and neither is what's behind it.
     let blocked = hit.map(|hit| parents.root_ancestor(hit)).and_then(|root| locked.get(root).ok());
     if let Some(name) = blocked {
-        state.status = format!("{name} is locked");
+        state.toasts.fail(format!("{name} is locked"));
     }
     select(&mut state, hit.filter(|_| blocked.is_none()));
 }
@@ -301,7 +301,7 @@ pub fn drop_to_floor(
         }
     }
     if !gap.is_finite() {
-        state.status = "Nothing to stand on below it".into();
+        state.toasts.fail("Nothing to stand on below it");
         return;
     }
     if gap.abs() < 1e-3 {

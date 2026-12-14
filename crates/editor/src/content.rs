@@ -555,7 +555,7 @@ pub fn ask_delete(world: &mut World, path: String) {
         None
     };
     if let Some(refused) = refused {
-        world.resource_mut::<EditorState>().status = refused;
+        world.resource_mut::<EditorState>().toasts.fail(refused);
         return;
     }
     let users = references::referencers(world, &root, &path);
@@ -583,7 +583,7 @@ pub fn delete_asset(world: &mut World, path: &str, replace_with: Option<&str>) {
         state.content.selected = None;
     }
     state.content.scanned = false;
-    state.status = result.unwrap_or_else(|e| e);
+    state.toasts.result(result);
 }
 
 // ---------------------------------------------------------------------------
@@ -1278,7 +1278,7 @@ pub fn content_browser(
         Action::CopyFilePath(path) => {
             let full = disk_path(&root, &path);
             ui.ctx().copy_text(full.clone());
-            state.status = format!("Copied {full}");
+            state.toasts.info(format!("Copied {full}"));
             return;
         }
         Action::Move { from, to } => move_asset(&root, &from, &to).map(|count| {
@@ -1312,7 +1312,7 @@ pub fn content_browser(
         },
     };
     state.content.scanned = false;
-    state.status = result.unwrap_or_else(|e| e);
+    state.toasts.result(result);
 }
 
 /// New files can arrive while the window is in the background.
@@ -1412,7 +1412,9 @@ pub fn place_assets(
     let mut objects = match objects_of(&placing.path, placing.animated) {
         Ok(objects) => objects,
         Err(e) => {
-            state.status = e;
+            if !is_preview {
+                state.toasts.fail(e);
+            }
             return;
         }
     };
@@ -1436,7 +1438,6 @@ pub fn place_assets(
         object.transform.translation = at.to_array();
     }
     let name = shown_name(&placing.path, Some(kind_of(file_name(&placing.path))));
-    state.status = format!("Placed {name}");
     commands.queue(move |world: &mut World| add_objects(world, objects, &name));
 }
 
@@ -1450,10 +1451,11 @@ fn drop_texture(world: &mut World, on: Option<Entity>, path: String, is_preview:
     });
     let mut state = world.resource_mut::<EditorState>();
     let Some((on, data)) = data else {
-        state.status = format!("Let go of {name} over a shape or model to put it on that");
+        if !is_preview {
+            state.toasts.fail(format!("Let go of {name} over a shape or model to put it on that"));
+        }
         return;
     };
-    state.status = format!("Put {name} on {}", data.name);
     if is_preview {
         return;
     }

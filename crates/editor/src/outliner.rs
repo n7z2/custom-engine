@@ -812,8 +812,7 @@ pub fn delete(world: &mut World, entities: &[Entity]) {
     }
     if locked > 0 {
         let what = if locked == 1 { "1 object is".into() } else { format!("{locked} objects are") };
-        world.resource_mut::<EditorState>().status =
-            format!("{what} locked. Unlock in the Outliner to delete");
+        world.resource_mut::<EditorState>().toasts.fail(format!("{what} locked. Unlock in the Outliner to delete"));
     }
 }
 
@@ -899,9 +898,11 @@ fn save_asset(world: &mut World, entities: &[Entity], name: &str) {
     match Prefab::new(objects).save(&root.join(&path)) {
         Ok(()) => {
             state.content.reveal(&path);
-            state.status = format!("Saved {path}");
+            state.toasts.success(format!("Saved {path}"));
         }
-        Err(e) => state.status = format!("Can't save the asset: {e}"),
+        Err(e) => {
+            state.toasts.fail(format!("Can't save the asset: {e}"));
+        }
     }
 }
 

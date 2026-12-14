@@ -6,7 +6,8 @@ their way. How to use it today: [README, Editor](../../README.md#editor).
 
 What there is today: a menu bar as Unreal's (File, Edit, Window, Tools, Build,
 Select, Actor, Help), the main toolbar as Unreal's (Save, Selection Mode, Quick
-Add, Play / Stop and its options), and the panels as tabs that dock, float and
+Add, Play / Stop and its options), the status bar as Unreal's (Content Drawer,
+the unsaved count) with toasts in the bottom right corner, and the panels as tabs that dock, float and
 close, in Unreal's default layout: the viewport (drawn sharp at its own size, as
 Unreal's; Play shows the game's render scale; Unreal's right-mouse fly camera and
 its own toolbar), the Outliner top right, Details below it with World Settings as a
@@ -26,7 +27,7 @@ a sequence is opened.
 | Blueprint with components | Prefab (`.prefab.ron`); components to come ([Object settings](OBJECTS.md) 6) | 8 |
 | Play In Editor | Play / Stop in the toolbar | 9 |
 | Project Settings, Editor Preferences | none yet | 10 |
-| Output Log, console, stats, Insights | log lines in the status bar | 11 |
+| Output Log, console, stats, Insights | toasts in the corner; Show FPS in the viewport | 11 |
 | Sequencer | Sequencer tab | 12 and [Cutscenes](CINEMATICS.md) |
 | Landscape, Foliage modes | none yet | [World building](WORLD.md) 6 |
 | Editor Utility widgets, plugins | add a panel in `crates/editor` | 13 |
@@ -213,7 +214,68 @@ does it, as far as we know it (where unsure, it says so):
       Cinematic, Visual Effects, Geometry, Volumes, All Classes); ours keep the
       old Add menu's groups until the Place Actors panel ([World building](WORLD.md)
       8).
-- [ ] **Part 5: the status bar as Unreal's, and toasts** (below).
+- [x] **Part 5: the status bar as Unreal's, and toasts** (`crates/editor/src/status_bar.rs`,
+      `toast.rs`). **Status bar:** on the left the **Content Drawer** button
+      (part 2); at the right end Unreal's unsaved count, **"1 Unsaved"** (the
+      disk icon, orange while something is unsaved, "0 Unsaved" greyed
+      otherwise): its tooltip names what's unsaved ("Apartment (level)") and a
+      click runs Save Current Level from the command table (Unreal's opens the
+      Save Content window, which we don't have: only the level is tracked).
+      What it showed and Unreal's doesn't is gone from it: the level's name is in
+      the window's title ("Apartment* - PS2 Engine Editor", `*` while unsaved;
+      Unreal shows it on its level tab at the top left, which we don't have);
+      the frame rate is the viewport's Options > Show FPS, as Unreal's; Playing /
+      Editing is the toolbar's Play or Stop; the time the light took is in the
+      Build Lighting toast; "Press Esc to stop" is Stop's tooltip. **Toasts**
+      (Unreal's `SNotificationItem` from an `FNotificationInfo`): a dark box in
+      the bottom right corner above the status bar, a bold text and an optional
+      grey sub-text, and its state as Unreal's `ECompletionState`: none
+      (information, an (i)), pending (a turning spinner, Unreal's throbber),
+      success (a green tick), fail (a red cross). It fades in in 0.5 s
+      (`FadeInDuration`), stays 3 s (6 s for a failure; `ExpireDuration`) and
+      fades out in 2 s (`FadeOutDuration`); a pending one stays until its work
+      ends, then turns into success or fail with a new text and fades out
+      (`SetCompletionState`, `SetText`, `ExpireAndFadeout`). Newer ones come in
+      at the bottom and push older ones up; at most 5 (the oldest that isn't
+      pending goes); the same message again shows the toast again rather than
+      another. Everything the status bar used to say in passing is a toast now:
+      Save Current Level → "Saved Apartment" with the file under it (success),
+      a save or load that failed (fail; also a level that fails to open at
+      startup); Build Lighting → "Building lighting"
+      (pending) → "Lighting build completed", "12 meshes, 3400 vertices in 15 ms";
+      a clip's Bake → Sequencer → "Baking Walk" → "Baked Walk" (or "Couldn't
+      bake Walk" when its model went away during the bake: deleted, undone,
+      another level opened); Undo / Redo
+      ("Undo: Move Sofa"), the Content Browser's results (Deleted, Moved,
+      Duplicated, Copied path, why it refused), locked objects, Snap to Floor
+      with nothing below, prefab and sequence saved, autosave failed,
+      recovered. Gone without a toast, as in Unreal: "Placed X" and "Put X on Y"
+      (both shown by the level itself), "Loaded N objects". Toasts are painted on
+      egui's **Tooltip** layer with no widgets, so they take no clicks and no
+      keys (the viewport and panels under them work as usual) and never count as
+      an open menu (`menu::menus_open` looks at the Foreground layer). Screenshot
+      flags `--toasts` (one of each kind) and `--build-lighting` (runs Build
+      Lighting Only at frame 60). **Left out until the editor can do them:** the
+      Output Log and Cmd (the console line) on the left ([Logs](#11-logs-console-and-performance),
+      none yet); Unreal's progress area for long work (our bake takes a frame;
+      the toast's spinner stands for it); Trace / Insights, Derived Data and
+      Revision Control at the right; toasts' buttons and links ("Undo", "Show in
+      Content Browser"), their close button and keeping one while pointed at
+      (ours take no mouse at all). **Not sure of Unreal 5.8 (from memory):** the
+      unsaved count's exact words and icon ("1 Unsaved"; Epic's docs only say the
+      status bar has a widget for unsaved assets, and a book that it's at the
+      bottom right and opens Save Content); the fade times
+      (Unreal's `FNotificationInfo` defaults as we remember them: in 0.5 s, out
+      2 s; its default stay is shorter, 1 s, and the editor's own notifications
+      set longer ones, so ours stay 3 s); whether newer toasts come in at the
+      bottom or the top; the info toast's icon (Unreal's may have none);
+      Unreal's texts ("Lighting build completed"...).
+      **From part 4's review, the Play group's place:** Epic's page "Level Editor
+      Toolbar" (dev.epicgames.com) lists the toolbar's parts in a table (Save,
+      Toolbar Modes, Quickly Add, View, Blueprints, Cinematics, Play In,
+      Launch) but doesn't say
+      whether the Play group is centred or follows the left group, so that is
+      still unconfirmed; the toolbar is unchanged (centred).
 
 - [x] One theme: font, icons, a colour per kind of thing
 - [x] Pictures of the whole window from a terminal (`--ui-screenshot`)
@@ -235,10 +297,14 @@ does it, as far as we know it (where unsure, it says so):
       mode selector with Selection, Quick Add, Play / Stop and the options with
       Selected Viewport done (item 17 part 4); the rest when the editor can do it
 - [ ] Status bar as Unreal's: Content Drawer button, Output Log, a console line
-      (`Cmd`), what's being saved or built, version control state
+      (`Cmd`), what's being saved or built, version control state. The Content
+      Drawer button and the unsaved count done (item 17 parts 2 and 5); what's
+      being built is a toast; the rest with Logs (11) and version control
 - [ ] Remember panel sizes, open folders and the camera per level
 - [ ] Notifications as Unreal's toasts in the corner: fade away, with a progress bar
-      for long work (baking light) and buttons ("Undo", "Show in Content Browser")
+      for long work (baking light) and buttons ("Undo", "Show in Content Browser").
+      Toasts that fade, pending with a spinner turning into success or fail,
+      done (item 17 part 5); the progress bar and buttons still to come
 - [ ] Interface size (DPI scale) and the theme's colours in Editor Preferences
 - [ ] Tooltips on every button with its shortcut, as Unreal's
 

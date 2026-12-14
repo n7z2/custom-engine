@@ -96,7 +96,7 @@ pub fn show_all(world: &mut World) {
         0 => "Nothing is hidden".into(),
         count => format!("Showing {count} hidden objects"),
     };
-    world.resource_mut::<crate::ui::EditorState>().status = status;
+    world.resource_mut::<crate::ui::EditorState>().toasts.info(status);
 }
 
 #[cfg(test)]

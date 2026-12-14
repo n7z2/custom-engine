@@ -8,11 +8,11 @@
 //!
 //! `cargo run -p editor` runs it with no game classes, on `crates/editor/assets/`.
 //!
-//! Layout, as Unreal's (`layout`): menu bar (`menu`), toolbar (Play / Stop / Bake), then
+//! Layout, as Unreal's (`layout`): menu bar (`menu`), main toolbar (`toolbar`), then
 //! tabs that dock, float and close: Viewport 1 (the real game image, with its
 //! toolbar: `viewport`) · Outliner (top right) · Details and World Settings
 //! (below it) · Content Browser and Sequencer (under the viewport); the status
-//! bar along the bottom. A game's widgets are made by its code
+//! bar along the bottom (`status_bar`) and toasts above its right end (`toast`). A game's widgets are made by its code
 //! (`widgets.create_on_screen`...), as UMG widgets built in C++.
 
 mod autosave;
@@ -29,8 +29,10 @@ mod references;
 mod screenshot;
 mod selection;
 mod sound_ui;
+mod status_bar;
 mod theme;
 mod thumbs;
+mod toast;
 mod toolbar;
 mod ui;
 mod viewport;
@@ -52,10 +54,10 @@ fn editor_settings() -> ps2_engine::settings::UserSettings {
 /// Assets come from the `assets/` folder of the crate being run.
 pub fn run<M>(game: impl Plugins<M>) {
     App::new()
-        .add_plugins(default_plugins("PS2 Engine Editor").set(WindowPlugin {
+        .add_plugins(default_plugins(status_bar::EDITOR_TITLE).set(WindowPlugin {
             // `ui::leave_level` asks about unsaved work first.
             close_when_requested: false,
-            ..window_plugin("PS2 Engine Editor")
+            ..window_plugin(status_bar::EDITOR_TITLE)
         }))
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
@@ -76,6 +78,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .init_gizmo_group::<viewport::GridLines>()
         .add_systems(Startup, (setup_editor, (viewport::setup_grid, gizmo::setup_light_shapes).chain(), viewport::load_settings))
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
+        .add_systems(Update, (toast::report_work, status_bar::update_window_title))
         .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture, layout::save_layout))
         .add_systems(
             EguiContextPass,
@@ -84,6 +87,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                 (
                     ui::ui_menu_bar,
                     layout::ui_dock,
+                    toast::ui_toasts,
                     ui::ui_unsaved,
                     autosave::ui_recover,
                     menu::note_open_menus,

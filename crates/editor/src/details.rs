@@ -142,7 +142,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
 
 fn set_object(world: &mut World, entity: Entity, data: &LevelObjectData) {
     if !apply_object(world, entity, data) {
-        world.resource_mut::<EditorState>().status = format!("{} can't change that way", data.name);
+        world.resource_mut::<EditorState>().toasts.fail(format!("{} can't change that way", data.name));
     }
 }
 
@@ -1001,16 +1001,17 @@ impl Panel<'_> {
                     }
                     let job = SkeletonBakeJob::start(library, &name, world.resource::<Assets<AnimationClip>>(), 30.0);
                     commands.queue(move |world: &mut World| {
-                        let started = job.is_some();
+                        let player = job.as_ref().map(|job| job.player);
                         if let Some(job) = job {
                             world.insert_resource(job);
                         }
                         let mut state = world.resource_mut::<EditorState>();
-                        if started {
+                        if let Some(player) = player {
                             state.open_tab = Some(EditorTab::Sequencer);
-                            state.status = format!("Baking {name}...");
+                            let toast = state.toasts.pending(format!("Baking {name}"));
+                            state.clip_bake = Some((toast, name, player));
                         } else {
-                            state.status = "Clip not ready yet".into();
+                            state.toasts.fail("Clip not ready yet");
                         }
                     });
                 });

@@ -5,6 +5,78 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 58, editor layout as Unreal's, part 5 of 5 (roadmap item 17 done)
+
+**Done**
+- The status bar as Unreal 5.8's (new `crates/editor/src/status_bar.rs`): the
+  Content Drawer button on the left (part 2), Unreal's unsaved count at the right
+  end ("1 Unsaved", disk icon, orange; "0 Unsaved" greyed), its tooltip naming
+  the level, a click running Save Current Level from the command table (Unreal's
+  opens Save Content, which we lack). What it showed and Unreal's doesn't moved:
+  the level's name to the window title ("Apartment* - PS2 Engine Editor"), the
+  frame rate to the viewport's Options > Show FPS (already there), the bake time
+  to the Build Lighting toast; PLAYING / EDITING and "Press Esc to stop" are gone
+  (the toolbar's Play / Stop and its tooltip say it).
+- Toasts as Unreal's `SNotificationItem` (new `crates/editor/src/toast.rs`):
+  bottom right above the status bar, text and optional sub-text, info / pending
+  (spinner) / success (green tick) / fail (red cross), fade in 0.5 s, stay 3 s
+  (fail 6 s), fade out 2 s, at most 5, newest at the bottom, the same message
+  again shows the toast again. A pending toast turns into success or fail
+  (`Toasts::finish`). `EditorState::status` is gone: every passing status line is
+  a toast now (saved, save / load failed, Build Lighting "Building lighting" →
+  "Lighting build completed" with meshes, vertices and ms, a clip's bake →
+  "Baked Walk", undo / redo, Content Browser results and refusals, locked,
+  nothing below to snap to, prefab / sequence saved, autosave failed,
+  recovered). "Placed X", "Put X on Y" and "Loaded N objects" have no toast (as
+  in Unreal; the level shows them). `toast::report_work` turns the engine's save
+  / load message and `BakeReport` into toasts, no engine change.
+- Toasts are painted on egui's **Tooltip** layer with a layer painter and no
+  widgets: no clicks, no keys, not an open menu for `menu::menus_open`.
+- Screenshot flags `--toasts` (one of each kind) and `--build-lighting`.
+- Review fixes: a level that fails to open at startup (handled before
+  `report_work` first runs) now gives a fail toast, as `report_work`'s counts
+  start at a new `CurrentLevel`'s (0, 0); a clip bake whose model went away
+  (the engine ends the job then too) now says "Couldn't bake Walk" instead of
+  "Baked Walk": success only if the Sequencer holds `Walk_baked` bound to that
+  model and the model is still there.
+- The Play group's place (part 4 review): Epic's "Level Editor Toolbar" page
+  lists the parts in order but doesn't say centred or not; still unconfirmed,
+  toolbar unchanged. Noted in EDITOR.md 1 part 5 with what's left out (Output
+  Log, Cmd, progress area, Derived Data, Trace, Revision Control, toast buttons)
+  and what's from memory.
+- README, EDITOR.md (part 5 and the status bar / toasts lines), ROADMAP item 17
+  ticked. No game-code function added (editor only), so no C++ / manual change
+  and nothing in `test_level/`.
+- Tests (Windows `cargo.exe` from WSL): editor 102 (8 new: in `toast`, queueing
+  and kinds, fade in / stay / fade out / gone, the same message again, pending
+  turning into success or fail, `report_work` for save / failed save / load /
+  lighting / clip baked / clip whose model went away, a failed and a good load
+  at startup; in `status_bar`, the unsaved count and the window title; the
+  menu test checks Build Lighting's pending toast), engine 158, manual 6,
+  test_level 35, all passing; `cargo build` without warnings.
+
+**Checked by eye** (`screenshots/`): `item17p5-toasts.png` (`--toasts`: the four
+kinds stacked bottom right, spinner, tick, cross, sub-text; status bar with
+Content Drawer and "0 Unsaved"); `item17p5-build-lighting.png`
+(`--build-lighting`: the real flow ended in "Lighting build completed / 70
+meshes, 40606 vertices in 777 ms"). First picture had the toast box the same
+colour as the Details panel; changed to the widget grey with a border and taken
+again. Compared with UE5's toasts from memory.
+
+**Unverified**
+- By hand: that clicks and keys pass through a toast to the viewport / panels
+  (by construction: no widgets, Tooltip layer), the fades as they run, the
+  spinner turning, the "1 Unsaved" orange state and clicking it (no screenshot
+  flag makes an edit), the window title (screenshots show only the inside).
+- Unreal 5.8's exact unsaved label and icon, fade times, stacking direction,
+  texts and the info icon; the Play group's place: from memory (EDITOR.md).
+- Not committed; `.claude/` left alone.
+
+**Next**
+- Item 18: input actions, and mechanics out of the engine.
+
+---
+
 ## 2026-12-14: Session 57, editor layout as Unreal's, part 4 of 5 (roadmap item 17)
 
 **Done**

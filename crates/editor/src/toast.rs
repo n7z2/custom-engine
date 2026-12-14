@@ -1,0 +1,512 @@
+//! Notifications as Unreal 5.8's toasts (`SNotificationItem`, made from an
+//! `FNotificationInfo`): a box in the bottom right corner, above the status bar,
+//! with a text, an optional sub-text and a state: none (information), pending
+//! (a spinner, Unreal's throbber), success (a green tick) or fail (a red cross).
+//! A toast fades in, stays a while and fades out; a pending one stays until its
+//! work ends and it turns into success or fail, then fades out. Newer toasts
+//! come in at the bottom and push older ones up.
+//!
+//! They show what the editor used to write on the status bar: saved, building
+//! lighting / built, what went wrong.
+//!
+//! Drawn with a painter on egui's **Tooltip** layer, with no widgets: they take
+//! no clicks and no keys, so the viewport and panels under them work as if they
+//! weren't there, and they never count as an open menu (`menu::menus_open` looks
+//! at the Foreground layer only). Unlike Unreal's, they have no buttons or links
+//! and pointing at one doesn't keep it.
+
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts};
+use ps2_engine::prelude::*;
+
+use crate::{
+    theme::{self, icons},
+    ui::{EditorState, STATUS_BAR_HEIGHT},
+};
+
+/// Seconds to fade in (Unreal's `FadeInDuration`).
+pub const FADE_IN: f64 = 0.5;
+/// Seconds to fade out (Unreal's `FadeOutDuration`).
+pub const FADE_OUT: f64 = 2.0;
+/// Seconds an information or success toast stays before fading out (Unreal's
+/// `ExpireDuration`, as the editor's own notifications set it).
+pub const EXPIRE: f64 = 3.0;
+/// Seconds a failure stays: longer, to be read.
+pub const EXPIRE_FAIL: f64 = 6.0;
+/// At most this many at once; the oldest that isn't pending goes first.
+pub const MAX_SHOWN: usize = 5;
+
+/// A toast's state (Unreal's `SNotificationItem::ECompletionState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    /// Information (Unreal's `CS_None`).
+    Info,
+    /// Work going on: a spinner; stays until [`Toasts::finish`].
+    Pending,
+    Success,
+    Fail,
+}
+
+impl ToastKind {
+    /// How long it stays before fading out; `None`: until it's finished.
+    pub fn expire(self) -> Option<f64> {
+        match self {
+            Self::Pending => None,
+            Self::Fail => Some(EXPIRE_FAIL),
+            Self::Info | Self::Success => Some(EXPIRE),
+        }
+    }
+}
+
+/// Which toast, to finish it later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ToastId(u64);
+
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub id: ToastId,
+    pub text: String,
+    /// Smaller text under it; may be empty.
+    pub sub_text: String,
+    pub kind: ToastKind,
+    /// When it came (seconds of the editor's clock).
+    shown: f64,
+    /// When it starts fading out; `None` while pending.
+    fade_from: Option<f64>,
+}
+
+impl Toast {
+    /// How visible it is at `now`: 0 to 1, fading in, then out.
+    pub fn opacity(&self, now: f64) -> f32 {
+        let fade_in = ((now - self.shown) / FADE_IN).clamp(0.0, 1.0);
+        let fade_out = self.fade_from.map_or(1.0, |from| 1.0 - ((now - from) / FADE_OUT).clamp(0.0, 1.0));
+        (fade_in * fade_out) as f32
+    }
+
+    fn gone(&self, now: f64) -> bool {
+        self.fade_from.is_some_and(|from| now >= from + FADE_OUT)
+    }
+}
+
+/// The toasts on screen, oldest first.
+#[derive(Default, Debug)]
+pub struct Toasts {
+    list: Vec<Toast>,
+    next: u64,
+    /// The clock at the last [`Toasts::tick`].
+    now: f64,
+}
+
+impl Toasts {
+    /// Shows a toast. The same text as the newest one, still on screen and not
+    /// pending, shows that one again for its full time rather than adding another
+    /// (pressing Ctrl+Z on nothing ten times gives one "Nothing to undo").
+    pub fn push(&mut self, kind: ToastKind, text: impl Into<String>, sub_text: impl Into<String>) -> ToastId {
+        let (text, sub_text) = (text.into(), sub_text.into());
+        let now = self.now;
+        if let Some(last) = self.list.last_mut().filter(|t| t.kind != ToastKind::Pending) {
+            if last.kind == kind && last.text == text && last.sub_text == sub_text {
+                last.fade_from = kind.expire().map(|e| now + e);
+                last.shown = last.shown.min(now - FADE_IN * f64::from(last.opacity(now)));
+                return last.id;
+            }
+        }
+        let id = ToastId(self.next);
+        self.next += 1;
+        self.list.push(Toast { id, text, sub_text, kind, shown: now, fade_from: kind.expire().map(|e| now + e) });
+        while self.list.len() > MAX_SHOWN {
+            let oldest = self.list.iter().position(|t| t.kind != ToastKind::Pending).unwrap_or(0);
+            self.list.remove(oldest);
+        }
+        id
+    }
+
+    pub fn info(&mut self, text: impl Into<String>) -> ToastId {
+        self.push(ToastKind::Info, text, "")
+    }
+
+    pub fn success(&mut self, text: impl Into<String>) -> ToastId {
+        self.push(ToastKind::Success, text, "")
+    }
+
+    pub fn fail(&mut self, text: impl Into<String>) -> ToastId {
+        self.push(ToastKind::Fail, text, "")
+    }
+
+    /// Work that has started: a spinner until [`Toasts::finish`].
+    pub fn pending(&mut self, text: impl Into<String>) -> ToastId {
+        self.push(ToastKind::Pending, text, "")
+    }
+
+    /// What an action gave: its message as information, or its error as a failure.
+    pub fn result(&mut self, result: Result<String, String>) -> ToastId {
+        match result {
+            Ok(message) => self.info(message),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    /// The work of a pending toast ended: it turns into `kind` (success or
+    /// fail) with a new text, then fades out (Unreal's `SetCompletionState`,
+    /// `SetText`, `ExpireAndFadeout`). If it's gone, a new one is shown.
+    pub fn finish(&mut self, id: ToastId, kind: ToastKind, text: impl Into<String>, sub_text: impl Into<String>) {
+        let now = self.now;
+        match self.list.iter_mut().find(|t| t.id == id) {
+            Some(toast) => {
+                toast.kind = kind;
+                toast.text = text.into();
+                toast.sub_text = sub_text.into();
+                toast.fade_from = kind.expire().map(|e| now + e);
+            }
+            None => {
+                self.push(kind, text, sub_text);
+            }
+        }
+    }
+
+    /// Moves the clock on and drops the toasts that have faded out.
+    pub fn tick(&mut self, now: f64) {
+        self.now = now;
+        self.list.retain(|t| !t.gone(now));
+    }
+
+    pub fn now(&self) -> f64 {
+        self.now
+    }
+
+    /// Oldest first.
+    pub fn list(&self) -> &[Toast] {
+        &self.list
+    }
+
+    #[cfg(test)]
+    pub fn get(&self, id: ToastId) -> Option<&Toast> {
+        self.list.iter().find(|t| t.id == id)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Work that ends later: the level's saving, building lighting, baking a clip
+// ---------------------------------------------------------------------------
+
+/// Turns what the engine reports into toasts: a level saved (or a save or load
+/// that failed), lighting built, a clip baked to the Sequencer.
+pub fn report_work(
+    mut state: ResMut<EditorState>,
+    current: Res<CurrentLevel>,
+    report: Res<BakeReport>,
+    (clip_job, active, entities): (Option<Res<SkeletonBakeJob>>, Res<ActiveSequence>, &bevy::ecs::entity::Entities),
+    mut seen: Local<(u32, u32)>,
+) {
+    // Saves and loads: the engine's message, as the status bar showed it.
+    // `seen` starts at a new `CurrentLevel`'s counts, so a level that failed to
+    // open at startup (handled before this first runs) says so too.
+    let counts = (current.saves, current.generation);
+    let before = std::mem::replace(&mut *seen, counts);
+    if let (true, Some(message)) = (current.is_changed(), &current.message) {
+        if counts.0 != before.0 {
+            // "Saved Apartment", and the file under it.
+            let name = if current.name.is_empty() { "Untitled" } else { &current.name };
+            let file = current.path.as_ref().and_then(|p| p.file_name()).map(|f| f.to_string_lossy().into_owned());
+            state.toasts.push(ToastKind::Success, format!("Saved {name}"), file.unwrap_or_default());
+        } else if counts.1 == before.1 {
+            // Neither saved nor a new level: it failed.
+            state.toasts.fail(message.clone());
+        }
+        // A level opened, made or recovered shows itself (recovering says so too).
+    }
+    if report.is_changed() && state.lighting_build.is_some() {
+        let id = state.lighting_build.take().expect("checked");
+        let sub = format!("{} meshes, {} vertices in {:.0} ms", report.meshes, report.vertices, report.millis);
+        state.toasts.finish(id, ToastKind::Success, "Lighting build completed", sub);
+    }
+    if clip_job.is_none() && state.clip_bake.is_some() {
+        // The job also ends when its model goes away (deleted, undone, another
+        // level opened): baked only if the Sequencer got the clip's keys for a
+        // model that's still there.
+        let (id, name, player) = state.clip_bake.take().expect("checked");
+        let landed = active.sequence.name == format!("{name}_baked")
+            && active.binding == Some(player)
+            && entities.contains(player);
+        if landed {
+            state.toasts.finish(id, ToastKind::Success, format!("Baked {name}"), "Keys in the Sequencer");
+        } else {
+            state.toasts.finish(id, ToastKind::Fail, format!("Couldn't bake {name}"), "Its model went away");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+const WIDTH_MIN: f32 = 240.0;
+const WIDTH_MAX: f32 = 420.0;
+const PADDING: f32 = 12.0;
+const ICON: f32 = 20.0;
+const GAP: f32 = 8.0;
+const MARGIN: f32 = 14.0;
+
+/// Draws the toasts in the bottom right corner, above the status bar.
+pub fn ui_toasts(mut contexts: EguiContexts, mut state: ResMut<EditorState>, time: Res<Time<Real>>) {
+    let Some(ctx) = contexts.try_ctx_mut() else { return };
+    // The clock moves every frame (so a new toast fades in from when it came);
+    // that isn't a change to the editor's state.
+    state.bypass_change_detection().toasts.tick(time.elapsed_secs_f64());
+    let toasts = &state.toasts;
+    if toasts.is_empty() {
+        return;
+    }
+    let now = toasts.now();
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("toasts"));
+    let screen = ctx.screen_rect();
+    let painter = ctx.layer_painter(layer);
+    let mut bottom = screen.bottom() - STATUS_BAR_HEIGHT - MARGIN;
+    for toast in toasts.list().iter().rev() {
+        let opacity = toast.opacity(now);
+        let mut painter = painter.clone();
+        painter.set_opacity(opacity);
+        let text_width = WIDTH_MAX - 2.0 * PADDING - ICON - PADDING;
+        let text = painter.layout(toast.text.clone(), theme::bold(14.0), theme::TEXT, text_width);
+        let sub = (!toast.sub_text.is_empty())
+            .then(|| painter.layout(toast.sub_text.clone(), egui::FontId::proportional(12.0), theme::TEXT_DIM, text_width));
+        let words_width = text.size().x.max(sub.as_ref().map_or(0.0, |s| s.size().x));
+        let words_height = text.size().y + sub.as_ref().map_or(0.0, |s| 3.0 + s.size().y);
+        let width = (2.0 * PADDING + ICON + PADDING + words_width).clamp(WIDTH_MIN, WIDTH_MAX);
+        let height = 2.0 * PADDING + words_height.max(ICON);
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(screen.right() - MARGIN - width, bottom - height),
+            egui::vec2(width, height),
+        );
+        let shadow = egui::epaint::Shadow { offset: [0, 4], blur: 14, spread: 0, color: egui::Color32::from_black_alpha(140) };
+        painter.add(shadow.as_shape(rect, 4));
+        painter.rect(rect, 4, theme::BG_WIDGET, egui::Stroke::new(1.0_f32, theme::BG_HOVER), egui::StrokeKind::Inside);
+        let icon = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + PADDING + ICON / 2.0, rect.center().y),
+            egui::vec2(ICON, ICON),
+        );
+        draw_icon(&painter, icon, toast.kind, now);
+        let words = egui::pos2(icon.right() + PADDING, rect.center().y - words_height / 2.0);
+        let below = words.y + text.size().y + 3.0;
+        painter.galley(words, text, theme::TEXT);
+        if let Some(sub) = sub {
+            painter.galley(egui::pos2(words.x, below), sub, theme::TEXT_DIM);
+        }
+        bottom = rect.top() - GAP;
+    }
+    // The spinner turns and the toasts fade while nothing else moves.
+    ctx.request_repaint();
+}
+
+fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: ToastKind, now: f64) {
+    let glyph = |icon: &str, color| {
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(ICON), color);
+    };
+    match kind {
+        ToastKind::Info => glyph(icons::INFO, theme::TEXT_DIM),
+        ToastKind::Success => glyph(icons::CHECK_CIRCLE, theme::PLAY),
+        ToastKind::Fail => glyph(icons::X_CIRCLE, theme::STOP),
+        ToastKind::Pending => {
+            // Unreal's throbber, as a turning arc.
+            let radius = rect.width() * 0.4;
+            let start = (now * 5.0) as f32;
+            let points: Vec<egui::Pos2> = (0..=24)
+                .map(|i| {
+                    let angle = start + i as f32 / 24.0 * std::f32::consts::TAU * 0.75;
+                    rect.center() + radius * egui::vec2(angle.cos(), angle.sin())
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, egui::Stroke::new(2.5_f32, theme::ACCENT)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toasts_queue_oldest_first_and_each_kind_keeps_its_own() {
+        let mut toasts = Toasts::default();
+        toasts.tick(1.0);
+        let info = toasts.info("Undo: Move Sofa");
+        let ok = toasts.success("Saved Apartment");
+        let bad = toasts.fail("Save failed: disk full");
+        let busy = toasts.pending("Building lighting");
+        let kinds: Vec<_> = toasts.list().iter().map(|t| (t.id, t.kind)).collect();
+        assert_eq!(
+            kinds,
+            [(info, ToastKind::Info), (ok, ToastKind::Success), (bad, ToastKind::Fail), (busy, ToastKind::Pending)]
+        );
+        assert_eq!(toasts.result(Ok("Deleted a.png".into())), toasts.list()[4].id);
+        assert_eq!(toasts.list()[4].kind, ToastKind::Info);
+        toasts.result(Err("a.png isn't there any more".into()));
+        assert_eq!(toasts.list().last().unwrap().kind, ToastKind::Fail);
+        assert_eq!(toasts.list().len(), MAX_SHOWN, "the oldest went");
+        assert!(toasts.get(info).is_none(), "the oldest went first");
+        assert!(toasts.get(busy).is_some(), "never the one still working");
+    }
+
+    #[test]
+    fn a_toast_fades_in_stays_fades_out_and_is_gone() {
+        let mut toasts = Toasts::default();
+        toasts.tick(10.0);
+        let id = toasts.info("Copied C:/game/assets/a.png");
+        let at = |toasts: &Toasts, t: f64| toasts.get(id).map(|toast| toast.opacity(t));
+        assert_eq!(at(&toasts, 10.0), Some(0.0), "fading in");
+        assert!((at(&toasts, 10.0 + FADE_IN / 2.0).unwrap() - 0.5).abs() < 1e-4);
+        assert_eq!(at(&toasts, 10.0 + FADE_IN), Some(1.0));
+        assert_eq!(at(&toasts, 10.0 + EXPIRE), Some(1.0), "stays until it expires");
+        assert!((at(&toasts, 10.0 + EXPIRE + FADE_OUT / 2.0).unwrap() - 0.5).abs() < 1e-4, "fading out");
+        toasts.tick(10.0 + EXPIRE + FADE_OUT - 0.01);
+        assert!(toasts.get(id).is_some());
+        toasts.tick(10.0 + EXPIRE + FADE_OUT);
+        assert!(toasts.is_empty(), "faded out: gone");
+
+        // A failure stays longer.
+        let bad = toasts.fail("Load failed");
+        toasts.tick(10.0 + EXPIRE + FADE_OUT + EXPIRE + FADE_OUT);
+        assert!(toasts.get(bad).is_some());
+    }
+
+    #[test]
+    fn the_same_message_again_shows_the_toast_again_rather_than_another() {
+        let mut toasts = Toasts::default();
+        toasts.tick(0.0);
+        let first = toasts.info("Nothing to undo");
+        toasts.tick(EXPIRE + FADE_OUT / 2.0); // half faded
+        assert_eq!(toasts.info("Nothing to undo"), first);
+        assert_eq!(toasts.list().len(), 1);
+        let now = toasts.now();
+        assert!(toasts.get(first).unwrap().opacity(now) > 0.49, "not dimmer than it was");
+        assert_eq!(toasts.get(first).unwrap().opacity(now + FADE_IN), 1.0, "back to full");
+        assert_eq!(toasts.get(first).unwrap().opacity(now + EXPIRE), 1.0, "for its full time again");
+        assert_ne!(toasts.info("Nothing to redo"), first, "another text: another toast");
+    }
+
+    #[test]
+    fn a_pending_toast_stays_until_it_turns_into_success_or_fail() {
+        let mut toasts = Toasts::default();
+        toasts.tick(0.0);
+        let build = toasts.pending("Building lighting");
+        let bake = toasts.pending("Baking Walk");
+        toasts.tick(1000.0);
+        assert_eq!(toasts.get(build).unwrap().opacity(1000.0), 1.0, "a spinner as long as it works");
+
+        toasts.finish(build, ToastKind::Success, "Lighting build completed", "12 meshes, 3400 vertices in 15 ms");
+        let done = toasts.get(build).unwrap();
+        assert_eq!((done.kind, done.text.as_str()), (ToastKind::Success, "Lighting build completed"));
+        assert_eq!(done.sub_text, "12 meshes, 3400 vertices in 15 ms");
+        assert_eq!(done.opacity(1000.0 + EXPIRE), 1.0);
+        toasts.tick(1000.0 + EXPIRE + FADE_OUT);
+        assert!(toasts.get(build).is_none(), "then fades out as any other");
+
+        toasts.finish(bake, ToastKind::Fail, "Couldn't bake Walk", "");
+        assert_eq!(toasts.get(bake).unwrap().kind, ToastKind::Fail);
+        toasts.tick(1000.0 + EXPIRE + FADE_OUT + EXPIRE_FAIL + FADE_OUT);
+        assert!(toasts.is_empty());
+
+        // Finishing one that's gone still says how it ended.
+        toasts.finish(bake, ToastKind::Success, "Baked Walk", "");
+        assert_eq!(toasts.list()[0].text, "Baked Walk");
+    }
+
+    #[test]
+    fn saving_building_lighting_and_baking_a_clip_report_as_toasts() {
+        let mut world = World::new();
+        world.init_resource::<EditorState>();
+        world.init_resource::<CurrentLevel>();
+        world.init_resource::<BakeReport>();
+        world.init_resource::<ActiveSequence>();
+        let mut system = IntoSystem::into_system(report_work);
+        system.initialize(&mut world);
+        let mut run = |world: &mut World| {
+            system.run((), world);
+        };
+        run(&mut world);
+        let toasts = |world: &World| -> Vec<(ToastKind, String, String)> {
+            let state = world.resource::<EditorState>();
+            state.toasts.list().iter().map(|t| (t.kind, t.text.clone(), t.sub_text.clone())).collect()
+        };
+        assert!(toasts(&world).is_empty(), "nothing at the start");
+
+        // A save.
+        let mut current = world.resource_mut::<CurrentLevel>();
+        (current.name, current.saves, current.message) = ("Apartment".into(), 1, Some("Saved 12 objects".into()));
+        current.path = Some("assets/levels/Apartment.level.ron".into());
+        run(&mut world);
+        assert_eq!(toasts(&world), [(ToastKind::Success, "Saved Apartment".into(), "Apartment.level.ron".into())]);
+
+        // A save that failed: no new save, no new level.
+        world.resource_mut::<CurrentLevel>().message = Some("Save failed: denied".into());
+        run(&mut world);
+        assert_eq!(toasts(&world)[1], (ToastKind::Fail, "Save failed: denied".into(), String::new()));
+
+        // A level opened: nothing.
+        let mut current = world.resource_mut::<CurrentLevel>();
+        (current.generation, current.message) = (1, Some("Loaded 40 objects".into()));
+        run(&mut world);
+        assert_eq!(toasts(&world).len(), 2);
+
+        // Building lighting: pending until the bake reports.
+        let id = world.resource_mut::<EditorState>().toasts.pending("Building lighting");
+        world.resource_mut::<EditorState>().lighting_build = Some(id);
+        run(&mut world);
+        assert_eq!(toasts(&world)[2].0, ToastKind::Pending, "no bake yet");
+        *world.resource_mut::<BakeReport>() = BakeReport { meshes: 3, vertices: 120, millis: 4.2 };
+        run(&mut world);
+        assert_eq!(
+            toasts(&world)[2],
+            (ToastKind::Success, "Lighting build completed".into(), "3 meshes, 120 vertices in 4 ms".into())
+        );
+        assert!(world.resource::<EditorState>().lighting_build.is_none());
+
+        // A clip baked to the Sequencer: done when its job has gone, with the
+        // clip's keys in the Sequencer for its model.
+        let player = world.spawn_empty().id();
+        let id = world.resource_mut::<EditorState>().toasts.pending("Baking Walk");
+        world.resource_mut::<EditorState>().clip_bake = Some((id, "Walk".into(), player));
+        let mut active = world.resource_mut::<ActiveSequence>();
+        (active.sequence.name, active.binding) = ("Walk_baked".into(), Some(player));
+        run(&mut world);
+        assert_eq!(toasts(&world)[3], (ToastKind::Success, "Baked Walk".into(), "Keys in the Sequencer".into()));
+
+        // Its model went away during the bake: the job ends without keys, even
+        // with an earlier bake of the same clip still in the Sequencer.
+        let id = world.resource_mut::<EditorState>().toasts.pending("Baking Walk");
+        world.resource_mut::<EditorState>().clip_bake = Some((id, "Walk".into(), player));
+        world.despawn(player);
+        run(&mut world);
+        assert_eq!(toasts(&world)[4], (ToastKind::Fail, "Couldn't bake Walk".into(), "Its model went away".into()));
+        let other = world.spawn_empty().id();
+        let id = world.resource_mut::<EditorState>().toasts.pending("Baking Run");
+        world.resource_mut::<EditorState>().clip_bake = Some((id, "Run".into(), other));
+        run(&mut world);
+        assert_eq!(toasts(&world).last().unwrap().1, "Couldn't bake Run", "the Sequencer has another clip's keys");
+    }
+
+    #[test]
+    fn a_level_that_fails_to_open_at_startup_says_so_and_one_that_opens_says_nothing() {
+        // The startup load is handled before `report_work` first runs.
+        for (generation, message, toast) in [
+            (0, "Load failed: no such file", Some("Load failed: no such file")),
+            (1, "Loaded 40 objects", None),
+        ] {
+            let mut world = World::new();
+            world.init_resource::<EditorState>();
+            world.init_resource::<BakeReport>();
+            world.init_resource::<ActiveSequence>();
+            world.insert_resource(CurrentLevel { generation, message: Some(message.into()), ..default() });
+            let mut system = IntoSystem::into_system(report_work);
+            system.initialize(&mut world);
+            system.run((), &mut world);
+            let state = world.resource::<EditorState>();
+            let shown: Vec<_> = state.toasts.list().iter().map(|t| (t.kind, t.text.as_str())).collect();
+            assert_eq!(shown, toast.map(|t| (ToastKind::Fail, t)).into_iter().collect::<Vec<_>>());
+        }
+    }
+}

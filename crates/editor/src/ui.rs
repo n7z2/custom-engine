@@ -18,11 +18,16 @@ use crate::{
     menu::{self, Menu, MenuContext, MenuParts},
     outliner::Outliner,
     selection::Selection,
-    theme::{self, icons},
+    status_bar::{self, StatusBar},
+    theme,
     thumbs::Thumbnails,
+    toast::{ToastId, ToastKind, Toasts},
     toolbar::{self, Tool, ToolbarChoices},
     viewport::ViewportSettings,
 };
+
+/// The status bar's height, in points (the toasts sit above it).
+pub const STATUS_BAR_HEIGHT: f32 = 26.0;
 
 /// Entities hidden from the outliner (editor cameras etc.).
 #[derive(Component, Default, Clone, Copy)]
@@ -49,7 +54,13 @@ pub struct EditorState {
     /// brought to the front).
     pub open_tab: Option<EditorTab>,
     pub content: Content,
-    pub status: String,
+    /// Notifications in the bottom right corner, as Unreal's toasts (`toast`).
+    pub toasts: Toasts,
+    /// The toast of Build Lighting, until the bake reports.
+    pub lighting_build: Option<ToastId>,
+    /// The toast of a clip being baked to the Sequencer, the clip's name and the
+    /// animation player it's baked from.
+    pub clip_bake: Option<(ToastId, String, Entity)>,
     pub outliner: Outliner,
     pub details_search: String,
     /// An asset to put in the level next frame.
@@ -296,8 +307,6 @@ pub fn ui_menu_bar(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
     mode: Res<State<EngineMode>>,
-    report: Res<BakeReport>,
-    time: Res<Time>,
     current: Res<CurrentLevel>,
     mut levels: EventWriter<LevelCommand>,
     mut commands: Commands,
@@ -403,61 +412,12 @@ pub fn ui_menu_bar(
         }
     }
 
-    // Status bar (declared before the content bottom panel so it sits below it).
-    egui::TopBottomPanel::bottom("status_bar")
-        .exact_height(26.0)
-        .frame(
-            egui::Frame::default()
-                .fill(theme::BG_DARKEST)
-                .inner_margin(egui::Margin::symmetric(8, 3)),
-        )
-        .show(ctx, |ui| {
-            ui.horizontal_centered(|ui| {
-                // Unreal's Content Drawer button.
-                let open = layout.is_drawer_open();
-                let drawer = egui::RichText::new(format!("{}  Content Drawer", icons::FOLDERS)).size(12.0);
-                let button = theme::toggle(ui, open, drawer, "Open the Content Drawer (Ctrl+Space)");
-                layout.set_drawer_button(button.rect);
-                if button.clicked() {
-                    layout.content_drawer();
-                }
-                ui.separator();
-                let (dot, label) = if playing {
-                    (theme::PLAY, "PLAYING")
-                } else {
-                    (theme::ACCENT, "EDITING")
-                };
-                let (_, at) = ui.allocate_space(egui::vec2(8.0, 8.0));
-                ui.painter().circle_filled(at.center(), 4.0, dot);
-                ui.label(egui::RichText::new(label).small().strong());
-                ui.separator();
-                let level = if current.name.is_empty() { "Untitled" } else { &current.name };
-                ui.label(egui::RichText::new(format!("Level: {level}")).small());
-                if history.unsaved() {
-                    ui.label(egui::RichText::new("Not saved").small().color(theme::kind::LEVEL))
-                        .on_hover_text("Ctrl+S saves");
-                }
-                if let Some(message) = &current.message {
-                    ui.label(egui::RichText::new(message).small().color(theme::TEXT_DIM));
-                }
-                ui.separator();
-                let fps = 1.0 / time.delta_secs().max(1e-4);
-                ui.label(egui::RichText::new(format!("{fps:.0} fps")).small().color(theme::TEXT_DIM));
-                ui.separator();
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Light baked in {:.0} ms",
-                        report.millis
-                    ))
-                    .small()
-                    .color(theme::TEXT_DIM),
-                );
-                if !state.status.is_empty() {
-                    ui.separator();
-                    ui.label(egui::RichText::new(&state.status).small());
-                }
-            });
-        });
+    // The status bar, as Unreal's (`status_bar`); declared before the dock so
+    // it sits below it.
+    let bar = StatusBar { level: &current.name, unsaved: history.unsaved() };
+    if let Some(command) = status_bar::draw(ctx, &mut layout, &now, &bar) {
+        commands.queue(move |world: &mut World| menu::run(world, command));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -484,7 +444,7 @@ pub fn ui_sequencer(
     named: Query<(&Name, &Transform)>,
 ) {
     let selected = state.selected.main();
-    sequencer(ui, &mut active, selected, &named, &mut state.status);
+    sequencer(ui, &mut active, selected, &named, &mut state.toasts);
 }
 
 fn sequencer(
@@ -492,7 +452,7 @@ fn sequencer(
     active: &mut ActiveSequence,
     selected: Option<Entity>,
     named: &Query<(&Name, &Transform)>,
-    status: &mut String,
+    toasts: &mut Toasts,
 ) {
     // Transport + actions
     ui.horizontal(|ui| {
@@ -549,9 +509,9 @@ fn sequencer(
             let path = assets_root()
                 .join("sequences")
                 .join(format!("{}.ron", active.sequence.name));
-            *status = match active.sequence.save_ron(&path) {
-                Ok(()) => format!("Saved {}", path.display()),
-                Err(e) => format!("Save failed: {e}"),
+            match active.sequence.save_ron(&path) {
+                Ok(()) => toasts.push(ToastKind::Success, format!("Saved {}", active.sequence.name), format!("sequences/{}.ron", active.sequence.name)),
+                Err(e) => toasts.fail(format!("Save failed: {e}")),
             };
         }
         if ui.button("New").clicked() {
