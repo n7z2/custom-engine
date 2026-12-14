@@ -101,7 +101,7 @@ Apartment is in `test_level/`, like a game project next to the engine in Unreal:
 test_level/
   src/        the test level's classes (Door, Stalker, the camcorder…), a crate that
               only uses engine functions
-  assets/     its meshes, textures, sounds, videos, levels, prefabs, shaders, widgets
+  assets/     its meshes, textures, sounds, videos, levels, prefabs, shaders
 ```
 
 - `crates/ps2_engine` and `crates/editor` never name a test level file, class or
@@ -114,7 +114,8 @@ test_level/
 - If building something in `test_level/` needs a function the engine lacks, the
   engine gets that function (rule 2), not a special case for the test level.
 - The engine may ship a few general assets of its own (fallback textures, a
-  default font, the default HUD widget), kept apart from any game's.
+  default font), kept apart from any game's. A new project's view is blank: no HUD
+  until the game's own code builds one.
 
 ## 10. The Blender guide is kept up to date
 
