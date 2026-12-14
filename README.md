@@ -200,7 +200,8 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | | |
 |---|---|
 | RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
-| File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in the game's `assets/levels/*.level.ron`, and the last one reopens on startup (else the first there, else an empty one). Opening another one or closing asks about unsaved changes. After a crash the editor offers the last copy, at most a minute old |
+| Menu bar | As Unreal's: File, Edit, Window, Tools, Build, Select, Actor, Help, each line with its shortcut at the right |
+| File menu | New Level > Empty Level (Ctrl+N) / Demo Level, Open Level, Save Current Level (Ctrl+S), Save Current Level As (Ctrl+Alt+S). Levels live in the game's `assets/levels/*.level.ron`, and the last one reopens on startup (else the first there, else an empty one). Opening another one or closing asks about unsaved changes. After a crash the editor offers the last copy, at most a minute old |
 | Tabs and Window menu | Every panel is a tab, as in Unreal: drag it into another tab stack, beside one, or out into a window of its own; its X closes it. **Window** opens a panel again where it was, **Window > Load Layout > Default Editor Layout** puts all back. The layout is yours, kept in the game's `.editor/EditorLayout.ron` |
 | Details → Actor class | attach a class from the game's code (`test_level/src`) and set its fields |
 | Details → Physics | **Simulate physics**: it falls and can be pushed while playing; Stop puts it back. Mass, gravity, friction, bounciness, locks, hit sound. **Solid** off: you walk through it |
@@ -210,16 +211,17 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | Content Browser | Ctrl+Space (or the status bar's Content Drawer) shows and hides it: the Content Drawer slides up, a click elsewhere puts it away (or, with **Auto-hide**, moving the mouse off it); drag its top or right edge to size it; **Dock in Layout** keeps it as a tab, which Ctrl+Space then hides and shows. Drag a model, prefab, sound or video into the level, or double-click it (sounds play). Right-click to rename, move or place animated. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
 | Prefabs | Right-click an object or folder in the Outliner > **Save as asset**. It goes into the folder the Content Browser shows, with all settings, lights and sounds. Placing it makes a copy |
 | **+ Add** | shapes, physics things, lights, sky and weather (volumetric clouds, rain, snow, mist), effects (smoke, fire, sparks, dust), sound, characters, gameplay |
-| Click / Alt+click | select object / exact mesh |
+| Click / Alt+click | select object / exact mesh. **Select** menu: Select All (Ctrl+A), Unselect All (Esc), Invert Selection (Ctrl+I) |
 | Ctrl or Shift+click | select several, also in the Outliner (Shift: everything in between). Drag over the viewport: everything that fits in the box and isn't behind something. Ctrl+A: all. Move, delete, duplicate and Details then work on all of them |
 | H / Ctrl+H | hide the selection while editing / show everything. The game and the baked light aren't affected. Also the eye in the Outliner, for whole folders too |
 | Lock (Outliner) | can't be clicked in the viewport, moved or deleted. Good for walls and floors |
-| End | drop the selection to the floor, or onto what is below it |
+| End | drop the selection to the floor, or onto what is below it (Actor > Transform > Snap to Floor) |
 | W / E / R | move / rotate / scale gizmo (viewport toolbar: World/Local, snapping steps, view modes, Top/Front/Side views, Show) |
 | Viewport ☰ Options | Game View (G), Show FPS, **Screen Percentage** (what it is now, and the viewport's own Custom Override), **Preview Game Resolution**: the view in the game window's shape (black bars around it) and at the game's render scale, as the game will show it. The viewport is sharp at its own size otherwise. Kept in `.editor/viewport.ron` |
 | F | focus selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
 | Ctrl+D / Delete / F2 | duplicate / delete / rename |
+| Build > Build Lighting Only (Ctrl+Shift+;) | bake the light of Baked lights on Static objects, as the toolbar's Bake lighting. Tools > Sound Volumes: the volume of each sound group |
 | ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, **E** use, **F** flashlight, mouse, **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 

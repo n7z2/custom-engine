@@ -190,22 +190,13 @@ pub fn rebuild_object(world: &mut World, entity: Entity, data: &LevelObjectData)
 }
 
 fn read_input(
-    keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut contexts: EguiContexts,
     mut history: ResMut<EditorHistory>,
 ) {
     let typing = contexts.try_ctx_mut().is_some_and(|c| c.wants_keyboard_input());
     history.busy = typing || mouse.get_pressed().next().is_some();
-    if history.busy || !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
-        return;
-    }
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    if keys.just_pressed(KeyCode::KeyY) || (shift && keys.just_pressed(KeyCode::KeyZ)) {
-        history.request = Some(HistoryRequest::Redo);
-    } else if keys.just_pressed(KeyCode::KeyZ) {
-        history.request = Some(HistoryRequest::Undo);
-    }
+    // Ctrl+Z and Ctrl+Y are Edit > Undo and Redo (`menu::menu_shortcuts`).
 }
 
 fn update_history(world: &mut World) {

@@ -5,6 +5,77 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 56, editor layout as Unreal's, part 3 of 5 (roadmap item 17)
+
+**Done**
+- The menu bar as Unreal 5.8's level editor (new `crates/editor/src/menu.rs`): File,
+  Edit, Window, Tools, Build, Select, Actor, Help, in that order, with section names
+  in grey capitals (LOAD AND SAVE, HISTORY, EDIT, LEVEL EDITOR, LAYOUT, AUDIO,
+  LIGHTING, SELECTION, ACTOR, HELP) and each line's shortcut at its right. Only what
+  the editor can do; the list of what each menu holds, what's left out until the
+  editor can do it, and what's from memory is in EDITOR.md 1, part 3.
+- One table of commands: a menu line and its shortcut run the same `MenuCommand`
+  (`menu::run`), and `menu_shortcuts` reads the keys from the same table. The keys
+  that were in `camera::editor_shortcuts` (Delete, Ctrl+D, H, Ctrl+H, Ctrl+A, End),
+  `history::read_input` (Ctrl+Z / Y / Shift+Z) and `ui::save_shortcut` (Ctrl+S)
+  moved there; F (focus) stays. New keys, as Unreal's: Ctrl+N (new empty level),
+  Ctrl+Alt+S (Save As), Esc (Unselect All), Ctrl+I (Invert Selection), Ctrl+Shift+;
+  (Build Lighting Only), F2 from anywhere (Actor > Edit > Rename opens the Outliner's
+  text field). Keys need exactly their modifiers (H isn't Alt+H, the front view).
+  Greyed-out lines say why on hover ("Nothing is selected", "Not while playing") and
+  their keys do nothing.
+- Review fixes: Undo, Redo, Save, Save As, New Level and Build Lighting keys work
+  while the Content Browser has the keys (only the selection's lines leave theirs to
+  it, as before); no shortcut runs while a menu or popup was on screen this frame or
+  the last (`menu::note_open_menus` after the UI pass: egui's visible foreground
+  layers only, so a combo box left open in a tab that was then hidden, which egui
+  never closes in its memory, doesn't block the keys), so Esc closing a menu no
+  longer unselects; F2 on an object is only the menu's Rename (the Outliner's F2
+  renames a folder when no object is chosen). AltGr+S isn't Save As: winit gives
+  AltGr as the right Alt alone on Windows, so it never matches Ctrl+Alt; Ctrl with
+  either Alt + S is. Coordinator's decisions in EDITOR.md: New Level / Open Level stay
+  submenus (the dialogs with Ctrl+O got their own line), Lock Actor Movement stays
+  out.
+- The old Add menu left the bar (the toolbar's + Add stays until part 4's Quick Add);
+  the old Sound menu is Tools > Sound Volumes; Help's controls list is Help > Editor
+  Controls.
+- Submenus (`theme::submenu`) laid out as the other lines with Unreal's chevron at
+  the right in place of egui's triangle. Part 1's missing arrows came from the
+  stand-in menu that `--window-menu` drew; `--menu <name>` now opens the real menu
+  as a click does (`--window-menu` = `--menu window`).
+- Tests (Windows `cargo.exe` from WSL): editor 88 (9 new in `menu`, 1 in `outliner`: the menus in
+  Unreal's order; each menu's lines in order with every command somewhere; the
+  shortcuts as Unreal writes them, none used twice; each shortcut runs the command
+  its line shows, only with exactly its modifiers, not when greyed out; what's greyed
+  out when; each command doing its job on a world; Undo and Save with the Content
+  Browser's keys but not its Delete; nothing over an open menu; AltGr; an open menu
+  seen, a drawn popup seen, a popup whose tab is gone or never drawn not; F2 in the Outliner only for folders), engine 158, manual 6,
+  test_level 35, all passing.
+
+**Checked by eye** (`screenshots/`, `--menu <name>`): `item17p3-file.png`,
+`-edit.png` and `-actor.png` (with `--select Sofa`: Duplicate / Delete lit, Undo /
+Redo grey), `-window.png`, `-tools.png`, `-build.png`, `-select.png` (Unselect All
+grey with nothing selected), `-help.png`: headings, icons, shortcuts at the right,
+one chevron per submenu. Compared with UE5's menus from memory: same order, same
+look of headings and shortcuts.
+
+**Unverified**
+- The submenus' contents (File > New Level / Open Level, Actor > Edit / Visibility /
+  Transform, Tools > Sound Volumes, Help > Editor Controls): they open on hover,
+  which the screenshot flag can't do.
+- By hand: every shortcut with a real keyboard (Esc to unselect, Esc closing a menu
+  and keeping the selection, Ctrl+Z after a click in the Content Browser, Ctrl+I,
+  Ctrl+N, Ctrl+Alt+S, AltGr+S and Ctrl+Shift+; on a non-US layout), clicking the
+  lines, F2 from the viewport.
+- Unreal 5.8's exact section names, the Actor menu's submenus and a few shortcuts are
+  from memory (listed in EDITOR.md); Epic's pages didn't list them.
+- Not committed; `.claude/` left alone.
+
+**Next**
+- Item 17 part 4: the main toolbar as Unreal's.
+
+---
+
 ## 2026-12-14: Session 55, editor layout as Unreal's, part 2 of 5 (roadmap item 17)
 
 **Done**

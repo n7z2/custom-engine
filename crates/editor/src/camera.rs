@@ -14,7 +14,6 @@ use ps2_engine::{
 };
 
 use crate::{
-    selection,
     ui::EditorState,
     viewport::{ViewportSettings, ORTHO_BACK},
 };
@@ -117,14 +116,12 @@ pub fn editor_fly_camera(
     }
 }
 
-/// F = focus, Delete, Ctrl+D = duplicate, H = hide, Ctrl+H = show all, Ctrl+A = all.
+/// F = focus. (The keys of menu lines, as Delete or Ctrl+D, are `menu::menu_shortcuts`.)
 pub fn editor_shortcuts(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
-    mut state: ResMut<EditorState>,
-    mut commands: Commands,
+    state: Res<EditorState>,
     targets: Query<&GlobalTransform, Without<EditorCamera>>,
-    selectable: Query<Entity, (With<LevelObject>, Without<HiddenInEditor>, Without<Locked>)>,
     mut cameras: Query<(&mut Transform, &mut EditorCamera)>,
     mut settings: ResMut<ViewportSettings>,
 ) {
@@ -134,15 +131,7 @@ pub fn editor_shortcuts(
     if state.leaving.is_some() || state.content.has_keys() {
         return; // the question about saving is open, or the keys are the Content Browser's
     }
-    let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let selected = state.selected.all().to_vec();
-
-    if ctrl && keys.just_pressed(KeyCode::KeyH) {
-        commands.queue(selection::show_all);
-    }
-    if ctrl && keys.just_pressed(KeyCode::KeyA) {
-        state.selected.set(&selectable);
-    }
     if selected.is_empty() {
         return;
     }
@@ -162,19 +151,6 @@ pub fn editor_shortcuts(
                 *cam = EditorCamera::from_transform(&transform);
             }
         }
-    }
-    if alt {
-        return; // Alt+H, Alt+… are views
-    }
-    if keys.just_pressed(KeyCode::End) {
-        state.drop_to_floor = true;
-    }
-    if keys.just_pressed(KeyCode::Delete) {
-        commands.queue(move |world: &mut World| crate::outliner::delete(world, &selected));
-    } else if ctrl && keys.just_pressed(KeyCode::KeyD) {
-        commands.queue(move |world: &mut World| crate::outliner::duplicate(world, &selected));
-    } else if !ctrl && keys.just_pressed(KeyCode::KeyH) {
-        commands.queue(move |world: &mut World| selection::set_hidden(world, &selected, true));
     }
 }
 

@@ -33,7 +33,8 @@
 //!
 //! * `--float-tab "Details"` floats tabs in windows of their own and
 //!   `--close-tab "Outliner"` closes them (several: "Details,Sequencer"; at frame
-//!   60); `--window-menu` shows the Window menu open, until a click;
+//!   60); `--menu file` (edit, window, tools, build, select, actor, help) opens
+//!   that menu of the menu bar as a click would (`--window-menu`: Window);
 //!   `--content-drawer` opens the Content Drawer (so do `--folder`,
 //!   `--asset-menu` and `--delete-asset` when the Content Browser isn't docked,
 //!   until a click elsewhere); `--drawer-size 900x320` gives it that size and

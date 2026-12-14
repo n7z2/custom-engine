@@ -482,23 +482,19 @@ fn subtree_tabs(tree: &Tree<EditorTab>, node: NodeIndex) -> Vec<EditorTab> {
 /// it), then Load Layout.
 pub fn window_menu(ui: &mut egui::Ui, layout: &mut EditorLayout) {
     ui.set_min_width(230.0);
-    heading(ui, "LEVEL EDITOR");
+    theme::menu_heading(ui, "LEVEL EDITOR");
     for tab in EditorTab::ALL {
         if theme::menu_row(ui, tab.icon(), tab.title(), "", true).clicked() {
             layout.open(tab);
         }
     }
     ui.separator();
-    heading(ui, "LAYOUT");
-    ui.menu_button(format!("{}   Load Layout", icons::LAYOUT), |ui| {
+    theme::menu_heading(ui, "LAYOUT");
+    theme::submenu(ui, icons::LAYOUT, "Load Layout", |ui| {
         if theme::menu_row(ui, "", "Default Editor Layout", "", true).clicked() {
             layout.reset();
         }
     });
-}
-
-fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text).small().strong().color(theme::TEXT_DIM));
 }
 
 // ---------------------------------------------------------------------------

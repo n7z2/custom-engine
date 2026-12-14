@@ -13,11 +13,11 @@ use crate::{
     camera::{EditorCamera, EditorCameraPose},
     content::{content_browser, Content, DraggedAsset, Placing},
     gizmo::{self, GizmoSettings},
-    history::{EditorHistory, HistoryRequest},
-    layout::{window_menu, EditorLayout, EditorTab},
+    history::EditorHistory,
+    layout::{EditorLayout, EditorTab},
+    menu::{self, Menu, MenuContext, MenuParts},
     outliner::Outliner,
     selection::Selection,
-    sound_ui::volume_menu,
     theme::{self, icons},
     thumbs::Thumbnails,
     viewport::ViewportSettings,
@@ -65,6 +65,9 @@ pub struct EditorState {
     pub leaving: Option<Leaving>,
     pub show_save_as: bool,
     pub save_as_name: String,
+    /// A menu or popup was shown at the end of the last UI pass (`menu::menus_open`):
+    /// the next frame's Esc closes it and isn't a shortcut.
+    pub menu_open: bool,
 }
 
 /// What happens to the open level next.
@@ -85,6 +88,12 @@ pub struct Leaving {
 impl Leaving {
     pub fn new(to: Leave) -> Self {
         Self { to, age: 0, saving: false }
+    }
+
+    /// Where it's going.
+    #[cfg(test)]
+    pub fn to(&self) -> &Leave {
+        &self.to
     }
 }
 
@@ -179,7 +188,7 @@ pub fn ui_unsaved(
     }
     match answer {
         Some(Answer::Save) => {
-            save_level(&mut state, &current, &mut levels);
+            levels.write_batch(save_level(&mut state, &current));
             if let Some(leaving) = &mut state.leaving {
                 (leaving.age, leaving.saving) = (0, true);
             }
@@ -227,29 +236,19 @@ pub fn remember_last_level(current: Res<CurrentLevel>) {
     }
 }
 
-/// Ctrl+S saves (asks for a name the first time).
-pub fn save_shortcut(
-    keys: Res<ButtonInput<KeyCode>>,
-    current: Res<CurrentLevel>,
-    mut state: ResMut<EditorState>,
-    mut levels: EventWriter<LevelCommand>,
-) {
-    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-    if ctrl && keys.just_pressed(KeyCode::KeyS) {
-        save_level(&mut state, &current, &mut levels);
-    }
-}
-
-fn save_level(state: &mut EditorState, current: &CurrentLevel, levels: &mut EventWriter<LevelCommand>) {
+/// File > Save Current Level (Ctrl+S): what to send to save it to its file, or
+/// none when it has none yet and Save Level As asks for a name.
+pub fn save_level(state: &mut EditorState, current: &CurrentLevel) -> Option<LevelCommand> {
     match &current.path {
-        Some(path) => {
-            levels.write(LevelCommand::Save(path.clone()));
+        Some(path) => Some(LevelCommand::Save(path.clone())),
+        None => {
+            open_save_as(state, current);
+            None
         }
-        None => open_save_as(state, current),
     }
 }
 
-fn open_save_as(state: &mut EditorState, current: &CurrentLevel) {
+pub fn open_save_as(state: &mut EditorState, current: &CurrentLevel) {
     state.show_save_as = true;
     state.save_as_name = if current.name.is_empty() {
         "NewLevel".into()
@@ -299,124 +298,59 @@ pub fn ui_menu_bar(
     mut levels: EventWriter<LevelCommand>,
     mut commands: Commands,
     pose: Res<EditorCameraPose>,
-    mut history: ResMut<EditorHistory>,
+    history: Res<EditorHistory>,
     mut volumes: ResMut<SoundVolumes>,
     classes: Res<ActorRegistry>,
-    (mut layout, mut forced_window_menu): (ResMut<EditorLayout>, Local<Option<bool>>),
+    (mut layout, mut forced_menu): (ResMut<EditorLayout>, Local<Option<Option<Menu>>>),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
     };
     let playing = *mode.get() == EngineMode::Playing;
-    // `--window-menu`: the Window menu shown open until a click, for screenshots.
-    let forced_window_menu =
-        forced_window_menu.get_or_insert_with(|| std::env::args().any(|a| a == "--window-menu"));
-    let mut window_button = None;
 
+    // The menu bar, as Unreal's level editor (`menu`).
+    let now = MenuContext::new(playing, &state, &history);
+    let mut clicked = None;
+    let mut buttons = Vec::new();
+    let mut bar_id = None;
+    let mut parts = MenuParts { layout: &mut layout, volumes: &mut volumes, commands: &mut commands, open: None };
     egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
         egui::menu::bar(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("New Empty Level").clicked() {
-                    state.leaving = Some(Leaving::new(Leave::New(Level::empty("Untitled").into())));
-                    ui.close_menu();
+            bar_id = Some(ui.id());
+            for menu in Menu::ALL {
+                let shown = ui.menu_button(menu.name(), |ui| menu::draw(ui, &menu::entries(menu), &now, &mut parts));
+                if let Some(Some(command)) = shown.inner {
+                    clicked = Some(command);
                 }
-                if ui.button("New Demo Level").clicked() {
-                    state.leaving = Some(Leaving::new(Leave::New(demo_level().into())));
-                    ui.close_menu();
-                }
-                ui.menu_button("Open Level", |ui| {
-                    let files = level_files();
-                    if files.is_empty() {
-                        ui.label("No levels in assets/levels yet");
-                    }
-                    for file in files {
-                        let label = file
-                            .file_name()
-                            .and_then(|f| f.to_str())
-                            .unwrap_or("?")
-                            .trim_end_matches(&format!(".{LEVEL_EXTENSION}"))
-                            .to_owned();
-                        if ui.button(label).clicked() {
-                            state.leaving = Some(Leaving::new(Leave::Open(file)));
-                            ui.close_menu();
-                        }
-                    }
-                });
-                ui.separator();
-                // While playing, things aren't where they belong.
-                let save = egui::Button::new("Save").shortcut_text("Ctrl+S");
-                if ui.add_enabled(!playing, save).clicked() {
-                    save_level(&mut state, &current, &mut levels);
-                    ui.close_menu();
-                }
-                if ui.add_enabled(!playing, egui::Button::new("Save As…")).clicked() {
-                    open_save_as(&mut state, &current);
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.button("Exit").clicked() {
-                    state.leaving = Some(Leaving::new(Leave::Exit));
-                    ui.close_menu();
-                }
-            });
-            ui.menu_button("Edit", |ui| {
-                for (verb, keys, request) in [
-                    ("Undo", "Ctrl+Z", HistoryRequest::Undo),
-                    ("Redo", "Ctrl+Y", HistoryRequest::Redo),
-                ] {
-                    let step = history.next_label(request);
-                    let text = format!("{verb} {}", step.unwrap_or_default());
-                    let button = egui::Button::new(text.trim_end()).shortcut_text(keys);
-                    if ui.add_enabled(!playing && step.is_some(), button).clicked() {
-                        history.request = Some(request);
-                        ui.close_menu();
-                    }
-                }
-                ui.separator();
-                let drop = egui::Button::new("Drop to the floor").shortcut_text("End");
-                if ui.add_enabled(!playing && !state.selected.all().is_empty(), drop).clicked() {
-                    state.drop_to_floor = true;
-                    ui.close_menu();
-                }
-            });
-            let window = ui.menu_button("Window", |ui| window_menu(ui, &mut layout));
-            window_button = Some(window.response.rect);
-            ui.menu_button("Add", |ui| add_menu(ui, &pose, &classes, &mut commands));
-            ui.menu_button("Build", |ui| {
-                if ui.button("Bake Vertex Lighting").clicked() {
-                    bake.write(BakeLightingRequest);
-                    ui.close_menu();
-                }
-            });
-            ui.menu_button("Sound", |ui| {
-                let mut edited = volumes.clone();
-                volume_menu(ui, &mut edited, &mut commands);
-                volumes.set_if_neq(edited);
-            });
-            ui.menu_button("Help", |ui| {
-                ui.label(
-                    "Viewport: hold RMB + WASD / Q E to fly, wheel while flying = speed, Shift = fast\n\
-                     Wheel: forward and back (top, front… views: zoom)   RMB drag in top, front… views: pan\n\
-                     Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale   Ctrl+`: world/local\n\
-                     Alt+2 wireframe, Alt+3 unlit, Alt+4 lit, Alt+5 lit wireframe, Alt+6 lighting only, Alt+7 light complexity\n\
-                     Alt+G perspective, Alt+J top, Alt+H front, Alt+K left (Shift: bottom, back, right)\n\
-                     Ctrl or Shift+click: several   Drag over the view: everything in the box   Ctrl+A: all\n\
-                     H: hide   Ctrl+H: show all hidden   F: focus selected   End: drop to the floor\n\
-                     G: Game View (hides the grid and the shapes of lights and sounds)   F12: screenshot\n\
-                     F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Content Browser on / off\n\
-                     Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save\n\
-                     Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop",
-                );
-            });
+                buttons.push((menu, shown.response));
+            }
         });
     });
+    if let Some(file) = parts.open.take() {
+        state.leaving = Some(Leaving::new(Leave::Open(file)));
+    }
+    if let Some(command) = clicked {
+        commands.queue(move |world: &mut World| menu::run(world, command));
+    }
 
-    if let (true, Some(button)) = (*forced_window_menu, window_button) {
-        let at = button.left_bottom() + egui::vec2(0.0, 2.0);
-        let shown = crate::viewport::forced_menu(ctx, "forced_window_menu", at, |ui| window_menu(ui, &mut layout));
-        if ctx.input(|i| i.pointer.any_pressed()) && !shown.response.hovered() {
-            *forced_window_menu = false;
+    // `--menu <name>` (`--window-menu`: Window): that menu opened as by a click,
+    // for screenshots; it closes as usual.
+    let wanted = forced_menu.get_or_insert_with(|| {
+        let args: Vec<String> = std::env::args().collect();
+        let named = args.iter().position(|a| a == "--menu").and_then(|i| args.get(i + 1));
+        let window = args.iter().any(|a| a == "--window-menu").then_some(Menu::Window);
+        named.and_then(|name| Menu::named(name)).or(window)
+    });
+    if let (Some(menu), Some(bar)) = (*wanted, bar_id) {
+        if let Some((_, button)) = buttons.iter().find(|(m, _)| *m == menu) {
+            // Where egui puts a menu opened by its button.
+            let at = button.rect.left_bottom()
+                + egui::vec2(-egui::Frame::menu(&ctx.style()).total_margin().left, ctx.style().spacing.menu_spacing);
+            let mut open = egui::menu::BarState::load(ctx, bar);
+            **open = Some(egui::menu::MenuRoot::new(at, button.id));
+            open.store(ctx, bar);
         }
+        *wanted = None;
     }
 
     egui::TopBottomPanel::top("toolbar")

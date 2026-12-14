@@ -352,17 +352,31 @@ pub fn drag_label(ui: &egui::Ui, icon: &str, text: &str) {
         });
 }
 
+/// Where a menu line's label starts: the icons are in a column before it.
+const ICON_COLUMN: f32 = 28.0;
+
 /// A line of a right-click menu as Unreal's: as wide as the menu and lit across
 /// when hovered, the icon in a column on the left, the shortcut grey on the
 /// right. Greyed out with "Not yet" when it isn't `enabled`. Closes the menu
 /// when clicked.
 pub fn menu_row(ui: &mut egui::Ui, icon: &str, label: &str, shortcut: &str, enabled: bool) -> egui::Response {
+    menu_line(ui, icon, label, shortcut, enabled, "Not yet")
+}
+
+/// [`menu_row`], saying `why_not` on hover when it isn't `enabled`.
+pub fn menu_line(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    shortcut: &str,
+    enabled: bool,
+    why_not: &str,
+) -> egui::Response {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let small = egui::FontId::proportional(font.size - 1.0);
     let measure = |text: &str, font: &egui::FontId| {
         ui.painter().layout_no_wrap(text.to_owned(), font.clone(), TEXT).size().x
     };
-    const ICON_COLUMN: f32 = 28.0;
     let wanted = ICON_COLUMN + measure(label, &font) + 28.0 + measure(shortcut, &small) + 8.0;
     let width = if ui.is_sizing_pass() { wanted } else { ui.available_width().max(wanted) };
     let height = ui.spacing().interact_size.y.max(24.0);
@@ -388,11 +402,55 @@ pub fn menu_row(ui: &mut egui::Ui, icon: &str, label: &str, shortcut: &str, enab
         let keys_at = egui::pos2(rect.right() - 8.0, middle);
         painter.text(keys_at, egui::Align2::RIGHT_CENTER, shortcut, small, keys);
     }
-    let response = if enabled { response } else { response.on_hover_text("Not yet") };
+    let response = if enabled || why_not.is_empty() { response } else { response.on_hover_text(why_not) };
     if response.clicked() {
         ui.close_menu();
     }
     response
+}
+
+/// A line that opens a submenu, laid out as [`menu_row`] with Unreal's arrow
+/// (a chevron) at its right in place of egui's triangle.
+pub fn submenu<R>(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    // egui draws the button from this: invisible, as wide as what's painted below.
+    let hidden = egui::TextFormat::simple(font.clone(), Color32::TRANSPARENT);
+    let mut room = egui::text::LayoutJob::default();
+    room.append(label, ICON_COLUMN - ui.spacing().button_padding.x, hidden.clone());
+    room.append(" ", 30.0, hidden);
+    let shown = ui
+        .scope(|ui| {
+            // egui's own arrow, drawn in the text colour, made invisible too.
+            ui.visuals_mut().override_text_color = Some(Color32::TRANSPARENT);
+            ui.menu_button(room, |ui| {
+                ui.visuals_mut().override_text_color = None;
+                add(ui)
+            })
+        })
+        .inner;
+    let rect = shown.response.rect;
+    if ui.is_rect_visible(rect) {
+        let color = if shown.response.hovered() || shown.inner.is_some() { Color32::WHITE } else { TEXT };
+        let painter = ui.painter();
+        let middle = rect.center().y;
+        let icon_at = egui::pos2(rect.left() + ICON_COLUMN / 2.0, middle);
+        painter.text(icon_at, egui::Align2::CENTER_CENTER, icon, font.clone(), color);
+        let label_at = egui::pos2(rect.left() + ICON_COLUMN, middle);
+        painter.text(label_at, egui::Align2::LEFT_CENTER, label, font.clone(), color);
+        let arrow_at = egui::pos2(rect.right() - 6.0, middle);
+        painter.text(arrow_at, egui::Align2::RIGHT_CENTER, icons::CARET_RIGHT, font, color);
+    }
+    shown
+}
+
+/// A section's name in a menu, as Unreal's: small grey capitals.
+pub fn menu_heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).small().strong().color(TEXT_DIM));
 }
 
 /// The look egui gives its own menus, for a menu shown in an [`egui::Area`].

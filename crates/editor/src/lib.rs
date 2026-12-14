@@ -8,7 +8,7 @@
 //!
 //! `cargo run -p editor` runs it with no game classes, on `crates/editor/assets/`.
 //!
-//! Layout, as Unreal's (`layout`): menu bar, toolbar (Play / Stop / Bake), then
+//! Layout, as Unreal's (`layout`): menu bar (`menu`), toolbar (Play / Stop / Bake), then
 //! tabs that dock, float and close: Viewport 1 (the real game image, with its
 //! toolbar: `viewport`) · Outliner (top right) · Details and World Settings
 //! (below it) · Content Browser and Sequencer (under the viewport); the status
@@ -23,6 +23,7 @@ mod details;
 mod gizmo;
 mod history;
 mod layout;
+mod menu;
 mod outliner;
 mod references;
 mod screenshot;
@@ -84,6 +85,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                     layout::ui_dock,
                     ui::ui_unsaved,
                     autosave::ui_recover,
+                    menu::note_open_menus,
                 )
                     .chain()
                     .run_if(theme::ready),
@@ -110,7 +112,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                 gizmo::draw_selection_bounds,
                 (gizmo::draw_lights, gizmo::draw_markers, gizmo::draw_volumes),
                 sound_ui::draw_sounds,
-                ui::save_shortcut,
+                menu::menu_shortcuts,
             )
                 .run_if(in_state(EngineMode::Editing)),
         )

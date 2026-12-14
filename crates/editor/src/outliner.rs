@@ -37,6 +37,20 @@ impl Outliner {
     pub fn open_folder(&mut self, folder: &str) {
         self.open.insert(Node::Folder(folder.to_owned()));
     }
+
+    /// Turns an object's row into a text field with its name (Rename, F2).
+    pub fn start_renaming(&mut self, entity: Entity, name: String) {
+        self.renaming = Some((Node::Object(entity), name));
+    }
+
+    /// The object being renamed, and its text so far.
+    #[cfg(test)]
+    pub fn renaming_object(&self) -> Option<(Entity, &str)> {
+        match &self.renaming {
+            Some((Node::Object(entity), text)) => Some((*entity, text.as_str())),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -620,10 +634,11 @@ fn panel(
     };
     ui.label(egui::RichText::new(text).size(11.5).color(theme::TEXT_DIM));
 
-    if editing && keys && !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F2)) {
-        if let Some(item) = items.iter().find(|i| Some(i.entity) == selected.main() && i.in_level) {
-            outliner.renaming = Some((Node::Object(item.entity), item.name.clone()));
-        } else if let Some(folder) = outliner.folder.clone() {
+    // F2 on an object is Actor > Edit > Rename (`menu::menu_shortcuts`); here a
+    // folder's, when no object is chosen.
+    let object_chosen = items.iter().any(|i| Some(i.entity) == selected.main() && i.in_level);
+    if editing && keys && !object_chosen && !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F2)) {
+        if let Some(folder) = outliner.folder.clone() {
             outliner.renaming = Some((Node::Folder(folder.clone()), file_name(&folder).to_owned()));
         }
     }
@@ -1114,6 +1129,27 @@ mod tests {
         test.selected.set([Entity::from_raw(1)]);
         test.frame(vec![]);
         assert!(test.find("Fridge").is_some());
+    }
+
+    #[test]
+    fn f2_here_renames_a_folder_and_leaves_objects_to_the_actor_menu() {
+        let f2 = || egui::Event::Key {
+            key: egui::Key::F2,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: default(),
+        };
+        let mut test = Test::new();
+        // An object chosen: Actor > Edit > Rename's (`menu::run`), not done twice here.
+        test.selected.set([Entity::from_raw(2)]);
+        test.outliner.folder = Some("Attic".into());
+        test.frame(vec![f2()]);
+        assert_eq!(test.outliner.renaming, None);
+        // No object: the chosen folder.
+        test.selected.clear();
+        test.frame(vec![f2()]);
+        assert_eq!(test.outliner.renaming, Some((Node::Folder("Attic".into()), "Attic".into())));
     }
 
     #[test]

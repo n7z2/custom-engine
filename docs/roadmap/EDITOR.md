@@ -4,8 +4,8 @@ Goal: an editor that works like Unreal Engine 5.8 (rule 15), so building a level
 as quick as in Unreal and pleasant for hours, and anyone who knows Unreal finds
 their way. How to use it today: [README, Editor](../../README.md#editor).
 
-What there is today: a menu bar (File, Edit, Window, Add, Build, Sound, Help), a
-toolbar (Play, Add, Bake lighting), and the panels as tabs that dock, float and
+What there is today: a menu bar as Unreal's (File, Edit, Window, Tools, Build,
+Select, Actor, Help), a toolbar (Play, Add, Bake lighting), and the panels as tabs that dock, float and
 close, in Unreal's default layout: the viewport (drawn sharp at its own size, as
 Unreal's; Play shows the game's render scale; Unreal's right-mouse fly camera and
 its own toolbar), the Outliner top right, Details below it with World Settings as a
@@ -109,7 +109,66 @@ does it, as far as we know it (where unsure, it says so):
       focus to its search box on opening. Screenshot flags `--content-drawer`,
       `--drawer-size WxH`, `--drawer-auto-hide` (`--folder`, `--asset-menu`,
       `--delete-asset` open it too).
-- [ ] **Part 3: the menu bar as Unreal's** (below).
+- [x] **Part 3: the menu bar as Unreal's.** File, Edit, Window, Tools, Build,
+      Select, Actor, Help, in Unreal's order (`crates/editor/src/menu.rs`). Only
+      what this editor can do is listed; each line shows its shortcut at the right,
+      and that shortcut runs the very same command (one table: the keys of these
+      lines moved there from the camera's, history's and Save's own key checks).
+      Lines that can't run now are greyed out and say why on hover ("Nothing is
+      selected", "Not while playing"). The keys work wherever the keyboard is, as
+      Unreal's (Undo, Save, New Level, Build with the Content Browser in use too),
+      except that the lines on the level's selection (Delete, Duplicate, Rename,
+      Hide, Show All, Snap to Floor, Select All / Unselect All / Invert) leave
+      their keys to the Content Browser while it has them; none runs while a menu
+      or popup is on screen (this frame or the last), so Esc only closes it, as in
+      Unreal. Only what's drawn counts: a combo box left open in a tab that was
+      then hidden stays "open" in egui's memory but blocks nothing. AltGr+S
+      types a letter, not Save As: on Windows winit gives AltGr as the right Alt
+      alone, so it never matches Ctrl+Alt (Ctrl with either Alt + S is Save As).
+      Submenus have Unreal's chevron at the right in place of
+      egui's triangle (the missing arrows of part 1's pictures came from the
+      stand-in menu drawn for screenshots; `--menu` now opens the real one).
+      Section names in small grey capitals, as Unreal's. What's in it:
+      - **File:** LOAD AND SAVE: New Level > Empty Level (Ctrl+N), Demo Level;
+        Open Level > the levels in `assets/levels/`; Save Current Level (Ctrl+S);
+        Save Current Level As... (Ctrl+Alt+S); then Exit.
+      - **Edit:** HISTORY: Undo (Ctrl+Z), Redo (Ctrl+Y, also Ctrl+Shift+Z), with
+        what they'd undo ("Undo Move TV"); EDIT: Duplicate (Ctrl+D), Delete.
+      - **Window:** as part 1 (LEVEL EDITOR panels; LAYOUT > Load Layout).
+      - **Tools:** AUDIO: Sound Volumes > (the old Sound menu's sliders).
+      - **Build:** LIGHTING: Build Lighting Only (Ctrl+Shift+;), our vertex bake.
+      - **Select:** SELECTION: Select All (Ctrl+A), Unselect All (Esc, new),
+        Invert Selection (Ctrl+I, new).
+      - **Actor** (the selection, as Unreal's actor menu): ACTOR: Edit >
+        Duplicate, Delete, Rename (F2, from anywhere: opens the Outliner's text
+        field); Visibility > Hide Selected (H), Show All (Ctrl+H); Transform >
+        Snap to Floor (End).
+      - **Help:** HELP: Editor Controls > the viewport's mouse and keys.
+      The old **Add** menu is gone from the bar (the toolbar's + Add stays, Quick
+      Add in part 4); the old **Sound** menu is Tools > Sound Volumes.
+      **Not sure of Unreal 5.8 (from memory, not checked against the editor):** the
+      section names (LOAD AND SAVE, HISTORY, EDIT, AUDIO, LIGHTING, SELECTION,
+      ACTOR, HELP) and that Exit has none; that the Actor menu's submenus are
+      named Edit / Visibility / Transform and "Show All" (maybe "Show All
+      Actors"); that Build Lighting Only is Ctrl+Shift+; and Save Current Level As
+      is Ctrl+Alt+S; Invert Selection Ctrl+I. **Differences:** Unreal's New Level
+      (Ctrl+N) and Open Level (Ctrl+O) open dialogs (templates; a level picker);
+      ours stay submenus (the coordinator's decision, 2026-12-14; the dialogs
+      have their own line below), Ctrl+N makes an empty level and Ctrl+O isn't
+      there yet;
+      Unreal has no Sound Volumes (ours is a preview of the sound groups); Help
+      has no Documentation / Forums / About, but our controls list. **Left out
+      until the editor can do them:** Recent Levels, Open Asset (Ctrl+P), Save All
+      (Ctrl+Shift+S), Choose Files to Save, Import Into Level, Export, projects
+      and C++ class lines, Undo History, Cut / Copy / Paste, Editor Preferences,
+      Project Settings, Plugins, Unreal's other Build lines (Build All Levels,
+      geometry, navigation, reflection captures, lighting quality and info), the
+      Select menu's by-class / by-material / BSP lines, the actor menu's
+      attaching, grouping, pivot and other snapping lines, Lock Actor Movement
+      (stays out, the coordinator's decision: our Outliner's Lock also stops
+      clicks and deleting, more than Unreal's, so it stays there),
+      Focus (F works, Unreal has it in the viewport). Screenshot flag `--menu
+      <name>` opens a menu as by a click (`--window-menu` still opens Window).
 - [ ] **Part 4: the main toolbar as Unreal's** (below).
 - [ ] **Part 5: the status bar as Unreal's, and toasts** (below).
 
@@ -122,8 +181,11 @@ does it, as far as we know it (where unsure, it says so):
 - [x] Panels are tabs that can be dragged, docked, floated and closed; the **Window**
       menu opens them again; **Window > Load Layout** with "Default Editor Layout";
       the layout is remembered between sessions
-- [ ] Menu bar as Unreal's: File, Edit, Window, Tools, Build, Select, Actor, Help
-      (Add moves to the toolbar's Quick Add button, Sound into Window and Tools)
+- [x] Menu bar as Unreal's: File, Edit, Window, Tools, Build, Select, Actor, Help
+      (Add moves to the toolbar's Quick Add button, Sound into Tools) (item 17 part 3)
+- [ ] New Level and Open Level dialogs as Unreal's: File > New Level... (Ctrl+N)
+      with its templates (Empty Level, Demo Level...), Open Level... (Ctrl+O) with
+      a level picker, in place of the submenus
 - [ ] Main toolbar as Unreal's: Save, mode selector (Selection, Landscape, Foliage),
       Quick Add (+), C++ classes menu, Cinematics menu, the Play group (Play, its
       options dropdown, Stop, Pause, Eject), Platforms (build the game)
