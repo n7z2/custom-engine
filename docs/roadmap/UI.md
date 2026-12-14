@@ -65,7 +65,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
       `ReleasePointerKey`), in Rust, the C API (`PS2_API_VERSION` 14) and C++; the
       Apartment's `Hands` aims it where the player looks and E presses it (the
       keypad works through it). Used for the keypad and CCTV in part 4.
-- [ ] **Part 4: the rest of the looks and controls, and the Apartment in C++**, in two
+- [x] **Part 4: the rest of the looks and controls, and the Apartment in C++**, in two
       (split 2026-12-13):
   - [x] **4a: the engine's remaining looks and controls.** Text outline
         (`widgets.set_outline(text, size, colour)`, Unreal `FFontOutlineSettings`),
@@ -89,7 +89,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
         box the keys. A hidden Panel (it or what it's on `Visibility::Hidden`) is no
         longer aimed at by `widgets.aim_pointer`, as Unreal's hidden widget
         components get no hits.
-  - [ ] **4b: the Apartment's widgets rebuilt in C++**, in two (split 2026-12-13):
+  - [x] **4b: the Apartment's widgets rebuilt in C++**, in two (split 2026-12-13):
     - [x] **4b-1: keypad, camcorder and battery, CCTV overlay, storage notice.** Each
           made by its class from code, its `.widget.ron` gone, and shot beside how it
           looked before (pixel for pixel the same): `Keypad` makes its display and
@@ -104,18 +104,37 @@ old system (files, designer) stays until the Apartment no longer needs it.
           `signed_by` (fields set in the level). Panels and cameras no longer show
           them in the editor without Play (as a widget made in C++ at begin play in
           Unreal).
-    - [ ] **4b-2: the options menu** (check box, slider, text box, the new callbacks,
-          the game's `settings` group), replacing `options.widget.ron`, the last
-          widget file. Needs the mouse on screen widgets while playing first: now
-          Esc frees it but any click takes it back, and while it's taken the screen
-          pointer is the middle of the screen. Unreal's answer is the player
-          controller's input mode and cursor (`SetInputMode` GameOnly / UIOnly /
-          GameAndUI, `bShowMouseCursor`); asked whether to add that here or with
-          item 18 (input actions).
+    - [x] **4b-2: the options menu**, replacing `options.widget.ron`, the last
+          widget file. First the engine's **input modes** (decided 2026-12-14: here,
+          not with item 18): `input.set_mode(InputMode::Game / GameAndWidgets /
+          Widgets)`, `input.mode()`, `input.set_mouse_cursor_visible`,
+          `input.is_mouse_cursor_visible` (Unreal `APlayerController::SetInputMode`
+          with `FInputModeGameOnly` / `GameAndUI` / `UIOnly`, `bShowMouseCursor`) and
+          `input.release_held_keys` (Unreal `FlushPressedKeys`), in Rust, C
+          (`PS2_API_VERSION` 16, `PS2_INPUT_MODE_*`) and C++. `Game` is what play
+          was: the mouse taken, Esc frees it, a click takes it back; the other two
+          free it for widgets and no click takes it; `Widgets` keeps every key from
+          the game (input group, the player, the flashlight). A change of mode, and
+          the end of typing in a text box, let go of the keys held (they stay up,
+          keyboard repeat too, until pressed again). Then `ScreenOptions` makes the
+          menu from code: Tab opens it (mode `Widgets`, cursor shown), FULL SCREEN
+          and VSYNC check boxes, a RENDER SCALE slider, an FPS LIMIT text box (Enter
+          or a click elsewhere uses it), a WINDOW SIZE list of the monitor's sizes,
+          BACK closes it; each change applied and saved through `settings`. The keys
+          (Alt+Enter, F10, F11) work as before while it's closed.
 - [ ] **Part 5: the old system removed**: the Widget Designer, `.widget.ron` files,
       `WidgetLibrary`, World Settings' screen widgets, cameras' widget setting,
       placed widget files, `widgets.show` / `hide` / `set_part_text`; the manual's
-      Widget page rewritten for code. Then item 16 is ticked.
+      Widget page rewritten for code (its widget-file examples, the camcorder,
+      notice, cctv and keypad files, the Panel's `path` and the camera's `widget`,
+      go; the Apartment no longer has any). Then item 16 is ticked.
+
+**Units, in one place** (for the rewritten Widget page): sizes and positions in a
+root on a **Panel** (`create_on_panel`) are the panel's own pixels, its Sharpness
+lines high (240 by default); in a root over the **screen** (`create_on_screen`) or a
+**camera's picture** (`create_on_camera`) they are design pixels of a 480-line
+picture, scaled to the picture's real height (the screen's at its own size, a
+camera's 144 lines at the normal sharpness).
 
 **Decided by the user (2026-12-13): screen widgets are drawn at the screen's own size**, as
 Unreal draws UMG and Slate at the window's resolution whatever

@@ -24,6 +24,7 @@ use super::{
 use crate::{
     character::{Character, Pawn},
     nav::MoveResult,
+    player::InputMode,
     render::draw_mode::{DrawMode, ShowFlag},
     settings::WindowMode,
     volume::CollisionVolume,
@@ -32,7 +33,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 15;
+pub const PS2_API_VERSION: u32 = 16;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -290,6 +291,12 @@ pub struct Ps2Api {
     pub world_all_with_tag: extern "C" fn(Ctx, Text, *mut u64, u32) -> u32,
     pub input_is_down: extern "C" fn(Ctx, Text) -> bool,
     pub input_just_pressed: extern "C" fn(Ctx, Text) -> bool,
+    /// [`InputMode::index`]; another number is left alone.
+    pub input_set_mode: extern "C" fn(Ctx, u32),
+    pub input_mode: extern "C" fn(Ctx) -> u32,
+    pub input_set_mouse_cursor_visible: extern "C" fn(Ctx, bool),
+    pub input_is_mouse_cursor_visible: extern "C" fn(Ctx) -> bool,
+    pub input_release_held_keys: extern "C" fn(Ctx),
     pub events_send: extern "C" fn(Ctx, u64, Text),
     pub sound_play: extern "C" fn(Ctx, Text) -> u64,
     pub sound_start: extern "C" fn(Ctx, u64),
@@ -569,6 +576,24 @@ extern "C" fn api_input_is_down(ctx: Ctx, key: Text) -> bool {
 }
 extern "C" fn api_input_just_pressed(ctx: Ctx, key: Text) -> bool {
     with(ctx, |ctx| key_code(text(key)).is_some_and(|k| ctx.input().just_pressed(k)))
+}
+extern "C" fn api_input_set_mode(ctx: Ctx, mode: u32) {
+    match InputMode::from_index(mode) {
+        Some(mode) => with(ctx, |ctx| ctx.input().set_mode(mode)),
+        None => warn!("input.set_mode: no input mode {mode}"),
+    }
+}
+extern "C" fn api_input_mode(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.input().mode().index())
+}
+extern "C" fn api_input_set_mouse_cursor_visible(ctx: Ctx, visible: bool) {
+    with(ctx, |ctx| ctx.input().set_mouse_cursor_visible(visible))
+}
+extern "C" fn api_input_is_mouse_cursor_visible(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.input().is_mouse_cursor_visible())
+}
+extern "C" fn api_input_release_held_keys(ctx: Ctx) {
+    with(ctx, |ctx| ctx.input().release_held_keys())
 }
 
 // events
@@ -1039,6 +1064,11 @@ static API: Ps2Api = Ps2Api {
     world_all_with_tag: api_world_all_with_tag,
     input_is_down: api_input_is_down,
     input_just_pressed: api_input_just_pressed,
+    input_set_mode: api_input_set_mode,
+    input_mode: api_input_mode,
+    input_set_mouse_cursor_visible: api_input_set_mouse_cursor_visible,
+    input_is_mouse_cursor_visible: api_input_is_mouse_cursor_visible,
+    input_release_held_keys: api_input_release_held_keys,
     events_send: api_events_send,
     sound_play: api_sound_play,
     sound_start: api_sound_start,

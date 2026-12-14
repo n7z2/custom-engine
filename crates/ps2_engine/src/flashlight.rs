@@ -18,11 +18,12 @@ impl Plugin for FlashlightPlugin {
             .add_systems(
                 Update,
                 (
-                    // Not while a text box has the keys (after the controls, which take them).
+                    // Not while a text box has the keys (after the controls, which take them),
+                    // nor while only widgets get them.
                     toggle
                         .in_set(PlaySet::Input)
                         .after(crate::widget::WidgetSet::Controls)
-                        .run_if(not(crate::widget::text_box_has_keys)),
+                        .run_if(not(crate::widget::text_box_has_keys).and(not(crate::player::widgets_only))),
                     aim.in_set(PlaySet::Camera),
                 ),
             )

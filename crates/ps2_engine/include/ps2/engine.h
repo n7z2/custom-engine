@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 15
+#define PS2_API_VERSION 16
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -122,6 +122,10 @@ enum { PS2_CHANGED_CHECKED = 0, PS2_CHANGED_VALUE = 1, PS2_CHANGED_TEXT = 2, PS2
    ETextCommit OnEnter, OnUserMovedFocus, OnCleared). Escape keeps what's typed. */
 enum { PS2_TEXT_COMMIT_ENTER = 0, PS2_TEXT_COMMIT_FOCUS_LOST = 1, PS2_TEXT_COMMIT_ESCAPE = 2 };
 
+/* Who gets the player's mouse and keys, for input_set_mode (Unreal: SetInputMode
+   with FInputModeGameOnly, FInputModeGameAndUI, FInputModeUIOnly). */
+enum { PS2_INPUT_MODE_GAME = 0, PS2_INPUT_MODE_GAME_AND_WIDGETS = 1, PS2_INPUT_MODE_WIDGETS = 2 };
+
 /* A colour: red, green, blue, alpha, 0 to 1, as a colour picker shows them (sRGB). */
 typedef struct Ps2Colour {
     float r, g, b, a;
@@ -167,6 +171,16 @@ struct Ps2Api {
 
     bool (*input_is_down)(void*, const char* key);
     bool (*input_just_pressed)(void*, const char* key);
+    /* PS2_INPUT_MODE_*; another number is left alone. Keys held count as up
+       until pressed again. Unreal: SetInputMode. */
+    void (*input_set_mode)(void*, uint32_t mode);
+    uint32_t (*input_mode)(void*);
+    /* While the mouse is free for widgets. Unreal: bShowMouseCursor. */
+    void (*input_set_mouse_cursor_visible)(void*, bool visible);
+    bool (*input_is_mouse_cursor_visible)(void*);
+    /* Held keys and mouse buttons count as up until pressed again. Unreal:
+       FlushPressedKeys. */
+    void (*input_release_held_keys)(void*);
 
     void (*events_send)(void*, Ps2Entity to, const char* name);
 

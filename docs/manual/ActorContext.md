@@ -67,7 +67,10 @@ ctx.input().is_down(key: KeyCode) -> bool
 ```
 `true` every frame while the key is held. `false` for every key while the player
 types in a text box made from code: those keys are the box's (see
-[on_text_committed](#widgetson_check_changed-on_value_changed-on_text_changed-on_text_committed)).
+[on_text_committed](#widgetson_check_changed-on_value_changed-on_text_changed-on_text_committed)),
+and in the input mode `Widgets` ([set_mode](#inputset_mode)). A key held when the mode
+changed or the typing ended is `false` until it's let go of and pressed again
+([release_held_keys](#inputrelease_held_keys)).
 
 **Example**
 ```rust
@@ -85,9 +88,81 @@ if ctx.input().is_down(KeyCode::KeyQ) {
 ctx.input().just_pressed(key: KeyCode) -> bool
 ```
 `true` only in the frame the key went down; never while the player types in a text
-box, nor for the Enter or Escape that ends it.
+box, nor for the Enter or Escape that ends it, nor in the input mode `Widgets`.
 
 **Unity:** `Input.GetKeyDown` · **Unreal:** `APlayerController::WasInputKeyJustPressed`
+
+### input.set_mode
+
+**Syntax**
+```rust
+ctx.input().set_mode(mode: InputMode)
+ctx.input().mode() -> InputMode
+```
+Who gets the player's mouse and keys, the game or widgets:
+
+| `InputMode` | The mouse | The keys | Unreal |
+|---|---|---|---|
+| `Game` (as play starts) | taken to turn the view, hidden. Esc frees it and a click takes it back, to get out of the window | the game's | `FInputModeGameOnly` |
+| `GameAndWidgets` | free, works screen widgets; doesn't turn the view; a click doesn't take it | the game's | `FInputModeGameAndUI` |
+| `Widgets` | free, works screen widgets | nobody's: `is_down` and `just_pressed` say no, the player doesn't walk, look, jump or switch the flashlight (a text box still takes what's typed) | `FInputModeUIOnly` |
+
+The mouse is freed or taken from the next frame. Changing the mode lets go of the
+keys held then ([release_held_keys](#inputrelease_held_keys)), so the Tab that opened
+a menu or the W held while it closes doesn't go on. Play starts and stops in `Game`
+with the cursor hidden. In the editor, Esc still stops Play in every mode, as Unreal's
+does. `mode` gives the mode now (Unreal keeps it in the game viewport client, with no
+getter). In C++ `input.set_mode(ps2::InputMode::Widgets)`, `input.mode()`.
+
+**Example**: a pause menu opened with Tab and closed with its BACK button (in the
+`Widgets` mode the game reads no keys, so a button or the menu itself closes it).
+```rust
+fn open(&mut self, ctx: &mut ActorContext) {
+    let Some(menu) = self.menu else { return };
+    ctx.widgets().set_visible(menu, true);
+    ctx.input().set_mode(InputMode::Widgets);
+    ctx.input().set_mouse_cursor_visible(true);
+}
+
+fn close(&mut self, ctx: &mut ActorContext, _back: Entity) {
+    let Some(menu) = self.menu else { return };
+    ctx.widgets().set_visible(menu, false);
+    ctx.input().set_mouse_cursor_visible(false);
+    ctx.input().set_mode(InputMode::Game);
+}
+```
+
+**Unity:** `Cursor.lockState` with switching the Input System's action maps (or
+`PlayerInput.SwitchCurrentActionMap`) · **Unreal:** `APlayerController::SetInputMode`
+
+### input.set_mouse_cursor_visible
+
+**Syntax**
+```rust
+ctx.input().set_mouse_cursor_visible(visible: bool)
+ctx.input().is_mouse_cursor_visible() -> bool
+```
+Whether the mouse cursor shows while the mouse is free in `GameAndWidgets` or
+`Widgets`; hidden, the mouse still works widgets. Off as play starts. In `Game` the
+taken mouse is always hidden, and one freed with Esc always shows. In C++
+`input.set_mouse_cursor_visible(true)`, `input.is_mouse_cursor_visible()`.
+
+**Unity:** `Cursor.visible` · **Unreal:** `APlayerController::bShowMouseCursor`
+(`SetShowMouseCursor`, `ShouldShowMouseCursor`)
+
+### input.release_held_keys
+
+**Syntax**
+```rust
+ctx.input().release_held_keys()
+```
+Every key and mouse button held now counts as up until the player lets go of it and
+presses it again (the keyboard's repeat doesn't bring it back), so nothing held goes
+on into what comes next. The engine does it itself when [the mode](#inputset_mode)
+changes and when typing in a text box ends (the W of a name doesn't walk the player).
+In C++ `input.release_held_keys()`.
+
+**Unity:** `Input.ResetInputAxes` · **Unreal:** `APlayerController::FlushPressedKeys`
 
 The engine doesn't do anything with E by itself: what E does is the game's, made
 from [`physics.cast_ray`](#physicscast_ray) along the
@@ -317,6 +392,10 @@ picture if the panel's settings change, and goes with the panel, with
 [`remove`](#widgetsremove) or when Play stops. None (and a warning) if `panel` isn't
 a Panel. Its buttons are pressed with [`aim_pointer`](#widgetsaim_pointer).
 
+Made from code, it's made when the class begins, so in the editor the panel is blank
+until Play, like a widget built in C++ in Unreal's `BeginPlay` (a construction event
+that also runs while editing is on the roadmap).
+
 **Example**: a class on the panel itself fills it.
 ```rust
 fn on_begin(&mut self, ctx: &mut ActorContext) {
@@ -345,7 +424,8 @@ clock, a REC dot. Sizes are design pixels of a 480-line picture, as on the scree
 so a camera's small picture (144 lines at the normal sharpness) shows them at
 less than a third. They're drawn on top of its VHS look, if it has one, clean. It goes with the
 camera, with [`remove`](#widgetsremove) or when Play stops. None (and a warning) if
-`camera` isn't a placed camera.
+`camera` isn't a placed camera. Like a panel's, it's made when the class begins: the
+camera's TVs show it only in Play.
 
 **Example**
 ```rust
@@ -803,8 +883,10 @@ doesn't switch the flashlight and Escape doesn't free the mouse. Changing the bo
 its widget (`set_colour` and the like) keeps it typing; hiding it (`set_visible`,
 its widget, or the Panel object it's on) ends the typing with `FocusLost`, removing
 it ends it without a call.
-The mouse isn't freed for it: showing the cursor for a menu (Unreal's input modes)
-comes with roadmap item 18.
+A menu frees the mouse for its controls with [`input.set_mode`](#inputset_mode)
+(`Widgets` or `GameAndWidgets`) and shows the cursor with
+[`set_mouse_cursor_visible`](#inputset_mouse_cursor_visible); keys still held when
+the typing ends stay up until pressed again.
 
 **Example**: an options menu.
 ```rust

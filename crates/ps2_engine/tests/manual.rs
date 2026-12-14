@@ -747,3 +747,74 @@ fn the_control_and_animation_examples_work() {
     assert_eq!((faded.opacity, faded.translation), (1.0, [0.0, 0.0]));
     assert!(app.world().get::<ElementAnimations>(notice).is_none());
 }
+
+/// ActorContext.md, input.set_mode and set_mouse_cursor_visible: a pause menu
+/// that takes the mouse and keys while it's open.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct PauseMenu {
+    #[serde(skip)]
+    menu: Option<Entity>,
+}
+
+impl Actor for PauseMenu {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        let root = ctx.widgets().create_on_screen(10);
+        self.menu = ctx.widgets().add(root, WidgetType::Column, "Pause");
+        let Some(menu) = self.menu else { return };
+        ctx.widgets().set_visible(menu, false);
+        if let Some(back) = ctx.widgets().add(menu, WidgetType::Button, "Back") {
+            ctx.widgets().on_clicked(back, Self::close);
+        }
+    }
+
+    fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        // Read only in the game's mode: Tab doesn't reach the game while the menu has the keys.
+        if ctx.input().just_pressed(KeyCode::Tab) {
+            self.open(ctx);
+        }
+    }
+}
+
+impl PauseMenu {
+    // input.set_mode
+    fn open(&mut self, ctx: &mut ActorContext) {
+        let Some(menu) = self.menu else { return };
+        ctx.widgets().set_visible(menu, true);
+        ctx.input().set_mode(InputMode::Widgets);
+        ctx.input().set_mouse_cursor_visible(true);
+    }
+
+    fn close(&mut self, ctx: &mut ActorContext, _back: Entity) {
+        let Some(menu) = self.menu else { return };
+        ctx.widgets().set_visible(menu, false);
+        ctx.input().set_mouse_cursor_visible(false);
+        ctx.input().set_mode(InputMode::Game);
+    }
+}
+
+#[test]
+fn the_input_mode_example_works() {
+    use bevy::input::ButtonState;
+    use ps2_engine::{
+        player::PlayerInput,
+        testing::key,
+        widget::{WidgetElement, WidgetEvent, WidgetPlugin, WidgetSays},
+    };
+    let mut app = test_app_with(60.0, (WidgetPlugin, |app: &mut App| {
+        app.add_actor::<PauseMenu>();
+    }));
+    let data = LevelObjectData::new("Pause", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("PauseMenu"));
+    spawn_object(app.world_mut(), &data);
+    run(&mut app, 0.1);
+    key(&mut app, KeyCode::Tab, ButtonState::Pressed);
+    run(&mut app, 0.05);
+    let input = *app.world().resource::<PlayerInput>();
+    assert_eq!((input.mode, input.show_mouse_cursor), (InputMode::Widgets, true));
+
+    let mut elements = app.world_mut().query::<(Entity, &WidgetElement)>();
+    let back = elements.iter(app.world()).find(|(_, e)| e.0.name == "Back").unwrap().0;
+    app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says: WidgetSays::Clicked, element: Some(back) });
+    run(&mut app, 0.05);
+    assert_eq!(*app.world().resource::<PlayerInput>(), PlayerInput::default(), "the game's again");
+}

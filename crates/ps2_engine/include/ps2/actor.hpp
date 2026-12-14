@@ -296,6 +296,18 @@ enum class WidgetSpace : uint32_t {
     Screen = PS2_SCREEN,
 };
 
+/// Who gets the player's mouse and keys: input.set_mode. Unreal: the input
+/// modes given to SetInputMode.
+enum class InputMode : uint32_t {
+    /// The mouse turns the view and the keys are the game's; Esc frees the
+    /// mouse, a click takes it back. Play starts in it. Unreal: FInputModeGameOnly.
+    Game = PS2_INPUT_MODE_GAME,
+    /// The mouse works widgets, the keys are still the game's. Unreal: FInputModeGameAndUI.
+    GameAndWidgets = PS2_INPUT_MODE_GAME_AND_WIDGETS,
+    /// The mouse works widgets and the game reads no keys: a menu. Unreal: FInputModeUIOnly.
+    Widgets = PS2_INPUT_MODE_WIDGETS,
+};
+
 /// What widgets.add makes.
 enum class WidgetType : uint32_t {
     /// Children placed freely, each by its anchor and position. Unreal: UCanvasPanel.
@@ -474,6 +486,20 @@ public:
     bool is_down(const std::string& key) const { return api().input_is_down(ctx(), key.c_str()); }
     /// True only in the frame it went down. Unreal: WasInputKeyJustPressed.
     bool just_pressed(const std::string& key) const { return api().input_just_pressed(ctx(), key.c_str()); }
+    /// Who gets the mouse and keys; held keys count as up until pressed again.
+    /// The mouse follows next frame; back to Game when play stops. Unreal:
+    /// APlayerController::SetInputMode.
+    void set_mode(InputMode mode) { api().input_set_mode(ctx(), static_cast<uint32_t>(mode)); }
+    InputMode mode() const { return static_cast<InputMode>(api().input_mode(ctx())); }
+    /// Whether the cursor shows while the mouse is free for widgets (off as play
+    /// starts). Unreal: APlayerController::bShowMouseCursor.
+    void set_mouse_cursor_visible(bool visible) { api().input_set_mouse_cursor_visible(ctx(), visible); }
+    /// Unreal: ShouldShowMouseCursor.
+    bool is_mouse_cursor_visible() const { return api().input_is_mouse_cursor_visible(ctx()); }
+    /// Every key and mouse button held now counts as up until it's let go of and
+    /// pressed again. Done by itself when the mode changes and typing ends.
+    /// Unreal: APlayerController::FlushPressedKeys.
+    void release_held_keys() { api().input_release_held_keys(ctx()); }
 };
 
 /// `events`: calling other actors' on_event.

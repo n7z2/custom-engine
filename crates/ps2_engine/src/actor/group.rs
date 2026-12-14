@@ -15,7 +15,7 @@ use super::{Actor, ActorContext, ActorCreated, ActorData, ActorRegistry, Spawned
 use crate::{
     character::{Character, Pawn},
     level::{clean_tags, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
-    player::{PlayerCamera, PlayerController},
+    player::{InputMode, PlayerCamera, PlayerController, PlayerInput},
     render::{
         draw_mode::{DrawMode, ShowFlag, ShowFlags},
         vhs::{Vhs, VhsLook},
@@ -96,16 +96,60 @@ groups! {
 
 impl InputGroup<'_, '_> {
     /// True every frame while the key is held. False for every key while the
-    /// player types in a text box: its keys are the box's, as Slate takes the
-    /// keys of a focused text box. Unreal: `APlayerController::IsInputKeyDown`.
+    /// player types in a text box (its keys are the box's, as Slate takes the
+    /// keys of a focused text box) and in [`InputMode::Widgets`]. Unreal:
+    /// `APlayerController::IsInputKeyDown`.
     pub fn is_down(self, key: KeyCode) -> bool {
-        !widget::input::typing(self.ctx.ecs) && self.ctx.ecs.resource::<ButtonInput<KeyCode>>().pressed(key)
+        self.game_reads_keys() && self.ctx.ecs.resource::<ButtonInput<KeyCode>>().pressed(key)
     }
 
     /// True only in the frame the key went down; never while the player types
-    /// in a text box. Unreal: `APlayerController::WasInputKeyJustPressed`.
+    /// in a text box or in [`InputMode::Widgets`]. Unreal:
+    /// `APlayerController::WasInputKeyJustPressed`.
     pub fn just_pressed(self, key: KeyCode) -> bool {
-        !widget::input::typing(self.ctx.ecs) && self.ctx.ecs.resource::<ButtonInput<KeyCode>>().just_pressed(key)
+        self.game_reads_keys() && self.ctx.ecs.resource::<ButtonInput<KeyCode>>().just_pressed(key)
+    }
+
+    fn game_reads_keys(&self) -> bool {
+        !widget::input::typing(self.ctx.ecs) && self.ctx.ecs.get_resource::<PlayerInput>().is_none_or(|i| i.mode != InputMode::Widgets)
+    }
+
+    /// Who gets the player's mouse and keys: [`InputMode::Game`] (the mouse turns
+    /// the view, as play starts), [`InputMode::GameAndWidgets`] (the mouse works
+    /// widgets, the keys are the game's) or [`InputMode::Widgets`] (the mouse
+    /// works widgets, the game reads no keys), for a menu. The mouse is freed or
+    /// taken from the next frame; keys held now count as up until pressed again
+    /// ([`InputGroup::release_held_keys`]). Back to `Game` when play stops.
+    /// Unreal: `APlayerController::SetInputMode` (`FInputModeGameOnly`,
+    /// `FInputModeGameAndUI`, `FInputModeUIOnly`).
+    pub fn set_mode(self, mode: InputMode) {
+        crate::player::set_input_mode(self.ctx.ecs, mode);
+    }
+
+    /// Unreal has no getter (it's kept by the game viewport client).
+    pub fn mode(self) -> InputMode {
+        self.ctx.ecs.get_resource::<PlayerInput>().map(|i| i.mode).unwrap_or_default()
+    }
+
+    /// Whether the mouse cursor shows while the mouse is free in
+    /// `GameAndWidgets` or `Widgets` (off as play starts: the mouse works
+    /// widgets unseen). Unreal: `APlayerController::bShowMouseCursor`
+    /// (`SetShowMouseCursor`).
+    pub fn set_mouse_cursor_visible(self, visible: bool) {
+        self.ctx.ecs.get_resource_or_init::<PlayerInput>().show_mouse_cursor = visible;
+    }
+
+    /// Unreal: `APlayerController::ShouldShowMouseCursor`.
+    pub fn is_mouse_cursor_visible(self) -> bool {
+        self.ctx.ecs.get_resource::<PlayerInput>().is_some_and(|i| i.show_mouse_cursor)
+    }
+
+    /// Every key and mouse button held now counts as up until the player lets
+    /// go of it and presses it again, so nothing goes on being held into what
+    /// comes next. Done by itself when the mode changes and when typing in a
+    /// text box ends. Unreal: `APlayerController::FlushPressedKeys`.
+    pub fn release_held_keys(self) {
+        crate::player::release_held_keys(self.ctx.ecs);
     }
 }
 

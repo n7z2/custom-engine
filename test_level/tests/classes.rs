@@ -313,9 +313,15 @@ fn element(app: &mut App, name: &str) -> Option<(Entity, ps2_engine::widget::Ele
     query.iter(app.world()).find(|(_, e)| e.0.name == name).map(|(e, w)| (e, w.0.clone()))
 }
 
-/// What a text element made from code says; "" if there's none.
+/// What a text or text box made from code says; "" if there's none.
 fn text_of(app: &mut App, name: &str) -> String {
-    element(app, name).map(|(_, e)| look_of(&e).text).unwrap_or_default()
+    use ps2_engine::widget::ElementKind;
+    element(app, name)
+        .map(|(_, e)| match e.kind {
+            ElementKind::TextBox(look) => look.text.text,
+            _ => look_of(&e).text,
+        })
+        .unwrap_or_default()
 }
 
 /// The root an element made from code is in.
@@ -530,6 +536,8 @@ extern "C" {
     fn panel_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/Controls.cpp.
     fn controls_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/InputProbe.cpp.
+    fn input_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -1031,21 +1039,20 @@ fn every_prefab_can_be_placed() {
 }
 
 #[test]
-fn every_widget_loads() {
-    use ps2_engine::widget::{Widget, WIDGET_EXTENSION};
-    let dir = asset_root().join("widgets");
-    let mut count = 0;
-    for path in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
-        if path.to_string_lossy().ends_with(&format!(".{WIDGET_EXTENSION}")) {
-            let widget = Widget::load(&path).unwrap();
-            assert!(widget.root.count() > 1, "{} is empty", path.display());
-            for inside in widget.includes() {
-                assert!(asset_root().join(&inside).exists(), "{} shows {inside}", path.display());
+fn apartment_widgets_are_made_from_code() {
+    use ps2_engine::widget::WIDGET_EXTENSION;
+    fn widget_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                widget_files(&path, found);
+            } else if path.to_string_lossy().ends_with(&format!(".{WIDGET_EXTENSION}")) {
+                found.push(path);
             }
-            count += 1;
         }
     }
-    assert!(count >= 1, "the options menu's, until it's made from code");
+    let mut files = Vec::new();
+    widget_files(&asset_root(), &mut files);
+    assert!(files.is_empty(), "widget files left: {files:?}");
 
     // The Apartment's own widgets are made by its classes, not from files: no
     // camera, panel, World Settings or class shows one.
@@ -1152,6 +1159,157 @@ fn apartment_screen_options_change_the_players_settings() {
     assert_eq!((applied(&app).window_mode, applied(&app).resolution), (WindowMode::Windowed, UVec2::new(1920, 1080)));
     tap(&mut app, KeyCode::F11);
     assert_eq!(applied(&app).resolution, UVec2::new(1280, 720), "round to the smallest");
+
+    let saved = UserSettings::new(ScreenSettings::default(), Some(file.clone()));
+    assert_eq!(saved.applied(), &applied(&app), "each change is saved for the player");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+/// The game's window: whether the mouse is taken, and its cursor shows.
+fn mouse(app: &mut App) -> (bool, bool) {
+    use bevy::window::{CursorGrabMode, PrimaryWindow};
+    let mut windows = app.world_mut().query_filtered::<&Window, With<PrimaryWindow>>();
+    let window = windows.single(app.world()).unwrap();
+    (window.cursor_options.grab_mode != CursorGrabMode::None, window.cursor_options.visible)
+}
+
+#[test]
+fn cpp_input_modes_share_the_mouse_and_keys() {
+    use bevy::window::PrimaryWindow;
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(input_probe_test_classes);
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app.world_mut().spawn(player_camera());
+    spawn_object(app.world_mut(), &floor());
+    spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("InputProbe", &[]));
+    let probe = spawn_object(app.world_mut(), &probe);
+    let tags = |app: &App| {
+        let mut tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    run(&mut app, 0.1);
+    assert_eq!(tags(&app), ["CursorHidden", "CursorShown", "StartsInGame", "Widgets"]);
+    assert_eq!(mouse(&mut app), (false, true), "the mouse free for widgets, its cursor showing");
+
+    // Only widgets get the keys: the game reads none, the player doesn't walk,
+    // and a click doesn't take the mouse.
+    key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+    let click = |app: &mut App, state| {
+        let window = app.world_mut().query_filtered::<Entity, With<PrimaryWindow>>().single(app.world()).unwrap();
+        app.world_mut().send_event(bevy::input::mouse::MouseButtonInput { button: MouseButton::Left, state, window });
+    };
+    click(&mut app, ButtonState::Pressed);
+    run(&mut app, 0.1);
+    click(&mut app, ButtonState::Released);
+    run(&mut app, 0.1);
+    assert_eq!(mouse(&mut app), (false, true), "kept free");
+    assert!(position(&mut app, "Player").length() < 0.01, "W is the menu's");
+    assert!(!tags(&app).contains(&"SawW".to_string()));
+
+    // The game's mode back: the mouse taken again; W, held since, stays up
+    // (even as the keyboard repeats it) until it's pressed again.
+    run(&mut app, 0.5);
+    assert!(tags(&app).contains(&"Game".to_string()));
+    assert_eq!(mouse(&mut app), (true, false));
+    key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+    run(&mut app, 0.2);
+    assert!(!tags(&app).contains(&"SawW".to_string()), "W held through the change");
+    assert!(position(&mut app, "Player").length() < 0.01);
+    key(&mut app, KeyCode::KeyW, ButtonState::Released);
+    run(&mut app, 0.05);
+    walk(&mut app, 0.3);
+    assert!(tags(&app).contains(&"SawW".to_string()), "pressed again, it's the game's");
+    assert!(position(&mut app, "Player").z < -0.1, "and the player walks");
+
+    // A held E let go of from C++ is seen once.
+    key(&mut app, KeyCode::KeyE, ButtonState::Pressed);
+    run(&mut app, 0.3);
+    key(&mut app, KeyCode::KeyE, ButtonState::Released);
+    run(&mut app, 0.05);
+    let seen: Vec<String> = tags(&app).into_iter().filter(|t| t.starts_with("SawE")).collect();
+    assert_eq!(seen, ["SawE1"]);
+
+    stop(&mut app);
+    assert_eq!(mouse(&mut app), (false, true), "free when play stops");
+}
+
+#[test]
+fn apartment_options_menu_changes_the_players_settings() {
+    use bevy::window::PrimaryWindow;
+    use ps2_engine::{
+        player::{InputMode, PlayerInput},
+        settings::{ScreenSettings, UserSettings},
+        widget::{ElementKind, TextCommit, WidgetEvent, WidgetPlugin, WidgetSays, WidgetValue},
+    };
+    let file = settings_file("menu");
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    app.insert_resource(UserSettings::new(ScreenSettings::default(), Some(file.clone())));
+    app.world_mut().spawn(monitor());
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
+        .with_actor(actor("ScreenOptions", &[("scales", "\"1 0.5 0.4\"")]));
+    spawn_object(app.world_mut(), &options);
+    run(&mut app, 0.1);
+    let applied = |app: &App| app.world().resource::<UserSettings>().applied().clone();
+    let shown = |app: &mut App| element(app, "Options").unwrap().1.visible;
+    let mode = |app: &App| app.world().resource::<PlayerInput>().mode;
+    assert!(!shown(&mut app), "closed as play starts");
+
+    // Tab opens it: the mouse for the menu, the keys for nothing else.
+    tap(&mut app, KeyCode::Tab);
+    assert!(shown(&mut app));
+    assert_eq!(mode(&app), InputMode::Widgets);
+    assert!(app.world().resource::<PlayerInput>().show_mouse_cursor);
+    run(&mut app, 0.05);
+    assert_eq!(mouse(&mut app), (false, true));
+    tap(&mut app, KeyCode::F10);
+    assert_eq!(applied(&app).render_scale, 1.0, "F10 is the game's, not the menu's");
+
+    // The controls show what's chosen, and change it.
+    let (vsync, check) = element(&mut app, "Vsync").unwrap();
+    assert!(matches!(check.kind, ElementKind::CheckBox(ref l) if l.checked));
+    let (scale, slider) = element(&mut app, "RenderScale").unwrap();
+    assert!(matches!(slider.kind, ElementKind::Slider(ref l) if (l.min, l.max, l.step, l.value) == (0.25, 1.0, 0.05, 1.0)));
+    let used = |app: &mut App, name: &str, says: WidgetSays| {
+        let (control, _) = element(app, name).unwrap();
+        app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(control) });
+        run(app, 0.05);
+    };
+    let _ = (vsync, scale);
+    used(&mut app, "Vsync", WidgetSays::Changed(WidgetValue::Checked(false)));
+    assert!(!applied(&app).vsync);
+    used(&mut app, "FullScreen", WidgetSays::Changed(WidgetValue::Checked(true)));
+    assert_eq!(applied(&app).window_mode, WindowMode::Borderless);
+    used(&mut app, "RenderScale", WidgetSays::Changed(WidgetValue::Number(0.5)));
+    assert_eq!(applied(&app).render_scale, 0.5);
+    used(&mut app, "FpsLimit", WidgetSays::Committed("60".into(), TextCommit::Enter));
+    assert_eq!(applied(&app).frame_rate_limit, 60.0);
+    used(&mut app, "FpsLimit", WidgetSays::Committed("ABC".into(), TextCommit::FocusLost));
+    assert_eq!(applied(&app).frame_rate_limit, 60.0, "not a number: as it was");
+    assert_eq!(text_of(&mut app, "FpsLimit"), "60", "and shown as it was");
+    used(&mut app, "FpsLimit", WidgetSays::Committed(String::new(), TextCommit::Enter));
+    assert_eq!(applied(&app).frame_rate_limit, 0.0, "empty for no limit");
+    // A window size from the list: in a window that size.
+    let click = |app: &mut App, name: &str| {
+        let (button, _) = element(app, name).unwrap();
+        let says = WidgetSays::Clicked;
+        app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(button) });
+        run(app, 0.05);
+    };
+    click(&mut app, "Size 1280 X 720");
+    assert_eq!((applied(&app).window_mode, applied(&app).resolution), (WindowMode::Windowed, UVec2::new(1280, 720)));
+    assert!(matches!(element(&mut app, "FullScreen").unwrap().1.kind, ElementKind::CheckBox(ref l) if !l.checked));
+
+    // BACK closes it and gives the game its mouse and keys back.
+    click(&mut app, "Back");
+    assert!(!shown(&mut app));
+    assert_eq!(mode(&app), InputMode::Game);
+    run(&mut app, 0.05);
+    assert_eq!(mouse(&mut app).0, true, "the mouse taken again");
+    tap(&mut app, KeyCode::F10);
+    assert_eq!(applied(&app).render_scale, 0.4, "the keys work again");
 
     let saved = UserSettings::new(ScreenSettings::default(), Some(file.clone()));
     assert_eq!(saved.applied(), &applied(&app), "each change is saved for the player");

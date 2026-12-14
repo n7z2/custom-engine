@@ -188,8 +188,9 @@ The same room with textures of 5, 10 and 22 pixels per cm. **1 / 2 / 3** switch
 rooms. To compare at a PS2's resolution, press **F10** in the game for the next
 render scale (0.4 is about 448 lines at 1080p; the project's default is
 `render_scale` in `test_level/project.ron`). **Alt+Enter** switches between a
-window and borderless full screen, **F11** goes through window sizes; the game
-keeps your choice in `%LOCALAPPDATA%\Apartment\user_settings.ron`.
+window and borderless full screen, **F11** goes through window sizes, and **Tab**
+opens the options menu (full screen, vsync, render scale, frame limit, window size;
+BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_settings.ron`.
 `--window 1280x720` opens the game or editor at a size in pixels; the game's
 `--user-settings file.ron` uses another settings file, and `--screenshot out.png
 [--frames N]` saves its window and quits.

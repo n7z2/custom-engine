@@ -92,7 +92,10 @@ does, notes) are written by the game from these, never added to the engine.
       Unreal Enhanced Input); the actions and their keys edited in Project Settings
       ([EDITOR.md](EDITOR.md) 10)
 - [ ] Gamepads: buttons, sticks, rumble
-- [ ] Mouse: `ctx.look_delta()`, holding the cursor free for puzzles
+- [ ] Mouse: `ctx.look_delta()`, holding the cursor free for puzzles (the cursor
+      freed for widgets is done: `input.set_mode` with `InputMode::Game`,
+      `GameAndWidgets`, `Widgets`, `input.set_mouse_cursor_visible`,
+      `input.release_held_keys`, item 16 part 4b-2)
 ## 5. Player and camera
 - [ ] Game mode as Unreal's: a class per level (chosen in World Settings) that holds
       the rules, which class is the player and which shows the HUD
@@ -127,6 +130,11 @@ code instead of designed in files ([Widgets](UI.md), roadmap item 10).
 - [ ] `ctx.draw_line`, `draw_sphere`, `log` shown in the editor while playing
       (`Debug.DrawLine`, `DrawDebugSphere`)
 - [ ] `on_draw_editor()`: a class draws its own lines in the editor (`OnDrawGizmos`)
+- [ ] A construction event that also runs while editing (Unreal
+      `AActor::OnConstruction`, `UUserWidget::NativePreConstruct`; Unity
+      `[ExecuteInEditMode]` / `OnValidate`): a class builds what it shows from its
+      fields, so widgets made from code (a keypad, a notice, a camera's overlay)
+      show in the editor without Play and change as Details do
 - [ ] Buttons in Details from code: `#[button] fn test_scare()` (`[ContextMenu]`,
       `CallInEditor`)
 - [ ] Console while playing (\` key): run events, set flags, teleport, god mode

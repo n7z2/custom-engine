@@ -5,6 +5,79 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 52, widgets from code, part 4b-2 of 5 (roadmap item 16)
+
+**Done** (part 4 now complete)
+- Engine, **input modes** (the user's answer to Session 51's question: add them now,
+  Unreal's way): `input.set_mode(InputMode)` / `input.mode()` with `InputMode::Game`
+  (as play starts: the mouse taken to turn the view; Esc frees it, a click takes it
+  back, as before), `GameAndWidgets` (the mouse free for widgets, no click takes it,
+  the keys still the game's) and `Widgets` (the mouse free, the game reads no keys:
+  the input group, the player's WASD/Space/Shift/V and look, the flashlight's F);
+  `input.set_mouse_cursor_visible` / `is_mouse_cursor_visible` (while the mouse is
+  free in the last two; an Esc-freed mouse always shows it); `input.release_held_keys`
+  (Unreal `APlayerController::SetInputMode` with `FInputModeGameOnly` / `GameAndUI` /
+  `UIOnly`, `bShowMouseCursor`, `FlushPressedKeys`). Held keys and mouse buttons
+  let go of stay up, keyboard repeat too, until let go of and pressed again; done
+  on every mode change and when typing in a text box ends (keys held since before;
+  one pressed that frame is the game's), which was the item-18 note. Back to
+  `Game`, cursor hidden, when play starts and stops. In `player.rs` (`PlayerInput`,
+  `HeldKeys`, run conditions `game_only` / `widgets_only`); Rust, C
+  (`PS2_API_VERSION` 16, `PS2_INPUT_MODE_*`, `input_set_mode`...) and C++
+  (`ps2::InputMode`, `input.set_mode`...). Manual: ActorContext.md (`input.set_mode`,
+  `set_mouse_cursor_visible`, `release_held_keys`, with Unreal and Unity), Cpp.md;
+  examples in `tests/manual.rs`.
+- The Apartment's **options menu** in C++ (`ScreenOptions`), `options.widget.ron`
+  gone (no widget files are left, nor the `widgets` folder): Tab opens it (mode
+  `Widgets`, cursor shown), FULL SCREEN and VSYNC check boxes, RENDER SCALE slider
+  (0.25 to 1), FPS LIMIT text box (Enter or clicking elsewhere uses it, empty for no
+  limit, not a number puts back what was), the WINDOW SIZE list (the monitor's sizes,
+  a scroll box of buttons lit under the mouse), BACK closes it and gives the game its
+  mouse and keys back. Each change applied and saved with `settings`. Alt+Enter, F10
+  and F11 still work while it's closed. Fields `menu_key`, `start_open`. README says so.
+- From the 4b-1 review: ActorContext.md's `create_on_panel` / `create_on_camera` say
+  code-made widgets are blank in the editor until Play; [Game code](roadmap/GAME_CODE.md) 9
+  has a construction event (Unreal `OnConstruction` / `NativePreConstruct`) to show
+  them while editing; UI.md part 5 says to rewrite Widget.md's file examples and
+  states the two unit conventions once; Session 51 says which cargo ran the tests.
+- Roadmap: UI.md 4b-2, 4b and part 4 ticked; item 16's line says parts 1 to 4 done;
+  item 18's says input modes are done here.
+- Tests (Windows `cargo.exe` from WSL): engine: the three modes share mouse and keys
+  (free/taken, cursor, clicks and Esc, no walking or looking in `Widgets`), `Game`
+  takes the mouse back, a W held through a mode change stays up through keyboard
+  repeat until pressed again, keys held when typing ends stay up (the text-box test
+  now expects that); C++ (`tests/cpp/InputProbe.cpp`,
+  `cpp_input_modes_share_the_mouse_and_keys`): modes, cursor, the player held still,
+  held keys and `release_held_keys` from C++; the Apartment
+  (`apartment_options_menu_changes_the_players_settings`): Tab opens it, F10 doesn't
+  reach the game while it's open, each control changes and saves its setting, a
+  window size, BACK closes it and the keys work again;
+  `apartment_widgets_are_made_from_code`: no widget file left. Manual: the pause-menu
+  example. Engine 169, manual 7, test_level 35, editor 61, all passing.
+
+**Checked by eye** (`screenshots/`): `item16p4b2-before-options.png` (the old file over
+the editor's view, `--widget`) beside `item16p4b2-after-options.png` (game 1280 x 720,
+the menu opened at start with a temporary level copy, removed afterwards;
+`project.ron` and `last_level` unchanged): the same dark panel at the left with its
+light edge, title, check boxes, red slider, text box with its dimmed hint, a list in
+a scroll box and the BACK button; the rows are now real settings. A first shot had
+"RENDER SCALE" wrapping and heavy list buttons: the labels made wider and the list
+buttons see-through until the mouse is over them, shot again.
+
+**Unverified**
+- By hand: Tab, clicking, dragging the slider, typing in FPS LIMIT, scrolling the
+  list, the cursor showing and the mouse taken back after BACK, with a real mouse and
+  keyboard and a real window (the tests send the controls' events and check the
+  window's cursor settings). Hover colours of the list not shot.
+- The editor's Play with the menu (Esc there still stops Play in every mode).
+- Not committed; `.claude/` left alone.
+
+**Next**
+- Item 16 part 5: the old widget-file system removed (Widget Designer, `.widget.ron`
+  loading, `WidgetLibrary`, World Settings' screen widgets, cameras' widget setting,
+  the Panel's `path`, `widgets.show` / `hide` / `set_part_text`), Widget.md rewritten
+  for code; then item 16 is ticked.
+
 ## 2026-12-13: Session 51, widgets from code, part 4b-1 of 5 (roadmap item 16)
 
 **Done** (4b split in [Widgets](roadmap/UI.md): 4b-1 the keypad, camcorder, CCTV and
@@ -41,7 +114,7 @@ notice; 4b-2 the options menu)
   nothing made off a panel; the CCTV overlay's root on its camera, its text and blink;
   `every_widget_loads` now checks no camera, panel, World Settings or class of the
   Apartment uses a widget file. Engine 166, manual 6, test_level 33, editor 61, all
-  passing.
+  passing, run with the Windows `cargo.exe` (from WSL).
 
 **Checked by eye** (`screenshots/`, game 1280 x 720, with temporary level copies
 placing the player, removed afterwards; `project.ron` and `last_level` unchanged):

@@ -1355,11 +1355,19 @@ mod tests {
         assert!(!saw(&app));
         assert!(at(&app).xz().distance(before.xz()) < 0.01, "the player doesn't walk");
 
-        // The text box goes: the keys are the game's again.
+        // The text box goes: the keys are the game's again, but the W held
+        // through it stays up until it's pressed again (Unreal's FlushPressedKeys).
         remove(app.world_mut(), name);
         assert_eq!(app.world().resource::<super::super::WidgetFocus>().0, None);
         run(&mut app, 0.3);
-        assert!(saw(&app), "W is held");
+        assert!(!saw(&app), "W held while typing doesn't go on");
+        assert!(at(&app).xz().distance(before.xz()) < 0.01, "nor does the player walk");
+        key(&mut app, KeyCode::KeyW, ButtonState::Released);
+        key(&mut app, KeyCode::KeyE, ButtonState::Released);
+        run(&mut app, 0.05);
+        key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+        run(&mut app, 0.3);
+        assert!(saw(&app), "W pressed again is held");
         assert!(at(&app).xz().distance(before.xz()) > 0.1, "the player walks");
 
         // Stop forgets any focus.

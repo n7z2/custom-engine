@@ -107,6 +107,7 @@ logged); don't call them from the constructor.
 |---|---|
 | `self` | this actor's object (`ps2::Entity`) |
 | `input.is_down("E")`, `input.just_pressed("1")` | keys by the name on them: `"A"`–`"Z"`, `"0"`–`"9"`, `"Space"`, `"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"Shift"`, `"Ctrl"`, `"Alt"`, `"Up"`, `"Down"`, `"Left"`, `"Right"`, `"F1"`–`"F12"` |
+| `input.set_mode(ps2::InputMode::Widgets)`, `input.mode()`, `input.set_mouse_cursor_visible(true)`, `input.is_mouse_cursor_visible()`, `input.release_held_keys()` | who gets the mouse and keys (`Game`, `GameAndWidgets`, `Widgets`), the cursor while the mouse is free, held keys up until pressed again. See [set_mode](ActorContext.md#inputset_mode) |
 | `events.send(e, "name")` | `on_event` of another actor, next frame |
 | `sound.play(sound)` | a sound file or folder, once, here; gives the voice |
 | `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level, or a voice |
@@ -256,6 +257,7 @@ for the same job:
 | `ps2::CollisionVolume` | a collision volume: `shape` (`ps2::VolumeShape::Box`, `Sphere`, `Capsule`), `half_size`, `radius`, `half_height`, `offset`, `only_pawns`, `only_tag` (Static walls and floors never count); made with `cuboid(half_size)`, `sphere(radius)`, `capsule(radius, half_height)`, moved with `at(offset)` (Unreal `UBoxComponent`, `USphereComponent`, `UCapsuleComponent`) |
 | `ps2::UVec2` | a size in whole pixels, `x`, `y`, such as a screen resolution (Unreal `FIntPoint`) |
 | `ps2::WindowMode` | `Windowed`, `Borderless`, `Fullscreen` (Unreal `EWindowMode`) |
+| `ps2::InputMode` | `Game`, `GameAndWidgets`, `Widgets`: who gets the mouse and keys (Unreal `FInputModeGameOnly`, `FInputModeGameAndUI`, `FInputModeUIOnly`) |
 | `std::optional<T>` | maybe nothing: `transform.location_of` gives `std::nullopt` if the object is gone |
 | `ps2::Vec3` | `x`, `y`, `z`; `+ - *`, `dot`, `cross`, `length`, `distance`, `normalized` |
 | `ps2::Quat` | a rotation: `from_rotation_y(radians)`, `inverse()`, `q * v` turns a point, `a * b` |
