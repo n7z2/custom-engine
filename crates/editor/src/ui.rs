@@ -859,8 +859,14 @@ pub fn ui_viewport(
                 let uv = (pos - image_rect.min) / image_rect.size();
                 Vec2::new(uv.x * target.size.x as f32, uv.y * target.size.y as f32)
             };
-            // While playing, widgets on the picture answer the mouse.
-            let on_picture = pointer.filter(|p| over_viewport && image_rect.contains(*p)).map(on_target);
+            // While playing, the screen's widgets answer the mouse, in the
+            // screen's own pixels (not the 3D picture's, at its render scale).
+            let screen = target.screen_size().as_vec2();
+            let on_screen = |pos: egui::Pos2| {
+                let uv = (pos - image_rect.min) / image_rect.size();
+                Vec2::new(uv.x, uv.y) * screen
+            };
+            let on_picture = pointer.filter(|p| over_viewport && image_rect.contains(*p)).map(on_screen);
             picture_cursor.set_if_neq(ps2_engine::widget::PictureCursor::At(on_picture.filter(|_| !editing)));
 
             if !editing {

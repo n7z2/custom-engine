@@ -116,7 +116,7 @@ logged); don't call them from the constructor.
 | `widgets.set_visible(e, false)`, `widgets.set_colour(e, ps2::Colour{1, 0, 0, 0.5f})`, `widgets.set_image(e, path)`, `widgets.set_progress(e, 0.5f)` | shown or not, colour (`ps2::Colour`, sRGB, alpha 1 if left out), picture, a bar's fill |
 | `widgets.set_anchor(e, ps2::Anchor::Centre)`, `widgets.set_position(e, x, y)`, `widgets.set_size(e, w, h)` | in a canvas: placed from that point, moved by `x`, `y` design pixels; its size (0 for as big as what it holds) |
 | `widgets.set_alignment(e, ps2::Align::Centre, ps2::Align::Fill)`, `widgets.set_padding(e, l, t, r, b)`, `widgets.set_gap(e, across, down)`, `widgets.set_columns(e, 3)` | in a row, column, grid, overlay, box or button; room inside it; room between its elements; a grid's columns |
-| `widgets.on_clicked(button, [this] { close(); })` | calls the function each time the button is clicked |
+| `widgets.on_clicked(button, [this] { close(); })` | calls the function each time the button is clicked; another replaces it, `widgets.on_clicked(button, {})` stops it |
 | `widgets.show(path)`, `widgets.hide(w)`, `widgets.set_part_text(w, "Clock", text)` | widget files (going away, roadmap item 16): one over the player's view, until hidden or Stop; text in its parts with that name |
 | `transform.get()`, `transform.set(t)`, `transform.location()` | this actor |
 | `transform.get_of(e)`, `transform.set_of(e, t)`, `transform.location_of(e)` | another object: `std::optional`, `false` if it's gone |

@@ -644,6 +644,9 @@ fn cpp_widgets_are_made_changed_and_clicked_from_code() {
         app.world_mut().send_event(WidgetEvent { widget: root, part: "Ok".into(), says, element: Some(element) });
         run(app, 0.05);
     };
+    let (mute, _) = element(&mut app, "Mute").unwrap();
+    click(&mut app, mute);
+    assert!(!tags(&app).contains(&"Muted".to_string()), "an empty function took the click function off");
     click(&mut app, ok);
     assert!(tags(&app).contains(&"Clicked1".to_string()));
     assert_eq!(element(&mut app, "Title").unwrap().1.kind, ElementKind::Text(TextLook { text: "Clicked 1".into(), ..look_of(&text) }));

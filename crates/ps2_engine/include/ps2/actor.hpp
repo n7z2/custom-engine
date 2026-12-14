@@ -487,7 +487,12 @@ public:
         return Entity(api().widgets_add(ctx(), parent.bits(), static_cast<uint32_t>(type), name.c_str()));
     }
     /// Takes it away with everything in it. Unreal: RemoveFromParent.
-    void remove(Entity element) { api().widgets_remove(ctx(), element.bits()); }
+    void remove(Entity element) {
+        api().widgets_remove(ctx(), element.bits());
+        // Its click function goes with it. (Buttons inside it are never clicked
+        // again either: a handle isn't given out twice.)
+        clicks_.erase(element.bits());
+    }
     /// `under` itself or the first element in it called `name`. Unreal: GetWidgetFromName.
     Entity find(Entity under, const std::string& name) const {
         return Entity(api().widgets_find(ctx(), under.bits(), name.c_str()));
@@ -543,9 +548,14 @@ public:
         api().widgets_set_shadow(ctx(), element.bits(), x, y, {colour.r, colour.g, colour.b, colour.a});
     }
     /// Calls `function` each time `button` is clicked, until it or this actor
-    /// goes; another replaces it. Unreal: UButton::OnClicked.AddDynamic.
+    /// goes; another replaces it, an empty one ({}) stops it. Unreal:
+    /// UButton::OnClicked.AddDynamic (Clear with an empty one).
     void on_clicked(Entity button, std::function<void()> function) {
-        if (api().widgets_on_clicked(ctx(), button.bits()) && function) clicks_[button.bits()] = std::move(function);
+        if (!function) {
+            clicks_.erase(button.bits());
+            return;
+        }
+        if (api().widgets_on_clicked(ctx(), button.bits())) clicks_[button.bits()] = std::move(function);
     }
 
 private:

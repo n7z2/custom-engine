@@ -141,7 +141,7 @@ struct PartRect {
     stack: u32,
 }
 
-/// The game's picture, an older console's, and a small security camera's.
+/// The game's screen, an older console's, and a small security camera's picture.
 fn sizes(game: UVec2) -> [(String, UVec2); 3] {
     [
         (format!("Game {} × {}", game.x, game.y), game),
@@ -166,7 +166,7 @@ pub fn ui_designer(
 ) {
     let designer = &mut *designer;
     if let Some(path) = state.open_widget.take().or_else(|| designer.pending.take()) {
-        open(designer, path, &mut state, &mut commands, &mut images, &mut contexts, target.size);
+        open(designer, path, &mut state, &mut commands, &mut images, &mut contexts, target.screen_size());
     }
     state.designing = designer.design.is_some();
     let Some(design) = designer.design.as_mut() else { return };
@@ -205,7 +205,7 @@ pub fn ui_designer(
         .collapsible(false)
         .open(&mut keep_open)
         .show(&ctx, |ui| {
-            toolbar(ui, design, target.size, &mut state.status);
+            toolbar(ui, design, target.screen_size(), &mut state.status);
             ui.separator();
             egui::SidePanel::left("designer_left").default_width(230.0).show_inside(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("designer_left_scroll").show(ui, |ui| {

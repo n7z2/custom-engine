@@ -2,8 +2,10 @@
 //! boxes and scroll boxes.
 //!
 //! The engine finds what the mouse is over itself, from where the UI was laid
-//! out, in pixels of the picture the widget is drawn on. [`WidgetPointer`] says
-//! where the mouse is; what the controls do comes out as [`WidgetEvent`]s.
+//! out, in pixels of the picture the widget is drawn on: for the player's
+//! screen widgets the screen's own pixels ([`Ps2RenderTarget::screen`]), whatever
+//! the render scale. [`WidgetPointer`] says where the mouse is; what the
+//! controls do comes out as [`WidgetEvent`]s.
 
 use bevy::{
     input::{
@@ -19,7 +21,7 @@ use super::{
     build::{show_widgets, WidgetPart, WidgetRoot},
     colour, ButtonLook, Rgba, SliderLook, TextBoxLook,
 };
-use crate::render::{Ps2Camera, Ps2RenderTarget};
+use crate::render::{Ps2RenderTarget, Ps2ScreenCamera};
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<WidgetPointer>()
@@ -34,8 +36,8 @@ pub(super) fn build(app: &mut App) {
 }
 
 /// The mouse, for widgets: where it is on which camera's picture, and its left
-/// button this frame. The engine fills it in for the player's picture; tests
-/// and other tools may set it themselves.
+/// button this frame. The engine fills it in for the screen ([`Ps2ScreenCamera`]);
+/// tests and other tools may set it themselves.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct WidgetPointer {
     /// The camera whose picture the mouse is on.
@@ -52,14 +54,15 @@ pub struct WidgetPointer {
     pub scroll: f32,
 }
 
-/// Where the mouse is on the player's picture, set by whatever shows it.
+/// Where the mouse is on the screen ([`Ps2RenderTarget::screen`]), set by
+/// whatever shows it.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub enum PictureCursor {
-    /// The picture fills the window, as in a game.
+    /// The screen fills the window, as in a game.
     #[default]
     FillsWindow,
     /// Shown somewhere else, such as the editor's viewport: the mouse is here,
-    /// in the picture's pixels, or not on it.
+    /// in the screen's pixels, or not on it.
     At(Option<Vec2>),
 }
 
@@ -131,28 +134,24 @@ fn read_mouse(
     mut pointer: ResMut<WidgetPointer>,
     cursor: Res<PictureCursor>,
     target: Option<Res<Ps2RenderTarget>>,
-    cameras: Query<(Entity, &Camera), With<Ps2Camera>>,
+    cameras: Query<(Entity, &Camera), With<Ps2ScreenCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     mut wheel: EventReader<MouseWheel>,
 ) {
-    // Nothing shows the player's picture: leave the pointer to whoever sets it.
+    // Nothing shows the screen: leave the pointer to whoever sets it.
     let Some(target) = target else { return };
-    let camera = cameras
-        .iter()
-        .filter(|(_, c)| c.is_active && c.target.as_image() == Some(&target.image))
-        .max_by_key(|(_, c)| c.order)
-        .map(|(e, _)| e);
+    let screen = target.screen_size();
+    let camera = cameras.iter().filter(|(_, c)| c.is_active).max_by_key(|(_, c)| c.order).map(|(e, _)| e);
     let window = windows.single().ok();
     let locked = window.is_some_and(|w| w.cursor_options.grab_mode != CursorGrabMode::None);
     let position = if locked {
         // Looking around with the mouse: it points at the middle.
-        Some(target.size.as_vec2() / 2.0)
+        Some(screen.as_vec2() / 2.0)
     } else {
         match *cursor {
             PictureCursor::At(at) => at,
-            PictureCursor::FillsWindow => window
-                .and_then(|w| Some(picture_point(w.cursor_position()?, w.size(), target.size))),
+            PictureCursor::FillsWindow => window.and_then(|w| Some(picture_point(w.cursor_position()?, w.size(), screen))),
         }
     };
     let button = |f: fn(&ButtonInput<MouseButton>) -> bool| buttons.as_deref().is_some_and(f);

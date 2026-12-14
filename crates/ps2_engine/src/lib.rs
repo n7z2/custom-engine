@@ -181,7 +181,7 @@ pub mod prelude {
     pub use crate::player::{PlayerCamera, PlayerController, ViewMode};
     pub use crate::render::{
         ps2_camera, KeepStandardMaterial, EDITOR_LAYER, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,
-        Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2SpotLight,
+        Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2ScreenCamera, Ps2SpotLight,
     };
     pub use crate::render::draw_mode::{DrawMode, ShowFlag, ShowFlags};
     pub use crate::render::sky::{Clouds, Sky};

@@ -1,7 +1,7 @@
 //! Widgets shown by game code (`widgets.show`), like Unreal's `CreateWidget`
-//! and `AddToViewport`. The widget's entity is its handle: `widgets.set_text`
-//! changes its parts by name, `widgets.hide` takes it away, and all of them
-//! go when play stops.
+//! and `AddToViewport`, on the screen ([`Ps2ScreenCamera`]) at its own size. The
+//! widget's entity is its handle: `widgets.set_part_text` changes its parts by
+//! name, `widgets.hide` takes it away, and all of them go when play stops.
 
 use bevy::prelude::*;
 
@@ -12,13 +12,12 @@ use super::{
 };
 use crate::{
     actor::{PlaySet, StopSet},
-    player::PlayerCamera,
-    render::Ps2Camera,
+    render::Ps2ScreenCamera,
     EngineMode,
 };
 
 pub(super) fn build(app: &mut App) {
-    app.add_systems(Update, show_on_player_view.after(PlaySet::Camera).run_if(in_state(EngineMode::Playing)))
+    app.add_systems(Update, show_on_screen.after(PlaySet::Camera).run_if(in_state(EngineMode::Playing)))
         .add_systems(PostUpdate, set_texts.after(show_widgets).before(bevy::ui::UiSystem::Prepare))
         .add_systems(OnExit(EngineMode::Playing), hide_all.after(StopSet::EndPlay).before(StopSet::Restore));
 }
@@ -27,7 +26,8 @@ pub(super) fn build(app: &mut App) {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum WidgetSpace {
-    /// Over the player's view, in front of World Settings' screen widgets.
+    /// Over the player's view, on the screen at its own size, in front of World
+    /// Settings' screen widgets.
     #[default]
     Screen,
 }
@@ -49,7 +49,7 @@ pub struct WidgetTexts(pub Vec<(String, String)>);
 /// In front of World Settings' widgets, which count up from 0.
 const FRONT: i32 = 1000;
 
-/// Shows `path` and gives its handle. Over the player's view as soon as there is one.
+/// Shows `path` and gives its handle. On the screen as soon as there is one.
 pub fn show(world: &mut World, path: &str, space: WidgetSpace) -> Entity {
     let WidgetSpace::Screen = space;
     let mut shown = world.query::<&CodeWidget>();
@@ -83,11 +83,11 @@ pub fn set_text(world: &mut World, widget: Entity, part: &str, text: &str) {
     }
 }
 
-/// Puts code's widgets over the player's camera, again if the camera changes.
-fn show_on_player_view(
+/// Puts code's widgets on the screen, again if its camera changes.
+fn show_on_screen(
     mut commands: Commands,
     mut library: ResMut<WidgetLibrary>,
-    cameras: Query<Entity, (With<PlayerCamera>, With<Ps2Camera>)>,
+    cameras: Query<Entity, With<Ps2ScreenCamera>>,
     widgets: Query<(Entity, &CodeWidget, Option<&WidgetFile>)>,
 ) {
     let Some(camera) = cameras.iter().next() else { return };
@@ -172,12 +172,12 @@ mod tests {
         state::state::NextState,
     };
 
-    fn player_view(app: &mut App) -> Entity {
-        let size = Extent3d { width: 640, height: 448, depth_or_array_layers: 1 };
+    fn screen(app: &mut App) -> Entity {
+        let size = Extent3d { width: 1280, height: 720, depth_or_array_layers: 1 };
         let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
         let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
         let target = RenderTarget::Image(picture.into());
-        app.world_mut().spawn((PlayerCamera, Ps2Camera, Camera { target, ..default() })).id()
+        app.world_mut().spawn((Ps2ScreenCamera, Camera { target, ..default() })).id()
     }
 
     /// The clock's text, and its outline copies'.
@@ -201,9 +201,9 @@ mod tests {
         let first = show(app.world_mut(), path, WidgetSpace::Screen);
         set_text(app.world_mut(), first, "Clock", "03:14");
         app.update();
-        assert!(app.world().get::<ShownWidget>(first).is_none(), "no view yet");
+        assert!(app.world().get::<ShownWidget>(first).is_none(), "no screen yet");
 
-        let camera = player_view(&mut app);
+        let camera = screen(&mut app);
         app.update();
         app.update();
         assert_eq!(app.world().get::<ShownWidget>(first).map(|s| s.camera), Some(camera));

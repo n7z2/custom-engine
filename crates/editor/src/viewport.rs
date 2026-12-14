@@ -1031,6 +1031,7 @@ mod tests {
                 size: UVec2::new(1280, 720),
                 shown_at: UVec2::new(1280, 720),
                 scale: 1.0,
+                screen: Handle::default(),
             })
             .add_systems(Update, fit_picture);
         app.update();

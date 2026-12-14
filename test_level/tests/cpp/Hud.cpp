@@ -4,7 +4,9 @@
 // - "Made" if every element came back, "TextHoldsNothing" if adding into a text
 //   gave none, "Found" if widgets.find(root, "OkLabel") is the label;
 // - each click of the "Ok" button tags it "Clicked<n>" and writes "Clicked <n>"
-//   in the title; the second click removes the menu with the button in it.
+//   in the title; the second click removes the menu with the button in it;
+// - the "Mute" button's function is taken off again with an empty one, so its
+//   clicks tag nothing ("Muted" would say otherwise).
 #include <string>
 
 #include <ps2/actor.hpp>
@@ -50,6 +52,10 @@ public:
             widgets.set_text(title, "Clicked " + std::to_string(clicks));
             if (clicks == 2) widgets.remove(menu);
         });
+
+        ps2::Entity mute = widgets.add(root, ps2::WidgetType::Button, "Mute");
+        widgets.on_clicked(mute, [this] { tags.add(self, "Muted"); });
+        widgets.on_clicked(mute, {});
     }
 
 private:

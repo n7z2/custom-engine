@@ -45,7 +45,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Flashlight | `flashlight.rs` | Per-pixel cone that follows the view, F switches it |
 | Baked light on moving objects | `object_light.rs` | Doors, characters and props pick up the room's light, with shadows |
 | Dynamic shadows | `shadows.rs` | Blob shadows ray-cast to the ground and aligned to its normal (the classic PS2 approach) |
-| PS2 framebuffer look | `render/` | the picture at the window's own size, or a lower render scale from `project.ron` (`rendering.render_scale`, 0.1 to 1, like Unreal's screen percentage) for the PS2's big pixels with a nearest upscale; RGB555 colour quantisation, 4x4 Bayer dither, per-vertex fog, no MSAA, no tonemapping |
+| PS2 framebuffer look | `render/` | the picture at the window's own size, or a lower render scale from `project.ron` (`rendering.render_scale`, 0.1 to 1, like Unreal's screen percentage) for the PS2's big pixels with a nearest upscale; screen widgets drawn sharp over it at the screen's own size, as Unreal's UI; RGB555 colour quantisation, 4x4 Bayer dither, per-vertex fog, no MSAA, no tonemapping |
 | Blender import | glTF (`.glb`) | `StandardMaterial`s are auto-converted to the PS2 material, textures blocky up close, with mipmaps so they don't sparkle far away |
 | Skeletal animation | `anim/mod.rs` | `AnimatedModel` loads every clip in a glTF by name; `PlayAnimation` cross-fades |
 | Mixamo import | `tools/blender/mixamo_to_glb.py` | Merges a character + any number of animation FBXs into one `.glb` with named clips |

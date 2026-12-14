@@ -350,6 +350,30 @@ fn the_window_maps_onto_the_picture() {
     assert_eq!(at, Vec2::new(480.0, 336.0));
 }
 
+#[test]
+fn the_mouse_is_on_the_screen_in_its_own_pixels() {
+    use crate::render::{Ps2Camera, Ps2RenderTarget, Ps2ScreenCamera};
+    let (mut app, view) = app(432);
+    let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+    let size = Extent3d { width: 1920, height: 1080, depth_or_array_layers: 1 };
+    let screen = images.add(Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default()));
+    let image = app.world().get::<Camera>(view).unwrap().target.as_image().unwrap().clone();
+    // A 1920 x 1080 screen at a render scale of 0.4: the 3D picture is 768 x 432.
+    let target = Ps2RenderTarget { image, size: UVec2::new(768, 432), shown_at: UVec2::new(1920, 1080), scale: 0.4, screen: screen.clone() };
+    app.world_mut().insert_resource(target);
+    app.world_mut().entity_mut(view).insert(Ps2Camera);
+    let on_screen = app.world_mut().spawn((Ps2ScreenCamera, Camera { target: RenderTarget::Image(screen.into()), order: 5, ..default() })).id();
+    *app.world_mut().resource_mut::<PictureCursor>() = PictureCursor::At(Some(Vec2::new(1500.0, 900.0)));
+    app.update();
+    let pointer = app.world().resource::<WidgetPointer>();
+    assert_eq!(pointer.camera, Some(on_screen), "the screen's widgets answer, not the 3D picture's");
+    assert_eq!(pointer.position, Some(Vec2::new(1500.0, 900.0)), "in the screen's pixels, whatever the render scale");
+
+    // A window of 1280 x 720 points showing that screen (a scale factor of 1.5).
+    let at = input::picture_point(Vec2::new(640.0, 360.0), Vec2::new(1280.0, 720.0), app.world().resource::<Ps2RenderTarget>().screen_size());
+    assert_eq!(at, Vec2::new(960.0, 540.0));
+}
+
 // --- Part 3: changing a widget's elements ---
 
 #[test]

@@ -40,10 +40,18 @@ old system (files, designer) stays until the Apartment no longer needs it.
       The old `widgets.set_text(widget, part, text)` for widget files is now
       `set_part_text`. The Apartment's crosshair and prompt (Hands) are made from
       code; `hands.widget.ron` is gone.
-- [ ] **Part 2: screen widgets at the screen's size** (the decision below): screen
+- [x] **Part 2: screen widgets at the screen's size** (the decision below): screen
       roots, World Settings' screen widgets and `widgets.show` draw into a picture of
       their own the size of the window (game) or viewport (editor), on top of the 3D
-      picture; the mouse in that picture's pixels.
+      picture; the mouse in that picture's pixels. Built as the **screen**
+      (`Ps2RenderTarget::screen`, drawn by a `Ps2ScreenCamera`): the window's or
+      viewport's real pixels whatever the render scale, the 3D picture stretched
+      over it sharp, the widgets drawn on top; the game's window and the editor's
+      viewport show it, and F12 / `--screenshot` save it, widgets included. The
+      VHS look's writing stays with the 3D picture (a post-process of the camera,
+      as Unreal's run before the upscale; the same on a security camera), so at a
+      low render scale it's chunky like the tape; sharp writing is a widget, as
+      the Apartment's camcorder is.
 - [ ] **Part 3: in a level and on a camera**: `widgets.create_on_panel(object)` on a
       level object "Panel" (size, lines, glow), `create_on_camera(camera)` over a
       placed camera's picture; the use key on a panel's button reaches `on_clicked`.
@@ -56,7 +64,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
       placed widget files, `widgets.show` / `hide` / `set_part_text`; the manual's
       Widget page rewritten for code. Then item 16 is ticked.
 
-**Decided (2026-12-13): screen widgets are drawn at the screen's own size**, as
+**Decided by the user (2026-12-13): screen widgets are drawn at the screen's own size**, as
 Unreal draws UMG and Slate at the window's resolution whatever
 `r.ScreenPercentage` is: a low render scale makes only the 3D picture's pixels big,
 never the writing. They keep their share of the screen (sizes in pixels of a

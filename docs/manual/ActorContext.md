@@ -195,8 +195,11 @@ Unreal C++: a **root** over the player's view ([`create_on_screen`](#widgetscrea
 elements added to it and to each other ([`add`](#widgetsadd)), then changed while
 playing. Every element is an entity, its **handle**: keep the ones you change in
 your class. Sizes and positions are in **design pixels**, pixels of a 480-line
-picture, so a widget keeps its share of the screen at any resolution. Everything
-made goes when Play stops.
+picture, so a widget keeps its share of the screen at any resolution. They're
+drawn at the screen's own size, sharp, whatever the render scale
+(`settings.set_render_scale` makes only the 3D picture's pixels big), as Unreal
+draws UMG whatever `r.ScreenPercentage` is; the mouse is read in the screen's
+pixels. Everything made goes when Play stops.
 
 | Function | Does | Unreal |
 |---|---|---|
@@ -500,7 +503,8 @@ Calls `function` of this actor each time `button` is clicked (pressed and let go
 it with the mouse), with the button, so one function can serve many. One function
 per button and actor: calling it again replaces it. Until the button is removed,
 the actor goes or Play stops. In C++ it's any function, such as a lambda:
-`widgets.on_clicked(ok, [this] { close(); })`.
+`widgets.on_clicked(ok, [this] { close(); })`; an empty one,
+`widgets.on_clicked(ok, {})`, stops it (Unreal: `OnClicked.Clear`).
 
 **Example**
 ```rust
@@ -1187,7 +1191,9 @@ ctx.screen().set_vhs(look: Option<VhsLook>)
 ```
 Puts a [VHS look](Vhs.md) on what the player sees, such as a camcorder's REC,
 clock and battery, or takes it off with `None`. It's taken off by itself when
-Play stops. Not in C++ yet.
+Play stops. Not in C++ yet. The look and its writing are part of the 3D picture,
+like a post-process: at a low render scale the writing's pixels are big too, as
+if burnt into the tape. Writing that should stay sharp is a screen widget.
 
 **Example**
 ```rust

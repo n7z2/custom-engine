@@ -1,7 +1,7 @@
 //! Screenshots.
 //!
-//! * **F12** saves the game view (the picture the game camera draws) to
-//!   `screenshots/game-<time>.png`.
+//! * **F12** saves the game view (the screen: the game camera's picture and,
+//!   while playing, the screen widgets over it) to `screenshots/game-<time>.png`.
 //! * `cargo run -p editor -- --screenshot out.png [--frames N]` waits N frames
 //!   (default 90, so baking and the scene can settle), saves, and quits.
 //!   Handy for checking visuals from a terminal or in CI.
@@ -179,12 +179,11 @@ struct PreviewWidget(Option<String>);
 fn preview_widget(
     mut commands: Commands,
     mut preview: ResMut<PreviewWidget>,
-    target: Res<Ps2RenderTarget>,
-    cameras: Query<(Entity, &Camera), With<ps2_engine::prelude::Ps2Camera>>,
+    screens: Query<Entity, With<ps2_engine::prelude::Ps2ScreenCamera>>,
 ) {
     let Some(path) = preview.0.as_ref() else { return };
-    let view = cameras.iter().find(|(_, c)| c.target.as_image() == Some(&target.image));
-    let Some((camera, _)) = view else { return };
+    // On the screen, as the game shows it.
+    let Some(camera) = screens.iter().next() else { return };
     match ps2_engine::widget::Widget::load(&ps2_engine::asset_root().join(path)) {
         Ok(widget) => {
             commands.spawn((Name::new("Widget Preview"), ps2_engine::widget::ShownWidget { widget, camera }));
@@ -222,7 +221,7 @@ fn screenshot_hotkey(
     let path = dir.join(format!("game-{stamp}.png"));
     info!("Saving screenshot to {}", path.display());
     commands
-        .spawn(Screenshot::image(target.image.clone()))
+        .spawn(Screenshot::image(target.screen.clone()))
         .observe(save_to_disk(path));
 }
 
@@ -301,7 +300,7 @@ fn auto_screenshot(
         return;
     }
     commands
-        .spawn(Screenshot::image(target.image.clone()))
+        .spawn(Screenshot::image(target.screen.clone()))
         .observe(save_to_disk(path))
         .observe(|_: Trigger<ScreenshotCaptured>, mut exit: EventWriter<AppExit>| {
             exit.write(AppExit::Success);

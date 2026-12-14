@@ -1,5 +1,6 @@
 //! Screen space: widgets over the player's view while playing, chosen in World
-//! Settings ([`Ps2Environment::screen_widgets`]).
+//! Settings ([`Ps2Environment::screen_widgets`]). Drawn on the screen
+//! ([`Ps2ScreenCamera`]) at its own size, whatever the render scale.
 
 use bevy::prelude::*;
 
@@ -9,8 +10,7 @@ use super::{
 };
 use crate::{
     actor::PlaySet,
-    player::PlayerCamera,
-    render::{Ps2Camera, Ps2Environment},
+    render::{Ps2Environment, Ps2ScreenCamera},
     EngineMode,
 };
 
@@ -26,14 +26,14 @@ pub(super) fn build(app: &mut App) {
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct ScreenWidget(pub usize);
 
-/// Keeps the player's view showing World Settings' widgets: shown once there's
-/// a player camera, again when the list or the camera changes. Each is read
+/// Keeps the screen showing World Settings' widgets: shown once there's a
+/// screen camera, again when the list or the camera changes. Each is read
 /// again when its file is saved, like every [`WidgetFile`].
 fn show_screen_widgets(
     mut commands: Commands,
     environment: Res<Ps2Environment>,
     mut library: ResMut<WidgetLibrary>,
-    cameras: Query<Entity, (With<PlayerCamera>, With<Ps2Camera>)>,
+    cameras: Query<Entity, With<Ps2ScreenCamera>>,
     shown: Query<(Entity, &ScreenWidget, &WidgetFile)>,
 ) {
     let camera = cameras.iter().next();
@@ -66,7 +66,6 @@ fn hide_screen_widgets(mut commands: Commands, shown: Query<Entity, With<ScreenW
 mod tests {
     use super::*;
     use crate::{
-        render::Ps2Camera,
         testing::test_app_with,
         widget::{ShownWidget, Widget, WidgetPlugin, WidgetRoot},
     };
@@ -79,12 +78,18 @@ mod tests {
         state::state::NextState,
     };
 
-    fn player_view(app: &mut App) -> Entity {
-        let size = Extent3d { width: 640, height: 448, depth_or_array_layers: 1 };
+    fn picture(app: &mut App, width: u32, height: u32) -> RenderTarget {
+        let size = Extent3d { width, height, depth_or_array_layers: 1 };
         let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
-        let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
-        let target = RenderTarget::Image(picture.into());
-        app.world_mut().spawn((PlayerCamera, Ps2Camera, Camera { target, ..default() })).id()
+        RenderTarget::Image(app.world_mut().resource_mut::<Assets<Image>>().add(picture).into())
+    }
+
+    /// The screen at 1920 x 1080, and a 3D picture at a render scale of 0.4.
+    fn screen(app: &mut App) -> Entity {
+        let target = picture(app, 768, 432);
+        app.world_mut().spawn((crate::player::PlayerCamera, crate::render::Ps2Camera, Camera { target, ..default() }));
+        let target = picture(app, 1920, 1080);
+        app.world_mut().spawn((Ps2ScreenCamera, Camera { target, order: 5, ..default() })).id()
     }
 
     fn shown(app: &mut App) -> Vec<(usize, String, Entity)> {
@@ -103,14 +108,14 @@ mod tests {
         library.insert(clock, Widget::from_ron(r#"(root: (kind: Text((text: "03:14"))))"#).unwrap());
         app.world_mut().resource_mut::<Ps2Environment>().screen_widgets = vec![rec.into(), clock.into()];
         app.update();
-        assert!(shown(&mut app).is_empty(), "no player view yet");
+        assert!(shown(&mut app).is_empty(), "no screen yet");
 
-        let camera = player_view(&mut app);
+        let camera = screen(&mut app);
         app.update();
         app.update();
         assert_eq!(shown(&mut app), [(0, rec.into(), camera), (1, clock.into(), camera)]);
         let mut roots = app.world_mut().query::<(&ScreenWidget, &WidgetRoot)>();
-        assert!(roots.iter(app.world()).all(|(_, root)| root.height == 448), "drawn at the view's size");
+        assert!(roots.iter(app.world()).all(|(_, root)| root.height == 1080), "drawn at the screen's size, not the 3D picture's");
 
         // Changing the list in World Settings while playing.
         app.world_mut().resource_mut::<Ps2Environment>().screen_widgets = vec![clock.into()];

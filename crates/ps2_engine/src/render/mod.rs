@@ -5,7 +5,9 @@
 //! * [`Ps2RenderTarget`] – the scene renders into an image the size of where it's
 //!   shown (the window, or the editor's viewport) times a render scale (Unreal:
 //!   screen percentage; 1 by default, less for the PS2's big pixels), stretched
-//!   with nearest filtering, either in the editor viewport or full screen via
+//!   with nearest filtering into the screen picture ([`Ps2RenderTarget::screen`],
+//!   always at the screen's own size), where screen widgets are drawn on top,
+//!   sharp; that's shown in the editor's viewport or full screen via
 //!   [`Ps2PresentPlugin`].
 //! * glTF imports from Blender automatically have their `StandardMaterial`
 //!   swapped for a [`Ps2Material`].
@@ -66,6 +68,7 @@ impl Plugin for Ps2RenderPlugin {
         .register_type::<Ps2PointLight>()
         .register_type::<Ps2SpotLight>()
         .add_systems(PreStartup, create_render_target)
+        .add_systems(Startup, spawn_screen_camera)
         .add_systems(
             Update,
             (
@@ -562,9 +565,11 @@ fn convert_gltf_materials(
 // Low resolution render target + camera
 // ---------------------------------------------------------------------------
 
-/// The picture the game camera renders into, sized for where it's shown.
+/// The picture the game camera renders into, sized for where it's shown, and the
+/// screen it's shown on.
 #[derive(Resource, Clone, Debug)]
 pub struct Ps2RenderTarget {
+    /// The 3D picture.
     pub image: Handle<Image>,
     /// The picture's size in pixels: [`picture_size`] of `shown_at` and `scale`.
     pub size: UVec2,
@@ -573,7 +578,19 @@ pub struct Ps2RenderTarget {
     pub shown_at: UVec2,
     /// Picture pixels per screen pixel: the render scale in use, 0.1 to 1.
     pub scale: f32,
+    /// The screen: `shown_at` pixels whatever the render scale, drawn by the
+    /// [`Ps2ScreenCamera`]. The 3D picture is stretched over it (big sharp pixels
+    /// at a low render scale) and screen widgets are drawn on top at its own size,
+    /// as Unreal draws UMG at the window's resolution whatever
+    /// `r.ScreenPercentage` is. It's what the player sees: shown in the window by
+    /// [`Ps2PresentPlugin`], in the viewport by the editor.
+    pub screen: Handle<Image>,
 }
+
+/// The camera drawing the screen ([`Ps2RenderTarget::screen`]): the 3D picture,
+/// and over it the widgets on the player's screen.
+#[derive(Component, Default, Clone, Copy, Debug)]
+pub struct Ps2ScreenCamera;
 
 /// Marker for cameras rendering the PS2 scene.
 #[derive(Component, Default, Clone, Copy)]
@@ -598,29 +615,32 @@ impl Ps2RenderTarget {
             target.scale = scale;
         }
     }
+
+    /// The screen picture's size: where it's shown, in its real pixels.
+    pub fn screen_size(&self) -> UVec2 {
+        picture_size(self.shown_at, 1.0)
+    }
 }
 
 fn resize_render_target(mut target: ResMut<Ps2RenderTarget>, mut images: ResMut<Assets<Image>>) {
+    let resize = |images: &mut Assets<Image>, image: &Handle<Image>, size: UVec2| {
+        let Some(image) = images.get_mut(image) else { return };
+        if image.size() != size {
+            image.resize(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
+        }
+    };
+    resize(&mut images, &target.screen, target.screen_size());
     let wanted = picture_size(target.shown_at, target.scale);
     if target.size == wanted {
         return;
     }
     target.size = wanted;
-    if let Some(image) = images.get_mut(&target.image) {
-        image.resize(Extent3d {
-            width: wanted.x,
-            height: wanted.y,
-            depth_or_array_layers: 1,
-        });
-    }
+    resize(&mut images, &target.image, wanted);
 }
 
-fn create_render_target(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let size = Extent3d {
-        width: FIRST_SIZE.x,
-        height: FIRST_SIZE.y,
-        depth_or_array_layers: 1,
-    };
+/// A picture cameras draw into, `size` pixels, black.
+fn camera_picture(size: UVec2) -> Image {
+    let size = Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 };
     let mut image = Image::new_fill(
         size,
         TextureDimension::D2,
@@ -629,14 +649,54 @@ fn create_render_target(mut commands: Commands, mut images: ResMut<Assets<Image>
         RenderAssetUsages::default(),
     );
     image.texture_descriptor.usage =
-        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::COPY_SRC | TextureUsages::RENDER_ATTACHMENT;
     image.sampler = ImageSampler::nearest();
+    image
+}
+
+fn create_render_target(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(Ps2RenderTarget {
-        image: images.add(image),
+        image: images.add(camera_picture(FIRST_SIZE)),
         size: FIRST_SIZE,
         shown_at: FIRST_SIZE,
         scale: 1.0,
+        screen: images.add(camera_picture(FIRST_SIZE)),
     });
+}
+
+/// After the 3D pictures (order 0, security cameras below), before the window's.
+const SCREEN_ORDER: isize = 5;
+
+/// The camera drawing the screen, and the 3D picture stretched over it, behind
+/// any widget.
+fn spawn_screen_camera(mut commands: Commands, target: Res<Ps2RenderTarget>) {
+    let camera = commands
+        .spawn((
+            Name::new("Screen Camera"),
+            Ps2ScreenCamera,
+            Camera2d,
+            Camera {
+                order: SCREEN_ORDER,
+                target: RenderTarget::Image(target.screen.clone().into()),
+                clear_color: ClearColorConfig::Custom(Color::BLACK),
+                ..default()
+            },
+            Msaa::Off,
+        ))
+        .id();
+    commands.spawn((
+        Name::new("3D Picture"),
+        ImageNode::new(target.image.clone()),
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            position_type: PositionType::Absolute,
+            ..default()
+        },
+        UiTargetCamera(camera),
+        GlobalZIndex(i32::MIN),
+        Pickable::IGNORE,
+    ));
 }
 
 /// Components for a camera that renders the PS2 scene into the low-res target.
@@ -679,9 +739,10 @@ fn sync_clear_color(
     }
 }
 
-/// For standalone games: shows the picture over the whole window, at the
-/// window's size times the render scale. (The editor shows it inside its viewport
-/// panel instead.)
+/// For standalone games: shows the screen ([`Ps2RenderTarget::screen`]: the 3D
+/// picture at the window's size times the render scale, and screen widgets at
+/// the window's own size) over the whole window. (The editor shows it inside its
+/// viewport panel instead.)
 ///
 /// The window follows the player's settings ([`UserSettings`]: window mode,
 /// resolution, vsync, frame rate limit), when it opens and each time game code
@@ -737,11 +798,12 @@ fn spawn_present_camera(mut commands: Commands, target: Res<Ps2RenderTarget>) {
             order: 10,
             ..default()
         },
+        Msaa::Off,
         IsDefaultUiCamera,
     ));
     commands.spawn((
         Name::new("Present Image"),
-        ImageNode::new(target.image.clone()),
+        ImageNode::new(target.screen.clone()),
         Node {
             width: Val::Percent(100.0),
             height: Val::Percent(100.0),
@@ -772,6 +834,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Image>()
             .add_systems(PreStartup, create_render_target)
+        .add_systems(Startup, spawn_screen_camera)
             .add_systems(Update, resize_render_target.run_if(resource_changed::<Ps2RenderTarget>));
         app.update();
         let image_size = |app: &App| {
@@ -786,6 +849,36 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Ps2RenderTarget>().size, UVec2::new(640, 360));
         assert_eq!(image_size(&app), UVec2::new(640, 360));
+    }
+
+    #[test]
+    fn the_screen_is_the_size_its_shown_at_whatever_the_render_scale() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .add_systems(PreStartup, create_render_target)
+            .add_systems(Update, resize_render_target.run_if(resource_changed::<Ps2RenderTarget>));
+        app.update();
+        let screen_size = |app: &App| {
+            let target = app.world().resource::<Ps2RenderTarget>();
+            app.world().resource::<Assets<Image>>().get(&target.screen).unwrap().size()
+        };
+        assert_eq!(screen_size(&app), FIRST_SIZE);
+
+        let mut target = app.world_mut().resource_mut::<Ps2RenderTarget>();
+        target.shown_at = UVec2::new(1920, 1080);
+        target.scale = 0.4;
+        app.update();
+        let target = app.world().resource::<Ps2RenderTarget>();
+        assert_eq!(target.size, UVec2::new(768, 432), "the 3D picture's big pixels");
+        assert_eq!(target.screen_size(), UVec2::new(1920, 1080));
+        assert_eq!(screen_size(&app), UVec2::new(1920, 1080), "widgets drawn at the screen's own size");
+
+        // Only the render scale changes: the screen stays.
+        app.world_mut().resource_mut::<Ps2RenderTarget>().scale = 1.0;
+        app.update();
+        assert_eq!(app.world().resource::<Ps2RenderTarget>().size, UVec2::new(1920, 1080));
+        assert_eq!(screen_size(&app), UVec2::new(1920, 1080));
     }
 
     #[test]

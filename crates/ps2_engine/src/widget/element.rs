@@ -24,8 +24,7 @@ use super::{
 };
 use crate::{
     actor::{call_actor, ActorContext, Call, PlaySet, StopSet},
-    player::PlayerCamera,
-    render::Ps2Camera,
+    render::Ps2ScreenCamera,
     EngineMode,
 };
 
@@ -481,12 +480,13 @@ fn tell_clicks(world: &mut World, mut cursor: Local<EventCursor<WidgetEvent>>) {
     }
 }
 
-/// Draws each root over the player's view: once there is one, again when it
+/// Draws each root on the screen (over the player's view, at the screen's own
+/// size whatever the render scale): once there is one, again when its camera
 /// changes, and when anything in the root changed.
 #[allow(clippy::type_complexity)]
 fn show_roots(
     mut commands: Commands,
-    cameras: Query<Entity, (With<PlayerCamera>, With<Ps2Camera>)>,
+    cameras: Query<Entity, With<Ps2ScreenCamera>>,
     roots: Query<(Entity, Option<&ShownWidget>), With<ScreenRoot>>,
     changed: Query<Entity, Changed<WidgetElement>>,
     parents: Query<&ElementOf>,
@@ -544,12 +544,18 @@ mod tests {
     };
     use serde::{Deserialize, Serialize};
 
-    fn player_view(app: &mut App) -> Entity {
-        let size = Extent3d { width: 640, height: 480, depth_or_array_layers: 1 };
+    fn picture(app: &mut App, width: u32, height: u32) -> RenderTarget {
+        let size = Extent3d { width, height, depth_or_array_layers: 1 };
         let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
-        let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
-        let target = RenderTarget::Image(picture.into());
-        app.world_mut().spawn((PlayerCamera, Ps2Camera, Camera { target, ..default() })).id()
+        RenderTarget::Image(app.world_mut().resource_mut::<Assets<Image>>().add(picture).into())
+    }
+
+    /// The player's 3D picture at a render scale of 0.4, and the screen at 1920 x 1080.
+    fn screen(app: &mut App) -> Entity {
+        let target = picture(app, 768, 432);
+        app.world_mut().spawn((crate::player::PlayerCamera, crate::render::Ps2Camera, Camera { target, ..default() }));
+        let target = picture(app, 1920, 1080);
+        app.world_mut().spawn((Ps2ScreenCamera, Camera { target, order: 5, ..default() })).id()
     }
 
     /// The node drawing `element`, if it's drawn.
@@ -576,11 +582,13 @@ mod tests {
         assert_eq!(find(world, root, "Battery"), Some(bar));
         assert_eq!(find(world, column, "Prompt"), None, "only under it");
         app.update();
-        assert!(node(&mut app, prompt).is_none(), "no player view yet");
+        assert!(node(&mut app, prompt).is_none(), "no screen yet");
 
-        let camera = player_view(&mut app);
+        let camera = screen(&mut app);
         app.update();
         assert_eq!(app.world().get::<ShownWidget>(root).map(|s| s.camera), Some(camera));
+        let drawn = app.world().get::<super::super::WidgetRoot>(root).map(|r| r.height);
+        assert_eq!(drawn, Some(1080), "at the screen's own size, not the 3D picture's 432 lines");
         assert_eq!(app.world().get::<GlobalZIndex>(root), Some(&GlobalZIndex(3)));
         let text = node(&mut app, prompt).expect("drawn");
         assert_eq!(words(&app, text), "[E] Open");

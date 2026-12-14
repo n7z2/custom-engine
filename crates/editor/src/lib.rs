@@ -153,7 +153,9 @@ fn setup_editor(
         transform,
     ));
 
-    let texture = contexts.add_image(target.image.clone_weak());
+    // The viewport shows the screen: the 3D picture, and the game's screen
+    // widgets over it at the viewport's own size.
+    let texture = contexts.add_image(target.screen.clone_weak());
     commands.insert_resource(ViewportTexture(texture));
 
     // Open `--level <file>`, else the level from last session, else the first

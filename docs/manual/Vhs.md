@@ -10,6 +10,9 @@ cameras.
 - **Security cameras** have it under **Details > Camera > VHS look**. Writing of your own
   over their picture is a widget: **Details > Camera > Widget** (see [Widget](Widget.md)).
 - **The player's view**: [`ctx.screen().set_vhs`](ActorContext.md#screenset_vhs).
+  The look and its writing are part of the 3D picture (a post-process on the
+  camera, as Unreal's run before the upscale), so at a low render scale the
+  writing's pixels are big too, as if on the tape; screen widgets stay sharp over it.
 - **Any other camera** in your own code: insert `Vhs(look)` on it.
 
 **Unity:** post-processing Volume + a Canvas · **Unreal:** post-process material +

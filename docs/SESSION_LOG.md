@@ -5,6 +5,70 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 48, widgets from code, part 2 of 5 (roadmap item 16)
+
+**Done**
+- **Decided by the user** (UI.md, RENDERING.md 6): screen widgets are drawn sharp
+  at the screen's own size whatever the render scale, as Unreal draws UMG
+  whatever `r.ScreenPercentage` is; only the 3D picture gets big PS2 pixels.
+- Engine `render/mod.rs`: `Ps2RenderTarget` has a second picture, `screen`, the
+  window's or viewport's real pixels whatever the render scale
+  (`screen_size()`), drawn by a `Ps2ScreenCamera` (Camera2d, order 5): the 3D
+  picture stretched over it sharp ("3D Picture" node, behind everything), the
+  screen widgets on top. The game's present camera shows the screen in the
+  window; the editor's viewport shows it (and its Preview Game Resolution bars
+  and Screen Percentage work as before).
+- Screen roots (`widgets.create_on_screen`), World Settings' screen widgets and
+  `widgets.show` go on the screen camera, sized by its height; the mouse
+  (`WidgetPointer`, `PictureCursor::At` from the editor) is in the screen's pixels.
+  Editor F12 / `--screenshot` save the screen (widgets included); the game's
+  `--screenshot` saves the window, as before; `--widget` previews on the screen;
+  the designer's "Game" size is the screen's.
+- VHS look: its writing stays with the 3D picture, the camera's post-process
+  (as Unreal's run before the upscale; the same on security cameras), so it's
+  chunky at a low render scale like the tape. Sharp writing is a widget, as the
+  Apartment's camcorder is. Noted in Vhs.md and `screen.set_vhs`.
+- Part 1 review notes: `widget/code.rs` doc says `set_part_text`; C++
+  `widgets.on_clicked(button, {})` now takes the function off (manual Cpp.md,
+  ActorContext.md), `widgets.remove(e)` drops `e`'s entry (buttons inside a
+  removed element keep a dead entry, never called: handles aren't reused).
+- Manual Widget.md, ActorContext.md "widgets", README updated.
+- Tests (Windows cargo): new: the screen keeps the screen's size at any render
+  scale; screen roots, World Settings' and code's widgets drawn at the screen's
+  1080 lines, not the 3D picture's 432; the mouse on the screen camera in its
+  pixels; `Hud.cpp` takes a click function off with `{}`. Engine 154, manual 4,
+  test_level 29, editor 60, all passing.
+
+**Checked by eye** (`screenshots/`, a copy of the level, not kept, with the
+player turned to the bedroom door and `reach` 20; `project.ron` put back to 1):
+`item16p2-game-scale1.png` and `item16p2-game-scale04.png` (game 1280 x 720:
+at 0.4 the room in big dithered pixels, the crosshair, "[E] Open" and the
+camcorder's CAM 2 / REC / clock / date / battery sharp in screen pixels, the
+same size as at 1); `item16p2-editor-play-scale04.png`, `-scale1.png` (editor
+Play, the same in the viewport, as Unreal's PIE draws UMG over the viewport);
+`item16p2-editor-preview.png` (Preview Game Resolution's bars, the widgets
+inside the game's shape); `item16p2-editor-f12.png` (the editor's game-view
+screenshot has the widgets); `item16p2-editor-pick.png` (a click in the viewport
+still selects).
+
+**Unverified**
+- By hand: clicking a widget button with the real mouse in the game or the
+  editor's viewport (only the pointer's mapping is tested); a display scale
+  other than the one here; the CCTV picture (unchanged: its widget stays on its
+  own picture). The engine's Screen Camera and 3D Picture show in the Outliner
+  while playing, like its other helpers. Editor `--ui-screenshot` with
+  `--window` saved a garbled picture here (it looks read at another size than it
+  was made; not looked into, so the editor shots were taken without `--window`). Not committed; `.claude/` left alone.
+- For part 4: setters other than text, visible and progress build the whole
+  root again on each call, so blink / fade / move over time must change the
+  drawn nodes in place, not call those setters every frame.
+
+**Next**
+- Item 16 part 3: widgets in a level and on a camera (`widgets.create_on_panel`,
+  `create_on_camera`, the use key on a panel's button).
+
+---
+
 ## 2026-12-13: Session 47, widgets from code, part 1 of 5 (roadmap item 16)
 
 **Done** (plan in [Widgets](roadmap/UI.md), "Roadmap item 16 in parts", written this
