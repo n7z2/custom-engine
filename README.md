@@ -15,7 +15,7 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 
 ## The test level
 
-![The editor with the test level open](docs/images/editor.png)
+![The editor with the test level open](docs/images/editor-2026-12.png)
 
 The editor: Outliner with the level's objects in folders, the level with the
 lights, sounds and the security camera shown as lines, Details of the selected
@@ -27,11 +27,11 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 
 | | |
 |---|---|
-| ![Living room and kitchen](docs/images/apartment-overview.png) | ![Sofa under the neon sign](docs/images/apartment-neon.png) |
+| ![Living room and kitchen](docs/images/apartment-overview-2026-12.png) | ![Sofa under the neon sign](docs/images/apartment-neon-2026-12.png) |
 | Living room and kitchen, lit by the neon sign and tube lights | Neon light baked into the walls and sofa |
-| ![Kitchen](docs/images/apartment-kitchen.png) | ![Security monitor](docs/images/apartment-cctv.png) |
+| ![Kitchen](docs/images/apartment-kitchen-2026-12.png) | ![Security monitor](docs/images/apartment-cctv-2026-12.png) |
 | Kitchen under a fluorescent strip | A security camera in the storage room, live on a monitor |
-| ![Bedroom](docs/images/apartment-bedroom.png) | ![Rain outside the window](docs/images/apartment-window.png) |
+| ![Bedroom](docs/images/apartment-bedroom-2026-12.png) | ![Rain outside the window](docs/images/apartment-window-2026-12.png) |
 | Bedroom by the bedside lamp | Night sky, clouds and rain outside the window |
 
 ## What's in it
