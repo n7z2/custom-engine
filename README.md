@@ -27,11 +27,11 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 
 | | |
 |---|---|
-| ![Living room and kitchen](docs/images/apartment-overview-2026-12.png) | ![Sofa under the neon sign](docs/images/apartment-neon-2026-12.png) |
+| ![Living room and kitchen](docs/images/apartment-overview-2026-12b.png) | ![Sofa under the neon sign](docs/images/apartment-neon-2026-12b.png) |
 | Living room and kitchen, lit by the neon sign and tube lights | Neon light baked into the walls and sofa |
-| ![Kitchen](docs/images/apartment-kitchen-2026-12.png) | ![Security monitor](docs/images/apartment-cctv-2026-12.png) |
+| ![Kitchen](docs/images/apartment-kitchen-2026-12b.png) | ![Security monitor](docs/images/apartment-cctv-2026-12b.png) |
 | Kitchen under a fluorescent strip | A security camera in the storage room, live on a monitor |
-| ![Bedroom](docs/images/apartment-bedroom-2026-12.png) | ![Rain outside the window](docs/images/apartment-window-2026-12.png) |
+| ![Bedroom](docs/images/apartment-bedroom-2026-12b.png) | ![Rain outside the window](docs/images/apartment-window-2026-12b.png) |
 | Bedroom by the bedside lamp | Night sky, clouds and rain outside the window |
 
 ## What's in it
