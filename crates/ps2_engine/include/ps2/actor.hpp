@@ -1027,6 +1027,12 @@ public:
     /// Unreal: USpringArmComponent::TargetArmLength.
     void set_arm_length(float metres) { api().camera_set_arm_length(ctx(), metres); }
     float arm_length() const { return api().camera_arm_length(ctx()); }
+    /// Lets the player look from `min` to `max` radians (down below 0), within
+    /// straight down and up; -89.9 to 89.9 degrees unless set. Unreal:
+    /// APlayerCameraManager::ViewPitchMin, ViewPitchMax.
+    void set_view_pitch_limits(float min, float max) { api().camera_set_view_pitch_limits(ctx(), min, max); }
+    float view_pitch_min() const { return api().camera_view_pitch_min(ctx()); }
+    float view_pitch_max() const { return api().camera_view_pitch_max(ctx()); }
 };
 
 /// `screen`: how the picture is drawn. Unreal: view modes, show flags.
@@ -1061,12 +1067,17 @@ public:
     void add_input(Vec3 direction, float scale = 1.0f) {
         api().motion_add_input(ctx(), detail::c(direction), scale);
     }
-    /// Where this pawn looks (the player's, where the mouse turned it): its yaw,
-    /// then its pitch. Unreal: GetControlRotation.
+    /// Where this pawn looks: its yaw, then its pitch. Unreal: GetControlRotation.
     Quat control_rotation() const {
         Ps2Quat q = api().motion_control_rotation(ctx());
         return Quat{q.x, q.y, q.z, q.w};
     }
+    /// Turns where it looks right (above 0) or left by `radians`; inputs in one
+    /// frame add up. Unreal: AddControllerYawInput (degrees there).
+    void add_yaw_input(float radians) { api().motion_add_yaw_input(ctx(), radians); }
+    /// Turns it up (above 0) or down, within the player's view pitch limits
+    /// (camera.set_view_pitch_limits). Unreal: AddControllerPitchInput.
+    void add_pitch_input(float radians) { api().motion_add_pitch_input(ctx(), radians); }
 };
 
 /// `nav` (on ps2::Character): sending it to a place or an object; on_move_done

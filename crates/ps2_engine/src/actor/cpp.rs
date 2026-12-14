@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 19;
+pub const PS2_API_VERSION: u32 = 20;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -428,6 +428,10 @@ pub struct Ps2Api {
     /// Metres; 0 is first person.
     pub camera_set_arm_length: extern "C" fn(Ctx, f32),
     pub camera_arm_length: extern "C" fn(Ctx) -> f32,
+    /// Min, max; radians, down below 0.
+    pub camera_set_view_pitch_limits: extern "C" fn(Ctx, f32, f32),
+    pub camera_view_pitch_min: extern "C" fn(Ctx) -> f32,
+    pub camera_view_pitch_max: extern "C" fn(Ctx) -> f32,
     /// [`DrawMode::index`]; one it doesn't know is left alone.
     pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
     pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
@@ -439,6 +443,10 @@ pub struct Ps2Api {
     /// Direction, scale.
     pub motion_add_input: extern "C" fn(Ctx, Ps2Vec3, f32),
     pub motion_control_rotation: extern "C" fn(Ctx) -> Ps2Quat,
+    /// Radians, right above 0.
+    pub motion_add_yaw_input: extern "C" fn(Ctx, f32),
+    /// Radians, up above 0.
+    pub motion_add_pitch_input: extern "C" fn(Ctx, f32),
     /// Place, within; gives [`MoveResult`] as a number.
     pub nav_move_to: extern "C" fn(Ctx, Ps2Vec3, f32) -> u32,
     /// Goal object, within; gives [`MoveResult`] as a number.
@@ -944,6 +952,15 @@ extern "C" fn api_camera_set_arm_length(ctx: Ctx, metres: f32) {
 extern "C" fn api_camera_arm_length(ctx: Ctx) -> f32 {
     with(ctx, |ctx| ctx.camera().arm_length())
 }
+extern "C" fn api_camera_set_view_pitch_limits(ctx: Ctx, min: f32, max: f32) {
+    with(ctx, |ctx| ctx.camera().set_view_pitch_limits(min, max))
+}
+extern "C" fn api_camera_view_pitch_min(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.camera().view_pitch_min())
+}
+extern "C" fn api_camera_view_pitch_max(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.camera().view_pitch_max())
+}
 
 // screen
 extern "C" fn api_screen_set_draw_mode(ctx: Ctx, mode: u32) {
@@ -978,6 +995,12 @@ extern "C" fn api_motion_add_input(ctx: Ctx, direction: Ps2Vec3, scale: f32) {
 }
 extern "C" fn api_motion_control_rotation(ctx: Ctx) -> Ps2Quat {
     with(ctx, |ctx| ctx.motion().control_rotation().into())
+}
+extern "C" fn api_motion_add_yaw_input(ctx: Ctx, radians: f32) {
+    with(ctx, |ctx| ctx.motion().add_yaw_input(radians))
+}
+extern "C" fn api_motion_add_pitch_input(ctx: Ctx, radians: f32) {
+    with(ctx, |ctx| ctx.motion().add_pitch_input(radians))
 }
 extern "C" fn api_nav_move_to(ctx: Ctx, place: Ps2Vec3, within: f32) -> u32 {
     with(ctx, |ctx| ctx.nav().move_to(place.into(), within) as u32)
@@ -1192,6 +1215,9 @@ static API: Ps2Api = Ps2Api {
     camera_object: api_camera_object,
     camera_set_arm_length: api_camera_set_arm_length,
     camera_arm_length: api_camera_arm_length,
+    camera_set_view_pitch_limits: api_camera_set_view_pitch_limits,
+    camera_view_pitch_min: api_camera_view_pitch_min,
+    camera_view_pitch_max: api_camera_view_pitch_max,
     screen_set_draw_mode: api_screen_set_draw_mode,
     screen_draw_mode: api_screen_draw_mode,
     screen_set_show_flag: api_screen_set_show_flag,
@@ -1199,6 +1225,8 @@ static API: Ps2Api = Ps2Api {
     log_write: api_log_write,
     motion_add_input: api_motion_add_input,
     motion_control_rotation: api_motion_control_rotation,
+    motion_add_yaw_input: api_motion_add_yaw_input,
+    motion_add_pitch_input: api_motion_add_pitch_input,
     nav_move_to: api_nav_move_to,
     nav_move_to_object: api_nav_move_to_object,
     nav_stop: api_nav_stop,
@@ -1745,6 +1773,15 @@ mod tests {
         let ctx = &mut actx as *mut ActorContext as Ctx;
         let turn: Quat = (API.motion_control_rotation)(ctx).into();
         assert!((turn * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_X, 1e-5), "a quarter turn left looks to -X");
+        (API.motion_add_yaw_input)(ctx, std::f32::consts::PI);
+        let turn: Quat = (API.motion_control_rotation)(ctx).into();
+        assert!((turn * Vec3::NEG_Z).abs_diff_eq(Vec3::X, 1e-5), "half a turn right looks to +X");
+        (API.camera_set_view_pitch_limits)(ctx, -0.5, 0.25);
+        assert_eq!(((API.camera_view_pitch_min)(ctx), (API.camera_view_pitch_max)(ctx)), (-0.5, 0.25));
+        (API.motion_add_pitch_input)(ctx, 0.2);
+        (API.motion_add_pitch_input)(ctx, 0.2);
+        let turn: Quat = (API.motion_control_rotation)(ctx).into();
+        assert!(((turn * Vec3::NEG_Z).y - 0.25f32.sin()).abs() < 1e-5, "looks up as far as allowed");
         assert!(!(API.movement_orient_to_movement)(ctx), "the player faces where it looks");
         (API.movement_set_orient_to_movement)(ctx, true);
         assert!((API.movement_orient_to_movement)(ctx));

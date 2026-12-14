@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 19
+#define PS2_API_VERSION 20
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -343,6 +343,13 @@ struct Ps2Api {
        person; below 0 counts as 0. Unreal: USpringArmComponent::TargetArmLength. */
     void (*camera_set_arm_length)(void*, float metres);
     float (*camera_arm_length)(void*);
+    /* How far down and up the player can look, in radians (down below 0),
+       within straight down and up; where they look now is brought within.
+       -89.9 to 89.9 degrees unless set. Unreal: APlayerCameraManager::ViewPitchMin,
+       ViewPitchMax. */
+    void (*camera_set_view_pitch_limits)(void*, float min, float max);
+    float (*camera_view_pitch_min)(void*);
+    float (*camera_view_pitch_max)(void*);
 
     /* How surfaces are drawn (0 lit, 1 unlit, 2 wireframe, 3 lit wireframe,
        4 lighting only, 5 light complexity, 6 collision, 7 vertex colours,
@@ -362,6 +369,12 @@ struct Ps2Api {
     /* Where this pawn looks: its yaw, then its pitch; identity if it isn't a
        pawn. Unreal: GetControlRotation. */
     Ps2Quat (*motion_control_rotation)(void*);
+    /* Turns where this pawn looks right (above 0) or left by `radians`.
+       Unreal: AddControllerYawInput (degrees there). */
+    void (*motion_add_yaw_input)(void*, float radians);
+    /* Turns it up (above 0) or down, within the player's view pitch limits.
+       Unreal: AddControllerPitchInput. */
+    void (*motion_add_pitch_input)(void*, float radians);
     /* Sends this character to a place, until within `within` metres across;
        returns PS2_MOVE_FAILED, PS2_MOVE_AT_GOAL or PS2_MOVE_DONE, and the class's
        on_move_done says how it ended. Unreal: MoveToLocation. */

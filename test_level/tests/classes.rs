@@ -1049,7 +1049,7 @@ fn cpp_characters_jump_turn_and_move_the_view_back() {
     assert!(highest[1] < 0.05, "stop_jumping took it back: {}", highest[1]);
     let mut query = app.world_mut().query::<(&Name, &ps2_engine::level::Tags)>();
     let up = query.iter(app.world()).find(|(n, _)| n.as_str() == "Up").unwrap().1 .0.clone();
-    assert_eq!(up, ["Orients", "FacesLook", "LooksAhead", "Arm"]);
+    assert_eq!(up, ["Orients", "FacesLook", "LooksAhead", "Arm", "PitchLimits"]);
     let mut query = app.world_mut().query::<&PlayerController>();
     assert_eq!(query.single(app.world()).unwrap().arm_length, 2.5);
 }
@@ -1122,6 +1122,65 @@ fn the_player_walks_runs_jumps_and_switches_view_with_its_actions() {
     assert!(facing.abs_diff_eq(Vec3::X, 0.05), "turned to walk back: {facing}");
     tap(&mut app, KeyCode::KeyV);
     assert_eq!((controller(&app), orients(&app)), (0.0, false), "first person again");
+}
+
+/// The Apartment's PlayerCharacter turns the view with its "Look", bound to the
+/// mouse's movement: as much as the engine turned it before (0.0025 radians a
+/// pixel, up and down to 1.45), and not while the cursor is the widgets'.
+#[test]
+fn the_player_looks_with_the_mouse_through_its_action() {
+    use bevy::input::mouse::MouseMotion;
+    use ps2_engine::player::{set_input_mode, InputMode};
+    let mut app = app(&[floor(), player(Vec3::ZERO)]);
+    let player = {
+        let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
+        query.single(app.world()).unwrap()
+    };
+    let look = |app: &App| {
+        let pawn = app.world().get::<Pawn>(player).unwrap();
+        (pawn.yaw, pawn.pitch)
+    };
+    let mouse = |app: &mut App, x: f32, y: f32| {
+        app.world_mut().send_event(MouseMotion { delta: Vec2::new(x, y) });
+        app.update();
+    };
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5;
+    let controller = app.world().get::<PlayerController>(player).unwrap();
+    assert_eq!((controller.view_pitch_min, controller.view_pitch_max), (-1.45, 1.45), "its pitch limits");
+
+    mouse(&mut app, 100.0, 0.0);
+    assert!(near(look(&app), (-0.25, 0.0)), "the mouse right turns right: {:?}", look(&app));
+    mouse(&mut app, 0.0, -100.0);
+    assert!(near(look(&app), (-0.25, 0.25)), "the mouse away looks up: {:?}", look(&app));
+    for _ in 0..10 {
+        mouse(&mut app, 0.0, -150.0);
+    }
+    assert!(near(look(&app), (-0.25, 1.45)), "no further than its limit: {:?}", look(&app));
+    let facing = *app.world().get::<Transform>(player).unwrap().forward();
+    assert!(facing.abs_diff_eq(Vec3::new(0.25f32.sin(), 0.0, -0.25f32.cos()), 0.02), "the body turned too: {facing}");
+
+    // The cursor out for widgets: the mouse works them, not the view.
+    set_input_mode(app.world_mut(), InputMode::GameAndWidgets);
+    app.update();
+    mouse(&mut app, 100.0, 100.0);
+    assert!(near(look(&app), (-0.25, 1.45)), "still: {:?}", look(&app));
+    set_input_mode(app.world_mut(), InputMode::Game);
+    app.update();
+    mouse(&mut app, 0.0, 100.0);
+    assert!(near(look(&app), (-0.25, 1.2)), "the game's again: {:?}", look(&app));
+
+    // Inverted, the mouse away looks down.
+    let fields = [("invert_look", "true"), ("look_sensitivity", "0.001")];
+    let inverted = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player).with_actor(actor("PlayerCharacter", &fields));
+    let mut app = self::app(&[floor(), inverted]);
+    let player = {
+        let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
+        query.single(app.world()).unwrap()
+    };
+    app.world_mut().send_event(MouseMotion { delta: Vec2::new(0.0, -100.0) });
+    app.update();
+    let pitch = app.world().get::<Pawn>(player).unwrap().pitch;
+    assert!((pitch + 0.1).abs() < 1e-5, "inverted: {pitch}");
 }
 
 #[test]

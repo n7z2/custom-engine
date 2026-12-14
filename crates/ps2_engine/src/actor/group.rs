@@ -16,7 +16,7 @@ use crate::{
     character::{Character, Pawn},
     level::{clean_tags, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
     input_actions::{ActionState, InputActions, InputKey},
-    player::{InputMode, PlayerCamera, PlayerController, PlayerInput},
+    player::{InputMode, PlayerCamera, PlayerController, PlayerInput, VIEW_PITCH_LIMIT},
     render::{
         draw_mode::{DrawMode, ShowFlag, ShowFlags},
         vhs::{Vhs, VhsLook},
@@ -117,8 +117,8 @@ impl InputGroup<'_, '_> {
         crate::input_actions::game_reads_keys(self.ctx.ecs)
     }
 
-    /// Who gets the player's mouse and keys: [`InputMode::Game`] (the mouse turns
-    /// the view, as play starts), [`InputMode::GameAndWidgets`] (the mouse works
+    /// Who gets the player's mouse and keys: [`InputMode::Game`] (the mouse is
+    /// captured for the game, as play starts), [`InputMode::GameAndWidgets`] (the mouse works
     /// widgets, the keys are the game's) or [`InputMode::Widgets`] (the mouse
     /// works widgets, the game reads no keys), for a menu. The mouse is freed or
     /// taken from the next frame; keys held now count as up until pressed again
@@ -935,13 +935,48 @@ impl MotionGroup<'_, '_> {
         }
     }
 
-    /// Where this pawn looks: turned by its yaw, then its pitch (no roll). The
-    /// player's is turned by the mouse; to walk where the view faces, flatten
+    /// Where this pawn looks: turned by its yaw, then its pitch (no roll),
+    /// turned with [`add_yaw_input`](Self::add_yaw_input) and
+    /// [`add_pitch_input`](Self::add_pitch_input); to walk where the view faces, flatten
     /// its `forward` and pass that to [`add_input`](Self::add_input). Identity
     /// if it isn't a pawn. Unreal: `APawn::GetControlRotation`.
     pub fn control_rotation(self) -> Quat {
         let me = self.ctx.entity;
         self.ctx.get::<Pawn>(me).map_or(Quat::IDENTITY, |p| Quat::from_euler(EulerRot::YXZ, p.yaw, p.pitch, 0.0))
+    }
+
+    /// Turns where this pawn looks sideways by `radians`, right for more than
+    /// 0, from now on (inputs in one frame add up; a mouse's movement scaled by
+    /// a sensitivity, or a stick's times `dt`). Nothing if it isn't a pawn.
+    /// Unreal: `APawn::AddControllerYawInput` (in degrees there).
+    pub fn add_yaw_input(self, radians: f32) {
+        let me = self.ctx.entity;
+        if !radians.is_finite() {
+            return;
+        }
+        if let Some(mut pawn) = self.ctx.get_mut::<Pawn>(me) {
+            pawn.yaw -= radians;
+        }
+    }
+
+    /// Turns where this pawn looks up (more than 0) or down by `radians`, kept
+    /// within the player's view pitch limits
+    /// ([`CameraGroup::set_view_pitch_limits`]);
+    /// another pawn's stop just short of straight up and down. Nothing if it
+    /// isn't a pawn. Unreal: `APawn::AddControllerPitchInput`, limited by
+    /// `APlayerCameraManager::ViewPitchMin` / `ViewPitchMax`.
+    pub fn add_pitch_input(self, radians: f32) {
+        let me = self.ctx.entity;
+        if !radians.is_finite() {
+            return;
+        }
+        let (min, max) = self
+            .ctx
+            .get::<PlayerController>(me)
+            .map_or((-VIEW_PITCH_LIMIT, VIEW_PITCH_LIMIT), |p| (p.view_pitch_min, p.view_pitch_max));
+        if let Some(mut pawn) = self.ctx.get_mut::<Pawn>(me) {
+            pawn.pitch = (pawn.pitch + radians).clamp(min, max);
+        }
     }
 }
 

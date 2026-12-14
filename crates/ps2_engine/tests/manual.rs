@@ -298,7 +298,7 @@ impl Example {
         }
         if let Some(player) = ctx.world().player_pawn() {
             if let Some(mut controller) = ctx.components().get_mut::<PlayerController>(player) {
-                controller.mouse_sensitivity = 0.002;
+                controller.arm_length = 0.0;
             }
         }
     }
@@ -775,7 +775,8 @@ impl Actor for UseAndMove {
 }
 
 /// Characters.md, the player's controls; ActorContext.md: motion.control_rotation,
-/// movement.jump, set_orient_to_movement, camera.set_arm_length.
+/// add_yaw_input, add_pitch_input, camera.set_view_pitch_limits, movement.jump,
+/// set_orient_to_movement, camera.set_arm_length; a mouse axis bound to "Look".
 #[derive(Component, Serialize, Deserialize)]
 #[serde(default)]
 #[require(Character)]
@@ -783,18 +784,24 @@ struct PlayerControls {
     walk_speed: f32,
     run_speed: f32,
     arm_length: f32,
+    look_sensitivity: f32,
+    invert_look: bool,
     #[serde(skip)]
     third_person: bool,
 }
 
 impl Default for PlayerControls {
     fn default() -> Self {
-        Self { walk_speed: 4.0, run_speed: 8.0, arm_length: 4.5, third_person: false }
+        Self { walk_speed: 4.0, run_speed: 8.0, arm_length: 4.5, look_sensitivity: 0.0025, invert_look: false, third_person: false }
     }
 }
 
 impl Actor for PlayerControls {
     fn on_begin(&mut self, ctx: &mut ActorContext) {
+        // The mouse's movement times the sensitivity; inverted, its y the other way.
+        let up = if self.invert_look { -self.look_sensitivity } else { self.look_sensitivity };
+        ctx.input().bind_key("Player", "Look", MouseAxis::XY, Vec3::new(self.look_sensitivity, up, 0.0));
+        ctx.camera().set_view_pitch_limits(-1.45, 1.45);
         ctx.input().bind_key("Player", "Move", KeyCode::KeyW, Vec3::Y);
         ctx.input().bind_key("Player", "Move", KeyCode::KeyS, Vec3::NEG_Y);
         ctx.input().bind_key("Player", "Move", KeyCode::KeyD, Vec3::X);
@@ -809,6 +816,10 @@ impl Actor for PlayerControls {
     }
 
     fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        // motion.add_yaw_input, add_pitch_input: the mouse turns the view.
+        let turn = ctx.input().action_value("Look");
+        ctx.motion().add_yaw_input(turn.x);
+        ctx.motion().add_pitch_input(turn.y);
         // motion.control_rotation: walk the way the view faces, kept level.
         let wish = ctx.input().action_value("Move");
         let look = ctx.motion().control_rotation();
@@ -845,6 +856,13 @@ fn the_player_controls_example_works() {
     let player = spawn_object(app.world_mut(), &data);
     run(&mut app, 0.3);
     let at = |app: &App| app.world().get::<Transform>(player).unwrap().translation;
+
+    // The mouse right a hundred pixels and away: a quarter radian right and up.
+    app.world_mut().send_event(bevy::input::mouse::MouseMotion { delta: Vec2::new(100.0, -100.0) });
+    app.update();
+    let pawn = app.world().get::<Pawn>(player).unwrap();
+    assert!((pawn.yaw + 0.25).abs() < 1e-5 && (pawn.pitch - 0.25).abs() < 1e-5, "looked: {} {}", pawn.yaw, pawn.pitch);
+    app.world_mut().get_mut::<Pawn>(player).unwrap().yaw = 0.0;
 
     key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
     run(&mut app, 1.0);

@@ -172,7 +172,8 @@ example there).
 ### Input actions and mapping contexts
 
 Instead of reading keys, game code can name what the player does (`"Use"`, `"Jump"`,
-`"Move"`), bind keys and mouse buttons to it, and read the action. The code reading
+`"Move"`, `"Look"`), bind keys, mouse buttons and the mouse's movement to it, and read
+the action. The code reading
 `"Use"` stays the same when its key changes, so keys can be rebound while playing
 (an options menu). Bindings live in **mapping contexts**, named sets that are turned
 on and off with a priority (the game's keys; a vehicle's; a menu's over them).
@@ -181,13 +182,26 @@ engine binds nothing itself. Unreal: Enhanced Input (Input Actions, Input Mappin
 Contexts, the Enhanced Input local player subsystem). Unity: the Input System's
 actions and action maps.
 
-A key is an `InputKey`: a `KeyCode` or a `MouseButton` (`KeyCode::KeyE.into()`;
-the functions take either). In C++ a key is its name, as for
+A key is an `InputKey`: a `KeyCode`, a `MouseButton` or a `MouseAxis`
+(`KeyCode::KeyE.into()`; the functions take any). In C++ a key is its name, as for
 [is_down](#inputis_down), plus `"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`,
-`"MouseBack"`, `"MouseForward"`, and `"RightShift"`, `"RightCtrl"`, `"RightAlt"`;
-`InputKey::from_name` and `name()` go between the two in Rust (`name()` of a key
-without such a name, on the number pad say, is Bevy's, which `from_name` doesn't
-read).
+`"MouseBack"`, `"MouseForward"`, `"MouseX"`, `"MouseY"`, `"MouseXY"`, and
+`"RightShift"`, `"RightCtrl"`, `"RightAlt"`; `InputKey::from_name` and `name()` go
+between the two in Rust (`name()` of a key without such a name, on the number pad
+say, is Bevy's, which `from_name` doesn't read).
+
+A **mouse axis** is how far the mouse moved this frame, in pixels, **up and right
++** (as Unreal's; the screen's y goes the other way): `MouseAxis::X` (`"MouseX"`)
+across, `MouseAxis::Y` (`"MouseY"`) up and down, `MouseAxis::XY` (`"MouseXY"`)
+both. It isn't held like a key: every frame the mouse moves it gives its action
+that much (times the binding's `value`, see [bind_key](#inputbind_key)), and
+nothing while it's still. The engine doesn't turn the view with the mouse itself:
+a game binds an action such as `"Look"` to `MouseXY` and turns the view with
+[`motion.add_yaw_input` / `add_pitch_input`](#motionadd_yaw_input-add_pitch_input).
+The axes are zero while the mouse isn't the game's: freed with Esc, in the input
+modes `GameAndWidgets` and `Widgets` (the cursor works widgets), and while a text
+box has the keys. Unreal: the keys `Mouse X`, `Mouse Y` and `Mouse XY 2D-Axis`
+(`EKeys::MouseX`, `MouseY`, `Mouse2D`).
 
 ### input.bind_key
 
@@ -200,6 +214,10 @@ ctx.input().unbind_action(context: &str, action: &str)
 `bind_key` binds `key` to `action` in the mapping context `context` (made if it isn't
 there yet). While the key is held, the action's value gets `value` added: `Vec3::X`
 for a plain button, a direction for movement keys (W `-Z`, S `Z`, A `-X`, D `X`).
+A [mouse axis](#input-actions-and-mapping-contexts) gives `value` times how far it
+moved; `MouseXY` gives its x times `value.x` and its y times `value.y`, so bind it
+with both (`Vec3::new(0.0025, 0.0025, 0.0)`: a sensitivity, Unreal's Scalar
+modifier; a negative y inverts it, Negate).
 Several keys of one action add up (Unreal's default for one action held through
 several keys takes the biggest instead). Bound again, the key's value changes. Nothing
 happens until the context is on ([add_context](#inputadd_context)).
@@ -209,8 +227,8 @@ happens until the context is on ([add_context](#inputadd_context)).
 then `bind_key`; an action held while its key is taken away goes up
 ([action_completed](#inputaction_value)).
 
-In C++ `input.bind_key("Game", "Use", "E")` (the value is `{1, 0, 0}` if left out;
-false for a key name it doesn't know), `input.unbind_key(context, action, key)`,
+In C++ `input.bind_key("Game", "Use", "E")` (the value is `{1, 0, 0}` if left out,
+which for `"MouseXY"` keeps only its x; false for a key name it doesn't know), `input.unbind_key(context, action, key)`,
 `input.unbind_action(context, action)`.
 
 **Example**: the keys of a game's own context, turned on as play starts.
@@ -1820,6 +1838,32 @@ if ctx.input().action_started("View") {
 `USpringArmComponent::TargetArmLength` (with `bDoCollisionTest`), on the
 character's camera boom
 
+### camera.view_pitch_min, view_pitch_max, set_view_pitch_limits
+
+**Syntax**
+```rust
+ctx.camera().view_pitch_min() -> f32
+ctx.camera().view_pitch_max() -> f32
+ctx.camera().set_view_pitch_limits(min: f32, max: f32)
+```
+How far down (`min`, below 0) and up (`max`) the player can look, in radians:
+where [`motion.add_pitch_input`](#motionadd_yaw_input-add_pitch_input) stops. Just
+short of straight down and up (-89.9° to 89.9°, as Unreal's) unless set. Kept
+within straight down and up, the lower of the two taken as `min`; where the player
+looks now is brought within them. They stay until changed, so set them in the
+player's `on_begin`. Nothing (and 0 read back) if there's no player; a NaN is left
+out. In C++ the same names.
+
+**Example**: no looking at the ceiling or the floor straight on.
+```rust
+fn on_begin(&mut self, ctx: &mut ActorContext) {
+    ctx.camera().set_view_pitch_limits(-1.45, 1.45); // about 83° down and up
+}
+```
+
+**Unity:** a clamp in your own look script (the Starter Assets' `BottomClamp`,
+`TopClamp`) · **Unreal:** `APlayerCameraManager::ViewPitchMin`, `ViewPitchMax`
+
 ---
 
 ## screen
@@ -1959,8 +2003,9 @@ if ctx.input().is_down(KeyCode::ArrowUp) {
 ```rust
 ctx.motion().control_rotation() -> Quat
 ```
-Where this pawn looks: turned by its yaw, then its pitch, no roll. The player's
-is turned by the mouse; a character's starts as its object faces. To walk where
+Where this pawn looks: turned by its yaw, then its pitch, no roll, turned with
+[`add_yaw_input` / `add_pitch_input`](#motionadd_yaw_input-add_pitch_input) (the
+player's by the game's look action); a character's starts as its object faces. To walk where
 the view faces, take its `* Vec3::NEG_Z` (ahead) and `* Vec3::X` (right), keep
 them level and give them to [`motion.add_input`](#motionadd_input). Identity if
 it isn't a pawn.
@@ -1978,6 +2023,45 @@ ctx.motion().add_input(right, wish.x);
 
 **Unity:** the camera's `transform.rotation` · **Unreal:** `APawn::GetControlRotation`
 (`AController::GetControlRotation`)
+
+### motion.add_yaw_input, add_pitch_input
+
+**Syntax**
+```rust
+ctx.motion().add_yaw_input(radians: f32)
+ctx.motion().add_pitch_input(radians: f32)
+```
+Turn where this pawn looks ([`control_rotation`](#motioncontrol_rotation)): yaw
+**right** for more than 0, pitch **up** for more than 0, in radians, at once
+(several in one frame add up). The pitch stops at the player's
+[view pitch limits](#cameraview_pitch_min-view_pitch_max-set_view_pitch_limits)
+(another pawn's just short of straight up and down). A first person player's body
+turns with the yaw. Nothing if it isn't a pawn, or for a number that isn't finite.
+
+The engine doesn't turn the player's view itself: the game binds an action to the
+mouse's movement ([`"MouseXY"`](#input-actions-and-mapping-contexts)) with its
+sensitivity as the value and gives the action's value to these each frame, as
+Unreal's templates do with `IA_Look`. A gamepad stick's value would be scaled by
+`dt` first (degrees a second), the mouse's isn't (it's already this frame's).
+
+**Example**
+```rust
+fn on_begin(&mut self, ctx: &mut ActorContext) {
+    // 0.0025 radians a pixel; a negative y would invert it.
+    ctx.input().bind_key("Player", "Look", MouseAxis::XY, Vec3::new(0.0025, 0.0025, 0.0));
+    ctx.input().add_context("Player", 0, true);
+}
+
+fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+    let turn = ctx.input().action_value("Look");
+    ctx.motion().add_yaw_input(turn.x);
+    ctx.motion().add_pitch_input(turn.y);
+}
+```
+
+**Unity:** rotating the camera's target by `Look` in your own script (the Starter
+Assets' `CameraRotation`) · **Unreal:** `APawn::AddControllerYawInput`,
+`AddControllerPitchInput` (degrees there)
 
 ---
 
@@ -2170,7 +2254,7 @@ Whether this character turns to face the way it walks (at its `turn_speed`).
 Off, it faces the way it looks, its
 [`motion.control_rotation`](#motioncontrol_rotation)'s yaw. On for characters
 as they start, so a monster faces where it goes; off for the player, who faces
-where the mouse turns them. A third person view turns it on. `false`, and
+where they look (turned by the game's look action). A third person view turns it on. `false`, and
 nothing set, if it isn't a character.
 
 **Example**

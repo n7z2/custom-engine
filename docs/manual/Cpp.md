@@ -108,7 +108,7 @@ logged); don't call them from the constructor.
 | `self` | this actor's object (`ps2::Entity`) |
 | `input.is_down("E")`, `input.just_pressed("1")` | keys by the name on them: `"A"`–`"Z"`, `"0"`–`"9"`, `"Space"`, `"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"Shift"`, `"Ctrl"`, `"Alt"`, `"RightShift"`, `"RightCtrl"`, `"RightAlt"`, `"Up"`, `"Down"`, `"Left"`, `"Right"`, `"F1"`–`"F12"` |
 | `input.set_mode(ps2::InputMode::Widgets)`, `input.mode()`, `input.set_mouse_cursor_visible(true)`, `input.is_mouse_cursor_visible()`, `input.release_held_keys()` | who gets the mouse and keys (`Game`, `GameAndWidgets`, `Widgets`), the cursor while the mouse is free, held keys up until pressed again. See [set_mode](ActorContext.md#inputset_mode) |
-| `input.bind_key("Game", "Use", "E")`, `input.bind_key("Game", "Move", "W", {0, 0, -1})`, `input.unbind_key(context, action, key)`, `input.unbind_action(context, action)` | binds a key (by name, or `"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`) to an input action in a mapping context, giving the value while held (`{1, 0, 0}` if left out); false for a key it doesn't know; takes keys off. See [bind_key](ActorContext.md#inputbind_key) |
+| `input.bind_key("Game", "Use", "E")`, `input.bind_key("Game", "Move", "W", {0, 0, -1})`, `input.unbind_key(context, action, key)`, `input.unbind_action(context, action)` | binds a key (by name, or `"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`, or the mouse's movement `"MouseX"`, `"MouseY"`, `"MouseXY"`) to an input action in a mapping context, giving the value while held (`{1, 0, 0}` if left out; a mouse axis gives it times how far it moved, `"MouseXY"` x and y each, so give it `{s, s, 0}`); false for a key it doesn't know; takes keys off. See [bind_key](ActorContext.md#inputbind_key) |
 | `input.add_context("Game", 0)`, `input.add_context("Menu", 1, false)`, `input.remove_context(context)`, `input.has_context(context)` | a mapping context on, with a priority (0 if left out; its keys aren't lower ones') and whether a key held now waits to be pressed again before it counts there (`true` if left out), or off. See [add_context](ActorContext.md#inputadd_context) |
 | `input.action_value("Move")` (`ps2::Vec3`), `input.is_action_down("Use")`, `input.action_started("Use")`, `input.action_completed("Use")`, `input.keys_for_action("Use")` (`std::vector<std::string>`) | the action this frame: its held keys' values added up, held, went down, went up; the names of its keys now. See [action_value](ActorContext.md#inputaction_value) |
 | `events.send(e, "name")` | `on_event` of another actor, next frame |
@@ -148,6 +148,7 @@ logged); don't call them from the constructor.
 | `camera.view_point()` | where the player's view is and the way it faces (`.forward()`) |
 | `camera.object()` | the player's camera, to attach things to |
 | `camera.set_arm_length(4.5f)`, `camera.arm_length()` | how far behind the player's eyes the view is, in metres: 0 is first person (Unreal `USpringArmComponent::TargetArmLength`) |
+| `camera.set_view_pitch_limits(-1.45f, 1.45f)`, `camera.view_pitch_min()`, `camera.view_pitch_max()` | how far down and up the player can look, in radians (Unreal `APlayerCameraManager::ViewPitchMin` / `ViewPitchMax`) |
 | `screen.set_draw_mode(ps2::DrawMode::Wireframe)`, `screen.draw_mode()` | how surfaces are drawn, until Play stops |
 | `screen.set_show_flag(ps2::ShowFlag::Fog, false)`, `screen.show_flag(flag)` | fog, sky or particles drawn or not, until Play stops |
 | `log.info(text)`, `log.warning(text)`, `log.error(text)` | a message in the log, with the actor's name |
@@ -167,7 +168,8 @@ logged); don't call them from the constructor.
 | C++ | What it does |
 |---|---|
 | `motion.add_input(direction)`, `motion.add_input(direction, 0.5f)` | moves this frame that way, at full (or part) speed; call it every frame |
-| `motion.control_rotation()` | where it looks (the player's, turned by the mouse), a `ps2::Quat`: `look * ps2::Vec3(0, 0, -1)` is ahead (Unreal `GetControlRotation`) |
+| `motion.control_rotation()` | where it looks, a `ps2::Quat`: `look * ps2::Vec3(0, 0, -1)` is ahead (Unreal `GetControlRotation`) |
+| `motion.add_yaw_input(0.01f)`, `motion.add_pitch_input(0.01f)` | turns where it looks right / up by radians (less than 0: left / down), the pitch within the view pitch limits; from an action bound to `"MouseXY"` (Unreal `AddControllerYawInput` / `AddControllerPitchInput`) |
 | `sight.has_line_to(e)` | nothing solid between its eyes and `e`'s eyes (or else `e`'s middle), leaving out the two; whichever way it faces |
 | `sight.has_line_from(place, e)` | the same from `place`, such as `camera.view_point().translation` |
 

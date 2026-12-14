@@ -4,7 +4,8 @@
 // - "Orients" (a character turns to face the way it walks as it starts), then
 //   "FacesLook" once set_orient_to_movement(false) took;
 // - "LooksAhead" (its control rotation is its object's turn: -z ahead), "Arm"
-//   (the player's view put `arm` metres back reads back so).
+//   (the player's view put `arm` metres back reads back so), "PitchLimits"
+//   (the player's view pitch limits set read back so).
 // Once it has stood for a moment it jumps, and takes the jump back with
 // stop_jumping if `cancel`.
 #include <ps2/actor.hpp>
@@ -29,6 +30,8 @@ public:
         if (std::abs(ahead.z + 1.0f) < 1e-4f) tags.add(self, "LooksAhead");
         camera.set_arm_length(arm);
         if (camera.arm_length() == arm) tags.add(self, "Arm");
+        camera.set_view_pitch_limits(-0.5f, 0.75f);
+        if (camera.view_pitch_min() == -0.5f && camera.view_pitch_max() == 0.75f) tags.add(self, "PitchLimits");
         jumped = false;
         waited = 0.0f;
     }

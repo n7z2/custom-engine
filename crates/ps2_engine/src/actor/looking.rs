@@ -210,6 +210,41 @@ impl CameraGroup<'_, '_> {
             player.arm_length = if metres.is_nan() { 0.0 } else { metres.max(0.0) };
         }
     }
+
+    /// How far down the player can look, in radians below level (less than 0):
+    /// where [`motion.add_pitch_input`](super::group::MotionGroup::add_pitch_input)
+    /// stops. Just short of straight down (-89.9°) unless set; 0 if there's no
+    /// player. Unreal: `APlayerCameraManager::ViewPitchMin`.
+    pub fn view_pitch_min(self) -> f32 {
+        self.player_controller(|p| p.view_pitch_min)
+    }
+
+    /// How far up the player can look, in radians: just short of straight up
+    /// (89.9°) unless set; 0 if there's no player. Unreal:
+    /// `APlayerCameraManager::ViewPitchMax`.
+    pub fn view_pitch_max(self) -> f32 {
+        self.player_controller(|p| p.view_pitch_max)
+    }
+
+    /// Lets the player look from `min` to `max` radians (down is less than 0),
+    /// kept within straight down and up, the lower taken as `min`; where they
+    /// look now is brought within them. It stays until changed. Nothing if
+    /// there's no player, or for NaN. Unreal: setting `ViewPitchMin` and
+    /// `ViewPitchMax` on the player camera manager.
+    pub fn set_view_pitch_limits(self, min: f32, max: f32) {
+        let world = &mut *self.ctx.ecs;
+        let mut players = world.query::<(&mut PlayerController, &mut Pawn)>();
+        if let Some((mut player, mut pawn)) = players.iter_mut(world).next() {
+            player.set_view_pitch_limits(min, max);
+            pawn.pitch = pawn.pitch.clamp(player.view_pitch_min, player.view_pitch_max);
+        }
+    }
+
+    fn player_controller(self, read: impl FnOnce(&PlayerController) -> f32) -> f32 {
+        let world = &mut *self.ctx.ecs;
+        let mut players = world.query::<&PlayerController>();
+        players.iter(world).next().map_or(0.0, read)
+    }
 }
 
 #[cfg(test)]
@@ -255,6 +290,53 @@ mod tests {
         assert!((back.distance - 3.5).abs() < 0.01 && back.normal.abs_diff_eq(Vec3::NEG_Z, 0.01), "{back:?}");
         ctx.world().despawn(near);
         assert_eq!(ctx.physics().cast_ray(from, ahead(10.0), &[]).map(|h| h.object), Some(far), "destroyed");
+    }
+
+    #[test]
+    fn yaw_and_pitch_inputs_turn_the_view_within_its_pitch_limits() {
+        use std::f32::consts::FRAC_PI_2;
+        let mut app = test_app(60.0);
+        let player = spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+        let other = spawn_object(app.world_mut(), &LevelObjectData::new("Other", Transform::IDENTITY, ObjectKind::Mannequin));
+        app.world_mut().entity_mut(other).insert(Pawn::default());
+        let lamp = spawn_object(app.world_mut(), &boxed("Lamp", Vec3::Y, &[]));
+        run(&mut app, 0.1);
+        let ahead = |app: &mut App, who: Entity| {
+            let mut ctx = ActorContext { ecs: app.world_mut(), entity: who };
+            ctx.motion().control_rotation() * Vec3::NEG_Z
+        };
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: player };
+        assert!((ctx.camera().view_pitch_max() - 89.9f32.to_radians()).abs() < 1e-6, "Unreal's limits unless set");
+        assert_eq!(ctx.camera().view_pitch_min(), -ctx.camera().view_pitch_max());
+        ctx.motion().add_yaw_input(FRAC_PI_2 / 2.0);
+        ctx.motion().add_yaw_input(FRAC_PI_2 / 2.0);
+        assert!(ahead(&mut app, player).abs_diff_eq(Vec3::X, 1e-5), "a quarter turn right, the inputs added up");
+
+        // Up and down, within the limits set.
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: player };
+        ctx.motion().add_pitch_input(0.3);
+        assert!((ctx.get::<Pawn>(player).unwrap().pitch - 0.3).abs() < 1e-6, "more than 0 looks up");
+        ctx.camera().set_view_pitch_limits(0.2, -1.0);
+        assert_eq!((ctx.camera().view_pitch_min(), ctx.camera().view_pitch_max()), (-1.0, 0.2), "the lower first");
+        assert_eq!(ctx.get::<Pawn>(player).unwrap().pitch, 0.2, "brought within them");
+        ctx.motion().add_pitch_input(-5.0);
+        assert_eq!(ctx.get::<Pawn>(player).unwrap().pitch, -1.0);
+        ctx.camera().set_view_pitch_limits(-3.0, f32::NAN);
+        assert_eq!(ctx.camera().view_pitch_min(), -1.0, "NaN left out");
+        ctx.camera().set_view_pitch_limits(-3.0, 3.0);
+        assert_eq!((ctx.camera().view_pitch_min(), ctx.camera().view_pitch_max()), (-FRAC_PI_2, FRAC_PI_2), "at most straight");
+        ctx.motion().add_yaw_input(f32::NAN);
+        ctx.motion().add_pitch_input(f32::INFINITY);
+        assert!(ahead(&mut app, player).is_finite());
+
+        // Another pawn stops just short of straight up; not a pawn, nothing.
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: other };
+        ctx.motion().add_pitch_input(4.0);
+        assert!((ctx.get::<Pawn>(other).unwrap().pitch - 89.9f32.to_radians()).abs() < 1e-6);
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: lamp };
+        ctx.motion().add_yaw_input(1.0);
+        ctx.motion().add_pitch_input(1.0);
+        assert_eq!(ctx.motion().control_rotation(), Quat::IDENTITY);
     }
 
     #[test]

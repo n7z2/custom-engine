@@ -223,7 +223,7 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
 | Ctrl+D / Delete / F2 | duplicate / delete / rename |
 | Build > Build Lighting Only (Ctrl+Shift+;) | bake the light of Baked lights on Static objects. Tools > Sound Volumes: the volume of each sound group |
-| ▶ Play (Alt+P) | the main toolbar's: play in the editor viewport (its ⋮ menu: the play mode, Selected Viewport). Ctrl+S or the toolbar's disk saves the level. WASD, Shift run, Space jump, **E** use, **F** flashlight, mouse, **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
+| ▶ Play (Alt+P) | the main toolbar's: play in the editor viewport (its ⋮ menu: the play mode, Selected Viewport). Ctrl+S or the toolbar's disk saves the level. WASD, Shift run, Space jump, **E** use, **F** flashlight, mouse look (the Apartment's `PlayerCharacter`), **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 
 ## Long-term plan

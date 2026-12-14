@@ -4,8 +4,8 @@
 //!   Game code fills it: the player's class from its input actions and a
 //!   monster's `on_tick` with `ctx.motion().add_input` and
 //!   `ctx.movement().jump()`, or a move from `ctx.nav().move_to`
-//!   ([`crate::nav`]); the [`crate::player::PlayerController`] turns the
-//!   player's look with the mouse.
+//!   ([`crate::nav`]); game code turns the player's look with
+//!   `ctx.motion().add_yaw_input` / `add_pitch_input`.
 //! * [`Character`]: a pawn that walks. A kinematic capsule moved with shape
 //!   casts against the level's colliders (see [`crate::physics`]): slides along
 //!   walls, walks slopes, climbs steps, falls, jumps and pushes props.

@@ -1,7 +1,9 @@
 //! The player: its view (the camera on a boom from its eyes: first person at
-//! length 0) and the mouse turning it. Put [`PlayerController`] on an entity to
-//! control it; walking itself is done by its [`Character`], told where by game
-//! code (the engine reads no movement keys: rule 13).
+//! length 0) and the mouse taken for the game. Put [`PlayerController`] on an
+//! entity to control it; walking itself is done by its [`Character`], and where
+//! it looks is turned by game code (`motion.add_yaw_input`, from an input action
+//! bound to the mouse's movement): the engine reads no movement keys and doesn't
+//! turn the view itself (rule 13).
 //!
 //! Who gets the mouse and keys, the game or widgets, is the [`PlayerInput`]'s
 //! [`InputMode`] (Unreal: `APlayerController::SetInputMode`, `bShowMouseCursor`).
@@ -25,7 +27,7 @@ use crate::{
     character::{Character, Pawn},
     flashlight::Flashlight,
     shadows::Effect,
-    widget::{text_box_has_keys, TextBoxKeys, WidgetSet},
+    widget::{text_box_has_keys, WidgetSet},
     EngineMode,
 };
 
@@ -70,10 +72,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(OnExit(EngineMode::Playing), (reset_input_mode, release_mouse).chain())
             .add_systems(
                 Update,
-                (
-                    player_look.in_set(PlaySet::Input).before(crate::widget::WidgetSet::Controls),
-                    player_camera.in_set(PlaySet::Camera),
-                ),
+                player_camera.in_set(PlaySet::Camera),
             );
     }
 }
@@ -91,14 +90,23 @@ pub struct PlayerController {
     /// something's in the way: 0 is first person, more is third person.
     /// `ctx.camera().set_arm_length`. Unreal: `USpringArmComponent::TargetArmLength`.
     pub arm_length: f32,
-    pub mouse_sensitivity: f32,
+    /// How far down and up the player can look, in radians: what
+    /// `motion.add_pitch_input` stops at. `ctx.camera().set_view_pitch_limits`.
+    /// Unreal: `APlayerCameraManager::ViewPitchMin`, `ViewPitchMax`.
+    pub view_pitch_min: f32,
+    pub view_pitch_max: f32,
 }
+
+/// How far down and up a pawn can look unless told otherwise: just short of
+/// straight, as Unreal's camera manager (-89.9° to 89.9°).
+pub const VIEW_PITCH_LIMIT: f32 = 89.9 * std::f32::consts::PI / 180.0;
 
 impl Default for PlayerController {
     fn default() -> Self {
         Self {
             arm_length: 0.0,
-            mouse_sensitivity: 0.0025,
+            view_pitch_min: -VIEW_PITCH_LIMIT,
+            view_pitch_max: VIEW_PITCH_LIMIT,
         }
     }
 }
@@ -107,6 +115,18 @@ impl PlayerController {
     /// The view is at the eyes: no arm.
     pub fn first_person(&self) -> bool {
         self.arm_length <= 0.0
+    }
+
+    /// Sets the pitch limits: kept within straight down and up, the lower
+    /// first; NaN is left out.
+    pub fn set_view_pitch_limits(&mut self, min: f32, max: f32) {
+        if min.is_nan() || max.is_nan() {
+            return;
+        }
+        let straight = std::f32::consts::FRAC_PI_2;
+        let (min, max) = (min.min(max), min.max(max));
+        self.view_pitch_min = min.clamp(-straight, straight);
+        self.view_pitch_max = max.clamp(-straight, straight);
     }
 }
 
@@ -130,8 +150,9 @@ pub fn sanitize_mouse_delta(delta: Vec2) -> Vec2 {
 #[derive(Resource, Default, Clone, Copy, Debug)]
 pub struct LookDelta(pub Vec2);
 
-/// Whether the mouse turns the view while playing. In [`InputMode::Game`] Esc
-/// frees it and a click takes it back; the other modes free it.
+/// Whether the mouse's movement is the game's while playing (its mouse axes,
+/// that turn the view). In [`InputMode::Game`] Esc frees it and a click takes it
+/// back; the other modes free it.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MouseCaptured(pub bool);
 
@@ -139,13 +160,13 @@ pub struct MouseCaptured(pub bool);
 /// `APlayerController::SetInputMode`. In C: `PS2_INPUT_MODE_*`, the same order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub enum InputMode {
-    /// The game: the mouse is taken to turn the view (hidden, kept in the
-    /// window) and the keys are the game's. Esc frees the mouse and a click
+    /// The game: the mouse is taken (hidden, kept in the window), its movement
+    /// is the game's mouse axes, to turn the view with, and the keys are the game's. Esc frees the mouse and a click
     /// takes it back, so you can get out of the window. The mode play starts in.
     /// Unreal: `FInputModeGameOnly`.
     #[default]
     Game,
-    /// Both: the mouse is free to work widgets (it doesn't turn the view) and the
+    /// Both: the mouse is free to work widgets (its axes are still) and the
     /// keys are still the game's. Unreal: `FInputModeGameAndUI`.
     GameAndWidgets,
     /// Widgets only: the mouse is free to work widgets, and the game reads no
@@ -367,25 +388,6 @@ fn release_mouse(
     set_cursor(&mut windows, false, true);
 }
 
-/// The mouse turns where the player looks (moving it to the game's input
-/// actions is roadmap item 18, part 3).
-fn player_look(
-    look: Res<LookDelta>,
-    // While a text box has the keys the view stays still too, as in Unreal's UI input mode.
-    text_box: TextBoxKeys,
-    input: Res<PlayerInput>,
-    mut players: Query<(&PlayerController, &mut Pawn)>,
-) {
-    if text_box.taken() || input.mode == InputMode::Widgets {
-        return;
-    }
-    for (player, mut pawn) in &mut players {
-        let delta = look.0 * player.mouse_sensitivity;
-        pawn.yaw -= delta.x;
-        pawn.pitch = (pawn.pitch - delta.y).clamp(-1.45, 1.45);
-    }
-}
-
 /// Where the player's eyes are and the way they look: in first person, the
 /// view of [`CameraGroup::view_point`](crate::actor::group::CameraGroup::view_point).
 pub(crate) fn eye_ray(transform: &Transform, character: &Character, pawn: &Pawn) -> (Vec3, Dir3) {
@@ -450,8 +452,15 @@ mod tests {
         (app, window, player)
     }
 
-    fn yaw(app: &App, player: Entity) -> f32 {
-        app.world().get::<Pawn>(player).unwrap().yaw
+    /// The game's "Look", bound to the mouse's movement, as a game would.
+    fn bind_look(app: &mut App) {
+        let mut actions = app.world_mut().resource_mut::<crate::input_actions::InputActions>();
+        actions.bind_key("Game", "Look", crate::input_actions::MouseAxis::XY, Vec3::new(1.0, 1.0, 0.0));
+        actions.add_context("Game", 0, true);
+    }
+
+    fn look(app: &App) -> Vec3 {
+        app.world().resource::<crate::input_actions::InputActions>().state("Look").value
     }
 
     fn grab(app: &App, window: Entity) -> CursorGrabMode {
@@ -531,14 +540,15 @@ mod tests {
 
     #[test]
     fn esc_frees_the_mouse_and_a_click_takes_it_back() {
-        let (mut app, window, player) = app();
+        let (mut app, window, _) = app();
+        bind_look(&mut app);
         assert_ne!(grab(&app, window), CursorGrabMode::None);
         key(&mut app, KeyCode::Escape, ButtonState::Pressed);
         app.update();
         assert_eq!(grab(&app, window), CursorGrabMode::None);
         app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
         app.update();
-        assert_eq!(yaw(&app, player), 0.0);
+        assert_eq!(look(&app), Vec3::ZERO);
 
         let click = bevy::input::mouse::MouseButtonInput {
             button: MouseButton::Left,
@@ -550,7 +560,7 @@ mod tests {
         assert_ne!(grab(&app, window), CursorGrabMode::None);
         app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
         app.update();
-        assert!(yaw(&app, player) < -0.1);
+        assert_eq!(look(&app), Vec3::X * 50.0, "the mouse's movement is the game's again");
 
         stop(&mut app);
         assert!(app.world().get::<Window>(window).unwrap().cursor_options.visible);
@@ -574,7 +584,8 @@ mod tests {
 
     #[test]
     fn input_modes_share_the_mouse_and_keys() {
-        let (mut app, window, player) = app();
+        let (mut app, window, _) = app();
+        bind_look(&mut app);
         assert_eq!(app.world().resource::<PlayerInput>().mode, InputMode::Game);
         assert_eq!(cursor(&app, window).1, false);
 
@@ -591,8 +602,9 @@ mod tests {
         assert_eq!(cursor(&app, window), (CursorGrabMode::None, true));
         key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
         app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
+        app.update();
+        assert_eq!(look(&app), Vec3::ZERO, "the mouse turns nothing");
         run(&mut app, 0.3);
-        assert_eq!(yaw(&app, player), 0.0);
         assert!(!crate::input_actions::game_reads_keys(app.world()), "the game reads no keys");
         app.world_mut().resource_mut::<PlayerInput>().show_mouse_cursor = false;
         app.update();
@@ -642,14 +654,18 @@ mod tests {
     }
 
     #[test]
-    fn keys_held_when_typing_ends_stay_up() {
+    fn keys_held_when_typing_ends_stay_up_and_typing_turns_nothing() {
         use crate::widget::{input::ControlKind, WidgetControl, WidgetFocus};
         let (mut app, _, _) = app();
+        bind_look(&mut app);
         let kind = ControlKind::TextBox { look: default(), typed: Entity::PLACEHOLDER, hint: Entity::PLACEHOLDER };
         let control = WidgetControl { widget: Entity::PLACEHOLDER, hovered: false, held: false, kind };
         let text_box = app.world_mut().spawn(control).id();
         app.world_mut().insert_resource(WidgetFocus(Some(text_box)));
         app.update();
+        app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
+        app.update();
+        assert_eq!(look(&app), Vec3::ZERO, "the view stays still while typing");
         // The W of a word, still held as the typing ends.
         key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
         app.update();

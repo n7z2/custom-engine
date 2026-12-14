@@ -5,6 +5,52 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 61, mouse look as the game's action, part 3 of 5 (roadmap item 18)
+
+**Done**
+- The engine no longer turns the view with the mouse: `player_look` and
+  `PlayerController::mouse_sensitivity` are gone. The mouse's movement is a key of
+  an input action instead: `InputKey::MouseAxis` (`MouseAxis::X`, `Y`, `XY`, by
+  name `"MouseX"`, `"MouseY"`, `"MouseXY"`, Unreal's `Mouse X`, `Mouse Y`,
+  `Mouse XY 2D-Axis`), pixels this frame, up and right +, times the binding's
+  value (`XY` per component: Scalar / Negate). Zero while the mouse isn't the
+  game's (freed with Esc, `GameAndWidgets`, `Widgets`) and while typing.
+  `InputActions::update` takes a `HeldInput` (keys and the mouse's movement).
+- New general functions, Rust, C API 20 (same order in `engine.h`, `cpp.rs`) and
+  C++ (`actor.hpp`): `motion.add_yaw_input` / `add_pitch_input` (radians, right
+  and up +; Unreal `APawn::AddControllerYawInput` / `PitchInput`),
+  `camera.set_view_pitch_limits` / `view_pitch_min` / `view_pitch_max`
+  (`APlayerCameraManager::ViewPitchMin` / `Max`; -89.9° to 89.9° unless set, new
+  `PlayerController` fields). Manual: ActorContext.md (mouse axes, bind_key's
+  value for them, the two new entries with Unity and Unreal), Characters.md
+  (fields, the player's controls with Look), Cpp.md rows, CODING.md, README.
+- The Apartment's `PlayerCharacter` binds "Look" to `look_key` ("MouseXY") with
+  `look_sensitivity` (0.0025, as the engine had) and `invert_look` as the value,
+  sets `pitch_min` / `pitch_max` (±1.45, as before) and turns the view first in
+  its tick. All are fields.
+- Tests (Windows `cargo.exe`): engine (mouse axes: values, names, only while
+  captured and in `Game` mode, not while typing; yaw / pitch inputs and limits;
+  C API), manual (the player's controls example looks), test_level (new
+  `the_player_looks_with_the_mouse_through_its_action`: same turn per pixel and
+  limit as before, still with the cursor out, inverted; Jumper reads the limits
+  back from C++).
+
+**Checked by eye**: `screenshots/item18p3-first.png` (the game as it starts, the
+view turned by the game's class now: the same first person view as
+`item18p2-first.png`, level, facing the kitchen). Turning itself isn't on a still
+picture: tested only.
+
+**Unverified**
+- By hand: mouse look with a real mouse in the game and the editor's Play (tested
+  by sending mouse motion events). The view now turns in the actors' tick rather
+  than before it, so a class ticking before `PlayerCharacter` (Hands' aim) can see
+  the view a frame old. Not committed; `.claude/` left alone.
+
+**Next**
+- Item 18 part 4: the flashlight as an Apartment class.
+
+---
+
 ## 2026-12-14: Session 60, movement keys as the game's actions, part 2 of 5 (roadmap item 18)
 
 **Done**

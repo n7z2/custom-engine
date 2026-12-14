@@ -39,6 +39,11 @@ does, notes) are written by the game from these, never added to the engine.
       `is_active`, `remaining` (10, part 4)
 - [ ] Sequences without callbacks, like coroutines or Unreal's Delay node:
       `ctx.wait(1.0).then("lights_off").wait(0.5).then("scream")`
+- [ ] Tick order: tick groups and prerequisites, so one actor can tick after
+      another (Unreal: `FActorTickFunction::TickGroup`,
+      `AActor::AddTickPrerequisiteActor`). Until then, a class that ticks before
+      the player (Hands' aim and prompt) sees the view turned by the mouse one
+      frame late (found in item 18 part 3's review)
 - [ ] Slow motion and pause: `ctx.set_time_scale(0.3)`
 - [ ] Tweens: `ctx.move_to(e, point, seconds, Ease::InOut)`, `rotate_to`, `fade_light`
 ## 3. Physics
@@ -132,12 +137,26 @@ does, notes) are written by the game from these, never added to the engine.
       `PlayerController` is a component on the pawn, not an actor of its own;
       the spring arm is the player's view's, not a component the game adds
 - [ ] Next up 18, the rest, in parts:
-      - [ ] Part 3: mouse look as the game's: an input action of the mouse's
-        movement (a mouse axis as a key of `bind_key`, Unreal's `Mouse XY 2D-Axis`)
-        turning the view with new `motion.add_yaw_input` / `add_pitch_input`
-        (Unreal `APawn::AddControllerYawInput` / `PitchInput`); the engine's
-        `player_look` and `mouse_sensitivity` removed. Kept out of part 2 to keep it
-        one system
+      - [x] Part 3: mouse look as the game's: the mouse's movement as keys of
+        `bind_key` (`MouseAxis` `X`, `Y`, `XY`, by name `"MouseX"`, `"MouseY"`,
+        `"MouseXY"`; Unreal's `Mouse X`, `Mouse Y`, `Mouse XY 2D-Axis`): pixels this
+        frame, up and right +, times the binding's value (`XY` each component;
+        Unreal's Scalar / Negate), zero while the mouse isn't the game's (freed,
+        `GameAndWidgets`, `Widgets`, typing). New general functions in Rust, the C
+        API (`PS2_API_VERSION` 20) and C++: `motion.add_yaw_input` /
+        `add_pitch_input` (radians, right and up +; Unreal
+        `APawn::AddControllerYawInput` / `PitchInput`, in degrees there) and
+        `camera.set_view_pitch_limits` / `view_pitch_min` / `view_pitch_max`
+        (`APlayerCameraManager::ViewPitchMin` / `Max`, -89.9° to 89.9° unless set,
+        on `PlayerController`). The engine's `player_look` and
+        `PlayerController::mouse_sensitivity` removed. The Apartment's
+        `PlayerCharacter` binds "Look" to `look_key` ("MouseXY") with
+        `look_sensitivity` (0.0025 radians a pixel, as before) and `invert_look`
+        as the value, and `pitch_min` / `pitch_max` (±1.45, as before). Where it
+        differs from Unreal: radians, not degrees; the yaw and pitch are put on the
+        pawn at once, not gathered for the controller's next update; any pawn can
+        turn, not only a player-controlled one. Mouse wheel and gamepad sticks as
+        axes are left for "Gamepads" below
       - [ ] Part 4: the flashlight as an Apartment class (a light attached to the
         view, light settings from code); the engine's `flashlight` module and its F
         removed

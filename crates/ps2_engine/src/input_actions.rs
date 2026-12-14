@@ -1,5 +1,6 @@
 //! Input actions and mapping contexts: game code names what the player can do
-//! ("Use", "Jump", "Move") and binds keys and mouse buttons to it in mapping
+//! ("Use", "Jump", "Move", "Look") and binds keys, mouse buttons and the mouse's
+//! movement to it in mapping
 //! contexts it turns on and off. It reads the action, not the key, so the keys
 //! can change while playing (an options menu rebinding them) without the code
 //! that reads them changing. Unreal: Enhanced Input (`UInputAction`,
@@ -15,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use crate::{
-    player::{InputMode, PlayerInput, PlayerKeysSet},
+    player::{InputMode, LookDelta, PlayerInput, PlayerKeysSet},
     widget, EngineMode,
 };
 
@@ -33,17 +34,55 @@ impl Plugin for InputActionsPlugin {
     }
 }
 
-/// A key or a mouse button an action can be bound to. By name (for C++ and
-/// fields): `"A"`–`"Z"`, `"0"`–`"9"`, `"F1"`–`"F12"`, `"Space"`, `"Enter"`,
+/// A key, a mouse button or a mouse axis an action can be bound to. By name (for
+/// C++ and fields): `"A"`–`"Z"`, `"0"`–`"9"`, `"F1"`–`"F12"`, `"Space"`, `"Enter"`,
 /// `"Escape"`, `"Tab"`, `"Backspace"`, `"Shift"`, `"Ctrl"`, `"Alt"`,
 /// `"RightShift"`, `"RightCtrl"`, `"RightAlt"`, `"Up"`, `"Down"`, `"Left"`,
 /// `"Right"`, `"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`, `"MouseBack"`,
-/// `"MouseForward"`.
+/// `"MouseForward"`, `"MouseX"`, `"MouseY"`, `"MouseXY"`.
 /// Unreal: `FKey` (`EKeys`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputKey {
     Key(KeyCode),
     Mouse(MouseButton),
+    /// How far the mouse moved this frame: not held like a key, it gives an
+    /// amount every frame it moves.
+    MouseAxis(MouseAxis),
+}
+
+/// How far the mouse moved this frame, in pixels, as a key of an action: up is
+/// + (as Unreal's, the other way from the screen's). Nothing while the mouse
+/// isn't the game's to turn the view with (freed with Esc, in
+/// [`InputMode::GameAndWidgets`] or [`InputMode::Widgets`]) or a text box has
+/// the keys. Unreal: `EKeys::MouseX`, `MouseY`, `Mouse2D`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MouseAxis {
+    /// Across, right +. `"MouseX"`; Unreal's `Mouse X`.
+    X,
+    /// Up and down, up +. `"MouseY"`; Unreal's `Mouse Y`.
+    Y,
+    /// Both: x across, y up and down. `"MouseXY"`; Unreal's `Mouse XY 2D-Axis`.
+    XY,
+}
+
+impl MouseAxis {
+    /// What a binding with `value` adds to its action when the mouse moved
+    /// `moved` pixels (x right, y up): `X` and `Y` give `value` times their
+    /// amount, `XY` gives its x times `value.x` and its y times `value.y`
+    /// (Unreal's Scalar modifier; a negative number is Negate).
+    pub fn value(self, moved: Vec2, value: Vec3) -> Vec3 {
+        match self {
+            MouseAxis::X => value * moved.x,
+            MouseAxis::Y => value * moved.y,
+            MouseAxis::XY => Vec3::new(moved.x * value.x, moved.y * value.y, 0.0),
+        }
+    }
+}
+
+impl From<MouseAxis> for InputKey {
+    fn from(axis: MouseAxis) -> Self {
+        InputKey::MouseAxis(axis)
+    }
 }
 
 impl From<KeyCode> for InputKey {
@@ -67,6 +106,9 @@ impl InputKey {
             "MOUSEMIDDLE" => Some(MouseButton::Middle.into()),
             "MOUSEBACK" => Some(MouseButton::Back.into()),
             "MOUSEFORWARD" => Some(MouseButton::Forward.into()),
+            "MOUSEX" => Some(MouseAxis::X.into()),
+            "MOUSEY" => Some(MouseAxis::Y.into()),
+            "MOUSEXY" => Some(MouseAxis::XY.into()),
             _ => key_code(name).map(InputKey::Key),
         }
     }
@@ -83,6 +125,7 @@ impl InputKey {
             InputKey::Mouse(MouseButton::Back) => return "MouseBack".into(),
             InputKey::Mouse(MouseButton::Forward) => return "MouseForward".into(),
             InputKey::Mouse(other) => return format!("Mouse{other:?}"),
+            InputKey::MouseAxis(axis) => return format!("Mouse{axis:?}"),
             InputKey::Key(key) => key,
         };
         let debug = format!("{key:?}");
@@ -161,8 +204,25 @@ struct Binding {
     action: String,
     key: InputKey,
     /// Added to the action's value while the key is held (Unreal: the
-    /// mapping's Negate, Swizzle and Scalar modifiers on a key's 1).
+    /// mapping's Negate, Swizzle and Scalar modifiers on a key's 1); for a
+    /// mouse axis, times how far it moved ([`MouseAxis::value`]).
     value: Vec3,
+}
+
+/// What the player's keys and mouse do this frame, for [`InputActions::update`].
+#[derive(Clone, Debug, Default)]
+pub struct HeldInput {
+    /// The keys and mouse buttons held.
+    pub keys: HashSet<InputKey>,
+    /// How far the mouse moved this frame, in pixels, x right and y up.
+    pub mouse_moved: Vec2,
+}
+
+impl HeldInput {
+    /// These keys held, the mouse still.
+    pub fn keys(keys: impl IntoIterator<Item = InputKey>) -> Self {
+        Self { keys: keys.into_iter().collect(), mouse_moved: Vec2::ZERO }
+    }
 }
 
 /// A named set of bindings, on (with a priority) or off.
@@ -299,9 +359,10 @@ impl InputActions {
             .collect()
     }
 
-    /// Works out each action's value from the keys held now, and what went down
-    /// and up since the last time.
-    pub fn update(&mut self, held: &HashSet<InputKey>) {
+    /// Works out each action's value from the keys held and the mouse's
+    /// movement now, and what went down and up since the last time.
+    pub fn update(&mut self, input: &HeldInput) {
+        let held = &input.keys;
         let live: Vec<(Live, Vec3)> = self
             .live_bindings()
             .into_iter()
@@ -324,11 +385,13 @@ impl InputActions {
 
         let mut values: HashMap<String, Vec3> = HashMap::new();
         for (binding, add) in live {
-            let held = held.contains(&binding.2) && !self.ignored.contains(&binding);
-            let value = values.entry(binding.1).or_default();
-            if held {
-                *value += add;
-            }
+            let add = match binding.2 {
+                // An axis isn't held: it gives what it moved, every frame.
+                InputKey::MouseAxis(axis) => axis.value(input.mouse_moved, add),
+                _ if held.contains(&binding.2) && !self.ignored.contains(&binding) => add,
+                _ => Vec3::ZERO,
+            };
+            *values.entry(binding.1).or_default() += add;
         }
         // Actions no longer bound go up too.
         for name in self.actions.keys() {
@@ -361,20 +424,24 @@ impl InputActions {
     }
 }
 
-/// Each frame's action values, from the keys and buttons held, when the game
-/// reads them (none while a text box has the keys or in [`InputMode::Widgets`]:
-/// what's held then goes up).
+/// Each frame's action values, from the keys and buttons held and the mouse's
+/// movement, when the game reads them (none while a text box has the keys or in
+/// [`InputMode::Widgets`]: what's held then goes up). The mouse moves nothing
+/// while it isn't the game's ([`LookDelta`] is zero then).
 fn update_actions(world: &mut World) {
-    let mut held: HashSet<InputKey> = HashSet::new();
+    let mut input = HeldInput::default();
     if game_reads_keys(world) {
         if let Some(keys) = world.get_resource::<ButtonInput<KeyCode>>() {
-            held.extend(keys.get_pressed().map(|k| InputKey::Key(*k)));
+            input.keys.extend(keys.get_pressed().map(|k| InputKey::Key(*k)));
         }
         if let Some(buttons) = world.get_resource::<ButtonInput<MouseButton>>() {
-            held.extend(buttons.get_pressed().map(|b| InputKey::Mouse(*b)));
+            input.keys.extend(buttons.get_pressed().map(|b| InputKey::Mouse(*b)));
         }
+        // The screen's y goes down; the axis's up.
+        let moved = world.get_resource::<LookDelta>().map_or(Vec2::ZERO, |l| l.0);
+        input.mouse_moved = Vec2::new(moved.x, -moved.y);
     }
-    world.get_resource_or_init::<InputActions>().update(&held);
+    world.get_resource_or_init::<InputActions>().update(&input);
 }
 
 /// The game makes its actions and contexts again when it plays again.
@@ -396,7 +463,8 @@ mod tests {
     fn names_go_both_ways() {
         let names = [
             "E", "7", "F12", "Space", "Enter", "Escape", "Tab", "Shift", "Ctrl", "Alt", "RightShift", "RightCtrl",
-            "RightAlt", "Up", "MouseLeft", "MouseRight", "MouseMiddle", "MouseBack", "MouseForward",
+            "RightAlt", "Up", "MouseLeft", "MouseRight", "MouseMiddle", "MouseBack", "MouseForward", "MouseX",
+            "MouseY", "MouseXY",
         ];
         for name in names {
             let key = InputKey::from_name(name).unwrap_or_else(|| panic!("{name}"));
@@ -408,8 +476,8 @@ mod tests {
         assert_eq!(InputKey::from(KeyCode::Numpad1).name(), "Numpad1");
     }
 
-    fn keys(list: &[InputKey]) -> HashSet<InputKey> {
-        list.iter().copied().collect()
+    fn keys(list: &[InputKey]) -> HeldInput {
+        HeldInput::keys(list.iter().copied())
     }
 
     const E: InputKey = InputKey::Key(KeyCode::KeyE);
@@ -542,6 +610,65 @@ mod tests {
         actions.bind_key("Menu", "Back", W, Vec3::X);
         actions.update(&keys(&[SPACE, W]));
         assert!(actions.state("Back").started);
+    }
+
+    #[test]
+    fn the_mouse_gives_what_it_moved_each_frame() {
+        let mut actions = InputActions::default();
+        // As a game's Look: turning by 0.01 a pixel, and the mouse's y the other way.
+        actions.bind_key("Game", "Look", MouseAxis::XY, Vec3::new(0.01, -0.01, 0.0));
+        actions.bind_key("Game", "Turn", MouseAxis::X, Vec3::Z * 2.0);
+        actions.bind_key("Game", "Tilt", MouseAxis::Y, Vec3::X);
+        actions.add_context("Game", 0, true);
+        let moved = |x: f32, y: f32| HeldInput { mouse_moved: Vec2::new(x, y), ..default() };
+        actions.update(&moved(10.0, 20.0));
+        let look = actions.state("Look");
+        assert!(look.value.abs_diff_eq(Vec3::new(0.1, -0.2, 0.0), 1e-6), "{}", look.value);
+        assert!(look.down && look.started);
+        assert_eq!(actions.state("Turn").value, Vec3::Z * 20.0);
+        assert_eq!(actions.state("Tilt").value, Vec3::X * 20.0);
+        actions.update(&moved(-5.0, 0.0));
+        assert!(actions.state("Look").down && !actions.state("Look").started);
+        assert!(actions.state("Tilt").completed, "still across: up and down is zero");
+        actions.update(&moved(0.0, 0.0));
+        assert!(actions.state("Look").completed, "the mouse still: up");
+        assert_eq!(actions.keys_for_action("Look"), [InputKey::MouseAxis(MouseAxis::XY)]);
+
+        // Moving while bound counts at once: it isn't a key held through.
+        actions.bind_key("Game", "Aim", MouseAxis::XY, Vec3::ONE);
+        actions.update(&moved(1.0, 1.0));
+        assert!(actions.state("Aim").started);
+    }
+
+    #[test]
+    fn the_mouse_moves_actions_only_while_it_turns_the_view() {
+        use crate::player::MouseCaptured;
+        use bevy::input::mouse::MouseMotion;
+        let mut app = test_app(60.0);
+        app.world_mut().resource_mut::<InputActions>().bind_key("Game", "Look", MouseAxis::XY, Vec3::new(1.0, 1.0, 0.0));
+        app.world_mut().resource_mut::<InputActions>().add_context("Game", 0, true);
+        let look = |app: &App| app.world().resource::<InputActions>().state("Look").value;
+        app.world_mut().send_event(MouseMotion { delta: Vec2::new(30.0, 10.0) });
+        app.update();
+        assert_eq!(look(&app), Vec3::new(30.0, -10.0, 0.0), "the mouse down is the axis's -y");
+        app.update();
+        assert_eq!(look(&app), Vec3::ZERO, "moved once");
+
+        // The mouse freed (Esc, a mode with widgets): nothing.
+        app.world_mut().resource_mut::<MouseCaptured>().0 = false;
+        app.world_mut().send_event(MouseMotion { delta: Vec2::new(30.0, 10.0) });
+        app.update();
+        assert_eq!(look(&app), Vec3::ZERO, "a free mouse turns nothing");
+        set_input_mode(app.world_mut(), InputMode::GameAndWidgets);
+        app.update();
+        app.world_mut().send_event(MouseMotion { delta: Vec2::new(30.0, 10.0) });
+        app.update();
+        assert_eq!(look(&app), Vec3::ZERO, "the cursor's for widgets");
+        set_input_mode(app.world_mut(), InputMode::Game);
+        app.update();
+        app.world_mut().send_event(MouseMotion { delta: Vec2::new(30.0, 10.0) });
+        app.update();
+        assert_eq!(look(&app), Vec3::new(30.0, -10.0, 0.0), "the game's mode takes it back");
     }
 
     fn app_with_use() -> App {

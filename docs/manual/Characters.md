@@ -84,31 +84,33 @@ Requires `Pawn`. All sizes in metres, speeds in metres per second.
 Marks the character the player controls; there's one, the **Player** object
 placed in the level. Find it with [`ctx.world().player_pawn()`](ActorContext.md#worldplayer_pawn).
 
-The engine reads no keys for it: walking, running, jumping and the view are the
-game's (see [the player's controls](#the-players-controls) below). The mouse
-turns where it looks, for now in the engine.
+The engine reads no keys for it and doesn't turn its view with the mouse: looking,
+walking, running, jumping and the view are the game's (see [the player's
+controls](#the-players-controls) below). The mouse's sensitivity is the game's too,
+the value it binds the mouse to its look action with.
 
 | Field | Type | What it does |
 |---|---|---|
 | `arm_length` | `f32` | How far behind the eyes the view is, in metres: 0 is first person; also [`camera.set_arm_length`](ActorContext.md#cameraarm_length-set_arm_length) |
-| `mouse_sensitivity` | `f32` | Radians turned per pixel the mouse moves |
+| `view_pitch_min`, `view_pitch_max` | `f32` | How far down and up it can look, in radians (-89.9° to 89.9° unless set); also [`camera.set_view_pitch_limits`](ActorContext.md#cameraview_pitch_min-view_pitch_max-set_view_pitch_limits) |
 
 **Example**
 ```rust
 if let Some(player) = ctx.world().player_pawn() {
     if let Some(mut controller) = ctx.components().get_mut::<PlayerController>(player) {
-        controller.mouse_sensitivity = 0.002;
+        controller.arm_length = 0.0;
     }
 }
 ```
 
-**Unreal:** `APlayerController`, `SpringArm->TargetArmLength`
+**Unreal:** `APlayerController`, `SpringArm->TargetArmLength`, the player camera
+manager's `ViewPitchMin` / `ViewPitchMax`
 
 ## The player's controls
 
-A class on the **Player** object binds the keys to [input
-actions](ActorContext.md#inputbind_key) and turns them into movement, as in
-Unreal's templates (`IA_Move`, `IA_Jump` handled in the character's
+A class on the **Player** object binds the keys and the mouse to [input
+actions](ActorContext.md#inputbind_key) and turns them into looking and movement, as
+in Unreal's templates (`IA_Look`, `IA_Move`, `IA_Jump` handled in the character's
 `SetupPlayerInputComponent`). The Apartment's `PlayerCharacter`
 (`test_level/src/PlayerCharacter.cpp`) is this in C++; in Rust:
 
@@ -120,12 +122,18 @@ struct PlayerControls {
     walk_speed: f32,
     run_speed: f32,
     arm_length: f32,
+    look_sensitivity: f32, // radians a pixel, 0.0025
+    invert_look: bool,
     #[serde(skip)]
     third_person: bool,
 }
 
 impl Actor for PlayerControls {
     fn on_begin(&mut self, ctx: &mut ActorContext) {
+        // The mouse's movement times the sensitivity; inverted, its y the other way.
+        let up = if self.invert_look { -self.look_sensitivity } else { self.look_sensitivity };
+        ctx.input().bind_key("Player", "Look", MouseAxis::XY, Vec3::new(self.look_sensitivity, up, 0.0));
+        ctx.camera().set_view_pitch_limits(-1.45, 1.45);
         ctx.input().bind_key("Player", "Move", KeyCode::KeyW, Vec3::Y);
         ctx.input().bind_key("Player", "Move", KeyCode::KeyS, Vec3::NEG_Y);
         ctx.input().bind_key("Player", "Move", KeyCode::KeyD, Vec3::X);
@@ -140,6 +148,10 @@ impl Actor for PlayerControls {
     }
 
     fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        // The mouse turns the view.
+        let turn = ctx.input().action_value("Look");
+        ctx.motion().add_yaw_input(turn.x);
+        ctx.motion().add_pitch_input(turn.y);
         // Walk the way the view faces, kept level.
         let wish = ctx.input().action_value("Move");
         let look = ctx.motion().control_rotation();
@@ -166,7 +178,8 @@ impl Actor for PlayerControls {
 Setting the speed every frame, as here, overrides any other code's change to it;
 the Apartment's sets it only as Run goes down and up, as Unreal's templates do.
 
-**Unreal:** the Third Person template's `BP_ThirdPersonCharacter` (Move with
+**Unreal:** the Third Person template's `BP_ThirdPersonCharacter` (Look with
+`AddControllerYawInput` / `AddControllerPitchInput` from `Mouse XY 2D-Axis`, Move with
 `GetControlRotation` and `AddMovementInput`, Jump / StopJumping, a sprint
 setting `MaxWalkSpeed`, the camera boom's `TargetArmLength`,
 `bOrientRotationToMovement`) · **Unity:** the Starter Assets'

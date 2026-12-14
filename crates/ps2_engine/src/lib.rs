@@ -181,7 +181,7 @@ pub mod prelude {
     };
     pub use crate::particles::Particles;
     pub use crate::physics::PhysicsProp;
-    pub use crate::input_actions::InputKey;
+    pub use crate::input_actions::{InputKey, MouseAxis};
     pub use crate::player::{InputMode, PlayerCamera, PlayerController};
     pub use crate::render::{
         ps2_camera, KeepStandardMaterial, EDITOR_LAYER, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,

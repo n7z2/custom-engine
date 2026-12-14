@@ -1,6 +1,11 @@
 #include "PlayerCharacter.h"
 
 void PlayerCharacter::on_begin() {
+    // Look's value is the mouse's movement times the sensitivity (Unreal's
+    // Scalar modifier), y up; inverted, y down (Negate).
+    float up = invert_look ? -look_sensitivity : look_sensitivity;
+    input.bind_key("Player", "Look", look_key, ps2::Vec3(look_sensitivity, up, 0.0f));
+    camera.set_view_pitch_limits(pitch_min, pitch_max);
     // Move's keys give its value a direction: x right, y ahead.
     input.bind_key("Player", "Move", forward_key, ps2::Vec3(0.0f, 1.0f, 0.0f));
     input.bind_key("Player", "Move", back_key, ps2::Vec3(0.0f, -1.0f, 0.0f));
@@ -15,6 +20,11 @@ void PlayerCharacter::on_begin() {
 }
 
 void PlayerCharacter::on_tick(float) {
+    // The view turns first, so walking goes where it faces now.
+    ps2::Vec3 turn = input.action_value("Look");
+    motion.add_yaw_input(turn.x);
+    motion.add_pitch_input(turn.y);
+
     // Ahead and right of where the player looks, kept level.
     ps2::Quat look = motion.control_rotation();
     ps2::Vec3 ahead = look * ps2::Vec3(0.0f, 0.0f, -1.0f);

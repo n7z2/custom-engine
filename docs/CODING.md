@@ -13,7 +13,7 @@ so a class you write shows up in the editor after a rebuild.
 | `AActor` | a class deriving from `ps2::Actor` (Rust: a struct with `impl Actor`) |
 | `APawn` | `ps2::Pawn` (Rust `Pawn`): something that can be told to move (`movement`, `jump`, `yaw`, `pitch`; running is `movement.set_max_walk_speed`) |
 | `ACharacter` | `ps2::Character` (Rust `Character`): a pawn with a capsule that walks, jumps, climbs steps and pushes props |
-| `APlayerController` + camera, spring arm | `PlayerController`: marks the player's pawn, turns its look with the mouse, holds the camera on its arm (`camera.set_arm_length`); its keys are the game's input actions (the Apartment's `PlayerCharacter`) |
+| `APlayerController` + camera, spring arm | `PlayerController`: marks the player's pawn, holds the camera on its arm (`camera.set_arm_length`) and its pitch limits (`camera.set_view_pitch_limits`); its keys and mouse look are the game's input actions (the Apartment's `PlayerCharacter`: `"MouseXY"` to `motion.add_yaw_input` / `add_pitch_input`) |
 | `UActorComponent` | a Bevy `Component` |
 | `class AStalker : public ACharacter` | `class Stalker : public ps2::Character` (Rust: `#[require(Character)]`) |
 | `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct) |
