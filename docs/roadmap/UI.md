@@ -65,10 +65,36 @@ old system (files, designer) stays until the Apartment no longer needs it.
       `ReleasePointerKey`), in Rust, the C API (`PS2_API_VERSION` 14) and C++; the
       Apartment's `Hands` aims it where the player looks and E presses it (the
       keypad works through it). Used for the keypad and CCTV in part 4.
-- [ ] **Part 4: the rest of the looks and controls, and the Apartment in C++**: text
-      outline, box edge and corners, button colours, check box, slider and text box
-      with value callbacks, blink / fade / move over time; then the keypad, camcorder
-      and battery, CCTV overlay, storage notice and options menu rebuilt in C++.
+- [ ] **Part 4: the rest of the looks and controls, and the Apartment in C++**, in two
+      (split 2026-12-13):
+  - [x] **4a: the engine's remaining looks and controls.** Text outline
+        (`widgets.set_outline(text, size, colour)`, Unreal `FFontOutlineSettings`),
+        box edge and corners (`set_edge`, `set_corners`, the brush's
+        `OutlineSettings`), button colours (`set_button_colours`, `FButtonStyle`);
+        check box, slider and text box as `WidgetType`s with `set_checked` /
+        `is_checked`, `set_value` / `value` / `set_range`, `set_hint` /
+        `set_max_length` / `text`, and value callbacks `on_check_changed`,
+        `on_value_changed`, `on_text_changed`, `on_text_committed` (Unreal
+        `OnCheckStateChanged`, `OnValueChanged`, `OnTextChanged`,
+        `OnTextCommitted`; what the player did is kept in the element, so a root
+        drawn again keeps it); over time, changing what's drawn, never building it
+        again: `set_opacity`, `set_translation` (Unreal `SetRenderOpacity`,
+        `SetRenderTranslation`), `play_blink`, `play_fade`, `play_move` with an
+        `Ease`, `stop_animations`, `is_animating` (Unreal widget animations,
+        `PlayAnimation`, `StopAllAnimations`, `IsAnyAnimationPlaying`). In Rust, the C API
+        (`PS2_API_VERSION` 15, a class event `on_changed`) and C++ (`ps2::Ease`,
+        `ps2::Vec2`). `on_text_committed` says how (`TextCommit::Enter`,
+        `FocusLost`, `Escape`, Unreal `ETextCommit`); while a text box is typed in
+        the game reads no keys (`input`, the player), as Slate gives a focused text
+        box the keys. A hidden Panel (it or what it's on `Visibility::Hidden`) is no
+        longer aimed at by `widgets.aim_pointer`, as Unreal's hidden widget
+        components get no hits.
+  - [ ] **4b: the Apartment's widgets rebuilt in C++**: the keypad (`create_on_panel`,
+        still pressed with E through Hands' pointer), camcorder and battery
+        (`create_on_screen`, the REC dot with `play_blink`), CCTV overlay
+        (`create_on_camera`), storage notice (`create_on_panel`) and options menu
+        (check box, slider, text box), replacing their `.widget.ron` files; each
+        checked by eye beside how it looked before.
 - [ ] **Part 5: the old system removed**: the Widget Designer, `.widget.ron` files,
       `WidgetLibrary`, World Settings' screen widgets, cameras' widget setting,
       placed widget files, `widgets.show` / `hide` / `set_part_text`; the manual's
@@ -87,13 +113,14 @@ on a camera's picture are part of that picture and stay at its size. Built in pa
       bar, spacer; panels that hold others: canvas (anchors), horizontal and vertical
       box, overlay, grid (`UTextBlock`, `UImage`, `UBorder`, `UButton`, `UCanvasPanel`…)
       (all made from code in part 1, `WidgetType`; a box's edge and corners from
-      code in part 4)
+      code, and check box, slider and text box, in part 4a)
 - [x] Layout: anchors (centre really centres), alignment, offset, padding, size to
       content, fill, fixed size, in pixels of a 480-line picture (`set_anchor`,
       `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`,
       `set_columns`; item 16 part 1)
-- [ ] Looks: colours, pixel fonts from `assets/`, outline and shadow on text, no
-      smoothing
+- [x] Looks: colours, pixel fonts from `assets/`, outline and shadow on text, no
+      smoothing (`set_colour`, `set_font`, `set_shadow`, part 1; `set_outline`,
+      `set_edge`, `set_corners`, `set_button_colours`, item 16 part 4a)
 - [x] Each element has a handle (an entity, `u64` in C++); children are added to a
       parent: `widgets.add(parent, WidgetType::Text, "Prompt")`,
       `widgets.remove(handle)` (`CreateWidget`, `AddChild`, `RemoveFromParent`)
@@ -115,9 +142,12 @@ on a camera's picture are part of that picture and stay at its size. Built in pa
 - [x] `set_text`, `set_colour`, `set_visible`, `set_image`, `set_layout` by handle,
       or by name under a root (UMG bindings): by handle, and `widgets.find(root,
       name)` (item 16 part 1)
-- [ ] Simple animations from code: blink, fade, move over time
+- [x] Simple animations from code: blink, fade, move over time (`play_blink`,
+      `play_fade`, `play_move`, `set_opacity`, `set_translation`, item 16 part 4a)
 - [x] Events back: a button sends an event to the actor that made it (`OnClicked`):
-      `widgets.on_clicked(button, function)`, a function of that actor (item 16 part 1)
+      `widgets.on_clicked(button, function)`, a function of that actor (item 16 part 1);
+      check boxes, sliders and text boxes too (`on_check_changed`,
+      `on_value_changed`, `on_text_changed`, `on_text_committed`, part 4a)
 ## 4. Removing the old designer, every function in C++
 - [ ] The Widget Designer, `.widget.ron` files, `WidgetLibrary` and the editor's
       widget screens removed; World Settings' screen widgets and the cameras' widget

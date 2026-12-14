@@ -21,7 +21,7 @@ because a struct can't hold the world while the world is being changed.
 | [`input`](#input) | `is_down`, `just_pressed` | `APlayerController` input |
 | [`events`](#events) | `send` | custom events, interfaces |
 | [`sound`](#sound) | `play`, `play_with`, `start`, `fade_out` | `UGameplayStatics` sound, `UAudioComponent` |
-| [`widgets`](#widgets) | `create_on_screen`, `create_on_panel`, `create_on_camera`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `on_clicked`, `aim_pointer`, `press_pointer`, `release_pointer`; `show`, `hide`, `set_part_text` | `CreateWidget`, widget components, `UWidgetInteractionComponent`, building UMG widgets in C++ |
+| [`widgets`](#widgets) | `create_on_screen`, `create_on_panel`, `create_on_camera`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `set_outline`, `set_edge`, `set_corners`, `set_button_colours`, `on_clicked`, `set_checked`, `is_checked`, `set_value`, `value`, `set_range`, `set_hint`, `set_max_length`, `text`, `on_check_changed`, `on_value_changed`, `on_text_changed`, `on_text_committed`, `set_opacity`, `set_translation`, `play_blink`, `play_fade`, `play_move`, `stop_animations`, `is_animating`, `aim_pointer`, `press_pointer`, `release_pointer`; `show`, `hide`, `set_part_text` | `CreateWidget`, widget components, `UWidgetInteractionComponent`, building UMG widgets in C++ |
 | [`transform`](#transform) | `get`, `set`, `location`, `get_of`, `set_of`, `location_of`, `distance_to`, `bounds_of`, `attach`, `detach` | `AActor` transform and attachment |
 | [`world`](#world) | `delta_seconds`, `time_seconds`, `find`, `player_pawn`, `spawn`, `despawn`, `first_with_tag`, `all_with_tag` | `UWorld`, `UGameplayStatics` |
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
@@ -65,7 +65,9 @@ actor so it can send events back. In C++ it's the member `self`.
 ```rust
 ctx.input().is_down(key: KeyCode) -> bool
 ```
-`true` every frame while the key is held.
+`true` every frame while the key is held. `false` for every key while the player
+types in a text box made from code: those keys are the box's (see
+[on_text_committed](#widgetson_check_changed-on_value_changed-on_text_changed-on_text_committed)).
 
 **Example**
 ```rust
@@ -82,7 +84,8 @@ if ctx.input().is_down(KeyCode::KeyQ) {
 ```rust
 ctx.input().just_pressed(key: KeyCode) -> bool
 ```
-`true` only in the frame the key went down.
+`true` only in the frame the key went down; never while the player types in a text
+box, nor for the Enter or Escape that ends it.
 
 **Unity:** `Input.GetKeyDown` · **Unreal:** `APlayerController::WasInputKeyJustPressed`
 
@@ -218,7 +221,12 @@ with whatever key it chooses. Everything made goes when Play stops.
 | `set_visible`, `set_colour`, `set_image`, `set_progress` | show, colour, picture, bar | `SetVisibility`, `SetColorAndOpacity`, `SetBrushFromTexture`, `SetPercent` |
 | `set_anchor`, `set_position`, `set_size` | where it is in a canvas, its size | `UCanvasPanelSlot::SetAnchors`, `SetPosition`, `SetSize` |
 | `set_alignment`, `set_padding`, `set_gap`, `set_columns` | where it sits in a box, room around and between | slot alignment, `SetPadding` |
+| `set_outline`, `set_edge`, `set_corners`, `set_button_colours` | a text's outline, a box's edge and corners, a button's colours | `FFontOutlineSettings`, the brush's `OutlineSettings`, `UButton::SetStyle` |
 | `on_clicked(button, function)` | a function called on each click | `UButton::OnClicked` |
+| `set_checked`, `set_value`, `set_range`, `set_hint`, `set_max_length`; `is_checked`, `value`, `text` | a check box, slider or text box, set and read | `UCheckBox::SetIsChecked`, `USlider::SetValue`, `UEditableTextBox::SetHintText`, `GetText` |
+| `on_check_changed`, `on_value_changed`, `on_text_changed`, `on_text_committed` | a function called when the player changes one | `OnCheckStateChanged`, `OnValueChanged`, `OnTextChanged`, `OnTextCommitted` |
+| `set_opacity`, `set_translation` | how solid, moved from its place, changed where it's drawn | `SetRenderOpacity`, `SetRenderTranslation` |
+| `play_blink`, `play_fade`, `play_move`, `stop_animations`, `is_animating` | blinking, fading and moving over time | `PlayAnimation`, `StopAllAnimations`, `IsAnyAnimationPlaying` |
 | `show`, `hide`, `set_part_text` | [widget files](Widget.md) (going away, roadmap item 16) | |
 
 **Example**: the crosshair and "[E] Open" of the Apartment's `Hands` class, in Rust:
@@ -250,7 +258,10 @@ fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
 
 **Syntax**
 ```rust
-pub enum WidgetType { Canvas, Row, Column, Overlay, Grid, ScrollBox, Text, Image, Box, Button, ProgressBar, Spacer }
+pub enum WidgetType {
+    Canvas, Row, Column, Overlay, Grid, ScrollBox, Text, Image, Box, Button, ProgressBar, Spacer,
+    CheckBox, Slider, TextBox,
+}
 ```
 What [`add`](#widgetsadd) makes. Panels hold others: **Canvas** places each by its
 anchor and position; **Row** side by side, **Column** one under the other (with
@@ -260,14 +271,18 @@ column the mouse wheel scrolls. **Text** is writing (16 pixels high, white, unti
 changed) and holds nothing. **Image** is a picture from `assets/`, or a plain block of
 its colour (white). **Box** is a background (black, 60%) behind what it holds,
 **Button** a box the mouse clicks, **ProgressBar** a bar filled from the left,
-**Spacer** empty room of its size. A new element sits at the top left of a canvas, or
+**Spacer** empty room of its size. The controls hold nothing: **CheckBox** a box
+ticked and unticked by clicking it (16 pixels, unticked), **Slider** a handle dragged
+along a bar (100 by 12 pixels, 0 to 1), **TextBox** a line the player types in after
+clicking it, Enter sends it (120 pixels wide); see [set_checked](#widgetsset_checked-is_checked).
+A new element sits at the top left of a canvas, or
 at the start of a row or column, and is as big as what it holds. In C++
 `ps2::WidgetType`; in C `PS2_WIDGET_*`.
 
 **Unity:** UI Toolkit's `VisualElement`, `Label`, `Image`, `Button`, `ScrollView` ·
 **Unreal:** `UCanvasPanel`, `UHorizontalBox`, `UVerticalBox`, `UOverlay`,
 `UUniformGridPanel`, `UScrollBox`, `UTextBlock`, `UImage`, `UBorder`, `UButton`,
-`UProgressBar`, `USpacer`
+`UProgressBar`, `USpacer`, `UCheckBox`, `USlider`, `UEditableTextBox`
 
 ### widgets.create_on_screen
 
@@ -446,8 +461,10 @@ children. Keeping the handles from `add` is quicker.
 ```rust
 ctx.widgets().set_text(element: Entity, text: &str)
 ```
-What a text says. Changed where it's drawn, so calling it every frame costs
-little, and nothing at all when the text is the same.
+What a text or text box says (a text box's without calling its
+[`on_text_changed`](#widgetson_check_changed-on_value_changed-on_text_changed-on_text_committed)
+function). Changed where it's drawn, so calling it every frame costs little, and
+nothing at all when the text is the same.
 
 **Unity:** `label.text = ...` · **Unreal:** `UTextBlock::SetText`
 
@@ -457,7 +474,7 @@ little, and nothing at all when the text is the same.
 ```rust
 ctx.widgets().set_font(element: Entity, font: &str, size: f32)
 ```
-A text's font, a `.ttf` or `.otf` file in `assets/` such as a pixel font (`""` for
+A text's or text box's font, a `.ttf` or `.otf` file in `assets/` such as a pixel font (`""` for
 the engine's own), and its height in design pixels (0 keeps the height it has).
 Letters are drawn without smoothing, as the PS2 did.
 
@@ -494,8 +511,10 @@ or column. Changed where it's drawn, like `set_text`.
 ctx.widgets().set_colour(element: Entity, colour: Color)
 ```
 A text's colour, an image's tint (or its colour, without a picture), a box's
-background, a progress bar's fill, a button's colour when the mouse isn't on it.
-Alpha makes it see-through. Nothing for panels.
+background, a progress bar's fill, a button's colour when the mouse isn't on it
+(all three with [`set_button_colours`](#widgetsset_button_colours)), a check box's
+tick, a slider's bar up to its handle, a text box's writing. Alpha makes it
+see-through. Nothing for panels.
 
 **Unity:** `style.color`, `style.backgroundColor`, `style.unityBackgroundImageTintColor`
 · **Unreal:** `UTextBlock::SetColorAndOpacity`, `UImage::SetColorAndOpacity`,
@@ -640,6 +659,257 @@ fn pressed(&mut self, ctx: &mut ActorContext, button: Entity) {
 ```
 
 **Unity:** `button.clicked += ...` · **Unreal:** `UButton::OnClicked.AddDynamic`
+
+### widgets.set_outline
+
+**Syntax**
+```rust
+ctx.widgets().set_outline(text: Entity, size: f32, colour: Color)
+```
+An edge around a text's letters, `size` design pixels thick (at least one pixel of
+the picture), in `colour`, drawn as copies of the text behind it. A size of 0 or a
+colour with alpha 0 takes it away. Reads on any background, as a camcorder's writing
+does. (C++ gives it one pixel of black by default.)
+
+**Example**
+```rust
+ctx.widgets().set_outline(clock, 1.0, Color::BLACK);
+```
+
+**Unity:** `style.unityTextOutlineWidth`, `unityTextOutlineColor` · **Unreal:**
+`FSlateFontInfo::OutlineSettings` (`OutlineSize`, `OutlineColor`), given with
+`UTextBlock::SetFont`
+
+### widgets.set_edge, set_corners
+
+**Syntax**
+```rust
+ctx.widgets().set_edge(element: Entity, width: f32, colour: Color)
+ctx.widgets().set_corners(element: Entity, radius: f32)
+```
+`set_edge`: the edge of a box, button, check box or text box, `width` design pixels
+(0 for none) in `colour`. `set_corners`: round corners on a box or button, of this
+radius in design pixels (0 for square: a circle is a square box with corners half
+its side).
+
+**Example**
+```rust
+ctx.widgets().set_edge(frame, 2.0, Color::srgb(0.95, 0.95, 0.9));
+ctx.widgets().set_corners(frame, 4.0);
+```
+
+**Unity:** `style.borderWidth`, `borderColor`, `borderRadius` · **Unreal:** the
+brush's `OutlineSettings` (`Width`, `Color`, `CornerRadii`), `UBorder::SetBrush`
+
+### widgets.set_button_colours
+
+**Syntax**
+```rust
+ctx.widgets().set_button_colours(button: Entity, normal: Color, hovered: Color, pressed: Color)
+```
+A button's colour as it is, with the mouse (or a panel's pointer) on it, and held
+down on it. At first dark grey, lighter, darker.
+
+**Example**
+```rust
+let (normal, hovered, pressed) = (Color::srgb(0.18, 0.2, 0.18), Color::srgb(0.3, 0.34, 0.3), Color::srgb(0.1, 0.1, 0.1));
+ctx.widgets().set_button_colours(key, normal, hovered, pressed);
+```
+
+**Unity:** `:hover` and `:active` styles · **Unreal:** `UButton::SetStyle`
+(`FButtonStyle` `Normal`, `Hovered`, `Pressed`)
+
+### widgets.set_checked, is_checked
+
+**Syntax**
+```rust
+ctx.widgets().set_checked(check_box: Entity, checked: bool)
+ctx.widgets().is_checked(check_box: Entity) -> bool
+```
+Ticks or unticks a check box, and whether it's ticked now (false for anything else).
+Setting it from code doesn't call its
+[`on_check_changed`](#widgetson_check_changed-on_value_changed-on_text_changed-on_text_committed)
+function. Changed where it's drawn.
+
+**Unity:** `Toggle.value` · **Unreal:** `UCheckBox::SetIsChecked`, `IsChecked`
+
+### widgets.set_value, value, set_range
+
+**Syntax**
+```rust
+ctx.widgets().set_value(slider: Entity, value: f32)
+ctx.widgets().value(element: Entity) -> f32
+ctx.widgets().set_range(slider: Entity, min: f32, max: f32, step: f32)
+```
+A slider's value, kept between its smallest and largest and on a step; what it is
+now (or how full a progress bar is; 0 for anything else). `set_range` gives its
+smallest and largest value and the step it moves in (0 for any value); at first 0
+to 1, any value, and takes the value into it. NaN or infinity is refused (with a
+warning; the range stays). Setting it from code doesn't call its `on_value_changed`
+function.
+
+**Unity:** `Slider.value`, `lowValue`, `highValue` · **Unreal:** `USlider::SetValue`,
+`GetValue`, `SetMinValue`, `SetMaxValue`, `SetStepSize`
+
+### widgets.set_hint, set_max_length, text
+
+**Syntax**
+```rust
+ctx.widgets().set_hint(text_box: Entity, hint: &str)
+ctx.widgets().set_max_length(text_box: Entity, letters: u32)
+ctx.widgets().text(element: Entity) -> String
+```
+A text box's hint, shown dimmed while it's empty; the most letters the player can
+type, and `set_text` can put in (what's in it already is cut to it; 0 for no
+limit); what a text or text box says now (what the player typed;
+empty for anything else). What's in it is set with [`set_text`](#widgetsset_text).
+
+**Unity:** `TextField.textEdition.placeholder`, `maxLength`, `value` · **Unreal:**
+`UEditableTextBox::SetHintText`, `GetText` (no longest; Godot's `LineEdit.max_length`)
+
+### widgets.on_check_changed, on_value_changed, on_text_changed, on_text_committed
+
+**Syntax**
+```rust
+ctx.widgets().on_check_changed(check_box: Entity, function: CheckFunction<Self>)
+ctx.widgets().on_value_changed(slider: Entity, function: ValueFunction<Self>)
+ctx.widgets().on_text_changed(text_box: Entity, function: TextFunction<Self>)
+ctx.widgets().on_text_committed(text_box: Entity, function: CommitFunction<Self>)
+// fn ticked(&mut self, ctx: &mut ActorContext, check_box: Entity, checked: bool)
+// fn moved(&mut self, ctx: &mut ActorContext, slider: Entity, value: f32)
+// fn typed(&mut self, ctx: &mut ActorContext, text_box: Entity, text: &str)
+// fn done(&mut self, ctx: &mut ActorContext, text_box: Entity, text: &str, how: TextCommit)
+pub enum TextCommit { Enter, FocusLost, Escape }   // ps2_engine::widget::TextCommit
+```
+Calls `function` of this actor when the player changes the control: ticks or unticks
+the check box, drags the slider to another value, types in or rubs out a letter of
+the text box (`on_text_changed`), or is done with the text box (`on_text_committed`):
+presses Enter in it (`TextCommit::Enter`), clicks somewhere else or the box is
+hidden (`FocusLost`), or presses Escape (`Escape`, what's typed stays). It's called with the
+control and what it holds now (already kept: `is_checked`, `value` and `text` say
+the same). Not when code sets them. One function per control, actor and kind of
+change: calling it again replaces it; a function for another kind of control (a
+check box's for a slider) is refused with a warning. Until the control is removed,
+the actor goes or Play stops. In C++ any function, such as a lambda:
+`widgets.on_value_changed(volume, [this](float v) { ... })`,
+`widgets.on_text_committed(name, [this](const std::string& text, ps2::TextCommit how) { ... })`;
+`{}` stops it.
+
+**While the player types in a text box** (from clicking it until Enter, Escape or a
+click elsewhere), its keys are the box's, as a focused text box takes the keys in
+Unreal: [`input.is_down` and `just_pressed`](#input) say no for every key (also for
+the Enter or Escape that ends it), the player doesn't walk, run, jump or turn, F
+doesn't switch the flashlight and Escape doesn't free the mouse. Changing the box or
+its widget (`set_colour` and the like) keeps it typing; hiding it (`set_visible`,
+its widget, or the Panel object it's on) ends the typing with `FocusLost`, removing
+it ends it without a call.
+The mouse isn't freed for it: showing the cursor for a menu (Unreal's input modes)
+comes with roadmap item 18.
+
+**Example**: an options menu.
+```rust
+fn on_begin(&mut self, ctx: &mut ActorContext) {
+    let root = ctx.widgets().create_on_screen(1);
+    let Some(menu) = ctx.widgets().add(root, WidgetType::Column, "Menu") else { return };
+    if let Some(subtitles) = ctx.widgets().add(menu, WidgetType::CheckBox, "Subtitles") {
+        ctx.widgets().set_checked(subtitles, true);
+        ctx.widgets().on_check_changed(subtitles, Self::subtitles_changed);
+    }
+    if let Some(volume) = ctx.widgets().add(menu, WidgetType::Slider, "Volume") {
+        ctx.widgets().set_range(volume, 0.0, 10.0, 1.0);
+        ctx.widgets().set_value(volume, 7.0);
+        ctx.widgets().on_value_changed(volume, Self::volume_changed);
+    }
+    if let Some(name) = ctx.widgets().add(menu, WidgetType::TextBox, "Name") {
+        ctx.widgets().set_hint(name, "YOUR NAME");
+        ctx.widgets().set_max_length(name, 10);
+        ctx.widgets().on_text_committed(name, Self::name_sent);
+    }
+}
+
+fn subtitles_changed(&mut self, _ctx: &mut ActorContext, _check_box: Entity, checked: bool) {
+    self.subtitles = checked;
+}
+
+fn volume_changed(&mut self, _ctx: &mut ActorContext, _slider: Entity, value: f32) {
+    self.volume = value;
+}
+
+fn name_sent(&mut self, ctx: &mut ActorContext, _text_box: Entity, text: &str, how: TextCommit) {
+    if how == TextCommit::Enter {
+        ctx.log().info(&format!("Hello, {text}"));
+    }
+}
+```
+
+**Unity:** `RegisterValueChangedCallback`, `TextField` `FocusOutEvent` · **Unreal:**
+`UCheckBox::OnCheckStateChanged`, `USlider::OnValueChanged`,
+`UEditableTextBox::OnTextChanged`, `OnTextCommitted` (`ETextCommit` `OnEnter`,
+`OnUserMovedFocus`, `OnCleared`)
+
+### widgets.set_opacity, set_translation
+
+**Syntax**
+```rust
+ctx.widgets().set_opacity(element: Entity, opacity: f32)
+ctx.widgets().set_translation(element: Entity, x: f32, y: f32)
+```
+How solid an element is, with everything in it: 1 solid (at first), 0 gone but
+still there to click (hide it with [`set_visible`](#widgetsset_visible) for that).
+Where it's drawn moved from where its panel puts it, `x` design pixels right and
+`y` down, without moving anything else (unlike [`set_position`](#widgetsset_position)).
+Both change what's already drawn, so calling them every frame to animate something
+your own way costs little. While a fade plays it decides the opacity, and a move the
+translation: set during one, the value is overwritten when it ends (stop it first).
+NaN or infinity is refused, here and in every widget function taking a number of
+pixels or seconds.
+
+**Unity:** `style.opacity`, `style.translate` · **Unreal:** `UWidget::SetRenderOpacity`,
+`SetRenderTranslation`
+
+### widgets.play_blink, play_fade, play_move
+
+**Syntax**
+```rust
+ctx.widgets().play_blink(element: Entity, every: f32, shown: f32)
+ctx.widgets().play_fade(element: Entity, from: f32, to: f32, seconds: f32, ease: Ease)
+ctx.widgets().play_move(element: Entity, from: Vec2, to: Vec2, seconds: f32, ease: Ease)
+// pub enum Ease { Linear, In, Out, InOut }   (ps2_engine::widget::Ease)
+```
+Changes over time that the engine plays on an element, changing what's drawn, never
+building it again. `play_blink`: shown for the first `shown` part (0 to 1) of every
+`every` seconds, until stopped. `play_fade`: from opacity `from` to `to` over
+`seconds`; `play_move`: from translation `from` to `to` (design pixels, as
+`set_translation`). A fade or move stays as it ends (its opacity or translation from
+then on, so `set_opacity` / `set_translation` called while it plays are overwritten
+when it ends); another of the same kind takes its place, and a blink, a fade and a
+move can play together. `every` must be more than 0. `Ease`: `In` starts slowly, `Out` ends slowly, `InOut` both.
+(C++: `ps2::Ease`, linear if left out; `ps2::Vec2`.)
+
+**Example**: a REC dot that blinks, and a notice that fades in and slides down.
+```rust
+ctx.widgets().play_blink(rec_dot, 1.0, 0.6);
+ctx.widgets().play_fade(notice, 0.0, 1.0, 0.5, Ease::Out);
+ctx.widgets().play_move(notice, Vec2::new(0.0, -20.0), Vec2::ZERO, 0.5, Ease::Out);
+```
+
+**Unity:** a tween (DOTween), or `style.transitionProperty` · **Unreal:** a widget
+animation on `RenderOpacity` or `RenderTransform`, `UUserWidget::PlayAnimation`
+(looping with `NumLoopsToPlay` 0)
+
+### widgets.stop_animations, is_animating
+
+**Syntax**
+```rust
+ctx.widgets().stop_animations(element: Entity)
+ctx.widgets().is_animating(element: Entity) -> bool
+```
+Stops the blink, fade and move playing on an element: it's back to its own opacity
+and translation. Whether one plays (a fade or move that has ended doesn't: use it to
+wait for one, or a [timer](#timers) of the same length).
+
+**Unity:** `DOTween.Kill` · **Unreal:** `UUserWidget::StopAllAnimations`,
+`IsAnyAnimationPlaying`
 
 ### widgets.show, hide, set_part_text
 

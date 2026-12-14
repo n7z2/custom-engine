@@ -436,13 +436,13 @@ fn the_widget_examples_work() {
         for event in events.read() {
             match (event.part.as_str(), &event.says) {
                 ("Key1", WidgetSays::Clicked) => info!("1 pressed"),
-                ("Code", WidgetSays::Sent(code)) if code == "1998" => opened.0 = true,
+                ("Code", WidgetSays::Committed(code, TextCommit::Enter)) if code == "1998" => opened.0 = true,
                 _ => {}
             }
         }
     }
     app.init_resource::<Opened>().add_systems(Update, keypad);
-    let says = WidgetSays::Sent("1998".into());
+    let says = WidgetSays::Committed("1998".into(), TextCommit::Enter);
     app.world_mut().send_event(WidgetEvent { widget: shown, part: "Code".into(), says, element: None });
     app.update();
     assert!(app.world().resource::<Opened>().0);
@@ -636,4 +636,114 @@ fn the_panel_and_camera_widget_examples_work() {
     assert!(roots.contains(&(panel_camera, true, false)), "on the panel");
     assert!(roots.iter().any(|(_, p, c)| !p && *c), "over the camera's picture");
     assert_eq!(app.world().resource::<WidgetPointer>().camera, Some(panel_camera), "aimed at the panel");
+}
+
+use ps2_engine::widget::TextCommit;
+
+/// ActorContext.md, widgets.on_check_changed and the rest: an options menu, and
+/// the looks and animations.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct OptionsMenu {
+    subtitles: bool,
+    volume: f32,
+}
+
+impl Actor for OptionsMenu {
+    const TICKS: bool = false;
+
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        // widgets.on_check_changed, on_value_changed, on_text_changed, on_text_committed
+        let root = ctx.widgets().create_on_screen(1);
+        let Some(menu) = ctx.widgets().add(root, WidgetType::Column, "Menu") else { return };
+        if let Some(subtitles) = ctx.widgets().add(menu, WidgetType::CheckBox, "Subtitles") {
+            ctx.widgets().set_checked(subtitles, true);
+            ctx.widgets().on_check_changed(subtitles, Self::subtitles_changed);
+        }
+        if let Some(volume) = ctx.widgets().add(menu, WidgetType::Slider, "Volume") {
+            ctx.widgets().set_range(volume, 0.0, 10.0, 1.0);
+            ctx.widgets().set_value(volume, 7.0);
+            ctx.widgets().on_value_changed(volume, Self::volume_changed);
+        }
+        if let Some(name) = ctx.widgets().add(menu, WidgetType::TextBox, "Name") {
+            ctx.widgets().set_hint(name, "YOUR NAME");
+            ctx.widgets().set_max_length(name, 10);
+            ctx.widgets().on_text_committed(name, Self::name_sent);
+        }
+        self.looks(ctx, root);
+    }
+}
+
+impl OptionsMenu {
+    fn subtitles_changed(&mut self, _ctx: &mut ActorContext, _check_box: Entity, checked: bool) {
+        self.subtitles = checked;
+    }
+
+    fn volume_changed(&mut self, _ctx: &mut ActorContext, _slider: Entity, value: f32) {
+        self.volume = value;
+    }
+
+    fn name_sent(&mut self, ctx: &mut ActorContext, _text_box: Entity, text: &str, how: TextCommit) {
+        if how == TextCommit::Enter {
+            ctx.log().info(&format!("Hello, {text}"));
+        }
+    }
+
+    fn looks(&mut self, ctx: &mut ActorContext, root: Entity) -> Option<()> {
+        use ps2_engine::widget::Ease;
+        let clock = ctx.widgets().add(root, WidgetType::Text, "Clock")?;
+        let frame = ctx.widgets().add(root, WidgetType::Box, "Frame")?;
+        let key = ctx.widgets().add(root, WidgetType::Button, "Key")?;
+        let rec_dot = ctx.widgets().add(root, WidgetType::Box, "RecDot")?;
+        let notice = ctx.widgets().add(root, WidgetType::Box, "Notice")?;
+        // widgets.set_outline
+        ctx.widgets().set_outline(clock, 1.0, Color::BLACK);
+        // widgets.set_edge, set_corners
+        ctx.widgets().set_edge(frame, 2.0, Color::srgb(0.95, 0.95, 0.9));
+        ctx.widgets().set_corners(frame, 4.0);
+        // widgets.set_button_colours
+        let (normal, hovered, pressed) = (Color::srgb(0.18, 0.2, 0.18), Color::srgb(0.3, 0.34, 0.3), Color::srgb(0.1, 0.1, 0.1));
+        ctx.widgets().set_button_colours(key, normal, hovered, pressed);
+        // widgets.play_blink, play_fade, play_move
+        ctx.widgets().play_blink(rec_dot, 1.0, 0.6);
+        ctx.widgets().play_fade(notice, 0.0, 1.0, 0.5, Ease::Out);
+        ctx.widgets().play_move(notice, Vec2::new(0.0, -20.0), Vec2::ZERO, 0.5, Ease::Out);
+        Some(())
+    }
+}
+
+#[test]
+fn the_control_and_animation_examples_work() {
+    use ps2_engine::widget::{ElementAnimations, ElementKind, WidgetElement, WidgetEvent, WidgetPlugin, WidgetSays, WidgetValue};
+    let mut app = test_app_with(60.0, (WidgetPlugin, |app: &mut App| {
+        app.add_actor::<OptionsMenu>();
+    }));
+    let data = LevelObjectData::new("Options", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("OptionsMenu"));
+    let options = spawn_object(app.world_mut(), &data);
+    app.update();
+    let find = |app: &mut App, name: &str| {
+        let mut elements = app.world_mut().query::<(Entity, &WidgetElement)>();
+        elements.iter(app.world()).find(|(_, e)| e.0.name == name).map(|(e, w)| (e, w.0.clone())).unwrap()
+    };
+    let (volume, slider) = find(&mut app, "Volume");
+    assert!(matches!(slider.kind, ElementKind::Slider(ref l) if l.value == 7.0 && l.max == 10.0));
+    assert!(matches!(find(&mut app, "Frame").1.kind, ElementKind::Border { corners: 4.0, edge_width: 2.0, .. }));
+    let (notice, _) = find(&mut app, "Notice");
+    assert_eq!(app.world().get::<ElementAnimations>(notice).map(|a| a.changes().count()), Some(2), "a fade and a move");
+
+    // The player moves the slider and unticks subtitles.
+    let (subtitles, _) = find(&mut app, "Subtitles");
+    for (element, says) in [(volume, WidgetValue::Number(3.0)), (subtitles, WidgetValue::Checked(false))] {
+        let says = WidgetSays::Changed(says);
+        app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(element) });
+        app.update();
+    }
+    let menu = app.world().get::<OptionsMenu>(options).unwrap();
+    assert_eq!((menu.volume, menu.subtitles), (3.0, false));
+
+    // The fade and move end as they said, and stay.
+    run(&mut app, 0.6);
+    let (_, faded) = find(&mut app, "Notice");
+    assert_eq!((faded.opacity, faded.translation), (1.0, [0.0, 0.0]));
+    assert!(app.world().get::<ElementAnimations>(notice).is_none());
 }

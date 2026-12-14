@@ -443,6 +443,10 @@ pub(crate) enum Call<'a> {
     /// A button it gave a function with `widgets.on_clicked` was clicked, with
     /// that Rust function (none for C++).
     Clicked(Entity, Option<&'a (dyn std::any::Any + Send + Sync)>),
+    /// The player changed a check box, slider or text box it gave a function
+    /// with `widgets.on_check_changed`, `on_value_changed`, `on_text_changed` or
+    /// `on_text_committed`: how, with that Rust function (none for C++).
+    Changed(Entity, &'a crate::widget::WidgetSays, Option<&'a (dyn std::any::Any + Send + Sync)>),
 }
 
 /// Runs an event of the actor on `e`, from outside its own events (the engine's
@@ -485,6 +489,33 @@ fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
         Call::Clicked(button, function) => {
             if let Some(function) = function.and_then(|f| f.downcast_ref::<crate::widget::ClickFunction<T>>()) {
                 function(actor, ctx, button);
+            }
+        }
+        Call::Changed(control, says, function) => {
+            use crate::widget::{CheckFunction, CommitFunction, TextFunction, ValueFunction, WidgetSays, WidgetValue};
+            let Some(function) = function else { return };
+            match says {
+                WidgetSays::Changed(WidgetValue::Checked(checked)) => {
+                    if let Some(f) = function.downcast_ref::<CheckFunction<T>>() {
+                        f(actor, ctx, control, *checked);
+                    }
+                }
+                WidgetSays::Changed(WidgetValue::Number(value)) => {
+                    if let Some(f) = function.downcast_ref::<ValueFunction<T>>() {
+                        f(actor, ctx, control, *value);
+                    }
+                }
+                WidgetSays::Changed(WidgetValue::Text(text)) => {
+                    if let Some(f) = function.downcast_ref::<TextFunction<T>>() {
+                        f(actor, ctx, control, text);
+                    }
+                }
+                WidgetSays::Committed(text, how) => {
+                    if let Some(f) = function.downcast_ref::<CommitFunction<T>>() {
+                        f(actor, ctx, control, text, *how);
+                    }
+                }
+                WidgetSays::Clicked => {}
             }
         }
     });

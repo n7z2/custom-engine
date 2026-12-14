@@ -23,7 +23,11 @@ use crate::{
     nav::{self, MoveResult},
     settings::{self, UserSettings, WindowMode},
     sound::{self, SoundPlace, SoundSource, Voice},
-    widget::{self, element, Align, Anchor, ClickFunction, WidgetSpace, WidgetType},
+    widget::{
+        self, element::{self, Listen}, Align, Anchor, Change, CheckFunction, ClickFunction, CommitFunction, Ease, TextFunction,
+        ValueFunction,
+        WidgetSpace, WidgetType,
+    },
 };
 
 macro_rules! groups {
@@ -91,16 +95,17 @@ groups! {
 }
 
 impl InputGroup<'_, '_> {
-    /// True every frame while the key is held. Unreal:
-    /// `APlayerController::IsInputKeyDown`.
+    /// True every frame while the key is held. False for every key while the
+    /// player types in a text box: its keys are the box's, as Slate takes the
+    /// keys of a focused text box. Unreal: `APlayerController::IsInputKeyDown`.
     pub fn is_down(self, key: KeyCode) -> bool {
-        self.ctx.ecs.resource::<ButtonInput<KeyCode>>().pressed(key)
+        !widget::input::typing(self.ctx.ecs) && self.ctx.ecs.resource::<ButtonInput<KeyCode>>().pressed(key)
     }
 
-    /// True only in the frame the key went down. Unreal:
-    /// `APlayerController::WasInputKeyJustPressed`.
+    /// True only in the frame the key went down; never while the player types
+    /// in a text box. Unreal: `APlayerController::WasInputKeyJustPressed`.
     pub fn just_pressed(self, key: KeyCode) -> bool {
-        self.ctx.ecs.resource::<ButtonInput<KeyCode>>().just_pressed(key)
+        !widget::input::typing(self.ctx.ecs) && self.ctx.ecs.resource::<ButtonInput<KeyCode>>().just_pressed(key)
     }
 }
 
@@ -353,6 +358,180 @@ impl WidgetsGroup<'_, '_> {
             return;
         }
         element::bind_click(self.ctx.ecs, button, me, Some(Arc::new(function)));
+    }
+
+    /// Binds `function` of this actor (class `T`) to `control`, for `listen`.
+    fn bind<T: Actor, F: Send + Sync + 'static>(self, control: Entity, listen: Listen, function: F, what: &str) {
+        let me = self.ctx.entity;
+        if self.ctx.get::<T>(me).is_none() {
+            let class = std::any::type_name::<T>();
+            self.ctx.log().warning(&format!("widgets.{what}: this actor isn't a {class}, so it has no such function"));
+            return;
+        }
+        element::bind(self.ctx.ecs, control, me, listen, Some(Arc::new(function)));
+    }
+
+    /// Calls `function` of this actor each time the player ticks or unticks
+    /// `check_box`, with it and whether it's ticked now:
+    /// `ctx.widgets().on_check_changed(subtitles, Self::subtitles_changed)`. Not
+    /// when code sets it ([`WidgetsGroup::set_checked`]). One function per check
+    /// box and actor; until it or the actor goes. Unreal:
+    /// `UCheckBox::OnCheckStateChanged.AddDynamic`.
+    pub fn on_check_changed<T: Actor>(self, check_box: Entity, function: CheckFunction<T>) {
+        self.bind::<T, _>(check_box, Listen::CheckChanged, function, "on_check_changed");
+    }
+
+    /// Calls `function` of this actor each time the player moves `slider` to
+    /// another value, with it and the value. Not when code sets it. Unreal:
+    /// `USlider::OnValueChanged.AddDynamic`.
+    pub fn on_value_changed<T: Actor>(self, slider: Entity, function: ValueFunction<T>) {
+        self.bind::<T, _>(slider, Listen::ValueChanged, function, "on_value_changed");
+    }
+
+    /// Calls `function` of this actor each time the player types in or rubs out
+    /// a letter of `text_box`, with it and its writing now. Not when code sets
+    /// it. Unreal: `UEditableTextBox::OnTextChanged.AddDynamic`.
+    pub fn on_text_changed<T: Actor>(self, text_box: Entity, function: TextFunction<T>) {
+        self.bind::<T, _>(text_box, Listen::TextChanged, function, "on_text_changed");
+    }
+
+    /// Calls `function` of this actor when the player is done with
+    /// `text_box`, with it, its writing and how ([`TextCommit`]: Enter
+    /// pressed in it, the mouse or pointer pressed somewhere else, or Escape,
+    /// which keeps what's typed). Unreal:
+    /// `UEditableTextBox::OnTextCommitted.AddDynamic` (`ETextCommit`).
+    ///
+    /// [`TextCommit`]: crate::widget::TextCommit
+    pub fn on_text_committed<T: Actor>(self, text_box: Entity, function: CommitFunction<T>) {
+        self.bind::<T, _>(text_box, Listen::TextCommitted, function, "on_text_committed");
+    }
+
+    /// What a text or text box says now (what the player typed); empty for
+    /// anything else. Unreal: `UTextBlock::GetText`, `UEditableTextBox::GetText`.
+    pub fn text(self, element: Entity) -> String {
+        element::text(self.ctx.ecs, element)
+    }
+
+    /// Ticks or unticks a check box, without calling its
+    /// [`WidgetsGroup::on_check_changed`] function. Unreal: `UCheckBox::SetIsChecked`.
+    pub fn set_checked(self, check_box: Entity, checked: bool) {
+        element::set_checked(self.ctx.ecs, check_box, checked);
+    }
+
+    /// Whether a check box is ticked; false for anything else. Unreal:
+    /// `UCheckBox::IsChecked`.
+    pub fn is_checked(self, check_box: Entity) -> bool {
+        element::is_checked(self.ctx.ecs, check_box)
+    }
+
+    /// A slider's value, kept in its range and on a step, without calling its
+    /// [`WidgetsGroup::on_value_changed`] function. Unreal: `USlider::SetValue`.
+    pub fn set_value(self, slider: Entity, value: f32) {
+        element::set_value(self.ctx.ecs, slider, value);
+    }
+
+    /// A slider's value, or how full a progress bar is; 0 for anything else.
+    /// Unreal: `USlider::GetValue`, `UProgressBar::GetPercent`.
+    pub fn value(self, element: Entity) -> f32 {
+        element::value(self.ctx.ecs, element)
+    }
+
+    /// A slider's smallest and largest value, and the step it moves in (0 for
+    /// any value); at first 0 to 1, any value. Unreal: `USlider::SetMinValue`,
+    /// `SetMaxValue`, `SetStepSize`.
+    pub fn set_range(self, slider: Entity, min: f32, max: f32, step: f32) {
+        element::set_range(self.ctx.ecs, slider, min, max, step);
+    }
+
+    /// Shown dimmed in a text box while it's empty: "Your name". Unreal:
+    /// `UEditableTextBox::SetHintText`.
+    pub fn set_hint(self, text_box: Entity, hint: &str) {
+        element::set_hint(self.ctx.ecs, text_box, hint);
+    }
+
+    /// The most letters the player can type in a text box (and code can set
+    /// with `set_text`); what's in it already is cut to it. 0 for no limit.
+    /// Unreal has none (Godot: `LineEdit.max_length`).
+    pub fn set_max_length(self, text_box: Entity, letters: u32) {
+        element::set_max_length(self.ctx.ecs, text_box, letters);
+    }
+
+    /// An edge around a text's letters, `size` design pixels thick (at least one
+    /// pixel of the picture), in `colour`; a size of 0 or a colour with no alpha
+    /// takes it away. Unreal: `FSlateFontInfo::OutlineSettings` (`OutlineSize`,
+    /// `OutlineColor`) given with `UTextBlock::SetFont`.
+    pub fn set_outline(self, text: Entity, size: f32, colour: Color) {
+        element::set_outline(self.ctx.ecs, text, size, colour);
+    }
+
+    /// The edge of a box, button, check box or text box: `width` design pixels
+    /// (0 for none) in `colour`. Unreal: the brush's `OutlineSettings` (`Width`,
+    /// `Color`), `UBorder::SetBrush`.
+    pub fn set_edge(self, element: Entity, width: f32, colour: Color) {
+        element::set_edge(self.ctx.ecs, element, width, colour);
+    }
+
+    /// Round corners on a box or button, of this radius in design pixels (0
+    /// for square). Unreal: the brush's `OutlineSettings.CornerRadii`.
+    pub fn set_corners(self, element: Entity, radius: f32) {
+        element::set_corners(self.ctx.ecs, element, radius);
+    }
+
+    /// A button's colour as it is, with the mouse or pointer on it, and held
+    /// down on it. Unreal: `UButton::SetStyle` (`FButtonStyle` `Normal`,
+    /// `Hovered`, `Pressed`).
+    pub fn set_button_colours(self, button: Entity, normal: Color, hovered: Color, pressed: Color) {
+        element::set_button_colours(self.ctx.ecs, button, normal, hovered, pressed);
+    }
+
+    /// How solid an element is, with everything in it: 1 solid (at first), 0
+    /// gone but still there to click. Changed where it's drawn, so cheap every
+    /// frame. Unreal: `UWidget::SetRenderOpacity`.
+    pub fn set_opacity(self, element: Entity, opacity: f32) {
+        element::set_opacity(self.ctx.ecs, element, opacity);
+    }
+
+    /// Moves an element from where its panel puts it, `x` design pixels right
+    /// and `y` down, without moving anything else. Changed where it's drawn.
+    /// Unreal: `UWidget::SetRenderTranslation`.
+    pub fn set_translation(self, element: Entity, x: f32, y: f32) {
+        element::set_translation(self.ctx.ecs, element, x, y);
+    }
+
+    /// Makes an element blink until [`WidgetsGroup::stop_animations`]: shown for
+    /// the first `shown` part (0 to 1) of every `every` seconds. Unreal: a
+    /// looping widget animation, `UUserWidget::PlayAnimation` with
+    /// `NumLoopsToPlay` 0.
+    pub fn play_blink(self, element: Entity, every: f32, shown: f32) {
+        element::play(self.ctx.ecs, element, Change::Blink { every, shown }, every, Ease::Linear);
+    }
+
+    /// Fades an element (and what's in it) from opacity `from` to `to` over
+    /// `seconds`; it stays at `to` (its opacity from then on). Another fade
+    /// takes its place. Unreal: `PlayAnimation` of a widget animation on
+    /// `RenderOpacity`.
+    pub fn play_fade(self, element: Entity, from: f32, to: f32, seconds: f32, ease: Ease) {
+        element::play(self.ctx.ecs, element, Change::Fade { from, to }, seconds, ease);
+    }
+
+    /// Moves an element from translation `from` to `to` (design pixels, as
+    /// [`WidgetsGroup::set_translation`]) over `seconds`; it stays at `to`.
+    /// Another move takes its place. Unreal: `PlayAnimation` of a widget
+    /// animation on `RenderTransform.Translation`.
+    pub fn play_move(self, element: Entity, from: Vec2, to: Vec2, seconds: f32, ease: Ease) {
+        element::play(self.ctx.ecs, element, Change::Move { from: from.into(), to: to.into() }, seconds, ease);
+    }
+
+    /// Stops the blink, fade and move playing on an element; it's back to its
+    /// own opacity and translation. Unreal: `UUserWidget::StopAllAnimations`.
+    pub fn stop_animations(self, element: Entity) {
+        element::stop_animations(self.ctx.ecs, element);
+    }
+
+    /// Whether a blink, fade or move is playing on an element (a fade or move
+    /// that has ended isn't). Unreal: `UUserWidget::IsAnyAnimationPlaying`.
+    pub fn is_animating(self, element: Entity) -> bool {
+        element::is_animating(self.ctx.ecs, element)
     }
 }
 

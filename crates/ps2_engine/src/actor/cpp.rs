@@ -27,12 +27,12 @@ use crate::{
     render::draw_mode::{DrawMode, ShowFlag},
     settings::WindowMode,
     volume::CollisionVolume,
-    widget::{Align, Anchor, WidgetSpace, WidgetType},
+    widget::{element::Listen, Align, Anchor, Ease, WidgetSays, WidgetSpace, WidgetType, WidgetValue},
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 14;
+pub const PS2_API_VERSION: u32 = 15;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -251,6 +251,12 @@ pub struct Ps2Class {
     pub on_overlap_end: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
     /// A button it called `widgets_on_clicked` for was clicked: that button.
     pub on_clicked: extern "C" fn(*mut c_void, *mut Ps2Context, u64),
+    /// The player changed a control it called `widgets_on_changed` for: the
+    /// control, what (`PS2_CHANGED_*`: 0 ticked or unticked, with 1 or 0; 1 a
+    /// value; 2 writing; 3 `PS2_COMMITTED_TEXT`, done with the text box), the
+    /// number, the writing (empty for the first two), and for 3 how it was
+    /// done with ([`TextCommit`](crate::widget::TextCommit) as a number, `PS2_TEXT_COMMIT_*`; else 0).
+    pub on_changed: extern "C" fn(*mut c_void, *mut Ps2Context, u64, u32, f32, *const c_char, u32),
 }
 
 // SAFETY: class and field tables are constant data and functions, never
@@ -330,6 +336,38 @@ pub struct Ps2Api {
     pub widgets_aim_pointer: extern "C" fn(Ctx, Ps2Vec3, Ps2Vec3, *const u64, u32) -> u64,
     pub widgets_press_pointer: extern "C" fn(Ctx),
     pub widgets_release_pointer: extern "C" fn(Ctx),
+    /// Size, colour.
+    pub widgets_set_outline: extern "C" fn(Ctx, u64, f32, Ps2Colour),
+    /// Width, colour.
+    pub widgets_set_edge: extern "C" fn(Ctx, u64, f32, Ps2Colour),
+    pub widgets_set_corners: extern "C" fn(Ctx, u64, f32),
+    /// Normal, hovered, pressed.
+    pub widgets_set_button_colours: extern "C" fn(Ctx, u64, Ps2Colour, Ps2Colour, Ps2Colour),
+    pub widgets_set_checked: extern "C" fn(Ctx, u64, bool),
+    pub widgets_is_checked: extern "C" fn(Ctx, u64) -> bool,
+    pub widgets_set_value: extern "C" fn(Ctx, u64, f32),
+    pub widgets_value: extern "C" fn(Ctx, u64) -> f32,
+    /// Min, max, step.
+    pub widgets_set_range: extern "C" fn(Ctx, u64, f32, f32, f32),
+    pub widgets_set_hint: extern "C" fn(Ctx, u64, Text),
+    pub widgets_set_max_length: extern "C" fn(Ctx, u64, u32),
+    /// Copies the writing into `out` (`size` bytes with the NUL), cut if it
+    /// doesn't fit; gives its whole length without the NUL.
+    pub widgets_text: extern "C" fn(Ctx, u64, *mut c_char, u32) -> u32,
+    /// The class's `on_changed` gets the control's changes of this kind
+    /// (`PS2_CHANGED_*` / `PS2_COMMITTED_TEXT`); false if it isn't the control
+    /// for that kind (a check box for `PS2_CHANGED_CHECKED`...).
+    pub widgets_on_changed: extern "C" fn(Ctx, u64, u32) -> bool,
+    pub widgets_set_opacity: extern "C" fn(Ctx, u64, f32),
+    pub widgets_set_translation: extern "C" fn(Ctx, u64, f32, f32),
+    /// Every, shown.
+    pub widgets_play_blink: extern "C" fn(Ctx, u64, f32, f32),
+    /// From, to, seconds, [`Ease`] as a number (`PS2_EASE_*`).
+    pub widgets_play_fade: extern "C" fn(Ctx, u64, f32, f32, f32, u32),
+    /// From x, from y, to x, to y, seconds, ease.
+    pub widgets_play_move: extern "C" fn(Ctx, u64, f32, f32, f32, f32, f32, u32),
+    pub widgets_stop_animations: extern "C" fn(Ctx, u64),
+    pub widgets_is_animating: extern "C" fn(Ctx, u64) -> bool,
     /// Fills `out` and gives true if the object is there.
     pub transform_get_of: extern "C" fn(Ctx, u64, *mut Ps2Transform) -> bool,
     pub transform_set_of: extern "C" fn(Ctx, u64, Ps2Transform) -> bool,
@@ -645,6 +683,90 @@ extern "C" fn api_widgets_press_pointer(ctx: Ctx) {
 extern "C" fn api_widgets_release_pointer(ctx: Ctx) {
     with(ctx, |ctx| ctx.widgets().release_pointer())
 }
+extern "C" fn api_widgets_set_outline(ctx: Ctx, element: u64, size: f32, colour: Ps2Colour) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_outline(e, size, colour.into())));
+}
+extern "C" fn api_widgets_set_edge(ctx: Ctx, element: u64, width: f32, colour: Ps2Colour) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_edge(e, width, colour.into())));
+}
+extern "C" fn api_widgets_set_corners(ctx: Ctx, element: u64, radius: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_corners(e, radius)));
+}
+extern "C" fn api_widgets_set_button_colours(ctx: Ctx, button: u64, normal: Ps2Colour, hovered: Ps2Colour, pressed: Ps2Colour) {
+    with(ctx, |ctx| entity(button).map(|b| ctx.widgets().set_button_colours(b, normal.into(), hovered.into(), pressed.into())));
+}
+extern "C" fn api_widgets_set_checked(ctx: Ctx, check_box: u64, checked: bool) {
+    with(ctx, |ctx| entity(check_box).map(|e| ctx.widgets().set_checked(e, checked)));
+}
+extern "C" fn api_widgets_is_checked(ctx: Ctx, check_box: u64) -> bool {
+    with(ctx, |ctx| entity(check_box).is_some_and(|e| ctx.widgets().is_checked(e)))
+}
+extern "C" fn api_widgets_set_value(ctx: Ctx, slider: u64, value: f32) {
+    with(ctx, |ctx| entity(slider).map(|e| ctx.widgets().set_value(e, value)));
+}
+extern "C" fn api_widgets_value(ctx: Ctx, element: u64) -> f32 {
+    with(ctx, |ctx| entity(element).map_or(0.0, |e| ctx.widgets().value(e)))
+}
+extern "C" fn api_widgets_set_range(ctx: Ctx, slider: u64, min: f32, max: f32, step: f32) {
+    with(ctx, |ctx| entity(slider).map(|e| ctx.widgets().set_range(e, min, max, step)));
+}
+extern "C" fn api_widgets_set_hint(ctx: Ctx, text_box: u64, hint: Text) {
+    with(ctx, |ctx| entity(text_box).map(|e| ctx.widgets().set_hint(e, text(hint))));
+}
+extern "C" fn api_widgets_set_max_length(ctx: Ctx, text_box: u64, letters: u32) {
+    with(ctx, |ctx| entity(text_box).map(|e| ctx.widgets().set_max_length(e, letters)));
+}
+extern "C" fn api_widgets_text(ctx: Ctx, element: u64, out: *mut c_char, size: u32) -> u32 {
+    let words = with(ctx, |ctx| entity(element).map(|e| ctx.widgets().text(e)).unwrap_or_default());
+    if !out.is_null() && size > 0 {
+        let n = words.len().min(size as usize - 1);
+        // SAFETY: C++ gives `size` writable bytes at `out`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(words.as_ptr().cast::<c_char>(), out, n);
+            *out.add(n) = 0;
+        }
+    }
+    words.len() as u32
+}
+extern "C" fn api_widgets_on_changed(ctx: Ctx, control: u64, what: u32) -> bool {
+    let Some(listen) = Listen::from_index(what) else {
+        warn!("widgets.on_changed: no kind of change {what}");
+        return false;
+    };
+    with(ctx, |ctx| {
+        let me = ctx.me();
+        entity(control).is_some_and(|c| crate::widget::element::bind(ctx.ecs, c, me, listen, None))
+    })
+}
+extern "C" fn api_widgets_set_opacity(ctx: Ctx, element: u64, opacity: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_opacity(e, opacity)));
+}
+extern "C" fn api_widgets_set_translation(ctx: Ctx, element: u64, x: f32, y: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_translation(e, x, y)));
+}
+extern "C" fn api_widgets_play_blink(ctx: Ctx, element: u64, every: f32, shown: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().play_blink(e, every, shown)));
+}
+fn ease(index: u32) -> Ease {
+    Ease::from_index(index).unwrap_or_else(|| {
+        warn!("widgets: no ease {index}; linear instead");
+        Ease::Linear
+    })
+}
+extern "C" fn api_widgets_play_fade(ctx: Ctx, element: u64, from: f32, to: f32, seconds: f32, how: u32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().play_fade(e, from, to, seconds, ease(how))));
+}
+#[allow(clippy::too_many_arguments)]
+extern "C" fn api_widgets_play_move(ctx: Ctx, element: u64, from_x: f32, from_y: f32, to_x: f32, to_y: f32, seconds: f32, how: u32) {
+    let (from, to) = (Vec2::new(from_x, from_y), Vec2::new(to_x, to_y));
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().play_move(e, from, to, seconds, ease(how))));
+}
+extern "C" fn api_widgets_stop_animations(ctx: Ctx, element: u64) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().stop_animations(e)));
+}
+extern "C" fn api_widgets_is_animating(ctx: Ctx, element: u64) -> bool {
+    with(ctx, |ctx| entity(element).is_some_and(|e| ctx.widgets().is_animating(e)))
+}
 
 // transform
 extern "C" fn api_transform_get_of(ctx: Ctx, of: u64, out: *mut Ps2Transform) -> bool {
@@ -948,6 +1070,26 @@ static API: Ps2Api = Ps2Api {
     widgets_aim_pointer: api_widgets_aim_pointer,
     widgets_press_pointer: api_widgets_press_pointer,
     widgets_release_pointer: api_widgets_release_pointer,
+    widgets_set_outline: api_widgets_set_outline,
+    widgets_set_edge: api_widgets_set_edge,
+    widgets_set_corners: api_widgets_set_corners,
+    widgets_set_button_colours: api_widgets_set_button_colours,
+    widgets_set_checked: api_widgets_set_checked,
+    widgets_is_checked: api_widgets_is_checked,
+    widgets_set_value: api_widgets_set_value,
+    widgets_value: api_widgets_value,
+    widgets_set_range: api_widgets_set_range,
+    widgets_set_hint: api_widgets_set_hint,
+    widgets_set_max_length: api_widgets_set_max_length,
+    widgets_text: api_widgets_text,
+    widgets_on_changed: api_widgets_on_changed,
+    widgets_set_opacity: api_widgets_set_opacity,
+    widgets_set_translation: api_widgets_set_translation,
+    widgets_play_blink: api_widgets_play_blink,
+    widgets_play_fade: api_widgets_play_fade,
+    widgets_play_move: api_widgets_play_move,
+    widgets_stop_animations: api_widgets_stop_animations,
+    widgets_is_animating: api_widgets_is_animating,
     transform_get_of: api_transform_get_of,
     transform_set_of: api_transform_set_of,
     transform_distance_to: api_transform_distance_to,
@@ -1070,6 +1212,17 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
         Call::OverlapBegin(other) => (class.on_overlap_begin)(ptr, ctx, other.to_bits()),
         Call::OverlapEnd(other) => (class.on_overlap_end)(ptr, ctx, other.to_bits()),
         Call::Clicked(button, _) => (class.on_clicked)(ptr, ctx, button.to_bits()),
+        Call::Changed(control, says, _) => {
+            let (what, number, words, how) = match says {
+                WidgetSays::Changed(WidgetValue::Checked(checked)) => (0, if *checked { 1.0 } else { 0.0 }, "", 0),
+                WidgetSays::Changed(WidgetValue::Number(value)) => (1, *value, "", 0),
+                WidgetSays::Changed(WidgetValue::Text(text)) => (2, 0.0, text.as_str(), 0),
+                WidgetSays::Committed(text, how) => (3, 0.0, text.as_str(), *how as u32),
+                WidgetSays::Clicked => return,
+            };
+            let words = CString::new(words).unwrap_or_default();
+            (class.on_changed)(ptr, ctx, control.to_bits(), what, number, words.as_ptr(), how);
+        }
     }
 }
 
@@ -1333,6 +1486,7 @@ mod tests {
         log(format!("move done {how}"));
     }
     extern "C" fn on_other(_: *mut c_void, _: *mut Ps2Context, _: u64) {}
+    extern "C" fn on_changed(_: *mut c_void, _: *mut Ps2Context, _: u64, _: u32, _: f32, _: *const c_char, _: u32) {}
     extern "C" fn on_timer(_: *mut c_void, c: *mut Ps2Context, handle: u64) {
         let (api, ctx) = api(c);
         assert!(!(api.timers_is_active)(ctx, handle), "a one-off timer is done while it runs");
@@ -1358,6 +1512,7 @@ mod tests {
         on_overlap_begin: on_other,
         on_overlap_end: on_other,
         on_clicked: on_other,
+        on_changed,
     };
 
     /// The same class built on Pawn instead.

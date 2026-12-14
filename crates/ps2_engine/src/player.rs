@@ -16,6 +16,7 @@ use crate::{
     character::{Character, Pawn},
     flashlight::Flashlight,
     shadows::Effect,
+    widget::{text_box_has_keys, TextBoxKeys, WidgetSet},
     EngineMode,
 };
 
@@ -29,8 +30,11 @@ impl Plugin for PlayerPlugin {
             .add_systems(
                 PreUpdate,
                 (
+                    // Esc is the text box's while one has the keys (it ends the typing).
                     release_mouse.run_if(
-                        in_state(EngineMode::Playing).and(input_just_pressed(KeyCode::Escape)),
+                        in_state(EngineMode::Playing)
+                            .and(input_just_pressed(KeyCode::Escape))
+                            .and(not(text_box_has_keys)),
                     ),
                     capture_mouse.run_if(
                         in_state(EngineMode::Playing).and(input_just_pressed(MouseButton::Left)),
@@ -38,7 +42,9 @@ impl Plugin for PlayerPlugin {
                     update_look_delta,
                 )
                     .chain()
-                    .after(InputSystem),
+                    .after(InputSystem)
+                    // The text box focus is right for this frame first.
+                    .after(WidgetSet::Focus),
             )
             .add_systems(OnEnter(EngineMode::Playing), capture_mouse)
             .add_systems(OnExit(EngineMode::Playing), release_mouse)
@@ -158,8 +164,13 @@ fn release_mouse(
 fn player_look(
     look: Res<LookDelta>,
     keys: Res<ButtonInput<KeyCode>>,
+    // While a text box has the keys the view stays still too, as in Unreal's UI input mode.
+    text_box: TextBoxKeys,
     mut players: Query<(&mut PlayerController, &mut Character, &mut Pawn)>,
 ) {
+    if text_box.taken() {
+        return;
+    }
     for (mut player, mut character, mut pawn) in &mut players {
         let delta = look.0 * player.mouse_sensitivity;
         pawn.yaw -= delta.x;
@@ -184,8 +195,16 @@ pub(crate) fn eye_ray(transform: &Transform, character: &Character, pawn: &Pawn)
 
 fn player_input(
     keys: Res<ButtonInput<KeyCode>>,
+    // While a text box has the keys the view stays still too, as in Unreal's UI input mode.
+    text_box: TextBoxKeys,
     mut players: Query<&mut Pawn, With<PlayerController>>,
 ) {
+    if text_box.taken() {
+        for mut pawn in &mut players {
+            (pawn.run, pawn.jump) = (false, false);
+        }
+        return;
+    }
     let axis = |plus, minus| keys.pressed(plus) as i8 as f32 - keys.pressed(minus) as i8 as f32;
     for mut pawn in &mut players {
         let wish = Vec3::new(
@@ -263,6 +282,77 @@ mod tests {
 
     fn grab(app: &App, window: Entity) -> CursorGrabMode {
         app.world().get::<Window>(window).unwrap().cursor_options.grab_mode
+    }
+
+    #[test]
+    fn esc_is_the_text_boxs_while_one_has_the_keys() {
+        use crate::widget::{input::ControlKind, WidgetControl, WidgetFocus};
+        let (mut app, window, _) = app();
+        let kind = ControlKind::TextBox { look: default(), typed: Entity::PLACEHOLDER, hint: Entity::PLACEHOLDER };
+        let control = WidgetControl { widget: Entity::PLACEHOLDER, hovered: false, held: false, kind };
+        let text_box = app.world_mut().spawn(control).id();
+        app.world_mut().insert_resource(WidgetFocus(Some(text_box)));
+        key(&mut app, KeyCode::Escape, ButtonState::Pressed);
+        app.update();
+        assert_ne!(grab(&app, window), CursorGrabMode::None);
+        key(&mut app, KeyCode::Escape, ButtonState::Released);
+        app.update();
+        app.world_mut().resource_mut::<WidgetFocus>().0 = None;
+        key(&mut app, KeyCode::Escape, ButtonState::Pressed);
+        app.update();
+        assert_eq!(grab(&app, window), CursorGrabMode::None);
+    }
+
+    #[test]
+    fn esc_ending_typing_in_a_box_just_drawn_again_keeps_the_mouse() {
+        use crate::{
+            render::Ps2ScreenCamera,
+            testing::test_app_with,
+            widget::{element, WidgetFocus, WidgetPart, WidgetPlugin, WidgetType},
+        };
+        use bevy::{
+            asset::RenderAssetUsages,
+            input::keyboard::{Key, KeyboardInput},
+            render::{
+                camera::RenderTarget,
+                render_resource::{Extent3d, TextureDimension, TextureFormat},
+            },
+        };
+        let mut app = test_app_with(60.0, WidgetPlugin);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        let size = Extent3d { width: 640, height: 480, depth_or_array_layers: 1 };
+        let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
+        let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
+        app.world_mut().spawn((Ps2ScreenCamera, Camera { target: RenderTarget::Image(picture.into()), ..default() }));
+        spawn_object(app.world_mut(), &floor());
+        spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+        let root = element::create_on_screen(app.world_mut(), 0);
+        let name = element::add(app.world_mut(), root, WidgetType::TextBox, "Name").unwrap();
+        run(&mut app, 0.2);
+        let node = |app: &mut App| {
+            let mut parts = app.world_mut().query::<(Entity, &WidgetPart)>();
+            parts.iter(app.world()).find(|(_, p)| p.element == Some(name)).map(|(e, _)| e).unwrap()
+        };
+        let old = node(&mut app);
+        app.world_mut().resource_mut::<WidgetFocus>().0 = Some(old);
+        app.update();
+        assert_ne!(grab(&app, window), CursorGrabMode::None);
+
+        // Drawn again; the next frame Esc ends the typing and is the box's alone.
+        element::set_colour(app.world_mut(), name, Color::srgb(1.0, 0.0, 0.0));
+        app.update();
+        assert_ne!(node(&mut app), old, "drawn again");
+        app.world_mut().send_event(KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<WidgetFocus>().0, None, "the typing ended");
+        assert_ne!(grab(&app, window), CursorGrabMode::None, "the mouse kept");
     }
 
     #[test]

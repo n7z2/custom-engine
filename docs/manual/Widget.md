@@ -73,6 +73,8 @@ Colours are `(red, green, blue, alpha)` from 0 to 1.
 | `kind` | `ElementKind` | What it is (below) |
 | `layout` | `Layout` | Where it goes and its size (below) |
 | `visible` | `bool` | `true` by default |
+| `opacity` | `f32` | How solid, with what's in it: 1 by default (`widgets.set_opacity` from code) |
+| `translation` | `(f32, f32)` | Drawn moved this far from its place, in design pixels (`widgets.set_translation`) |
 | `children` | `Vec<Element>` | What it holds |
 
 `Element::new("Clock", kind)`, `.with_layout(layout)`, `.with_children([...])` build
@@ -132,7 +134,8 @@ gives them a size.
 | `size` | `f32` | Letter height in design pixels. 16 by default |
 | `colour` | colour | White by default |
 | `font` | `String` | A `.ttf` or `.otf` file in `assets/`, such as a pixel font. Empty means the engine's own font |
-| `outline` | `Option<colour>` | An edge one pixel wide around the letters: `Some((0.0, 0.0, 0.0, 1.0))` |
+| `outline` | `Option<colour>` | An edge around the letters: `Some((0.0, 0.0, 0.0, 1.0))` |
+| `outline_size` | `f32` | How thick the outline is, in design pixels (at least one pixel of the picture). 1 by default |
 | `shadow` | `Option<Shadow>` | A copy behind it, moved by `offset`: `Some((offset: (1.0, 1.0), colour: (0.0, 0.0, 0.0, 0.8)))` |
 
 Text is never smoothed, which keeps the PS2 look.
@@ -338,7 +341,9 @@ presses it ([`widgets.aim_pointer`, `press_pointer`, `release_pointer`](ActorCon
 Unreal's Widget Interaction Component). The Apartment's `Hands` class aims it where
 the player looks, as far as they reach (2.5 m), and **E** presses it: the controls
 light up under the middle of the view, and E presses them like the mouse button.
-Something solid in front of a panel hides it; the wall it hangs on doesn't.
+Something solid in front of a panel hides it; the wall it hangs on doesn't. A hidden
+panel (Hidden in Game, or anything it's on hidden) isn't aimed at, as Unreal's hidden
+widget components get no hits.
 
 What its controls do goes to the class on the same object (**Details > Actor
 class**), in Rust or C++, as `on_event(name, from)`, with `from` the object itself:
@@ -427,7 +432,7 @@ What a control did. It's a Bevy event: read it with `EventReader<WidgetEvent>`.
 |---|---|
 | `Clicked` | A button was pressed and let go while the mouse was still on it |
 | `Changed(WidgetValue)` | A check box was clicked, a slider moved, or a text box's writing changed |
-| `Sent(String)` | Enter was pressed in a text box |
+| `Committed(String, TextCommit)` | A text box was done with: `TextCommit::Enter`, `FocusLost` (clicked off) or `Escape` (what's typed stays) |
 
 `WidgetValue` is `Checked(bool)`, `Number(f32)` or `Text(String)`. Each control
 also keeps its current value as a `WidgetValue` component.
@@ -441,7 +446,7 @@ fn keypad(mut events: EventReader<WidgetEvent>) {
     for event in events.read() {
         match (event.part.as_str(), &event.says) {
             ("Key1", WidgetSays::Clicked) => info!("1 pressed"),
-            ("Code", WidgetSays::Sent(code)) if code == "1998" => info!("open the door"),
+            ("Code", WidgetSays::Committed(code, TextCommit::Enter)) if code == "1998" => info!("open the door"),
             _ => {}
         }
     }
@@ -457,5 +462,18 @@ fn keypad(mut events: EventReader<WidgetEvent>) {
 - Only the left button is used. The wheel scrolls the scroll box under the mouse.
 - `WidgetPointer` is the resource that holds all this: the camera, the position in
   the picture's pixels, and the button and wheel this frame. A tool can set it itself.
-- `WidgetFocus(Option<Entity>)` is the text box being typed in. While it's `Some`,
-  the keys are typing, so your own key controls may want to wait.
+- `WidgetFocus(Option<Entity>)` is the text box being typed in (its drawn node).
+  While it's `Some`, the keys are typing, so your own key controls may want to wait.
+  A widget drawn again keeps it (it moves to the new node showing the same element);
+  a box hidden, or on a hidden Panel object, loses it and says
+  `Committed(text, FocusLost)`.
+- A Rust system of your own that reads keys for the game (not through
+  `input.is_down`, which already says no while typing) runs with
+  `.run_if(not(widget::text_box_has_keys))`. In `Update` add
+  `.after(WidgetSet::Controls)`, so the Enter or Escape that ended the typing is
+  seen as the box's too (`KeysTaken`); in `PreUpdate`, `.after(WidgetSet::Focus)`,
+  where the focus is kept right for the frame. A system that needs it inside takes
+  `keys: TextBoxKeys` and asks `keys.taken()`. As Slate gives a focused editable
+  text the keys before the game's input. The engine's own F (flashlight), Esc
+  (frees the mouse) and the editor's Esc (stops Play) do this. C++ classes don't
+  need it: their `input` is already guarded.

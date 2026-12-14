@@ -13,7 +13,7 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{ShownWidget, WidgetEvent, WidgetLibrary, WidgetPointer, WidgetSays, WidgetValue};
+use super::{ShownWidget, TextCommit, WidgetEvent, WidgetLibrary, WidgetPointer, WidgetSays, WidgetValue};
 use crate::{
     actor::ActorEvents,
     level::{LevelObject, ObjectKind},
@@ -233,7 +233,8 @@ pub struct WorldPointer {
 /// Where the line from `start` to `end` first meets a panel's picture, if
 /// nothing solid is in front of it (the wall it hangs on doesn't count): the
 /// panel's object, its camera and the point in its pixels. Objects in `ignore`
-/// don't block it.
+/// don't block it. A hidden panel (it or what it's on hidden) isn't met, as
+/// Unreal's hidden widget components get no hits.
 pub(crate) fn panel_on_line(world: &mut World, start: Vec3, end: Vec3, ignore: &[Entity]) -> Option<(Entity, Entity, Vec2)> {
     let line = end - start;
     let length = line.length();
@@ -242,8 +243,11 @@ pub(crate) fn panel_on_line(world: &mut World, start: Vec3, end: Vec3, ignore: &
     }
     // Each panel's camera, with the settings its picture was built from.
     let mut panels = world.query::<(Entity, &WidgetPanel, &ChildOf)>();
-    let panels: Vec<(Entity, Entity, PlacedWidget)> =
-        panels.iter(world).map(|(camera, panel, of)| (of.parent(), camera, panel.settings.clone())).collect();
+    let panels: Vec<(Entity, Entity, PlacedWidget)> = panels
+        .iter(world)
+        .map(|(camera, panel, of)| (of.parent(), camera, panel.settings.clone()))
+        .filter(|(object, ..)| !is_hidden(world, *object))
+        .collect();
     let mut best: Option<(f32, Entity, Entity, Vec2)> = None;
     for (object, camera, settings) in panels {
         let at = GlobalTransform::from(crate::actor::world_transform(world, object));
@@ -255,6 +259,20 @@ pub(crate) fn panel_on_line(world: &mut World, start: Vec3, end: Vec3, ignore: &
     let (distance, object, camera, point) = best?;
     let hidden = crate::actor::cast(world, start, line, distance, ignore).is_some_and(|hit| hit.distance < distance - 0.02);
     (!hidden).then_some((object, camera, point))
+}
+
+/// Whether `object`, or anything it's on, is hidden (`Visibility::Hidden`),
+/// as it is this moment, not as last drawn.
+pub(crate) fn is_hidden(world: &World, mut object: Entity) -> bool {
+    loop {
+        if world.get::<Visibility>(object) == Some(&Visibility::Hidden) {
+            return true;
+        }
+        match world.get::<ChildOf>(object) {
+            Some(parent) => object = parent.parent(),
+            None => return false,
+        }
+    }
 }
 
 /// Points the world pointer along the line from `start` to `end` for this
@@ -317,16 +335,17 @@ fn reset_world_pointer(mut pointer: ResMut<WorldPointer>) {
 
 /// The name an object's class gets in `on_event` when a control of its placed
 /// widget is used: "Clicked Key1", "Checked Sound", "Unchecked Sound",
-/// "Changed Volume", "Sent Name".
-pub(crate) fn event_name(event: &WidgetEvent) -> String {
+/// "Changed Volume", "Sent Name" (Enter only); none for a text box left otherwise.
+pub(crate) fn event_name(event: &WidgetEvent) -> Option<String> {
     let what = match &event.says {
         WidgetSays::Clicked => "Clicked",
         WidgetSays::Changed(WidgetValue::Checked(true)) => "Checked",
         WidgetSays::Changed(WidgetValue::Checked(false)) => "Unchecked",
         WidgetSays::Changed(_) => "Changed",
-        WidgetSays::Sent(_) => "Sent",
+        WidgetSays::Committed(_, TextCommit::Enter) => "Sent",
+        WidgetSays::Committed(..) => return None,
     };
-    format!("{what} {}", event.part)
+    Some(format!("{what} {}", event.part))
 }
 
 /// Sends what a placed widget's controls do to the class on its object, Rust or
@@ -343,8 +362,8 @@ fn tell_objects(
     };
     for event in events.read() {
         let object = files.get(event.widget).ok().and_then(|file| panels.get(file.camera).ok()).map(ChildOf::parent);
-        if let Some(object) = object {
-            actor_events.send(object, object, &event_name(event));
+        if let (Some(object), Some(name)) = (object, event_name(event)) {
+            actor_events.send(object, object, &name);
         }
     }
 }
@@ -437,6 +456,12 @@ mod tests {
         app.update();
         assert_eq!(aim(&mut app, eye + Vec3::NEG_Z * 2.5), None, "hidden");
         assert_eq!(aim_pointer(app.world_mut(), eye, eye + Vec3::NEG_Z * 2.5, &[screen]), Some(object), "unless ignored");
+
+        // A hidden panel isn't aimed at (as Unreal's hidden widget components get no hits).
+        app.world_mut().entity_mut(object).insert(Visibility::Hidden);
+        assert_eq!(aim_pointer(app.world_mut(), eye, eye + Vec3::NEG_Z * 2.5, &[screen]), None, "a hidden panel");
+        app.world_mut().entity_mut(object).insert(Visibility::Inherited);
+        assert_eq!(aim_pointer(app.world_mut(), eye, eye + Vec3::NEG_Z * 2.5, &[screen]), Some(object), "shown again");
     }
 
     #[test]

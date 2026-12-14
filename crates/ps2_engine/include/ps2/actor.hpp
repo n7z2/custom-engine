@@ -119,6 +119,17 @@ struct Transform {
     Vec3 forward() const { return rotation * -Vec3::unit_z(); }
 };
 
+/// A point or size across and down, such as where a widget is moved to
+/// (Unreal: FVector2D).
+struct Vec2 {
+    float x = 0, y = 0;
+
+    constexpr Vec2() = default;
+    constexpr Vec2(float x, float y) : x(x), y(y) {}
+    constexpr bool operator==(Vec2 o) const { return x == o.x && y == o.y; }
+    constexpr bool operator!=(Vec2 o) const { return !(*this == o); }
+};
+
 /// A size in whole pixels, such as a screen resolution (Unreal: FIntPoint).
 struct UVec2 {
     uint32_t x = 0, y = 0;
@@ -311,6 +322,33 @@ enum class WidgetType : uint32_t {
     ProgressBar = PS2_WIDGET_PROGRESS_BAR,
     /// Empty room of its size. Unreal: USpacer.
     Spacer = PS2_WIDGET_SPACER,
+    /// A box ticked and unticked by clicking it. Unreal: UCheckBox.
+    CheckBox = PS2_WIDGET_CHECK_BOX,
+    /// A value chosen by dragging a handle along a bar. Unreal: USlider.
+    Slider = PS2_WIDGET_SLIDER,
+    /// One line of writing typed in after clicking it. Unreal: UEditableTextBox.
+    TextBox = PS2_WIDGET_TEXT_BOX,
+};
+
+/// How the player was done with a text box, for on_text_committed. Unreal: ETextCommit.
+enum class TextCommit : uint32_t {
+    /// Enter pressed in it (OnEnter).
+    Enter = PS2_TEXT_COMMIT_ENTER,
+    /// The mouse or pointer pressed somewhere else (OnUserMovedFocus).
+    FocusLost = PS2_TEXT_COMMIT_FOCUS_LOST,
+    /// Escape pressed in it; what's typed stays (OnCleared).
+    Escape = PS2_TEXT_COMMIT_ESCAPE,
+};
+
+/// How a fade or move speeds up and slows down. Unreal: EEasingFunc.
+enum class Ease : uint32_t {
+    Linear = PS2_EASE_LINEAR,
+    /// Starts slowly.
+    In = PS2_EASE_IN,
+    /// Ends slowly.
+    Out = PS2_EASE_OUT,
+    /// Starts and ends slowly.
+    InOut = PS2_EASE_IN_OUT,
 };
 
 /// The point of a canvas an element is placed from; the element's own matching
@@ -514,9 +552,13 @@ public:
     /// Takes it away with everything in it. Unreal: RemoveFromParent.
     void remove(Entity element) {
         api().widgets_remove(ctx(), element.bits());
-        // Its click function goes with it. (Buttons inside it are never clicked
-        // again either: a handle isn't given out twice.)
+        // Its functions go with it. (Those inside it are never called again
+        // either: a handle isn't given out twice.)
         clicks_.erase(element.bits());
+        checks_.erase(element.bits());
+        values_.erase(element.bits());
+        texts_.erase(element.bits());
+        commits_.erase(element.bits());
     }
     /// `under` itself or the first element in it called `name`. Unreal: GetWidgetFromName.
     Entity find(Entity under, const std::string& name) const {
@@ -583,9 +625,126 @@ public:
         if (api().widgets_on_clicked(ctx(), button.bits())) clicks_[button.bits()] = std::move(function);
     }
 
+    /// Calls `function` with whether it's ticked each time the player ticks or
+    /// unticks `check_box` (not when code sets it); an empty one stops it.
+    /// Unreal: UCheckBox::OnCheckStateChanged.AddDynamic.
+    void on_check_changed(Entity check_box, std::function<void(bool)> function) {
+        listen(check_box, PS2_CHANGED_CHECKED, checks_, std::move(function));
+    }
+    /// Calls `function` with the value each time the player moves `slider`.
+    /// Unreal: USlider::OnValueChanged.AddDynamic.
+    void on_value_changed(Entity slider, std::function<void(float)> function) {
+        listen(slider, PS2_CHANGED_VALUE, values_, std::move(function));
+    }
+    /// Calls `function` with the writing each time the player types in or rubs
+    /// out a letter of `text_box`. Unreal: UEditableTextBox::OnTextChanged.AddDynamic.
+    void on_text_changed(Entity text_box, std::function<void(const std::string&)> function) {
+        listen(text_box, PS2_CHANGED_TEXT, texts_, std::move(function));
+    }
+    /// Calls `function` with the writing and how when the player is done with
+    /// `text_box`: Enter, clicked off, or Escape (which keeps what's typed).
+    /// Unreal: UEditableTextBox::OnTextCommitted.AddDynamic (ETextCommit).
+    void on_text_committed(Entity text_box, std::function<void(const std::string&, TextCommit)> function) {
+        listen(text_box, PS2_COMMITTED_TEXT, commits_, std::move(function));
+    }
+
+    /// What a text or text box says (what the player typed); empty for
+    /// anything else. Unreal: UTextBlock::GetText, UEditableTextBox::GetText.
+    std::string text(Entity element) const {
+        std::string words(64, '\0');
+        uint32_t length = api().widgets_text(ctx(), element.bits(), words.data(), static_cast<uint32_t>(words.size()));
+        if (length >= words.size()) {
+            words.assign(length + 1, '\0');
+            api().widgets_text(ctx(), element.bits(), words.data(), static_cast<uint32_t>(words.size()));
+        }
+        words.resize(length);
+        return words;
+    }
+    /// Ticks or unticks a check box, without calling on_check_changed.
+    /// Unreal: UCheckBox::SetIsChecked.
+    void set_checked(Entity check_box, bool checked) { api().widgets_set_checked(ctx(), check_box.bits(), checked); }
+    /// Unreal: UCheckBox::IsChecked.
+    bool is_checked(Entity check_box) const { return api().widgets_is_checked(ctx(), check_box.bits()); }
+    /// A slider's value, kept in its range and on a step, without calling
+    /// on_value_changed. Unreal: USlider::SetValue.
+    void set_value(Entity slider, float value) { api().widgets_set_value(ctx(), slider.bits(), value); }
+    /// A slider's value or how full a bar is. Unreal: USlider::GetValue, UProgressBar::GetPercent.
+    float value(Entity element) const { return api().widgets_value(ctx(), element.bits()); }
+    /// A slider's smallest and largest value and its step (0 for any). Unreal:
+    /// USlider::SetMinValue, SetMaxValue, SetStepSize.
+    void set_range(Entity slider, float min, float max, float step = 0.0f) {
+        api().widgets_set_range(ctx(), slider.bits(), min, max, step);
+    }
+    /// Shown dimmed in a text box while it's empty. Unreal: UEditableTextBox::SetHintText.
+    void set_hint(Entity text_box, const std::string& hint) {
+        api().widgets_set_hint(ctx(), text_box.bits(), hint.c_str());
+    }
+    /// The most letters the player can type (and set_text puts in); what's in
+    /// it is cut to it. 0 for no limit. Unreal has none.
+    void set_max_length(Entity text_box, uint32_t letters) {
+        api().widgets_set_max_length(ctx(), text_box.bits(), letters);
+    }
+
+    /// An edge round a text's letters, `size` design pixels thick; 0 or alpha 0
+    /// takes it away. Unreal: FSlateFontInfo::OutlineSettings, with SetFont.
+    void set_outline(Entity text, float size = 1.0f, Colour colour = {0.0f, 0.0f, 0.0f, 1.0f}) {
+        api().widgets_set_outline(ctx(), text.bits(), size, {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// The edge of a box, button, check box or text box. Unreal: the brush's
+    /// OutlineSettings Width and Color.
+    void set_edge(Entity element, float width, Colour colour) {
+        api().widgets_set_edge(ctx(), element.bits(), width, {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// Round corners on a box or button. Unreal: the brush's OutlineSettings.CornerRadii.
+    void set_corners(Entity element, float radius) { api().widgets_set_corners(ctx(), element.bits(), radius); }
+    /// A button's colour as it is, under the pointer, and held. Unreal:
+    /// UButton::SetStyle (FButtonStyle Normal, Hovered, Pressed).
+    void set_button_colours(Entity button, Colour normal, Colour hovered, Colour pressed) {
+        api().widgets_set_button_colours(ctx(), button.bits(), {normal.r, normal.g, normal.b, normal.a},
+                                         {hovered.r, hovered.g, hovered.b, hovered.a},
+                                         {pressed.r, pressed.g, pressed.b, pressed.a});
+    }
+
+    /// How solid it is with what's in it: 1 solid, 0 gone. Changed where it's
+    /// drawn. Unreal: UWidget::SetRenderOpacity.
+    void set_opacity(Entity element, float opacity) { api().widgets_set_opacity(ctx(), element.bits(), opacity); }
+    /// Moved from where its panel puts it, without moving the others. Unreal:
+    /// UWidget::SetRenderTranslation.
+    void set_translation(Entity element, Vec2 by) { api().widgets_set_translation(ctx(), element.bits(), by.x, by.y); }
+    /// Blinks until stop_animations: shown for the first `shown` part of every
+    /// `every` seconds. Unreal: a looping widget animation (PlayAnimation).
+    void play_blink(Entity element, float every, float shown = 0.5f) {
+        api().widgets_play_blink(ctx(), element.bits(), every, shown);
+    }
+    /// Fades from opacity `from` to `to` over `seconds`, and stays at `to`.
+    /// Unreal: PlayAnimation of a RenderOpacity animation.
+    void play_fade(Entity element, float from, float to, float seconds, Ease ease = Ease::Linear) {
+        api().widgets_play_fade(ctx(), element.bits(), from, to, seconds, static_cast<uint32_t>(ease));
+    }
+    /// Moves from translation `from` to `to` over `seconds`, and stays at `to`.
+    /// Unreal: PlayAnimation of a RenderTransform animation.
+    void play_move(Entity element, Vec2 from, Vec2 to, float seconds, Ease ease = Ease::Linear) {
+        api().widgets_play_move(ctx(), element.bits(), from.x, from.y, to.x, to.y, seconds, static_cast<uint32_t>(ease));
+    }
+    /// Stops its blink, fade and move: back to its own opacity and translation.
+    /// Unreal: StopAllAnimations.
+    void stop_animations(Entity element) { api().widgets_stop_animations(ctx(), element.bits()); }
+    /// Whether a blink, fade or move plays on it. Unreal: IsAnyAnimationPlaying.
+    bool is_animating(Entity element) const { return api().widgets_is_animating(ctx(), element.bits()); }
+
 private:
     template <class>
     friend struct detail::Class;
+
+    /// The engine checks the control is the kind for `what` (and warns if not).
+    template <class F>
+    void listen(Entity control, uint32_t what, std::map<uint64_t, F>& functions, F function) {
+        if (!function) {
+            functions.erase(control.bits());
+            return;
+        }
+        if (api().widgets_on_changed(ctx(), control.bits(), what)) functions[control.bits()] = std::move(function);
+    }
 
     /// The engine says the button was clicked.
     void clicked(uint64_t button) {
@@ -596,7 +755,29 @@ private:
         function();
     }
 
+    /// The engine says the player changed a control.
+    void changed(uint64_t control, uint32_t what, float number, const char* text, uint32_t how) {
+        const std::string words = text ? text : "";
+        auto call = [control](auto& functions, auto... arguments) {
+            auto found = functions.find(control);
+            if (found == functions.end()) return;
+            auto function = found->second;
+            function(arguments...);
+        };
+        switch (what) {
+            case PS2_CHANGED_CHECKED: call(checks_, number != 0.0f); break;
+            case PS2_CHANGED_VALUE: call(values_, number); break;
+            case PS2_CHANGED_TEXT: call(texts_, words); break;
+            case PS2_COMMITTED_TEXT: call(commits_, words, static_cast<TextCommit>(how)); break;
+            default: break;
+        }
+    }
+
     std::map<uint64_t, std::function<void()>> clicks_;
+    std::map<uint64_t, std::function<void(bool)>> checks_;
+    std::map<uint64_t, std::function<void(float)>> values_;
+    std::map<uint64_t, std::function<void(const std::string&)>> texts_;
+    std::map<uint64_t, std::function<void(const std::string&, TextCommit)>> commits_;
 };
 
 /// `transform`: where this and other objects are, how big, what they're
@@ -1193,6 +1374,10 @@ struct Class {
     static void on_clicked(void* o, Ps2Context* c, Ps2Entity button) {
         event(o, c, [button](Actor& a) { a.widgets.clicked(button); });
     }
+    static void on_changed(void* o, Ps2Context* c, Ps2Entity control, uint32_t what, float number, const char* text,
+                           uint32_t how) {
+        event(o, c, [&](Actor& a) { a.widgets.changed(control, what, number, text, how); });
+    }
 
     static const Ps2Class* table(const char* name) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from ps2::Actor");
@@ -1205,7 +1390,7 @@ struct Class {
             T::base,
             create, destroy, get_field, set_field,
             on_begin, on_tick, on_event, on_end, on_move_done, on_timer,
-            on_overlap_begin, on_overlap_end, on_clicked,
+            on_overlap_begin, on_overlap_end, on_clicked, on_changed,
         };
         return &t;
     }

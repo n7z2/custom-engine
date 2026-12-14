@@ -8,6 +8,7 @@
 //! controls do comes out as [`WidgetEvent`]s.
 
 use bevy::{
+    ecs::system::SystemParam,
     input::{
         keyboard::{Key, KeyboardInput},
         mouse::{MouseScrollUnit, MouseWheel},
@@ -18,6 +19,7 @@ use bevy::{
 };
 
 use super::{
+    anim::Unfaded,
     build::{show_widgets, WidgetPart, WidgetRoot},
     colour, ButtonLook, Rgba, SliderLook, TextBoxLook,
 };
@@ -26,11 +28,17 @@ use crate::render::{Ps2RenderTarget, Ps2ScreenCamera};
 pub(super) fn build(app: &mut App) {
     app.init_resource::<WidgetPointer>()
         .init_resource::<WidgetFocus>()
+        .init_resource::<KeysTaken>()
+        .init_resource::<FocusedElement>()
         .init_resource::<PictureCursor>()
         .add_event::<WidgetEvent>()
         .add_event::<KeyboardInput>()
         .add_event::<MouseWheel>()
-        .add_systems(PreUpdate, read_mouse.after(InputSystem))
+        .configure_sets(PreUpdate, super::WidgetSet::Focus.after(InputSystem))
+        .add_systems(PreUpdate, (read_mouse.after(InputSystem), forget_lost_focus.in_set(super::WidgetSet::Focus)))
+        .add_systems(OnExit(crate::EngineMode::Playing), |mut focus: ResMut<WidgetFocus>, mut element: ResMut<FocusedElement>| {
+            (focus.0, element.0) = (None, None);
+        })
         .add_systems(Update, use_controls.in_set(super::WidgetSet::Controls))
         .add_systems(PostUpdate, show_controls.after(show_widgets).before(bevy::ui::UiSystem::Prepare));
 }
@@ -66,9 +74,110 @@ pub enum PictureCursor {
     At(Option<Vec2>),
 }
 
-/// The text box being typed in, if any. Keys typed then are meant for it.
+/// The text box being typed in, if any (its drawn node). Keys typed then are
+/// meant for it, not the game: as Slate takes the keys of a focused editable
+/// text, `input.is_down` / `just_pressed` and the player's own keys read none
+/// while it's there ([`WidgetFocus::typing`]).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct WidgetFocus(pub Option<Entity>);
+
+impl WidgetFocus {
+    /// Whether a text box that's still there has the keys; `control` finds a
+    /// drawn control.
+    pub fn typing<'a>(&self, control: impl FnOnce(Entity) -> Option<&'a WidgetControl>) -> bool {
+        self.0.and_then(control).is_some_and(WidgetControl::is_text_box)
+    }
+}
+
+/// A text box took this frame's keys, also the Enter or Escape it was left with.
+/// Set by the controls ([`WidgetSet::Controls`](super::WidgetSet::Controls)),
+/// forgotten as the next frame starts ([`WidgetSet::Focus`](super::WidgetSet::Focus)).
+#[derive(Resource, Default)]
+pub struct KeysTaken(pub(crate) bool);
+
+/// Whether a text box has the keys: one has the focus, or one took this
+/// frame's keys (the Escape that ended the typing too). As a system parameter
+/// (`keys: TextBoxKeys`, then `keys.taken()`), or as the run condition
+/// [`text_box_has_keys`]. Like Slate giving a focused editable text the keys
+/// before the game's input.
+#[derive(SystemParam)]
+pub struct TextBoxKeys<'w, 's> {
+    focus: Option<Res<'w, WidgetFocus>>,
+    taken: Option<Res<'w, KeysTaken>>,
+    controls: Query<'w, 's, &'static WidgetControl>,
+}
+
+impl TextBoxKeys<'_, '_> {
+    pub fn taken(&self) -> bool {
+        self.taken.as_ref().is_some_and(|t| t.0) || self.focus.as_ref().is_some_and(|f| f.typing(|e| self.controls.get(e).ok()))
+    }
+}
+
+/// Run condition: a text box has the keys ([`TextBoxKeys`]). A system reading
+/// keys for the game runs with `.run_if(not(text_box_has_keys))`; one in
+/// `Update` goes `.after(WidgetSet::Controls)` too, so it also sees the key
+/// that ended the typing, and one in `PreUpdate` `.after(WidgetSet::Focus)`.
+pub fn text_box_has_keys(keys: TextBoxKeys) -> bool {
+    keys.taken()
+}
+
+/// Whether a text box has the keys, or took this frame's, looked up in `world`.
+pub(crate) fn typing(world: &World) -> bool {
+    world.get_resource::<KeysTaken>().is_some_and(|k| k.0)
+        || world.get_resource::<WidgetFocus>().is_some_and(|f| f.typing(|e| world.get::<WidgetControl>(e)))
+}
+
+/// The element made from code that the focused text box shows, kept so the
+/// focus can follow it when its widget is drawn again (new nodes).
+#[derive(Resource, Default)]
+struct FocusedElement(Option<Entity>);
+
+/// Keeps the focus right before a frame's keys are used (none taken yet):
+/// - its widget drawn again (an `edit` of it or of anything in its root), it
+///   moves to the new node showing the same element, as Slate's focus stays on
+///   a widget that's still there;
+/// - its element removed, it goes (`remove` sees to that; a box from a file
+///   goes when its node does);
+/// - hidden (the box, its widget, or the panel object it's on), it goes and the
+///   box says `Committed(text, FocusLost)`, as Slate drops the focus of a
+///   collapsed widget.
+fn forget_lost_focus(world: &mut World) {
+    world.resource_mut::<KeysTaken>().0 = false;
+    let Some(mut node) = world.resource::<WidgetFocus>().0 else { return };
+    let is_box = |world: &World, node: Entity| world.get::<WidgetControl>(node).is_some_and(WidgetControl::is_text_box);
+    if !is_box(world, node) {
+        let element = world.resource::<FocusedElement>().0.filter(|e| world.get::<super::WidgetElement>(*e).is_some());
+        let Some(element) = element else {
+            world.resource_mut::<WidgetFocus>().0 = None;
+            world.resource_mut::<FocusedElement>().0 = None;
+            return;
+        };
+        let mut parts = world.query::<(Entity, &WidgetPart, &WidgetControl)>();
+        let drawn = parts.iter(world).find(|(_, part, control)| part.element == Some(element) && control.is_text_box());
+        // Not drawn yet (its picture's camera isn't there): it waits, the keys
+        // going to the game meanwhile.
+        let Some((drawn, ..)) = drawn else { return };
+        node = drawn;
+        world.resource_mut::<WidgetFocus>().0 = Some(node);
+    }
+    let Some(part) = world.get::<WidgetPart>(node).cloned() else { return };
+    world.resource_mut::<FocusedElement>().0 = part.element;
+    let widget = world.get::<WidgetControl>(node).map(|c| c.widget).unwrap_or(node);
+    let on = world.get::<super::element::PanelRoot>(widget).map(|p| p.0);
+    let hidden = super::world::is_hidden(world, node)
+        || super::world::is_hidden(world, widget)
+        || on.is_some_and(|object| super::world::is_hidden(world, object));
+    if hidden {
+        let text = match world.get::<WidgetValue>(node) {
+            Some(WidgetValue::Text(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let says = WidgetSays::Committed(text, TextCommit::FocusLost);
+        world.send_event(WidgetEvent { widget, part: part.name, says, element: part.element });
+        world.resource_mut::<WidgetFocus>().0 = None;
+        world.resource_mut::<FocusedElement>().0 = None;
+    }
+}
 
 /// A control in a shown widget, and what the mouse is doing to it.
 #[derive(Component, Clone, Debug)]
@@ -80,6 +189,12 @@ pub struct WidgetControl {
     /// The button went down on it and is still down.
     pub held: bool,
     pub(crate) kind: ControlKind,
+}
+
+impl WidgetControl {
+    pub fn is_text_box(&self) -> bool {
+        matches!(self.kind, ControlKind::TextBox { .. })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -117,8 +232,21 @@ pub enum WidgetSays {
     Clicked,
     /// A check box, slider or text box changed (`OnValueChanged`, `OnTextChanged`).
     Changed(WidgetValue),
-    /// Enter was pressed in a text box (`OnTextCommitted`).
-    Sent(String),
+    /// A text box was done with: Enter pressed in it, clicked off, or Escape
+    /// (`OnTextCommitted`, with `ETextCommit`).
+    Committed(String, TextCommit),
+}
+
+/// How the player was done with a text box. In C: `PS2_TEXT_COMMIT_*`, this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum TextCommit {
+    /// Enter pressed in it (Unreal `ETextCommit::OnEnter`).
+    Enter,
+    /// The mouse or pointer pressed somewhere else (`OnUserMovedFocus`).
+    FocusLost,
+    /// Escape pressed in it; what's typed stays (`OnCleared`).
+    Escape,
 }
 
 /// Scrolled by the wheel.
@@ -198,6 +326,10 @@ fn use_controls(
     mut scrolls: Query<(&ScrollArea, &mut ScrollPosition, &ComputedNode, &GlobalTransform, Option<&InheritedVisibility>)>,
     mut keys: EventReader<KeyboardInput>,
     mut events: EventWriter<WidgetEvent>,
+    mut taken: ResMut<KeysTaken>,
+    mut focused: ResMut<FocusedElement>,
+    elements: Query<&super::WidgetElement>,
+    parents: Query<&super::ElementOf>,
 ) {
     let on_picture = |widget: Entity| pointer.camera.is_some() && roots.get(widget).is_ok_and(|r| Some(r.camera) == pointer.camera);
     let under = |node: &ComputedNode, at: &GlobalTransform, shown: Option<&InheritedVisibility>| {
@@ -250,7 +382,7 @@ fn use_controls(
                     }
                 }
             }
-            (ControlKind::TextBox { .. }, _) if pointer.pressed && hovered => typing_in = Some(entity),
+            (ControlKind::TextBox { .. }, _) if pointer.pressed && hovered => typing_in = Some((entity, part.element)),
             _ => {}
         }
         if let Some(value) = changed {
@@ -260,25 +392,41 @@ fn use_controls(
             control.held = false;
         }
     }
-    if pointer.pressed && focus.0 != typing_in {
-        focus.0 = typing_in;
+    if pointer.pressed && focus.0 != typing_in.map(|(node, _)| node) {
+        // The one that had it is done with, also if it's waiting to be drawn again.
+        if let Some((_, control, Some(value), part, ..)) = focus.0.and_then(|f| controls.get(f).ok()) {
+            if let (true, WidgetValue::Text(text)) = (control.is_text_box(), value) {
+                let says = WidgetSays::Committed(text.clone(), TextCommit::FocusLost);
+                events.write(WidgetEvent { widget: control.widget, part: part.name.clone(), says, element: part.element });
+            }
+        } else if let Some((element, held)) = focus.0.and(focused.0).and_then(|e| elements.get(e).ok().map(|held| (e, held))) {
+            if let super::ElementKind::TextBox(look) = &held.0.kind {
+                let mut root = element;
+                while let Ok(parent) = parents.get(root) {
+                    root = parent.0;
+                }
+                let says = WidgetSays::Committed(look.text.text.clone(), TextCommit::FocusLost);
+                events.write(WidgetEvent { widget: root, part: held.0.name.clone(), says, element: Some(element) });
+            }
+        }
+        focus.0 = typing_in.map(|(node, _)| node);
+        focused.0 = typing_in.and_then(|(_, element)| element);
     }
 
     // Typing into the text box with focus.
     let typed: Vec<KeyboardInput> = keys.read().filter(|k| k.state == ButtonState::Pressed).cloned().collect();
     if let Some((_, control, Some(mut value), part, ..)) = focus.0.and_then(|f| controls.get_mut(f).ok()) {
         if let (ControlKind::TextBox { look, .. }, WidgetValue::Text(text)) = (&control.kind, value.as_mut()) {
+            taken.0 = true;
             let (widget, name, element) = (control.widget, &part.name, part.element);
             let says = |says: WidgetSays| WidgetEvent { widget, part: name.clone(), says, element };
             let (changed, done) = type_into(text, look.max_length, &typed);
             if changed {
                 events.write(says(WidgetSays::Changed(WidgetValue::Text(text.clone()))));
             }
-            if done == Some(true) {
-                events.write(says(WidgetSays::Sent(text.clone())));
-            }
-            if done.is_some() {
-                focus.0 = None;
+            if let Some(how) = done {
+                events.write(says(WidgetSays::Committed(text.clone(), how)));
+                (focus.0, focused.0) = (None, None);
             }
         }
     }
@@ -299,14 +447,14 @@ fn use_controls(
 }
 
 /// Types `keys` into `text`. Gives whether it changed, and whether it was
-/// finished: sent with Enter (`Some(true)`) or left with Escape (`Some(false)`).
-fn type_into(text: &mut String, max_length: u32, keys: &[KeyboardInput]) -> (bool, Option<bool>) {
+/// finished, with Enter or Escape.
+fn type_into(text: &mut String, max_length: u32, keys: &[KeyboardInput]) -> (bool, Option<TextCommit>) {
     let mut changed = false;
     for key in keys {
         match &key.logical_key {
             Key::Backspace => changed |= text.pop().is_some(),
-            Key::Enter => return (changed, Some(true)),
-            Key::Escape => return (changed, Some(false)),
+            Key::Enter => return (changed, Some(TextCommit::Enter)),
+            Key::Escape => return (changed, Some(TextCommit::Escape)),
             _ => {
                 for letter in key.text.as_deref().unwrap_or("").chars().filter(|c| !c.is_control()) {
                     if max_length == 0 || text.chars().count() < max_length as usize {
@@ -320,15 +468,16 @@ fn type_into(text: &mut String, max_length: u32, keys: &[KeyboardInput]) -> (boo
     (changed, None)
 }
 
-/// Controls look like what's happening to them.
+/// Controls look like what's happening to them. One that's faded keeps the
+/// colour it should have for the fading to start from.
 #[allow(clippy::type_complexity)]
-fn show_controls(
+pub(super) fn show_controls(
     focus: Res<WidgetFocus>,
-    mut controls: Query<(Entity, Ref<WidgetControl>, Option<Ref<WidgetValue>>, Option<&mut BackgroundColor>)>,
-    mut pieces: Query<(&mut BackgroundColor, &mut Node), Without<WidgetControl>>,
+    mut controls: Query<(Entity, Ref<WidgetControl>, Option<Ref<WidgetValue>>, Option<&mut BackgroundColor>, Option<&mut Unfaded>)>,
+    mut pieces: Query<(&mut BackgroundColor, &mut Node, Option<&mut Unfaded>), Without<WidgetControl>>,
     mut texts: Query<&mut Text, Without<WidgetControl>>,
 ) {
-    for (entity, control, value, background) in &mut controls {
+    for (entity, control, value, background, unfaded) in &mut controls {
         let focus_moved = focus.is_changed();
         if !control.is_changed() && !value.as_ref().is_some_and(|v| v.is_changed()) && !focus_moved {
             continue;
@@ -343,20 +492,27 @@ fn show_controls(
                 if let Some(mut background) = background {
                     background.set_if_neq(BackgroundColor(colour(now)));
                 }
+                if let Some(mut unfaded) = unfaded {
+                    unfaded.background = Some(colour(now));
+                }
             }
             (ControlKind::CheckBox { mark, colour: c }, Some(WidgetValue::Checked(checked))) => {
-                if let Ok((mut mark, _)) = pieces.get_mut(*mark) {
-                    mark.set_if_neq(BackgroundColor(colour(*c).with_alpha(if *checked { c[3] } else { 0.0 })));
+                if let Ok((mut mark, _, unfaded)) = pieces.get_mut(*mark) {
+                    let now = colour(*c).with_alpha(if *checked { c[3] } else { 0.0 });
+                    mark.set_if_neq(BackgroundColor(now));
+                    if let Some(mut unfaded) = unfaded {
+                        unfaded.background = Some(now);
+                    }
                 }
             }
             (ControlKind::Slider { look, fill, handle }, Some(WidgetValue::Number(number))) => {
                 let along = Val::Percent(look.fraction(*number) * 100.0);
-                if let Ok((_, mut node)) = pieces.get_mut(*fill) {
+                if let Ok((_, mut node, _)) = pieces.get_mut(*fill) {
                     if node.width != along {
                         node.width = along;
                     }
                 }
-                if let Ok((_, mut node)) = pieces.get_mut(*handle) {
+                if let Ok((_, mut node, _)) = pieces.get_mut(*handle) {
                     if node.left != along {
                         node.left = along;
                     }

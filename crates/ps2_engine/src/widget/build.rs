@@ -399,7 +399,7 @@ impl Builder<'_, '_, '_> {
         };
         // An outline: the same text in its colour, a pixel off each way, behind.
         let holder = self.commands.spawn((stack(node), common)).id();
-        let step = self.scale.round().max(1.0);
+        let step = (look.outline_size * self.scale).round().max(1.0);
         for (x, y) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
             let mut node = Node { left: Val::Px(x as f32 * step), top: Val::Px(y as f32 * step), ..default() };
             place(&mut node, Slot::Stack, Align::Start, Align::Start);

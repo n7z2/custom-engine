@@ -18,7 +18,8 @@ impl Plugin for FlashlightPlugin {
             .add_systems(
                 Update,
                 (
-                    toggle.in_set(PlaySet::Input),
+                    // Not while a text box has the keys.
+                    toggle.in_set(PlaySet::Input).run_if(not(crate::widget::text_box_has_keys)),
                     aim.in_set(PlaySet::Camera),
                 ),
             )
@@ -157,5 +158,32 @@ mod tests {
         stop(&mut app);
         assert_eq!(beams.iter(app.world()).count(), 0);
         assert!(!app.world().get::<Flashlight>(player).unwrap().on);
+    }
+
+    #[test]
+    fn f_typed_into_a_text_box_leaves_it_alone() {
+        use crate::widget::{input::ControlKind, WidgetControl, WidgetFocus};
+        let mut app = test_app(60.0);
+        spawn_object(app.world_mut(), &floor());
+        let player = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player);
+        let player = spawn_object(app.world_mut(), &player);
+        run(&mut app, 0.2);
+        // A text box with the keys (a stand-in for a drawn one).
+        let world = app.world_mut();
+        let kind = ControlKind::TextBox { look: default(), typed: Entity::PLACEHOLDER, hint: Entity::PLACEHOLDER };
+        let text_box = world.spawn(WidgetControl { widget: Entity::PLACEHOLDER, hovered: false, held: false, kind }).id();
+        world.insert_resource(WidgetFocus(Some(text_box)));
+        let press = |app: &mut App| {
+            key(app, KeyCode::KeyF, ButtonState::Pressed);
+            run(app, 0.05);
+            key(app, KeyCode::KeyF, ButtonState::Released);
+            run(app, 0.05);
+        };
+        press(&mut app);
+        assert!(!app.world().get::<Flashlight>(player).unwrap().on);
+        app.world_mut().resource_mut::<WidgetFocus>().0 = None;
+        press(&mut app);
+        assert!(app.world().get::<Flashlight>(player).unwrap().on);
+        stop(&mut app);
     }
 }

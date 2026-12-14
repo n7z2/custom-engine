@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 14
+#define PS2_API_VERSION 15
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -74,7 +74,7 @@ enum { PS2_SCREEN = 0 };
 
 /* What widgets_add makes (Unreal: UCanvasPanel, UHorizontalBox, UVerticalBox,
    UOverlay, UUniformGridPanel, UScrollBox, UTextBlock, UImage, UBorder,
-   UButton, UProgressBar, USpacer). */
+   UButton, UProgressBar, USpacer, UCheckBox, USlider, UEditableTextBox). */
 enum {
     PS2_WIDGET_CANVAS = 0,
     PS2_WIDGET_ROW = 1,
@@ -87,7 +87,10 @@ enum {
     PS2_WIDGET_BOX = 8,
     PS2_WIDGET_BUTTON = 9,
     PS2_WIDGET_PROGRESS_BAR = 10,
-    PS2_WIDGET_SPACER = 11
+    PS2_WIDGET_SPACER = 11,
+    PS2_WIDGET_CHECK_BOX = 12,
+    PS2_WIDGET_SLIDER = 13,
+    PS2_WIDGET_TEXT_BOX = 14
 };
 
 /* Where in a canvas an element is placed from, for widgets_set_anchor. */
@@ -106,6 +109,18 @@ enum {
 
 /* Where along a side, for widgets_set_alignment. */
 enum { PS2_ALIGN_START = 0, PS2_ALIGN_CENTRE = 1, PS2_ALIGN_END = 2, PS2_ALIGN_FILL = 3 };
+
+/* How a fade or move speeds up and slows down, for widgets_play_fade and
+   widgets_play_move (Unreal: EEasingFunc Linear, EaseIn, EaseOut, EaseInOut). */
+enum { PS2_EASE_LINEAR = 0, PS2_EASE_IN = 1, PS2_EASE_OUT = 2, PS2_EASE_IN_OUT = 3 };
+
+/* How a control changed, for widgets_on_changed and on_changed (Unreal:
+   OnCheckStateChanged, OnValueChanged, OnTextChanged, OnTextCommitted). */
+enum { PS2_CHANGED_CHECKED = 0, PS2_CHANGED_VALUE = 1, PS2_CHANGED_TEXT = 2, PS2_COMMITTED_TEXT = 3 };
+
+/* How the player was done with a text box, for PS2_COMMITTED_TEXT (Unreal:
+   ETextCommit OnEnter, OnUserMovedFocus, OnCleared). Escape keeps what's typed. */
+enum { PS2_TEXT_COMMIT_ENTER = 0, PS2_TEXT_COMMIT_FOCUS_LOST = 1, PS2_TEXT_COMMIT_ESCAPE = 2 };
 
 /* A colour: red, green, blue, alpha, 0 to 1, as a colour picker shows them (sRGB). */
 typedef struct Ps2Colour {
@@ -204,6 +219,40 @@ struct Ps2Api {
     /* Its button down and up, like the mouse's left button. */
     void (*widgets_press_pointer)(void*);
     void (*widgets_release_pointer)(void*);
+    /* An edge round a text's letters, size design pixels thick; 0 or alpha 0 takes it away. */
+    void (*widgets_set_outline)(void*, Ps2Entity element, float size, Ps2Colour colour);
+    /* The edge of a box, button, check box or text box. */
+    void (*widgets_set_edge)(void*, Ps2Entity element, float width, Ps2Colour colour);
+    void (*widgets_set_corners)(void*, Ps2Entity element, float radius);
+    void (*widgets_set_button_colours)(void*, Ps2Entity button, Ps2Colour normal, Ps2Colour hovered,
+                                       Ps2Colour pressed);
+    void (*widgets_set_checked)(void*, Ps2Entity check_box, bool checked);
+    bool (*widgets_is_checked)(void*, Ps2Entity check_box);
+    void (*widgets_set_value)(void*, Ps2Entity slider, float value);
+    /* A slider's value or a progress bar's; 0 for anything else. */
+    float (*widgets_value)(void*, Ps2Entity element);
+    void (*widgets_set_range)(void*, Ps2Entity slider, float min, float max, float step);
+    void (*widgets_set_hint)(void*, Ps2Entity text_box, const char* hint);
+    void (*widgets_set_max_length)(void*, Ps2Entity text_box, uint32_t letters);
+    /* Copies a text's or text box's writing into out (size bytes with the NUL),
+       cut if it doesn't fit; gives its whole length in bytes without the NUL.
+       A cut may split a UTF-8 letter: if the length is size or more, call again
+       with a buffer of length + 1. */
+    uint32_t (*widgets_text)(void*, Ps2Entity element, char* out, uint32_t size);
+    /* The class's on_changed gets the control's changes of kind `what`
+       (PS2_CHANGED_* or PS2_COMMITTED_TEXT); false if it isn't that kind's
+       control (a check box for PS2_CHANGED_CHECKED, a slider for _VALUE, a text
+       box for _TEXT and PS2_COMMITTED_TEXT). */
+    bool (*widgets_on_changed)(void*, Ps2Entity control, uint32_t what);
+    void (*widgets_set_opacity)(void*, Ps2Entity element, float opacity);
+    void (*widgets_set_translation)(void*, Ps2Entity element, float x, float y);
+    void (*widgets_play_blink)(void*, Ps2Entity element, float every, float shown);
+    /* PS2_EASE_*. */
+    void (*widgets_play_fade)(void*, Ps2Entity element, float from, float to, float seconds, uint32_t ease);
+    void (*widgets_play_move)(void*, Ps2Entity element, float from_x, float from_y, float to_x, float to_y,
+                              float seconds, uint32_t ease);
+    void (*widgets_stop_animations)(void*, Ps2Entity element);
+    bool (*widgets_is_animating)(void*, Ps2Entity element);
 
     /* Fills `out` (may be NULL); false if the object is gone. */
     bool (*transform_get_of)(void*, Ps2Entity of, Ps2Transform* out);
@@ -366,6 +415,12 @@ typedef struct Ps2Class {
     void (*on_overlap_end)(void* object, Ps2Context* ctx, Ps2Entity other);
     /* A button it called widgets_on_clicked for was clicked. */
     void (*on_clicked)(void* object, Ps2Context* ctx, Ps2Entity button);
+    /* The player changed a control it called widgets_on_changed for: what
+       (PS2_CHANGED_* or PS2_COMMITTED_TEXT), the number (1 or 0 for ticked, a
+       slider's value), the writing (empty for the first two) and, for
+       PS2_COMMITTED_TEXT, how (PS2_TEXT_COMMIT_*; else 0). */
+    void (*on_changed)(void* object, Ps2Context* ctx, Ps2Entity control, uint32_t what, float number,
+                       const char* text, uint32_t how);
 } Ps2Class;
 
 #ifdef __cplusplus

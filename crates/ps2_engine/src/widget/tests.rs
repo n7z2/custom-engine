@@ -320,9 +320,20 @@ fn text_boxes_are_typed_in() {
     app.world_mut().send_event(key(Key::Enter, None));
     app.update();
     let events = app.world_mut().resource_mut::<Events<WidgetEvent>>().drain().collect::<Vec<_>>();
-    assert_eq!(says(&events), [("Code".into(), WidgetSays::Sent("12".into()))]);
+    assert_eq!(says(&events), [("Code".into(), WidgetSays::Committed("12".into(), TextCommit::Enter))]);
     assert_eq!(app.world().resource::<WidgetFocus>().0, None);
     assert_eq!(texts(&app), ["", "12"]);
+
+    // Left with Escape, what's typed stays; clicked off, focus lost.
+    click(&mut app, camera, Vec2::new(150.0, 200.0));
+    app.world_mut().send_event(key(Key::Escape, None));
+    app.update();
+    let events = app.world_mut().resource_mut::<Events<WidgetEvent>>().drain().collect::<Vec<_>>();
+    assert_eq!(says(&events), [("Code".into(), WidgetSays::Committed("12".into(), TextCommit::Escape))]);
+    click(&mut app, camera, Vec2::new(150.0, 200.0));
+    let events = click(&mut app, camera, Vec2::new(5.0, 400.0));
+    assert_eq!(says(&events), [("Code".into(), WidgetSays::Committed("12".into(), TextCommit::FocusLost))]);
+    assert_eq!(app.world().resource::<WidgetFocus>().0, None);
 
     // Keys typed with nothing in focus go nowhere.
     app.world_mut().send_event(key(Key::Character("x".into()), Some("x")));

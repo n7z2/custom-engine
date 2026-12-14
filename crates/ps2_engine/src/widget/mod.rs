@@ -20,7 +20,7 @@ pub(crate) mod code;
 mod edit;
 pub(crate) mod element;
 mod include;
-mod input;
+pub(crate) mod input;
 mod screen;
 pub(crate) mod world;
 #[cfg(test)]
@@ -31,20 +31,27 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-pub use anim::{Change, Ease, Track, WidgetAnimation, WidgetPlayer};
+pub use anim::{Change, Ease, ElementAnimations, Track, WidgetAnimation, WidgetPlayer};
 pub use code::{CodeWidget, WidgetSpace, WidgetTexts};
-pub use element::{CameraRoot, ClickFunction, ElementChildren, ElementOf, PanelRoot, ScreenRoot, WidgetElement, WidgetType};
+pub use element::{CameraRoot, CheckFunction, ClickFunction, CommitFunction, TextFunction, ValueFunction, ElementChildren, ElementOf, PanelRoot, ScreenRoot, WidgetElement, WidgetType};
 pub use include::WidgetLibrary;
 pub use screen::ScreenWidget;
 pub use build::{build_widget, Outline, ShownWidget, WidgetPart, WidgetRoot};
 pub use world::{show_widget_file, PlacedWidget, WidgetFace, WidgetFile, WidgetFiles, WidgetPanel, WorldPointer};
-pub use input::{covers, PictureCursor, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer, WidgetSays, WidgetValue};
+pub use input::{
+    covers, text_box_has_keys, KeysTaken, PictureCursor, TextBoxKeys, TextCommit, WidgetControl, WidgetEvent, WidgetFocus, WidgetPointer,
+    WidgetSays, WidgetValue,
+};
 
 /// Order of the widget systems.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WidgetSet {
     /// Controls answer the [`WidgetPointer`] and send [`WidgetEvent`]s.
     Controls,
+    /// In `PreUpdate`, after Bevy's input: the text box focus is kept right for
+    /// the frame (following a box drawn again, gone with a hidden one) and the
+    /// last frame's taken keys forgotten. Systems there reading keys go after it.
+    Focus,
 }
 
 /// Files end in `.widget.ron`.
@@ -114,6 +121,12 @@ pub struct Element {
     pub kind: ElementKind,
     pub layout: Layout,
     pub visible: bool,
+    /// How solid it is, with everything in it: 1 solid, 0 gone (but still
+    /// there to click). Changed where it's drawn, not built again.
+    pub opacity: f32,
+    /// Moved from where its panel put it, in design pixels, x to the right and
+    /// y down, without moving anything else. Changed where it's drawn.
+    pub translation: [f32; 2],
     pub children: Vec<Element>,
     /// The element game code made that this one shows (see [`WidgetElement`]);
     /// none in a widget file.
@@ -123,7 +136,16 @@ pub struct Element {
 
 impl Default for Element {
     fn default() -> Self {
-        Self { name: String::new(), kind: ElementKind::Canvas, layout: Layout::default(), visible: true, children: vec![], handle: None }
+        Self {
+            name: String::new(),
+            kind: ElementKind::Canvas,
+            layout: Layout::default(),
+            visible: true,
+            opacity: 1.0,
+            translation: [0.0; 2],
+            children: vec![],
+            handle: None,
+        }
     }
 }
 
@@ -371,14 +393,24 @@ pub struct TextLook {
     /// A font in `assets/` (`.ttf` or `.otf`), such as a pixel font. Empty for the
     /// engine's own.
     pub font: String,
-    /// A one pixel edge around the letters, of this colour.
+    /// An edge around the letters, of this colour.
     pub outline: Option<Rgba>,
+    /// How thick the outline is, in design pixels (at least one picture pixel).
+    pub outline_size: f32,
     pub shadow: Option<Shadow>,
 }
 
 impl Default for TextLook {
     fn default() -> Self {
-        Self { text: String::new(), size: 16.0, colour: white(), font: String::new(), outline: None, shadow: None }
+        Self {
+            text: String::new(),
+            size: 16.0,
+            colour: white(),
+            font: String::new(),
+            outline: None,
+            outline_size: 1.0,
+            shadow: None,
+        }
     }
 }
 

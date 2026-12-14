@@ -110,6 +110,8 @@ each function with its syntax, an example and its Unreal equivalent:
 | `widgets.create_on_screen()`, `widgets.add(parent, type, name)`, `widgets.set_text(e, text)`, `widgets.on_clicked(button, fn)` | an interface over the view, made from code |
 | `widgets.create_on_panel(panel)`, `widgets.create_on_camera(camera)` | the same on a Panel in the level, or over a placed camera's picture |
 | `widgets.aim_pointer(start, end, ignore)`, `widgets.press_pointer()`, `widgets.release_pointer()` | press a panel's buttons: the game aims and presses (Unreal `UWidgetInteractionComponent`) |
+| `widgets.on_check_changed(box, fn)`, `on_value_changed`, `on_text_changed`, `on_text_committed`; `is_checked`, `value`, `text` | check boxes, sliders and text boxes: told when the player changes them, read any time |
+| `widgets.play_blink(e, every, shown)`, `play_fade`, `play_move`, `set_opacity`, `set_translation` | blinking, fading and moving over time, without building the widget again (Unreal widget animations) |
 | `widgets.show(path)`, `widgets.set_part_text(w, part, text)`, `widgets.hide(w)` | a widget file over the view (going away) |
 | `events.send(e, "event")` | call `on_event` of another actor, next frame |
 | `world.spawn(&data)` (Rust), `world.despawn(e)` | add or remove objects while playing |

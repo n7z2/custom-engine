@@ -4,18 +4,28 @@
 //! An animation's tracks name the parts they change. Fading changes how see-through
 //! a part is, with everything inside it; moving shifts it from where its panel put
 //! it, without moving anything else.
+//!
+//! Elements made from code are faded and moved the same way, in the nodes
+//! already drawn, never built again: by their own opacity and translation
+//! (`widgets.set_opacity`, `set_translation`, Unreal `SetRenderOpacity`,
+//! `SetRenderTranslation`) and by blinks, fades and moves played on them
+//! ([`ElementAnimations`]: `widgets.play_blink`, `play_fade`, `play_move`).
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{build::show_widgets, ShownWidget, WidgetPart, WidgetRoot};
+use super::{build::show_widgets, input::show_controls, ShownWidget, WidgetElement, WidgetPart, WidgetRoot};
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        (start_on_show, animate).chain().after(show_widgets).before(bevy::ui::UiSystem::Prepare),
+        (start_on_show, play_elements, animate)
+            .chain()
+            .after(show_widgets)
+            .after(show_controls)
+            .before(bevy::ui::UiSystem::Prepare),
     );
 }
 
@@ -78,6 +88,11 @@ pub enum Ease {
 }
 
 impl Ease {
+    /// From its number in C (`PS2_EASE_*`: linear, in, out, in and out).
+    pub fn from_index(index: u32) -> Option<Self> {
+        [Ease::Linear, Ease::In, Ease::Out, Ease::InOut].get(index as usize).copied()
+    }
+
     /// `t` from 0 to 1, eased.
     pub fn apply(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
@@ -151,10 +166,86 @@ impl WidgetPlayer {
     }
 }
 
-/// The colours a faded part had before.
+/// On an element made from code: the blink, fade and move playing on it, each
+/// a one-track animation and the seconds it's been playing. A fade or move that
+/// ends leaves the element as it ends (its opacity or translation); a blink goes
+/// on until stopped.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct ElementAnimations(Vec<(WidgetAnimation, f32)>);
+
+impl ElementAnimations {
+    /// Plays `change` from its start for `length` seconds, instead of one of
+    /// the same kind (a fade instead of a fade); blinks loop.
+    pub fn play(&mut self, change: Change, length: f32, ease: Ease) {
+        let kind = std::mem::discriminant(&change);
+        self.0.retain(|(a, _)| std::mem::discriminant(&a.tracks[0].change) != kind);
+        let looping = matches!(change, Change::Blink { .. });
+        let track = Track { part: String::new(), change, ease };
+        self.0.push((WidgetAnimation { name: String::new(), length, looping, autoplay: false, tracks: vec![track] }, 0.0));
+    }
+
+    /// What's playing, how it eases and for how long.
+    pub fn changes(&self) -> impl Iterator<Item = (&Change, Ease, f32)> {
+        self.0.iter().map(|(a, _)| (&a.tracks[0].change, a.tracks[0].ease, a.length))
+    }
+
+    /// How solid and how far moved an element with this `opacity` and
+    /// `translation` of its own is now.
+    pub fn now(&self, opacity: f32, translation: Vec2) -> (f32, Vec2) {
+        let (mut fade, mut blink, mut moved) = (None, 1.0, None);
+        for (animation, at) in &self.0 {
+            let track = &animation.tracks[0];
+            match track.change {
+                Change::Blink { .. } => blink *= animation.opacity(track, *at).unwrap_or(1.0),
+                Change::Fade { .. } => fade = animation.opacity(track, *at),
+                Change::Move { .. } => moved = animation.offset(track, *at),
+            }
+        }
+        (fade.unwrap_or(opacity) * blink, moved.unwrap_or(translation))
+    }
+}
+
+/// Moves code elements' blinks, fades and moves on; one that ended leaves its
+/// element as it ends, without building it again.
+fn play_elements(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut elements: Query<(Entity, &mut WidgetElement, &mut ElementAnimations)>,
+) {
+    let step = time.delta_secs();
+    for (entity, mut element, mut playing) in &mut elements {
+        let element = &mut element.bypass_change_detection().0;
+        playing.0.retain_mut(|(animation, at)| {
+            *at += step;
+            if animation.looping {
+                if animation.length > 0.0 {
+                    *at %= animation.length;
+                }
+                return true;
+            }
+            if *at < animation.length {
+                return true;
+            }
+            let track = &animation.tracks[0];
+            if let Some(opacity) = animation.opacity(track, animation.length) {
+                element.opacity = opacity;
+            }
+            if let Some(offset) = animation.offset(track, animation.length) {
+                element.translation = offset.into();
+            }
+            false
+        });
+        if playing.0.is_empty() {
+            commands.entity(entity).remove::<ElementAnimations>();
+        }
+    }
+}
+
+/// The colours a faded part had before. A control that changes its colour
+/// (a button under the mouse) changes these instead while it's faded.
 #[derive(Component, Clone, Debug)]
-struct Unfaded {
-    background: Option<Color>,
+pub(super) struct Unfaded {
+    pub background: Option<Color>,
     border: Option<Color>,
     text: Option<Color>,
     image: Option<Color>,
@@ -194,6 +285,7 @@ fn animate(
     mut looks: Query<Looks>,
     unfaded: Query<(Entity, &Unfaded)>,
     mut nodes: Query<(&mut Node, Has<Moved>), With<WidgetPart>>,
+    elements: Query<(&WidgetElement, Option<&ElementAnimations>)>,
 ) {
     let root_of = |mut entity: Entity| {
         while let Ok(parent) = parents.get(entity) {
@@ -220,25 +312,43 @@ fn animate(
         let scale = widget.scale(built.height);
 
         // The parts by name, and what the playing animations do to them.
+        let mine: Vec<(Entity, &WidgetPart)> = parts.iter().filter(|(entity, _)| root_of(*entity) == root).collect();
         let mut by_name: HashMap<&str, Vec<Entity>> = HashMap::new();
-        for (entity, part) in &parts {
-            if !part.name.is_empty() && root_of(entity) == root {
-                by_name.entry(part.name.as_str()).or_default().push(entity);
+        for (entity, part) in &mine {
+            if !part.name.is_empty() {
+                by_name.entry(part.name.as_str()).or_default().push(*entity);
             }
         }
         let mut opacity: HashMap<Entity, f32> = HashMap::new();
         let mut offset: HashMap<Entity, Vec2> = HashMap::new();
+        let fade = |part: Entity, o: f32, opacity: &mut HashMap<Entity, f32>| {
+            // The part and everything inside it.
+            let mut stack = vec![part];
+            while let Some(e) = stack.pop() {
+                *opacity.entry(e).or_insert(1.0) *= o.clamp(0.0, 1.0);
+                stack.extend(children.get(e).into_iter().flatten());
+            }
+        };
+        // Elements made from code: their own opacity and translation, and what plays on them.
+        for (node, part) in &mine {
+            let Some((element, playing)) = part.element.and_then(|e| elements.get(e).ok()) else { continue };
+            let (o, by) = match playing {
+                Some(playing) => playing.now(element.0.opacity, Vec2::from(element.0.translation)),
+                None => (element.0.opacity, Vec2::from(element.0.translation)),
+            };
+            if o != 1.0 {
+                fade(*node, o, &mut opacity);
+            }
+            if by != Vec2::ZERO {
+                *offset.entry(*node).or_default() += by;
+            }
+        }
         for (name, at) in &player.playing {
             let animation = find(name).unwrap();
             for track in &animation.tracks {
                 for &part in by_name.get(track.part.as_str()).into_iter().flatten() {
                     if let Some(o) = animation.opacity(track, *at) {
-                        // The part and everything inside it.
-                        let mut stack = vec![part];
-                        while let Some(e) = stack.pop() {
-                            *opacity.entry(e).or_insert(1.0) *= o.clamp(0.0, 1.0);
-                            stack.extend(children.get(e).into_iter().flatten());
-                        }
+                        fade(part, o, &mut opacity);
                     }
                     if let Some(by) = animation.offset(track, *at) {
                         *offset.entry(part).or_default() += by;
@@ -274,7 +384,7 @@ fn animate(
         }
 
         // Moved from where their panel put them, or back.
-        for entity in by_name.values().flatten() {
+        for (entity, _) in &mine {
             let Ok((mut node, moved)) = nodes.get_mut(*entity) else { continue };
             match offset.get(entity) {
                 Some(by) => {

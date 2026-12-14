@@ -5,6 +5,122 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 50, widgets from code, part 4a of 5 (roadmap item 16)
+
+**Done** (part 4 split in [Widgets](roadmap/UI.md): 4a the engine's remaining looks and
+controls, 4b the Apartment's widgets in C++)
+- Looks: `widgets.set_outline(text, size, colour)` (Unreal `FFontOutlineSettings`; a
+  thickness, `TextLook::outline_size`), `set_edge`, `set_corners` (the brush's
+  `OutlineSettings`), `set_button_colours` (`FButtonStyle`). `set_colour` also does a
+  check box's tick, a slider's fill and a text box's writing; `set_font` text boxes.
+- Controls: `WidgetType::CheckBox`, `Slider`, `TextBox`; `set_checked` / `is_checked`,
+  `set_value` / `value` / `set_range`, `set_hint` / `set_max_length` / `text`
+  (`set_text` fills a text box); callbacks `on_check_changed`, `on_value_changed`,
+  `on_text_changed`, `on_text_committed` (Unreal `OnCheckStateChanged`,
+  `OnValueChanged`, `OnTextChanged`, `OnTextCommitted`), only for the player's changes.
+  What the player does is kept in the element, so reading it, and a root drawn again,
+  agree with the screen.
+- Over time, all changing what's drawn and never building it again (the part 2 review
+  note): `set_opacity`, `set_translation` (Unreal `SetRenderOpacity`,
+  `SetRenderTranslation`, `Element::opacity` / `translation`), `play_blink`,
+  `play_fade`, `play_move` with `widget::Ease`, `stop_animations`, `is_animating`
+  (Unreal `PlayAnimation`, `StopAllAnimations`, `IsAnyAnimationPlaying`). A fade or move that
+  ends leaves its value (Godot-tween style); a button faded still lights up under the
+  pointer. Played by `anim.rs` with the widget files' animations.
+- Review round 1: (1) a text box being typed in takes the keys from the game, as a
+  focused text box does in Unreal: `input.is_down` / `just_pressed` (Rust, C, C++)
+  say no for every key while it has focus and for the Enter or Escape that ends it,
+  and the player doesn't walk, run, jump or turn; the focus goes with its element
+  (`remove`) and on Stop. The mouse isn't freed for typing
+  (Unreal's input modes are item 18's; noted in the manual). (2) NaN or infinity is
+  refused by `set_range` (it panicked in `clamp`, an abort from C++), `set_translation`,
+  `set_edge`, `set_corners`, `set_outline` and the `play_*` (a blink's `every` must be
+  more than 0); `set_range` takes the value into its range. (3) `on_text_committed`
+  says how: `TextCommit::Enter`, `FocusLost` (clicked elsewhere), `Escape` (what's
+  typed stays) (Unreal `ETextCommit`), in Rust (`CommitFunction`), C
+  (`PS2_TEXT_COMMIT_*`, a `how` on `on_changed`) and C++ (`ps2::TextCommit`);
+  `WidgetSays::Sent` is now `Committed(text, how)`. Also: `set_max_length` cuts what's
+  there and `set_text` keeps to it; `widgets_on_changed` takes the kind of change, so
+  a C++ function for the wrong kind of control is refused like in Rust; engine.h says
+  `widgets_text` may cut a UTF-8 letter; the manual says a fade or move owns its
+  property until it ends.
+- Review round 2: (1) a root drawn again (an `edit` of the box or of anything in its
+  root) no longer drops the focus: it moves to the new node showing the same element
+  (`forget_lost_focus`, PreUpdate), as Slate's focus stays on a widget that's still
+  there; it goes only with its element. (2) A text box hidden (`set_visible`, its
+  widget, or the Panel object it's on) loses the focus and says
+  `Committed(text, FocusLost)`, as Slate drops a collapsed widget's focus; hidden is
+  read from `Visibility` up the parents, as it is that moment. (3) The flashlight's F
+  and the Esc that frees the mouse wait while a text box has the keys (run condition
+  `text_box_has_keys`). The C++ test also sends `FocusLost`; `stop_animations` / `is_animating` are mapped to
+  Unreal's `StopAllAnimations` / `IsAnyAnimationPlaying`.
+- Review round 3: (1) the editor's Esc that stops Play (`camera::stop_play_on_escape`,
+  the one editor shortcut running in Play) no longer stops it when the Esc ends typing
+  in a text box: it runs with the engine's `not(widget::text_box_has_keys)` and after
+  `WidgetSet::Controls`. The condition is now public and also true for the frame whose
+  keys a box took (`KeysTaken`), so the key that ended the typing counts; F, the
+  player's Esc and the player's movement use the same (`TextBoxKeys`). (2) A new
+  `WidgetSet::Focus` (PreUpdate) holds `forget_lost_focus`; the player's mouse systems
+  run after it, so on the frame after a rebuild the focus has already moved when Esc
+  is read. Also: a click elsewhere while the focused box waits to be drawn again still
+  sends `Committed(text, FocusLost)` (text from its element). Key reads in Play now:
+  player Esc (guarded, ordered), flashlight F (guarded; F never ends typing, so no order is needed), player WASD/Space/Shift/V (guarded
+  inside, before the controls, when the focus is still set), the input group for
+  Rust/C/C++ (guarded with `KeysTaken`), editor Esc (guarded, ordered); every other
+  editor shortcut is in the `EngineMode::Editing` set.
+- Open note from part 3 decided: a hidden Panel (it or what it's on
+  `Visibility::Hidden`) isn't aimed at by `widgets.aim_pointer`, as Unreal's hidden
+  widget components get no hits (Widget.md, `panel_on_line`).
+- All in Rust, the C API (`PS2_API_VERSION` 15, class event `on_changed` with
+  `PS2_CHANGED_*`, `PS2_EASE_*`, `PS2_WIDGET_CHECK_BOX` / `SLIDER` / `TEXT_BOX`) and C++
+  (`ps2::Ease`, `ps2::Vec2`, lambdas per control). Manual: ActorContext.md (entries
+  with Unreal and Unity names, examples in `tests/manual.rs`), Cpp.md, Widget.md,
+  CODING.md.
+- Tests (Windows cargo): engine: looks set and outline drawn at its thickness; controls
+  set in place, the player's changes kept and called back, kept through a rebuild;
+  opacity, translation, fade, move and blink change the same nodes over time, fades
+  stay, stops go back; a hidden panel isn't aimed at; a focused text box keeps W and
+  E from the game's classes and the player, until it's removed, and Stop forgets it;
+  the focus follows a box drawn again (typing goes on) and goes, with `FocusLost`, when
+  the box or its panel object is hidden, and a click elsewhere while it waits to be
+  drawn ends it; F and Esc wait while typing, also on the frame after a rebuild, and
+  the editor's Esc that ends typing doesn't stop Play;
+  Enter, Escape and a click elsewhere commit with their reason; NaN and infinity are
+  refused and a range takes its value; max length cuts. C++: `tests/cpp/Controls.cpp`
+  (`cpp_controls_looks_and_animations_from_code`: callbacks with the commit reason, a
+  function for the wrong kind refused). Manual: an options menu. Engine 166, manual 6,
+  test_level 31, editor 61, all passing (after review round 3).
+
+**Checked by eye** (`screenshots/`, game 1280 x 720, with a temporary C++ class and
+level copy, removed afterwards; `project.ron` and `last_level` unchanged):
+`item16p4a-controls.png` (a box with a 2-pixel edge and round corners, "OPTIONS" in
+yellow with a red 2-pixel outline, a ticked check box, a slider at 7 of 10 with a red
+fill, a text box's dimmed hint, a green-edged text box with "4711", a BACK button with
+its own colours and corners; a half-solid note moved left and down; a round REC dot
+blinking), `item16p4a-fade.png` (7 s later: a text fading in and sliding up, part way).
+Looks like UMG's default check box, slider and editable text box, in our PS2 colours.
+
+**Unverified**
+- The screenshots were taken before review rounds 1 and 2, which changed no looks
+  (keys, focus, guards, commit reasons); not taken again.
+- By hand: ticking, dragging and typing with the real mouse and keys (with a real
+  keyboard, that WASD and E do nothing while typing) (the controls'
+  input was tested in earlier sessions; the callbacks here are tested by sending the
+  events the controls send). A button's hover colour while faded is only reasoned,
+  not tested. Not committed; `.claude/` left alone.
+- 4b not started: 4a was a big change on its own, and keeping sessions small,
+  the Apartment's widgets are left for the next one.
+
+**Next**
+- Item 16 part 4b: the keypad (`create_on_panel`, still pressed with E through Hands'
+  pointer), camcorder and battery (REC dot with `play_blink`), CCTV overlay
+  (`create_on_camera`), storage notice and options menu rebuilt in C++, their
+  `.widget.ron` files gone, each shot beside how it looked before
+  (`screenshots/item16p2-game-scale1.png`, `item16p3-tv-scale1.png`,
+  `widget-keypad.png`, `widget-options.png`).
+
+---
+
 ## 2026-12-13: Session 49, widgets from code, part 3 of 5 (roadmap item 16)
 
 **Done**

@@ -117,7 +117,7 @@ pub fn run<M>(game: impl Plugins<M>) {
             )
                 .run_if(in_state(EngineMode::Editing)),
         )
-        .add_systems(Update, camera::stop_play_on_escape.run_if(in_state(EngineMode::Playing)))
+        .add_plugins(camera::stop_play_on_escape)
         .add_systems(OnEnter(EngineMode::Playing), (camera::save_editor_camera, viewport::game_projection))
         .add_systems(OnExit(EngineMode::Playing), (camera::restore_editor_camera, viewport::after_play))
         .run();

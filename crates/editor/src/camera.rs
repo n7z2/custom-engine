@@ -7,7 +7,11 @@ use bevy::{
     window::{CursorGrabMode, PrimaryWindow},
 };
 use bevy_egui::EguiContexts;
-use ps2_engine::{player::LookDelta, prelude::*};
+use ps2_engine::{
+    player::LookDelta,
+    prelude::*,
+    widget::{text_box_has_keys, WidgetSet},
+};
 
 use crate::{
     selection,
@@ -174,10 +178,21 @@ pub fn editor_shortcuts(
     }
 }
 
-pub fn stop_play_on_escape(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<EngineMode>>) {
-    if keys.just_pressed(KeyCode::Escape) {
-        next.set(EngineMode::Editing);
-    }
+/// Esc in Play goes back to editing, as in Unreal's Play In Editor; not the Esc
+/// that ends typing in a text box (the box's alone, as Slate gives it the key).
+pub fn stop_play_on_escape(app: &mut App) {
+    let stop = |keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<EngineMode>>| {
+        if keys.just_pressed(KeyCode::Escape) {
+            next.set(EngineMode::Editing);
+        }
+    };
+    app.add_systems(
+        Update,
+        stop.run_if(in_state(EngineMode::Playing))
+            .run_if(not(text_box_has_keys))
+            // After the controls, so the Esc that ended the typing is seen as the box's.
+            .after(WidgetSet::Controls),
+    );
 }
 
 pub fn save_editor_camera(
@@ -194,5 +209,67 @@ pub fn restore_editor_camera(
     if let (Some(t), Ok((mut transform, mut cam))) = (saved.0, cameras.single_mut()) {
         *transform = t;
         *cam = EditorCamera::from_transform(&t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::{
+        asset::RenderAssetUsages,
+        input::{
+            keyboard::{Key, KeyboardInput},
+            ButtonState,
+        },
+        render::{
+            camera::RenderTarget,
+            render_resource::{Extent3d, TextureDimension, TextureFormat},
+        },
+    };
+    use ps2_engine::{
+        testing::test_app_with,
+        widget::{Element, ElementKind, ShownWidget, TextBoxLook, Widget, WidgetFocus, WidgetPart, WidgetPlugin},
+    };
+
+    use super::*;
+
+    fn escape(app: &mut App, state: ButtonState) {
+        let key = KeyboardInput {
+            key_code: KeyCode::Escape,
+            logical_key: Key::Escape,
+            state,
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        };
+        app.world_mut().send_event(key);
+        app.update();
+        app.update();
+    }
+
+    #[test]
+    fn esc_ending_typing_in_play_doesnt_stop_play() {
+        let mut app = test_app_with(60.0, (WidgetPlugin, stop_play_on_escape));
+        let size = Extent3d { width: 640, height: 480, depth_or_array_layers: 1 };
+        let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
+        let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
+        let camera = app.world_mut().spawn(Camera { target: RenderTarget::Image(picture.into()), ..default() }).id();
+        let root = Element::new("Root", ElementKind::Canvas)
+            .with_children([Element::new("Name", ElementKind::TextBox(TextBoxLook::default()))]);
+        app.world_mut().spawn(ShownWidget { widget: Widget { root, ..default() }, camera });
+        app.update();
+        let mut parts = app.world_mut().query::<(Entity, &WidgetPart)>();
+        let name = parts.iter(app.world()).find(|(_, p)| p.name == "Name").map(|(e, _)| e).unwrap();
+        app.world_mut().resource_mut::<WidgetFocus>().0 = Some(name);
+        let mode = |app: &App| *app.world().resource::<State<EngineMode>>().get();
+
+        // The Esc that ends the typing is the box's: still playing.
+        escape(&mut app, ButtonState::Pressed);
+        assert_eq!(app.world().resource::<WidgetFocus>().0, None, "the typing ended");
+        assert_eq!(mode(&app), EngineMode::Playing);
+
+        // The next one stops Play.
+        escape(&mut app, ButtonState::Released);
+        escape(&mut app, ButtonState::Pressed);
+        assert_eq!(mode(&app), EngineMode::Editing);
     }
 }

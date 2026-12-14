@@ -441,6 +441,8 @@ extern "C" {
     fn hud_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/PanelProbe.cpp.
     fn panel_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/Controls.cpp.
+    fn controls_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -726,6 +728,73 @@ fn hands_press_a_panels_button_with_e() {
     tap(&mut app, KeyCode::KeyE);
     run(&mut app, 0.1);
     assert!(!tags(&app).contains(&"Clicked2".to_string()));
+    stop(&mut app);
+}
+
+#[test]
+fn cpp_controls_looks_and_animations_from_code() {
+    use ps2_engine::widget::{
+        Change, Ease, ElementAnimations, ElementKind, TextCommit, WidgetElement, WidgetEvent, WidgetPlugin, WidgetSays, WidgetValue,
+    };
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    app.add_cpp_game(controls_test_classes);
+    let data = LevelObjectData::new("Controls", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Controls", &[]));
+    let controls = spawn_object(app.world_mut(), &data);
+    app.update();
+    let tags = |app: &App| {
+        let mut tags = app.world().get::<ps2_engine::level::Tags>(controls).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    assert_eq!(tags(&app), ["Animating", "Checked", "LongText", "Stopped", "Text", "Value7"]);
+    let element = |app: &mut App, name: &str| {
+        let mut query = app.world_mut().query::<(Entity, &WidgetElement)>();
+        query.iter(app.world()).find(|(_, e)| e.0.name == name).map(|(e, w)| (e, w.0.clone())).unwrap()
+    };
+
+    // Looks, as the engine keeps them.
+    let (title, text) = element(&mut app, "Title");
+    let look = look_of(&text);
+    assert_eq!((look.outline, look.outline_size), (Some([0.0, 0.0, 0.0, 1.0]), 2.0));
+    assert_eq!(text.translation, [10.0, 0.0]);
+    let (frame, border) = element(&mut app, "Frame");
+    assert!(matches!(border.kind, ElementKind::Border { edge_width: 2.0, corners: 4.0, edge: [1.0, 1.0, 1.0, 1.0], .. }));
+    assert_eq!(border.opacity, 0.5);
+    let (ok, button) = element(&mut app, "Ok");
+    let ElementKind::Button(look) = button.kind else { panic!("a button") };
+    assert_eq!((look.normal, look.hovered, look.pressed), ([0.1, 0.1, 0.1, 1.0], [0.5, 0.5, 0.5, 1.0], [0.0, 0.0, 0.0, 1.0]));
+
+    // What plays: the title's fade and the frame's move, eased as C++ said; not the stopped blink.
+    let playing = |app: &App, e: Entity| -> Vec<(Change, Ease, f32)> {
+        app.world().get::<ElementAnimations>(e).map(|a| a.changes().map(|(c, e, l)| (c.clone(), e, l)).collect()).unwrap_or_default()
+    };
+    assert_eq!(playing(&app, title), [(Change::Fade { from: 1.0, to: 0.0 }, Ease::Out, 2.0)]);
+    assert_eq!(playing(&app, frame), [(Change::Move { from: [0.0, 0.0], to: [0.0, 40.0] }, Ease::InOut, 1.0)]);
+    assert!(playing(&app, ok).is_empty());
+
+    // The controls, as C++ set them.
+    let (check, check_box) = element(&mut app, "Subtitles");
+    assert!(matches!(check_box.kind, ElementKind::CheckBox(ref l) if l.checked));
+    let (volume, slider) = element(&mut app, "Volume");
+    assert!(matches!(slider.kind, ElementKind::Slider(ref l) if (l.min, l.max, l.step, l.value) == (0.0, 10.0, 1.0, 7.0)));
+    let (name, text_box) = element(&mut app, "Name");
+    assert!(matches!(text_box.kind, ElementKind::TextBox(ref l) if l.hint == "YOUR NAME" && l.max_length == 4 && l.text.text == "ANN"));
+
+    // The player changes them: the C++ functions are called with it, and read it back.
+    let used = |app: &mut App, element: Entity, says: WidgetSays| {
+        app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(element) });
+        app.update();
+    };
+    used(&mut app, check, WidgetSays::Changed(WidgetValue::Checked(false)));
+    used(&mut app, volume, WidgetSays::Changed(WidgetValue::Number(3.0)));
+    used(&mut app, name, WidgetSays::Changed(WidgetValue::Text("ANNA".into())));
+    used(&mut app, name, WidgetSays::Committed("ANNA".into(), TextCommit::Enter));
+    used(&mut app, name, WidgetSays::Committed("ANNA".into(), TextCommit::Escape));
+    used(&mut app, name, WidgetSays::Committed("ANNA".into(), TextCommit::FocusLost));
+    used(&mut app, name, WidgetSays::Changed(WidgetValue::Checked(true))); // not what a text box says
+    let heard: Vec<String> =
+        tags(&app).into_iter().filter(|t| ["Unticked", "Moved", "Typed", "Sent", "Wrong"].iter().any(|w| t.starts_with(w))).collect();
+    assert_eq!(heard, ["Moved3", "SentANNAEnter", "SentANNAEscape", "SentANNAFocusLost", "TypedANNA/ANNA", "UntickedKept"]);
     stop(&mut app);
 }
 
