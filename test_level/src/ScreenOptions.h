@@ -11,6 +11,8 @@
 /// monitor's sizes, and BACK. While it's open the mouse works the menu and the
 /// game reads no keys (input mode Widgets); BACK gives them back.
 ///
+/// The keys are input actions in the mapping context "ScreenOptions"
+/// ("OpenMenu", "NextRenderScale", "NextWindowSize"), except Alt+Enter.
 /// The keys, while the menu is closed:
 /// - Alt+Enter: a window or borderless full screen.
 /// - F10: the next render scale in `scales` (1 is sharp, 0.4 the PS2's big pixels).
@@ -19,7 +21,7 @@ class ScreenOptions : public ps2::Actor {
 public:
     /// Render scales F10 goes through, in order.
     std::string scales = "1 0.5 0.4 0.25";
-    /// The key that opens the menu.
+    /// The key bound to the action that opens the menu.
     std::string menu_key = "Tab";
     /// The menu is open as play starts.
     bool start_open = false;

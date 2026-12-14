@@ -472,7 +472,8 @@ inline Hit hit(const Ps2Hit& h) { return {Entity(h.object), cpp(h.point), cpp(h.
 }  // namespace detail
 
 /// `input`: keys, by the name printed on them: "E", "1", "Space", "Shift",
-/// "F1", "Up". Unreal: APlayerController's input functions.
+/// "F1", "Up"; input actions and mapping contexts. Unreal: APlayerController's
+/// input functions, Enhanced Input.
 class InputGroup : public detail::Group {
 public:
     using Group::Group;
@@ -494,6 +495,68 @@ public:
     /// pressed again. Done by itself when the mode changes and typing ends.
     /// Unreal: APlayerController::FlushPressedKeys.
     void release_held_keys() { api().input_release_held_keys(ctx()); }
+
+    // Input actions and mapping contexts (Unreal: Enhanced Input). The game
+    // names what the player can do and binds keys to it; it reads the action,
+    // so the keys can change while playing. Made while playing, forgotten on Stop.
+
+    /// Binds `key` (a key's name, or "MouseLeft", "MouseRight", "MouseMiddle") to
+    /// `action` in the mapping context `context`: while held, the action's value
+    /// gets `value` added ({1, 0, 0} for a button). Bound again, the value
+    /// changes. False for a key it doesn't know. Unreal:
+    /// UInputMappingContext::MapKey, with Negate / Swizzle / Scalar modifiers.
+    bool bind_key(const std::string& context, const std::string& action, const std::string& key,
+                  Vec3 value = Vec3(1.0f, 0.0f, 0.0f)) {
+        return api().input_bind_key(ctx(), context.c_str(), action.c_str(), key.c_str(), detail::c(value));
+    }
+    /// False if it wasn't bound. Unreal: UInputMappingContext::UnmapKey.
+    bool unbind_key(const std::string& context, const std::string& action, const std::string& key) {
+        return api().input_unbind_key(ctx(), context.c_str(), action.c_str(), key.c_str());
+    }
+    /// Unreal: UInputMappingContext::UnmapAllKeysFromAction.
+    void unbind_action(const std::string& context, const std::string& action) {
+        api().input_unbind_action(ctx(), context.c_str(), action.c_str());
+    }
+    /// Turns the context on: a key bound in it isn't a lower priority one's.
+    /// With ignore_held_keys (the default, as Unreal's), a key held now counts
+    /// in it once it's let go of and pressed again. Unreal:
+    /// UEnhancedInputLocalPlayerSubsystem::AddMappingContext,
+    /// bIgnoreAllPressedKeysUntilRelease.
+    void add_context(const std::string& context, int32_t priority = 0, bool ignore_held_keys = true) {
+        api().input_add_context(ctx(), context.c_str(), priority, ignore_held_keys);
+    }
+    /// Off; its bindings stay. Unreal: RemoveMappingContext.
+    void remove_context(const std::string& context) { api().input_remove_context(ctx(), context.c_str()); }
+    /// Unreal: HasMappingContext.
+    bool has_context(const std::string& context) const { return api().input_has_context(ctx(), context.c_str()); }
+    /// The values of its held keys added up. Unreal: GetActionValue.
+    Vec3 action_value(const std::string& action) const {
+        Ps2Vec3 value{0.0f, 0.0f, 0.0f};
+        api().input_action_value(ctx(), action.c_str(), &value);
+        return detail::cpp(value);
+    }
+    /// Every frame a key of it is held. Unreal: ETriggerEvent::Triggered.
+    bool is_action_down(const std::string& action) const { return api().input_is_action_down(ctx(), action.c_str()); }
+    /// The frame it went down. Unreal: ETriggerEvent::Started.
+    bool action_started(const std::string& action) const { return api().input_action_started(ctx(), action.c_str()); }
+    /// The frame it went up. Unreal: ETriggerEvent::Completed.
+    bool action_completed(const std::string& action) const { return api().input_action_completed(ctx(), action.c_str()); }
+    /// The names of the keys bound to it in the contexts that are on, highest
+    /// priority first. Unreal: QueryKeysMappedToAction.
+    std::vector<std::string> keys_for_action(const std::string& action) const {
+        std::vector<std::string> keys;
+        for (uint32_t i = 0, n = api().input_key_count_for_action(ctx(), action.c_str()); i < n; ++i) {
+            std::string key(16, '\0');
+            uint32_t length = api().input_key_for_action(ctx(), action.c_str(), i, key.data(), static_cast<uint32_t>(key.size()));
+            if (length >= key.size()) {
+                key.assign(length + 1, '\0');
+                api().input_key_for_action(ctx(), action.c_str(), i, key.data(), static_cast<uint32_t>(key.size()));
+            }
+            key.resize(length);
+            keys.push_back(key);
+        }
+        return keys;
+    }
 };
 
 /// `events`: calling other actors' on_event.

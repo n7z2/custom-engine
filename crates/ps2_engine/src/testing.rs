@@ -22,6 +22,7 @@ use crate::{
     level::{LevelObjectData, ObjectKind, Shape},
     nav::NavPlugin,
     physics::PhysicsPlugin,
+    input_actions::InputActionsPlugin,
     player::{PlayerCamera, PlayerPlugin},
     sound::SoundPlugin,
     render::{Ps2Environment, Ps2Material},
@@ -59,7 +60,7 @@ pub fn test_app_with<M>(fps: f64, plugins: impl Plugins<M>) -> App {
         PostUpdate,
         update_frusta.in_set(VisibilitySystems::UpdateFrusta).after(TransformSystem::TransformPropagate),
     )
-    .add_plugins((ActorPlugin, PhysicsPlugin, CharacterPlugin, NavPlugin, PlayerPlugin, FlashlightPlugin))
+    .add_plugins((ActorPlugin, PhysicsPlugin, CharacterPlugin, NavPlugin, PlayerPlugin, InputActionsPlugin, FlashlightPlugin))
     .add_plugins(SoundPlugin { silent: true })
     .add_plugins(plugins);
     app.finish();

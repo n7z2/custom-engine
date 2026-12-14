@@ -5,6 +5,64 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 59, input actions, part 1 of 4 (roadmap item 18)
+
+**Done**
+- Input actions and mapping contexts in the engine (new module
+  `crates/ps2_engine/src/input_actions.rs`, `InputActionsPlugin`; Unreal's Enhanced
+  Input), in the `input` group: `bind_key(context, action, key, value)`,
+  `unbind_key`, `unbind_action` (`UInputMappingContext::MapKey` with modifiers as
+  `value`, `UnmapKey`, `UnmapAllKeysFromAction`); `add_context(context, priority, ignore_held_keys)`,
+  `remove_context`, `has_context` (`AddMappingContext`...; a key bound in a context
+  that's on isn't a lower one's, as Consume Input); `action_value` (`Vec3`, held
+  keys' values added up; `GetActionValue`), `is_action_down`, `action_started`,
+  `action_completed` (`ETriggerEvent` Triggered / Started / Completed);
+  `keys_for_action` (`QueryKeysMappedToAction`). Keys are `InputKey` (a key or a
+  mouse button; in C++ by name, plus `MouseLeft` / `MouseRight` / `MouseMiddle`).
+  Worked out each frame in PreUpdate after the player's keys (new `PlayerKeysSet`);
+  none while a text box has the keys or in `Widgets` (what's held goes up, so
+  `action_completed` fires); forgotten on Stop. A key held as its binding begins
+  to count (bound, its context on or off, a key changing context) waits to be
+  pressed again, as Unreal's `bIgnoreAllPressedKeysUntilRelease`:
+  `add_context(context, priority, ignore_held_keys)`, `true` by default in C++
+  (review fix: E into a car whose E is Exit doesn't get out at once). Key names
+  also `RightShift` / `RightCtrl` / `RightAlt`, `MouseBack` / `MouseForward`. `key_code` moved from `cpp.rs` to
+  the new module.
+- C API 18 (12 new `input_*` entries after `input_release_held_keys`, same order
+  in `engine.h`, `cpp.rs`, and methods in `actor.hpp`); manual: ActorContext.md
+  (bind_key, add_context, action_value, keys_for_action, each with Unity and
+  Unreal), Cpp.md rows.
+- The Apartment (C++): Hands' E is the action "Use" in its context "Hands" (new
+  field `use_key`), its prompt shows the key bound now; ScreenOptions' Tab, F10,
+  F11 are actions (Alt+Enter stays raw keys: no chords yet); RoomSwitch's 1 to 9
+  are "Room1".."Room9".
+- Item 18 split in 4 parts (ROADMAP line and GAME_CODE.md 4): left are 2, WASD /
+  Shift / Space / V as the Apartment's actions with the engine's movement keys and
+  V removed (needs jump / run / view functions); 3, the flashlight as an Apartment
+  class; 4, the engine's Esc / click for the mouse moved to the game, and rebinding
+  in the options menu.
+- Tests (Windows `cargo.exe` from WSL): engine (new: names both ways, a key held
+  as a higher context goes on, values adding up, rebinding while held,
+  contexts off, priorities, keys and mouse while playing, Widgets mode and Stop;
+  the C API directly) 166, manual 7 (new: the input action examples), editor 102, test_level 37
+  (new: test-only C++ class `tests/cpp/ActionProbe.cpp` through every new C++
+  method, and a held F not starting a context's Exit until pressed again; Hands'
+  prompt and E following a rebinding to F).
+
+**Checked by eye**: `screenshots/item18p1-prompt.png` (the game, a copy of the
+level not kept with the player turned to the front door and `reach` 20): "[E] Open"
+under the crosshair, the E now from `keys_for_action("Use")`.
+
+**Unverified**
+- By hand: E, Tab, F10, F11 and 1 to 9 pressed for real in the game and the
+  editor's Play; a mouse button bound to an action with the real mouse (tested by
+  sending the event). Not committed; `.claude/` left alone.
+
+**Next**
+- Item 18 part 2: the movement keys and V as the Apartment's actions.
+
+---
+
 ## 2026-12-14: Session 58, editor layout as Unreal's, part 5 of 5 (roadmap item 17 done)
 
 **Done**

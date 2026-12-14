@@ -60,6 +60,7 @@ impl Plugin for PlayerPlugin {
                     update_look_delta,
                 )
                     .chain()
+                    .in_set(PlayerKeysSet)
                     .after(InputSystem)
                     // The text box focus is right for this frame first.
                     .after(WidgetSet::Focus),
@@ -78,6 +79,11 @@ impl Plugin for PlayerPlugin {
             );
     }
 }
+
+/// Where the player's keys are made ready for the frame (keys let go of by code
+/// kept up, the mouse taken or freed); what reads them for the game comes after.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PlayerKeysSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub enum ViewMode {

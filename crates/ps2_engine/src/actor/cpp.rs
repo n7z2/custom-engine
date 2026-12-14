@@ -23,6 +23,7 @@ use super::{
 };
 use crate::{
     character::{Character, Pawn},
+    input_actions::InputKey,
     nav::MoveResult,
     player::InputMode,
     render::draw_mode::{DrawMode, ShowFlag},
@@ -33,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 17;
+pub const PS2_API_VERSION: u32 = 18;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -297,6 +298,22 @@ pub struct Ps2Api {
     pub input_set_mouse_cursor_visible: extern "C" fn(Ctx, bool),
     pub input_is_mouse_cursor_visible: extern "C" fn(Ctx) -> bool,
     pub input_release_held_keys: extern "C" fn(Ctx),
+    /// Context, action, key name, value; false for a key it doesn't know.
+    pub input_bind_key: extern "C" fn(Ctx, Text, Text, Text, Ps2Vec3) -> bool,
+    /// Context, action, key name; false if it wasn't bound.
+    pub input_unbind_key: extern "C" fn(Ctx, Text, Text, Text) -> bool,
+    pub input_unbind_action: extern "C" fn(Ctx, Text, Text),
+    /// Context, priority, whether held keys wait to be pressed again.
+    pub input_add_context: extern "C" fn(Ctx, Text, i32, bool),
+    pub input_remove_context: extern "C" fn(Ctx, Text),
+    pub input_has_context: extern "C" fn(Ctx, Text) -> bool,
+    pub input_action_value: extern "C" fn(Ctx, Text, *mut Ps2Vec3),
+    pub input_is_action_down: extern "C" fn(Ctx, Text) -> bool,
+    pub input_action_started: extern "C" fn(Ctx, Text) -> bool,
+    pub input_action_completed: extern "C" fn(Ctx, Text) -> bool,
+    pub input_key_count_for_action: extern "C" fn(Ctx, Text) -> u32,
+    /// Action, index, out, size: the key's name (as `tags_at`).
+    pub input_key_for_action: extern "C" fn(Ctx, Text, u32, *mut c_char, u32) -> u32,
     pub events_send: extern "C" fn(Ctx, u64, Text),
     pub sound_play: extern "C" fn(Ctx, Text) -> u64,
     pub sound_start: extern "C" fn(Ctx, u64),
@@ -472,6 +489,20 @@ fn text<'a>(p: Text) -> &'a str {
     unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("")
 }
 
+/// Writes `words` into C++'s `out` of `size` bytes, cut short and ended with a
+/// NUL; gives the whole length, so C++ can ask again with more room.
+fn put_text(words: &str, out: *mut c_char, size: u32) -> u32 {
+    if !out.is_null() && size > 0 {
+        let n = words.len().min(size as usize - 1);
+        // SAFETY: C++ gives `size` writable bytes at `out`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(words.as_ptr().cast::<c_char>(), out, n);
+            *out.add(n) = 0;
+        }
+    }
+    words.len() as u32
+}
+
 fn entity(bits: u64) -> Option<Entity> {
     (bits != 0).then(|| Entity::try_from_bits(bits).ok()).flatten()
 }
@@ -501,44 +532,7 @@ fn entities(at: *const u64, count: u32) -> Vec<Entity> {
     bits.iter().filter_map(|b| entity(*b)).collect()
 }
 
-/// Keys by the name printed on them: "E", "1", "Space", "Shift", "F1"...
-pub fn key_code(name: &str) -> Option<KeyCode> {
-    use KeyCode::*;
-    const LETTERS: [KeyCode; 26] = [
-        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO,
-        KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
-    ];
-    const DIGITS: [KeyCode; 10] =
-        [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
-    const FS: [KeyCode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
-    let upper = name.to_ascii_uppercase();
-    let mut chars = upper.chars();
-    if let (Some(c), None) = (chars.next(), chars.next()) {
-        return match c {
-            'A'..='Z' => Some(LETTERS[c as usize - 'A' as usize]),
-            '0'..='9' => Some(DIGITS[c as usize - '0' as usize]),
-            _ => None,
-        };
-    }
-    if let Some(n) = upper.strip_prefix('F').and_then(|n| n.parse::<usize>().ok()) {
-        return FS.get(n.wrapping_sub(1)).copied();
-    }
-    Some(match upper.as_str() {
-        "SPACE" => Space,
-        "ENTER" => Enter,
-        "ESCAPE" => Escape,
-        "TAB" => Tab,
-        "BACKSPACE" => Backspace,
-        "SHIFT" => ShiftLeft,
-        "CTRL" => ControlLeft,
-        "ALT" => AltLeft,
-        "UP" => ArrowUp,
-        "DOWN" => ArrowDown,
-        "LEFT" => ArrowLeft,
-        "RIGHT" => ArrowRight,
-        _ => return None,
-    })
-}
+pub use crate::input_actions::key_code;
 
 extern "C" fn api_self_entity(ctx: Ctx) -> u64 {
     with(ctx, |ctx| ctx.me().to_bits())
@@ -589,6 +583,53 @@ extern "C" fn api_input_is_mouse_cursor_visible(ctx: Ctx) -> bool {
 }
 extern "C" fn api_input_release_held_keys(ctx: Ctx) {
     with(ctx, |ctx| ctx.input().release_held_keys())
+}
+extern "C" fn api_input_bind_key(ctx: Ctx, context: Text, action: Text, key: Text, value: Ps2Vec3) -> bool {
+    let Some(key) = InputKey::from_name(text(key)) else {
+        warn!("input.bind_key: no key {:?}", text(key));
+        return false;
+    };
+    with(ctx, |ctx| ctx.input().bind_key(text(context), text(action), key, value.into()));
+    true
+}
+extern "C" fn api_input_unbind_key(ctx: Ctx, context: Text, action: Text, key: Text) -> bool {
+    let Some(key) = InputKey::from_name(text(key)) else { return false };
+    with(ctx, |ctx| ctx.input().unbind_key(text(context), text(action), key))
+}
+extern "C" fn api_input_unbind_action(ctx: Ctx, context: Text, action: Text) {
+    with(ctx, |ctx| ctx.input().unbind_action(text(context), text(action)))
+}
+extern "C" fn api_input_add_context(ctx: Ctx, context: Text, priority: i32, ignore_held_keys: bool) {
+    with(ctx, |ctx| ctx.input().add_context(text(context), priority, ignore_held_keys))
+}
+extern "C" fn api_input_remove_context(ctx: Ctx, context: Text) {
+    with(ctx, |ctx| ctx.input().remove_context(text(context)))
+}
+extern "C" fn api_input_has_context(ctx: Ctx, context: Text) -> bool {
+    with(ctx, |ctx| ctx.input().has_context(text(context)))
+}
+extern "C" fn api_input_action_value(ctx: Ctx, action: Text, out: *mut Ps2Vec3) {
+    let value = with(ctx, |ctx| ctx.input().action_value(text(action)));
+    if !out.is_null() {
+        // SAFETY: C++ gives a writable Ps2Vec3.
+        unsafe { *out = value.into() };
+    }
+}
+extern "C" fn api_input_is_action_down(ctx: Ctx, action: Text) -> bool {
+    with(ctx, |ctx| ctx.input().is_action_down(text(action)))
+}
+extern "C" fn api_input_action_started(ctx: Ctx, action: Text) -> bool {
+    with(ctx, |ctx| ctx.input().action_started(text(action)))
+}
+extern "C" fn api_input_action_completed(ctx: Ctx, action: Text) -> bool {
+    with(ctx, |ctx| ctx.input().action_completed(text(action)))
+}
+extern "C" fn api_input_key_count_for_action(ctx: Ctx, action: Text) -> u32 {
+    with(ctx, |ctx| ctx.input().keys_for_action(text(action)).len() as u32)
+}
+extern "C" fn api_input_key_for_action(ctx: Ctx, action: Text, index: u32, out: *mut c_char, size: u32) -> u32 {
+    let key = with(ctx, |ctx| ctx.input().keys_for_action(text(action)).get(index as usize).map(|k| k.name()));
+    put_text(&key.unwrap_or_default(), out, size)
 }
 
 // events
@@ -725,15 +766,7 @@ extern "C" fn api_widgets_set_max_length(ctx: Ctx, text_box: u64, letters: u32) 
 }
 extern "C" fn api_widgets_text(ctx: Ctx, element: u64, out: *mut c_char, size: u32) -> u32 {
     let words = with(ctx, |ctx| entity(element).map(|e| ctx.widgets().text(e)).unwrap_or_default());
-    if !out.is_null() && size > 0 {
-        let n = words.len().min(size as usize - 1);
-        // SAFETY: C++ gives `size` writable bytes at `out`.
-        unsafe {
-            std::ptr::copy_nonoverlapping(words.as_ptr().cast::<c_char>(), out, n);
-            *out.add(n) = 0;
-        }
-    }
-    words.len() as u32
+    put_text(&words, out, size)
 }
 extern "C" fn api_widgets_on_changed(ctx: Ctx, control: u64, what: u32) -> bool {
     let Some(listen) = Listen::from_index(what) else {
@@ -822,15 +855,7 @@ extern "C" fn api_tags_count(ctx: Ctx, of: u64) -> u32 {
 extern "C" fn api_tags_at(ctx: Ctx, of: u64, index: u32, out: *mut c_char, size: u32) -> u32 {
     let tag = with(ctx, |ctx| entity(of).and_then(|e| ctx.tags().all(e).into_iter().nth(index as usize)));
     let Some(tag) = tag else { return 0 };
-    if !out.is_null() && size > 0 {
-        let n = tag.len().min(size as usize - 1);
-        // SAFETY: C++ gives `size` writable bytes at `out`.
-        unsafe {
-            std::ptr::copy_nonoverlapping(tag.as_ptr().cast::<c_char>(), out, n);
-            *out.add(n) = 0;
-        }
-    }
-    tag.len() as u32
+    put_text(&tag, out, size)
 }
 extern "C" fn api_tags_add(ctx: Ctx, of: u64, tag: Text) {
     with(ctx, |ctx| entity(of).map(|e| ctx.tags().add(e, text(tag))));
@@ -1051,6 +1076,18 @@ static API: Ps2Api = Ps2Api {
     input_set_mouse_cursor_visible: api_input_set_mouse_cursor_visible,
     input_is_mouse_cursor_visible: api_input_is_mouse_cursor_visible,
     input_release_held_keys: api_input_release_held_keys,
+    input_bind_key: api_input_bind_key,
+    input_unbind_key: api_input_unbind_key,
+    input_unbind_action: api_input_unbind_action,
+    input_add_context: api_input_add_context,
+    input_remove_context: api_input_remove_context,
+    input_has_context: api_input_has_context,
+    input_action_value: api_input_action_value,
+    input_is_action_down: api_input_is_action_down,
+    input_action_started: api_input_action_started,
+    input_action_completed: api_input_action_completed,
+    input_key_count_for_action: api_input_key_count_for_action,
+    input_key_for_action: api_input_key_for_action,
     events_send: api_events_send,
     sound_play: api_sound_play,
     sound_start: api_sound_start,
@@ -1854,5 +1891,46 @@ mod tests {
         assert_eq!(key_code("Space"), Some(KeyCode::Space));
         assert_eq!(key_code("F13"), None);
         assert_eq!(key_code("nothing"), None);
+    }
+
+    #[test]
+    fn input_actions_from_cpp() {
+        use bevy::input::ButtonState;
+        let mut app = test_app(60.0);
+        let me = app.world_mut().spawn_empty().id();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let left = Ps2Vec3 { x: -1.0, y: 0.0, z: 0.0 };
+        assert!((API.input_bind_key)(ctx, c"Walk".as_ptr(), c"Move".as_ptr(), c"a".as_ptr(), left));
+        assert!((API.input_bind_key)(ctx, c"Walk".as_ptr(), c"Use".as_ptr(), c"MouseLeft".as_ptr(), Ps2Vec3 { x: 1.0, ..default() }));
+        assert!(!(API.input_bind_key)(ctx, c"Walk".as_ptr(), c"Move".as_ptr(), c"Nothing".as_ptr(), left), "no such key");
+        assert!(!(API.input_has_context)(ctx, c"Walk".as_ptr()));
+        (API.input_add_context)(ctx, c"Walk".as_ptr(), 0, true);
+        assert!((API.input_has_context)(ctx, c"Walk".as_ptr()));
+        assert_eq!((API.input_key_count_for_action)(ctx, c"Move".as_ptr()), 1);
+        let mut buf = [0 as c_char; 4];
+        assert_eq!((API.input_key_for_action)(ctx, c"Use".as_ptr(), 0, buf.as_mut_ptr(), 4), 9, "MouseLeft, cut short");
+        assert_eq!(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str(), Ok("Mou"));
+        assert_eq!((API.input_key_for_action)(ctx, c"Move".as_ptr(), 1, buf.as_mut_ptr(), 4), 0, "only one");
+
+        crate::testing::key(&mut app, KeyCode::KeyA, ButtonState::Pressed);
+        app.update();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let mut value = Ps2Vec3::default();
+        (API.input_action_value)(ctx, c"Move".as_ptr(), &mut value);
+        assert_eq!(value, left);
+        assert!((API.input_is_action_down)(ctx, c"Move".as_ptr()) && (API.input_action_started)(ctx, c"Move".as_ptr()));
+        assert!(!(API.input_action_completed)(ctx, c"Move".as_ptr()));
+        assert!((API.input_unbind_key)(ctx, c"Walk".as_ptr(), c"Move".as_ptr(), c"A".as_ptr()));
+        assert!(!(API.input_unbind_key)(ctx, c"Walk".as_ptr(), c"Move".as_ptr(), c"A".as_ptr()));
+        (API.input_unbind_action)(ctx, c"Walk".as_ptr(), c"Use".as_ptr());
+        (API.input_remove_context)(ctx, c"Walk".as_ptr());
+        assert!(!(API.input_has_context)(ctx, c"Walk".as_ptr()));
+        app.update();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!((API.input_action_completed)(ctx, c"Move".as_ptr()), "unbound while held: it goes up");
+        assert!(!(API.input_is_action_down)(ctx, c"Move".as_ptr()));
     }
 }

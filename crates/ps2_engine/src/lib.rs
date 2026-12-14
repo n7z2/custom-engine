@@ -13,6 +13,7 @@
 //! * [`character`] – pawns and walking characters, for players and AI.
 //! * [`nav`]     – sending characters to a place or an object.
 //! * [`player`]  – first / third person controller.
+//! * [`input_actions`] – the game's input actions and mapping contexts (Unreal: Enhanced Input).
 //! * [`sound`]   – 3D sound, ambience and footsteps.
 //! * [`demo`]    – a test level built from primitives.
 //! * [`widget`]  – a game's own interface, made of building blocks.
@@ -26,6 +27,7 @@ pub mod cctv;
 pub mod character;
 pub mod demo;
 pub mod flashlight;
+pub mod input_actions;
 pub mod level;
 pub mod look;
 pub mod nav;
@@ -84,6 +86,7 @@ impl Plugin for Ps2EnginePlugin {
             character::CharacterPlugin,
             nav::NavPlugin,
             player::PlayerPlugin,
+            input_actions::InputActionsPlugin,
             flashlight::FlashlightPlugin,
             object_light::ObjectLightPlugin,
             (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin, cctv::CctvPlugin, volume::VolumePlugin),
@@ -178,6 +181,7 @@ pub mod prelude {
     };
     pub use crate::particles::Particles;
     pub use crate::physics::PhysicsProp;
+    pub use crate::input_actions::InputKey;
     pub use crate::player::{InputMode, PlayerCamera, PlayerController, ViewMode};
     pub use crate::render::{
         ps2_camera, KeepStandardMaterial, EDITOR_LAYER, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,

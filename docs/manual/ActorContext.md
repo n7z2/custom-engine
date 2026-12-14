@@ -166,7 +166,164 @@ In C++ `input.release_held_keys()`.
 
 The engine doesn't do anything with E by itself: what E does is the game's, made
 from [`physics.cast_ray`](#physicscast_ray) along the
-[view](#cameraview_point), tags and this (see the example there).
+[view](#cameraview_point), tags and an [input action](#inputbind_key) (see the
+example there).
+
+### Input actions and mapping contexts
+
+Instead of reading keys, game code can name what the player does (`"Use"`, `"Jump"`,
+`"Move"`), bind keys and mouse buttons to it, and read the action. The code reading
+`"Use"` stays the same when its key changes, so keys can be rebound while playing
+(an options menu). Bindings live in **mapping contexts**, named sets that are turned
+on and off with a priority (the game's keys; a vehicle's; a menu's over them).
+Everything is made from code while playing and forgotten when play stops; the
+engine binds nothing itself. Unreal: Enhanced Input (Input Actions, Input Mapping
+Contexts, the Enhanced Input local player subsystem). Unity: the Input System's
+actions and action maps.
+
+A key is an `InputKey`: a `KeyCode` or a `MouseButton` (`KeyCode::KeyE.into()`;
+the functions take either). In C++ a key is its name, as for
+[is_down](#inputis_down), plus `"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`,
+`"MouseBack"`, `"MouseForward"`, and `"RightShift"`, `"RightCtrl"`, `"RightAlt"`;
+`InputKey::from_name` and `name()` go between the two in Rust (`name()` of a key
+without such a name, on the number pad say, is Bevy's, which `from_name` doesn't
+read).
+
+### input.bind_key
+
+**Syntax**
+```rust
+ctx.input().bind_key(context: &str, action: &str, key: impl Into<InputKey>, value: Vec3)
+ctx.input().unbind_key(context: &str, action: &str, key: impl Into<InputKey>) -> bool
+ctx.input().unbind_action(context: &str, action: &str)
+```
+`bind_key` binds `key` to `action` in the mapping context `context` (made if it isn't
+there yet). While the key is held, the action's value gets `value` added: `Vec3::X`
+for a plain button, a direction for movement keys (W `-Z`, S `Z`, A `-X`, D `X`).
+Several keys of one action add up (Unreal's default for one action held through
+several keys takes the biggest instead). Bound again, the key's value changes. Nothing
+happens until the context is on ([add_context](#inputadd_context)).
+
+`unbind_key` takes the key off the action (false if it wasn't bound there);
+`unbind_action` takes all of its keys off. Rebinding while playing is `unbind_key`
+then `bind_key`; an action held while its key is taken away goes up
+([action_completed](#inputaction_value)).
+
+In C++ `input.bind_key("Game", "Use", "E")` (the value is `{1, 0, 0}` if left out;
+false for a key name it doesn't know), `input.unbind_key(context, action, key)`,
+`input.unbind_action(context, action)`.
+
+**Example**: the keys of a game's own context, turned on as play starts.
+```rust
+fn on_begin(&mut self, ctx: &mut ActorContext) {
+    ctx.input().bind_key("Game", "Use", KeyCode::KeyE, Vec3::X);
+    ctx.input().bind_key("Game", "Move", KeyCode::KeyW, Vec3::NEG_Z);
+    ctx.input().bind_key("Game", "Move", KeyCode::KeyS, Vec3::Z);
+    ctx.input().add_context("Game", 0, true);
+}
+```
+
+**Unity:** `InputAction.AddBinding`, `ApplyBindingOverride` · **Unreal:**
+`UInputMappingContext::MapKey` (with Negate, Swizzle and Scalar modifiers for
+`value`), `UnmapKey`, `UnmapAllKeysFromAction`
+
+### input.add_context
+
+**Syntax**
+```rust
+ctx.input().add_context(context: &str, priority: i32, ignore_held_keys: bool)
+ctx.input().remove_context(context: &str)
+ctx.input().has_context(context: &str) -> bool
+```
+Turns a mapping context on with a priority, or off (its bindings stay for when it's
+on again). A key bound in a context that's on belongs to it and to others of the
+same priority, not to lower ones: a menu's context at priority 1 binding E takes E
+from the game's at 0, while the game's other keys go on working. Already on, the
+priority changes.
+
+A key that's held as a binding of it begins to count (its context turned on, a key
+bound in a context that's on, a key taken from or given back to another context as
+one goes on or off) does nothing there until it's let go of and pressed again: E
+that gets into a car whose context binds E to "Exit" doesn't get out again at once,
+and the Tab that opened a menu doesn't close it through the menu's Tab. Unreal does
+the same unless told otherwise. `ignore_held_keys` `false` lets the keys held as
+this context goes on count in it at once (for a context whose actions should carry
+on, say a run held while a vehicle's context goes on). Turning a context off always
+waits for held keys.
+
+In C++ `input.add_context("Game")` (priority 0 and `ignore_held_keys` `true` if
+left out), `input.remove_context(context)`, `input.has_context(context)`.
+
+**Unity:** `InputActionMap.Enable` / `Disable` · **Unreal:**
+`UEnhancedInputLocalPlayerSubsystem::AddMappingContext` (with
+`FModifyContextOptions::bIgnoreAllPressedKeysUntilRelease`), `RemoveMappingContext`,
+`HasMappingContext`
+
+### input.action_value
+
+**Syntax**
+```rust
+ctx.input().action_value(action: &str) -> Vec3
+ctx.input().is_action_down(action: &str) -> bool
+ctx.input().action_started(action: &str) -> bool
+ctx.input().action_completed(action: &str) -> bool
+```
+What the action does this frame, worked out as the frame starts from the keys held
+in the contexts that are on:
+
+- `action_value`: the values of its held keys added up; zero if none is held.
+- `is_action_down`: every frame its value isn't zero (W and S held together cancel
+  out: not down).
+- `action_started`: only in the frame it went down.
+- `action_completed`: only in the frame it went up: its keys let go of, taken off
+  it, its context turned off, or the keys let go of by a [mode change](#inputset_mode)
+  or [release_held_keys](#inputrelease_held_keys).
+
+An action nothing is bound to is zero and `false`. Like [is_down](#inputis_down),
+the first three are zero and `false` while a text box has the keys and in the input
+mode `Widgets`; `action_completed` comes through always. In C++ the same names;
+`action_value` gives a `ps2::Vec3`.
+
+**Example**
+```rust
+fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+    if ctx.input().action_started("Use") {
+        // what Use does, once per press
+    }
+    let walk = ctx.input().action_value("Move");
+    if walk != Vec3::ZERO {
+        ctx.motion().add_input(walk, 1.0);
+    }
+}
+```
+
+**Unity:** `InputAction.ReadValue`, `IsPressed`, `WasPressedThisFrame`,
+`WasReleasedThisFrame` · **Unreal:** `UEnhancedPlayerInput::GetActionValue`
+(`FInputActionValue`), and `ETriggerEvent::Triggered`, `Started`, `Completed` (what
+`UEnhancedInputComponent::BindAction` calls on)
+
+### input.keys_for_action
+
+**Syntax**
+```rust
+ctx.input().keys_for_action(action: &str) -> Vec<InputKey>
+```
+The keys bound to the action in the contexts that are on (leaving out those a
+context of higher priority takes), highest priority first; empty if there are none.
+For showing the player which key does it: `keys[0].name()` is `"E"`, `"Space"`,
+`"MouseLeft"`. In C++ `input.keys_for_action("Use")` gives a
+`std::vector<std::string>` of the names.
+
+**Example**: a prompt that follows a rebinding.
+```rust
+let prompt = match ctx.input().keys_for_action("Use").first() {
+    Some(key) => format!("[{}] Open", key.name()),
+    None => "Open".to_string(),
+};
+```
+
+**Unity:** `InputAction.GetBindingDisplayString` · **Unreal:**
+`UEnhancedInputLocalPlayerSubsystem::QueryKeysMappedToAction`
 
 ---
 

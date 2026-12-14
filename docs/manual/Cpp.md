@@ -106,8 +106,11 @@ logged); don't call them from the constructor.
 | C++ | What it does |
 |---|---|
 | `self` | this actor's object (`ps2::Entity`) |
-| `input.is_down("E")`, `input.just_pressed("1")` | keys by the name on them: `"A"`–`"Z"`, `"0"`–`"9"`, `"Space"`, `"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"Shift"`, `"Ctrl"`, `"Alt"`, `"Up"`, `"Down"`, `"Left"`, `"Right"`, `"F1"`–`"F12"` |
+| `input.is_down("E")`, `input.just_pressed("1")` | keys by the name on them: `"A"`–`"Z"`, `"0"`–`"9"`, `"Space"`, `"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"Shift"`, `"Ctrl"`, `"Alt"`, `"RightShift"`, `"RightCtrl"`, `"RightAlt"`, `"Up"`, `"Down"`, `"Left"`, `"Right"`, `"F1"`–`"F12"` |
 | `input.set_mode(ps2::InputMode::Widgets)`, `input.mode()`, `input.set_mouse_cursor_visible(true)`, `input.is_mouse_cursor_visible()`, `input.release_held_keys()` | who gets the mouse and keys (`Game`, `GameAndWidgets`, `Widgets`), the cursor while the mouse is free, held keys up until pressed again. See [set_mode](ActorContext.md#inputset_mode) |
+| `input.bind_key("Game", "Use", "E")`, `input.bind_key("Game", "Move", "W", {0, 0, -1})`, `input.unbind_key(context, action, key)`, `input.unbind_action(context, action)` | binds a key (by name, or `"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`) to an input action in a mapping context, giving the value while held (`{1, 0, 0}` if left out); false for a key it doesn't know; takes keys off. See [bind_key](ActorContext.md#inputbind_key) |
+| `input.add_context("Game", 0)`, `input.add_context("Menu", 1, false)`, `input.remove_context(context)`, `input.has_context(context)` | a mapping context on, with a priority (0 if left out; its keys aren't lower ones') and whether a key held now waits to be pressed again before it counts there (`true` if left out), or off. See [add_context](ActorContext.md#inputadd_context) |
+| `input.action_value("Move")` (`ps2::Vec3`), `input.is_action_down("Use")`, `input.action_started("Use")`, `input.action_completed("Use")`, `input.keys_for_action("Use")` (`std::vector<std::string>`) | the action this frame: its held keys' values added up, held, went down, went up; the names of its keys now. See [action_value](ActorContext.md#inputaction_value) |
 | `events.send(e, "name")` | `on_event` of another actor, next frame |
 | `sound.play(sound)` | a sound file or folder, once, here; gives the voice |
 | `sound.start(e)`, `sound.fade_out(e, seconds)` | a sound placed in the level, or a voice |

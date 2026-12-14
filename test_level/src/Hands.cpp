@@ -3,6 +3,10 @@
 #include <algorithm>
 
 void Hands::on_begin() {
+    // E is an action, "Use", in the Hands' own mapping context: what reads it
+    // doesn't change when the key does.
+    input.bind_key("Hands", "Use", use_key);
+    input.add_context("Hands");
     make_widget();
     shown.clear();
     held = ps2::Entity();
@@ -33,7 +37,7 @@ void Hands::on_tick(float) {
     std::optional<ps2::Hit> hit = look_at();
     std::string prompt = prompt_for(hit);
     show_prompt(prompt);
-    if (prompt.empty() || !input.just_pressed("E")) {
+    if (prompt.empty() || !input.action_started("Use")) {
         return;
     }
     if (held) put_down();
@@ -64,8 +68,8 @@ std::optional<ps2::Hit> Hands::look_at() {
 }
 
 bool Hands::use_panels() {
-    // E let go anywhere lets go of the pointer's button too.
-    if (pressing && !input.is_down("E")) {
+    // Use let go anywhere lets go of the pointer's button too.
+    if (pressing && !input.is_action_down("Use")) {
         widgets.release_pointer();
         pressing = false;
     }
@@ -73,7 +77,7 @@ bool Hands::use_panels() {
     ps2::Vec3 start, end;
     view_line(start, end);
     if (!widgets.aim_pointer(start, end, {world.player_pawn()})) return false;
-    if (input.just_pressed("E")) {
+    if (input.action_started("Use")) {
         widgets.press_pointer();
         pressing = true;
     }
@@ -93,9 +97,15 @@ std::string Hands::prompt_for(const std::optional<ps2::Hit>& hit) {
 }
 
 void Hands::show_prompt(const std::string& prompt) {
-    if (prompt == shown) return;
-    shown = prompt;
-    widgets.set_text(prompt_text, prompt.empty() ? "" : "[E] " + prompt);
+    // The key shown is the one bound to Use now, so it follows a rebinding.
+    std::string text;
+    if (!prompt.empty()) {
+        std::vector<std::string> keys = input.keys_for_action("Use");
+        text = keys.empty() ? prompt : "[" + keys.front() + "] " + prompt;
+    }
+    if (text == shown) return;
+    shown = text;
+    widgets.set_text(prompt_text, text);
 }
 
 void Hands::pick_up(ps2::Entity thing) {

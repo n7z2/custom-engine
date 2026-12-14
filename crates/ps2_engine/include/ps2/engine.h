@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 17
+#define PS2_API_VERSION 18
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -178,6 +178,35 @@ struct Ps2Api {
     /* Held keys and mouse buttons count as up until pressed again. Unreal:
        FlushPressedKeys. */
     void (*input_release_held_keys)(void*);
+    /* Input actions and mapping contexts (Unreal: Enhanced Input). Binds the key
+       (by name, or "MouseLeft", "MouseRight", "MouseMiddle") to the action in
+       the context, giving `value` while held; false for a key it doesn't know.
+       Unreal: UInputMappingContext::MapKey. */
+    bool (*input_bind_key)(void*, const char* context, const char* action, const char* key, Ps2Vec3 value);
+    /* False if it wasn't bound. Unreal: UnmapKey. */
+    bool (*input_unbind_key)(void*, const char* context, const char* action, const char* key);
+    /* Unreal: UnmapAllKeysFromAction. */
+    void (*input_unbind_action)(void*, const char* context, const char* action);
+    /* On, with a priority: its keys aren't lower ones'. With ignore_held_keys,
+       a key held now counts in it once pressed again. Unreal: AddMappingContext
+       with bIgnoreAllPressedKeysUntilRelease. */
+    void (*input_add_context)(void*, const char* context, int32_t priority, bool ignore_held_keys);
+    /* Unreal: RemoveMappingContext. */
+    void (*input_remove_context)(void*, const char* context);
+    /* Unreal: HasMappingContext. */
+    bool (*input_has_context)(void*, const char* context);
+    /* The held keys' values added up. Unreal: GetActionValue. */
+    void (*input_action_value)(void*, const char* action, Ps2Vec3* out);
+    /* Every frame it's held; the frame it went down; the frame it went up.
+       Unreal: ETriggerEvent Triggered, Started, Completed. */
+    bool (*input_is_action_down)(void*, const char* action);
+    bool (*input_action_started)(void*, const char* action);
+    bool (*input_action_completed)(void*, const char* action);
+    /* The keys bound to it in the contexts that are on, highest priority
+       first: how many, and key number `index`'s name into `out` (as tags_at).
+       Unreal: QueryKeysMappedToAction. */
+    uint32_t (*input_key_count_for_action)(void*, const char* action);
+    uint32_t (*input_key_for_action)(void*, const char* action, uint32_t index, char* out, uint32_t size);
 
     void (*events_send)(void*, Ps2Entity to, const char* name);
 

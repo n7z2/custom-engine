@@ -12,13 +12,18 @@
 /// - A Panel's widgets (a keypad): the widget pointer is aimed where the player
 ///   looks, and E presses its buttons like a mouse button.
 ///
-/// Written from general engine functions (camera.view_point, physics.cast_ray,
+/// E is the action "Use", bound to `use_key` in the mapping context "Hands"
+/// (input.bind_key, add_context); the prompt shows the key bound to it now.
+///
+/// Written from general engine functions (input actions, camera.view_point, physics.cast_ray,
 /// tags, camera.object, transform.attach, bounds_of, physics.overlap_box,
 /// set_collision_enabled, widgets.create_on_screen / add / set_text,
 /// widgets.aim_pointer / press_pointer / release_pointer): the engine has no E
 /// of its own.
 class Hands : public ps2::Actor {
 public:
+    /// The key bound to the action "Use".
+    std::string use_key = "E";
     /// How far away things can be used, in metres.
     float reach = 2.5f;
     /// The prompt's height in design pixels (of a 480-line picture), and the
@@ -35,6 +40,7 @@ public:
     std::string put_down_sound;
 
     static void fields(ps2::Fields<Hands>& f) {
+        f.add("use_key", &Hands::use_key);
         f.add("reach", &Hands::reach);
         f.add("prompt_size", &Hands::prompt_size);
         f.add("crosshair_size", &Hands::crosshair_size);
@@ -49,7 +55,7 @@ public:
     void on_tick(float dt) override;
 
 private:
-    /// The text element saying what E does.
+    /// The text element saying what E does, and what it says.
     ps2::Entity prompt_text;
     std::string shown;
     /// What's carried and how it lay before: its turn, the box it fills from its
@@ -60,7 +66,7 @@ private:
     ps2::Vec3 rest_half_size;
     ps2::Vec3 put_down_at;
 
-    /// E is down on a panel's widgets.
+    /// Use is down on a panel's widgets.
     bool pressing = false;
 
     /// The line the player looks along, as far as they reach.

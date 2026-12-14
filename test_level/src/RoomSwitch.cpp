@@ -1,10 +1,19 @@
 #include "RoomSwitch.h"
 
+#include <string>
+
+void RoomSwitch::on_begin() {
+    // "Room1" to "Room9", bound to the keys 1 to 9.
+    for (int i = 1; i <= 9; i++) {
+        input.bind_key("RoomSwitch", "Room" + std::to_string(i), std::to_string(i));
+    }
+    input.add_context("RoomSwitch");
+}
+
 void RoomSwitch::on_tick(float) {
-    static const char* const keys[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
     int room = -1;
     for (int i = 0; i < 9; i++) {
-        if (input.just_pressed(keys[i])) {
+        if (input.action_started("Room" + std::to_string(i + 1))) {
             room = i;
             break;
         }

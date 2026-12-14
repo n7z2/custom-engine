@@ -87,10 +87,46 @@ does, notes) are written by the game from these, never added to the engine.
 - [ ] Callbacks for solid things: `on_hit(other, speed)` (`OnCollisionEnter`, `OnHit`)
 ## 4. Input
 - [x] `key_pressed(key)`, `key_just_pressed(key)`
-- [ ] Actions instead of keys: `ctx.action("Use")`, `ctx.axis("Move")`, keys and
-      gamepad set in one place and changeable in the options menu (Unity Input System,
-      Unreal Enhanced Input); the actions and their keys edited in Project Settings
-      ([EDITOR.md](EDITOR.md) 10)
+- [x] Actions instead of keys (Next up 18 part 1): input actions bound to keys and
+      mouse buttons in mapping contexts, made from code while playing and changeable
+      then: `input.bind_key(context, action, key, value)`, `unbind_key`,
+      `unbind_action` (Unreal `UInputMappingContext::MapKey` with Negate / Swizzle /
+      Scalar modifiers as `value`, `UnmapKey`, `UnmapAllKeysFromAction`);
+      `input.add_context(context, priority, ignore_held_keys)`, `remove_context`, `has_context`
+      (`AddMappingContext`, `RemoveMappingContext`, `HasMappingContext`; a key bound
+      in a context that's on isn't a lower one's, Consume Input); `input.action_value`
+      (a `Vec3`, the held keys' values added up; `GetActionValue`),
+      `is_action_down`, `action_started`, `action_completed` (`ETriggerEvent`
+      Triggered, Started, Completed), `input.keys_for_action`
+      (`QueryKeysMappedToAction`). Worked out as each frame starts (engine module
+      `input_actions`); none while a text box has the keys or in `Widgets`, held
+      ones going up then; forgotten on Stop. In Rust, the C API (`PS2_API_VERSION`
+      18) and C++. The Apartment's Hands (E as "Use", its prompt showing the key
+      bound now), ScreenOptions (Tab, F10, F11) and RoomSwitch (1 to 9) read actions.
+      A key held as its binding begins to count (bound, its context on or off, taken
+      from or given back to another context) waits to be pressed again, as Unreal's
+      `bIgnoreAllPressedKeysUntilRelease` (an option of `add_context`, on unless
+      told). Where it differs from Unreal: the keys' values add up (Unreal's
+      default for several keys of one action takes the biggest); W and S together
+      give zero, which isn't down; contexts of equal priority share a key; a key
+      without a name of ours (the number pad's) gets Bevy's name from
+      `InputKey::name`, which `from_name` doesn't read back
+- [ ] Next up 18, the rest, in parts:
+      - [ ] Part 2: WASD, Shift, Space and V as the Apartment's actions in C++ (a
+        player class moving with `motion.add_input`, jumping and running from new
+        general functions on the character and its movement, Unreal
+        `ACharacter::Jump`, `MaxWalkSpeed`; V from a view setting, Unreal's spring
+        arm length and `bOrientRotationToMovement`); the engine's `player_input` and
+        V removed. Mouse look as an action of the mouse's movement, if it fits
+      - [ ] Part 3: the flashlight as an Apartment class (a light attached to the
+        view, light settings from code); the engine's `flashlight` module and its F
+        removed
+      - [ ] Part 4: the engine's own Esc / click for the mouse in `InputMode::Game`
+        moved to the game's bindings; rebinding keys in the Apartment's options
+        menu (`keys_for_action`, `unbind_key`, `bind_key`)
+- [ ] Chorded actions and other triggers (hold, tap, a key with Alt held; Unreal's
+      Chorded Action, Hold, Tap triggers); the actions and their keys edited in
+      Project Settings ([EDITOR.md](EDITOR.md) 10)
 - [ ] Gamepads: buttons, sticks, rumble
 - [ ] Widgets that take keys: a widget gets keyboard focus and is told of keys
       pressed on it (Unreal `UWidget::SetUserFocus`, `SetKeyboardFocus`,

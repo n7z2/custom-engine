@@ -2,7 +2,8 @@
 #include <ps2/actor.hpp>
 
 /// Keys 1 to 9 move the player to the same spot in another copy of a room, to
-/// compare them. The copies stand next to each other along X.
+/// compare them. The copies stand next to each other along X. The keys are the
+/// input actions "Room1" to "Room9" in the mapping context "RoomSwitch".
 class RoomSwitch : public ps2::Actor {
 public:
     /// Metres from one copy to the next.
@@ -15,6 +16,7 @@ public:
         f.add("rooms", &RoomSwitch::rooms);
     }
 
+    void on_begin() override;
     void on_tick(float dt) override;
 
 private:

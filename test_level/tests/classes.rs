@@ -538,6 +538,8 @@ extern "C" {
     fn controls_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/InputProbe.cpp.
     fn input_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/ActionProbe.cpp.
+    fn action_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -983,6 +985,51 @@ fn apartment_plays() {
         assert_eq!((&after.kind, &after.actor), (&before.kind, &before.actor));
         assert_eq!(after.footsteps, before.footsteps);
     }
+}
+
+#[test]
+fn cpp_input_actions_follow_their_keys() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(action_probe_test_classes);
+    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ActionProbe", &[]));
+    let probe = spawn_object(app.world_mut(), &probe);
+    let tags = |app: &App| {
+        let mut tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    run(&mut app, 0.1);
+    assert_eq!(tags(&app), ["HasWalk", "RefusesUnknownKeys", "UseOnF"]);
+    key(&mut app, KeyCode::KeyD, ButtonState::Pressed);
+    run(&mut app, 0.05);
+    key(&mut app, KeyCode::KeyD, ButtonState::Released);
+    tap(&mut app, KeyCode::KeyF);
+    // The car's context took F, held still: Use went up, Exit waits for F again.
+    assert_eq!(tags(&app), ["HasWalk", "MoveRight", "RefusesUnknownKeys", "UseCompleted", "UseOnF", "UseStarted", "WalkOff"]);
+    tap(&mut app, KeyCode::KeyF);
+    assert!(tags(&app).contains(&"ExitStarted".to_string()), "F pressed again gets out");
+    // Its context off, A does nothing.
+    key(&mut app, KeyCode::KeyA, ButtonState::Pressed);
+    run(&mut app, 0.1);
+    assert!(!tags(&app).contains(&"MoveLeft".to_string()));
+}
+
+#[test]
+fn the_prompt_and_e_follow_the_key_bound_to_use() {
+    use ps2_engine::input_actions::InputActions;
+    let mut app = app(&[floor(), player(Vec3::ZERO), door(&[])]);
+    assert_eq!(prompt(&mut app), "[E] Open");
+    // Rebound while playing, as an options menu would.
+    let mut actions = app.world_mut().resource_mut::<InputActions>();
+    assert!(actions.unbind_key("Hands", "Use", KeyCode::KeyE));
+    actions.bind_key("Hands", "Use", KeyCode::KeyF, Vec3::X);
+    run(&mut app, 0.05);
+    assert_eq!(prompt(&mut app), "[F] Open");
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    assert_eq!(position(&mut app, "Door"), Vec3::new(0.0, 1.1, -2.0), "E does nothing now");
+    tap(&mut app, KeyCode::KeyF);
+    assert_eq!(prompt(&mut app), "[F] Close");
 }
 
 #[test]

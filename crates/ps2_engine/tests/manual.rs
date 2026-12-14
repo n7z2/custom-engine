@@ -737,3 +737,60 @@ fn the_input_mode_example_works() {
     run(&mut app, 0.05);
     assert_eq!(*app.world().resource::<PlayerInput>(), PlayerInput::default(), "the game's again");
 }
+
+/// ActorContext.md, input actions: bind_key and add_context, action_value and
+/// action_started, keys_for_action.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+#[require(Character)]
+struct UseAndMove {
+    #[serde(skip)]
+    used: u32,
+    #[serde(skip)]
+    prompt: String,
+}
+
+impl Actor for UseAndMove {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        ctx.input().bind_key("Game", "Use", KeyCode::KeyE, Vec3::X);
+        ctx.input().bind_key("Game", "Move", KeyCode::KeyW, Vec3::NEG_Z);
+        ctx.input().bind_key("Game", "Move", KeyCode::KeyS, Vec3::Z);
+        ctx.input().add_context("Game", 0, true);
+    }
+
+    fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        if ctx.input().action_started("Use") {
+            self.used += 1; // what Use does, once per press
+        }
+        let walk = ctx.input().action_value("Move");
+        if walk != Vec3::ZERO {
+            ctx.motion().add_input(walk, 1.0);
+        }
+        // input.keys_for_action
+        let prompt = match ctx.input().keys_for_action("Use").first() {
+            Some(key) => format!("[{}] Open", key.name()),
+            None => "Open".to_string(),
+        };
+        self.prompt = prompt;
+    }
+}
+
+#[test]
+fn the_input_action_examples_work() {
+    use bevy::input::ButtonState;
+    use ps2_engine::testing::key;
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<UseAndMove>();
+    });
+    spawn_object(app.world_mut(), &floor());
+    let data = LevelObjectData::new("Mover", Transform::IDENTITY, ObjectKind::Mannequin).with_actor(ActorData::new("UseAndMove"));
+    let mover = spawn_object(app.world_mut(), &data);
+    run(&mut app, 0.1);
+    key(&mut app, KeyCode::KeyE, ButtonState::Pressed);
+    key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+    run(&mut app, 0.5);
+    let me = app.world().get::<UseAndMove>(mover).unwrap();
+    assert_eq!((me.used, me.prompt.as_str()), (1, "[E] Open"), "used once while held");
+    let z = app.world().get::<Transform>(mover).unwrap().translation.z;
+    assert!(z < -0.5, "walked along -Z: {z}");
+}

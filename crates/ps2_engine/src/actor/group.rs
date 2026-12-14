@@ -15,6 +15,7 @@ use super::{Actor, ActorContext, ActorCreated, ActorData, ActorRegistry, Spawned
 use crate::{
     character::{Character, Pawn},
     level::{clean_tags, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
+    input_actions::{ActionState, InputActions, InputKey},
     player::{InputMode, PlayerCamera, PlayerController, PlayerInput},
     render::{
         draw_mode::{DrawMode, ShowFlag, ShowFlags},
@@ -46,7 +47,8 @@ macro_rules! groups {
 }
 
 groups! {
-    /// Keys, like Unreal's `APlayerController` input functions.
+    /// Keys, input actions and mapping contexts, like Unreal's `APlayerController`
+    /// input functions and Enhanced Input.
     input -> InputGroup;
     /// Events to other actors, their `on_event`.
     events -> EventsGroup;
@@ -110,7 +112,7 @@ impl InputGroup<'_, '_> {
     }
 
     fn game_reads_keys(&self) -> bool {
-        !widget::input::typing(self.ctx.ecs) && self.ctx.ecs.get_resource::<PlayerInput>().is_none_or(|i| i.mode != InputMode::Widgets)
+        crate::input_actions::game_reads_keys(self.ctx.ecs)
     }
 
     /// Who gets the player's mouse and keys: [`InputMode::Game`] (the mouse turns
@@ -149,6 +151,97 @@ impl InputGroup<'_, '_> {
     /// text box ends. Unreal: `APlayerController::FlushPressedKeys`.
     pub fn release_held_keys(self) {
         crate::player::release_held_keys(self.ctx.ecs);
+    }
+
+    fn actions(&mut self) -> Mut<'_, InputActions> {
+        self.ctx.ecs.get_resource_or_init::<InputActions>()
+    }
+
+    /// Binds `key` (a [`KeyCode`] or [`MouseButton`]) to `action` in the mapping
+    /// context `context` (made if it isn't there yet): while it's held, the
+    /// action's value gets `value` added (`Vec3::X` for a plain button; `-Z`,
+    /// `X`... for the keys of a direction). Bound again, the value changes. Works
+    /// while playing: rebinding is [`unbind_key`](Self::unbind_key) then this.
+    /// Unreal: `UInputMappingContext::MapKey`, with Negate / Swizzle / Scalar
+    /// modifiers for `value`.
+    pub fn bind_key(mut self, context: &str, action: &str, key: impl Into<InputKey>, value: Vec3) {
+        self.actions().bind_key(context, action, key, value);
+    }
+
+    /// Takes `key` off `action` in `context`; false if it wasn't bound there.
+    /// Unreal: `UInputMappingContext::UnmapKey`.
+    pub fn unbind_key(mut self, context: &str, action: &str, key: impl Into<InputKey>) -> bool {
+        self.actions().unbind_key(context, action, key)
+    }
+
+    /// Takes every key off `action` in `context`. Unreal:
+    /// `UInputMappingContext::UnmapAllKeysFromAction`.
+    pub fn unbind_action(mut self, context: &str, action: &str) {
+        self.actions().unbind_action(context, action);
+    }
+
+    /// Turns the mapping context on, with a priority: a key bound in it is only
+    /// its own and that of others of the same priority, not of lower ones (a
+    /// menu's context over the game's). Already on, the priority changes. With
+    /// `ignore_held_keys` (`true` is Unreal's default), a key held now does
+    /// nothing in it until it's let go of and pressed again, so the Tab that
+    /// opened a menu doesn't also close it. Unreal:
+    /// `UEnhancedInputLocalPlayerSubsystem::AddMappingContext` with
+    /// `FModifyContextOptions::bIgnoreAllPressedKeysUntilRelease`.
+    pub fn add_context(mut self, context: &str, priority: i32, ignore_held_keys: bool) {
+        self.actions().add_context(context, priority, ignore_held_keys);
+    }
+
+    /// Turns the mapping context off; its bindings stay for when it's on again.
+    /// A held key it took from a lower context counts there once it's pressed
+    /// again. Unreal: `UEnhancedInputLocalPlayerSubsystem::RemoveMappingContext`.
+    pub fn remove_context(mut self, context: &str) {
+        self.actions().remove_context(context);
+    }
+
+    /// Unreal: `UEnhancedInputLocalPlayerSubsystem::HasMappingContext`.
+    pub fn has_context(mut self, context: &str) -> bool {
+        self.actions().has_context(context)
+    }
+
+    /// The action this frame, when the game reads keys ([`is_down`](Self::is_down));
+    /// `completed` comes through always.
+    fn action(mut self, action: &str) -> ActionState {
+        let reads = self.game_reads_keys();
+        let state = self.actions().state(action);
+        if reads { state } else { ActionState { completed: state.completed, ..default() } }
+    }
+
+    /// The values of the action's held keys added up, zero if none is held.
+    /// Unreal: `UEnhancedPlayerInput::GetActionValue` (`FInputActionValue`).
+    pub fn action_value(self, action: &str) -> Vec3 {
+        self.action(action).value
+    }
+
+    /// True every frame while a key of the action is held (its value isn't
+    /// zero). False in [`InputMode::Widgets`] and while a text box has the keys,
+    /// as [`is_down`](Self::is_down). Unreal: `ETriggerEvent::Triggered`.
+    pub fn is_action_down(self, action: &str) -> bool {
+        self.action(action).down
+    }
+
+    /// True only in the frame the action went down. Unreal: `ETriggerEvent::Started`.
+    pub fn action_started(self, action: &str) -> bool {
+        self.action(action).started
+    }
+
+    /// True only in the frame the action went up: its keys let go of, taken
+    /// away, or the keys flushed by a mode change. Unreal: `ETriggerEvent::Completed`.
+    pub fn action_completed(self, action: &str) -> bool {
+        self.action(action).completed
+    }
+
+    /// The keys bound to the action in the contexts that are on (and not taken
+    /// by one of higher priority), highest priority first, to show the player
+    /// which key does it (`InputKey::name`). Unreal:
+    /// `UEnhancedInputLocalPlayerSubsystem::QueryKeysMappedToAction`.
+    pub fn keys_for_action(mut self, action: &str) -> Vec<InputKey> {
+        self.actions().keys_for_action(action)
     }
 }
 

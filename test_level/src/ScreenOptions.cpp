@@ -10,6 +10,12 @@ const ps2::Colour bone{0.95f, 0.95f, 0.9f};
 }
 
 void ScreenOptions::on_begin() {
+    // Its keys are actions in its own mapping context. Alt+Enter stays two keys
+    // read as they are (a chord, which actions don't have yet).
+    input.bind_key("ScreenOptions", "OpenMenu", menu_key);
+    input.bind_key("ScreenOptions", "NextRenderScale", "F10");
+    input.bind_key("ScreenOptions", "NextWindowSize", "F11");
+    input.add_context("ScreenOptions");
     open = false;
     make_menu();
     if (start_open) open_menu();
@@ -18,7 +24,7 @@ void ScreenOptions::on_begin() {
 void ScreenOptions::on_tick(float) {
     // While the menu is open the game reads no keys: BACK closes it.
     if (open) return;
-    if (input.just_pressed(menu_key)) {
+    if (input.action_started("OpenMenu")) {
         open_menu();
         return;
     }
@@ -28,8 +34,8 @@ void ScreenOptions::on_tick(float) {
         settings.apply();
         log.info(windowed ? "Borderless full screen" : "In a window");
     }
-    if (input.just_pressed("F10")) next_render_scale();
-    if (input.just_pressed("F11")) next_window_size();
+    if (input.action_started("NextRenderScale")) next_render_scale();
+    if (input.action_started("NextWindowSize")) next_window_size();
 }
 
 ps2::Entity ScreenOptions::add_text(ps2::Entity parent, const std::string& text, float size) {
