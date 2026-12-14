@@ -22,7 +22,7 @@ lights, sounds and the security camera shown as lines, Details of the selected
 sofa, and the Content Browser with pictures of the assets.
 
 `assets/levels/Apartment.level.ron`, which grows with each feature. Pictures
-straight from the engine (these at the old fixed 960x672): per-vertex lighting baked by
+straight from the engine at 1280x720: per-vertex lighting baked by
 the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 
 | | |
