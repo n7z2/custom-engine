@@ -5,7 +5,8 @@
 //!
 //! Every line runs a [`MenuCommand`], and the shortcut it shows is the one that
 //! runs the same command from the keyboard ([`menu_shortcuts`]), so the two
-//! can't drift apart.
+//! can't drift apart. The main toolbar's buttons run the same commands
+//! (`toolbar`), as Unreal's menus and toolbars share its UI commands.
 
 use std::path::PathBuf;
 
@@ -65,7 +66,8 @@ pub enum Template {
     Demo,
 }
 
-/// Everything a line of the menu bar (or its shortcut) does.
+/// Everything a line of the menu bar, a button of the main toolbar, or their
+/// shortcut does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MenuCommand {
     NewLevel(Template),
@@ -84,6 +86,10 @@ pub enum MenuCommand {
     HideSelected,
     ShowAll,
     SnapToFloor,
+    /// The toolbar's Play (Alt+P): play in the viewport.
+    Play,
+    /// The toolbar's Stop while playing (Esc).
+    Stop,
 }
 
 /// A key with its modifiers, e.g. Ctrl+Shift+Z.
@@ -142,7 +148,7 @@ impl Shortcut {
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -160,6 +166,8 @@ impl MenuCommand {
         Self::HideSelected,
         Self::ShowAll,
         Self::SnapToFloor,
+        Self::Play,
+        Self::Stop,
     ];
 
     /// Its words in the menu, as Unreal's.
@@ -182,6 +190,8 @@ impl MenuCommand {
             Self::HideSelected => "Hide Selected",
             Self::ShowAll => "Show All",
             Self::SnapToFloor => "Snap to Floor",
+            Self::Play => "Play",
+            Self::Stop => "Stop",
         }
     }
 
@@ -203,6 +213,8 @@ impl MenuCommand {
             Self::HideSelected => icons::EYE_SLASH,
             Self::ShowAll => icons::EYE,
             Self::SnapToFloor => icons::ARROW_LINE_DOWN,
+            Self::Play => icons::PLAY,
+            Self::Stop => icons::STOP,
         }
     }
 
@@ -225,6 +237,9 @@ impl MenuCommand {
             Self::HideSelected => vec![Shortcut::key(KeyH)],
             Self::ShowAll => vec![Shortcut::ctrl(KeyH)],
             Self::SnapToFloor => vec![Shortcut::key(End)],
+            Self::Play => vec![Shortcut::key(KeyP).alt()],
+            // While playing only, so not Unselect All's.
+            Self::Stop => vec![Shortcut::key(Escape)],
             Self::NewLevel(Template::Demo) | Self::Exit => vec![],
         }
     }
@@ -244,12 +259,25 @@ impl MenuCommand {
         self.shortcuts().first().map(|s| s.text()).unwrap_or_default()
     }
 
+    /// A toolbar button's tooltip, as Unreal's: its name and shortcut, e.g.
+    /// "Save Current Level (Ctrl+S)"; if it can't run now, why.
+    pub fn tooltip(self, now: &MenuContext) -> String {
+        let keys = self.shortcut_text();
+        let name = if keys.is_empty() { self.label().to_owned() } else { format!("{} ({keys})", self.label()) };
+        match self.why_not(now) {
+            Some(why) => format!("{name}\n{why}"),
+            None => name,
+        }
+    }
+
     /// Whether it can run now; if not, why (said when the greyed line is hovered).
     pub fn why_not(self, now: &MenuContext) -> Option<&'static str> {
         use MenuCommand::*;
         let editing = "Not while playing";
         match self {
-            NewLevel(_) | Exit => None,
+            Play if now.playing => Some("Already playing"),
+            Stop if !now.playing => Some("Not playing"),
+            NewLevel(_) | Exit | Play | Stop => None,
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
@@ -375,16 +403,29 @@ pub fn commands_in(entries: &[Entry]) -> Vec<MenuCommand> {
 /// The command whose shortcut was just pressed, if it can run now. None while a
 /// menu is open (Esc closes it, as in Unreal, and doesn't unselect too); the
 /// commands on the selection wait while the Content Browser has the keys (its
-/// Delete, Ctrl+D, F2 are for its files), but Undo, Save... work wherever.
+/// Delete, Ctrl+D, F2 are for its files), but Undo, Save... work wherever. Two
+/// commands share a key only if they never run at the same time (Esc: Unselect
+/// All while editing, Stop while playing).
 pub fn shortcut_command(keys: &ButtonInput<KeyCode>, now: &MenuContext) -> Option<MenuCommand> {
     if now.menu_open {
         return None;
     }
     MenuCommand::ALL
         .into_iter()
-        .find(|c| c.shortcuts().iter().any(|s| s.pressed(keys)))
         .filter(|c| c.why_not(now).is_none())
         .filter(|c| !(now.content_keys && c.acts_on_selection()))
+        .find(|c| c.shortcuts().iter().any(|s| s.pressed(keys)))
+}
+
+/// Opens the dropdown of `button` (drawn in the `Ui` whose id is `parent`) as
+/// a click on it would: for the screenshot flags `--menu` and `--toolbar-menu`.
+pub fn force_open(ctx: &egui::Context, parent: egui::Id, button: &egui::Response) {
+    // Where egui puts a menu opened by its button.
+    let at = button.rect.left_bottom()
+        + egui::vec2(-egui::Frame::menu(&ctx.style()).total_margin().left, ctx.style().spacing.menu_spacing);
+    let mut open = egui::menu::BarState::load(ctx, parent);
+    **open = Some(egui::menu::MenuRoot::new(at, button.id));
+    open.store(ctx, parent);
 }
 
 /// Whether a menu or popup was on screen this frame or the last: a menu of the
@@ -481,7 +522,7 @@ const CONTROLS: &str = "Viewport: hold RMB + WASD / Q E to fly, wheel while flyi
      G: Game View (hides the grid and the shapes of lights and sounds)   F12: screenshot\n\
      F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Content Browser on / off\n\
      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save   Ctrl+N: new level\n\
-     Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop";
+     Alt+P: play   Play: WASD, Shift run, Space jump, E use, F flashlight, mouse look, V first/third person, Esc stop";
 
 // ---------------------------------------------------------------------------
 // What the commands do
@@ -537,6 +578,14 @@ pub fn run(world: &mut World, command: MenuCommand) {
         HideSelected => selection::set_hidden(world, &selected, true),
         ShowAll => selection::show_all(world),
         SnapToFloor => world.resource_mut::<EditorState>().drop_to_floor = true,
+        Play => {
+            world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+            world.resource_mut::<EditorState>().status = "Press Esc to stop".into();
+        }
+        Stop => {
+            world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
+            world.resource_mut::<EditorState>().status.clear();
+        }
     }
 }
 
@@ -546,6 +595,10 @@ pub fn note_open_menus(mut contexts: EguiContexts, mut state: ResMut<EditorState
     let open = menus_open(ctx);
     if state.menu_open != open {
         state.menu_open = open;
+    }
+    let typing = ctx.wants_keyboard_input();
+    if state.typing != typing {
+        state.typing = typing;
     }
 }
 
@@ -586,6 +639,7 @@ mod tests {
         world.init_resource::<ps2_engine::bake::BakeCountdown>();
         world.init_resource::<Events<LevelCommand>>();
         world.init_resource::<Events<BakeLightingRequest>>();
+        world.init_resource::<NextState<EngineMode>>();
         world
     }
 
@@ -630,10 +684,13 @@ mod tests {
         assert!(entries(Menu::File).contains(&Entry::Submenu(icons::FOLDER_OPEN, "Open Level", vec![Entry::LevelList])));
         assert_eq!(entries(Menu::Window), [Entry::Panels]);
         assert!(commands_in(&entries(Menu::Tools)).is_empty());
-        // Every command is somewhere in the bar.
-        let all: Vec<_> = Menu::ALL.into_iter().flat_map(lines).collect();
+        // Every command is somewhere in the bar or on the main toolbar.
+        let mut all: Vec<_> = Menu::ALL.into_iter().flat_map(lines).collect();
+        for playing in [false, true] {
+            all.extend(crate::toolbar::tools(playing).iter().filter_map(|t| t.command()));
+        }
         for command in MenuCommand::ALL {
-            assert!(all.contains(&command), "{command:?} in a menu");
+            assert!(all.contains(&command), "{command:?} in a menu or on the toolbar");
         }
         // Sections named as Unreal's, in grey capitals.
         assert_eq!(entries(Menu::File)[0], Entry::Heading("LOAD AND SAVE"));
@@ -660,18 +717,31 @@ mod tests {
         assert_eq!(text(C::HideSelected), "H");
         assert_eq!(text(C::ShowAll), "Ctrl+H");
         assert_eq!(text(C::SnapToFloor), "End");
+        assert_eq!(text(C::Play), "Alt+P");
+        assert_eq!(text(C::Stop), "Esc");
         assert_eq!(text(C::Exit), "");
-        // No two commands share a key.
-        let all: Vec<Shortcut> = MenuCommand::ALL.iter().flat_map(|c| c.shortcuts()).collect();
-        for (i, a) in all.iter().enumerate() {
-            assert!(!all[i + 1..].contains(a), "{} used twice", a.text());
+        // No two commands that can run at the same time share a key (Esc is Unselect
+        // All while editing, Stop while playing).
+        let can_run_together = |a: C, b: C| {
+            [false, true].into_iter().any(|playing| {
+                let now = MenuContext { playing, selected: 1, undo: Some("Move".into()), redo: Some("Move".into()), ..default() };
+                a.why_not(&now).is_none() && b.why_not(&now).is_none()
+            })
+        };
+        for (i, a) in MenuCommand::ALL.iter().enumerate() {
+            for b in &MenuCommand::ALL[i + 1..] {
+                let shared = a.shortcuts().iter().any(|s| b.shortcuts().contains(s));
+                assert!(!(shared && can_run_together(*a, *b)), "{a:?} and {b:?} share a key");
+            }
         }
     }
 
     #[test]
     fn each_shortcut_runs_the_command_its_menu_line_shows() {
         let now = MenuContext { selected: 1, undo: Some("Move".into()), redo: Some("Move".into()), ..default() };
+        let playing = MenuContext { playing: true, ..now.clone() };
         for command in MenuCommand::ALL {
+            let now = if command == MenuCommand::Stop { &playing } else { &now };
             for shortcut in command.shortcuts() {
                 let mut held = Vec::new();
                 for (on, key) in [(shortcut.ctrl, KeyCode::ControlLeft), (shortcut.shift, KeyCode::ShiftLeft), (shortcut.alt, KeyCode::AltLeft)] {
@@ -680,7 +750,7 @@ mod tests {
                     }
                 }
                 let keys = keys(&held, shortcut.key);
-                assert_eq!(shortcut_command(&keys, &now), Some(command), "{}", shortcut.text());
+                assert_eq!(shortcut_command(&keys, now), Some(command), "{}", shortcut.text());
             }
         }
         // Exactly its modifiers: Alt+H is the front view, Ctrl+H shows all.
@@ -690,8 +760,11 @@ mod tests {
         let nothing = MenuContext::default();
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Delete), &nothing), None);
         assert_eq!(shortcut_command(&keys(&[KeyCode::ControlLeft], KeyCode::KeyZ), &nothing), None);
-        let playing = MenuContext { playing: true, ..now };
         assert_eq!(shortcut_command(&keys(&[KeyCode::ControlLeft], KeyCode::KeyS), &playing), None);
+        // Esc: Unselect All while editing, Stop while playing; Alt+P plays.
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &now), Some(MenuCommand::UnselectAll));
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &playing), Some(MenuCommand::Stop));
+        assert_eq!(shortcut_command(&keys(&[KeyCode::AltLeft], KeyCode::KeyP), &playing), None);
     }
 
     #[test]
@@ -789,12 +862,15 @@ mod tests {
         for command in [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::SnapToFloor, C::UnselectAll, C::Undo, C::Redo] {
             assert!(command.why_not(&nothing).is_some(), "{command:?}");
         }
-        for command in [C::SaveLevel, C::SelectAll, C::ShowAll, C::BuildLighting, C::Exit, C::NewLevel(Template::Empty)] {
+        for command in [C::SaveLevel, C::SelectAll, C::ShowAll, C::BuildLighting, C::Exit, C::NewLevel(Template::Empty), C::Play] {
             assert_eq!(command.why_not(&nothing), None, "{command:?}");
         }
+        assert_eq!(C::Stop.why_not(&nothing), Some("Not playing"));
         let playing = MenuContext { playing: true, selected: 2, ..default() };
         assert_eq!(C::SaveLevel.why_not(&playing), Some("Not while playing"));
         assert_eq!(C::Exit.why_not(&playing), None);
+        assert_eq!(C::Stop.why_not(&playing), None);
+        assert_eq!(C::Play.why_not(&playing), Some("Already playing"));
     }
 
     #[test]
@@ -842,6 +918,17 @@ mod tests {
 
         run(&mut world, C::BuildLighting);
         assert_eq!(world.resource::<Events<BakeLightingRequest>>().len(), 1);
+
+        let next = |world: &World| match world.resource::<NextState<EngineMode>>() {
+            NextState::Pending(mode) => Some(*mode),
+            NextState::Unchanged => None,
+        };
+        run(&mut world, C::Play);
+        assert_eq!(next(&world), Some(EngineMode::Playing));
+        assert_eq!(world.resource::<EditorState>().status, "Press Esc to stop");
+        run(&mut world, C::Stop);
+        assert_eq!(next(&world), Some(EngineMode::Editing));
+        assert!(world.resource::<EditorState>().status.is_empty());
 
         // Not saved yet: Save asks for a name, as Save As does.
         run(&mut world, C::SaveLevel);

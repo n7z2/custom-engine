@@ -31,6 +31,7 @@ mod selection;
 mod sound_ui;
 mod theme;
 mod thumbs;
+mod toolbar;
 mod ui;
 mod viewport;
 

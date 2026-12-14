@@ -20,6 +20,7 @@ use crate::{
     selection::Selection,
     theme::{self, icons},
     thumbs::Thumbnails,
+    toolbar::{self, Tool, ToolbarChoices},
     viewport::ViewportSettings,
 };
 
@@ -68,6 +69,11 @@ pub struct EditorState {
     /// A menu or popup was shown at the end of the last UI pass (`menu::menus_open`):
     /// the next frame's Esc closes it and isn't a shortcut.
     pub menu_open: bool,
+    /// A text field of the editor (the Outliner's search...) had the keys at the
+    /// end of the last UI pass: its Esc ends the typing, not Play.
+    pub typing: bool,
+    /// The main toolbar's mode and play mode.
+    pub toolbar: ToolbarChoices,
 }
 
 /// What happens to the open level next.
@@ -290,8 +296,6 @@ pub fn ui_menu_bar(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
     mode: Res<State<EngineMode>>,
-    mut next_mode: ResMut<NextState<EngineMode>>,
-    mut bake: EventWriter<BakeLightingRequest>,
     report: Res<BakeReport>,
     time: Res<Time>,
     current: Res<CurrentLevel>,
@@ -301,7 +305,11 @@ pub fn ui_menu_bar(
     history: Res<EditorHistory>,
     mut volumes: ResMut<SoundVolumes>,
     classes: Res<ActorRegistry>,
-    (mut layout, mut forced_menu): (ResMut<EditorLayout>, Local<Option<Option<Menu>>>),
+    (mut layout, mut forced_menu, mut forced_tool): (
+        ResMut<EditorLayout>,
+        Local<Option<Option<Menu>>>,
+        Local<Option<Option<Tool>>>,
+    ),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
@@ -343,53 +351,24 @@ pub fn ui_menu_bar(
     });
     if let (Some(menu), Some(bar)) = (*wanted, bar_id) {
         if let Some((_, button)) = buttons.iter().find(|(m, _)| *m == menu) {
-            // Where egui puts a menu opened by its button.
-            let at = button.rect.left_bottom()
-                + egui::vec2(-egui::Frame::menu(&ctx.style()).total_margin().left, ctx.style().spacing.menu_spacing);
-            let mut open = egui::menu::BarState::load(ctx, bar);
-            **open = Some(egui::menu::MenuRoot::new(at, button.id));
-            open.store(ctx, bar);
+            menu::force_open(ctx, bar, button);
         }
         *wanted = None;
     }
 
-    egui::TopBottomPanel::top("toolbar")
-        .frame(
-            egui::Frame::default()
-                .fill(theme::BG_BAR)
-                .inner_margin(egui::Margin::symmetric(8, 6)),
-        )
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if playing {
-                    let stop = format!("{}  Stop", icons::STOP);
-                    if theme::tool_button(ui, &stop, theme::STOP, true).on_hover_text("Esc").clicked() {
-                        next_mode.set(EngineMode::Editing);
-                        state.status.clear();
-                    }
-                } else {
-                    let play = format!("{}  Play", icons::PLAY);
-                    if theme::tool_button(ui, &play, theme::PLAY, true).clicked() {
-                        next_mode.set(EngineMode::Playing);
-                        state.status = "Press Esc to stop".into();
-                    }
-                }
-                ui.separator();
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let add = format!("{}  Add", icons::PLUS);
-                ui.add_enabled_ui(!playing, |ui| {
-                    ui.menu_button(add, |ui| add_menu(ui, &pose, &classes, &mut commands))
-                        .response
-                        .on_hover_text("Put something in the level");
-                });
-                ui.separator();
-                let bake_button = format!("{}  Bake lighting", icons::LIGHTBULB);
-                if theme::toggle(ui, false, bake_button, "Work out the light of Baked lights on Static objects").clicked() {
-                    bake.write(BakeLightingRequest);
-                    state.status = "Baking lighting…".into();
-                }
-            });
-        });
+    // The main toolbar, as Unreal's (`toolbar`). `--toolbar-menu <name>` opens
+    // one of its dropdowns, for screenshots.
+    let forced_tool = forced_tool.get_or_insert_with(|| {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter().position(|a| a == "--toolbar-menu").and_then(|i| args.get(i + 1)).and_then(|n| Tool::named(n))
+    });
+    let mut choices = state.toolbar;
+    let mut quick_add = |ui: &mut egui::Ui| add_menu(ui, &pose, &classes, &mut commands);
+    let clicked = toolbar::draw(ctx, &now, &mut choices, &mut quick_add, forced_tool.take());
+    state.toolbar = choices;
+    if let Some(command) = clicked {
+        commands.queue(move |world: &mut World| menu::run(world, command));
+    }
 
     if state.show_save_as {
         let mut open = true;

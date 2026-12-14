@@ -58,7 +58,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Sky and clouds | `render/sky.rs` | Objects in the level: gradient or panorama, stars, moon or sun, lightning, volumetric clouds, in PS2 colours |
 | Crosshair and prompt | `hud.rs` | A dot, and "[E] Open" when you look at something you can use |
 | Particles | `particles.rs` | Emitters as objects in the level; they also run while editing |
-| Editor | `crates/editor` | Toolbar (Play/Stop/Bake), and as tabs that dock, float and close: Outliner, Details, World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
+| Editor | `crates/editor` | Menu bar and main toolbar as Unreal's (Save, Selection Mode, Quick Add, Play/Stop), and as tabs that dock, float and close: Outliner, Details, World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
 
 ## Layout
 
@@ -149,8 +149,8 @@ The first build takes a few minutes (Bevy is big); after that it's quick.
    Vertex lighting can only change at vertices.
 2. Optional: bake lighting into a **Color Attribute** in Blender (Cycles →
    Bake → target *Active Color Attribute*). The engine treats vertex colours
-   as baked light. Or just mark the object *Static* in the editor and press
-   **Bake Lighting**.
+   as baked light. Or just mark the object *Static* in the editor and choose
+   **Build > Build Lighting Only**.
 3. File → Export → glTF 2.0 (`.glb`) into a folder in your game's `assets/` (here `test_level/assets/`).
 4. In the editor: drag it from the Content Browser into the level. For characters,
    right-click it → **Place animated**.
@@ -210,7 +210,7 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | Outliner | Everything in the level, in folders. Folder button or right-click: new folder; drag things in. F2 or double-click renames. **⋮ > Sort loose objects** files the rest by kind |
 | Content Browser | Ctrl+Space (or the status bar's Content Drawer) shows and hides it: the Content Drawer slides up, a click elsewhere puts it away (or, with **Auto-hide**, moving the mouse off it); drag its top or right edge to size it; **Dock in Layout** keeps it as a tab, which Ctrl+Space then hides and shows. Drag a model, prefab, sound or video into the level, or double-click it (sounds play). Right-click to rename, move or place animated. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
 | Prefabs | Right-click an object or folder in the Outliner > **Save as asset**. It goes into the folder the Content Browser shows, with all settings, lights and sounds. Placing it makes a copy |
-| **+ Add** | shapes, physics things, lights, sky and weather (volumetric clouds, rain, snow, mist), effects (smoke, fire, sparks, dust), sound, characters, gameplay |
+| Toolbar **Quick Add** (green +) | shapes, physics things, lights, sky and weather (volumetric clouds, rain, snow, mist), effects (smoke, fire, sparks, dust), sound, characters, gameplay |
 | Click / Alt+click | select object / exact mesh. **Select** menu: Select All (Ctrl+A), Unselect All (Esc), Invert Selection (Ctrl+I) |
 | Ctrl or Shift+click | select several, also in the Outliner (Shift: everything in between). Drag over the viewport: everything that fits in the box and isn't behind something. Ctrl+A: all. Move, delete, duplicate and Details then work on all of them |
 | H / Ctrl+H | hide the selection while editing / show everything. The game and the baked light aren't affected. Also the eye in the Outliner, for whole folders too |
@@ -221,8 +221,8 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | F | focus selection |
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
 | Ctrl+D / Delete / F2 | duplicate / delete / rename |
-| Build > Build Lighting Only (Ctrl+Shift+;) | bake the light of Baked lights on Static objects, as the toolbar's Bake lighting. Tools > Sound Volumes: the volume of each sound group |
-| ▶ Play | play in the editor viewport. WASD, Shift run, Space jump, **E** use, **F** flashlight, mouse, **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
+| Build > Build Lighting Only (Ctrl+Shift+;) | bake the light of Baked lights on Static objects. Tools > Sound Volumes: the volume of each sound group |
+| ▶ Play (Alt+P) | the main toolbar's: play in the editor viewport (its ⋮ menu: the play mode, Selected Viewport). Ctrl+S or the toolbar's disk saves the level. WASD, Shift run, Space jump, **E** use, **F** flashlight, mouse, **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 
 ## Long-term plan

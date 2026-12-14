@@ -5,6 +5,63 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 57, editor layout as Unreal's, part 4 of 5 (roadmap item 17)
+
+**Done**
+- The main toolbar as Unreal 5.8's level editor (new `crates/editor/src/toolbar.rs`),
+  left to right: Save (Save Current Level, Ctrl+S), the mode selector ("Selection
+  Mode", one radio button: Selection), Quick Add (the green +, everything the old
+  Add menu put in the level, the game's classes too), then the Play group in the
+  middle: Play (filled green triangle, Alt+P, new) and its options (⋮: MODES,
+  radio buttons, Selected Viewport); while playing Stop (filled red square, Esc)
+  in Play's place. Save, Selection Mode and Quick Add greyed out while playing;
+  the dropdowns as wide as their lines.
+- The buttons run the menu bar's command table: `MenuCommand::Play` and `Stop`
+  are new there (Play's Alt+P from `menu_shortcuts`; Esc in Play, still in
+  `camera::stop_play_on_escape` with its game-text-box rule, goes through
+  `shortcut_command` with `playing` and runs `menu::run`). Review fix: Esc in Play
+  with a menu or popup open (the Play options, a menu of the bar) only closes it,
+  and Esc in an editor text field (the Outliner's search) only ends the typing
+  (`EditorState::typing`, noted with `menu_open` after the UI pass); before, both
+  also stopped Play. Two commands may share a key only if they never
+  run at once (Esc: Unselect All editing, Stop playing); `shortcut_command` now
+  skips commands that can't run before matching the key. Tooltips are the
+  command's name and shortcut ("Save Current Level (Ctrl+S)"), and why when
+  greyed out. `menu::force_open` shared by `--menu` and the new `--toolbar-menu`.
+- The old toolbar's Bake lighting is gone (UE5 has it only under Build > Build
+  Lighting Only). Left out until the editor can do them, listed in EDITOR.md 1
+  part 4: other modes, Blueprint and Cinematics menus, Pause / Eject and the other
+  play modes (the engine has no pause yet; item 25), Platforms, Settings.
+- README and EDITOR.md updated; EDITOR.md 9's "Esc stops, Alt+P plays" ticked.
+- Tests (Windows `cargo.exe` from WSL): editor 94 (5 new in `toolbar`: buttons in
+  Unreal's order, Stop only while playing and Play only while editing; each
+  button runs its command from the table; tooltips; play modes and modes as
+  radio buttons; menu tests extended for Play / Stop, Esc by mode, Alt+P; in
+  `camera`, Esc in Play with a menu open or an editor text field typing doesn't
+  stop Play, with neither it does),
+  engine 158, manual 6, test_level 35, all passing.
+
+**Checked by eye** (`screenshots/`): `item17p4-editing.png`, `-playing.png`
+(Stop in Play's place, Save and Quick Add grey, options open), `-mode.png`,
+`-add.png`, `-play-options.png` (`--toolbar-menu`). Compared with UE5's toolbar
+from memory: same order and groups, Play group centred. After the review fixes,
+`-play-options.png` and `-playing.png` (`--play --toolbar-menu play-options`) taken
+again: the ⋮ dropdown is as wide as MODES / Selected Viewport (not ~400 px), and
+Selection Mode is greyed out with Save and Quick Add while playing.
+
+**Unverified**
+- By hand: clicking the buttons, Alt+P, Esc to stop, the tooltips on hover (the
+  screenshot flags can't hover), Esc in Play with a real menu open or the
+  Outliner's search typing (tested on the state, not with real keys).
+- Unreal 5.8's exact icons, the heading MODES, the options' tooltip, whether its
+  Play group is centred or follows the left group, its Quick Add groups: from memory (EDITOR.md says so).
+- Not committed; `.claude/` left alone.
+
+**Next**
+- Item 17 part 5: the status bar as Unreal's, and toasts.
+
+---
+
 ## 2026-12-14: Session 56, editor layout as Unreal's, part 3 of 5 (roadmap item 17)
 
 **Done**

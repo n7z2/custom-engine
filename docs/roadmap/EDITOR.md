@@ -5,7 +5,8 @@ as quick as in Unreal and pleasant for hours, and anyone who knows Unreal finds
 their way. How to use it today: [README, Editor](../../README.md#editor).
 
 What there is today: a menu bar as Unreal's (File, Edit, Window, Tools, Build,
-Select, Actor, Help), a toolbar (Play, Add, Bake lighting), and the panels as tabs that dock, float and
+Select, Actor, Help), the main toolbar as Unreal's (Save, Selection Mode, Quick
+Add, Play / Stop and its options), and the panels as tabs that dock, float and
 close, in Unreal's default layout: the viewport (drawn sharp at its own size, as
 Unreal's; Play shows the game's render scale; Unreal's right-mouse fly camera and
 its own toolbar), the Outliner top right, Details below it with World Settings as a
@@ -169,7 +170,49 @@ does it, as far as we know it (where unsure, it says so):
       clicks and deleting, more than Unreal's, so it stays there),
       Focus (F works, Unreal has it in the viewport). Screenshot flag `--menu
       <name>` opens a menu as by a click (`--window-menu` still opens Window).
-- [ ] **Part 4: the main toolbar as Unreal's** (below).
+- [x] **Part 4: the main toolbar as Unreal's** (`crates/editor/src/toolbar.rs`).
+      From left to right, in Unreal's order: **Save** (the disk: Save Current
+      Level, Ctrl+S); the **mode selector** ("Selection Mode", a dropdown with
+      one radio button, Selection, the only mode so far); **Quick Add** (the green
+      +, a dropdown with everything the old Add menu put in the level, the game's
+      classes too); then in the middle of the bar the **Play group**: while
+      editing Play (Unreal's green triangle, Alt+P, new) and its options (⋮,
+      "Change Play Mode and Play Settings": MODES, radio buttons, Selected
+      Viewport); while playing Stop (the red square, Esc) where Play was, and
+      the options. Save, the mode selector and Quick Add are greyed out while
+      playing. The dropdowns are as wide as what's in them. The buttons
+      run the menu bar's commands (`menu::MenuCommand`: Save Current Level, and
+      the new Play and Stop), so a button, its menu line and its key are one;
+      the tooltips are the command's name and shortcut, as Unreal's ("Save
+      Current Level (Ctrl+S)", "Play (Alt+P)", "Stop (Esc)"; greyed out, why).
+      Esc while playing is Stop's key from the same table (Unselect All's while
+      editing: two commands share a key only if they never run at once), by the
+      menus' rules: with a menu or popup open, or an editor text field (the
+      Outliner's search) typing, Esc closes or ends that only and Play goes on,
+      as in Unreal; a game's own text box keeps its Esc too. The old
+      toolbar's **Bake lighting** is gone: UE5's toolbar has no Build button, it's
+      **Build > Build Lighting Only** (Ctrl+Shift+;). Screenshot flag
+      `--toolbar-menu mode` (`add`, `play-options`) opens a dropdown as a click
+      does. **Left out until the editor can do them:** Unreal's other modes
+      (Landscape, Foliage, Mesh Paint, Modeling...: [World building](WORLD.md) 6)
+      and their Shift+1.. keys (Selection's Shift+1 would do nothing yet); the
+      Blueprint menu (no Blueprint classes; our prefab is made with the
+      Outliner's Save as asset); the Cinematics menu (Add Level Sequence: a
+      sequence is opened from the Content Browser today); Pause and Eject while
+      playing, and the play modes New Editor Window, Standalone Game, Simulate,
+      Spawn Player At, the number of players and Advanced Settings (all
+      [Play In Editor](#9-play-in-editor), item 25: the engine has no pause yet,
+      which the editor's Pause must use, rule 2); Platforms (packaging, item
+      35); Unreal's Settings button at the right (Editor Preferences and
+      Project Settings, item 21). **Not sure of Unreal 5.8 (from memory):** the
+      exact icons and whether its buttons show text (ours: text only on the mode
+      selector); the heading MODES and the tooltip "Change Play Mode and Play
+      Settings"; whether UE 5.8's Play group is centred on the bar or follows the
+      left group (ours is centred, after the left group when the window is
+      narrow); the Quick Add menu's own groups (Unreal's: Basic, Lights, Shapes,
+      Cinematic, Visual Effects, Geometry, Volumes, All Classes); ours keep the
+      old Add menu's groups until the Place Actors panel ([World building](WORLD.md)
+      8).
 - [ ] **Part 5: the status bar as Unreal's, and toasts** (below).
 
 - [x] One theme: font, icons, a colour per kind of thing
@@ -188,7 +231,9 @@ does it, as far as we know it (where unsure, it says so):
       a level picker, in place of the submenus
 - [ ] Main toolbar as Unreal's: Save, mode selector (Selection, Landscape, Foliage),
       Quick Add (+), C++ classes menu, Cinematics menu, the Play group (Play, its
-      options dropdown, Stop, Pause, Eject), Platforms (build the game)
+      options dropdown, Stop, Pause, Eject), Platforms (build the game). Save, the
+      mode selector with Selection, Quick Add, Play / Stop and the options with
+      Selected Viewport done (item 17 part 4); the rest when the editor can do it
 - [ ] Status bar as Unreal's: Content Drawer button, Output Log, a console line
       (`Cmd`), what's being saved or built, version control state
 - [ ] Remember panel sizes, open folders and the camera per level
@@ -398,7 +443,8 @@ What there is: Play and Stop; the level goes back as it was on Stop.
       select things, F8 again to go back to the player
 - [ ] Play From Here (right-click in the viewport): the player starts where you clicked
 - [ ] Keep a change made while playing (Unreal's "Keep Simulation Changes", K)
-- [ ] Esc stops, Alt+P plays, as Unreal's
+- [x] Esc stops, Alt+P plays, as Unreal's (item 17 part 4: the toolbar's Play and
+      Stop, from the command table)
 - [ ] A cursor game code hides (`input.set_mouse_cursor_visible(false)`, or
       `InputMode::Game`) hides only over the viewport, as Unreal's PIE does; now it
       hides over the whole editor window while playing

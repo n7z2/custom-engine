@@ -14,6 +14,7 @@ use ps2_engine::{
 };
 
 use crate::{
+    menu::{self, MenuCommand, MenuContext},
     ui::EditorState,
     viewport::{ViewportSettings, ORTHO_BACK},
 };
@@ -156,10 +157,17 @@ pub fn editor_shortcuts(
 
 /// Esc in Play goes back to editing, as in Unreal's Play In Editor; not the Esc
 /// that ends typing in a text box (the box's alone, as Slate gives it the key).
+/// The key is the toolbar's Stop's ([`MenuCommand::Stop`]), and runs it, by the
+/// menus' rules: not while a menu or popup is open (Esc closes it only, as in
+/// Unreal), nor while an editor text field has the keys (Esc ends the typing).
 pub fn stop_play_on_escape(app: &mut App) {
-    let stop = |keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<EngineMode>>| {
-        if keys.just_pressed(KeyCode::Escape) {
-            next.set(EngineMode::Editing);
+    let stop = |keys: Res<ButtonInput<KeyCode>>, state: Res<EditorState>, mut commands: Commands| {
+        if state.typing {
+            return;
+        }
+        let now = MenuContext { playing: true, menu_open: state.menu_open, ..default() };
+        if menu::shortcut_command(&keys, &now) == Some(MenuCommand::Stop) {
+            commands.queue(|world: &mut World| menu::run(world, MenuCommand::Stop));
         }
     };
     app.add_systems(
@@ -225,6 +233,7 @@ mod tests {
     #[test]
     fn esc_ending_typing_in_play_doesnt_stop_play() {
         let mut app = test_app_with(60.0, (WidgetPlugin, stop_play_on_escape));
+        app.init_resource::<EditorState>();
         let size = Extent3d { width: 640, height: 480, depth_or_array_layers: 1 };
         let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
         let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
@@ -246,6 +255,35 @@ mod tests {
         // The next one stops Play.
         escape(&mut app, ButtonState::Released);
         escape(&mut app, ButtonState::Pressed);
+        assert_eq!(mode(&app), EngineMode::Editing);
+    }
+
+    #[test]
+    fn esc_closing_a_menu_or_ending_typing_in_the_editor_doesnt_stop_play() {
+        let mut app = test_app_with(60.0, (WidgetPlugin, stop_play_on_escape));
+        app.init_resource::<EditorState>();
+        app.update();
+        let mode = |app: &App| *app.world().resource::<State<EngineMode>>().get();
+        let press = |app: &mut App| {
+            escape(app, ButtonState::Pressed);
+            escape(app, ButtonState::Released);
+        };
+        assert_eq!(mode(&app), EngineMode::Playing);
+
+        // A menu open (the Play options, a menu of the bar): its Esc closes it only.
+        app.world_mut().resource_mut::<EditorState>().menu_open = true;
+        press(&mut app);
+        assert_eq!(mode(&app), EngineMode::Playing);
+        app.world_mut().resource_mut::<EditorState>().menu_open = false;
+
+        // Typing in the Outliner's search: its Esc ends the typing only.
+        app.world_mut().resource_mut::<EditorState>().typing = true;
+        press(&mut app);
+        assert_eq!(mode(&app), EngineMode::Playing);
+        app.world_mut().resource_mut::<EditorState>().typing = false;
+
+        // Neither: Esc stops Play.
+        press(&mut app);
         assert_eq!(mode(&app), EngineMode::Editing);
     }
 }

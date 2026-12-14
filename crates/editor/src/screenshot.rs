@@ -35,6 +35,8 @@
 //!   `--close-tab "Outliner"` closes them (several: "Details,Sequencer"; at frame
 //!   60); `--menu file` (edit, window, tools, build, select, actor, help) opens
 //!   that menu of the menu bar as a click would (`--window-menu`: Window);
+//!   `--toolbar-menu mode` (add, play-options) opens that dropdown of the main
+//!   toolbar the same way;
 //!   `--content-drawer` opens the Content Drawer (so do `--folder`,
 //!   `--asset-menu` and `--delete-asset` when the Content Browser isn't docked,
 //!   until a click elsewhere); `--drawer-size 900x320` gives it that size and
