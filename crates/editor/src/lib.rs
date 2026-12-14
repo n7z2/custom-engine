@@ -8,10 +8,11 @@
 //!
 //! `cargo run -p editor` runs it with no game classes, on `crates/editor/assets/`.
 //!
-//! Layout: toolbar (Play / Stop / Bake) · Outliner (left) · Viewport
-//! (centre, the real game image, with its toolbar: `viewport`) · Details /
-//! World Settings (right) ·
-//! Content Browser + Sequencer (bottom). A game's widgets are made by its code
+//! Layout, as Unreal's (`layout`): menu bar, toolbar (Play / Stop / Bake), then
+//! tabs that dock, float and close: Viewport 1 (the real game image, with its
+//! toolbar: `viewport`) · Outliner (top right) · Details and World Settings
+//! (below it) · Content Browser and Sequencer (under the viewport); the status
+//! bar along the bottom. A game's widgets are made by its code
 //! (`widgets.create_on_screen`...), as UMG widgets built in C++.
 
 mod autosave;
@@ -21,6 +22,7 @@ mod add;
 mod details;
 mod gizmo;
 mod history;
+mod layout;
 mod outliner;
 mod references;
 mod screenshot;
@@ -62,6 +64,8 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
         .add_plugins(game)
         .init_resource::<EditorState>()
+        // The user's own layout (Unreal's EditorLayout.ini), not the project's.
+        .insert_resource(layout::startup_layout())
         .init_resource::<theme::ThemeReady>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
@@ -70,18 +74,14 @@ pub fn run<M>(game: impl Plugins<M>) {
         .init_gizmo_group::<viewport::GridLines>()
         .add_systems(Startup, (setup_editor, (viewport::setup_grid, gizmo::setup_light_shapes).chain(), viewport::load_settings))
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
-        .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture))
+        .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture, layout::save_layout))
         .add_systems(
             EguiContextPass,
             (
                 theme::apply_theme,
                 (
                     ui::ui_menu_bar,
-                    outliner::ui_outliner,
-                    details::ui_details,
-                    ui::ui_bottom_panel,
-                    viewport::ui_viewport_toolbar,
-                    ui::ui_viewport,
+                    layout::ui_dock,
                     ui::ui_unsaved,
                     autosave::ui_recover,
                 )

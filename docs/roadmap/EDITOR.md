@@ -4,20 +4,21 @@ Goal: an editor that works like Unreal Engine 5.8 (rule 15), so building a level
 as quick as in Unreal and pleasant for hours, and anyone who knows Unreal finds
 their way. How to use it today: [README, Editor](../../README.md#editor).
 
-What there is today: a menu bar (File, Edit, Add, Build, Sound, Help), a toolbar
-(Play, move / rotate / scale, World / Local, Snap, Add, Bake lighting), the Outliner
-on the left, Details or World Settings on the right, the Content Browser and
-Sequencer as tabs at the bottom, and a viewport drawn sharp at its own size (as
-Unreal's; Play shows the game's render scale) with Unreal's right-mouse fly camera.
+What there is today: a menu bar (File, Edit, Window, Add, Build, Sound, Help), a
+toolbar (Play, Add, Bake lighting), and the panels as tabs that dock, float and
+close, in Unreal's default layout: the viewport (drawn sharp at its own size, as
+Unreal's; Play shows the game's render scale; Unreal's right-mouse fly camera and
+its own toolbar), the Outliner top right, Details below it with World Settings as a
+tab beside it, the Content Browser and Sequencer as tabs under the viewport.
 
 | Unreal 5.8 | Here | Plan |
 |---|---|---|
 | Level viewport and its toolbar | viewport; snapping on the main toolbar | 2 |
 | View modes (Lit, Unlit, Wireframe…), Show flags | none yet | 2 |
-| Outliner | Outliner, on the left | 3 |
-| Details | Details, on the right | 4 and [Object settings](OBJECTS.md) |
-| World Settings tab | World Settings, where Details is when nothing is selected | 5 |
-| Content Browser / Content Drawer | Content Browser tab, Ctrl+Space | 6 |
+| Outliner | Outliner, top right | 3 |
+| Details | Details, below the Outliner | 4 and [Object settings](OBJECTS.md) |
+| World Settings tab | World Settings tab, beside Details | 5 |
+| Content Browser / Content Drawer | Content Browser 1 tab, Ctrl+Space | 6 |
 | Asset editors (Static Mesh, Texture, Sound Wave) | pictures and sounds in the Content Browser | 7 |
 | Blueprint with components | Prefab (`.prefab.ron`); components to come ([Object settings](OBJECTS.md) 6) | 8 |
 | Play In Editor | Play / Stop in the toolbar | 9 |
@@ -39,12 +40,54 @@ and game code (C++) gives them their logic. Blocking-out shapes, the Sequencer a
 simple particle emitters stay, because levels and scenes are put together here.
 
 ## 1. Layout and look
+
+### Roadmap item 17 in parts (planned 2026-12-14)
+Each part builds, passes the tests and leaves the editor working. How Unreal 5.8
+does it, as far as we know it (where unsure, it says so):
+- **Tabs:** every panel is a tab in a tab stack; a tab is dragged into another stack,
+  beside one (the blue drop targets), or out into a floating window; its X closes
+  it. **Window** lists the panels (Level Editor: Viewports, Content Browser,
+  Details, Outliner, World Settings...) and opens a closed one where it was (its
+  old stack, or beside what it was next to); if that place is gone, it opens in a
+  window of its own. **Window > Load Layout > Default Editor Layout** puts all back.
+  The layout is kept per user in `Saved/Config/.../EditorLayout.ini`, not in the
+  project or the level.
+- **Default layout (UE5):** the viewport filling the left; Outliner top right;
+  Details below it with World Settings as a tab in the same stack; the Content
+  Browser as a drawer from the status bar (Ctrl+Space), not docked.
+
+- [x] **Part 1: tabs and the Window menu.** With [egui_dock](https://crates.io/crates/egui_dock)
+      0.16 (MIT, the release for egui 0.31, which bevy_egui 0.34 uses; chosen over
+      writing our own docking). The panels become the tabs Viewport 1, Outliner,
+      Details, World Settings (its own tab now; Details with nothing selected says
+      so, as Unreal's), Content Browser 1 and Sequencer; drag, dock, float, close;
+      **Window** opens each where it was, else in its own window; **Window > Load
+      Layout > Default Editor Layout**; Unreal's default layout, except that the
+      Content Browser and Sequencer are docked under the viewport until part 2;
+      the layout saved per user in `.editor/EditorLayout.ron` (as `EditorLayout.ini`)
+      and restored. Ctrl+Space and the status bar's button show and hide the
+      Content Browser tab for now. Differences: right-clicking a tab gives Close
+      Tab and Undock (Unreal floats only by dragging; its tab menu we don't know
+      exactly; egui_dock's word "Eject" isn't used, as Unreal's Eject is F8 while
+      playing); the viewport shows its tab bar (Unreal hides the viewport's tab
+      well); each panel has one instance (no Details 2...).
+      Screenshot flags `--window-menu`, `--float-tab`, `--close-tab`.
+- [ ] **Part 2: the Content Drawer.** Ctrl+Space and the status bar's Content
+      Drawer button slide the Content Browser up from the bottom over the layout
+      and close it when clicked elsewhere; its **Dock in Layout** button docks it
+      as Content Browser 1; the default layout then has no docked Content Browser,
+      as UE5's.
+- [ ] **Part 3: the menu bar as Unreal's** (below).
+- [ ] **Part 4: the main toolbar as Unreal's** (below).
+- [ ] **Part 5: the status bar as Unreal's, and toasts** (below).
+
 - [x] One theme: font, icons, a colour per kind of thing
 - [x] Pictures of the whole window from a terminal (`--ui-screenshot`)
 - [x] Panels fold away (Ctrl+Space)
 - [ ] Unreal's default layout: Outliner top right, Details below it, World Settings
       as a tab beside Details, Content Drawer from the bottom, viewport filling the rest
-- [ ] Panels are tabs that can be dragged, docked, floated and closed; the **Window**
+      (all but the Content Drawer done in item 17 part 1; the drawer is part 2)
+- [x] Panels are tabs that can be dragged, docked, floated and closed; the **Window**
       menu opens them again; **Window > Load Layout** with "Default Editor Layout";
       the layout is remembered between sessions
 - [ ] Menu bar as Unreal's: File, Edit, Window, Tools, Build, Select, Actor, Help
@@ -186,9 +229,9 @@ part is about the panel itself, as Unreal's Details.
 
 ## 5. World Settings
 What there is: ambient light, sun colour and direction, fog, colour levels and
-dither, shown where Details is when nothing is selected. (Its screen widgets went
+dither, in the World Settings tab beside Details. (Its screen widgets went
 with widget files, roadmap item 16 part 5: game code makes them.)
-- [ ] Its own tab beside Details (**Window > World Settings**), as Unreal's
+- [x] Its own tab beside Details (**Window > World Settings**), as Unreal's
 - [ ] Game Mode section: which class is the player, which runs the HUD and the rules
       of this level (game code, rule 13), a default per project in Project Settings
 - [ ] World section: gravity, Kill Z (below which things are destroyed or the player

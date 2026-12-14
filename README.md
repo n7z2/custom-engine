@@ -58,7 +58,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Sky and clouds | `render/sky.rs` | Objects in the level: gradient or panorama, stars, moon or sun, lightning, volumetric clouds, in PS2 colours |
 | Crosshair and prompt | `hud.rs` | A dot, and "[E] Open" when you look at something you can use |
 | Particles | `particles.rs` | Emitters as objects in the level; they also run while editing |
-| Editor | `crates/editor` | Toolbar (Play/Stop/Bake), Outliner, Details / World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
+| Editor | `crates/editor` | Toolbar (Play/Stop/Bake), and as tabs that dock, float and close: Outliner, Details, World Settings, Content Browser, Sequencer, game-res viewport with UE-style RMB fly cam |
 
 ## Layout
 
@@ -201,12 +201,13 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 |---|---|
 | RMB + WASD / Q E | fly (scroll = speed, Shift = fast) |
 | File menu | New Empty / New Demo / Open Level / Save (Ctrl+S) / Save As. Levels live in the game's `assets/levels/*.level.ron`, and the last one reopens on startup (else the first there, else an empty one). Opening another one or closing asks about unsaved changes. After a crash the editor offers the last copy, at most a minute old |
+| Tabs and Window menu | Every panel is a tab, as in Unreal: drag it into another tab stack, beside one, or out into a window of its own; its X closes it. **Window** opens a panel again where it was, **Window > Load Layout > Default Editor Layout** puts all back. The layout is yours, kept in the game's `.editor/EditorLayout.ron` |
 | Details → Actor class | attach a class from the game's code (`test_level/src`) and set its fields |
 | Details → Physics | **Simulate physics**: it falls and can be pushed while playing; Stop puts it back. Mass, gravity, friction, bounciness, locks, hit sound. **Solid** off: you walk through it |
 | Details → Material | colour, see-through, texture, tiling, glow. Or drag a texture from the Content Browser onto the object |
 | Details → Shape | size and kind of a shape |
 | Outliner | Everything in the level, in folders. Folder button or right-click: new folder; drag things in. F2 or double-click renames. **⋮ > Sort loose objects** files the rest by kind |
-| Content Browser | Ctrl+Space shows or hides it. Drag a model, prefab, sound or video into the level, or double-click it (sounds play). Right-click to rename, move or place animated. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
+| Content Browser | Ctrl+Space shows or hides its tab. Drag a model, prefab, sound or video into the level, or double-click it (sounds play). Right-click to rename, move or place animated. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
 | Prefabs | Right-click an object or folder in the Outliner > **Save as asset**. It goes into the folder the Content Browser shows, with all settings, lights and sounds. Placing it makes a copy |
 | **+ Add** | shapes, physics things, lights, sky and weather (volumetric clouds, rain, snow, mist), effects (smoke, fire, sparks, dust), sound, characters, gameplay |
 | Click / Alt+click | select object / exact mesh |

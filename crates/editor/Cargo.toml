@@ -17,3 +17,5 @@ ps2_engine = { workspace = true }
 ron = { workspace = true }
 serde = { workspace = true }
 egui-phosphor = "0.9"
+# Docking tabs (MIT); 0.16 is the line for egui 0.31, which bevy_egui 0.34 uses.
+egui_dock = { version = "0.16", features = ["serde"] }

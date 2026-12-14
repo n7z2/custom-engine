@@ -31,6 +31,11 @@
 //!   `--viewport-menu options` (or `screen-percentage`, with its submenu) shows
 //!   the viewport's Options menu open, until a click.
 //!
+//! * `--float-tab "Details"` floats tabs in windows of their own and
+//!   `--close-tab "Outliner"` closes them (several: "Details,Sequencer"; at frame
+//!   60); `--window-menu` shows the Window menu open, until a click. Screenshot
+//!   runs start from the default layout and don't save it (`layout`).
+//!
 //! Bevy captures a frame before egui draws the panels. So for the whole window,
 //! what egui is about to draw is copied to a second target, which is captured.
 
@@ -133,6 +138,8 @@ struct AutoScreenshot {
     open: Option<String>,
     asset_menu: Option<String>,
     delete_asset: Option<String>,
+    float_tab: Option<String>,
+    close_tab: Option<String>,
     play: bool,
 }
 
@@ -152,6 +159,8 @@ impl AutoScreenshot {
             open: value_after("--open"),
             asset_menu: value_after("--asset-menu"),
             delete_asset: value_after("--delete-asset"),
+            float_tab: value_after("--float-tab"),
+            close_tab: value_after("--close-tab"),
             play: args.iter().any(|a| a == "--play"),
             save_level: value_after("--save-level").map(PathBuf::from),
             pick: value_after("--pick").and_then(|v| {
@@ -207,8 +216,25 @@ fn auto_screenshot(
     mirror: Query<&EguiRenderToImage, With<Mirror>>,
     objects: Query<(Entity, &Name), With<ps2_engine::prelude::LevelObject>>,
     mut mode: ResMut<NextState<ps2_engine::EngineMode>>,
+    mut layout: ResMut<crate::layout::EditorLayout>,
 ) {
     if auto.elapsed == 60 {
+        let tabs = |names: &Option<String>| {
+            let names: Vec<String> = names.iter().flat_map(|n| n.split(',')).map(str::to_owned).collect();
+            names.into_iter().filter_map(|n| {
+                let tab = crate::layout::EditorTab::from_name(&n);
+                if tab.is_none() {
+                    warn!("No tab called {n}");
+                }
+                tab
+            }).collect::<Vec<_>>()
+        };
+        for tab in tabs(&auto.float_tab) {
+            layout.float(tab);
+        }
+        for tab in tabs(&auto.close_tab) {
+            layout.close(tab);
+        }
         if auto.play {
             mode.set(ps2_engine::EngineMode::Playing);
         }

@@ -16,7 +16,7 @@ pub const TEXT_DIM: Color32 = Color32::from_rgb(132, 135, 144);
 /// Between panels.
 pub const BG_DARKEST: Color32 = Color32::from_rgb(15, 15, 18);
 pub const BG_BAR: Color32 = Color32::from_rgb(21, 21, 25);
-const BG_PANEL: Color32 = Color32::from_rgb(28, 28, 33);
+pub const BG_PANEL: Color32 = Color32::from_rgb(28, 28, 33);
 pub const BG_WIDGET: Color32 = Color32::from_rgb(43, 44, 51);
 pub const BG_HOVER: Color32 = Color32::from_rgb(54, 55, 64);
 const BG_ACTIVE: Color32 = Color32::from_rgb(66, 68, 79);
@@ -154,13 +154,11 @@ pub fn apply_theme(
     *done = true;
 }
 
-/// Title of a panel. `buttons` go to the right, the first one outermost.
-pub fn panel_title(ui: &mut egui::Ui, title: &str, buttons: impl FnOnce(&mut egui::Ui)) {
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(title).font(bold(13.0)).color(Color32::WHITE));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons);
-    });
+/// A row of buttons at the top of a panel shown as a tab (the tab says its
+/// name), on the right, the first one outermost.
+pub fn panel_bar(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(2.0);
+    ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons));
     ui.add_space(2.0);
 }
 

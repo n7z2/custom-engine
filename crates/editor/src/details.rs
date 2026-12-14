@@ -5,8 +5,8 @@
 //! and the differences to the others that are selected. So a new setting needs a
 //! line in [`LevelObjectData`], a widget here and a line in [`copy_changes_to`].
 
-use bevy::{ecs::{system::SystemState, world::CommandQueue}, prelude::*};
-use bevy_egui::{egui, EguiContexts};
+use bevy::{ecs::world::CommandQueue, prelude::*};
+use bevy_egui::egui;
 use ps2_engine::{
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tags, object_data, BlobShadowData, EnvironmentData, BUILTIN_CHECKER},
@@ -19,7 +19,8 @@ use crate::{
     outliner,
     sound_ui::{sound_picker, sound_settings},
     theme::{self, icons},
-    ui::{BottomTab, EditorState},
+    layout::EditorTab,
+    ui::EditorState,
 };
 
 /// Files to choose from.
@@ -31,17 +32,23 @@ struct Files {
     cameras: Vec<String>,
 }
 
-pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
-    let Some(ctx) = contexts.get_mut(world).try_ctx_mut().cloned() else {
-        return; // window closed / not ready
-    };
-    // Drop what was despawned.
-    let all = world.resource::<EditorState>().selected.all().to_vec();
-    let alive: Vec<Entity> = all.iter().copied().filter(|e| world.get_entity(*e).is_ok()).collect();
-    let mut state = world.resource_mut::<EditorState>();
-    if alive != all {
-        state.selected.set(alive.iter().copied());
+/// The World Settings tab: the level-wide settings, as Unreal's.
+pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
+    let environment = world.resource::<Ps2Environment>().clone();
+    let mut edited = environment.clone();
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| world_settings(ui, &mut edited));
+    if EnvironmentData::from(&environment) != EnvironmentData::from(&edited) {
+        *world.resource_mut::<Ps2Environment>() = edited;
     }
+}
+
+/// The Details tab: the settings of what's selected (what was despawned is
+/// left out; `layout::ui_dock` also drops it from the selection).
+pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
+    // Only what still exists, whatever ran before.
+    let selected = world.resource::<EditorState>().selected.all().to_vec();
+    let alive: Vec<Entity> = selected.into_iter().filter(|e| world.get_entity(*e).is_ok()).collect();
+    let mut state = world.resource_mut::<EditorState>();
     let mut find = std::mem::take(&mut state.details_search);
     let content = &mut state.content;
     let mut files = Files {
@@ -60,19 +67,20 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
     files.cameras.dedup();
 
     let main = alive.last().copied();
-    let before = main.and_then(|e| object_data(world.entity(e)));
+    let before = main.and_then(|e| world.get_entity(e).ok()).and_then(object_data);
     let mut after = before.clone();
-    let environment = world.resource::<Ps2Environment>().clone();
-    let mut edited_environment = environment.clone();
     let mut queue = CommandQueue::default();
     let mut commands = Commands::new(&mut queue, world);
 
-    egui::SidePanel::right("details").default_width(320.0).min_width(240.0).resizable(true).show(&ctx, |ui| {
+    // As one closure, so `return` leaves only the drawing.
+    let mut draw = |ui: &mut egui::Ui| {
         let Some(entity) = main else {
-            egui::ScrollArea::vertical().show(ui, |ui| world_settings(ui, &mut edited_environment));
+            // As Unreal's Details with nothing selected.
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| ui.weak("Select an object to view details."));
             return;
         };
-        theme::panel_title(ui, "Details", |ui| {
+        theme::panel_bar(ui, |ui| {
             if theme::icon_button(ui, icons::X, "Deselect").clicked() {
                 commands.queue(|world: &mut World| world.resource_mut::<EditorState>().selected.clear());
             }
@@ -112,13 +120,11 @@ pub fn ui_details(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
                 ui.weak("No setting with that name");
             }
         });
-    });
+    };
+    draw(ui);
 
     queue.apply(world);
     world.resource_mut::<EditorState>().details_search = find;
-    if EnvironmentData::from(&environment) != EnvironmentData::from(&edited_environment) {
-        *world.resource_mut::<Ps2Environment>() = edited_environment;
-    }
     let (Some(entity), Some(before), Some(after)) = (main, before, after) else { return };
     if before == after {
         return;
@@ -1001,7 +1007,7 @@ impl Panel<'_> {
                         }
                         let mut state = world.resource_mut::<EditorState>();
                         if started {
-                            state.bottom_tab = BottomTab::Sequencer;
+                            state.open_tab = Some(EditorTab::Sequencer);
                             state.status = format!("Baking {name}...");
                         } else {
                             state.status = "Clip not ready yet".into();
@@ -1387,9 +1393,6 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color) {
 }
 
 fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
-    theme::panel_title(ui, "World Settings", |_| ());
-    ui.small("Select something in the Outliner to edit it.");
-    ui.separator();
     egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
         color_row(ui, "Ambient", &mut env.ambient_color);
         ui.label("Ambient intensity");

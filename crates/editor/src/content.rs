@@ -23,7 +23,8 @@ use crate::{
     sound_ui::listen_to_file,
     theme::{self, icons, Row},
     thumbs::{Picture, Thumbnails},
-    ui::{assets_root, BottomTab, EditorHidden, EditorState, Leave, Leaving},
+    layout::EditorTab,
+    ui::{assets_root, EditorHidden, EditorState, Leave, Leaving},
 };
 
 /// The engine looks for these files in a fixed place.
@@ -1282,7 +1283,7 @@ pub fn content_browser(
         Action::OpenSequence(path) => match Sequence::load_ron(&root.join(path)) {
             Ok(sequence) => {
                 *active = ActiveSequence { sequence, scrubbed: true, ..default() };
-                state.bottom_tab = BottomTab::Sequencer;
+                state.open_tab = Some(EditorTab::Sequencer);
                 return;
             }
             Err(e) => Err(format!("Load failed: {e}")),

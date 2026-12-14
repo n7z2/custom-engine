@@ -2,8 +2,8 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy::{ecs::system::InMut, prelude::*};
+use bevy_egui::egui;
 use ps2_engine::{level::object_data, prelude::*};
 
 use crate::{
@@ -545,7 +545,7 @@ fn panel(
         }
     }
 
-    theme::panel_title(ui, "Outliner", |ui| {
+    theme::panel_bar(ui, |ui| {
         ui.menu_button(egui::RichText::new(icons::DOTS_THREE_VERTICAL).size(16.0), |ui| {
             if ui
                 .add_enabled(editing, egui::Button::new("Sort loose objects into folders"))
@@ -632,7 +632,7 @@ fn panel(
 
 #[allow(clippy::type_complexity)]
 pub fn ui_outliner(
-    mut contexts: EguiContexts,
+    InMut(ui): InMut<egui::Ui>,
     mut state: ResMut<EditorState>,
     mut commands: Commands,
     mode: Res<State<EngineMode>>,
@@ -653,9 +653,6 @@ pub fn ui_outliner(
     names: Query<(Option<&Name>, Has<Children>)>,
     children: Query<&Children>,
 ) {
-    let Some(ctx) = contexts.try_ctx_mut() else {
-        return; // window closed / not ready
-    };
     let editing = *mode.get() == EngineMode::Editing;
     let mut found: Vec<_> = roots
         .iter()
@@ -705,13 +702,10 @@ pub fn ui_outliner(
     };
 
     let state = &mut *state;
-    let mut action = None;
     // F2 is the Content Browser's while it has the keys.
     let keys = !state.content.has_keys();
-    egui::SidePanel::left("outliner").default_width(270.0).min_width(180.0).resizable(true).show(ctx, |ui| {
-        action =
-            panel(ui, &mut state.outliner, &items, &folders, &parts, &mut state.selected, editing, keys);
-    });
+    let action =
+        panel(ui, &mut state.outliner, &items, &folders, &parts, &mut state.selected, editing, keys);
     if let Some(action) = action {
         commands.queue(move |world: &mut World| apply(world, action));
     }

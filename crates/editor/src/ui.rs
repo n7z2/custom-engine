@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use bevy::{prelude::*, window::WindowCloseRequested};
+use bevy::{ecs::system::InMut, prelude::*, window::WindowCloseRequested};
 use bevy_egui::{egui, EguiContexts};
 use ps2_engine::prelude::*;
 use transform_gizmo_egui::Gizmo;
@@ -14,6 +14,7 @@ use crate::{
     content::{content_browser, Content, DraggedAsset, Placing},
     gizmo::{self, GizmoSettings},
     history::{EditorHistory, HistoryRequest},
+    layout::{window_menu, EditorLayout, EditorTab},
     outliner::Outliner,
     selection::Selection,
     sound_ui::volume_menu,
@@ -29,13 +30,6 @@ pub struct EditorHidden;
 #[derive(Resource)]
 pub struct ViewportTexture(pub egui::TextureId);
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub enum BottomTab {
-    #[default]
-    Content,
-    Sequencer,
-}
-
 #[derive(Resource, Default)]
 pub struct EditorState {
     /// Draw only what the game draws, without the shapes of lights (G).
@@ -50,7 +44,9 @@ pub struct EditorState {
     /// The game window's shape to show the picture in, with bars around it
     /// (Options > Preview Game Resolution); `None` fills the viewport.
     pub picture_shape: Option<UVec2>,
-    pub bottom_tab: BottomTab,
+    /// A tab to show next frame (Window menu's way: opened where it was, or
+    /// brought to the front).
+    pub open_tab: Option<EditorTab>,
     pub content: Content,
     pub status: String,
     pub outliner: Outliner,
@@ -61,8 +57,6 @@ pub struct EditorState {
     pub dragged_in: Option<Placing>,
     /// Put the selection on what's below it next frame (End).
     pub drop_to_floor: bool,
-    /// The Content Browser and Sequencer are folded away (Ctrl+Space).
-    pub bottom_hidden: bool,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
     pub pending_pick: Option<Vec2>,
     /// Box dragged in the viewport (render-target pixels).
@@ -308,11 +302,16 @@ pub fn ui_menu_bar(
     mut history: ResMut<EditorHistory>,
     mut volumes: ResMut<SoundVolumes>,
     classes: Res<ActorRegistry>,
+    (mut layout, mut forced_window_menu): (ResMut<EditorLayout>, Local<Option<bool>>),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
         return; // window closed / not ready
     };
     let playing = *mode.get() == EngineMode::Playing;
+    // `--window-menu`: the Window menu shown open until a click, for screenshots.
+    let forced_window_menu =
+        forced_window_menu.get_or_insert_with(|| std::env::args().any(|a| a == "--window-menu"));
+    let mut window_button = None;
 
     egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
         egui::menu::bar(ui, |ui| {
@@ -380,6 +379,8 @@ pub fn ui_menu_bar(
                     ui.close_menu();
                 }
             });
+            let window = ui.menu_button("Window", |ui| window_menu(ui, &mut layout));
+            window_button = Some(window.response.rect);
             ui.menu_button("Add", |ui| add_menu(ui, &pose, &classes, &mut commands));
             ui.menu_button("Build", |ui| {
                 if ui.button("Bake Vertex Lighting").clicked() {
@@ -409,6 +410,14 @@ pub fn ui_menu_bar(
             });
         });
     });
+
+    if let (true, Some(button)) = (*forced_window_menu, window_button) {
+        let at = button.left_bottom() + egui::vec2(0.0, 2.0);
+        let shown = crate::viewport::forced_menu(ctx, "forced_window_menu", at, |ui| window_menu(ui, &mut layout));
+        if ctx.input(|i| i.pointer.any_pressed()) && !shown.response.hovered() {
+            *forced_window_menu = false;
+        }
+    }
 
     egui::TopBottomPanel::top("toolbar")
         .frame(
@@ -491,10 +500,10 @@ pub fn ui_menu_bar(
         )
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                let open = !state.bottom_hidden;
+                let open = layout.is_in_front(EditorTab::ContentBrowser);
                 let drawer = egui::RichText::new(format!("{}  Content Browser", icons::FOLDERS)).size(12.0);
-                if theme::toggle(ui, open, drawer, "Show or hide the panel (Ctrl+Space)").clicked() {
-                    state.bottom_hidden = open;
+                if theme::toggle(ui, open, drawer, "Show or hide the Content Browser (Ctrl+Space)").clicked() {
+                    layout.toggle(EditorTab::ContentBrowser);
                 }
                 ui.separator();
                 let (dot, label) = if playing {
@@ -536,74 +545,30 @@ pub fn ui_menu_bar(
 }
 
 // ---------------------------------------------------------------------------
-// Bottom panel: Content Browser + Sequencer
+// Content Browser and Sequencer tabs
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
-pub fn ui_bottom_panel(
-    mut contexts: EguiContexts,
+pub fn ui_content_browser(
+    InMut(ui): InMut<egui::Ui>,
     mut state: ResMut<EditorState>,
     mut commands: Commands,
     mut thumbs: ResMut<Thumbnails>,
     images: Res<Assets<Image>>,
     mut active: ResMut<ActiveSequence>,
-    named: Query<(&Name, &Transform)>,
     mode: Res<State<EngineMode>>,
 ) {
-    let Some(ctx) = contexts.try_ctx_mut() else {
-        return; // window closed / not ready
-    };
-    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)) {
-        state.bottom_hidden = !state.bottom_hidden;
-    }
-    if state.bottom_hidden {
-        state.content.lose_keys();
-    }
-    egui::TopBottomPanel::bottom("bottom_panel")
-        .resizable(true)
-        .default_height(290.0)
-        .min_height(140.0)
-        .show_animated(ctx, !state.bottom_hidden, |ui| {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (tab, icon, name) in [
-                    (BottomTab::Content, icons::FOLDERS, "Content Browser"),
-                    (BottomTab::Sequencer, icons::FILM_STRIP, "Sequencer"),
-                ] {
-                    let on = state.bottom_tab == tab;
-                    if theme::toggle(ui, on, format!("{icon}  {name}"), "").clicked() {
-                        state.bottom_tab = tab;
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::icon_button(ui, icons::CARET_DOWN, "Hide (Ctrl+Space)").clicked() {
-                        state.bottom_hidden = true;
-                    }
-                });
-            });
-            ui.separator();
-            let tab = state.bottom_tab;
-            if tab != BottomTab::Content {
-                state.content.lose_keys();
-            }
-            match tab {
-                BottomTab::Content => {
-                    content_browser(
-                        ui,
-                        &mut state,
-                        &mut commands,
-                        &mut active,
-                        (&mut thumbs, &images),
-                        *mode.get() == EngineMode::Editing,
-                    );
-                }
-                BottomTab::Sequencer => {
-                    let selected = state.selected.main();
-                    sequencer(ui, &mut active, selected, &named, &mut state.status);
-                }
-            }
-        });
+    let editing = *mode.get() == EngineMode::Editing;
+    content_browser(ui, &mut state, &mut commands, &mut active, (&mut thumbs, &images), editing);
+}
+
+pub fn ui_sequencer(
+    InMut(ui): InMut<egui::Ui>,
+    mut state: ResMut<EditorState>,
+    mut active: ResMut<ActiveSequence>,
+    named: Query<(&Name, &Transform)>,
+) {
+    let selected = state.selected.main();
+    sequencer(ui, &mut active, selected, &named, &mut state.status);
 }
 
 fn sequencer(
@@ -778,7 +743,7 @@ fn sequencer(
 
 #[allow(clippy::too_many_arguments)]
 pub fn ui_viewport(
-    mut contexts: EguiContexts,
+    InMut(ui): InMut<egui::Ui>,
     mut state: ResMut<EditorState>,
     texture: Res<ViewportTexture>,
     target: Res<Ps2RenderTarget>,
@@ -795,13 +760,10 @@ pub fn ui_viewport(
     mut box_start: Local<Option<egui::Pos2>>,
     mut picture_cursor: ResMut<ps2_engine::widget::PictureCursor>,
 ) {
-    let Some(ctx) = contexts.try_ctx_mut() else {
-        return; // window closed / not ready
-    };
     let editing = *mode.get() == EngineMode::Editing;
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(theme::BG_DARKEST))
-        .show(ctx, |ui| {
+        .show_inside(ui, |ui| {
             let (rect, _response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
             // The picture fills the viewport, drawn at its size in real pixels
             // (as Unreal's), so it's sharp; `viewport::fit_picture` sizes it.

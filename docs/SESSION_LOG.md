@@ -5,6 +5,68 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 54, editor layout as Unreal's, part 1 of 5 (roadmap item 17)
+
+**Done**
+- Item 17 split into 5 parts in EDITOR.md 1 (tabs and Window menu; Content Drawer;
+  menu bar; main toolbar; status bar and toasts), with what Unreal 5.8 does as far
+  as known. Part 1 done.
+- Docking with `egui_dock` 0.16 (MIT; the release for egui 0.31, which bevy_egui 0.34
+  uses; no Bevy or egui upgrade), recorded in EDITOR.md and the editor's Cargo.toml.
+- New `crates/editor/src/layout.rs`: the panels are tabs (Viewport 1, Outliner,
+  Details, World Settings, Content Browser 1, Sequencer) that drag, dock, float and
+  close (right-click: Close Tab / Undock, set each frame so an old saved layout
+  can't bring back egui_dock's "Eject", which is F8 in Unreal). Unreal's default layout: viewport left, Outliner
+  top right, Details below with World Settings as a tab beside it; Content Browser and
+  Sequencer under the viewport until part 2's drawer. **Window** lists every tab and
+  opens it where it was (its old stack, else split off beside what it was next to at
+  the same size, else its own window, as Unreal's); **Window > Load Layout > Default
+  Editor Layout**. The layout is the user's, saved to `.editor/EditorLayout.ron` (like
+  `EditorLayout.ini`, gitignored) when it changes and restored at start; a broken
+  file or one with a tab twice falls back to the default.
+- Each panel's system now draws into its tab's `Ui` (`InMut<egui::Ui>`, run by the
+  dock with `run_system_cached_with`): outliner, viewport and its toolbar, Content
+  Browser and Sequencer split into two tabs; Details split into `details_tab` and
+  `world_settings_tab` (Details with nothing selected says "Select an object to view
+  details.", as Unreal's). Panels lost their own title rows (the tab names them).
+  Ctrl+Space and the status bar button show or hide the Content Browser tab; opening a
+  sequence or baking a clip brings the Sequencer tab to the front (`open_tab`).
+- A viewport tab that isn't drawn (closed, or behind another tab) lets go of the
+  game's mouse (`PictureCursor::At(None)`), so a click in another panel while playing
+  can't press a game widget; Details leaves out selected objects that no longer exist
+  (after the reviewer's findings).
+- Screenshot flags `--window-menu`, `--float-tab`, `--close-tab`; screenshot runs use
+  the default layout and save none.
+- Tests (Windows `cargo.exe` from WSL): editor 68 (12 new in `layout`: default layout,
+  close/open back in its stack, back beside its neighbours at the same size, floating
+  when its place is gone, open brings to front, float and Load Layout, Ctrl+Space
+  toggle, saved and restored incl. broken/doubled files, tabs by name, the Window menu
+  listing every tab and opening a closed one by a click, a hidden viewport letting go
+  of the mouse, the tab menu's words even from an old file), engine 158, manual 6,
+  test_level 35, all passing.
+
+**Checked by eye** (`screenshots/`): `item17p1-default.png` (the default layout, tab
+looks, Details' empty message), `item17p1-window-menu.png` (the Window menu open),
+`item17p1-float.png` (World Settings floated over the viewport, Sequencer closed,
+Details of the Sofa), `item17p1-play.png` (Play in the viewport tab, the VHS overlay).
+Compared with UE5's default layout from memory: same places; our viewport shows its
+tab (Unreal hides that tab well, noted in EDITOR.md) and the Content Browser is
+docked until part 2. The renamed right-click menu wasn't shot (it needs a right-click).
+
+**Unverified**
+- By hand: dragging tabs to dock and float, the drop targets, closing with the X, the
+  right-click menu, Ctrl+Space, the layout restored after a restart with a real mouse;
+  the viewport's clicks, gizmo and drag-in from a floated Content Browser.
+- Unreal's exact tab right-click menu and Window menu wording beyond the Level Editor
+  list are from memory; egui's submenu arrow isn't drawn on Load Layout (as File >
+  Open Level).
+- Not committed; `.claude/` left alone.
+
+**Next**
+- Item 17 part 2: the Content Drawer.
+
+---
+
 ## 2026-12-14: Session 53, widgets from code, part 5 of 5 (roadmap item 16 done)
 
 **Done**

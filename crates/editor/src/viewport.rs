@@ -21,6 +21,7 @@ use bevy::{
 };
 use bevy_egui::{egui, EguiContexts};
 use bevy::window::{Monitor, PrimaryMonitor};
+use bevy::ecs::system::InMut;
 use ps2_engine::{
     prelude::*,
     settings::{ScreenSettings, UserSettings, WindowMode},
@@ -782,7 +783,7 @@ fn screen_percentage_menu(ui: &mut egui::Ui, edited: &mut ViewportSettings, game
 
 /// A menu shown open without a click, for screenshots (`--viewport-menu
 /// options` or `screen-percentage`), drawn as egui draws a menu.
-fn forced_menu<R>(ctx: &egui::Context, id: &str, at: egui::Pos2, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+pub(crate) fn forced_menu<R>(ctx: &egui::Context, id: &str, at: egui::Pos2, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
     egui::Area::new(egui::Id::new(id))
         .kind(egui::UiKind::Menu)
         .order(egui::Order::Foreground)
@@ -841,7 +842,7 @@ fn snap_group(
 
 #[allow(clippy::too_many_arguments)]
 pub fn ui_viewport_toolbar(
-    mut contexts: EguiContexts,
+    InMut(ui): InMut<egui::Ui>,
     mut state: ResMut<EditorState>,
     mut settings: ResMut<ViewportSettings>,
     mut gizmo: ResMut<GizmoSettings>,
@@ -851,7 +852,7 @@ pub fn ui_viewport_toolbar(
     // `--viewport-menu`: a menu shown open until a click.
     mut forced: Local<Option<Option<String>>>,
 ) {
-    let Some(ctx) = contexts.try_ctx_mut() else { return };
+    let ctx = &ui.ctx().clone();
     let playing = *mode.get() == EngineMode::Playing;
     // Changed only when something is picked, so it's saved only then.
     let mut edited = settings.clone();
@@ -868,7 +869,7 @@ pub fn ui_viewport_toolbar(
 
     egui::TopBottomPanel::top("viewport_toolbar")
         .frame(egui::Frame::default().fill(theme::BG_BAR).inner_margin(egui::Margin::symmetric(6, 3)))
-        .show(ctx, |ui| {
+        .show_inside(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 let options = ui.menu_button(egui::RichText::new(icons::LIST).size(15.0), |ui| {
