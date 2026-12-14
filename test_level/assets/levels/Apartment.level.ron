@@ -2341,28 +2341,6 @@
             tags: ["Keypad"],
         ),
         (
-            name: "Camcorder",
-            folder: "Events",
-            transform: (
-                translation: (0.0, 0.0, 0.0),
-                rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.0, 1.0, 1.0),
-            ),
-            kind: Empty,
-            static_geometry: false,
-            blob_shadow: None,
-            orbit: None,
-            flicker: false,
-            physics: None,
-            footsteps: "",
-            actor: Some((
-                class: "Camcorder",
-                fields: {
-                    "start": "03:14:07",
-                },
-            )),
-        ),
-        (
             name: "Screen Options",
             folder: "Events",
             transform: (
