@@ -207,7 +207,7 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | Details → Material | colour, see-through, texture, tiling, glow. Or drag a texture from the Content Browser onto the object |
 | Details → Shape | size and kind of a shape |
 | Outliner | Everything in the level, in folders. Folder button or right-click: new folder; drag things in. F2 or double-click renames. **⋮ > Sort loose objects** files the rest by kind |
-| Content Browser | Ctrl+Space shows or hides its tab. Drag a model, prefab, sound or video into the level, or double-click it (sounds play). Right-click to rename, move or place animated. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
+| Content Browser | Ctrl+Space (or the status bar's Content Drawer) shows and hides it: the Content Drawer slides up, a click elsewhere puts it away (or, with **Auto-hide**, moving the mouse off it); drag its top or right edge to size it; **Dock in Layout** keeps it as a tab, which Ctrl+Space then hides and shows. Drag a model, prefab, sound or video into the level, or double-click it (sounds play). Right-click to rename, move or place animated. Levels that use a moved asset are corrected, which Windows Explorer doesn't do |
 | Prefabs | Right-click an object or folder in the Outliner > **Save as asset**. It goes into the folder the Content Browser shows, with all settings, lights and sounds. Placing it makes a copy |
 | **+ Add** | shapes, physics things, lights, sky and weather (volumetric clouds, rain, snow, mist), effects (smoke, fire, sparks, dust), sound, characters, gameplay |
 | Click / Alt+click | select object / exact mesh |

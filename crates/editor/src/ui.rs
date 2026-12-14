@@ -500,10 +500,13 @@ pub fn ui_menu_bar(
         )
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                let open = layout.is_in_front(EditorTab::ContentBrowser);
-                let drawer = egui::RichText::new(format!("{}  Content Browser", icons::FOLDERS)).size(12.0);
-                if theme::toggle(ui, open, drawer, "Show or hide the Content Browser (Ctrl+Space)").clicked() {
-                    layout.toggle(EditorTab::ContentBrowser);
+                // Unreal's Content Drawer button.
+                let open = layout.is_drawer_open();
+                let drawer = egui::RichText::new(format!("{}  Content Drawer", icons::FOLDERS)).size(12.0);
+                let button = theme::toggle(ui, open, drawer, "Open the Content Drawer (Ctrl+Space)");
+                layout.set_drawer_button(button.rect);
+                if button.clicked() {
+                    layout.content_drawer();
                 }
                 ui.separator();
                 let (dot, label) = if playing {
@@ -741,6 +744,25 @@ fn sequencer(
 // Viewport
 // ---------------------------------------------------------------------------
 
+/// Where an asset dragged from the Content Browser would land in the viewport
+/// drawn by `ui` in `image_rect`: the pointer, if it's over the picture and the
+/// viewport itself is what's there (not the Content Drawer, a floating tab or a
+/// menu over it, which take their own drops).
+fn drop_point(ui: &egui::Ui, image_rect: egui::Rect) -> Option<egui::Pos2> {
+    let pos = ui.ctx().pointer_interact_pos()?;
+    (image_rect.contains(pos) && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())).then_some(pos)
+}
+
+/// The asset let go over the viewport this frame, and where: taken, so
+/// nothing else gets it.
+fn take_drop(ui: &egui::Ui, image_rect: egui::Rect) -> Option<(String, egui::Pos2)> {
+    let pos = drop_point(ui, image_rect)?;
+    if !ui.input(|i| i.pointer.any_released()) {
+        return None;
+    }
+    egui::DragAndDrop::take_payload::<DraggedAsset>(ui.ctx()).map(|asset| (asset.0.clone(), pos))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn ui_viewport(
     InMut(ui): InMut<egui::Ui>,
@@ -833,18 +855,16 @@ pub fn ui_viewport(
             }
             // Something from the Content Browser.
             if egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(ui.ctx()) {
-                if let Some(pos) = ui.ctx().pointer_interact_pos().filter(|p| image_rect.contains(*p)) {
+                if let Some(pos) = drop_point(ui, image_rect) {
                     theme::drop_mark(ui, image_rect);
                     if let Some(asset) = egui::DragAndDrop::payload::<DraggedAsset>(ui.ctx()) {
                         let (path, pixel) = (asset.0.clone(), Some(on_target(pos)));
                         state.dragged_in = Some(Placing { path, pixel, animated: false });
                     }
-                    if ui.input(|i| i.pointer.any_released()) {
-                        if let Some(asset) = egui::DragAndDrop::take_payload::<DraggedAsset>(ui.ctx()) {
-                            let (path, pixel) = (asset.0.clone(), Some(on_target(pos)));
-                            state.placing = Some(Placing { path, pixel, animated: false });
-                        }
-                    }
+                }
+                if let Some((path, pos)) = take_drop(ui, image_rect) {
+                    let pixel = Some(on_target(pos));
+                    state.placing = Some(Placing { path, pixel, animated: false });
                 }
                 return;
             }
@@ -893,4 +913,63 @@ pub fn ui_viewport(
                 state.pending_pick = Some(on_target(start));
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A viewport filling the window, the Content Drawer over its bottom half
+    /// with a folder tile that takes dropped assets; an asset dragged from it
+    /// and let go over the drawer, then over the viewport.
+    #[test]
+    fn an_asset_dropped_on_the_drawer_goes_to_its_folder_not_into_the_level() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let drawer = egui::Rect::from_min_max(egui::pos2(0.0, 300.0), egui::pos2(800.0, 600.0));
+        let mut time = 0.0;
+        // What the viewport placed, and what the folder tile got.
+        let mut frame = |events: Vec<egui::Event>, drag: bool| {
+            time += 0.02;
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() };
+            let (mut placed, mut moved) = (None, None);
+            let _ = ctx.run(input, |ctx| {
+                if drag {
+                    egui::DragAndDrop::set_payload(ctx, DraggedAsset("Meshes/sofa.glb".into()));
+                }
+                egui::CentralPanel::default().show(ctx, |ui| placed = take_drop(ui, ui.max_rect()));
+                egui::Area::new("drawer".into())
+                    .order(egui::Order::Middle)
+                    .fixed_pos(drawer.min)
+                    .show(ctx, |ui| {
+                        ui.set_min_size(drawer.size());
+                        let tile = ui.allocate_rect(drawer, egui::Sense::hover());
+                        moved = tile.dnd_release_payload::<DraggedAsset>().map(|a| a.0.clone());
+                    });
+            });
+            (placed, moved)
+        };
+        let at = |x: f32, y: f32| egui::pos2(x, y);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let over_drawer = at(400.0, 450.0);
+        frame(vec![], false);
+        frame(vec![egui::Event::PointerMoved(over_drawer), button(over_drawer, true)], true);
+        frame(vec![egui::Event::PointerMoved(over_drawer + egui::vec2(5.0, 0.0))], false);
+        let (placed, moved) = frame(vec![button(over_drawer, false)], false);
+        assert_eq!(placed, None, "nothing placed in the level");
+        assert_eq!(moved.as_deref(), Some("Meshes/sofa.glb"), "the folder got it");
+
+        // Over the viewport, it's placed.
+        let over_viewport = at(400.0, 150.0);
+        frame(vec![egui::Event::PointerMoved(over_viewport), button(over_viewport, true)], true);
+        frame(vec![egui::Event::PointerMoved(over_viewport + egui::vec2(5.0, 0.0))], false);
+        let (placed, moved) = frame(vec![button(over_viewport, false)], false);
+        assert_eq!(placed.map(|(path, _)| path).as_deref(), Some("Meshes/sofa.glb"));
+        assert_eq!(moved, None);
+    }
 }

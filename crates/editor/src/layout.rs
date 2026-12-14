@@ -71,13 +71,6 @@ impl EditorTab {
         }
     }
 
-    fn shortcut(self) -> &'static str {
-        match self {
-            Self::ContentBrowser => "Ctrl+Space",
-            _ => "",
-        }
-    }
-
     /// The tab named `name`: its title ("World Settings", "Viewport 1"), or that
     /// without spaces or the number ("Viewport", "contentbrowser"), any case.
     pub fn from_name(name: &str) -> Option<Self> {
@@ -116,6 +109,8 @@ enum Home {
     /// Split off beside the stacks holding these, on `side`; `fraction` is the
     /// share of the left or top part, as it was.
     Beside { tabs: Vec<EditorTab>, side: Side, fraction: f32 },
+    /// Alone in a window of its own, here on the screen (if it was drawn).
+    Floating { rect: Option<egui::Rect> },
 }
 
 /// Where a floated tab's window appears when nothing says where.
@@ -129,22 +124,69 @@ pub struct EditorLayout {
     /// For each tab, where it was last: where the Window menu opens it again.
     #[serde(default)]
     homes: BTreeMap<EditorTab, Home>,
+    /// The Content Drawer is up. Never saved: it closes when it loses focus.
+    #[serde(skip)]
+    drawer: bool,
+    /// Where the status bar's Content Drawer button is (a click there isn't a
+    /// click outside the drawer).
+    #[serde(skip)]
+    drawer_button: Option<egui::Rect>,
+    /// When the mouse left the drawer (auto-hide waits a moment).
+    #[serde(skip)]
+    away_since: Option<f64>,
+    /// The docked Content Browser was hidden with Ctrl+Space: it comes back in
+    /// its place with the next one.
+    #[serde(default)]
+    browser_hidden: bool,
+    /// The user's drawer settings, kept with the layout.
+    #[serde(default)]
+    pub drawer_settings: DrawerSettings,
+}
+
+/// How the user likes the Content Drawer (saved in their layout file).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DrawerSettings {
+    /// Down as soon as the mouse leaves it (after [`AUTO_HIDE_GRACE`]).
+    pub auto_hide: bool,
+    /// Its size in points, if the user dragged its edges; else the default.
+    pub height: Option<f32>,
+    pub width: Option<f32>,
 }
 
 impl Default for EditorLayout {
-    /// Unreal's default layout: the viewport filling the left, the Outliner top
-    /// right, Details below it with World Settings as a tab beside it; the
-    /// Content Browser and Sequencer as tabs under the viewport.
+    /// Unreal 5's default layout: the viewport filling the left, the Outliner
+    /// top right, Details below it with World Settings as a tab beside it. The
+    /// Content Browser is the Content Drawer (Ctrl+Space) until docked; the
+    /// Sequencer opens under the viewport when a sequence is opened.
     fn default() -> Self {
         let mut dock = DockState::new(vec![EditorTab::Viewport]);
         let tree = dock.main_surface_mut();
-        let [viewport, right] = tree.split_right(NodeIndex::root(), 0.78, vec![EditorTab::Outliner]);
+        let [_, right] = tree.split_right(NodeIndex::root(), 0.78, vec![EditorTab::Outliner]);
         tree.split_below(right, 0.38, vec![EditorTab::Details, EditorTab::WorldSettings]);
-        tree.split_below(viewport, 0.7, vec![EditorTab::ContentBrowser, EditorTab::Sequencer]);
         // Nothing is focused until clicked.
-        let mut layout = Self { dock, homes: BTreeMap::new() };
+        let mut layout = Self {
+            dock,
+            homes: BTreeMap::new(),
+            drawer: false,
+            drawer_button: None,
+            away_since: None,
+            browser_hidden: false,
+            drawer_settings: DrawerSettings::default(),
+        };
         layout.remember_homes();
         layout
+    }
+}
+
+/// Where a tab goes that has never been open and isn't in the default layout:
+/// the Content Browser and Sequencer in one stack under the viewport, as
+/// Unreal docks them.
+fn first_homes(tab: EditorTab) -> Vec<Home> {
+    let under_viewport = Home::Beside { tabs: vec![EditorTab::Viewport], side: Side::Below, fraction: 0.7 };
+    match tab {
+        EditorTab::ContentBrowser => vec![Home::With(vec![EditorTab::Sequencer]), under_viewport],
+        EditorTab::Sequencer => vec![Home::With(vec![EditorTab::ContentBrowser]), under_viewport],
+        _ => Vec::new(),
     }
 }
 
@@ -189,6 +231,7 @@ impl EditorLayout {
     }
 
     /// Whether `tab` is shown: open and the one in front in its stack.
+    #[cfg(test)]
     pub fn is_in_front(&self, tab: EditorTab) -> bool {
         let Some((surface, node, index)) = self.dock.find_tab(&tab) else { return false };
         match &self.dock[surface][node] {
@@ -217,14 +260,26 @@ impl EditorLayout {
             self.bring_to_front(surface, node, index);
             return;
         }
-        let home = self.homes.get(&tab).cloned().or_else(|| Self::default().homes.get(&tab).cloned());
-        let placed = match home {
-            Some(Home::With(tabs)) => self.put_with(tab, &tabs),
-            Some(Home::Beside { tabs, side, fraction }) => self.put_beside(tab, &tabs, side, fraction),
-            None => false,
-        };
-        if placed {
-            return;
+        if tab == EditorTab::ContentBrowser {
+            self.drawer = false; // docked now
+            self.browser_hidden = false;
+        }
+        let remembered = self.homes.get(&tab).cloned().or_else(|| Self::default().homes.get(&tab).cloned());
+        for home in remembered.into_iter().chain(first_homes(tab)) {
+            let placed = match home {
+                Home::With(tabs) => self.put_with(tab, &tabs),
+                Home::Beside { tabs, side, fraction } => self.put_beside(tab, &tabs, side, fraction),
+                Home::Floating { rect } => {
+                    match rect {
+                        Some(rect) => self.float_in(tab, rect),
+                        None => self.float_new(tab, FLOAT_AT),
+                    }
+                    true
+                }
+            };
+            if placed {
+                return;
+            }
         }
         if self.dock.main_surface().is_empty() {
             self.dock.push_to_first_leaf(tab);
@@ -241,14 +296,58 @@ impl EditorLayout {
         }
     }
 
-    /// Closes `tab` if it's in front, else shows it (Ctrl+Space for the
-    /// Content Browser).
-    pub fn toggle(&mut self, tab: EditorTab) {
-        if self.is_in_front(tab) {
-            self.close(tab);
+    /// Whether the Content Drawer is up (never while the Content Browser is docked).
+    pub fn is_drawer_open(&self) -> bool {
+        self.drawer && self.dock.find_tab(&EditorTab::ContentBrowser).is_none()
+    }
+
+    /// Ctrl+Space and the status bar's Content Drawer button (the user's
+    /// choice): the Content Browser shown or hidden, every time. Docked, its tab
+    /// is hidden and comes back in its place; else the drawer goes up or down.
+    pub fn content_drawer(&mut self) {
+        if self.dock.find_tab(&EditorTab::ContentBrowser).is_some() {
+            self.close(EditorTab::ContentBrowser);
+            self.browser_hidden = true;
+        } else if self.browser_hidden {
+            self.open(EditorTab::ContentBrowser);
         } else {
-            self.open(tab);
+            self.drawer = !self.drawer;
+            self.away_since = None;
         }
+    }
+
+    /// Window > Load Layout > Default Editor Layout: the tabs as Unreal's
+    /// default; the user's drawer settings stay.
+    pub fn reset(&mut self) {
+        let settings = self.drawer_settings;
+        *self = Self::default();
+        self.drawer_settings = settings;
+    }
+
+    /// Shows the Content Browser, wherever it is: its tab if docked (or hidden
+    /// with Ctrl+Space), else the drawer.
+    pub fn show_content_browser(&mut self) {
+        if self.dock.find_tab(&EditorTab::ContentBrowser).is_some() || self.browser_hidden {
+            self.open(EditorTab::ContentBrowser);
+        } else {
+            self.drawer = true;
+        }
+    }
+
+    pub fn close_drawer(&mut self) {
+        self.drawer = false;
+        self.away_since = None;
+    }
+
+    /// The drawer's Dock in Layout: the Content Browser becomes a tab (under
+    /// the viewport, or where it was docked last).
+    pub fn dock_drawer(&mut self) {
+        self.open(EditorTab::ContentBrowser);
+    }
+
+    /// Where the status bar drew the Content Drawer button this frame.
+    pub fn set_drawer_button(&mut self, rect: egui::Rect) {
+        self.drawer_button = Some(rect);
     }
 
     /// Moves `tab` into a window of its own (as dragging it out of its stack).
@@ -261,6 +360,14 @@ impl EditorLayout {
             self.dock.remove_tab(found);
         }
         self.float_new(tab, FLOAT_AT);
+    }
+
+    /// A window of its own for `tab`, exactly at `rect` (where it was).
+    fn float_in(&mut self, tab: EditorTab, rect: egui::Rect) {
+        let surface = self.dock.add_window(vec![tab]);
+        if let Some(window) = self.dock.get_window_state_mut(surface) {
+            window.set_position(rect.min).set_size(rect.size());
+        }
     }
 
     fn float_new(&mut self, tab: EditorTab, at: egui::Pos2) {
@@ -312,6 +419,11 @@ impl EditorLayout {
         let mut found = Vec::new();
         for surface in self.dock.iter_surfaces() {
             let Some(tree) = surface.node_tree() else { continue };
+            // A window's place on the screen, once it has been drawn.
+            let window = match surface {
+                egui_dock::Surface::Window(_, state) => Some(Some(state.rect()).filter(|r| r.is_positive())),
+                _ => None,
+            };
             for (i, node) in tree.iter().enumerate() {
                 let Some(tabs) = node.tabs() else { continue };
                 for tab in tabs {
@@ -320,6 +432,8 @@ impl EditorLayout {
                         found.push((*tab, Home::With(others)));
                     } else if let Some(home) = beside_home(tree, NodeIndex(i)) {
                         found.push((*tab, home));
+                    } else if let Some(rect) = window {
+                        found.push((*tab, Home::Floating { rect }));
                     }
                 }
             }
@@ -370,7 +484,7 @@ pub fn window_menu(ui: &mut egui::Ui, layout: &mut EditorLayout) {
     ui.set_min_width(230.0);
     heading(ui, "LEVEL EDITOR");
     for tab in EditorTab::ALL {
-        if theme::menu_row(ui, tab.icon(), tab.title(), tab.shortcut(), true).clicked() {
+        if theme::menu_row(ui, tab.icon(), tab.title(), "", true).clicked() {
             layout.open(tab);
         }
     }
@@ -378,7 +492,7 @@ pub fn window_menu(ui: &mut egui::Ui, layout: &mut EditorLayout) {
     heading(ui, "LAYOUT");
     ui.menu_button(format!("{}   Load Layout", icons::LAYOUT), |ui| {
         if theme::menu_row(ui, "", "Default Editor Layout", "", true).clicked() {
-            *layout = EditorLayout::default();
+            layout.reset();
         }
     });
 }
@@ -402,18 +516,26 @@ pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
         state.selected.set(alive);
     }
     let asked = state.open_tab.take();
+    let reveal = state.content.take_show_request();
     state.viewport_hovered = false;
 
     world.resource_scope(|world, mut layout: Mut<EditorLayout>| {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)) {
-            layout.toggle(EditorTab::ContentBrowser);
+            layout.content_drawer();
         }
         if let Some(tab) = asked {
             layout.open(tab);
         }
+        // A file just made (Save as asset, Duplicate): shown, as Unreal syncs
+        // the Content Browser to it.
+        if reveal {
+            layout.show_content_browser();
+        }
         layout.remember_homes();
         // Our words, set each frame: a saved layout carries egui_dock's own.
         set_tab_menu_words(&mut layout.bypass_change_detection().dock);
+        // Between the toolbar and the status bar: where the drawer slides up.
+        let area = ctx.available_rect();
         let mut tabs = Tabs { world, shown: Vec::new() };
         DockArea::new(&mut layout.bypass_change_detection().dock)
             .id(egui::Id::new("editor_dock"))
@@ -424,7 +546,10 @@ pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
             .show_leaf_close_all_buttons(false)
             .show_leaf_collapse_buttons(false)
             .show(&ctx, &mut tabs);
-        let shown = tabs.shown;
+        let mut shown = tabs.shown;
+        if content_drawer(&ctx, world, &mut layout, area) {
+            shown.push(EditorTab::ContentBrowser);
+        }
         after_tabs(world, &shown);
     });
 }
@@ -507,6 +632,231 @@ impl TabViewer for Tabs<'_> {
             style
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// The Content Drawer
+// ---------------------------------------------------------------------------
+
+/// How much of the space between the toolbar and the status bar the drawer
+/// takes until the user drags its edges.
+const DRAWER_SHARE: f32 = 0.42;
+/// The smallest the drawer can be dragged to.
+const DRAWER_MIN: egui::Vec2 = egui::vec2(420.0, 160.0);
+/// How long the mouse may be away before an auto-hiding drawer goes down, and
+/// how far past its edges still counts as on it (so crossing an edge doesn't
+/// make it flicker).
+const AUTO_HIDE_GRACE: f64 = 0.35;
+const AUTO_HIDE_MARGIN: f32 = 16.0;
+/// How thick the edges that resize it are.
+const EDGE: f32 = 6.0;
+
+/// The drawer's size in `area` (between the toolbar and the status bar): the
+/// user's, else the default; never smaller than [`DRAWER_MIN`] nor bigger than
+/// `area`, so it stays on screen when the window shrinks.
+fn drawer_size(area: egui::Rect, settings: &DrawerSettings) -> egui::Vec2 {
+    let wanted = egui::vec2(
+        settings.width.unwrap_or(area.width()),
+        settings.height.unwrap_or(area.height() * DRAWER_SHARE),
+    );
+    let max = area.size();
+    egui::vec2(wanted.x.max(DRAWER_MIN.x).min(max.x), wanted.y.max(DRAWER_MIN.y).min(max.y))
+}
+
+/// Where the drawer is when `shown` (0 down, 1 up) of it has slid up out of
+/// the status bar: from the left of `area` (where the Content Drawer button
+/// is), its bottom on the status bar.
+fn drawer_rect(area: egui::Rect, settings: &DrawerSettings, shown: f32) -> egui::Rect {
+    let size = drawer_size(area, settings);
+    let top = area.bottom() - size.y * shown.clamp(0.0, 1.0);
+    egui::Rect::from_min_size(egui::pos2(area.left(), top), size)
+}
+
+/// The part of the drawer that's drawn, and the only part that takes clicks:
+/// what has slid up above the status bar.
+fn drawer_shown_rect(area: egui::Rect, settings: &DrawerSettings, shown: f32) -> egui::Rect {
+    drawer_rect(area, settings, shown).intersect(area)
+}
+
+/// The drawer's size after its top edge (`top`) or right edge was dragged by `delta`.
+fn resized(area: egui::Rect, settings: &DrawerSettings, top: bool, delta: egui::Vec2) -> DrawerSettings {
+    let size = drawer_size(area, settings);
+    let mut new = *settings;
+    if top {
+        new.height = Some(size.y - delta.y);
+    } else {
+        new.width = Some(size.x + delta.x);
+    }
+    let size = drawer_size(area, &new);
+    new.height = new.height.map(|_| size.y);
+    new.width = new.width.map(|_| size.x);
+    new
+}
+
+/// Whether a press at `at` takes the focus away from the drawer at `drawer`:
+/// a press anywhere else (the panels, a floating tab's window, the rest of the
+/// status bar), but not on the Content Drawer button (it closes the drawer
+/// itself) or on the menus and windows over everything (Foreground: the
+/// drawer's own right-click menus, Rename, Delete Assets).
+fn press_closes_drawer(at: egui::Pos2, drawer: egui::Rect, button: Option<egui::Rect>, layer: Option<egui::LayerId>) -> bool {
+    let over_menu = layer.is_some_and(|l| matches!(l.order, egui::Order::Foreground | egui::Order::Tooltip));
+    !over_menu && !drawer.contains(at) && !button.is_some_and(|b| b.contains(at))
+}
+
+/// What keeps an auto-hiding drawer up: the mouse on it, and what it's doing
+/// even when the mouse has gone (typing in its search box, its Rename or Delete
+/// Assets window, dragging its edge or an asset out of it).
+#[derive(Clone, Copy, Debug, Default)]
+struct DrawerUse {
+    /// The mouse on it or near its edges, or not over the window at all.
+    mouse_near: bool,
+    /// The mouse on a menu or window over everything (its own right-click menu).
+    over_menu: bool,
+    /// The keyboard is in it: a text box in it has the focus.
+    typing: bool,
+    /// Its Content Browser has a window open (Rename, New folder, Delete Assets).
+    window_open: bool,
+    resizing: bool,
+    /// An asset dragged out of it (which puts it down by itself).
+    dragging: bool,
+}
+
+impl DrawerUse {
+    fn in_use(&self) -> bool {
+        self.mouse_near || self.over_menu || self.typing || self.window_open || self.resizing || self.dragging
+    }
+}
+
+/// Whether the widget with the keyboard focus is on `layer`.
+fn keys_on_layer(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+    let focused = ctx.memory(|m| m.focused());
+    focused.and_then(|id| ctx.read_response(id)).is_some_and(|r| r.layer_id == layer)
+}
+
+/// Auto-hide, one frame: `away_since` is when the drawer stopped being used
+/// (see [`DrawerUse`]), kept while it stays unused; true when that's long
+/// enough for it to go down.
+fn auto_hide(away_since: &mut Option<f64>, now: f64, on_it: bool) -> bool {
+    if on_it {
+        *away_since = None;
+        return false;
+    }
+    let since = *away_since.get_or_insert(now);
+    now - since >= AUTO_HIDE_GRACE - 1e-6 // whatever rounding the clock's sum has
+}
+
+/// The Content Drawer, as Unreal 5's: the Content Browser sliding up over the
+/// bottom of the editor from the status bar, gone when something else is
+/// clicked or an asset is dragged out of it (to drop it in the level), with
+/// **Dock in Layout** to keep it as a tab. The user's choices on top: an
+/// Auto-hide box (down when the mouse leaves it), and edges to drag for its
+/// height and width. Whether it was drawn.
+fn content_drawer(ctx: &egui::Context, world: &mut World, layout: &mut EditorLayout, area: egui::Rect) -> bool {
+    let open = layout.is_drawer_open();
+    let shown = ctx.animate_bool_with_time(egui::Id::new("content_drawer_up"), open, 0.12);
+    if shown <= 0.0 {
+        layout.away_since = None;
+        return false;
+    }
+    let mut settings = layout.drawer_settings;
+    let full = drawer_rect(area, &settings, 1.0);
+    let rect = drawer_rect(area, &settings, shown);
+    let visible = drawer_shown_rect(area, &settings, shown);
+    let mut dock = false;
+    let mut resizing = false;
+    // Over the panels and floating tabs; under menus and the Content
+    // Browser's own windows (Foreground). Clickable only where it's drawn, and
+    // not at all while going down.
+    egui::Area::new(egui::Id::new("content_drawer"))
+        .order(egui::Order::Middle)
+        .fixed_pos(visible.min)
+        .constrain(false)
+        .interactable(open)
+        .show(ctx, |ui| {
+            ui.set_min_size(visible.size());
+            ui.set_max_size(visible.size());
+            ui.set_clip_rect(visible);
+            let painter = ui.painter();
+            painter.rect_filled(rect, 0.0, ui.visuals().panel_fill);
+            painter.hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0_f32, theme::BG_HOVER));
+            painter.vline(rect.right(), rect.y_range(), egui::Stroke::new(1.0_f32, theme::BG_HOVER));
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 6.0))));
+            inner.set_clip_rect(visible);
+            inner.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("{}  Content Drawer", icons::FOLDERS)).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let text = format!("{}  Dock in Layout", icons::SQUARES_FOUR);
+                    let hint = "Keep the Content Browser as a tab (Content Browser 1)";
+                    if ui.button(text).on_hover_text(hint).clicked() {
+                        dock = true;
+                    }
+                    ui.checkbox(&mut settings.auto_hide, "Auto-hide")
+                        .on_hover_text("Put the drawer away as soon as the mouse leaves it");
+                });
+            });
+            inner.separator();
+            run_panel!(world, &mut inner, crate::ui::ui_content_browser);
+
+            // Its top and right edges resize it.
+            for (top, edge, cursor) in [
+                (true, egui::Rect::from_x_y_ranges(rect.x_range(), rect.top()..=rect.top() + EDGE), egui::CursorIcon::ResizeVertical),
+                (false, egui::Rect::from_x_y_ranges(rect.right() - EDGE..=rect.right(), rect.y_range()), egui::CursorIcon::ResizeHorizontal),
+            ] {
+                if !open {
+                    break;
+                }
+                let response = ui.interact(edge, egui::Id::new(("content_drawer_edge", top)), egui::Sense::drag());
+                if response.hovered() || response.dragged() {
+                    ui.ctx().set_cursor_icon(cursor);
+                }
+                if response.dragged() {
+                    resizing = true;
+                    settings = resized(area, &settings, top, response.drag_delta());
+                }
+            }
+        });
+    if settings != layout.drawer_settings {
+        layout.drawer_settings = settings;
+    }
+    if dock {
+        layout.dock_drawer();
+    }
+    if !open {
+        return true; // sliding down
+    }
+    let pointer = ctx.input(|i| i.pointer.interact_pos());
+    let pressed = ctx.input(|i| i.pointer.any_pressed());
+    if let Some(at) = pointer.filter(|_| pressed) {
+        if press_closes_drawer(at, full, layout.drawer_button, ctx.layer_id_at(at)) {
+            layout.close_drawer();
+        }
+    }
+    // An asset dragged out of it: down, so it can be dropped in the viewport.
+    let dragging = egui::DragAndDrop::has_payload_of_type::<crate::content::DraggedAsset>(ctx);
+    let latest = ctx.pointer_latest_pos();
+    if dragging && latest.is_some_and(|p| !full.contains(p)) {
+        layout.close_drawer();
+    }
+    if layout.drawer_settings.auto_hide && layout.is_drawer_open() {
+        let near = full.expand(AUTO_HIDE_MARGIN);
+        let using = DrawerUse {
+            // No mouse over the window (switched to another program): left as it is.
+            mouse_near: latest.is_none_or(|p| near.contains(p)),
+            over_menu: latest
+                .and_then(|p| ctx.layer_id_at(p))
+                .is_some_and(|l| matches!(l.order, egui::Order::Foreground | egui::Order::Tooltip)),
+            typing: keys_on_layer(ctx, egui::LayerId::new(egui::Order::Middle, egui::Id::new("content_drawer"))),
+            window_open: world.resource::<EditorState>().content.has_window(),
+            resizing,
+            dragging,
+        };
+        let now = ctx.input(|i| i.time);
+        if auto_hide(&mut layout.away_since, now, using.in_use()) {
+            layout.close_drawer();
+        }
+        ctx.request_repaint(); // to notice the time running out
+    }
+    true
 }
 
 /// The tabs' look: dark gaps between panels, the tab in front the colour of
@@ -601,11 +951,15 @@ mod tests {
     #[test]
     fn default_layout_is_unreals() {
         let layout = EditorLayout::default();
-        for tab in EditorTab::ALL {
+        let docked = [EditorTab::Viewport, EditorTab::Outliner, EditorTab::Details, EditorTab::WorldSettings];
+        for tab in docked {
             assert!(layout.is_open(tab), "{tab:?} open");
             assert!(!layout.is_floating(tab), "{tab:?} docked");
         }
-        assert_eq!(layout.open_tabs().len(), EditorTab::ALL.len(), "each tab once");
+        assert_eq!(layout.open_tabs().len(), docked.len(), "each tab once");
+        // The Content Browser is the drawer, down; the Sequencer opens with a sequence.
+        assert!(!layout.is_open(EditorTab::ContentBrowser) && !layout.is_drawer_open());
+        assert!(!layout.is_open(EditorTab::Sequencer));
         // World Settings is a tab beside Details, Details in front.
         assert_eq!(layout.stack_of(EditorTab::Details), vec![EditorTab::Details, EditorTab::WorldSettings]);
         assert!(layout.is_in_front(EditorTab::Details));
@@ -619,8 +973,7 @@ mod tests {
         assert!(outliner.is_left() && matches!(tree[outliner.parent().unwrap()], Node::Vertical { .. }));
         let right = outliner.parent().unwrap();
         assert!(right.is_right() && matches!(tree[right.parent().unwrap()], Node::Horizontal { .. }));
-        assert!(!viewport.is_right(), "the viewport is on the left");
-        assert_eq!(layout.stack_of(EditorTab::ContentBrowser), vec![EditorTab::ContentBrowser, EditorTab::Sequencer]);
+        assert!(viewport.is_left() && viewport.parent() == Some(NodeIndex::root()), "the viewport fills the left");
     }
 
     #[test]
@@ -658,18 +1011,23 @@ mod tests {
     #[test]
     fn a_tab_with_nowhere_to_go_floats() {
         let mut layout = EditorLayout::default();
-        layout.close(EditorTab::ContentBrowser);
-        layout.close(EditorTab::Sequencer);
-        // Last alone under the viewport: back there, not floating.
+        // Never open before: under the viewport, as Unreal docks it.
         layout.open(EditorTab::Sequencer);
         assert!(layout.is_open(EditorTab::Sequencer));
         assert!(!layout.is_floating(EditorTab::Sequencer), "under the viewport again");
         let (_, sequencer) = where_is(&layout, EditorTab::Sequencer).unwrap();
         let (_, viewport) = where_is(&layout, EditorTab::Viewport).unwrap();
         assert_eq!(sequencer.parent(), viewport.parent());
+        // Closed and opened again: back there too.
+        layout.close(EditorTab::Sequencer);
+        layout.open(EditorTab::Sequencer);
+        let (_, sequencer) = where_is(&layout, EditorTab::Sequencer).unwrap();
+        assert_eq!(sequencer.parent(), where_is(&layout, EditorTab::Viewport).unwrap().1.parent());
         // With only a closed tab to go back to: a window of its own, as Unreal's.
         layout.close(EditorTab::Sequencer);
-        layout.homes.insert(EditorTab::Sequencer, Home::With(vec![EditorTab::ContentBrowser]));
+        layout.homes.insert(EditorTab::Sequencer, Home::With(vec![EditorTab::Outliner]));
+        layout.close(EditorTab::Outliner);
+        layout.dock.remove_tab(layout.dock.find_tab(&EditorTab::Viewport).unwrap());
         layout.open(EditorTab::Sequencer);
         assert!(layout.is_floating(EditorTab::Sequencer), "a window of its own");
     }
@@ -680,7 +1038,7 @@ mod tests {
         layout.open(EditorTab::WorldSettings);
         assert!(layout.is_in_front(EditorTab::WorldSettings));
         assert!(!layout.is_in_front(EditorTab::Details));
-        assert_eq!(layout.open_tabs().len(), EditorTab::ALL.len(), "not opened twice");
+        assert_eq!(layout.open_tabs().len(), 4, "not opened twice");
     }
 
     #[test]
@@ -701,21 +1059,257 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_space_toggles_the_content_browser() {
+    fn ctrl_space_opens_and_closes_the_content_drawer() {
         let mut layout = EditorLayout::default();
-        layout.toggle(EditorTab::ContentBrowser);
-        assert!(!layout.is_open(EditorTab::ContentBrowser));
-        layout.toggle(EditorTab::ContentBrowser);
+        layout.content_drawer();
+        assert!(layout.is_drawer_open());
+        assert!(!layout.is_open(EditorTab::ContentBrowser), "a drawer, not a tab");
+        layout.content_drawer();
+        assert!(!layout.is_drawer_open());
+        // Losing focus closes it; it's never saved open.
+        layout.content_drawer();
+        layout.close_drawer();
+        assert!(!layout.is_drawer_open());
+        layout.content_drawer();
+        let back = EditorLayout::from_ron(&layout.to_ron()).unwrap();
+        assert!(!back.is_drawer_open());
+    }
+
+    #[test]
+    fn dock_in_layout_makes_the_drawer_a_tab() {
+        let mut layout = EditorLayout::default();
+        layout.content_drawer();
+        layout.dock_drawer();
+        assert!(!layout.is_drawer_open());
         assert!(layout.is_in_front(EditorTab::ContentBrowser));
-        // Behind the Sequencer it comes to the front rather than closing.
+        assert!(!layout.is_floating(EditorTab::ContentBrowser));
+        // Under the viewport, as Unreal docks it.
+        let (_, browser) = where_is(&layout, EditorTab::ContentBrowser).unwrap();
+        let (_, viewport) = where_is(&layout, EditorTab::Viewport).unwrap();
+        assert_eq!(browser.parent(), viewport.parent());
+        assert!(browser.is_right() && viewport.is_left());
+        // Docked, Ctrl+Space hides the tab and shows it again in its place
+        // (the user's choice), with no drawer.
         layout.open(EditorTab::Sequencer);
-        layout.toggle(EditorTab::ContentBrowser);
+        assert_eq!(layout.stack_of(EditorTab::Sequencer), vec![EditorTab::ContentBrowser, EditorTab::Sequencer]);
+        layout.content_drawer();
+        assert!(!layout.is_open(EditorTab::ContentBrowser), "hidden");
+        assert!(!layout.is_drawer_open());
+        layout.content_drawer();
+        assert!(layout.is_in_front(EditorTab::ContentBrowser), "back");
+        assert_eq!(layout.stack_of(EditorTab::ContentBrowser), vec![EditorTab::Sequencer, EditorTab::ContentBrowser]);
+        assert!(!layout.is_drawer_open());
+        // Hidden with Ctrl+Space is kept between sessions.
+        layout.content_drawer();
+        let mut back = EditorLayout::from_ron(&layout.to_ron()).unwrap();
+        back.content_drawer();
+        assert!(back.is_open(EditorTab::ContentBrowser) && !back.is_drawer_open());
+        // Its tab closed with its X, Ctrl+Space is the drawer again.
+        layout.content_drawer();
+        assert!(layout.is_open(EditorTab::ContentBrowser));
+        layout.close(EditorTab::ContentBrowser);
+        layout.content_drawer();
+        assert!(layout.is_drawer_open());
+        // Window > Content Browser 1 docks it where it was, and the drawer goes.
+        layout.open(EditorTab::ContentBrowser);
+        assert!(!layout.is_drawer_open());
+        assert_eq!(layout.stack_of(EditorTab::ContentBrowser), vec![EditorTab::Sequencer, EditorTab::ContentBrowser]);
+    }
+
+    #[test]
+    fn a_floating_content_browser_hidden_with_ctrl_space_comes_back_floating() {
+        let mut layout = EditorLayout::default();
+        layout.dock_drawer();
+        layout.float(EditorTab::ContentBrowser);
+        assert!(layout.is_floating(EditorTab::ContentBrowser));
+        layout.content_drawer();
+        assert!(!layout.is_open(EditorTab::ContentBrowser), "hidden");
+        layout.content_drawer();
+        assert!(layout.is_floating(EditorTab::ContentBrowser), "floating again, not docked");
+        assert!(!layout.is_drawer_open());
+        // Where its window was, once drawn: the same place and size.
+        layout.homes.insert(
+            EditorTab::Outliner,
+            Home::Floating { rect: Some(egui::Rect::from_min_size(egui::pos2(300.0, 200.0), egui::vec2(350.0, 400.0))) },
+        );
+        layout.dock.remove_tab(layout.dock.find_tab(&EditorTab::Outliner).unwrap());
+        layout.open(EditorTab::Outliner);
+        assert!(layout.is_floating(EditorTab::Outliner));
+    }
+
+    #[test]
+    fn a_new_asset_shows_the_content_browser() {
+        let mut state = EditorState::default();
+        state.content.reveal("Prefabs/Lamp.prefab.ron");
+        assert!(state.content.take_show_request());
+        assert!(!state.content.take_show_request(), "once");
+    }
+
+    #[test]
+    fn showing_an_asset_opens_the_drawer_or_the_tab() {
+        let mut layout = EditorLayout::default();
+        layout.show_content_browser();
+        layout.show_content_browser();
+        assert!(layout.is_drawer_open(), "stays up");
+        layout.dock_drawer();
+        layout.open(EditorTab::Sequencer);
+        layout.show_content_browser();
         assert!(layout.is_in_front(EditorTab::ContentBrowser));
+        assert!(!layout.is_drawer_open());
+    }
+
+    #[test]
+    fn the_drawer_slides_up_from_the_status_bar_and_closes_on_a_click_elsewhere() {
+        let area = egui::Rect::from_min_max(egui::pos2(0.0, 70.0), egui::pos2(1600.0, 874.0));
+        let settings = DrawerSettings::default();
+        let up = drawer_rect(area, &settings, 1.0);
+        assert_eq!(up.bottom(), area.bottom(), "its bottom on the status bar");
+        assert_eq!(up.width(), area.width());
+        assert!(up.height() > area.height() * 0.3 && up.height() < area.height() * 0.5);
+        assert_eq!(drawer_rect(area, &settings, 0.0).top(), area.bottom(), "down: hidden under the status bar");
+        let half = drawer_rect(area, &settings, 0.5);
+        assert!(half.top() > up.top());
+        // While sliding, it takes clicks only where it's drawn, never on the status bar.
+        let shown = drawer_shown_rect(area, &settings, 0.5);
+        assert_eq!(shown.top(), half.top());
+        assert_eq!(shown.bottom(), area.bottom());
+        assert!(half.bottom() > area.bottom());
+        assert!(drawer_shown_rect(area, &settings, 0.0).height() <= 0.0);
+
+        let panels = Some(egui::LayerId::background());
+        let menu = Some(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("menu")));
+        let button = Some(egui::Rect::from_min_size(egui::pos2(8.0, 878.0), egui::vec2(140.0, 20.0)));
+        let viewport = egui::pos2(600.0, 200.0);
+        assert!(press_closes_drawer(viewport, up, button, panels), "a click in the viewport");
+        assert!(!press_closes_drawer(up.center(), up, button, panels), "a click in it");
+        assert!(!press_closes_drawer(viewport, up, button, menu), "its own menu or window");
+        let floating_tab = Some(egui::LayerId::new(egui::Order::Middle, egui::Id::new("window")));
+        assert!(press_closes_drawer(viewport, up, button, floating_tab), "a floating tab's window");
+        assert!(!press_closes_drawer(egui::pos2(20.0, 886.0), up, button, panels), "its button closes it itself");
+        assert!(press_closes_drawer(egui::pos2(400.0, 886.0), up, button, panels), "the rest of the status bar");
+    }
+
+    #[test]
+    fn the_drawer_is_resized_by_its_edges_and_stays_on_screen() {
+        let area = egui::Rect::from_min_max(egui::pos2(0.0, 70.0), egui::pos2(1600.0, 874.0));
+        let settings = DrawerSettings::default();
+        // Its top edge dragged up 100: 100 taller; its right edge left 600: narrower.
+        let taller = resized(area, &settings, true, egui::vec2(0.0, -100.0));
+        let before = drawer_size(area, &settings);
+        assert!((drawer_size(area, &taller).y - (before.y + 100.0)).abs() < 1e-3);
+        assert_eq!(taller.width, None, "width untouched");
+        let narrower = resized(area, &taller, false, egui::vec2(-600.0, 0.0));
+        assert_eq!(narrower.width, Some(1000.0));
+        let rect = drawer_rect(area, &narrower, 1.0);
+        assert_eq!((rect.left(), rect.width()), (0.0, 1000.0), "from the left, by the Content Drawer button");
+        // Never smaller than its minimum, never bigger than the space.
+        let tiny = resized(area, &narrower, false, egui::vec2(-5000.0, 0.0));
+        assert_eq!(drawer_size(area, &tiny).x, DRAWER_MIN.x);
+        let tiny = resized(area, &tiny, true, egui::vec2(0.0, 5000.0));
+        assert_eq!(drawer_size(area, &tiny).y, DRAWER_MIN.y);
+        let huge = DrawerSettings { height: Some(5000.0), width: Some(5000.0), ..settings };
+        assert_eq!(drawer_size(area, &huge), area.size());
+        // The window made smaller: still all on screen.
+        let small = egui::Rect::from_min_max(egui::pos2(0.0, 70.0), egui::pos2(900.0, 500.0));
+        let rect = drawer_rect(small, &narrower, 1.0);
+        assert!(small.contains_rect(rect), "{rect:?} inside {small:?}");
+    }
+
+    #[test]
+    fn auto_hide_waits_a_moment_after_the_mouse_leaves() {
+        let mut away = None;
+        assert!(!auto_hide(&mut away, 1.0, true));
+        assert!(!auto_hide(&mut away, 1.1, false), "just left");
+        assert!(!auto_hide(&mut away, 1.1 + AUTO_HIDE_GRACE / 2.0, false));
+        // Back before the time's up: it starts again.
+        assert!(!auto_hide(&mut away, 1.3, true));
+        assert_eq!(away, None);
+        assert!(!auto_hide(&mut away, 2.0, false));
+        assert!(auto_hide(&mut away, 2.0 + AUTO_HIDE_GRACE, false), "gone");
+
+        // The mouse gone but the drawer still in use: it stays up, however long.
+        let away_mouse = DrawerUse::default();
+        assert!(!away_mouse.in_use());
+        for (what, using) in [
+            ("typing in its search box", DrawerUse { typing: true, ..away_mouse }),
+            ("Rename / New folder / Delete Assets open", DrawerUse { window_open: true, ..away_mouse }),
+            ("on its right-click menu", DrawerUse { over_menu: true, ..away_mouse }),
+            ("resizing it", DrawerUse { resizing: true, ..away_mouse }),
+            ("dragging an asset out", DrawerUse { dragging: true, ..away_mouse }),
+        ] {
+            let mut away = None;
+            for t in 0..20 {
+                assert!(!auto_hide(&mut away, 5.0 + t as f64 * 0.1, using.in_use()), "{what}");
+            }
+            // Done with it, the mouse still away: down after the grace.
+            assert!(!auto_hide(&mut away, 7.0, away_mouse.in_use()));
+            assert!(auto_hide(&mut away, 7.0 + AUTO_HIDE_GRACE, away_mouse.in_use()), "{what}, then done");
+        }
+    }
+
+    /// The search box in the drawer with the keys counts as typing in it; one
+    /// in a panel doesn't.
+    #[test]
+    fn typing_in_the_drawer_is_found() {
+        let ctx = egui::Context::default();
+        let drawer = egui::LayerId::new(egui::Order::Middle, egui::Id::new("content_drawer"));
+        let mut time = 0.0;
+        let mut frame = |focus_in_drawer: bool| {
+            time += 0.02;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut text = String::new();
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let edit = ui.text_edit_singleline(&mut text);
+                    if !focus_in_drawer {
+                        edit.request_focus();
+                    }
+                });
+                egui::Area::new(egui::Id::new("content_drawer"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(egui::pos2(0.0, 300.0))
+                    .show(ctx, |ui| {
+                        let edit = ui.text_edit_singleline(&mut text.clone());
+                        if focus_in_drawer {
+                            edit.request_focus();
+                        }
+                    });
+            });
+            keys_on_layer(&ctx, drawer)
+        };
+        frame(true);
+        assert!(frame(true), "its search box has the keys");
+        frame(false);
+        assert!(!frame(false), "a text box in a panel has them");
+    }
+
+    #[test]
+    fn the_drawer_settings_are_the_users_and_survive_the_default_layout() {
+        let mut layout = EditorLayout::default();
+        assert!(!layout.drawer_settings.auto_hide, "off until chosen");
+        layout.drawer_settings = DrawerSettings { auto_hide: true, height: Some(300.0), width: Some(900.0) };
+        let back = EditorLayout::from_ron(&layout.to_ron()).unwrap();
+        assert_eq!(back.drawer_settings, layout.drawer_settings);
+        // A file from before has none: the defaults.
+        let old = layout.to_ron().replace(",drawer_settings:(auto_hide:true,height:Some(300.0),width:Some(900.0))", "");
+        assert_ne!(old, layout.to_ron());
+        assert_eq!(EditorLayout::from_ron(&old).unwrap().drawer_settings, DrawerSettings::default());
+        // Window > Load Layout > Default Editor Layout keeps them.
+        layout.float(EditorTab::Details);
+        layout.reset();
+        assert!(!layout.is_floating(EditorTab::Details));
+        assert!(layout.drawer_settings.auto_hide);
     }
 
     #[test]
     fn the_layout_is_saved_and_restored() {
         let mut layout = EditorLayout::default();
+        layout.dock_drawer();
+        layout.open(EditorTab::Sequencer);
         layout.close(EditorTab::Sequencer);
         layout.float(EditorTab::WorldSettings);
         layout.remember_homes(); // as every frame
@@ -732,7 +1326,7 @@ mod tests {
         assert!(EditorLayout::from_ron("not a layout").is_none());
         let doubled = EditorLayout {
             dock: DockState::new(vec![EditorTab::Viewport, EditorTab::Viewport]),
-            homes: BTreeMap::new(),
+            ..EditorLayout::default()
         };
         assert!(EditorLayout::from_ron(&doubled.to_ron()).is_none());
     }

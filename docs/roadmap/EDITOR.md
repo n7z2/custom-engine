@@ -9,7 +9,9 @@ toolbar (Play, Add, Bake lighting), and the panels as tabs that dock, float and
 close, in Unreal's default layout: the viewport (drawn sharp at its own size, as
 Unreal's; Play shows the game's render scale; Unreal's right-mouse fly camera and
 its own toolbar), the Outliner top right, Details below it with World Settings as a
-tab beside it, the Content Browser and Sequencer as tabs under the viewport.
+tab beside it, the Content Browser as the Content Drawer from the status bar
+(Ctrl+Space, Dock in Layout makes it a tab), the Sequencer under the viewport when
+a sequence is opened.
 
 | Unreal 5.8 | Here | Plan |
 |---|---|---|
@@ -18,7 +20,7 @@ tab beside it, the Content Browser and Sequencer as tabs under the viewport.
 | Outliner | Outliner, top right | 3 |
 | Details | Details, below the Outliner | 4 and [Object settings](OBJECTS.md) |
 | World Settings tab | World Settings tab, beside Details | 5 |
-| Content Browser / Content Drawer | Content Browser 1 tab, Ctrl+Space | 6 |
+| Content Browser / Content Drawer | Content Drawer (Ctrl+Space), Content Browser 1 tab when docked | 6 |
 | Asset editors (Static Mesh, Texture, Sound Wave) | pictures and sounds in the Content Browser | 7 |
 | Blueprint with components | Prefab (`.prefab.ron`); components to come ([Object settings](OBJECTS.md) 6) | 8 |
 | Play In Editor | Play / Stop in the toolbar | 9 |
@@ -72,11 +74,41 @@ does it, as far as we know it (where unsure, it says so):
       playing); the viewport shows its tab bar (Unreal hides the viewport's tab
       well); each panel has one instance (no Details 2...).
       Screenshot flags `--window-menu`, `--float-tab`, `--close-tab`.
-- [ ] **Part 2: the Content Drawer.** Ctrl+Space and the status bar's Content
+- [x] **Part 2: the Content Drawer.** Ctrl+Space and the status bar's Content
       Drawer button slide the Content Browser up from the bottom over the layout
       and close it when clicked elsewhere; its **Dock in Layout** button docks it
       as Content Browser 1; the default layout then has no docked Content Browser,
-      as UE5's.
+      as UE5's. Done: the drawer slides up in a tenth of a second from the left
+      of the editor, its bottom on the status bar (by default the full width and
+      about 40% of the height), and goes down on a click anywhere else (the
+      panels, a floating tab's window, the rest of the status bar; not on its own
+      menus and the Rename / Delete Assets windows, which are above it) and when
+      an asset is dragged out of it, so it can be dropped in the viewport (as
+      UE5's). An asset let go over the drawer goes to the drawer (a folder), never
+      into the level under it. Dock in Layout and **Window > Content Browser 1**
+      dock it under the viewport (or where it was last), with the Sequencer. The
+      Sequencer is no longer in the default layout either: it opens under the
+      viewport with a sequence, as Unreal's.
+      **The user's decisions (2026-12-14):** Ctrl+Space (and the Content Drawer
+      button) simply shows and hides the Content Browser, every time: docked, its
+      tab is hidden and comes back in its place (kept between sessions); else the
+      drawer goes up or down (a Content Browser floated in a window comes back in
+      its window). The drawer has an **Auto-hide** box: on, it goes down once the
+      mouse has been away from it (16 points past its edges) for a third of a
+      second, but never while it's in use: the keys in its search box, its Rename
+      / New folder / Delete Assets window open, its menus, resizing it, dragging an
+      asset out; off (the default), it stays until Ctrl+Space or a click elsewhere.
+      A file just made (Save as asset, Duplicate) shows the Content Browser (the
+      drawer, or its tab), as Unreal syncs it to a new asset. Its
+      top edge drags its height and its right edge its width (at least 420 x 160
+      points, never bigger than the space, so it stays on screen when the window
+      shrinks). Auto-hide and the size are saved per user with the layout and
+      survive Load Layout > Default Editor Layout. Differences: the drawer has its
+      own title row with Auto-hide and Dock in Layout (Unreal puts Dock in Layout
+      at the right of the Content Browser's toolbar); it doesn't take the keyboard
+      focus to its search box on opening. Screenshot flags `--content-drawer`,
+      `--drawer-size WxH`, `--drawer-auto-hide` (`--folder`, `--asset-menu`,
+      `--delete-asset` open it too).
 - [ ] **Part 3: the menu bar as Unreal's** (below).
 - [ ] **Part 4: the main toolbar as Unreal's** (below).
 - [ ] **Part 5: the status bar as Unreal's, and toasts** (below).
@@ -84,9 +116,9 @@ does it, as far as we know it (where unsure, it says so):
 - [x] One theme: font, icons, a colour per kind of thing
 - [x] Pictures of the whole window from a terminal (`--ui-screenshot`)
 - [x] Panels fold away (Ctrl+Space)
-- [ ] Unreal's default layout: Outliner top right, Details below it, World Settings
+- [x] Unreal's default layout: Outliner top right, Details below it, World Settings
       as a tab beside Details, Content Drawer from the bottom, viewport filling the rest
-      (all but the Content Drawer done in item 17 part 1; the drawer is part 2)
+      (item 17 parts 1 and 2)
 - [x] Panels are tabs that can be dragged, docked, floated and closed; the **Window**
       menu opens them again; **Window > Load Layout** with "Default Editor Layout";
       the layout is remembered between sessions

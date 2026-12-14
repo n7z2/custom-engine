@@ -5,6 +5,77 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 55, editor layout as Unreal's, part 2 of 5 (roadmap item 17)
+
+**Done**
+- The Content Drawer, as UE5's (`layout.rs`): Ctrl+Space or the status bar's
+  **Content Drawer** button slides the Content Browser up over the bottom of the
+  editor from the left, its bottom on the status bar; it goes down on a click
+  anywhere else (panels, a floating tab's window, the rest of the status bar) and when
+  an asset is dragged out of it (so it drops in the viewport). **Dock in Layout** (and
+  Window > Content Browser 1) makes it the tab Content Browser 1 under the viewport,
+  or where it was docked last. The drawer's open state is never saved.
+- The user's decisions: Ctrl+Space is a plain show/hide every time (docked, the tab is
+  hidden and comes back in its place, kept between sessions); an **Auto-hide** box in
+  the drawer (on: down a third of a second after the mouse leaves it, with a 16-point
+  margin, never while it's in use: the keys in its search box, its Rename / New folder
+  / Delete Assets window, its menus, resizing, dragging out; off by default); its top
+  edge drags its height and its right edge its width (minimum 420 x 160, never off
+  screen when the window shrinks). Auto-hide and the size are saved per user in
+  `EditorLayout.ron` and survive Load Layout > Default Editor Layout; older layout
+  files load with the defaults.
+- Review fixes: the viewport takes a dropped asset (and shows its preview and drop
+  mark) only where the viewport itself is under the mouse, so an asset let go on a
+  folder in the drawer is moved there, not placed in the level under it; clicks on a
+  floating tab's window close the drawer; while sliding, the drawer takes clicks only
+  where it's drawn (never on the status bar) and none while going down.
+  Second review: auto-hide no longer puts the drawer away mid-typing or with its
+  Rename / Delete Assets window open (it had looked only at the mouse); Save as asset
+  and Duplicate show the Content Browser (drawer or tab) with the new file; a
+  Content Browser floated in a window and hidden with Ctrl+Space comes back in a
+  window where it was (a tab alone in a window now remembers that window).
+- Default layout as UE5's: no Content Browser or Sequencer docked; the Sequencer opens
+  under the viewport with a sequence. The Content Browser's Rename / New folder and
+  Delete Assets windows are drawn above the drawer, and its keys (Delete, F2, Ctrl+D)
+  work in the drawer. Window menu: Content Browser 1 no longer shows Ctrl+Space.
+- Screenshot flags `--content-drawer`, `--drawer-size WxH`, `--drawer-auto-hide`;
+  `--folder`, `--asset-menu` and `--delete-asset` open the drawer when the Content
+  Browser isn't docked.
+- Tests (Windows `cargo.exe` from WSL): editor 78 (drawer open/close, never saved
+  open; Dock in Layout; Ctrl+Space hiding and showing the docked tab, kept between
+  sessions, and the drawer again after the tab's X; showing an asset; the drawer's
+  place, the clickable part while sliding, which clicks close it; resizing with
+  minimums and on a smaller window; auto-hide's grace and staying up while typing, with
+  its window open, on its menus, resizing or dragging out; the keys found in the
+  drawer's text box and not in a panel's; a floated Content Browser back floating;
+  a new asset asking to be shown; the settings saved, read from
+  an older file and kept by Load Layout; an asset let go over the drawer reaching its
+  folder and not the level, and over the viewport being placed), engine 158, manual
+  6, test_level 35, all passing.
+
+**Checked by eye** (`screenshots/`): `item17p2-default.png` (UE5's default: viewport
+filling the left, Outliner and Details on the right, nothing docked below; the status
+bar's Content Drawer button), `item17p2-drawer.png` (the drawer up, full width, Dock
+in Layout at its top right, the button lit), `item17p2-drawer-resized.png` (the drawer
+1000 x 380 from the left with its right edge, Auto-hide ticked beside Dock in Layout).
+Compared with UE 5's drawer from memory: same place; ours has its own title row for
+Auto-hide and Dock in Layout (Unreal's Dock in Layout is at the right of the browser's
+toolbar).
+
+**Unverified**
+- By hand: the slide, closing by a click elsewhere, auto-hide with a real mouse and
+  keyboard (the grace when crossing an edge, typing with the mouse away), dragging the edges, dragging an asset out of the
+  drawer into the viewport and onto a folder in it, Dock in Layout clicked, the
+  Content Browser's keys and right-click menus inside the drawer.
+- A mistaken run started a plain editor window (zsh didn't split the arguments); I
+  closed it and removed the `EditorLayout.ron` it wrote. Not committed; `.claude/`
+  left alone.
+
+**Next**
+- Item 17 part 3: the menu bar as Unreal's.
+
+---
+
 ## 2026-12-14: Session 54, editor layout as Unreal's, part 1 of 5 (roadmap item 17)
 
 **Done**

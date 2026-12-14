@@ -33,7 +33,11 @@
 //!
 //! * `--float-tab "Details"` floats tabs in windows of their own and
 //!   `--close-tab "Outliner"` closes them (several: "Details,Sequencer"; at frame
-//!   60); `--window-menu` shows the Window menu open, until a click. Screenshot
+//!   60); `--window-menu` shows the Window menu open, until a click;
+//!   `--content-drawer` opens the Content Drawer (so do `--folder`,
+//!   `--asset-menu` and `--delete-asset` when the Content Browser isn't docked,
+//!   until a click elsewhere); `--drawer-size 900x320` gives it that size and
+//!   `--drawer-auto-hide` ticks its Auto-hide (for this run). Screenshot
 //!   runs start from the default layout and don't save it (`layout`).
 //!
 //! Bevy captures a frame before egui draws the panels. So for the whole window,
@@ -140,6 +144,9 @@ struct AutoScreenshot {
     delete_asset: Option<String>,
     float_tab: Option<String>,
     close_tab: Option<String>,
+    content_drawer: bool,
+    drawer_size: Option<String>,
+    drawer_auto_hide: bool,
     play: bool,
 }
 
@@ -162,6 +169,9 @@ impl AutoScreenshot {
             float_tab: value_after("--float-tab"),
             close_tab: value_after("--close-tab"),
             play: args.iter().any(|a| a == "--play"),
+            content_drawer: args.iter().any(|a| a == "--content-drawer"),
+            drawer_size: value_after("--drawer-size"),
+            drawer_auto_hide: args.iter().any(|a| a == "--drawer-auto-hide"),
             save_level: value_after("--save-level").map(PathBuf::from),
             pick: value_after("--pick").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
@@ -234,6 +244,17 @@ fn auto_screenshot(
         }
         for tab in tabs(&auto.close_tab) {
             layout.close(tab);
+        }
+        let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
+        if auto.content_drawer || browsing {
+            layout.show_content_browser();
+        }
+        if let Some((w, h)) = auto.drawer_size.as_deref().and_then(|s| s.split_once('x')) {
+            layout.drawer_settings.width = w.trim().parse().ok();
+            layout.drawer_settings.height = h.trim().parse().ok();
+        }
+        if auto.drawer_auto_hide {
+            layout.drawer_settings.auto_hide = true;
         }
         if auto.play {
             mode.set(ps2_engine::EngineMode::Playing);

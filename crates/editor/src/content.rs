@@ -113,6 +113,8 @@ pub struct Content {
     naming: Option<(Option<String>, String)>,
     /// The Delete Assets window, when it's open.
     deleting: Option<Deleting>,
+    /// [`Content::reveal`] asked for the Content Browser to be shown.
+    wants_showing: bool,
     /// It was clicked last, so it has the keys (Delete), as a panel in Unreal.
     focused: bool,
     /// A file or folder whose right-click menu is shown without a right-click
@@ -146,6 +148,7 @@ impl Default for Content {
             open: HashSet::from([String::new()]),
             naming: None,
             deleting: None,
+            wants_showing: false,
             focused: false,
             menu_open: None,
         }
@@ -238,12 +241,24 @@ impl Content {
         }
     }
 
-    /// Shows a file that was just made.
+    /// Shows a file that was just made, and the Content Browser with it.
     pub fn reveal(&mut self, path: &str) {
+        self.wants_showing = true;
         self.show(parent(path));
         self.selected = Some(path.to_owned());
         self.scroll_to_selected = true;
         self.scanned = false;
+    }
+
+    /// A window of its own is open (Rename, New folder, Delete Assets).
+    pub fn has_window(&self) -> bool {
+        self.naming.is_some() || self.deleting.is_some()
+    }
+
+    /// Something asked to be shown (a file just made): the editor shows the
+    /// Content Browser (the drawer, or its tab), as Unreal syncs it to a new asset.
+    pub fn take_show_request(&mut self) -> bool {
+        std::mem::take(&mut self.wants_showing)
     }
 
     /// It was clicked last, so its keys (Delete) aren't the level's.
@@ -878,6 +893,8 @@ fn naming_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
     let (existing, mut name) = content.naming.take()?;
     let (mut open, mut done) = (true, false);
     egui::Window::new(if existing.is_some() { "Rename" } else { "New folder" })
+        // Over the Content Drawer too.
+        .order(egui::Order::Foreground)
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -922,6 +939,8 @@ fn delete_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
     let can_replace = one_file && state.users.iter().any(Referencer::can_replace);
     let (mut open, mut chosen) = (true, None);
     egui::Window::new("Delete Assets")
+        // Over the Content Drawer too.
+        .order(egui::Order::Foreground)
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -1170,8 +1189,11 @@ fn focus_and_keys(ui: &egui::Ui, content: &mut Content, area: egui::Rect, editin
     let ctx = ui.ctx();
     let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
     if let Some(at) = pressed {
-        // Its own menus and windows float above it and don't count.
-        let floating = ctx.layer_id_at(at).is_some_and(|layer| layer.order != egui::Order::Background);
+        // Its own menus and windows float above it and don't count; in the
+        // Content Drawer it floats itself, on its own layer.
+        let floating = ctx
+            .layer_id_at(at)
+            .is_some_and(|layer| layer.order != egui::Order::Background && layer != ui.layer_id());
         if !floating {
             content.focused = area.contains(at);
         }
