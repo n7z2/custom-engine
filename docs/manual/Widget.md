@@ -302,8 +302,9 @@ are drawn in front of World Settings' widgets, and go when you stop. The handle 
 an entity with `CodeWidget` (its file and order) and, once text is set,
 `WidgetTexts` (part name and text), which are put back each time it's built again.
 
-The Apartment's `Camcorder` class shows the camcorder widget this way and runs its
-clock from its `start` field.
+The Apartment's classes no longer do: its `Camcorder` makes its writing from code
+([`widgets.create_on_screen`](ActorContext.md#widgetscreate_on_screen), the REC dot
+with `play_blink`) and runs its clock with `widgets.set_text`.
 
 **Unity:** a Screen Space - Overlay canvas · **Unreal:** a widget added to the
 viewport (`AddToViewport`)
@@ -367,11 +368,19 @@ fn on_event(&mut self, ctx: &mut ActorContext, name: &str, _from: Entity) {
 }
 ```
 
-**Example** (C++, the Apartment's `Keypad`, shortened)
+Widgets made from code call the function given to
+[`widgets.on_clicked`](ActorContext.md#widgetson_clicked) instead.
+
+**Example** (C++, the Apartment's `Keypad`, shortened: its widget made on its own
+panel, each key calling `press`)
 ```cpp
-void Keypad::on_event(const std::string& name, ps2::Entity) {
-    if (name == "Clicked Key1") {
-        sound.play(key_sound);
+void Keypad::make_widget() {
+    ps2::Entity root = widgets.create_on_panel(self);
+    ps2::Entity keys = widgets.add(root, ps2::WidgetType::Grid, "Keys");
+    widgets.set_columns(keys, 3);
+    for (char key : std::string("123456789*0#")) {
+        ps2::Entity button = widgets.add(keys, ps2::WidgetType::Button, std::string("Key") + key);
+        widgets.on_clicked(button, [this, key] { press(key); });
     }
 }
 ```

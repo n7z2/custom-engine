@@ -1,10 +1,14 @@
 #pragma once
 #include <ps2/actor.hpp>
 
-/// A code keypad, on an object showing the keypad widget (Add > Things > Panel).
-/// Its keys are buttons named "Key0" to "Key9" and "Key*"; pressing one (with E,
-/// by Hands) sends this class "Clicked Key5". What's typed shows in the part "Code". The
-/// right code unlocks `door`, which the player then opens; "*" starts again.
+/// A code keypad, on a Panel placed in the level (Add > Things > Panel): it makes
+/// its own widget on the panel from code, a display over a grid of keys "1" to
+/// "9", "*", "0" and "#". Pressing a key (with E, by Hands' widget pointer) types
+/// it, and what's typed shows in the display. The right code unlocks `door`,
+/// which the player then opens; "*" starts again.
+///
+/// Sizes are in the panel's own pixels (its Sharpness lines high: 240 in the
+/// Apartment).
 class Keypad : public ps2::Actor {
 public:
     std::string code = "1999";
@@ -23,8 +27,14 @@ public:
         f.add("wrong_sound", &Keypad::wrong_sound);
     }
 
-    void on_event(const std::string& name, ps2::Entity from) override;
+    void on_begin() override;
 
 private:
     std::string typed;
+    /// The text in the display.
+    ps2::Entity display;
+
+    /// The display and the keys, on this panel.
+    void make_widget();
+    void press(char key);
 };

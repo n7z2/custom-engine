@@ -5,6 +5,66 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-13: Session 51, widgets from code, part 4b-1 of 5 (roadmap item 16)
+
+**Done** (4b split in [Widgets](roadmap/UI.md): 4b-1 the keypad, camcorder, CCTV and
+notice; 4b-2 the options menu)
+- The Apartment's widgets made by its C++ classes from code, their files gone
+  (`battery`, `camcorder`, `cctv`, `keypad`, `notice.widget.ron`; only
+  `options.widget.ron` is left):
+  - `Keypad` (`test_level/src/Keypad.*`): `create_on_panel(self)`, a case, the display
+    and a grid of twelve buttons; each key's `on_clicked` calls `press(key)` (no more
+    `on_event("Clicked Key5")`); still pressed with E through Hands' pointer. Sizes
+    halved: the old file's 480-line design was drawn on the 240-line panel.
+  - `Camcorder`: `create_on_screen`, label, the REC dot (`set_corners`, `play_blink`
+    1 s, 0.6 shown), clock changed in place with `set_text`, date, and the battery
+    (a box with a 2-pixel edge and three cells). Fields now `label`, `start`, `date`
+    (`widget` and `clock` gone, also from the level).
+  - New `CctvOverlay` (on the Storage Camera, its actor class): `create_on_camera(self)`,
+    a red "MOTION" (field `text`) blinking every `blink_every` s at the bottom right;
+    sizes times 2.4 (the file was made for 200 lines, code roots on a camera are 480).
+    The camera's `widget` setting is off.
+  - New `Notice` (on the Storage Notice panel): `create_on_panel(self)`, the paper,
+    `title` over a red line, `text`, a spacer, `signed_by` at the bottom right; the
+    words are fields set in the level (rule 1).
+- Engine: the flashlight's F (`flashlight::toggle`) also runs after
+  `WidgetSet::Controls`, as Widget.md asks of Update key readers.
+- Manual (Widget.md): the camcorder and keypad passages say they're made from code
+  (the keypad example uses `create_on_panel` and `on_clicked`). The rest of the page
+  is part 5's.
+- Roadmap: item 18 gets "keys held when typing ends carry on" (Unreal's
+  `FlushPressedKeys`).
+- Tests (C++ path, `test_level/tests/classes.rs`): the keypad's display and 12 keys on
+  its own panel, the code typed, "*" clears, "#" types nothing, the right code unlocks
+  the door, gone on Stop; the camcorder's texts, the dot blinking, the battery, the
+  clock running round midnight in the same element; the notice's words on its panel,
+  nothing made off a panel; the CCTV overlay's root on its camera, its text and blink;
+  `every_widget_loads` now checks no camera, panel, World Settings or class of the
+  Apartment uses a widget file. Engine 166, manual 6, test_level 33, editor 61, all
+  passing.
+
+**Checked by eye** (`screenshots/`, game 1280 x 720, with temporary level copies
+placing the player, removed afterwards; `project.ron` and `last_level` unchanged):
+`item16p4b-before-*.png` (from the widget files) beside `item16p4b-after-*.png` (from
+code) for the keypad, the notice, the TV showing the Storage Camera with MOTION, and the
+camcorder over the living room: the same picture; compared pixel by pixel too, no pixel
+differs by more than the VHS grain (keypad: identical).
+
+**Unverified**
+- By hand: pressing the keypad's keys with E and a real mouse/keyboard (tested by the
+  clicks the pointer sends, and Hands' pointer in `hands_press_a_panels_button_with_e`);
+  a key lit under the crosshair (none was in the shots).
+- The editor: Panels and the camera now show nothing until Play (the widgets are made
+  at begin play, as a C++-built widget in Unreal); not shot.
+- Not committed; `.claude/` left alone.
+
+**Next**
+- Item 16 part 4b-2, the options menu, after a decision: in Play the mouse can't work
+  screen widgets (Esc frees it, but any click takes it back, and while it's taken the
+  screen pointer sits in the middle). Ask whether to add Unreal's input mode and
+  cursor (`SetInputMode` GameOnly / UIOnly / GameAndUI, `bShowMouseCursor`) as an engine
+  function now, for the menu, or with item 18 (input actions).
+
 ## 2026-12-13: Session 50, widgets from code, part 4a of 5 (roadmap item 16)
 
 **Done** (part 4 split in [Widgets](roadmap/UI.md): 4a the engine's remaining looks and

@@ -89,12 +89,29 @@ old system (files, designer) stays until the Apartment no longer needs it.
         box the keys. A hidden Panel (it or what it's on `Visibility::Hidden`) is no
         longer aimed at by `widgets.aim_pointer`, as Unreal's hidden widget
         components get no hits.
-  - [ ] **4b: the Apartment's widgets rebuilt in C++**: the keypad (`create_on_panel`,
-        still pressed with E through Hands' pointer), camcorder and battery
-        (`create_on_screen`, the REC dot with `play_blink`), CCTV overlay
-        (`create_on_camera`), storage notice (`create_on_panel`) and options menu
-        (check box, slider, text box), replacing their `.widget.ron` files; each
-        checked by eye beside how it looked before.
+  - [ ] **4b: the Apartment's widgets rebuilt in C++**, in two (split 2026-12-13):
+    - [x] **4b-1: keypad, camcorder and battery, CCTV overlay, storage notice.** Each
+          made by its class from code, its `.widget.ron` gone, and shot beside how it
+          looked before (pixel for pixel the same): `Keypad` makes its display and
+          keys on its own Panel (`create_on_panel`; sizes halved, as the old file's
+          480-line design was drawn on the 240-line panel), each key's `on_clicked`
+          types it, still pressed with E through Hands' pointer; `Camcorder` makes
+          label, REC (the dot with `play_blink`), clock (`set_text`, in place), date
+          and the battery over the view (`create_on_screen`; fields `label`, `start`,
+          `date`); a new `CctvOverlay` on the Storage Camera blinks "MOTION" over its
+          picture (`create_on_camera`; sizes times 2.4, as the file's were for 200
+          lines); a new `Notice` on the Storage Notice panel writes `title`, `text` and
+          `signed_by` (fields set in the level). Panels and cameras no longer show
+          them in the editor without Play (as a widget made in C++ at begin play in
+          Unreal).
+    - [ ] **4b-2: the options menu** (check box, slider, text box, the new callbacks,
+          the game's `settings` group), replacing `options.widget.ron`, the last
+          widget file. Needs the mouse on screen widgets while playing first: now
+          Esc frees it but any click takes it back, and while it's taken the screen
+          pointer is the middle of the screen. Unreal's answer is the player
+          controller's input mode and cursor (`SetInputMode` GameOnly / UIOnly /
+          GameAndUI, `bShowMouseCursor`); asked whether to add that here or with
+          item 18 (input actions).
 - [ ] **Part 5: the old system removed**: the Widget Designer, `.widget.ron` files,
       `WidgetLibrary`, World Settings' screen widgets, cameras' widget setting,
       placed widget files, `widgets.show` / `hide` / `set_part_text`; the manual's
@@ -153,8 +170,8 @@ on a camera's picture are part of that picture and stay at its size. Built in pa
       widget screens removed; World Settings' screen widgets and the cameras' widget
       setting go too (game code shows them)
 - [ ] The Apartment rebuilt in C++: crosshair and prompt (Hands), keypad (Keypad),
-      camcorder and battery (Camcorder), CCTV overlay, the storage notice, the
-      options menu
+      camcorder and battery (Camcorder), CCTV overlay (CctvOverlay), the storage
+      notice (Notice) (item 16 parts 1 and 4b-1); the options menu left (4b-2)
 - [ ] Manual page "Widgets" rewritten for code (rule 8); every function in C++ in the
       same commit (rule 11)
 ## 5. Screen effects (post-process materials)

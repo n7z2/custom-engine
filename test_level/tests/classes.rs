@@ -306,42 +306,75 @@ fn apartment_event_zones_have_volumes() {
     }
 }
 
+/// The element called `name` (made from code), and what it holds.
+fn element(app: &mut App, name: &str) -> Option<(Entity, ps2_engine::widget::Element)> {
+    use ps2_engine::widget::WidgetElement;
+    let mut query = app.world_mut().query::<(Entity, &WidgetElement)>();
+    query.iter(app.world()).find(|(_, e)| e.0.name == name).map(|(e, w)| (e, w.0.clone()))
+}
+
+/// What a text element made from code says; "" if there's none.
+fn text_of(app: &mut App, name: &str) -> String {
+    element(app, name).map(|(_, e)| look_of(&e).text).unwrap_or_default()
+}
+
+/// The root an element made from code is in.
+fn root_of(app: &App, mut element: Entity) -> Entity {
+    while let Some(parent) = app.world().get::<ps2_engine::widget::ElementOf>(element) {
+        element = parent.0;
+    }
+    element
+}
+
+/// What plays on an element: its blinks, fades and moves.
+fn animations_of(app: &App, element: Entity) -> Vec<ps2_engine::widget::Change> {
+    let playing = app.world().get::<ps2_engine::widget::ElementAnimations>(element);
+    playing.map(|a| a.changes().map(|(c, ..)| c.clone()).collect()).unwrap_or_default()
+}
+
 #[test]
 fn keypad_shows_the_code_and_unlocks_its_door() {
-    use ps2_engine::widget::{WidgetEvent, WidgetFile, WidgetPlugin, WidgetSays};
+    use ps2_engine::widget::{ElementKind, PanelRoot, WidgetEvent, WidgetPlugin, WidgetSays};
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
     app.world_mut().spawn(player_camera());
-    let panel = PlacedWidget { path: "widgets/keypad.widget.ron".into(), ..default() };
-    let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Panel(panel))
+    let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Panel(default()))
         .with_actor(actor("Keypad", &[("door", "\"Door\""), ("code", "\"1999\"")]));
-    for object in [floor(), player(Vec3::ZERO), door(&[("locked", "true")]), keypad] {
+    for object in [floor(), player(Vec3::ZERO), door(&[("locked", "true")])] {
         spawn_object(app.world_mut(), &object);
     }
+    let keypad = spawn_object(app.world_mut(), &keypad);
     run(&mut app, 0.3);
-    let mut files = app.world_mut().query_filtered::<Entity, With<WidgetFile>>();
-    let widget = files.single(app.world()).expect("the keypad is shown");
+    // Made from C++ on its own panel: a display over twelve keys.
+    let (code, _) = element(&mut app, "Code").expect("the keypad makes its display");
+    assert_eq!(app.world().get::<PanelRoot>(root_of(&app, code)), Some(&PanelRoot(keypad)));
+    let (grid, keys) = element(&mut app, "Keys").unwrap();
+    assert!(matches!(keys.kind, ElementKind::Grid { columns: 3, .. }));
+    let pressable: Vec<String> = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"]
+        .iter()
+        .filter(|k| element(&mut app, &format!("Key{k}")).is_some_and(|(e, b)| matches!(b.kind, ElementKind::Button(_)) && root_of(&app, e) == root_of(&app, grid)))
+        .map(|k| k.to_string())
+        .collect();
+    assert_eq!(pressable.len(), 12, "{pressable:?}");
     // What looking at a key and pressing E sends (Hands aims the widget pointer
     // and presses it: `hands_press_a_panels_button_with_e` covers that part).
     let press = |app: &mut App, keys: &str| {
         for key in keys.chars() {
-            app.world_mut().send_event(WidgetEvent { widget, part: format!("Key{key}"), says: WidgetSays::Clicked, element: None });
+            let (button, _) = element(app, &format!("Key{key}")).unwrap();
+            let says = WidgetSays::Clicked;
+            app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(button) });
             run(app, 0.05);
         }
     };
-    let shown = |app: &mut App| {
-        use ps2_engine::widget::WidgetTexts;
-        let texts = app.world().get::<WidgetTexts>(widget).map(|t| t.0.clone()).unwrap_or_default();
-        texts.into_iter().find(|(part, _)| part == "Code").map(|(_, text)| text).unwrap_or_default()
-    };
     press(&mut app, "12");
-    assert_eq!(shown(&mut app), "12", "what's typed shows");
+    assert_eq!(text_of(&mut app, "Code"), "12", "what's typed shows");
     press(&mut app, "34");
     run(&mut app, 1.0);
-    assert_eq!(shown(&mut app), "1234", "the wrong code stays until the next key");
+    assert_eq!(text_of(&mut app, "Code"), "1234", "the wrong code stays until the next key");
     assert_eq!(position(&mut app, "Door").x, 0.0, "wrong code");
     press(&mut app, "19*");
-    assert_eq!(shown(&mut app), "");
-    press(&mut app, "1999");
+    assert_eq!(text_of(&mut app, "Code"), "");
+    press(&mut app, "#1999");
+    assert_eq!(text_of(&mut app, "Code"), "1999", "# types nothing");
     run(&mut app, 1.0);
     assert_eq!(position(&mut app, "Door").x, 0.0, "unlocked, not opened by itself");
     tap(&mut app, KeyCode::KeyE);
@@ -349,28 +382,82 @@ fn keypad_shows_the_code_and_unlocks_its_door() {
     assert!(position(&mut app, "Door").x > 0.4, "the player opens it");
 
     stop(&mut app);
-    assert_eq!(app.world().get::<ps2_engine::widget::WidgetTexts>(widget), None, "typed code gone on Stop");
+    assert!(element(&mut app, "Code").is_none(), "gone on Stop");
 }
 
 #[test]
 fn camcorder_shows_its_widget_and_runs_the_clock() {
-    use ps2_engine::widget::{CodeWidget, WidgetPlugin, WidgetTexts};
+    use ps2_engine::widget::{Change, ElementKind, ScreenRoot, WidgetPlugin};
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
     let camcorder = LevelObjectData::new("Camcorder", Transform::default(), ObjectKind::Empty)
-        .with_actor(actor("Camcorder", &[("widget", "\"widgets/camcorder.widget.ron\""), ("start", "\"23:59:58\"")]));
+        .with_actor(actor("Camcorder", &[("start", "\"23:59:58\""), ("label", "\"CAM 3\"")]));
     spawn_object(app.world_mut(), &camcorder);
-    let shown = |app: &mut App| {
-        let mut query = app.world_mut().query::<(&CodeWidget, Option<&WidgetTexts>)>();
-        let all: Vec<_> = query.iter(app.world()).map(|(c, t)| (c.path.clone(), t.cloned().unwrap_or_default().0)).collect();
-        all
-    };
-    let clock = |text: &str| vec![("widgets/camcorder.widget.ron".to_string(), vec![("Clock".to_string(), text.to_string())])];
     run(&mut app, 0.5);
-    assert_eq!(shown(&mut app), clock("23:59:58"));
+    let (clock, _) = element(&mut app, "Clock").expect("the camcorder makes its widget");
+    assert!(app.world().get::<ScreenRoot>(root_of(&app, clock)).is_some(), "over the player's view");
+    assert_eq!(text_of(&mut app, "Clock"), "23:59:58");
+    assert_eq!(text_of(&mut app, "Label"), "CAM 3");
+    assert_eq!(text_of(&mut app, "Date"), "OCT. 31 1998");
+    assert_eq!(text_of(&mut app, "RecText"), "REC");
+    let (dot, _) = element(&mut app, "RecDot").unwrap();
+    assert_eq!(animations_of(&app, dot), [Change::Blink { every: 1.0, shown: 0.6 }], "the red dot blinks");
+    let (_, battery) = element(&mut app, "Battery").unwrap();
+    assert!(matches!(battery.kind, ElementKind::Border { edge_width: 2.0, .. }));
+    assert!(["Cell1", "Cell2", "Cell3"].iter().all(|c| element(&mut app, c).is_some()), "three cells");
+
     run(&mut app, 2.0);
-    assert_eq!(shown(&mut app), clock("00:00:00"), "a second at a time, round midnight");
+    assert_eq!(text_of(&mut app, "Clock"), "00:00:00", "a second at a time, round midnight");
+    assert_eq!(element(&mut app, "Clock").unwrap().0, clock, "the same text, changed in place");
     stop(&mut app);
-    assert!(shown(&mut app).is_empty(), "gone on stop");
+    assert!(element(&mut app, "Clock").is_none(), "gone on stop");
+}
+
+#[test]
+fn notice_writes_itself_on_its_panel() {
+    use ps2_engine::widget::{Align, ElementKind, PanelRoot, WidgetPlugin};
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let fields = [("title", "\"NOTE\""), ("text", "\"Keep out.\\nPlease.\""), ("signed_by", "\"- Me\"")];
+    let settings = PlacedWidget { glow: false, ..default() };
+    let notice = LevelObjectData::new("Notice", Transform::IDENTITY, ObjectKind::Panel(settings)).with_actor(actor("Notice", &fields));
+    let notice = spawn_object(app.world_mut(), &notice);
+    run(&mut app, 0.2);
+    let (title, _) = element(&mut app, "Title").expect("the notice writes itself");
+    assert_eq!(app.world().get::<PanelRoot>(root_of(&app, title)), Some(&PanelRoot(notice)));
+    assert_eq!(text_of(&mut app, "Title"), "NOTE");
+    assert_eq!(text_of(&mut app, "Body"), "Keep out.\nPlease.");
+    assert_eq!(text_of(&mut app, "Signed"), "- Me");
+    let (_, signed) = element(&mut app, "Signed").unwrap();
+    assert_eq!(signed.layout.align_h, Align::End, "at the right");
+    let (_, paper) = element(&mut app, "Paper").unwrap();
+    assert!(matches!(paper.kind, ElementKind::Border { edge_width: 2.0, .. }));
+
+    // Not on a panel: nothing made, a warning.
+    let elsewhere = LevelObjectData::new("Elsewhere", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Notice", &fields));
+    spawn_object(app.world_mut(), &elsewhere);
+    run(&mut app, 0.1);
+    let mut query = app.world_mut().query::<&ps2_engine::widget::WidgetElement>();
+    assert_eq!(query.iter(app.world()).filter(|e| e.0.name == "Title").count(), 1);
+    stop(&mut app);
+    assert!(element(&mut app, "Title").is_none(), "gone on stop");
+}
+
+#[test]
+fn cctv_overlay_blinks_over_its_cameras_picture() {
+    use ps2_engine::{
+        cctv::{CctvPlugin, SecurityCamera},
+        widget::{CameraRoot, Change, WidgetPlugin},
+    };
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin, CctvPlugin));
+    let camera = LevelObjectData::new("Cam", Transform::from_xyz(0.0, 2.0, 0.0), ObjectKind::Camera(SecurityCamera::default()))
+        .with_actor(actor("CctvOverlay", &[("text", "\"INTRUDER\"")]));
+    let camera = spawn_object(app.world_mut(), &camera);
+    run(&mut app, 0.2);
+    let (warning, _) = element(&mut app, "Warning").expect("the overlay makes its widget");
+    assert_eq!(app.world().get::<CameraRoot>(root_of(&app, warning)), Some(&CameraRoot(camera)));
+    assert_eq!(text_of(&mut app, "WarningText"), "INTRUDER");
+    assert_eq!(animations_of(&app, warning), [Change::Blink { every: 0.8, shown: 0.6 }]);
+    stop(&mut app);
+    assert!(element(&mut app, "Warning").is_none(), "gone on stop");
 }
 
 #[test]
@@ -948,7 +1035,7 @@ fn every_widget_loads() {
     use ps2_engine::widget::{Widget, WIDGET_EXTENSION};
     let dir = asset_root().join("widgets");
     let mut count = 0;
-    for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
+    for path in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
         if path.to_string_lossy().ends_with(&format!(".{WIDGET_EXTENSION}")) {
             let widget = Widget::load(&path).unwrap();
             assert!(widget.root.count() > 1, "{} is empty", path.display());
@@ -958,45 +1045,25 @@ fn every_widget_loads() {
             count += 1;
         }
     }
-    assert!(count >= 1);
+    assert!(count >= 1, "the options menu's, until it's made from code");
 
-    // The camcorder shows the battery widget inside it.
-    let camcorder = Widget::load(&dir.join("camcorder.widget.ron")).unwrap();
-    let whole = camcorder.expanded(&mut |path| Widget::load(&asset_root().join(path)).ok());
-    assert!(whole.find("Cell3").is_some());
-    // Every animation track changes a part that's there.
-    for animation in &camcorder.animations {
-        for track in &animation.tracks {
-            assert!(whole.find(&track.part).is_some(), "{} changes {}", animation.name, track.part);
-        }
-    }
-
-    // The widgets drawn over the Apartment's cameras are there.
-    let mut level = Level::load(&level_path("Apartment")).unwrap();
-    let mut over_cameras = 0;
+    // The Apartment's own widgets are made by its classes, not from files: no
+    // camera, panel, World Settings or class shows one.
+    let level = Level::load(&level_path("Apartment")).unwrap();
     for object in &level.objects {
         if let ObjectKind::Camera(SecurityCamera { widget: Some(path), .. }) = &object.kind {
-            assert!(Widget::load(&asset_root().join(path)).is_ok(), "{} shows {path}", object.name);
-            over_cameras += 1;
+            panic!("{} shows {path}", object.name);
+        }
+        if let ObjectKind::Panel(placed) = &object.kind {
+            assert!(placed.path.is_empty(), "{} shows {}", object.name, placed.path);
+            assert!(object.actor.is_some(), "{} has a class that fills it", object.name);
         }
     }
-    assert!(over_cameras >= 1, "a camera shows a widget");
-    // And the widgets placed in it.
-    let placed: Vec<_> = level.objects.iter().filter_map(|o| match &o.kind {
-        ObjectKind::Panel(placed) => Some(placed),
-        _ => None,
-    }).collect();
-    assert!(!placed.is_empty(), "a widget is placed in the Apartment");
-    for placed in placed {
-        assert!(Widget::load(&asset_root().join(&placed.path)).is_ok(), "{} is there", placed.path);
-    }
-    // And the camcorder over the player's view, shown by its class.
-    let camcorder = level.objects.iter_mut().filter_map(|o| o.actor.as_mut()).find(|a| a.class == "Camcorder");
-    let mut texts = camcorder.expect("a camcorder in the Apartment").texts_mut();
-    let path = texts.find(|t| t.ends_with(".widget.ron")).expect("the camcorder's widget").clone();
-    assert!(Widget::load(&asset_root().join(&path)).is_ok(), "{path} is there");
-    for path in &level.environment.screen_widgets {
-        assert!(Widget::load(&asset_root().join(path)).is_ok(), "{path} is there");
+    assert!(level.environment.screen_widgets.is_empty());
+    let mut level = level;
+    for actor in level.objects.iter_mut().filter_map(|o| o.actor.as_mut()) {
+        let class = actor.class.clone();
+        assert!(actor.texts_mut().all(|t| !t.ends_with(".widget.ron")), "{class} shows a widget file");
     }
 }
 
