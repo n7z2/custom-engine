@@ -11,19 +11,19 @@ so a class you write shows up in the editor after a rebuild.
 | Unreal | Here |
 |---|---|
 | `AActor` | a class deriving from `ps2::Actor` (Rust: a struct with `impl Actor`) |
-| `APawn` | `ps2::Pawn` (Rust `Pawn`): something that can be told to move (`movement`, `run`, `jump`, `yaw`, `pitch`) |
+| `APawn` | `ps2::Pawn` (Rust `Pawn`): something that can be told to move (`movement`, `jump`, `yaw`, `pitch`; running is `movement.set_max_walk_speed`) |
 | `ACharacter` | `ps2::Character` (Rust `Character`): a pawn with a capsule that walks, jumps, climbs steps and pushes props |
-| `APlayerController` + camera | `PlayerController`: reads the keyboard and mouse, writes to its `Pawn` |
+| `APlayerController` + camera, spring arm | `PlayerController`: marks the player's pawn, turns its look with the mouse, holds the camera on its arm (`camera.set_arm_length`); its keys are the game's input actions (the Apartment's `PlayerCharacter`) |
 | `UActorComponent` | a Bevy `Component` |
 | `class AStalker : public ACharacter` | `class Stalker : public ps2::Character` (Rust: `#[require(Character)]`) |
 | `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct) |
 | `BeginPlay`, `Tick(DeltaSeconds)`, `EndPlay` | `on_begin()`, `on_tick(dt)`, `on_end()` |
 | `GetActorLocation()`, `ActorHasTag()`, `GetWorld()->...` | the class's members, grouped by system: `transform.location()`, `tags.has(e, "Door")`, `world.find("Door")` (Rust: `ctx.transform().location()`) |
-| Interact interface, "press E" widget | the game's own: a class on the Player using `camera.view_point()`, `physics.cast_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
+| Interact interface, "press E" widget | the game's own: a class (on an object of its own next to the Player) using `camera.view_point()`, `physics.cast_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
 | `LineTraceSingleByChannel`, `FHitResult` | `physics.cast_ray(start, end, ignore)`, `Hit` |
 | `SetTimer`, `ClearTimer`, `FTimerHandle`; custom events | `timers.after(seconds, fn)`, `timers.every`, `timers.cancel(handle)`, `TimerHandle`; `events.send(...)`, `on_event` |
 | `SpawnActor`, `Destroy` | `world.spawn(...)` (Rust only for now), `world.despawn(...)` |
-| `AddMovementInput`, AI `MoveToLocation` / `MoveToActor`, `OnMoveCompleted` | `motion.add_input(...)`, `nav.move_to(...)` / `nav.move_to_object(...)`, `on_move_done(how)` |
+| `AddMovementInput`, `GetControlRotation`, `Jump`, `MaxWalkSpeed`, `bOrientRotationToMovement`, AI `MoveToLocation` / `MoveToActor`, `OnMoveCompleted` | `motion.add_input(...)`, `motion.control_rotation()`, `movement.jump()`, `movement.set_max_walk_speed(...)`, `movement.set_orient_to_movement(...)`, `nav.move_to(...)` / `nav.move_to_object(...)`, `on_move_done(how)` |
 | Trigger Volume, Box Collision | an object with a Collision Volume (Details) and a class with `on_overlap_begin` / `on_overlap_end`, such as the Apartment's `EventZone` |
 | Level blueprint | `EventZone`s that send events to objects by name or tag |
 

@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 18
+#define PS2_API_VERSION 19
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -339,6 +339,10 @@ struct Ps2Api {
     Ps2Transform (*camera_view_point)(void*);
     /* The player's camera, to attach things to; 0 if there's none. */
     Ps2Entity (*camera_object)(void*);
+    /* How far behind the player's eyes the view is, in metres: 0 is first
+       person; below 0 counts as 0. Unreal: USpringArmComponent::TargetArmLength. */
+    void (*camera_set_arm_length)(void*, float metres);
+    float (*camera_arm_length)(void*);
 
     /* How surfaces are drawn (0 lit, 1 unlit, 2 wireframe, 3 lit wireframe,
        4 lighting only, 5 light complexity, 6 collision, 7 vertex colours,
@@ -355,6 +359,9 @@ struct Ps2Api {
     /* This frame only: adds `direction` times `scale` to what the pawn walks
        (1 is full speed). Unreal: AddMovementInput. */
     void (*motion_add_input)(void*, Ps2Vec3 direction, float scale);
+    /* Where this pawn looks: its yaw, then its pitch; identity if it isn't a
+       pawn. Unreal: GetControlRotation. */
+    Ps2Quat (*motion_control_rotation)(void*);
     /* Sends this character to a place, until within `within` metres across;
        returns PS2_MOVE_FAILED, PS2_MOVE_AT_GOAL or PS2_MOVE_DONE, and the class's
        on_move_done says how it ended. Unreal: MoveToLocation. */
@@ -368,6 +375,14 @@ struct Ps2Api {
     float (*movement_max_walk_speed_of)(void*, Ps2Entity of);
     /* Returns false if `of` isn't a character. */
     bool (*movement_set_max_walk_speed_of)(void*, Ps2Entity of, float speed);
+    /* Jumps in this frame's movement if it stands on something. Unreal: ACharacter::Jump. */
+    void (*movement_jump)(void*);
+    /* Takes back a jump not made yet. Unreal: ACharacter::StopJumping. */
+    void (*movement_stop_jumping)(void*);
+    /* Turns to face the way it walks, or else the way it looks. Unreal:
+       bOrientRotationToMovement (bUseControllerRotationYaw when off). */
+    void (*movement_set_orient_to_movement)(void*, bool on);
+    bool (*movement_orient_to_movement)(void*);
     /* Nothing solid between this pawn's eyes and `target` (its eyes, or else its
        middle), leaving out the two; false if it's gone. Unreal: LineOfSightTo. */
     bool (*sight_has_line_to)(void*, Ps2Entity target);

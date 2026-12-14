@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 18;
+pub const PS2_API_VERSION: u32 = 19;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -111,12 +111,17 @@ impl From<Ps2Vec3> for Vec3 {
     }
 }
 
+impl From<Quat> for Ps2Quat {
+    fn from(q: Quat) -> Self {
+        Ps2Quat { x: q.x, y: q.y, z: q.z, w: q.w }
+    }
+}
+
 impl From<Transform> for Ps2Transform {
     fn from(t: Transform) -> Self {
-        let q = t.rotation;
         Self {
             translation: t.translation.into(),
-            rotation: Ps2Quat { x: q.x, y: q.y, z: q.z, w: q.w },
+            rotation: t.rotation.into(),
             scale: t.scale.into(),
         }
     }
@@ -420,6 +425,9 @@ pub struct Ps2Api {
     pub camera_view_point: extern "C" fn(Ctx) -> Ps2Transform,
     /// 0 without a player camera.
     pub camera_object: extern "C" fn(Ctx) -> u64,
+    /// Metres; 0 is first person.
+    pub camera_set_arm_length: extern "C" fn(Ctx, f32),
+    pub camera_arm_length: extern "C" fn(Ctx) -> f32,
     /// [`DrawMode::index`]; one it doesn't know is left alone.
     pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
     pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
@@ -430,6 +438,7 @@ pub struct Ps2Api {
     pub log_write: extern "C" fn(Ctx, u32, Text),
     /// Direction, scale.
     pub motion_add_input: extern "C" fn(Ctx, Ps2Vec3, f32),
+    pub motion_control_rotation: extern "C" fn(Ctx) -> Ps2Quat,
     /// Place, within; gives [`MoveResult`] as a number.
     pub nav_move_to: extern "C" fn(Ctx, Ps2Vec3, f32) -> u32,
     /// Goal object, within; gives [`MoveResult`] as a number.
@@ -439,6 +448,10 @@ pub struct Ps2Api {
     pub movement_max_walk_speed_of: extern "C" fn(Ctx, u64) -> f32,
     /// False if it isn't a character.
     pub movement_set_max_walk_speed_of: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub movement_jump: extern "C" fn(Ctx),
+    pub movement_stop_jumping: extern "C" fn(Ctx),
+    pub movement_set_orient_to_movement: extern "C" fn(Ctx, bool),
+    pub movement_orient_to_movement: extern "C" fn(Ctx) -> bool,
     /// Target; from this pawn's eyes.
     pub sight_has_line_to: extern "C" fn(Ctx, u64) -> bool,
     /// From, target.
@@ -925,6 +938,12 @@ extern "C" fn api_camera_view_point(ctx: Ctx) -> Ps2Transform {
 extern "C" fn api_camera_object(ctx: Ctx) -> u64 {
     with(ctx, |ctx| bits(ctx.camera().object()))
 }
+extern "C" fn api_camera_set_arm_length(ctx: Ctx, metres: f32) {
+    with(ctx, |ctx| ctx.camera().set_arm_length(metres))
+}
+extern "C" fn api_camera_arm_length(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.camera().arm_length())
+}
 
 // screen
 extern "C" fn api_screen_set_draw_mode(ctx: Ctx, mode: u32) {
@@ -957,6 +976,9 @@ extern "C" fn api_log_write(ctx: Ctx, level: u32, message: Text) {
 extern "C" fn api_motion_add_input(ctx: Ctx, direction: Ps2Vec3, scale: f32) {
     with(ctx, |ctx| ctx.motion().add_input(direction.into(), scale))
 }
+extern "C" fn api_motion_control_rotation(ctx: Ctx) -> Ps2Quat {
+    with(ctx, |ctx| ctx.motion().control_rotation().into())
+}
 extern "C" fn api_nav_move_to(ctx: Ctx, place: Ps2Vec3, within: f32) -> u32 {
     with(ctx, |ctx| ctx.nav().move_to(place.into(), within) as u32)
 }
@@ -974,6 +996,18 @@ extern "C" fn api_movement_max_walk_speed_of(ctx: Ctx, of: u64) -> f32 {
 }
 extern "C" fn api_movement_set_max_walk_speed_of(ctx: Ctx, of: u64, speed: f32) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|of| ctx.movement().set_max_walk_speed_of(of, speed)))
+}
+extern "C" fn api_movement_jump(ctx: Ctx) {
+    with(ctx, |ctx| ctx.movement().jump())
+}
+extern "C" fn api_movement_stop_jumping(ctx: Ctx) {
+    with(ctx, |ctx| ctx.movement().stop_jumping())
+}
+extern "C" fn api_movement_set_orient_to_movement(ctx: Ctx, on: bool) {
+    with(ctx, |ctx| ctx.movement().set_orient_to_movement(on))
+}
+extern "C" fn api_movement_orient_to_movement(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.movement().orient_to_movement())
 }
 extern "C" fn api_sight_has_line_to(ctx: Ctx, target: u64) -> bool {
     with(ctx, |ctx| entity(target).is_some_and(|t| ctx.sight().has_line_to(t)))
@@ -1156,17 +1190,24 @@ static API: Ps2Api = Ps2Api {
     physics_is_overlapping_of: api_physics_is_overlapping_of,
     camera_view_point: api_camera_view_point,
     camera_object: api_camera_object,
+    camera_set_arm_length: api_camera_set_arm_length,
+    camera_arm_length: api_camera_arm_length,
     screen_set_draw_mode: api_screen_set_draw_mode,
     screen_draw_mode: api_screen_draw_mode,
     screen_set_show_flag: api_screen_set_show_flag,
     screen_show_flag: api_screen_show_flag,
     log_write: api_log_write,
     motion_add_input: api_motion_add_input,
+    motion_control_rotation: api_motion_control_rotation,
     nav_move_to: api_nav_move_to,
     nav_move_to_object: api_nav_move_to_object,
     nav_stop: api_nav_stop,
     movement_max_walk_speed_of: api_movement_max_walk_speed_of,
     movement_set_max_walk_speed_of: api_movement_set_max_walk_speed_of,
+    movement_jump: api_movement_jump,
+    movement_stop_jumping: api_movement_stop_jumping,
+    movement_set_orient_to_movement: api_movement_set_orient_to_movement,
+    movement_orient_to_movement: api_movement_orient_to_movement,
     sight_has_line_to: api_sight_has_line_to,
     sight_has_line_from: api_sight_has_line_from,
     rendering_was_drawn_of: api_rendering_was_drawn_of,
@@ -1690,6 +1731,44 @@ mod tests {
         let moved = app.world().get::<Transform>(g).unwrap().translation;
         assert!(moved.x > at.x && moved.z < at.z, "for one frame: {moved}");
         assert_eq!(*MOVE_ENDS.lock().unwrap(), [MoveEnd::Arrived as u32; 2], "AtGoal reports arriving too");
+    }
+
+    #[test]
+    fn characters_jump_turn_and_the_view_moves_back_from_cpp() {
+        let mut app = test_app(60.0);
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        let player = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player);
+        let p = spawn_object(app.world_mut(), &player);
+        run(&mut app, 0.5);
+        app.world_mut().get_mut::<Pawn>(p).unwrap().yaw = std::f32::consts::FRAC_PI_2;
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: p };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let turn: Quat = (API.motion_control_rotation)(ctx).into();
+        assert!((turn * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_X, 1e-5), "a quarter turn left looks to -X");
+        assert!(!(API.movement_orient_to_movement)(ctx), "the player faces where it looks");
+        (API.movement_set_orient_to_movement)(ctx, true);
+        assert!((API.movement_orient_to_movement)(ctx));
+        assert_eq!((API.camera_arm_length)(ctx), 0.0, "first person");
+        (API.camera_set_arm_length)(ctx, 3.0);
+        assert_eq!((API.camera_arm_length)(ctx), 3.0);
+        (API.camera_set_arm_length)(ctx, -1.0);
+        assert_eq!((API.camera_arm_length)(ctx), 0.0, "never below 0");
+        (API.movement_jump)(ctx);
+        (API.movement_stop_jumping)(ctx);
+        run(&mut app, 0.2);
+        let height = |app: &App| app.world().get::<Transform>(p).unwrap().translation.y;
+        assert!(height(&app) < 0.05, "taken back: {}", height(&app));
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: p };
+        (API.movement_jump)(&mut actx as *mut ActorContext as Ctx);
+        run(&mut app, 0.2);
+        assert!(height(&app) > 0.5, "jumped: {}", height(&app));
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: p };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        (API.movement_jump)(ctx);
+        let jump = actx.ecs.get::<Pawn>(p).unwrap().jump;
+        assert!(jump, "asked in the air");
+        run(&mut app, 0.05);
+        assert!(!app.world().get::<Pawn>(p).unwrap().jump, "but not kept until it lands");
     }
 
     #[test]

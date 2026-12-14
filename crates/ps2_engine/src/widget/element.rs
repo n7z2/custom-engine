@@ -1336,25 +1336,22 @@ mod tests {
         }));
         screen(&mut app);
         spawn_object(app.world_mut(), &floor());
-        let player = spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::from_xyz(0.0, 0.1, 0.0), ObjectKind::Player));
+        spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::from_xyz(0.0, 0.1, 0.0), ObjectKind::Player));
         let data = LevelObjectData::new("Watcher", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("KeyWatcher"));
         let watcher = spawn_object(app.world_mut(), &data);
         let root = create_on_screen(app.world_mut(), 0);
         let name = add(app.world_mut(), root, WidgetType::TextBox, "Name").unwrap();
         run(&mut app, 0.2);
-        let at = |app: &App| app.world().get::<Transform>(player).unwrap().translation;
         let saw = |app: &App| *app.world().get::<KeyWatcher>(watcher).unwrap().saw.last().unwrap();
 
-        // Typing: W held and E pressed reach neither the game's classes nor the player.
+        // Typing: W held and E pressed don't reach the game's classes.
         app.world_mut().resource_mut::<super::super::WidgetFocus>().0 = node(&mut app, name);
-        let before = at(&app);
         key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
         key(&mut app, KeyCode::KeyE, ButtonState::Pressed);
         app.update();
         assert!(!saw(&app), "input.is_down / just_pressed see nothing while typing");
         run(&mut app, 0.3);
         assert!(!saw(&app));
-        assert!(at(&app).xz().distance(before.xz()) < 0.01, "the player doesn't walk");
 
         // The text box goes: the keys are the game's again, but the W held
         // through it stays up until it's pressed again (Unreal's FlushPressedKeys).
@@ -1362,14 +1359,12 @@ mod tests {
         assert_eq!(app.world().resource::<super::super::WidgetFocus>().0, None);
         run(&mut app, 0.3);
         assert!(!saw(&app), "W held while typing doesn't go on");
-        assert!(at(&app).xz().distance(before.xz()) < 0.01, "nor does the player walk");
         key(&mut app, KeyCode::KeyW, ButtonState::Released);
         key(&mut app, KeyCode::KeyE, ButtonState::Released);
         run(&mut app, 0.05);
         key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
         run(&mut app, 0.3);
         assert!(saw(&app), "W pressed again is held");
-        assert!(at(&app).xz().distance(before.xz()) > 0.1, "the player walks");
 
         // Stop forgets any focus.
         app.world_mut().resource_mut::<super::super::WidgetFocus>().0 = Some(Entity::PLACEHOLDER);

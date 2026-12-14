@@ -1,6 +1,7 @@
-//! The player: first / third person view (press V to toggle), keyboard and
-//! mouse. Put [`PlayerController`] on an entity to control it; walking itself is
-//! done by its [`Character`].
+//! The player: its view (the camera on a boom from its eyes: first person at
+//! length 0) and the mouse turning it. Put [`PlayerController`] on an entity to
+//! control it; walking itself is done by its [`Character`], told where by game
+//! code (the engine reads no movement keys: rule 13).
 //!
 //! Who gets the mouse and keys, the game or widgets, is the [`PlayerInput`]'s
 //! [`InputMode`] (Unreal: `APlayerController::SetInputMode`, `bShowMouseCursor`).
@@ -70,10 +71,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(
                 Update,
                 (
-                    (player_look, player_input)
-                        .chain()
-                        .in_set(PlaySet::Input)
-                        .before(crate::widget::WidgetSet::Controls),
+                    player_look.in_set(PlaySet::Input).before(crate::widget::WidgetSet::Controls),
                     player_camera.in_set(PlaySet::Camera),
                 ),
             );
@@ -85,30 +83,30 @@ impl Plugin for PlayerPlugin {
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PlayerKeysSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
-pub enum ViewMode {
-    #[default]
-    FirstPerson,
-    ThirdPerson,
-}
-
 /// Marks the character the player controls, and how they see it.
 #[derive(Component, Clone, Debug, Reflect)]
 #[require(Transform, Visibility, Character, Flashlight)]
 pub struct PlayerController {
-    pub view: ViewMode,
-    /// Third person boom length.
-    pub distance: f32,
+    /// How far behind the eyes the camera is, in metres, pulled in where
+    /// something's in the way: 0 is first person, more is third person.
+    /// `ctx.camera().set_arm_length`. Unreal: `USpringArmComponent::TargetArmLength`.
+    pub arm_length: f32,
     pub mouse_sensitivity: f32,
 }
 
 impl Default for PlayerController {
     fn default() -> Self {
         Self {
-            view: ViewMode::FirstPerson,
-            distance: 4.5,
+            arm_length: 0.0,
             mouse_sensitivity: 0.0025,
         }
+    }
+}
+
+impl PlayerController {
+    /// The view is at the eyes: no arm.
+    pub fn first_person(&self) -> bool {
+        self.arm_length <= 0.0
     }
 }
 
@@ -369,28 +367,22 @@ fn release_mouse(
     set_cursor(&mut windows, false, true);
 }
 
+/// The mouse turns where the player looks (moving it to the game's input
+/// actions is roadmap item 18, part 3).
 fn player_look(
     look: Res<LookDelta>,
-    keys: Res<ButtonInput<KeyCode>>,
     // While a text box has the keys the view stays still too, as in Unreal's UI input mode.
     text_box: TextBoxKeys,
     input: Res<PlayerInput>,
-    mut players: Query<(&mut PlayerController, &mut Character, &mut Pawn)>,
+    mut players: Query<(&PlayerController, &mut Pawn)>,
 ) {
     if text_box.taken() || input.mode == InputMode::Widgets {
         return;
     }
-    for (mut player, mut character, mut pawn) in &mut players {
+    for (player, mut pawn) in &mut players {
         let delta = look.0 * player.mouse_sensitivity;
         pawn.yaw -= delta.x;
         pawn.pitch = (pawn.pitch - delta.y).clamp(-1.45, 1.45);
-        if keys.just_pressed(KeyCode::KeyV) {
-            player.view = match player.view {
-                ViewMode::FirstPerson => ViewMode::ThirdPerson,
-                ViewMode::ThirdPerson => ViewMode::FirstPerson,
-            };
-        }
-        character.face_movement = player.view == ViewMode::ThirdPerson;
     }
 }
 
@@ -400,33 +392,6 @@ pub(crate) fn eye_ray(transform: &Transform, character: &Character, pawn: &Pawn)
     let eye = transform.translation + Vec3::Y * character.eye_height;
     let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
     (eye, Dir3::new(look * Vec3::NEG_Z).unwrap_or(Dir3::NEG_Z))
-}
-
-fn player_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    // While a text box has the keys the player stands still too, as in Unreal's UI input mode.
-    text_box: TextBoxKeys,
-    input: Res<PlayerInput>,
-    mut players: Query<&mut Pawn, With<PlayerController>>,
-) {
-    if text_box.taken() || input.mode == InputMode::Widgets {
-        for mut pawn in &mut players {
-            (pawn.run, pawn.jump) = (false, false);
-        }
-        return;
-    }
-    let axis = |plus, minus| keys.pressed(plus) as i8 as f32 - keys.pressed(minus) as i8 as f32;
-    for mut pawn in &mut players {
-        let wish = Vec3::new(
-            axis(KeyCode::KeyD, KeyCode::KeyA),
-            0.0,
-            axis(KeyCode::KeyS, KeyCode::KeyW),
-        );
-        let input = Quat::from_rotation_y(pawn.yaw) * wish.normalize_or_zero();
-        pawn.movement += input;
-        pawn.run = keys.pressed(KeyCode::ShiftLeft);
-        pawn.jump = keys.just_pressed(KeyCode::Space);
-    }
 }
 
 fn player_camera(
@@ -442,23 +407,22 @@ fn player_camera(
     let pivot = player.translation + Vec3::Y * character.eye_height;
     let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
 
-    let camera_transform = match p.view {
-        ViewMode::FirstPerson => Transform::from_translation(pivot).with_rotation(look),
-        ViewMode::ThirdPerson => {
-            // Pull the camera in if level geometry is in the way.
-            let back = look * Vec3::Z;
-            let mut distance = p.distance;
-            let mut excluded: HashSet<Entity> = children.iter_descendants(player_entity).collect();
-            excluded.insert(player_entity);
-            let filter = |e: Entity| !excluded.contains(&e) && !decals.contains(e);
-            let settings = MeshRayCastSettings::default().with_filter(&filter);
-            if let Ok(dir) = Dir3::new(back) {
-                if let Some((_, hit)) = ray_cast.cast_ray(Ray3d::new(pivot, dir), &settings).first() {
-                    distance = distance.min((hit.distance - 0.2).max(0.3));
-                }
+    let camera_transform = if p.first_person() {
+        Transform::from_translation(pivot).with_rotation(look)
+    } else {
+        // Pull the camera in if level geometry is in the way.
+        let back = look * Vec3::Z;
+        let mut distance = p.arm_length;
+        let mut excluded: HashSet<Entity> = children.iter_descendants(player_entity).collect();
+        excluded.insert(player_entity);
+        let filter = |e: Entity| !excluded.contains(&e) && !decals.contains(e);
+        let settings = MeshRayCastSettings::default().with_filter(&filter);
+        if let Ok(dir) = Dir3::new(back) {
+            if let Some((_, hit)) = ray_cast.cast_ray(Ray3d::new(pivot, dir), &settings).first() {
+                distance = distance.min((hit.distance - 0.2).max(0.3));
             }
-            Transform::from_translation(pivot + back * distance).looking_at(pivot, Vec3::Y)
         }
+        Transform::from_translation(pivot + back * distance).looking_at(pivot, Vec3::Y)
     };
 
     for mut cam in &mut cameras {
@@ -615,7 +579,7 @@ mod tests {
         assert_eq!(cursor(&app, window).1, false);
 
         // Widgets only: the mouse free (its cursor as asked), clicks and Esc
-        // don't take it, and the player neither looks nor walks.
+        // don't take it, the player doesn't look and the game reads no keys.
         set_input_mode(app.world_mut(), InputMode::Widgets);
         app.world_mut().resource_mut::<PlayerInput>().show_mouse_cursor = true;
         app.update();
@@ -629,7 +593,7 @@ mod tests {
         app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
         run(&mut app, 0.3);
         assert_eq!(yaw(&app, player), 0.0);
-        assert!(app.world().get::<Transform>(player).unwrap().translation.z.abs() < 0.01, "doesn't walk");
+        assert!(!crate::input_actions::game_reads_keys(app.world()), "the game reads no keys");
         app.world_mut().resource_mut::<PlayerInput>().show_mouse_cursor = false;
         app.update();
         assert_eq!(cursor(&app, window), (CursorGrabMode::None, false), "the cursor hidden, the mouse still free");
@@ -653,8 +617,8 @@ mod tests {
         assert!(!keys(&app).just_released(KeyCode::KeyW));
         key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
         run(&mut app, 0.3);
-        assert!(keys(&app).pressed(KeyCode::KeyW));
-        assert!(app.world().get::<Transform>(player).unwrap().translation.z < -0.1, "walks");
+        assert!(keys(&app).pressed(KeyCode::KeyW), "held");
+        assert!(crate::input_actions::game_reads_keys(app.world()));
         assert_eq!(cursor(&app, window).0, CursorGrabMode::None, "the mouse still free");
         click(&mut app, window);
         assert_eq!(cursor(&app, window).0, CursorGrabMode::None, "and a click doesn't take it");
@@ -680,7 +644,7 @@ mod tests {
     #[test]
     fn keys_held_when_typing_ends_stay_up() {
         use crate::widget::{input::ControlKind, WidgetControl, WidgetFocus};
-        let (mut app, _, player) = app();
+        let (mut app, _, _) = app();
         let kind = ControlKind::TextBox { look: default(), typed: Entity::PLACEHOLDER, hint: Entity::PLACEHOLDER };
         let control = WidgetControl { widget: Entity::PLACEHOLDER, hovered: false, held: false, kind };
         let text_box = app.world_mut().spawn(control).id();
@@ -691,7 +655,21 @@ mod tests {
         app.update();
         app.world_mut().resource_mut::<WidgetFocus>().0 = None;
         run(&mut app, 0.3);
-        assert!(!keys(&app).pressed(KeyCode::KeyW));
-        assert!(app.world().get::<Transform>(player).unwrap().translation.z.abs() < 0.01, "doesn't walk on");
+        assert!(!keys(&app).pressed(KeyCode::KeyW), "doesn't walk on");
+    }
+
+    #[test]
+    fn the_view_is_at_the_eyes_or_on_its_arm_behind_them() {
+        let (mut app, _, player) = app();
+        let camera = app.world_mut().spawn(crate::testing::player_camera()).id();
+        app.update();
+        let view = |app: &App| *app.world().get::<Transform>(camera).unwrap();
+        let eyes = Vec3::Y * app.world().get::<Character>(player).unwrap().eye_height;
+        assert!(view(&app).translation.abs_diff_eq(eyes, 0.01), "first person: {}", view(&app).translation);
+
+        app.world_mut().get_mut::<PlayerController>(player).unwrap().arm_length = 3.0;
+        app.update();
+        assert!(view(&app).translation.abs_diff_eq(eyes + Vec3::Z * 3.0, 0.01), "behind: {}", view(&app).translation);
+        assert!(view(&app).forward().abs_diff_eq(Vec3::NEG_Z, 0.01), "looking the same way");
     }
 }

@@ -30,7 +30,10 @@ things. **Game** lists what the Apartment builds from them.
 - [ ] Game: inventory, keys for locked doors, batteries for the flashlight
 - [ ] Game: notes and diary, from widgets
 ## 3. Body
-- [x] Engine: walk, run, jump, steps, slopes, first and third person
+- [x] Engine: walk, run, jump, steps, slopes, first and third person (since item 18
+      part 2 general functions: `motion.add_input`, `control_rotation`,
+      `movement.jump`, `set_max_walk_speed`, `set_orient_to_movement`,
+      `camera.set_arm_length`; the keys are the Apartment's `PlayerCharacter`)
 - [ ] Engine: change a character's height from code (crouch), move the view from
       code (lean, head bob, landing dip), movement modes (climbing for ladders,
       hanging from a ledge)

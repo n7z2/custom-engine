@@ -27,12 +27,12 @@ because a struct can't hold the world while the world is being changed.
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
 | [`components`](#components) | `get`, `get_mut` | `FindComponentByClass` |
 | [`physics`](#physics) | `cast_ray`, `overlap_box`, `set_collision_enabled`, `set_volume`, `remove_volume`, `overlapping`, `overlapping_of`, `is_overlapping` | line traces, overlap queries, collision, Box / Sphere / Capsule Collision components |
-| [`camera`](#camera) | `view_point`, `object` | `APlayerCameraManager` |
+| [`camera`](#camera) | `view_point`, `object`, `arm_length`, `set_arm_length` | `APlayerCameraManager`, `USpringArmComponent` |
 | [`screen`](#screen) | `set_vhs`, `set_draw_mode`, `draw_mode`, `set_show_flag`, `show_flag` | view modes, show flags, post-process |
 | [`log`](#log) | `info`, `warning`, `error` | `UE_LOG` |
-| [`motion`](#motion) | `add_input` | `APawn` movement input |
+| [`motion`](#motion) | `add_input`, `control_rotation` | `APawn` movement input and control rotation |
 | [`nav`](#nav) | `move_to`, `move_to_object`, `stop` | `AAIController` moves |
-| [`movement`](#movement) | `max_walk_speed`, `set_max_walk_speed`, `max_walk_speed_of`, `set_max_walk_speed_of` | `UCharacterMovementComponent` |
+| [`movement`](#movement) | `max_walk_speed`, `set_max_walk_speed`, `max_walk_speed_of`, `set_max_walk_speed_of`, `jump`, `stop_jumping`, `orient_to_movement`, `set_orient_to_movement` | `UCharacterMovementComponent`, `ACharacter::Jump` |
 | [`sight`](#sight) | `has_line_to`, `has_line_from` | `AController::LineOfSightTo` |
 | [`rendering`](#rendering) | `was_drawn`, `was_drawn_of` | `AActor::WasRecentlyRendered` |
 | [`timers`](#timers) | `after`, `every`, `cancel`, `is_active`, `remaining` | `FTimerManager` |
@@ -1787,6 +1787,39 @@ place on screen. `None` if there's no player camera.
 
 **Unity:** `Camera.main` · **Unreal:** the player's `UCameraComponent`
 
+### camera.arm_length, set_arm_length
+
+**Syntax**
+```rust
+ctx.camera().arm_length() -> f32
+ctx.camera().set_arm_length(metres: f32)
+```
+How far behind the player's eyes their view is, in metres, on an arm turned the
+way they look: **0 is first person** (the view at the eyes, as play starts),
+more is third person. Where something solid is in the way the view is pulled in
+in front of it. Used from the next frame; below 0 counts as 0. It stays until
+changed, so set it in the player's `on_begin`. 0, and nothing set, if there's no
+player. In first person [`camera.view_point`](#cameraview_point) is worked out
+from the eyes; in third person it's the camera on the arm.
+
+A first / third person switch sets this and
+[`movement.set_orient_to_movement`](#movementorient_to_movement-set_orient_to_movement)
+together (see [Characters](Characters.md#the-players-controls)).
+
+**Example**
+```rust
+if ctx.input().action_started("View") {
+    self.third_person = !self.third_person;
+    let arm = if self.third_person { self.arm_length } else { 0.0 };
+    ctx.camera().set_arm_length(arm);
+    ctx.movement().set_orient_to_movement(self.third_person);
+}
+```
+
+**Unity:** Cinemachine's Third Person Follow `CameraDistance` · **Unreal:**
+`USpringArmComponent::TargetArmLength` (with `bDoCollisionTest`), on the
+character's camera boom
+
 ---
 
 ## screen
@@ -1906,8 +1939,8 @@ ctx.motion().add_input(direction: Vec3, scale: f32)
 Moves this pawn in `direction` (world space) **this frame**, `scale` times as
 fast: 1 is full speed, 0.5 half. Call it every frame it should move, from
 `on_tick`: the movement uses up what was added each frame, and inputs added in
-the same frame add up, to full speed at most (the player's keys go in the same
-way). Up and down are left out; a `Character` turns to face where it goes. Nothing
+the same frame add up, to full speed at most (the player's class walks it the
+same way, from its input actions). Up and down are left out; a `Character` turns to face where it goes. Nothing
 if it isn't a pawn. In C++ `scale` can be left out (1).
 
 **Example**
@@ -1919,6 +1952,32 @@ if ctx.input().is_down(KeyCode::ArrowUp) {
 ```
 
 **Unity:** `CharacterController.Move` · **Unreal:** `APawn::AddMovementInput(WorldDirection, ScaleValue)`
+
+### motion.control_rotation
+
+**Syntax**
+```rust
+ctx.motion().control_rotation() -> Quat
+```
+Where this pawn looks: turned by its yaw, then its pitch, no roll. The player's
+is turned by the mouse; a character's starts as its object faces. To walk where
+the view faces, take its `* Vec3::NEG_Z` (ahead) and `* Vec3::X` (right), keep
+them level and give them to [`motion.add_input`](#motionadd_input). Identity if
+it isn't a pawn.
+
+**Example**
+```rust
+// Move's keys: W (0, 1, 0), S (0, -1, 0), D (1, 0, 0), A (-1, 0, 0).
+let wish = ctx.input().action_value("Move");
+let look = ctx.motion().control_rotation();
+let forward = (look * Vec3::NEG_Z).with_y(0.0).normalize_or_zero();
+let right = (look * Vec3::X).with_y(0.0).normalize_or_zero();
+ctx.motion().add_input(forward, wish.y);
+ctx.motion().add_input(right, wish.x);
+```
+
+**Unity:** the camera's `transform.rotation` · **Unreal:** `APawn::GetControlRotation`
+(`AController::GetControlRotation`)
 
 ---
 
@@ -1957,8 +2016,8 @@ Then `on_move_done` gets how the move ended:
 A new `move_to` while a move is under way replaces it, **without** an
 `on_move_done` for the old one (Unreal calls it with `Aborted` first; here it
 would only arrive after the new move began and be taken for its end). It walks
-at full speed, or `run_speed` while its `Pawn::run` is set; what it adds is
-movement input, as with [`motion.add_input`](#motionadd_input).
+at full speed ([`movement.max_walk_speed`](#movementmax_walk_speed-set_max_walk_speed));
+what it adds is movement input, as with [`motion.add_input`](#motionadd_input).
 
 **Example**
 ```rust
@@ -2061,6 +2120,67 @@ if let Some(player) = ctx.world().player_pawn() {
 
 **Unity:** that object's own speed setting · **Unreal:**
 `Other->GetCharacterMovement()->MaxWalkSpeed`
+
+Running is the same function: a game sets a higher speed while its run key is
+down, and its walking speed again when it's let go (see
+[Characters](Characters.md#the-players-controls)); the engine has no run of
+its own.
+
+### movement.jump
+
+**Syntax**
+```rust
+ctx.movement().jump()
+```
+Jumps in this frame's movement, as high as the character's `jump_height`, if
+it's standing on something then. Asked in the air, nothing happens, and the ask
+isn't kept until it lands; the jump is as high however long a key is held.
+Nothing if it isn't a character.
+
+**Example**
+```rust
+if ctx.input().action_started("Jump") {
+    ctx.movement().jump();
+}
+```
+
+**Unity:** `velocity.y = Mathf.Sqrt(jumpHeight * -2f * gravity)` with a
+`CharacterController` · **Unreal:** `ACharacter::Jump` (`JumpMaxHoldTime` 0,
+`JumpMaxCount` 1)
+
+### movement.stop_jumping
+
+**Syntax**
+```rust
+ctx.movement().stop_jumping()
+```
+Takes back a jump asked for this frame that hasn't happened yet. As a jump
+doesn't get higher for holding its key, that's all it does.
+
+**Unity:** — · **Unreal:** `ACharacter::StopJumping`
+
+### movement.orient_to_movement, set_orient_to_movement
+
+**Syntax**
+```rust
+ctx.movement().orient_to_movement() -> bool
+ctx.movement().set_orient_to_movement(on: bool)
+```
+Whether this character turns to face the way it walks (at its `turn_speed`).
+Off, it faces the way it looks, its
+[`motion.control_rotation`](#motioncontrol_rotation)'s yaw. On for characters
+as they start, so a monster faces where it goes; off for the player, who faces
+where the mouse turns them. A third person view turns it on. `false`, and
+nothing set, if it isn't a character.
+
+**Example**
+```rust
+ctx.movement().set_orient_to_movement(self.third_person);
+```
+
+**Unity:** turning the transform to the velocity yourself · **Unreal:**
+`UCharacterMovementComponent::bOrientRotationToMovement`, and
+`APawn::bUseControllerRotationYaw` when off
 
 ---
 

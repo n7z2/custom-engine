@@ -5,6 +5,59 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 60, movement keys as the game's actions, part 2 of 5 (roadmap item 18)
+
+**Done**
+- The engine reads no WASD, Shift, Space or V: `player_input`, `ViewMode` and the
+  V toggle are gone from `player.rs`; `Pawn::run` and `Character::run_speed` are
+  gone (running is `movement.set_max_walk_speed`, as Unreal has only
+  `MaxWalkSpeed`; nav walks at the walking speed). `PlayerController` has
+  `arm_length` (0, first person, as play starts) instead of `view` / `distance`;
+  the player starts facing where it looks (`face_movement` false).
+- New general functions, Rust, C API 19 (same order in `engine.h`, `cpp.rs`) and
+  C++ (`actor.hpp`): `motion.control_rotation` (Unreal `APawn::GetControlRotation`),
+  `movement.jump` / `stop_jumping` (`ACharacter::Jump` / `StopJumping`),
+  `movement.orient_to_movement` / `set_orient_to_movement`
+  (`bOrientRotationToMovement`, off = `bUseControllerRotationYaw`),
+  `camera.arm_length` / `set_arm_length` (`USpringArmComponent::TargetArmLength`).
+  Manual: ActorContext.md entries with Unity and Unreal, Characters.md (fields,
+  a "player's controls" section), Cpp.md rows, CODING.md, README, PLAYER.md.
+- The Apartment (C++): new `PlayerCharacter` on the Player binds "Move" (W S D A,
+  x right / y ahead), "Run" (Shift), "Jump" (Space), "SwitchView" (V) in context
+  "Player"; walks where `control_rotation` faces, sets the speed as Run starts
+  and completes, jumps on Jump started, V sets the arm and orient-to-movement.
+  Keys, speeds, `arm_length` and `third_person` are fields. Hands moved to an
+  Empty object "Hands" of its own (an object has one class). TextureTest's
+  player (a file not in git) got `PlayerCharacter` by hand; its generator
+  `tools/make_texture_test.py` copies the Hands object once, like the player
+  (not run: it needs Blender).
+- Mouse look stays in the engine for now: moved to a new part 3 (a mouse axis as
+  an action, `motion.add_yaw_input` / `add_pitch_input`); item 18 is now 5 parts.
+- Tests (Windows `cargo.exe`): engine (C API: control rotation, orient, arm,
+  jump taken back, jump in the air not kept; the view at the eyes or on its arm;
+  character / sound / widget tests walk through `Pawn::movement` instead of keys),
+  manual (new: the player's controls example walking, running, jumping, V),
+  test_level (new: `the_player_walks_runs_jumps_and_switches_view_with_its_actions`
+  through the Apartment's actions; test-only C++ `tests/cpp/Jumper.cpp` through
+  every new C++ method; the third person prompt test switches with V).
+
+**Checked by eye**: `screenshots/item18p2-first.png` (the game as it starts:
+first person at the eyes, the crosshair from Hands on its own object);
+`item18p2-third.png` and `item18p2-third-room.png` (copies of the level not kept,
+`third_person` on: the view pulled in by the wall behind the start, and 4.5 m
+behind the player in the living room).
+
+**Unverified**
+- By hand: walking, running, jumping and V with the real keyboard in the game
+  and the editor's Play (tested by sending key events). The engine's New Demo
+  level's player has no class, so it no longer walks in Play (rule 13: the
+  keys are a game's). Not committed; `.claude/` left alone.
+
+**Next**
+- Item 18 part 3: mouse look as the game's action.
+
+---
+
 ## 2026-12-14: Session 59, input actions, part 1 of 4 (roadmap item 18)
 
 **Done**

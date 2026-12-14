@@ -294,12 +294,11 @@ impl Example {
         // Characters.md
         let me = ctx.me();
         if let Some(mut pawn) = ctx.components().get_mut::<Pawn>(me) {
-            pawn.run = true;
             pawn.jump = true;
         }
         if let Some(player) = ctx.world().player_pawn() {
             if let Some(mut controller) = ctx.components().get_mut::<PlayerController>(player) {
-                controller.view = ViewMode::ThirdPerson;
+                controller.mouse_sensitivity = 0.002;
             }
         }
     }
@@ -773,6 +772,97 @@ impl Actor for UseAndMove {
         };
         self.prompt = prompt;
     }
+}
+
+/// Characters.md, the player's controls; ActorContext.md: motion.control_rotation,
+/// movement.jump, set_orient_to_movement, camera.set_arm_length.
+#[derive(Component, Serialize, Deserialize)]
+#[serde(default)]
+#[require(Character)]
+struct PlayerControls {
+    walk_speed: f32,
+    run_speed: f32,
+    arm_length: f32,
+    #[serde(skip)]
+    third_person: bool,
+}
+
+impl Default for PlayerControls {
+    fn default() -> Self {
+        Self { walk_speed: 4.0, run_speed: 8.0, arm_length: 4.5, third_person: false }
+    }
+}
+
+impl Actor for PlayerControls {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        ctx.input().bind_key("Player", "Move", KeyCode::KeyW, Vec3::Y);
+        ctx.input().bind_key("Player", "Move", KeyCode::KeyS, Vec3::NEG_Y);
+        ctx.input().bind_key("Player", "Move", KeyCode::KeyD, Vec3::X);
+        ctx.input().bind_key("Player", "Move", KeyCode::KeyA, Vec3::NEG_X);
+        ctx.input().bind_key("Player", "Jump", KeyCode::Space, Vec3::X);
+        ctx.input().bind_key("Player", "Run", KeyCode::ShiftLeft, Vec3::X);
+        ctx.input().bind_key("Player", "View", KeyCode::KeyV, Vec3::X);
+        ctx.input().add_context("Player", 0, true);
+        ctx.movement().set_max_walk_speed(self.walk_speed);
+        ctx.camera().set_arm_length(0.0);
+        ctx.movement().set_orient_to_movement(false);
+    }
+
+    fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        // motion.control_rotation: walk the way the view faces, kept level.
+        let wish = ctx.input().action_value("Move");
+        let look = ctx.motion().control_rotation();
+        let forward = (look * Vec3::NEG_Z).with_y(0.0).normalize_or_zero();
+        let right = (look * Vec3::X).with_y(0.0).normalize_or_zero();
+        ctx.motion().add_input(forward, wish.y);
+        ctx.motion().add_input(right, wish.x);
+        // movement.jump
+        if ctx.input().action_started("Jump") {
+            ctx.movement().jump();
+        }
+        // Running is walking faster.
+        let speed = if ctx.input().is_action_down("Run") { self.run_speed } else { self.walk_speed };
+        ctx.movement().set_max_walk_speed(speed);
+        // camera.set_arm_length, movement.set_orient_to_movement
+        if ctx.input().action_started("View") {
+            self.third_person = !self.third_person;
+            let arm = if self.third_person { self.arm_length } else { 0.0 };
+            ctx.camera().set_arm_length(arm);
+            ctx.movement().set_orient_to_movement(self.third_person);
+        }
+    }
+}
+
+#[test]
+fn the_player_controls_example_works() {
+    use bevy::input::ButtonState;
+    use ps2_engine::testing::key;
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<PlayerControls>();
+    });
+    spawn_object(app.world_mut(), &floor());
+    let data = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player).with_actor(ActorData::new("PlayerControls"));
+    let player = spawn_object(app.world_mut(), &data);
+    run(&mut app, 0.3);
+    let at = |app: &App| app.world().get::<Transform>(player).unwrap().translation;
+
+    key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+    run(&mut app, 1.0);
+    let walked = at(&app);
+    assert!((walked.z + 4.0).abs() < 0.2 && walked.x.abs() < 0.01, "walked 4 m ahead: {walked}");
+    key(&mut app, KeyCode::ShiftLeft, ButtonState::Pressed);
+    run(&mut app, 0.5);
+    assert!((at(&app).z - walked.z + 4.0).abs() < 0.3, "ran 4 m in half a second: {}", at(&app));
+    key(&mut app, KeyCode::KeyW, ButtonState::Released);
+    key(&mut app, KeyCode::ShiftLeft, ButtonState::Released);
+    key(&mut app, KeyCode::Space, ButtonState::Pressed);
+    run(&mut app, 0.2);
+    assert!(at(&app).y > 0.5, "jumped: {}", at(&app));
+
+    key(&mut app, KeyCode::KeyV, ButtonState::Pressed);
+    run(&mut app, 0.05);
+    assert_eq!(app.world().get::<PlayerController>(player).unwrap().arm_length, 4.5, "third person");
+    assert!(app.world().get::<Character>(player).unwrap().face_movement);
 }
 
 #[test]

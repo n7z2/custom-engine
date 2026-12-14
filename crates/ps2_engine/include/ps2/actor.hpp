@@ -1012,7 +1012,8 @@ public:
     }
 };
 
-/// `camera`: the player's view. Unreal: APlayerCameraManager.
+/// `camera`: the player's view and the arm it's on. Unreal:
+/// APlayerCameraManager, USpringArmComponent.
 class CameraGroup : public detail::Group {
 public:
     using Group::Group;
@@ -1021,6 +1022,11 @@ public:
     ps2::Transform view_point() const { return detail::cpp(api().camera_view_point(ctx())); }
     /// The player's camera as an object, to attach things to: they stay put on screen.
     Entity object() const { return Entity(api().camera_object(ctx())); }
+    /// Puts the player's view that far behind their eyes, in metres, pulled in
+    /// where something's in the way: 0 is first person, more third person.
+    /// Unreal: USpringArmComponent::TargetArmLength.
+    void set_arm_length(float metres) { api().camera_set_arm_length(ctx(), metres); }
+    float arm_length() const { return api().camera_arm_length(ctx()); }
 };
 
 /// `screen`: how the picture is drawn. Unreal: view modes, show flags.
@@ -1044,8 +1050,8 @@ public:
     void error(const std::string& message) { api().log_write(ctx(), 2, message.c_str()); }
 };
 
-/// `motion` (on ps2::Pawn): what the pawn is told to do this frame. Unreal:
-/// APawn's movement input.
+/// `motion` (on ps2::Pawn): what the pawn is told to do this frame, and where
+/// it looks. Unreal: APawn's movement input and control rotation.
 class MotionGroup : public detail::Group {
 public:
     using Group::Group;
@@ -1054,6 +1060,12 @@ public:
     /// up. Unreal: AddMovementInput.
     void add_input(Vec3 direction, float scale = 1.0f) {
         api().motion_add_input(ctx(), detail::c(direction), scale);
+    }
+    /// Where this pawn looks (the player's, where the mouse turned it): its yaw,
+    /// then its pitch. Unreal: GetControlRotation.
+    Quat control_rotation() const {
+        Ps2Quat q = api().motion_control_rotation(ctx());
+        return Quat{q.x, q.y, q.z, q.w};
     }
 };
 
@@ -1090,6 +1102,16 @@ public:
     bool set_max_walk_speed_of(Entity of, float speed) {
         return api().movement_set_max_walk_speed_of(ctx(), of.bits(), speed);
     }
+    /// Jumps in this frame's movement, as high as its jump height, if it stands
+    /// on something; in the air, nothing. Unreal: ACharacter::Jump.
+    void jump() { api().movement_jump(ctx()); }
+    /// Takes back a jump asked for this frame and not made yet. Unreal:
+    /// ACharacter::StopJumping.
+    void stop_jumping() { api().movement_stop_jumping(ctx()); }
+    /// Turns to face the way it walks; off, it faces the way it looks
+    /// (motion.control_rotation()). Unreal: bOrientRotationToMovement.
+    void set_orient_to_movement(bool on) { api().movement_set_orient_to_movement(ctx(), on); }
+    bool orient_to_movement() const { return api().movement_orient_to_movement(ctx()); }
 };
 
 /// `sight` (on ps2::Pawn): what it can see from its eyes. Unreal:

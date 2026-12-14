@@ -2,7 +2,9 @@
 #include <ps2/actor.hpp>
 
 /// The player's hands: what E does with what the player looks at, chosen by its
-/// tags. Attach it to the Player. Makes its own widget over the view from code:
+/// tags. Put it on an object of its own (the Apartment's "Hands", an Empty
+/// next to the Player): it works for whoever world.player_pawn() is, while the
+/// Player's own class is PlayerCharacter. Makes its own widget over the view from code:
 /// a crosshair in the middle and "[E] ..." under it (the text element "Prompt").
 ///
 /// - "Pickup": picked up and held in front of the view, attached to it, until E

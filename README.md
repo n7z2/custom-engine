@@ -52,7 +52,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Sequencer | `anim/sequence.rs` + editor | Object & bone transform tracks, keyframes, scrub/play, save/load RON, convert to `AnimationClip` |
 | Bake clip → editable keys | `SkeletonBakeJob` | "Bake to control rig": samples a clip per frame into one track per bone, then you hand-edit on the timeline |
 | Video textures | `video.rs` | `VideoScreen` on any mesh (e.g. a TV). Test pattern built in; real files with `--features video-ffmpeg` |
-| First / third person controller | `player.rs` | Capsule that slides along walls, walks slopes, climbs steps and jumps. V toggles view, camera boom pulls in on walls |
+| First / third person controller | `player.rs`, `character.rs` | Capsule that slides along walls, walks slopes, climbs steps and jumps, told by game code (`motion.add_input`, `movement.jump`); the view on an arm from the eyes (`camera.set_arm_length`: 0 is first person) that pulls in on walls. The keys are the game's (the Apartment's `PlayerCharacter`) |
 | Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing. Crates, barrels and any object with **Physics** on fall and can be pushed |
 | Actor classes | `actor.rs` + `test_level/src` | Write classes like in Unreal C++, in C++ or Rust (`on_begin`, `on_tick`, `on_event`, members grouped by system: `transform.location()`, `tags.has`), built on `ps2::Pawn` or `ps2::Character`. Their fields are editable in Details. The test level's are C++ (`include/ps2/actor.hpp`) |
 | Sky and clouds | `render/sky.rs` | Objects in the level: gradient or panorama, stars, moon or sun, lightning, volumetric clouds, in PS2 colours |

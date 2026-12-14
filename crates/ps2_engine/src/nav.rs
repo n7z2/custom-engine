@@ -222,8 +222,7 @@ fn follow_moves(
 fn add_input_toward(world: &mut World, e: Entity, at: Vec3, target: Vec3, character: &Character, dt: f32) {
     let Some(mut pawn) = world.get_mut::<Pawn>(e) else { return };
     let way = (target - at).with_y(0.0);
-    let speed = if pawn.run { character.run_speed } else { character.walk_speed };
-    let step = speed * dt;
+    let step = character.walk_speed * dt;
     let scale = if step > 0.0 { (way.length() / step).min(1.0) } else { 1.0 };
     pawn.movement += way.normalize_or_zero() * scale;
 }

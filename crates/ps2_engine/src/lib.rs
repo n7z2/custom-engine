@@ -182,7 +182,7 @@ pub mod prelude {
     pub use crate::particles::Particles;
     pub use crate::physics::PhysicsProp;
     pub use crate::input_actions::InputKey;
-    pub use crate::player::{InputMode, PlayerCamera, PlayerController, ViewMode};
+    pub use crate::player::{InputMode, PlayerCamera, PlayerController};
     pub use crate::render::{
         ps2_camera, KeepStandardMaterial, EDITOR_LAYER, LightMobility, Ps2Camera, Ps2Environment, Ps2Material,
         Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2ScreenCamera, Ps2SpotLight,

@@ -147,6 +147,7 @@ logged); don't call them from the constructor.
 | `physics.overlapping()`, `physics.overlapping_of(e)`, `physics.is_overlapping(other)` | what is in this actor's (or `e`'s) volume, in the order it came in: `std::vector<ps2::Entity>`; whether `other` is (Unreal: `GetOverlappingActors`, `IsOverlappingActor`) |
 | `camera.view_point()` | where the player's view is and the way it faces (`.forward()`) |
 | `camera.object()` | the player's camera, to attach things to |
+| `camera.set_arm_length(4.5f)`, `camera.arm_length()` | how far behind the player's eyes the view is, in metres: 0 is first person (Unreal `USpringArmComponent::TargetArmLength`) |
 | `screen.set_draw_mode(ps2::DrawMode::Wireframe)`, `screen.draw_mode()` | how surfaces are drawn, until Play stops |
 | `screen.set_show_flag(ps2::ShowFlag::Fog, false)`, `screen.show_flag(flag)` | fog, sky or particles drawn or not, until Play stops |
 | `log.info(text)`, `log.warning(text)`, `log.error(text)` | a message in the log, with the actor's name |
@@ -166,6 +167,7 @@ logged); don't call them from the constructor.
 | C++ | What it does |
 |---|---|
 | `motion.add_input(direction)`, `motion.add_input(direction, 0.5f)` | moves this frame that way, at full (or part) speed; call it every frame |
+| `motion.control_rotation()` | where it looks (the player's, turned by the mouse), a `ps2::Quat`: `look * ps2::Vec3(0, 0, -1)` is ahead (Unreal `GetControlRotation`) |
 | `sight.has_line_to(e)` | nothing solid between its eyes and `e`'s eyes (or else `e`'s middle), leaving out the two; whichever way it faces |
 | `sight.has_line_from(place, e)` | the same from `place`, such as `camera.view_point().translation` |
 
@@ -177,6 +179,8 @@ logged); don't call them from the constructor.
 | `nav.stop()` | stops the move: `on_move_done(ps2::MoveEnd::Stopped)` |
 | `movement.max_walk_speed()`, `movement.set_max_walk_speed(speed)` | its walking speed, metres per second |
 | `movement.max_walk_speed_of(e)`, `movement.set_max_walk_speed_of(e, speed)` | another character's (the player's); 0, or `false`, if `e` isn't one |
+| `movement.jump()`, `movement.stop_jumping()` | jumps this frame if standing; takes back a jump not made yet (Unreal `ACharacter::Jump`, `StopJumping`) |
+| `movement.set_orient_to_movement(true)`, `movement.orient_to_movement()` | turns to face the way it walks; off, faces the way it looks (Unreal `bOrientRotationToMovement`) |
 
 **Not in C++ yet** ([roadmap/CPP.md](../roadmap/CPP.md) step 2): `world.spawn`,
 `sound.play_with`, `screen.set_vhs`, the other widget functions, and

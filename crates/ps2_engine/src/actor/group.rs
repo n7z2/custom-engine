@@ -70,13 +70,15 @@ groups! {
     components -> ComponentsGroup;
     /// Collision and what's in a space, like Unreal's `UWorld` overlap queries.
     physics -> PhysicsGroup;
-    /// The player's view, like Unreal's `APlayerCameraManager`.
+    /// The player's view and the arm it's on, like Unreal's
+    /// `APlayerCameraManager` and a character's `USpringArmComponent`.
     camera -> CameraGroup;
     /// How the picture is drawn, like Unreal's view modes and show flags.
     screen -> ScreenGroup;
     /// Messages in the log with the actor's name, like Unreal's `UE_LOG`.
     log -> LogGroup;
-    /// What a pawn is told to do this frame, like Unreal's `APawn` movement input.
+    /// What a pawn is told to do this frame and where it looks, like Unreal's
+    /// `APawn` movement input and control rotation.
     motion -> MotionGroup;
     /// Sending a character to a place or an object, like Unreal's
     /// `AAIController` moves.
@@ -932,6 +934,15 @@ impl MotionGroup<'_, '_> {
             pawn.movement += input;
         }
     }
+
+    /// Where this pawn looks: turned by its yaw, then its pitch (no roll). The
+    /// player's is turned by the mouse; to walk where the view faces, flatten
+    /// its `forward` and pass that to [`add_input`](Self::add_input). Identity
+    /// if it isn't a pawn. Unreal: `APawn::GetControlRotation`.
+    pub fn control_rotation(self) -> Quat {
+        let me = self.ctx.entity;
+        self.ctx.get::<Pawn>(me).map_or(Quat::IDENTITY, |p| Quat::from_euler(EulerRot::YXZ, p.yaw, p.pitch, 0.0))
+    }
 }
 
 impl NavGroup<'_, '_> {
@@ -988,6 +999,48 @@ impl MovementGroup<'_, '_> {
         let Some(mut character) = self.ctx.get_mut::<Character>(of) else { return false };
         character.walk_speed = if speed.is_nan() { 0.0 } else { speed.max(0.0) };
         true
+    }
+
+    /// Jumps in this frame's movement, as high as its `jump_height`, if it's
+    /// standing on something then; asked in the air, nothing happens (the ask
+    /// isn't kept until it lands). Nothing if it isn't a character. Unreal:
+    /// `ACharacter::Jump` (with `JumpMaxHoldTime` 0, `JumpMaxCount` 1).
+    pub fn jump(self) {
+        let me = self.ctx.entity;
+        if self.ctx.get::<Character>(me).is_some() {
+            if let Some(mut pawn) = self.ctx.get_mut::<Pawn>(me) {
+                pawn.jump = true;
+            }
+        }
+    }
+
+    /// Takes back a jump asked for this frame that hasn't happened yet. As the
+    /// jump doesn't get higher for holding it, that's all it does. Unreal:
+    /// `ACharacter::StopJumping`.
+    pub fn stop_jumping(self) {
+        let me = self.ctx.entity;
+        if let Some(mut pawn) = self.ctx.get_mut::<Pawn>(me) {
+            pawn.jump = false;
+        }
+    }
+
+    /// Whether this character turns to face the way it walks; otherwise it
+    /// faces the way its controller looks ([`MotionGroup::control_rotation`]'s
+    /// yaw). On for characters, off for the player as it starts. False if it
+    /// isn't a character. Unreal: `UCharacterMovementComponent::bOrientRotationToMovement`
+    /// (and `APawn::bUseControllerRotationYaw` when off).
+    pub fn orient_to_movement(self) -> bool {
+        let me = self.ctx.entity;
+        self.ctx.get::<Character>(me).is_some_and(|c| c.face_movement)
+    }
+
+    /// Changes it, from this frame's movement; it turns at its `turn_speed`.
+    /// Nothing if it isn't a character. Unreal: setting `bOrientRotationToMovement`.
+    pub fn set_orient_to_movement(self, on: bool) {
+        let me = self.ctx.entity;
+        if let Some(mut character) = self.ctx.get_mut::<Character>(me) {
+            character.face_movement = on;
+        }
     }
 }
 

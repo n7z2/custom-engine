@@ -12,7 +12,7 @@ use crate::{
     level::{LevelObject, Tags},
     physics::{object_of, ColliderOwner, NotSolid},
     shadows::Effect,
-    player::{eye_ray, PlayerCamera, PlayerController, ViewMode},
+    player::{eye_ray, PlayerCamera, PlayerController},
 };
 
 /// What a ray hit: [`PhysicsGroup::cast_ray`]. Unreal: `FHitResult`.
@@ -180,7 +180,7 @@ impl CameraGroup<'_, '_> {
         // Worked out from the look itself in first person: the camera only
         // follows after the actors, so it would be a frame behind.
         let mut players = world.query::<(&Transform, &Character, &Pawn, &PlayerController)>();
-        let eyes = players.iter(world).next().filter(|p| p.3.view == ViewMode::FirstPerson);
+        let eyes = players.iter(world).next().filter(|p| p.3.first_person());
         if let Some((transform, character, pawn, _)) = eyes {
             let (eye, _) = eye_ray(transform, character, pawn);
             let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
@@ -188,6 +188,27 @@ impl CameraGroup<'_, '_> {
         }
         let mut views = world.query_filtered::<&Transform, With<PlayerCamera>>();
         views.iter(world).next().copied().unwrap_or_default()
+    }
+
+    /// How far behind the player's eyes their view is, in metres: 0 is first
+    /// person (the view at the eyes), more is third person, the view on an arm
+    /// behind them, pulled in where something's in the way. 0 if there's no
+    /// player. Unreal: `USpringArmComponent::TargetArmLength`.
+    pub fn arm_length(self) -> f32 {
+        let world = &mut *self.ctx.ecs;
+        let mut players = world.query::<&PlayerController>();
+        players.iter(world).next().map_or(0.0, |p| p.arm_length)
+    }
+
+    /// Puts the player's view that far behind their eyes, from the next frame;
+    /// below 0 counts as 0. It stays until changed, also after play stops.
+    /// Nothing if there's no player. Unreal: setting `TargetArmLength`.
+    pub fn set_arm_length(self, metres: f32) {
+        let world = &mut *self.ctx.ecs;
+        let mut players = world.query::<&mut PlayerController>();
+        if let Some(mut player) = players.iter_mut(world).next() {
+            player.arm_length = if metres.is_nan() { 0.0 } else { metres.max(0.0) };
+        }
     }
 }
 

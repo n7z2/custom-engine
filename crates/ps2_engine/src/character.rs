@@ -1,9 +1,11 @@
 //! Pawns and characters: the things a player or an AI controls.
 //!
 //! * [`Pawn`]: holds *what its controller wants* (walk there, look there, jump).
-//!   A [`crate::player::PlayerController`] fills it from the keyboard and
-//!   mouse; a monster's `on_tick` with `ctx.motion().add_input`, or a move
-//!   from `ctx.nav().move_to` ([`crate::nav`]).
+//!   Game code fills it: the player's class from its input actions and a
+//!   monster's `on_tick` with `ctx.motion().add_input` and
+//!   `ctx.movement().jump()`, or a move from `ctx.nav().move_to`
+//!   ([`crate::nav`]); the [`crate::player::PlayerController`] turns the
+//!   player's look with the mouse.
 //! * [`Character`]: a pawn that walks. A kinematic capsule moved with shape
 //!   casts against the level's colliders (see [`crate::physics`]): slides along
 //!   walls, walks slopes, climbs steps, falls, jumps and pushes props.
@@ -44,8 +46,8 @@ pub struct Pawn {
     /// speed. What the controller and `ctx.motion().add_input` added up; used up
     /// by the movement each frame (Unreal: the pending movement input vector).
     pub movement: Vec3,
-    pub run: bool,
-    /// Set to jump; cleared once handled.
+    /// Set to jump (`ctx.movement().jump()`); cleared by the next movement,
+    /// whether it could jump or not (Unreal: `bPressedJump`).
     pub jump: bool,
     /// Where it looks, in radians. Yaw 0 is -Z.
     pub yaw: f32,
@@ -56,9 +58,12 @@ pub struct Pawn {
 #[derive(Component, Clone, Debug, Reflect)]
 #[require(Pawn)]
 pub struct Character {
+    /// Full speed, metres per second; running is a game setting it higher
+    /// (`ctx.movement().set_max_walk_speed`).
     pub walk_speed: f32,
-    pub run_speed: f32,
-    /// Turn to face the way it walks; otherwise it faces [`Pawn::yaw`].
+    /// Turn to face the way it walks; otherwise it faces [`Pawn::yaw`], the way
+    /// its controller looks. Unreal: `bOrientRotationToMovement`, and
+    /// `bUseControllerRotationYaw` when off.
     pub face_movement: bool,
     pub turn_speed: f32,
     pub radius: f32,
@@ -79,7 +84,6 @@ impl Default for Character {
     fn default() -> Self {
         Self {
             walk_speed: 4.0,
-            run_speed: 8.0,
             face_movement: true,
             turn_speed: 12.0,
             radius: 0.4,
@@ -243,7 +247,7 @@ pub(crate) fn move_characters(
     let steps = (frame / MAX_STEP).ceil().max(1.0);
     let dt = frame / steps;
     for (mut transform, p, mut pawn, mut motion) in &mut characters {
-        let speed = if pawn.run { p.run_speed } else { p.walk_speed };
+        let speed = p.walk_speed;
         let wish = pawn.movement.with_y(0.0).clamp_length_max(1.0);
         motion.velocity.x = wish.x * speed;
         motion.velocity.z = wish.z * speed;
@@ -497,14 +501,23 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
 mod tests {
     use std::time::Duration;
 
-    use bevy::input::ButtonState;
-
     use super::*;
     use crate::{
         level::{spawn_object, LevelObject, LevelObjectData, ObjectKind, Shape},
         physics::{PhysicsProp, WorldCollider},
-        testing::{floor, key, run, solid, test_app},
+        testing::{floor, run, solid, test_app},
     };
+
+    /// The way the pawns are told to walk each frame, as game code would with
+    /// `motion.add_input` (the engine reads no keys).
+    #[derive(Resource, Default)]
+    struct Walking(Vec3);
+
+    fn walk_on(walking: Res<Walking>, mut pawns: Query<&mut Pawn>) {
+        for mut pawn in &mut pawns {
+            pawn.movement += walking.0;
+        }
+    }
 
     /// A 40 m floor, the given boxes (size, transform) and a player at the
     /// origin facing -Z, running the real physics and player plugins.
@@ -520,6 +533,7 @@ mod tests {
 
     fn build(fps: f64, height: f32, boxes: &[([f32; 3], Transform)]) -> (App, Entity) {
         let mut app = test_app(fps);
+        app.init_resource::<Walking>().add_systems(Update, walk_on.in_set(PlaySet::Actors));
         spawn_object(app.world_mut(), &floor());
         for (size, transform) in boxes {
             let shape = Shape::Cuboid { size: *size };
@@ -531,10 +545,11 @@ mod tests {
         (app, player)
     }
 
+    /// Forward (-Z) at full speed for that long.
     fn walk(app: &mut App, seconds: f32) {
-        key(app, KeyCode::KeyW, ButtonState::Pressed);
+        app.world_mut().resource_mut::<Walking>().0 = Vec3::NEG_Z;
         run(app, seconds);
-        key(app, KeyCode::KeyW, ButtonState::Released);
+        app.world_mut().resource_mut::<Walking>().0 = Vec3::ZERO;
     }
 
     fn feet(app: &App, player: Entity) -> Vec3 {
@@ -597,9 +612,10 @@ mod tests {
         assert!((at.z + 1.6).abs() < 0.05 && at.x.abs() < 0.05, "{at}");
 
         // Walking into it at 45 degrees slides along it.
-        app.world_mut().get_mut::<Pawn>(player).unwrap().yaw =
-            std::f32::consts::FRAC_PI_4;
-        walk(&mut app, 0.5);
+        let slanted = Quat::from_rotation_y(std::f32::consts::FRAC_PI_4) * Vec3::NEG_Z;
+        app.world_mut().resource_mut::<Walking>().0 = slanted;
+        run(&mut app, 0.5);
+        app.world_mut().resource_mut::<Walking>().0 = Vec3::ZERO;
         let at = feet(&app, player);
         assert!(at.x < -1.0 && (at.z + 1.6).abs() < 0.05, "{at}");
     }
@@ -664,7 +680,7 @@ mod tests {
     #[test]
     fn jumps_to_jump_height_and_lands() {
         let (mut app, player) = play(&[]);
-        key(&mut app, KeyCode::Space, ButtonState::Pressed);
+        app.world_mut().get_mut::<Pawn>(player).unwrap().jump = true;
         let mut top = 0.0_f32;
         for _ in 0..60 {
             app.update();
@@ -826,7 +842,7 @@ mod tests {
             for _ in 0..(fps as u32) {
                 app.update();
             }
-            key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+            app.world_mut().resource_mut::<Walking>().0 = Vec3::NEG_Z;
             for _ in 0..(fps as u32 * 2) {
                 app.update();
             }

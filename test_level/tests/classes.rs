@@ -18,10 +18,16 @@ fn app(objects: &[LevelObjectData]) -> App {
     app
 }
 
-/// The player, with the Hands class that does what E does.
+/// The player, with the Apartment's PlayerCharacter class that walks it with
+/// the movement keys.
 fn player(at: Vec3) -> LevelObjectData {
     LevelObjectData::new("Player", Transform::from_translation(at), ObjectKind::Player)
-        .with_actor(actor("Hands", &[]))
+        .with_actor(actor("PlayerCharacter", &[]))
+}
+
+/// The Hands class that does what E does, on an object of its own as in the Apartment.
+fn hands() -> LevelObjectData {
+    LevelObjectData::new("Hands", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Hands", &[]))
 }
 
 /// What the Hands widget says E does: "[E] Open", or "".
@@ -81,7 +87,7 @@ fn walk(app: &mut App, seconds: f32) {
 
 #[test]
 fn door_blocks_until_used() {
-    let mut app = app(&[floor(), player(Vec3::ZERO), door(&[])]);
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), door(&[])]);
     walk(&mut app, 1.0);
     let z = position(&mut app, "Player").z;
     assert!((z + 1.55).abs() < 0.05, "stopped by the closed door: {z}");
@@ -97,7 +103,7 @@ fn door_blocks_until_used() {
 
 #[test]
 fn says_what_e_does() {
-    let mut app = app(&[floor(), player(Vec3::Z * 2.0), door(&[])]);
+    let mut app = app(&[floor(), player(Vec3::Z * 2.0), hands(), door(&[])]);
     run(&mut app, 0.2);
     assert_eq!(prompt(&mut app), "", "too far away");
     walk(&mut app, 1.5);
@@ -109,10 +115,11 @@ fn says_what_e_does() {
 #[test]
 fn says_what_e_does_in_third_person_too() {
     // The view is 4.5 m behind the player, but the reach counts from the player.
-    let mut app = app(&[floor(), player(Vec3::ZERO), door(&[])]);
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), door(&[])]);
     assert_eq!(prompt(&mut app), "[E] Open");
-    let mut query = app.world_mut().query::<&mut PlayerController>();
-    query.single_mut(app.world_mut()).unwrap().view = ViewMode::ThirdPerson;
+    tap(&mut app, KeyCode::KeyV);
+    let mut query = app.world_mut().query::<&PlayerController>();
+    assert_eq!(query.single(app.world()).unwrap().arm_length, 4.5, "V is third person");
     run(&mut app, 0.2);
     assert_eq!(prompt(&mut app), "[E] Open");
 }
@@ -127,7 +134,7 @@ fn pickup() -> LevelObjectData {
 
 #[test]
 fn things_tagged_pickup_are_carried_in_front_of_the_view() {
-    let mut app = app(&[floor(), player(Vec3::ZERO), pickup()]);
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), pickup()]);
     let player = {
         let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
         query.single(app.world()).unwrap()
@@ -174,7 +181,7 @@ fn things_tagged_pickup_are_carried_in_front_of_the_view() {
 
 #[test]
 fn nowhere_to_put_it_down_where_something_is() {
-    let mut app = app(&[floor(), player(Vec3::ZERO), pickup()]);
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), pickup()]);
     let player = {
         let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
         query.single(app.world()).unwrap()
@@ -202,7 +209,7 @@ fn nowhere_to_put_it_down_where_something_is() {
 
 #[test]
 fn door_waits_for_someone_in_its_way() {
-    let mut app = app(&[floor(), player(Vec3::ZERO), door(&[])]);
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), door(&[])]);
     walk(&mut app, 0.6);
     tap(&mut app, KeyCode::KeyE);
     run(&mut app, 1.0);
@@ -240,7 +247,7 @@ fn locked_door_ignores_the_player_but_not_events() {
             &[("target", "\"Door\""), ("event", "\"open\""), ("delay", "0.5")],
         ))
         .with_volume(zone_volume());
-    let objects = [floor(), player(Vec3::ZERO), door(&[("locked", "true")]), zone];
+    let objects = [floor(), player(Vec3::ZERO), hands(), door(&[("locked", "true")]), zone];
     let mut app = app(&objects);
     tap(&mut app, KeyCode::KeyE);
     run(&mut app, 0.5);
@@ -269,6 +276,7 @@ fn zone_tells_every_object_with_its_tag() {
     let objects = [
         floor(),
         player(Vec3::ZERO),
+        hands(),
         tagged(door(&[]), "Door", 0.0, "Door"),
         tagged(door(&[]), "Back Door", 5.0, "Door"),
         tagged(door(&[]), "Cupboard", -5.0, "Cupboard"),
@@ -345,7 +353,7 @@ fn keypad_shows_the_code_and_unlocks_its_door() {
     app.world_mut().spawn(player_camera());
     let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Panel(default()))
         .with_actor(actor("Keypad", &[("door", "\"Door\""), ("code", "\"1999\"")]));
-    for object in [floor(), player(Vec3::ZERO), door(&[("locked", "true")])] {
+    for object in [floor(), player(Vec3::ZERO), hands(), door(&[("locked", "true")])] {
         spawn_object(app.world_mut(), &object);
     }
     let keypad = spawn_object(app.world_mut(), &keypad);
@@ -540,6 +548,8 @@ extern "C" {
     fn input_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/ActionProbe.cpp.
     fn action_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/Jumper.cpp.
+    fn jumper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -548,7 +558,9 @@ fn mover_moves(extra: &[LevelObjectData]) -> (Vec<String>, Vec3, f32) {
     let mut app = test_app_with(60.0, GamePlugin);
     app.add_cpp_game(mover_test_classes);
     app.world_mut().spawn(player_camera());
-    for object in [floor(), player(Vec3::new(5.0, 0.0, 5.0))].iter().chain(extra) {
+    // A player without the Apartment's class, which sets its own speed.
+    let player = LevelObjectData::new("Player", Transform::from_xyz(5.0, 0.0, 5.0), ObjectKind::Player);
+    for object in [floor(), player].iter().chain(extra) {
         spawn_object(app.world_mut(), object);
     }
     let fields = [("z", "-3.0"), ("other", "\"Player\"")];
@@ -775,7 +787,7 @@ fn hands_press_a_panels_button_with_e() {
     let panel = LevelObjectData::new("Panel", Transform::from_xyz(0.0, 0.0, -1.5), ObjectKind::Panel(settings))
         .with_actor(actor("PanelProbe", &[("camera", "\"Cam\"")]));
     let cam = LevelObjectData::new("Cam", Transform::from_xyz(3.0, 2.0, 0.0), ObjectKind::Camera(SecurityCamera::default()));
-    for object in [floor(), player(Vec3::ZERO), cam] {
+    for object in [floor(), player(Vec3::ZERO), hands(), cam] {
         spawn_object(app.world_mut(), &object);
     }
     let panel = spawn_object(app.world_mut(), &panel);
@@ -1015,9 +1027,107 @@ fn cpp_input_actions_follow_their_keys() {
 }
 
 #[test]
+fn cpp_characters_jump_turn_and_move_the_view_back() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(jumper_test_classes);
+    app.world_mut().spawn(player_camera());
+    let player = LevelObjectData::new("Player", Transform::from_xyz(0.0, 0.0, 4.0), ObjectKind::Player);
+    let jumper = |name: &str, x: f32, cancel: &str| {
+        LevelObjectData::new(name, Transform::from_xyz(x, 0.0, 0.0), ObjectKind::Mannequin)
+            .with_actor(actor("Jumper", &[("cancel", cancel)]))
+    };
+    for object in [floor(), player, jumper("Up", -2.0, "false"), jumper("Down", 2.0, "true")] {
+        spawn_object(app.world_mut(), &object);
+    }
+    let mut highest = [0.0f32; 2];
+    for _ in 0..60 {
+        app.update();
+        highest[0] = highest[0].max(position(&mut app, "Up").y);
+        highest[1] = highest[1].max(position(&mut app, "Down").y);
+    }
+    assert!((highest[0] - 1.2).abs() < 0.15, "jumped its jump height: {}", highest[0]);
+    assert!(highest[1] < 0.05, "stop_jumping took it back: {}", highest[1]);
+    let mut query = app.world_mut().query::<(&Name, &ps2_engine::level::Tags)>();
+    let up = query.iter(app.world()).find(|(n, _)| n.as_str() == "Up").unwrap().1 .0.clone();
+    assert_eq!(up, ["Orients", "FacesLook", "LooksAhead", "Arm"]);
+    let mut query = app.world_mut().query::<&PlayerController>();
+    assert_eq!(query.single(app.world()).unwrap().arm_length, 2.5);
+}
+
+/// The Apartment's PlayerCharacter: W, S, A, D walk where the view faces, Shift
+/// runs, Space jumps and V switches between first and third person.
+#[test]
+fn the_player_walks_runs_jumps_and_switches_view_with_its_actions() {
+    let mut app = app(&[floor(), player(Vec3::ZERO)]);
+    let player = {
+        let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
+        query.single(app.world()).unwrap()
+    };
+    let at = |app: &mut App| position(app, "Player");
+
+    walk(&mut app, 1.0);
+    let walked = at(&mut app);
+    assert!((walked.z + 4.0).abs() < 0.25 && walked.x.abs() < 0.01, "walked ahead at 4 m/s: {walked}");
+    key(&mut app, KeyCode::ShiftLeft, ButtonState::Pressed);
+    walk(&mut app, 0.5);
+    key(&mut app, KeyCode::ShiftLeft, ButtonState::Released);
+    run(&mut app, 0.05);
+    let ran = at(&mut app);
+    assert!((ran.z - walked.z + 4.0).abs() < 0.3, "ran at 8 m/s: {walked} -> {ran}");
+    walk(&mut app, 0.5);
+    assert!((at(&mut app).z - ran.z + 2.0).abs() < 0.25, "walks again once Shift is up");
+
+    // A and D across; S back; all where the view faces: a quarter turn left
+    // makes ahead -X.
+    let before = at(&mut app);
+    key(&mut app, KeyCode::KeyD, ButtonState::Pressed);
+    run(&mut app, 0.5);
+    key(&mut app, KeyCode::KeyD, ButtonState::Released);
+    run(&mut app, 0.05);
+    assert!(at(&mut app).x - before.x > 1.5, "D goes right");
+    app.world_mut().get_mut::<Pawn>(player).unwrap().yaw = std::f32::consts::FRAC_PI_2;
+    let before = at(&mut app);
+    walk(&mut app, 0.5);
+    let after = at(&mut app);
+    assert!(before.x - after.x > 1.5 && (after.z - before.z).abs() < 0.05, "W goes where it looks: {before} -> {after}");
+    key(&mut app, KeyCode::KeyS, ButtonState::Pressed);
+    run(&mut app, 0.5);
+    key(&mut app, KeyCode::KeyS, ButtonState::Released);
+    run(&mut app, 0.05);
+    assert!(at(&mut app).x - after.x > 1.5, "S comes back");
+    let facing = *app.world().get::<Transform>(player).unwrap().forward();
+    assert!(facing.abs_diff_eq(Vec3::NEG_X, 0.01), "first person faces where it looks, even walking back: {facing}");
+
+    // Space jumps, once per press.
+    key(&mut app, KeyCode::Space, ButtonState::Pressed);
+    let mut highest = 0.0f32;
+    for _ in 0..90 {
+        app.update();
+        highest = highest.max(at(&mut app).y);
+    }
+    assert!((highest - 1.2).abs() < 0.15, "jumped: {highest}");
+    assert!(at(&mut app).y.abs() < 0.05, "landed and stays down while Space is held");
+    key(&mut app, KeyCode::Space, ButtonState::Released);
+
+    // V: third person, the view behind, turning to face where it walks.
+    let controller = |app: &App| app.world().get::<PlayerController>(player).unwrap().arm_length;
+    let orients = |app: &App| app.world().get::<Character>(player).unwrap().face_movement;
+    assert_eq!((controller(&app), orients(&app)), (0.0, false), "first person as it starts");
+    tap(&mut app, KeyCode::KeyV);
+    assert_eq!((controller(&app), orients(&app)), (4.5, true), "third person");
+    key(&mut app, KeyCode::KeyS, ButtonState::Pressed);
+    run(&mut app, 1.0);
+    key(&mut app, KeyCode::KeyS, ButtonState::Released);
+    let facing = *app.world().get::<Transform>(player).unwrap().forward();
+    assert!(facing.abs_diff_eq(Vec3::X, 0.05), "turned to walk back: {facing}");
+    tap(&mut app, KeyCode::KeyV);
+    assert_eq!((controller(&app), orients(&app)), (0.0, false), "first person again");
+}
+
+#[test]
 fn the_prompt_and_e_follow_the_key_bound_to_use() {
     use ps2_engine::input_actions::InputActions;
-    let mut app = app(&[floor(), player(Vec3::ZERO), door(&[])]);
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), door(&[])]);
     assert_eq!(prompt(&mut app), "[E] Open");
     // Rebound while playing, as an options menu would.
     let mut actions = app.world_mut().resource_mut::<InputActions>();
@@ -1221,7 +1331,7 @@ fn cpp_input_modes_share_the_mouse_and_keys() {
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     app.world_mut().spawn(player_camera());
     spawn_object(app.world_mut(), &floor());
-    spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+    spawn_object(app.world_mut(), &player(Vec3::ZERO));
     let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("InputProbe", &[]));
     let probe = spawn_object(app.world_mut(), &probe);
     let tags = |app: &App| {

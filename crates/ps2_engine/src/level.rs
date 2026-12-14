@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     actor::ActorData,
     cctv::{CameraFeed, SecurityCamera},
+    character::Character,
     anim::AnimatedModel,
     asset_root,
     bake::{clear_static, BakeCountdown, StaticGeometry},
@@ -870,7 +871,10 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         ObjectKind::Tv { video, camera } => build_tv(world, id, video.as_deref(), camera.as_deref()),
         ObjectKind::Player => {
             build_mannequin(world, id, Color::srgb(0.85, 0.75, 0.3));
-            world.entity_mut(id).insert(PlayerController::default());
+            // Faces the way it looks, as Unreal's characters do by default
+            // (`bUseControllerRotationYaw`); game code can change it.
+            let character = Character { face_movement: false, ..default() };
+            world.entity_mut(id).insert((character, PlayerController::default()));
         }
         ObjectKind::Mannequin => build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65)),
         // `render::sky`, `particles` and `sound::zone` look at the kind.

@@ -1,6 +1,5 @@
 use std::sync::Mutex;
 
-use bevy::input::ButtonState;
 use kira::{
     backend::{Backend, Renderer},
     sound::static_sound::StaticSoundSettings,
@@ -9,9 +8,10 @@ use kira::{
 
 use super::{mixer::Mixer, zone::SoundZone, *};
 use crate::{
+    character::Pawn,
     level::{spawn_object, LevelObjectData, ObjectKind, Shape},
     player::PlayerController,
-    testing::{floor, key, run, solid, stop, test_app},
+    testing::{floor, run, solid, stop, test_app},
 };
 
 const RATE: u32 = 44_100;
@@ -222,18 +222,20 @@ fn steps_sound_like_the_floor() {
     spawn_object(app.world_mut(), &player);
     run(&mut app, 1.0);
 
-    let count = |app: &mut App, seconds: f32| {
+    // Told to walk ahead each frame, as game code does with `motion.add_input`.
+    let count = |app: &mut App, seconds: f32, walking: bool| {
         let mut heard = std::collections::BTreeSet::new();
         for _ in 0..(seconds * 60.0) as u32 {
+            let mut pawns = app.world_mut().query_filtered::<&mut Pawn, With<PlayerController>>();
+            pawns.single_mut(app.world_mut()).unwrap().movement = if walking { Vec3::NEG_Z } else { Vec3::ZERO };
             app.update();
             let mut voices = app.world_mut().query::<(Entity, &Voice)>();
             heard.extend(voices.iter(app.world()).filter(|(_, v)| v.sound() == "wood.wav").map(|(e, _)| e));
         }
         heard.len()
     };
-    assert_eq!(count(&mut app, 1.0), 0, "standing still");
-    key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
-    let steps = count(&mut app, 3.0);
+    assert_eq!(count(&mut app, 1.0, false), 0, "standing still");
+    let steps = count(&mut app, 3.0, true);
     assert!((5..=12).contains(&steps), "{steps} steps in 3 seconds");
     assert!(app.world_mut().query::<&PlayerController>().iter(app.world()).count() == 1);
 }

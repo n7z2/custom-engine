@@ -111,17 +111,37 @@ does, notes) are written by the game from these, never added to the engine.
       give zero, which isn't down; contexts of equal priority share a key; a key
       without a name of ours (the number pad's) gets Bevy's name from
       `InputKey::name`, which `from_name` doesn't read back
+- [x] Movement keys as the game's actions (Next up 18 part 2): the engine reads
+      no WASD, Shift, Space or V. New general functions, in Rust, the C API
+      (`PS2_API_VERSION` 19) and C++: `motion.control_rotation()` (where a pawn
+      looks, Unreal `APawn::GetControlRotation`), `movement.jump()` /
+      `stop_jumping()` (`ACharacter::Jump` / `StopJumping`, no hold time),
+      `movement.orient_to_movement()` / `set_orient_to_movement(on)`
+      (`bOrientRotationToMovement`; off, it faces where it looks, as
+      `bUseControllerRotationYaw`), `camera.arm_length()` / `set_arm_length(metres)`
+      (the player's view on an arm from the eyes, `USpringArmComponent::TargetArmLength`
+      with its collision pull-in; 0 is first person). Running is
+      `movement.set_max_walk_speed`: `Pawn::run` and `Character::run_speed` are
+      gone, as Unreal has only `MaxWalkSpeed`. The engine's `player_input`,
+      `ViewMode` and V are removed; `PlayerController` has `arm_length` (0 as play
+      starts) and the player starts facing where it looks. The Apartment's
+      `PlayerCharacter` (C++, on the Player) binds "Move" (W S D A), "Run"
+      (Shift), "Jump" (Space) and "SwitchView" (V) in its context "Player", keys
+      and speeds as fields; Hands moved to an Empty object of its own ("Hands"),
+      as an object has one class. Where it differs from Unreal: the player's
+      `PlayerController` is a component on the pawn, not an actor of its own;
+      the spring arm is the player's view's, not a component the game adds
 - [ ] Next up 18, the rest, in parts:
-      - [ ] Part 2: WASD, Shift, Space and V as the Apartment's actions in C++ (a
-        player class moving with `motion.add_input`, jumping and running from new
-        general functions on the character and its movement, Unreal
-        `ACharacter::Jump`, `MaxWalkSpeed`; V from a view setting, Unreal's spring
-        arm length and `bOrientRotationToMovement`); the engine's `player_input` and
-        V removed. Mouse look as an action of the mouse's movement, if it fits
-      - [ ] Part 3: the flashlight as an Apartment class (a light attached to the
+      - [ ] Part 3: mouse look as the game's: an input action of the mouse's
+        movement (a mouse axis as a key of `bind_key`, Unreal's `Mouse XY 2D-Axis`)
+        turning the view with new `motion.add_yaw_input` / `add_pitch_input`
+        (Unreal `APawn::AddControllerYawInput` / `PitchInput`); the engine's
+        `player_look` and `mouse_sensitivity` removed. Kept out of part 2 to keep it
+        one system
+      - [ ] Part 4: the flashlight as an Apartment class (a light attached to the
         view, light settings from code); the engine's `flashlight` module and its F
         removed
-      - [ ] Part 4: the engine's own Esc / click for the mouse in `InputMode::Game`
+      - [ ] Part 5: the engine's own Esc / click for the mouse in `InputMode::Game`
         moved to the game's bindings; rebinding keys in the Apartment's options
         menu (`keys_for_action`, `unbind_key`, `bind_key`)
 - [ ] Chorded actions and other triggers (hold, tap, a key with Alt held; Unreal's
