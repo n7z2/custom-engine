@@ -10,7 +10,9 @@ default = []
 video-ffmpeg = ["ps2_engine/video-ffmpeg"]
 
 [dependencies]
-bevy = { workspace = true }
+# file_watcher: the editor sees a game's files change (hot reload); a game
+# made with `default_plugins` doesn't watch them (`ps2_engine::asset_plugin`).
+bevy = { workspace = true, features = ["file_watcher"] }
 bevy_egui = { workspace = true }
 transform-gizmo-egui = "0.6"
 ps2_engine = { workspace = true }

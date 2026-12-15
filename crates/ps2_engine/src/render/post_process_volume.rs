@@ -24,7 +24,7 @@
 use bevy::{prelude::*, transform::TransformSystem};
 use serde::{Deserialize, Serialize};
 
-use super::screen_effect::{read_effect_settings, EffectShaders, ScreenEffect, ScreenEffects};
+use super::screen_effect::{check_effect_shaders, EffectShaders, ScreenEffect, ScreenEffects};
 use crate::level::{ListOrder, LevelObject, ObjectKind};
 
 pub struct PostProcessVolumePlugin;
@@ -33,7 +33,7 @@ impl Plugin for PostProcessVolumePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PostUpdate,
-            update_final_effects.after(TransformSystem::TransformPropagate).after(read_effect_settings),
+            update_final_effects.after(TransformSystem::TransformPropagate).after(check_effect_shaders),
         );
     }
 }

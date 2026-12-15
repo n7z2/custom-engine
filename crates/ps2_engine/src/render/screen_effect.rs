@@ -32,8 +32,14 @@
 //! before widgets are drawn (as in Unreal, post-process materials don't touch
 //! UMG), in the order they were added, after those of the Post Process
 //! Volumes the camera is in (`post_process_volume`).
+//!
+//! Each shader is checked before it's drawn, as the renderer will compile it
+//! ([`check_effect_shader`]). In the editor a file changed on disk is checked
+//! and drawn again at once (hot reload); one with a mistake isn't drawn, the
+//! last version that worked stays on screen and [`EffectShaders::problem`]
+//! says what's wrong, as Unreal keeps the last compiled material.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::{
     asset::{load_internal_asset, weak_handle},
@@ -75,7 +81,7 @@ impl Plugin for ScreenEffectPlugin {
         load_internal_asset!(app, IMPORT_SHADER, "screen_effect.wgsl", Shader::from_wgsl);
         load_internal_asset!(app, COPY_SHADER, "screen_effect_copy.wgsl", Shader::from_wgsl);
         app.init_resource::<EffectShaders>()
-            .add_systems(PostUpdate, (load_effect_shaders, read_effect_settings).chain());
+            .add_systems(PostUpdate, (load_effect_shaders, check_effect_shaders).chain());
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
             .init_resource::<SpecializedRenderPipelines<ScreenEffectPipeline>>()
@@ -383,29 +389,210 @@ fn read_numbers(text: &str) -> Result<[f32; 4], String> {
     Ok(numbers)
 }
 
-/// Effects' shaders by file, loaded once and read for their settings (again
-/// when the file changes).
+// --- Checking a shader ---
+
+/// Whether `shader`, a screen effect's file, can be drawn, checked as the
+/// renderer will compile it (with the modules it imports, from `shaders`):
+/// it must compile, have a `@fragment fn fragment` that reads at most
+/// `@location(0)` (the picture's uv, `vec2<f32>`) and gives a `vec4<f32>` colour
+/// at `@location(0)`, and use only what the engine binds: `@group(0)`,
+/// `@binding(0)` the picture (`texture_2d<f32>`), `1` its sampler, `2`
+/// `screen_info`, `3` its `Settings`. Gives its settings; `Ok(None)` while a
+/// file it imports by path isn't loaded yet; an error (one line, with the line
+/// number where there is one) says what's wrong.
+/// Unreal: compiling a material, its errors in the Material Editor's Stats.
+pub fn check_effect_shader(shader: &Shader, shaders: &Assets<Shader>) -> Result<Option<EffectSettings>, String> {
+    use naga_oil::compose::{Composer, NagaModuleDescriptor, ShaderDefValue};
+    let Source::Wgsl(source) = &shader.source else { return Err("only WGSL shaders can be screen effects".into()) };
+    let settings = read_settings(source)?;
+    // Lenient about what the graphics card can do: the renderer still checks that.
+    let mut composer = Composer::default().with_capabilities(naga::valid::Capabilities::all());
+    let modules: HashMap<&ShaderImport, &Shader> = shaders.iter().map(|(_, s)| (s.import_path(), s)).collect();
+    for import in shader.imports() {
+        match add_import(&mut composer, &modules, import) {
+            Ok(()) => {}
+            Err(None) => return Ok(None),
+            Err(Some(problem)) => return Err(problem),
+        }
+    }
+    let defs = shader.shader_defs.iter().map(|def| match def {
+        ShaderDefVal::Bool(k, v) => (k.clone(), ShaderDefValue::Bool(*v)),
+        ShaderDefVal::Int(k, v) => (k.clone(), ShaderDefValue::Int(*v)),
+        ShaderDefVal::UInt(k, v) => (k.clone(), ShaderDefValue::UInt(*v)),
+    });
+    let module = composer
+        .make_naga_module(NagaModuleDescriptor { shader_defs: defs.collect(), ..shader.into() })
+        .map_err(|e| short_error(&e.emit_to_string(&composer)))?;
+    check_entry_point(&module)?;
+    check_bindings(&module, &settings)?;
+    Ok(Some(settings))
+}
+
+/// Adds the module `import` names, after those it imports itself. `None`: a
+/// file imported by path isn't loaded yet (it will be: wait).
+fn add_import(
+    composer: &mut naga_oil::compose::Composer,
+    modules: &HashMap<&ShaderImport, &Shader>,
+    import: &ShaderImport,
+) -> Result<(), Option<String>> {
+    if composer.contains_module(&import.module_name()) {
+        return Ok(());
+    }
+    let Some(shader) = modules.get(import) else {
+        return match import {
+            ShaderImport::AssetPath(_) => Err(None),
+            ShaderImport::Custom(name) => Err(Some(format!("#import {name}: there's no such shader module"))),
+        };
+    };
+    for inner in shader.imports() {
+        add_import(composer, modules, inner)?;
+    }
+    composer
+        .add_composable_module(naga_oil::compose::ComposableModuleDescriptor::from(*shader))
+        .map(|_| ())
+        .map_err(|e| Some(format!("in #import {}: {}", import.module_name(), short_error(&e.emit_to_string(composer)))))
+}
+
+/// The `fragment` entry point, its inputs and its colour, as the full-screen
+/// vertex shader and the picture it draws on need them.
+fn check_entry_point(module: &naga::Module) -> Result<(), String> {
+    use naga::{Binding, ShaderStage, TypeInner};
+    let Some(entry) = module.entry_points.iter().find(|e| e.name == "fragment" && e.stage == ShaderStage::Fragment) else {
+        return Err("there's no @fragment fn fragment".into());
+    };
+    let is = |ty: naga::Handle<naga::Type>, size: naga::VectorSize| {
+        matches!(module.types[ty].inner, TypeInner::Vector { size: s, scalar } if s == size && scalar == naga::Scalar::F32)
+    };
+    // Each value with a binding, inside a struct or not.
+    let bound = |ty: naga::Handle<naga::Type>, binding: Option<&Binding>| -> Vec<(naga::Handle<naga::Type>, Binding)> {
+        match (binding, &module.types[ty].inner) {
+            (Some(b), _) => vec![(ty, b.clone())],
+            (None, TypeInner::Struct { members, .. }) => {
+                members.iter().filter_map(|m| m.binding.clone().map(|b| (m.ty, b))).collect()
+            }
+            _ => Vec::new(),
+        }
+    };
+    let inputs = entry.function.arguments.iter().flat_map(|a| bound(a.ty, a.binding.as_ref()));
+    for (ty, binding) in inputs {
+        if let Binding::Location { location, .. } = binding {
+            if location != 0 || !is(ty, naga::VectorSize::Bi) {
+                return Err(format!(
+                    "fragment reads @location({location}); only @location(0), the uv (vec2<f32>), comes from the \
+                     full-screen vertex shader (FullscreenVertexOutput)"
+                ));
+            }
+        }
+    }
+    let outputs = entry.function.result.iter().flat_map(|r| bound(r.ty, r.binding.as_ref()));
+    let colour = outputs.into_iter().find(|(_, b)| matches!(b, Binding::Location { location: 0, .. }));
+    match colour {
+        Some((ty, _)) if is(ty, naga::VectorSize::Quad) => Ok(()),
+        Some(_) => Err("fragment's colour at @location(0) must be a vec4<f32>".into()),
+        None => Err("fragment gives no colour at @location(0)".into()),
+    }
+}
+
+/// Only what the engine binds, as it binds it.
+fn check_bindings(module: &naga::Module, settings: &EffectSettings) -> Result<(), String> {
+    use naga::{AddressSpace, ImageClass, ImageDimension, ScalarKind, TypeInner};
+    for (_, global) in module.global_variables.iter() {
+        let name = global.name.as_deref().unwrap_or("a variable");
+        if global.space == AddressSpace::PushConstant {
+            return Err(format!("{name}: var<push_constant> isn't given to screen effects (put it in Settings)"));
+        }
+        let Some(at) = &global.binding else { continue };
+        let inner = &module.types[global.ty].inner;
+        let uniform_size = || (global.space == AddressSpace::Uniform).then(|| inner.size(module.to_ctx()));
+        let fits = match (at.group, at.binding) {
+            (0, 0) => matches!(
+                inner,
+                TypeInner::Image { dim: ImageDimension::D2, arrayed: false, class: ImageClass::Sampled { kind: ScalarKind::Float, multi: false } }
+            ),
+            (0, 1) => matches!(inner, TypeInner::Sampler { comparison: false }),
+            (0, 2) => uniform_size().is_some_and(|size| size <= 16),
+            (0, 3) => match uniform_size() {
+                Some(size) if size > settings.size => {
+                    return Err(format!("{name} at @binding(3) is {size} bytes, more than its struct Settings ({})", settings.size))
+                }
+                size => size.is_some(),
+            },
+            _ => false,
+        };
+        if !fits {
+            return Err(format!(
+                "{name} at @group({}) @binding({}) isn't what the engine gives there: @group(0) only, @binding(0) the \
+                 picture (texture_2d<f32>), 1 its sampler, 2 screen_info, 3 var<uniform> Settings",
+                at.group, at.binding
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A compiler's message on one line: what's wrong, where (its line) and its notes.
+fn short_error(full: &str) -> String {
+    // Colour codes out, if the message has them.
+    let mut plain = String::with_capacity(full.len());
+    let mut chars = full.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            plain.push(c);
+        }
+    }
+    let mut lines = plain.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut message = lines.next().unwrap_or("it can't be compiled").trim_start_matches("error:").trim().to_owned();
+    for line in lines {
+        if let Some(place) = line.strip_prefix("┌─") {
+            // "path:line:column"
+            let mut parts = place.trim().rsplitn(3, ':');
+            if let (Some(_), Some(line)) = (parts.next(), parts.next()) {
+                message = format!("line {line}: {message}");
+            }
+        } else if let Some(note) = line.strip_prefix("= ").filter(|note| !message.contains(note)) {
+            message = format!("{message} ({note})");
+        }
+    }
+    message
+}
+
+// --- Shaders by file ---
+
+/// Effects' shaders by file: loaded once, checked, and checked again when the
+/// file changes (hot reload in the editor).
 #[derive(Resource, Default)]
 pub struct EffectShaders {
     shaders: HashMap<String, EffectShader>,
 }
 
 struct EffectShader {
-    handle: Handle<Shader>,
-    /// None until loaded.
-    settings: Option<Result<EffectSettings, String>>,
+    /// The file, as loaded (again when it changes).
+    file: Handle<Shader>,
+    /// What's drawn: the last version of the file that passed the check.
+    drawn: Option<Handle<Shader>>,
+    /// The drawn version's settings.
+    settings: Option<EffectSettings>,
+    /// Why the file as it is now isn't drawn.
+    problem: Option<String>,
+    /// Checked since it was loaded or last changed.
+    checked: bool,
 }
 
 impl EffectShaders {
-    /// The settings of `shader`, once it's loaded and could be read.
+    /// The settings of `shader` as it's drawn, once a version of it passed
+    /// the check (the last one that did while the file has a mistake).
     pub fn settings(&self, shader: &str) -> Option<&EffectSettings> {
-        self.shaders.get(shader)?.settings.as_ref()?.as_ref().ok()
+        self.shaders.get(shader)?.settings.as_ref()
     }
 
-    /// Why `shader`'s settings couldn't be read (it isn't drawn then), if
-    /// it's loaded and they couldn't.
+    /// Why `shader`'s file as it is now isn't drawn, if it isn't: it can't be
+    /// read or compiled, or doesn't fit (see [`check_effect_shader`]). The
+    /// last version that worked is still drawn ([`Self::settings`] has it), or
+    /// nothing if none did.
     pub fn problem(&self, shader: &str) -> Option<&str> {
-        self.shaders.get(shader)?.settings.as_ref()?.as_ref().err().map(String::as_str)
+        self.shaders.get(shader)?.problem.as_deref()
     }
 }
 
@@ -423,32 +610,57 @@ fn load_effect_shaders(
     // An element of Post Process Materials with no shader chosen yet has none to load.
     for effect in effects.iter().flat_map(|e| &e.0).chain(in_volumes).filter(|e| !e.shader.trim().is_empty()) {
         if !shaders.shaders.contains_key(&effect.shader) {
-            let handle = server.load(&effect.shader);
-            shaders.shaders.insert(effect.shader.clone(), EffectShader { handle, settings: None });
+            let file = server.load(&effect.shader);
+            let shader = EffectShader { file, drawn: None, settings: None, problem: None, checked: false };
+            shaders.shaders.insert(effect.shader.clone(), shader);
         }
     }
 }
 
-pub(super) fn read_effect_settings(
+/// Checks each effect's shader file once it's loaded, and all of them again
+/// when any shader is loaded or changes (its file, or one it imports). One
+/// that passes becomes what's drawn; the renderer compiles it again only when
+/// its source is new.
+pub(super) fn check_effect_shaders(
     mut events: EventReader<AssetEvent<Shader>>,
-    assets: Res<Assets<Shader>>,
+    mut assets: ResMut<Assets<Shader>>,
     mut shaders: ResMut<EffectShaders>,
 ) {
-    let changed: Vec<AssetId<Shader>> =
-        events.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
-    for (path, shader) in &mut shaders.shaders {
-        if shader.settings.is_some() && !changed.contains(&shader.handle.id()) {
+    let ours: HashSet<AssetId<Shader>> = shaders.shaders.values().filter_map(|s| s.drawn.as_ref().map(Handle::id)).collect();
+    let changed = events.read().any(|event| match event {
+        AssetEvent::Added { id } | AssetEvent::Modified { id } | AssetEvent::LoadedWithDependencies { id } => !ours.contains(id),
+        _ => false,
+    });
+    for (path, effect) in &mut shaders.shaders {
+        if effect.checked && !changed {
             continue;
         }
-        let Some(loaded) = assets.get(&shader.handle) else { continue };
-        let read = match &loaded.source {
-            Source::Wgsl(source) => read_settings(source),
-            _ => Err("only WGSL shaders are read".into()),
-        };
-        if let Err(problem) = &read {
-            warn!("Screen effect {path}: {problem}; it isn't drawn");
+        let Some(file) = assets.get(&effect.file).cloned() else { continue };
+        match check_effect_shader(&file, &assets) {
+            // Waits for a file it imports.
+            Ok(None) => continue,
+            Ok(Some(settings)) => {
+                match &effect.drawn {
+                    None => effect.drawn = Some(assets.add(file)),
+                    Some(drawn) => {
+                        if assets.get(drawn).is_none_or(|d| d.source.as_str() != file.source.as_str()) {
+                            assets.insert(drawn.id(), file);
+                            info!("Screen effect {path} changed: compiled again");
+                        }
+                    }
+                }
+                effect.settings = Some(settings);
+                effect.problem = None;
+            }
+            Err(problem) => {
+                if effect.problem.as_ref() != Some(&problem) {
+                    let kept = if effect.drawn.is_some() { "the last version that worked is drawn" } else { "it isn't drawn" };
+                    warn!("Screen effect {path}: {problem}; {kept}");
+                }
+                effect.problem = Some(problem);
+            }
         }
-        shader.settings = Some(read);
+        effect.checked = true;
     }
 }
 
@@ -481,8 +693,8 @@ fn extract_screen_effects(
             .filter(|e| e.weight > 0.0)
             .filter_map(|e| {
                 let shader = shaders.shaders.get(&e.shader)?;
-                let Some(Ok(settings)) = &shader.settings else { return None };
-                Some(ExtractedEffect { shader: shader.handle.clone(), weight: e.weight, settings: settings.pack(&e.values) })
+                let (drawn, settings) = (shader.drawn.as_ref()?, shader.settings.as_ref()?);
+                Some(ExtractedEffect { shader: drawn.clone(), weight: e.weight, settings: settings.pack(&e.values) })
             })
             .collect();
         let Ok(mut view) = commands.get_entity(view) else { continue };
@@ -762,40 +974,138 @@ mod tests {
     }
 
     #[test]
-    fn effects_shaders_are_read_once_loaded_and_again_when_changed() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Shader>()
-            .init_resource::<EffectShaders>()
-            .add_systems(Update, (load_effect_shaders, read_effect_settings).chain());
+    fn effects_shaders_are_checked_once_loaded_and_again_when_changed() {
+        let mut app = crate::testing::screen_effect_app();
         let camera = app.world_mut().spawn(Camera3d::default()).id();
         assert!(add_effect(app.world_mut(), camera, "Shaders/Test.wgsl", 1.0));
         app.update();
-        let handle = app.world().resource::<EffectShaders>().shaders["Shaders/Test.wgsl"].handle.clone();
+        let file = app.world().resource::<EffectShaders>().shaders["Shaders/Test.wgsl"].file.clone();
         assert!(app.world().resource::<EffectShaders>().settings("Shaders/Test.wgsl").is_none(), "not loaded yet");
         // Set before it's loaded: kept.
         assert!(set_effect_value(app.world_mut(), camera, "Shaders/Test.wgsl", "noise", 0.7));
 
-        // Loaded (here put in by hand: there's no file).
-        let shader = Shader::from_wgsl("struct Settings { noise: f32, // = 0.3\n speed: f32, // = 2\n }", "Test.wgsl");
-        app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), shader);
-        app.update();
-        let names = |app: &App| {
-            let shaders = app.world().resource::<EffectShaders>();
-            shaders.settings("Shaders/Test.wgsl").map(|s| s.settings.iter().map(|s| s.name.clone()).collect::<Vec<_>>())
-        };
+        // Loaded (here put in by hand: there's no file). Its event is sent at
+        // the end of the frame, and read on the next.
+        let first = effect_source("noise: f32, // = 0.3\n speed: f32, // = 2", "return screen_colour(in.uv) * settings.noise;");
+        load(&mut app, &file, &first);
         assert_eq!(names(&app).unwrap(), ["noise", "speed"]);
+        assert_eq!(drawn_source(&app).as_deref(), Some(first.as_str()), "drawn as it is");
         assert_eq!(effect_value(app.world(), camera, "Shaders/Test.wgsl", "noise"), 0.7, "as set");
         assert_eq!(effect_value(app.world(), camera, "Shaders/Test.wgsl", "speed"), 2.0, "the shader's default");
         assert!(!set_effect_value(app.world_mut(), camera, "Shaders/Test.wgsl", "nothing", 1.0), "not one of its settings");
 
-        // The file changed (hot reload).
-        let shader = Shader::from_wgsl("struct Settings { grain: f32 }", "Test.wgsl");
-        app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), shader);
-        // Its event is sent at the end of the frame, and read on the next.
-        app.update();
-        app.update();
+        // The file changed (hot reload): compiled again, its new settings read.
+        let second = effect_source("grain: f32,", "return screen_colour(in.uv) + settings.grain;");
+        load(&mut app, &file, &second);
         assert_eq!(names(&app).unwrap(), ["grain"]);
+        assert_eq!(drawn_source(&app).as_deref(), Some(second.as_str()));
+
+        // Saved with a mistake: what's wrong is said, the last one that worked stays.
+        let broken = effect_source("grain: f32,", "return screen_colour(in.uv) + settings.grain\n}\n");
+        load(&mut app, &file, &broken);
+        let problem = app.world().resource::<EffectShaders>().problem("Shaders/Test.wgsl").map(str::to_owned);
+        assert!(problem.as_deref().is_some_and(|p| p.starts_with("line 1")), "{problem:?}");
+        assert_eq!(names(&app).unwrap(), ["grain"], "the drawn one's settings");
+        assert_eq!(drawn_source(&app).as_deref(), Some(second.as_str()));
+
+        // Another shader loaded: checked again, not compiled again when it's the same.
+        load(&mut app, &file, &second);
+        assert_eq!(app.world().resource::<EffectShaders>().problem("Shaders/Test.wgsl"), None, "fixed");
+        app.world_mut().resource_mut::<Events<AssetEvent<Shader>>>().clear();
+        app.world_mut().resource_mut::<Assets<Shader>>().add(Shader::from_wgsl("", "Other.wgsl"));
+        let drawn = app.world().resource::<EffectShaders>().shaders["Shaders/Test.wgsl"].drawn.as_ref().unwrap().id();
+        let mut reader = app.world_mut().resource_mut::<Events<AssetEvent<Shader>>>().get_cursor();
+        for _ in 0..3 {
+            app.update();
+            let events = app.world().resource::<Events<AssetEvent<Shader>>>();
+            let again = reader.read(events).any(|e| *e == AssetEvent::Modified { id: drawn });
+            assert!(!again, "the renderer isn't given the same shader again");
+        }
+    }
+
+    /// A screen effect's source as a game writes one: `settings` are the
+    /// fields of its `Settings`, `body` its fragment's.
+    fn effect_source(settings: &str, body: &str) -> String {
+        format!(
+            "#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput\n\
+             #import ps2::screen_effect::screen_colour\n\
+             struct Settings {{\n {settings}\n}}\n\
+             @group(0) @binding(3) var<uniform> settings: Settings;\n\
+             @fragment\n\
+             fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {{\n {body}\n}}\n"
+        )
+    }
+
+    /// `source` loaded as `file` (a change if it was loaded), then read.
+    fn load(app: &mut App, file: &Handle<Shader>, source: &str) {
+        let shader = Shader::from_wgsl(source.to_owned(), "Shaders/Test.wgsl");
+        app.world_mut().resource_mut::<Assets<Shader>>().insert(file.id(), shader);
+        app.update();
+        app.update();
+    }
+
+    fn names(app: &App) -> Option<Vec<String>> {
+        let shaders = app.world().resource::<EffectShaders>();
+        shaders.settings("Shaders/Test.wgsl").map(|s| s.settings.iter().map(|s| s.name.clone()).collect())
+    }
+
+    /// What the renderer is given to draw for Shaders/Test.wgsl.
+    fn drawn_source(app: &App) -> Option<String> {
+        let drawn = app.world().resource::<EffectShaders>().shaders["Shaders/Test.wgsl"].drawn.clone()?;
+        Some(app.world().resource::<Assets<Shader>>().get(&drawn)?.source.as_str().to_owned())
+    }
+
+    #[test]
+    fn a_shader_is_checked_as_the_renderer_will_compile_it() {
+        let app = crate::testing::screen_effect_app();
+        let check = |source: &str| {
+            let shader = Shader::from_wgsl(source.to_owned(), "Shaders/Test.wgsl");
+            check_effect_shader(&shader, app.world().resource::<Assets<Shader>>())
+        };
+        let colour = "return screen_colour(in.uv) * settings.amount;";
+        let good = check(&effect_source("amount: f32, // = 0.5", colour)).unwrap().expect("ready");
+        assert_eq!(good.get("amount").unwrap().default[0], 0.5);
+        let problem = |source: &str| check(source).expect_err(source);
+
+        // Settings that can't be read, or a mistake, with its line.
+        assert!(problem(&effect_source("amount: i32,", colour)).contains("isn't f32"));
+        let typo = problem(&effect_source("amount: f32,", "return screen_colour(in.uv) * settings.amout;"));
+        assert!(typo.starts_with("line 9: ") && typo.contains("amout"), "{typo}");
+        assert!(problem("struct Settings { a: f32 }").contains("no @fragment fn fragment"));
+        let renamed = effect_source("amount: f32,", colour).replace("fn fragment", "fn main");
+        assert!(problem(&renamed).contains("no @fragment fn fragment"));
+
+        // What the full-screen vertex shader gives and the picture takes.
+        let reads = effect_source("amount: f32,", colour).replace("in: FullscreenVertexOutput", "@location(1) x: vec2<f32>, in: FullscreenVertexOutput");
+        assert!(problem(&reads).contains("@location(1)"));
+        let vec3 = effect_source("amount: f32,", "return screen_colour(in.uv).rgb;").replace("-> @location(0) vec4<f32>", "-> @location(0) vec3<f32>");
+        assert!(problem(&vec3).contains("vec4<f32>"));
+
+        // Only what the engine binds.
+        let extra = format!("@group(0) @binding(4) var other: texture_2d<f32>;\n{}", effect_source("amount: f32,", "return textureLoad(other, vec2(0), 0) * settings.amount;"));
+        assert!(problem(&extra).contains("@binding(4)"));
+        let group = effect_source("amount: f32,", colour).replace("@group(0) @binding(3)", "@group(1) @binding(3)");
+        assert!(problem(&group).contains("@group(1)"));
+        let big = effect_source("amount: f32,", "return screen_colour(in.uv) * big[3].x;")
+            .replace("@group(0) @binding(3) var<uniform> settings: Settings;", "@group(0) @binding(3) var<uniform> big: array<vec4<f32>, 4>;");
+        assert!(problem(&big).contains("64 bytes, more than its struct Settings (16)"), "{}", problem(&big));
+        let push = format!("var<push_constant> extra: vec4<f32>;\n{}", effect_source("amount: f32,", "return screen_colour(in.uv) * extra;"));
+        assert!(problem(&push).contains("push_constant"), "{}", problem(&push));
+
+        // Imports (those used): one that doesn't exist; a file not loaded yet is waited for.
+        let unknown = format!("#import my_game::tools::blur\n{}", effect_source("amount: f32,", "return blur(screen_colour(in.uv));"));
+        assert!(problem(&unknown).contains("my_game::tools"), "{}", problem(&unknown));
+        let by_path = format!("#import \"Shaders/common.wgsl\"::blur\n{}", effect_source("amount: f32,", "return blur(screen_colour(in.uv));"));
+        assert_eq!(check(&by_path), Ok(None));
+    }
+
+    #[test]
+    fn short_errors_keep_the_line_and_notes() {
+        let full = "\u{1b}[1;31merror\u{1b}[0m: expected ';', found '}'\n  ┌─ Shaders/Test.wgsl:12:5\n   │\n12 │     return c\n   │             ^ expected ';'\n   │\n   = Function [1] 'fragment' is invalid\n";
+        assert_eq!(short_error(full), "line 12: expected ';', found '}' (Function [1] 'fragment' is invalid)");
+        assert_eq!(short_error(""), "it can't be compiled");
+        let same = "error: expected `;`, found \"}\"\n  ┌─ a.wgsl:19:1\n   = expected `;`, found \"}\"\n";
+        assert_eq!(short_error(same), "line 19: expected `;`, found \"}\"", "a note that says it again is left out");
     }
 
     #[test]
@@ -816,24 +1126,19 @@ mod tests {
 
     #[test]
     fn a_shader_not_chosen_is_not_loaded_and_one_that_cant_be_read_says_why() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Shader>()
-            .init_resource::<EffectShaders>()
-            .add_systems(Update, (load_effect_shaders, read_effect_settings).chain());
-        let effects = ScreenEffects(vec![ScreenEffect::default(), ScreenEffect { shader: "Shaders/Bad.wgsl".into(), ..default() }]);
+        let mut app = crate::testing::screen_effect_app();
+        let effects = ScreenEffects(vec![ScreenEffect::default(), ScreenEffect { shader: "Shaders/Test.wgsl".into(), ..default() }]);
         app.world_mut().spawn((Camera3d::default(), effects));
         app.update();
         let loaded: Vec<String> = app.world().resource::<EffectShaders>().shaders.keys().cloned().collect();
-        assert_eq!(loaded, ["Shaders/Bad.wgsl"], "an element without a shader loads nothing");
-        assert_eq!(app.world().resource::<EffectShaders>().problem("Shaders/Bad.wgsl"), None, "not loaded yet");
-        let handle = app.world().resource::<EffectShaders>().shaders["Shaders/Bad.wgsl"].handle.clone();
-        let shader = Shader::from_wgsl("struct Settings { a: i32 }", "Bad.wgsl");
-        app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), shader);
-        app.update();
+        assert_eq!(loaded, ["Shaders/Test.wgsl"], "an element without a shader loads nothing");
+        assert_eq!(app.world().resource::<EffectShaders>().problem("Shaders/Test.wgsl"), None, "not loaded yet");
+        let file = app.world().resource::<EffectShaders>().shaders["Shaders/Test.wgsl"].file.clone();
+        load(&mut app, &file, "struct Settings { a: i32 }");
         let shaders = app.world().resource::<EffectShaders>();
-        assert!(shaders.problem("Shaders/Bad.wgsl").unwrap().contains("isn't f32"));
-        assert!(shaders.settings("Shaders/Bad.wgsl").is_none());
+        assert!(shaders.problem("Shaders/Test.wgsl").unwrap().contains("isn't f32"));
+        assert!(shaders.settings("Shaders/Test.wgsl").is_none(), "none worked: nothing drawn");
+        assert_eq!(drawn_source(&app), None);
     }
 
     #[test]

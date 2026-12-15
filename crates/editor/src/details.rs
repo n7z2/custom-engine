@@ -570,13 +570,25 @@ fn effect_settings(ui: &mut egui::Ui, id: egui::Id, effect: &mut ScreenEffect, f
         effect.weight = weight;
     }
     let Some(shaders) = files.effects.filter(|_| !effect.shader.is_empty()) else { return };
-    let Some(settings) = shaders.settings(&effect.shader) else {
+    let settings = shaders.settings(&effect.shader);
+    // The file as saved can't be drawn: why, over the rows of the last
+    // version that worked, which is still drawn (as Unreal keeps the last
+    // compiled material).
+    if let Some(problem) = shaders.problem(&effect.shader) {
         ui.label("");
-        match shaders.problem(&effect.shader) {
-            Some(problem) => drop(ui.colored_label(theme::STOP, format!("{}  Not drawn: {problem}", icons::WARNING))),
-            None => drop(ui.weak("Reading its settings...")),
-        }
+        let text = match settings {
+            Some(_) => format!("{}  Not compiled, the last version that worked is drawn: {problem}", icons::WARNING),
+            None => format!("{}  Not drawn: {problem}", icons::WARNING),
+        };
+        ui.add(egui::Label::new(egui::RichText::new(text).color(theme::STOP)).wrap());
         ui.end_row();
+    }
+    let Some(settings) = settings else {
+        if shaders.problem(&effect.shader).is_none() {
+            ui.label("");
+            ui.weak("Reading its settings...");
+            ui.end_row();
+        }
         return;
     };
     for setting in settings.settings.iter().filter(|s| s.numbers == 1) {
@@ -3985,27 +3997,43 @@ mod tests {
 
     /// An app that reads screen effects' shaders as the engine does, with
     /// `sources` loaded as those files (there are none here).
-    fn effect_shaders(sources: &[(&'static str, &'static str)]) -> App {
-        use ps2_engine::render::screen_effect::ScreenEffectPlugin;
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Shader>().add_plugins(ScreenEffectPlugin);
+    fn effect_shaders(sources: &[(&'static str, String)]) -> App {
+        let mut app = ps2_engine::testing::screen_effect_app();
         let effects = sources.iter().map(|(path, _)| ScreenEffect { shader: (*path).into(), ..default() }).collect();
         app.world_mut().spawn((Camera3d::default(), ScreenEffects(effects)));
         app.update();
         for (path, source) in sources {
-            let handle = app.world().resource::<AssetServer>().get_handle::<Shader>(*path).expect("asked for");
-            app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), Shader::from_wgsl(*source, *path));
+            load_effect_shader(&mut app, path, source);
         }
-        app.update();
         app
+    }
+
+    /// `source` loaded as the file `path` (again, if it was), then checked.
+    fn load_effect_shader(app: &mut App, path: &'static str, source: &str) {
+        let handle = app.world().resource::<AssetServer>().get_handle::<Shader>(path).expect("asked for");
+        app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), Shader::from_wgsl(source.to_owned(), path));
+        app.update();
+        app.update();
+    }
+
+    /// A screen effect's shader with these fields in its `Settings`.
+    fn effect_source(settings: &str) -> String {
+        format!(
+            "#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput\n\
+             #import ps2::screen_effect::screen_colour\n\
+             struct Settings {{\n{settings}\n}}\n\
+             @group(0) @binding(3) var<uniform> settings: Settings;\n\
+             @fragment\n\
+             fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {{\n return screen_colour(in.uv);\n}}\n"
+        )
     }
 
     #[test]
     fn post_process_materials_show_each_shaders_settings_and_keep_only_what_differs() {
         use property_menu::Action::{Paste, Reset};
         use std::cell::RefCell;
-        let tape = "struct Settings {\n /// Snow over the picture.\n noise: f32, // = 0.45\n tint: vec3<f32>,\n speed: f32, // = 2\n}";
-        let app = effect_shaders(&[("Shaders/Tape.wgsl", tape), ("Shaders/Bad.wgsl", "struct Settings { a: i32 }")]);
+        let tape = effect_source(" /// Snow over the picture.\n noise: f32, // = 0.45\n tint: vec3<f32>,\n speed: f32, // = 2");
+        let app = effect_shaders(&[("Shaders/Tape.wgsl", tape), ("Shaders/Bad.wgsl", "struct Settings { a: i32 }".to_owned())]);
         let shaders = vec!["Shaders/Tape.wgsl".to_owned(), "Shaders/Grey.wgsl".to_owned(), "Shaders/Bad.wgsl".to_owned()];
         let files = Files { shaders, effects: Some(app.world().resource::<EffectShaders>()), ..default() };
         let tape = ScreenEffect { shader: "Shaders/Tape.wgsl".into(), ..default() };
@@ -4092,10 +4120,31 @@ mod tests {
     }
 
     #[test]
+    fn a_shader_saved_with_a_mistake_says_so_over_the_settings_still_drawn() {
+        use std::cell::RefCell;
+        let mut app = effect_shaders(&[("Shaders/Grey.wgsl", effect_source(" /// How grey.\n amount: f32, // = 1"))]);
+        // Saved again with a semicolon missing (hot reload).
+        let broken = "struct Settings { amount: f32 }\n@fragment fn fragment() -> @location(0) vec4<f32> { return vec4(1.0) }";
+        load_effect_shader(&mut app, "Shaders/Grey.wgsl", broken);
+        let files = Files { shaders: vec!["Shaders/Grey.wgsl".to_owned()], effects: Some(app.world().resource::<EffectShaders>()), ..default() };
+        let grey = ScreenEffect { shader: "Shaders/Grey.wgsl".into(), ..default() };
+        let camera = SecurityCamera { effects: vec![grey], ..default() };
+        let object = RefCell::new(LevelObjectData::new("Cam", Transform::default(), ObjectKind::Camera(camera)));
+        let draw = |panel: &mut Panel, commands: &mut Commands| panel.post_process(&mut object.borrow_mut(), Entity::from_raw(5), commands);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        panel_frame_input(&ctx, "", default(), &files, draw);
+        let texts: Vec<String> = panel_frame_input(&ctx, "", default(), &files, draw).2.into_iter().map(|(t, _)| t).collect();
+        let said = "Not compiled, the last version that worked is drawn: line 2: ";
+        assert!(texts.iter().any(|t| t.contains(said)), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Amount"), "the drawn version's settings: {texts:?}");
+    }
+
+    #[test]
     fn a_post_process_volume_shows_its_materials_settings_and_box() {
         use property_menu::Action::Paste;
         use std::cell::RefCell;
-        let app = effect_shaders(&[("Shaders/Grey.wgsl", "struct Settings {\n /// How grey.\n amount: f32, // = 1\n}")]);
+        let app = effect_shaders(&[("Shaders/Grey.wgsl", effect_source(" /// How grey.\n amount: f32, // = 1"))]);
         let files = Files { shaders: vec!["Shaders/Grey.wgsl".to_owned()], effects: Some(app.world().resource::<EffectShaders>()), ..default() };
         let grey = ScreenEffect { shader: "Shaders/Grey.wgsl".into(), ..default() };
         let volume = PostProcessVolume { effects: vec![grey], ..default() };

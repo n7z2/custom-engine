@@ -40,7 +40,8 @@ pub fn test_app_with<M>(fps: f64, plugins: impl Plugins<M>) -> App {
     app.add_plugins((
         MinimalPlugins,
         TransformPlugin,
-        AssetPlugin::default(),
+        // Files aren't watched in tests, as in a game.
+        AssetPlugin { watch_for_changes_override: Some(false), ..default() },
         StatesPlugin,
         InputPlugin,
     ))
@@ -90,6 +91,39 @@ pub fn solid(shape: Shape, transform: Transform) -> LevelObjectData {
         glow: false,
     };
     LevelObjectData::new("Solid", transform, kind)
+}
+
+/// Bevy's full-screen vertex shader's module as screen effects import it
+/// (`FullscreenVertexOutput`), for [`screen_effect_app`]: what it gives the
+/// fragment shader is the same.
+const FULLSCREEN_STAND_IN: &str = "
+    #define_import_path bevy_core_pipeline::fullscreen_vertex_shader
+    struct FullscreenVertexOutput {
+        @builtin(position) position: vec4<f32>,
+        @location(0) uv: vec2<f32>,
+    };
+";
+
+/// An app that loads and checks screen effects' shaders as the engine does
+/// (`EffectShaders`, `check_effect_shader`), without a GPU: with the engine's
+/// `ps2::screen_effect` and Bevy's full-screen vertex shader module to import.
+/// Files come from the running crate's `assets/` and aren't watched.
+pub fn screen_effect_app() -> App {
+    screen_effect_app_with(AssetPlugin { watch_for_changes_override: Some(false), ..default() })
+}
+
+/// [`screen_effect_app`] with files from where `assets` says, watched if it
+/// says so.
+pub fn screen_effect_app_with(assets: AssetPlugin) -> App {
+    use bevy::core_pipeline::fullscreen_vertex_shader::FULLSCREEN_SHADER_HANDLE;
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, assets))
+        .init_asset::<Shader>()
+        .init_asset_loader::<bevy::render::render_resource::ShaderLoader>()
+        .add_plugins(crate::render::screen_effect::ScreenEffectPlugin);
+    let fullscreen = Shader::from_wgsl(FULLSCREEN_STAND_IN, "fullscreen_vertex_shader.wgsl");
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(FULLSCREEN_SHADER_HANDLE.id(), fullscreen);
+    app
 }
 
 /// Runs for this long, for an app made with 60 fps.

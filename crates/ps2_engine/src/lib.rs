@@ -126,10 +126,7 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
                 ..ImageSamplerDescriptor::nearest()
             },
         })
-        .set(AssetPlugin {
-            file_path: ASSET_DIR.to_string(),
-            ..default()
-        })
+        .set(asset_plugin())
         .set(window_plugin(title))
         .set(bevy::render::RenderPlugin {
             // Edges drawn as lines: `DrawMode::Wireframe`.
@@ -141,6 +138,14 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
             ..default()
         })
         .add(bevy::pbr::wireframe::WireframePlugin::default())
+}
+
+/// Assets from the running crate's `assets/` folder, its files not watched: a
+/// game doesn't see its files change. The editor watches them (hot reload:
+/// a shader saved is drawn again at once), as Unreal recompiles shaders in
+/// its editor, not in a packaged game.
+pub fn asset_plugin() -> AssetPlugin {
+    AssetPlugin { file_path: ASSET_DIR.to_string(), watch_for_changes_override: Some(false), ..default() }
 }
 
 /// The window, made before anything knows the monitor's scale: 1600 by 900

@@ -236,9 +236,25 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
       Post Process Materials (Unreal: `APostProcessVolume` `bEnabled`,
       `BlendWeight`, `Priority`, `Settings`, writable from Blueprint and C++),
       e.g. fading a volume's weight in during a scare; in Rust and C++.
-- [ ] Part 4: hot reload: a changed shader file seen without restarting. (Started in
-      part 1: a shader's settings are read again on its Modified event; still
-      needs Bevy's file watcher on.)
+- [x] **Part 4: hot reload.** (done 2026-12-15) The editor watches the game's
+      files (Bevy's `file_watcher`; a game made with `default_plugins` doesn't):
+      a shader saved is checked as the renderer will compile it
+      (`check_effect_shader`: compiles with its imports, `fragment`, its inputs
+      and colour, bindings 0 to 3), then drawn again with its settings read
+      again. An effect's own file with a mistake isn't handed to the renderer:
+      the last version that worked stays on screen and Details says what's
+      wrong, with its line (Unreal keeps the last compiled material). Not
+      covered: a game module the effect imports (`#import` of the game's own
+      file) is read live by the renderer, which compiles it again on save
+      whatever the check says. A compile error there is caught (the effect
+      just isn't drawn), but a wrong binding in it still crashes the editor:
+      Bevy 0.16 creates the pipeline with no error scope, so wgpu's default
+      handler panics. Where we differ: Unreal compiles on Apply in its
+      Material Editor; a shader here is written in any text editor and
+      compiled when saved.
+- [ ] A drawn effect safe from its imports too: the drawn copy keeps its own
+      copies of the game modules it imports (checked with it), or the editor
+      logs wgpu's uncaptured errors instead of panicking.
 - [ ] Part 5: vector settings (`vec2` to `vec4`, colours) set from code and Details
       (Unreal `SetVectorParameterValue`).
 - [ ] Part 6: `render/vhs.rs`, cameras' `vhs` setting, `screen.set_vhs` and Details'
@@ -250,7 +266,7 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
       the box: part 3, done)
 - [x] Settings changed from Details and from code (from code:
       `screen.set_effect_value`, part 1; Details: part 2; vectors: part 5)
-- [ ] Hot reload: change the shader file, see it without restarting
+- [x] Hot reload: change the shader file, see it without restarting (part 4)
 ## 6. The VHS look out of the engine
 - [x] The crosshair and "[E] Open" are the Apartment's own (its `Hands` class)
 - [ ] The VHS look rebuilt in `test_level/`: a post-process shader, a "Camcorder"

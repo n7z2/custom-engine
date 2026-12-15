@@ -57,6 +57,13 @@ fn editor_settings() -> ps2_engine::settings::UserSettings {
     ps2_engine::settings::UserSettings::for_editor(&project)
 }
 
+/// The game's `assets/`, watched: a file saved while the editor runs is
+/// loaded again, so a screen effect's shader is checked and drawn again at
+/// once (Unreal recompiles a material the same way, in the editor only).
+fn editor_asset_plugin() -> AssetPlugin {
+    AssetPlugin { watch_for_changes_override: Some(true), ..ps2_engine::asset_plugin() }
+}
+
 /// Opens the editor with `game`: the game's plugins (its actor classes), or `()`.
 /// Assets come from the `assets/` folder of the crate being run.
 pub fn run<M>(game: impl Plugins<M>) {
@@ -65,7 +72,7 @@ pub fn run<M>(game: impl Plugins<M>) {
             // `ui::leave_level` asks about unsaved work first.
             close_when_requested: false,
             ..window_plugin(status_bar::EDITOR_TITLE)
-        }))
+        }).set(editor_asset_plugin()))
         .add_plugins(EguiPlugin {
             enable_multipass_for_primary_context: true,
         })
@@ -187,4 +194,63 @@ fn setup_editor(
         Some(path) => levels.write(LevelCommand::Load(path)),
         None => levels.write(LevelCommand::Replace(Level::empty("Untitled"))),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ps2_engine::render::screen_effect::{EffectShaders, ScreenEffect, ScreenEffects};
+    use std::time::{Duration, Instant};
+
+    /// A screen effect's shader whose `Settings` has one setting, `name`.
+    fn source(name: &str) -> String {
+        format!(
+            "#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput\n\
+             #import ps2::screen_effect::screen_colour\n\
+             struct Settings {{ {name}: f32 }}\n\
+             @group(0) @binding(3) var<uniform> settings: Settings;\n\
+             @fragment\n\
+             fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {{\n return screen_colour(in.uv) * settings.{name};\n}}\n"
+        )
+    }
+
+    /// Runs `app` until `done`, for up to 20 s (the file watcher waits a
+    /// moment for a file to be written whole).
+    fn until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+        let start = Instant::now();
+        while !done(app) {
+            let problem = app.world().resource::<EffectShaders>().problem("Shaders/Test.wgsl").map(str::to_owned);
+            assert!(start.elapsed() < Duration::from_secs(20), "{what}: not seen in 20 s ({problem:?})");
+            app.update();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Hot reload: with the editor's asset settings, a shader saved on disk
+    /// while it runs is checked and drawn again without restarting (Bevy's
+    /// file watcher, on Windows); a game doesn't watch its files.
+    #[test]
+    fn a_shader_saved_while_the_editor_runs_is_read_again() {
+        assert_eq!(ps2_engine::asset_plugin().watch_for_changes_override, Some(false), "a game doesn't watch");
+        let dir = std::env::temp_dir().join(format!("editor_hot_reload_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Shaders")).unwrap();
+        std::fs::write(dir.join("Shaders/Test.wgsl"), source("amount")).unwrap();
+        let assets = AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..editor_asset_plugin() };
+        let mut app = ps2_engine::testing::screen_effect_app_with(assets);
+        let effect = ScreenEffect { shader: "Shaders/Test.wgsl".into(), ..default() };
+        app.world_mut().spawn((Camera3d::default(), ScreenEffects(vec![effect])));
+        let has = |name: &'static str| {
+            move |app: &App| app.world().resource::<EffectShaders>().settings("Shaders/Test.wgsl").is_some_and(|s| s.get(name).is_some())
+        };
+        until(&mut app, "loaded", has("amount"));
+        // Saved with another setting.
+        std::fs::write(dir.join("Shaders/Test.wgsl"), source("grain")).unwrap();
+        until(&mut app, "saved", has("grain"));
+        // Saved with a mistake: said, the last one that worked kept.
+        std::fs::write(dir.join("Shaders/Test.wgsl"), source("grain").replace("settings.grain;", "settings.grain")).unwrap();
+        until(&mut app, "a mistake", |app| app.world().resource::<EffectShaders>().problem("Shaders/Test.wgsl").is_some());
+        assert!(has("grain")(&app));
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

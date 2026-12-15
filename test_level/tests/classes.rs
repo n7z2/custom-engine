@@ -521,6 +521,27 @@ fn the_apartments_tape_look_has_the_settings_its_classes_set() {
 }
 
 #[test]
+fn the_apartments_shaders_compile_as_screen_effects() {
+    use ps2_engine::render::screen_effect::check_effect_shader;
+    // Checked as the engine checks a shader before drawing it (and again on
+    // each save in the editor): one that didn't pass wouldn't be drawn.
+    let app = ps2_engine::testing::screen_effect_app();
+    let mut checked = 0;
+    for entry in std::fs::read_dir(asset_root().join("Shaders")).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".wgsl") {
+            continue;
+        }
+        let path = format!("Shaders/{name}");
+        let shader = Shader::from_wgsl(std::fs::read_to_string(entry.path()).unwrap(), path.clone());
+        let settings = check_effect_shader(&shader, app.world().resource::<Assets<Shader>>());
+        assert!(matches!(settings, Ok(Some(_))), "{path}: {settings:?}");
+        checked += 1;
+    }
+    assert!(checked >= 2, "VHS.wgsl and Vignette.wgsl at least");
+}
+
+#[test]
 fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
     use ps2_engine::cctv::{CctvPlugin, Lens};
     let level = Level::load(&level_path("Apartment")).unwrap();

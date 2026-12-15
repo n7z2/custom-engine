@@ -5,6 +5,75 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 82, hot reload of screen-effect shaders (item 20 part 4)
+
+**Done** (engine, editor)
+- Engine: `check_effect_shader` checks a screen effect's shader the way the
+  renderer will compile it. It composes the shader with its imports (naga_oil,
+  as Bevy does) and checks for `@fragment fn fragment`, only `@location(0)`
+  uv coming in, a `vec4<f32>` going out, and only `@group(0)` bindings 0 to 3,
+  with Settings no bigger than what was read. A version that passes becomes
+  the **drawn** copy, its own asset, so the pipeline compiles again only when
+  the source is new. One with a mistake never reaches the renderer: before,
+  a missing `fragment` or a wrong binding would have panicked in wgpu.
+  `EffectShaders::problem` gives what's wrong on one line (with the line
+  number), and `settings` stays with the last version that worked, which
+  keeps being drawn (Unreal keeps the last compiled material). All effects
+  are checked again when any shader loads or changes, so imports count too.
+  `asset_plugin()`: a game made with `default_plugins` doesn't watch its
+  files. New dependencies are `naga` 24 and `naga_oil` 0.17, the versions
+  Bevy 0.16 uses.
+- Editor: Bevy's `file_watcher` is on (editor crate) and `editor_asset_plugin`
+  watches the game's `assets/`. Unreal recompiles materials in its editor
+  only, and with feature unification the game binary has the feature
+  compiled in but turned off. Details shows "Not compiled, the last version
+  that worked is drawn: line N: ..." over the drawn version's rows, or "Not
+  drawn: ..." when no version ever worked.
+- No new game-code function (no C API change). Three lines in DOCS_TODO.md.
+  EDITOR.md 7's reimport line notes that the watcher is on.
+- Tests: engine (the check: good, a typo with its line, no `fragment`, an
+  extra input, a vec3 colour, binding 4, group 1, a uniform bigger than
+  Settings, an unknown import, a by-path import waited for; hot reload: a
+  file changed is drawn again with its new settings, a mistake keeps the last
+  one, the same source isn't handed to the renderer again; short errors).
+  Editor: the real file watcher on Windows (a temp folder: loaded, saved,
+  saved with a mistake), and Details' message over the kept rows. test_level:
+  every `.wgsl` in the Apartment's `Shaders/` passes the check.
+  `testing::screen_effect_app` / `_with` (a GPU-free app with a stand-in for
+  Bevy's full-screen vertex module). `var<push_constant>` is rejected too
+  (the layout has none).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 195,
+  ps2_engine 202, manual 14, test_level classes 54, the others 2 and 6, all
+  passing.
+
+**Checked by eye** (editor, a temporary copy of the Apartment with an unbound
+volume carrying a temporary `Shaders/HotReloadTest.wgsl`; both deleted
+afterwards). The file was replaced from WSL while the editor ran:
+`screenshots/item20p4-before.png` (red tint, Details: Red 0.8),
+`item20p4-after.png` (saved mid-run as green with stripes: the viewport
+changed and Details shows Green and Stripes; the log says "compiled again"),
+`item20p4-mistake.png` (saved with a `;` missing: the green look stays, and
+Details says why in red with its line), `item20p4-renamed.png` (`fragment`
+renamed: no crash, the last look stays, Details says there's no
+`@fragment fn fragment`).
+
+**Unverified**: hand-editing in a text editor (the file was written by `cp`;
+some editors save through a temp file and rename, which the watcher should
+also see); models and textures reloading in the open level (watched now, not
+checked). A broken file *imported by path* by an effect still reaches the
+renderer (Bevy recompiles dependants itself): naga mistakes there show
+nothing drawn rather than a crash, but a wrong binding in such an import
+isn't stopped: it crashes the editor (Bevy creates the pipeline with no
+error scope; the reviewer confirmed this in Bevy's source). The UI.md 5
+follow-up line is for this. A Settings shrinking on save keeps values set for
+removed names in the level (not drawn, harmless).
+
+**Next**: item 20 part 5 (vector settings), or the unticked "volume changed
+from game code" line in UI.md 5.
+
+---
+
 ## 2026-12-15: Session 81, Post Process Volume (item 20 part 3)
 
 **Done** (engine, editor)

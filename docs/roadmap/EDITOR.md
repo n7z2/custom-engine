@@ -1110,7 +1110,8 @@ Assets come finished from Blender and other tools (see "Left to Blender").
       up axis, collision made how, merge parts), textures (blocky or smooth, mip
       levels, largest size, colours), sounds (loop, stream from disk)
 - [ ] Reimport by itself when a file changes on disk; models and textures update in
-      the open level
+      the open level (the editor watches the files since item 20 part 4, and
+      screen-effect shaders are drawn again; models and textures not yet checked)
 - [ ] Model window (Unreal's Static Mesh Editor): turn around the model, see its
       collision, triangles, materials of each part, sockets to attach things to
 - [ ] Texture window: the picture at full size, its settings, how much memory it takes

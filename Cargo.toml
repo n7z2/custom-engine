@@ -10,6 +10,8 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
+# Upgrading Bevy: ps2_engine's `naga` and `naga_oil` (its shader check) move
+# with it, to the versions the new Bevy uses; the build fails if they don't.
 bevy = { version = "0.16", features = ["wayland"] }
 bevy_egui = "0.34"
 # 0.3 is the release line for Bevy 0.16.
