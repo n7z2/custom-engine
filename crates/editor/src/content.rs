@@ -39,6 +39,9 @@ pub enum ContentKind {
     Video,
     Sequence,
     Image,
+    /// A screen effect's shader (`.wgsl`), for a camera's Post Process
+    /// Materials. Unreal: a post-process material.
+    Shader,
     Other,
 }
 
@@ -52,6 +55,7 @@ impl ContentKind {
             Self::Video => icons::TELEVISION,
             Self::Sequence => icons::FILM_STRIP,
             Self::Image => icons::IMAGE,
+            Self::Shader => icons::CIRCLE_HALF,
             Self::Other => icons::FILE,
         }
     }
@@ -63,6 +67,7 @@ impl ContentKind {
             Self::Model | Self::Video => theme::kind::MODEL,
             Self::Sound => theme::kind::SOUND,
             Self::Image => theme::kind::IMAGE,
+            Self::Shader => theme::kind::SHADER,
             Self::Other => theme::TEXT_DIM,
         }
     }
@@ -76,6 +81,7 @@ impl ContentKind {
             Self::Sound => "Sound",
             Self::Video => "Video",
             Self::Sequence => "Sequence",
+            Self::Shader => "Shader",
             Self::Other => "File",
         }
     }
@@ -218,6 +224,7 @@ pub fn kind_of(name: &str) -> ContentKind {
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "mpg" | "mpeg" => ContentKind::Video,
         "ron" => ContentKind::Sequence,
         "png" | "jpg" | "jpeg" | "tga" | "bmp" | "ktx2" => ContentKind::Image,
+        "wgsl" => ContentKind::Shader,
         _ => ContentKind::Other,
     }
 }
@@ -1631,6 +1638,14 @@ mod tests {
             })
             .collect();
         (action, texts)
+    }
+
+    #[test]
+    fn a_shader_file_is_a_shader() {
+        assert_eq!(kind_of("Shaders/VHS.wgsl"), ContentKind::Shader);
+        assert_eq!(kind_of("Shaders/VHS.WGSL"), ContentKind::Shader);
+        assert_eq!(ContentKind::Shader.label(), "Shader");
+        assert_eq!(kind_of("Shaders/notes.txt"), ContentKind::Other);
     }
 
     #[test]

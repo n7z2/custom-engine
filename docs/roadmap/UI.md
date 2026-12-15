@@ -211,9 +211,14 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
       and C++. The Apartment's Storage Camera gets its tape look from its own
       `Shaders/VHS.wgsl` through CctvOverlay, which also writes the label, REC,
       clock and date (the level's camera `vhs` setting off).
-- [ ] Part 2: Details: a camera's Post Process Materials (a shader asset picker, the
-      weight, its settings with their `///` tooltips), saved in the level and shown
-      in the editor; a Shader asset kind for class fields.
+- [x] **Part 2: Details: a camera's Post Process Materials.** (done 2026-12-15) A
+      Camera's Post Process section: an array of a weight and a shader picker,
+      each element's `f32` settings under it with their `///` tooltips (only
+      changed ones saved), kept in the level (`SecurityCamera::effects`), on its
+      picture in the editor and while playing (code changes them until Stop); a
+      Shader asset kind (`.wgsl`) for the Content Browser and class fields
+      (`AssetKind::Shader`, `PS2_API_VERSION` 28). The Storage Camera's tape look
+      is now its own Post Process Material, so the editor's CCTV TV shows it.
 - [ ] Part 3: Post Process Volume: a box in the level whose effects work while the
       view is inside it (blend distance, priority, unbound).
 - [ ] Part 4: hot reload: a changed shader file seen without restarting. (Started in
@@ -228,8 +233,8 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
 - [ ] Put one on the player's view, on a placed camera, or on everything inside a box
       in the level (Unreal: Post Process Volume) (from code on a camera: part 1;
       the box: part 3)
-- [ ] Settings changed from Details and from code (from code:
-      `screen.set_effect_value`, part 1; Details: part 2)
+- [x] Settings changed from Details and from code (from code:
+      `screen.set_effect_value`, part 1; Details: part 2; vectors: part 5)
 - [ ] Hot reload: change the shader file, see it without restarting
 ## 6. The VHS look out of the engine
 - [x] The crosshair and "[E] Open" are the Apartment's own (its `Hands` class)

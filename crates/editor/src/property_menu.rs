@@ -127,6 +127,13 @@ pub fn only_paste_for_this_row(ctx: &egui::Context, read: impl Fn(&str) -> Optio
     with(ctx, |s| s.paste_check = Some(PasteCheck(std::sync::Arc::new(read))));
 }
 
+/// Undoes [`only_paste_for_this_row`] for the row being drawn: its picker is
+/// for one part of the row's value (the shader of an element of Post Process
+/// Materials), not all of it.
+pub fn paste_anything_into_this_row(ctx: &egui::Context) {
+    with(ctx, |s| s.paste_check = None);
+}
+
 /// Says that `text` can't be pasted into `name` (a toast after the frame).
 pub fn cannot_paste(ctx: &egui::Context, name: &str, text: &str) {
     let mut short: String = text.trim().chars().take(40).collect();

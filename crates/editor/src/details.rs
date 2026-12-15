@@ -8,10 +8,11 @@
 use bevy::{ecs::world::CommandQueue, prelude::*};
 use bevy_egui::egui;
 use ps2_engine::{
-    actor::FieldKind,
+    actor::{display_name, FieldKind},
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
     prelude::*,
+    render::screen_effect::EffectShaders,
 };
 use ron::{Number, Value};
 use serde::{de::DeserializeOwned, Serialize};
@@ -41,6 +42,11 @@ struct Files<'w> {
     textures: Vec<String>,
     videos: Vec<String>,
     models: Vec<String>,
+    /// Screen effects' shaders (`.wgsl`), for Post Process Materials.
+    shaders: Vec<String>,
+    /// The shaders' settings, as read when they're loaded (by the engine, for
+    /// the cameras that have them).
+    effects: Option<&'w EffectShaders>,
     /// The level's security cameras, for TV > Camera.
     cameras: Vec<Candidate>,
     /// Every object of the level, with its class ("" for none), for class
@@ -59,6 +65,7 @@ impl Files<'_> {
             ContentKind::Image => &self.textures,
             ContentKind::Video => &self.videos,
             ContentKind::Model => &self.models,
+            ContentKind::Shader => &self.shaders,
             _ => &self.sounds,
         }
     }
@@ -84,6 +91,7 @@ impl Files<'_> {
             AssetKind::Texture => ContentKind::Image,
             AssetKind::Video => ContentKind::Video,
             AssetKind::Model => ContentKind::Model,
+            AssetKind::Shader => ContentKind::Shader,
         };
         let choice = Choice { kind, none: "None", files: self.of_kind(kind), required: false };
         asset_picker_text(ui, &format!("{} {id}", kind.label().to_lowercase()), path, choice, &self.library, commands)
@@ -143,6 +151,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         textures: content.files_of(ContentKind::Image),
         videos: content.files_of(ContentKind::Video),
         models: content.files_of(ContentKind::Model),
+        shaders: content.files_of(ContentKind::Shader),
         ..default()
     };
     let in_browser = content.selected().map(str::to_owned);
@@ -165,6 +174,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     let mut thumbs = world.remove_resource::<Thumbnails>();
     let pictures = thumbs.as_mut().zip(world.get_resource::<Assets<Image>>());
     files.library = Library::new(in_browser, pictures);
+    files.effects = world.get_resource::<EffectShaders>();
 
     let before = main.and_then(|e| world.get_entity(e).ok()).and_then(object_data);
     let mut after = before.clone();
@@ -500,6 +510,88 @@ fn vhs_settings(ui: &mut egui::Ui, id: &str, look: &mut VhsLook) {
     });
 }
 
+/// An element of Post Process Materials, as Unreal's weighted blendable: its
+/// shader's picker (its weight and settings are rows under it,
+/// [`effect_settings`]). Another shader starts at its own defaults.
+fn effect_row(ui: &mut egui::Ui, id: egui::Id, effect: &mut ScreenEffect, files: &Files, commands: &mut Commands) {
+    let choice = Choice { kind: ContentKind::Shader, none: "None", files: &files.shaders, required: false };
+    let before = effect.shader.clone();
+    asset_picker_text(ui, &format!("shader {}", id.short_debug_format()), &mut effect.shader, choice, &files.library, commands);
+    // The element's row pastes a whole element, not only a shader.
+    property_menu::paste_anything_into_this_row(ui.ctx());
+    if effect.shader != before {
+        effect.values.clear();
+    }
+}
+
+/// How far an element's rows are indented, under its `Index [ 0 ]`.
+const SETTING_INDENT: f32 = 30.0;
+
+/// A number row under an element of an array: indented, its name dragging it,
+/// a reset arrow and its own right-click menu (`row`), not one of its
+/// section's rows (the array is, whole). Gives the value if it changed.
+fn element_number_row(ui: &mut egui::Ui, row: egui::Id, label: &str, hint: &str, value: f32, default: f32, range: std::ops::RangeInclusive<f32>) -> Option<f32> {
+    let mut value_now = value;
+    let name = ui.horizontal(|ui| {
+        ui.add_space(SETTING_INDENT);
+        let name = ui.label(label);
+        if !hint.is_empty() {
+            name.on_hover_text(hint);
+        }
+    });
+    let shown = number_field::with_name_drag(ui, &name.response, label, hint, |ui| {
+        ui.horizontal(|ui| {
+            ui.add(number(ui, &mut value_now, 0.01, range.clone(), ""));
+            if value_now != default {
+                let arrow = egui::RichText::new(icons::ARROW_COUNTER_CLOCKWISE).size(12.0).color(theme::TEXT_DIM);
+                if ui.add(egui::Button::new(arrow).frame(false)).on_hover_text("Reset to Default").clicked() {
+                    value_now = default;
+                }
+            }
+        })
+    });
+    ui.end_row();
+    let rect = row_rect(ui, name.response.rect.union(shown.response.rect));
+    if let Some(new) = property_menu::row_with_id(ui, row, label, rect, &value_now, Some(&default), true, false) {
+        value_now = new.clamp(*range.start(), *range.end());
+    }
+    (value_now != value).then_some(value_now)
+}
+
+/// The rows under an element of Post Process Materials: its weight, then its
+/// shader's settings, named and described as its `Settings` struct says (its
+/// `///` lines), the default its `// =`. A setting at its default isn't kept.
+/// Unreal keeps a material's settings in a material instance; here they're the
+/// element's own. Vectors aren't shown yet.
+fn effect_settings(ui: &mut egui::Ui, id: egui::Id, effect: &mut ScreenEffect, files: &Files) {
+    let hint = "How much of it is mixed over the picture, 0 (off) to 1";
+    let default = ScreenEffect::default().weight;
+    if let Some(weight) = element_number_row(ui, id.with("weight"), "Weight", hint, effect.weight, default, 0.0..=1.0) {
+        effect.weight = weight;
+    }
+    let Some(shaders) = files.effects.filter(|_| !effect.shader.is_empty()) else { return };
+    let Some(settings) = shaders.settings(&effect.shader) else {
+        ui.label("");
+        match shaders.problem(&effect.shader) {
+            Some(problem) => drop(ui.colored_label(theme::STOP, format!("{}  Not drawn: {problem}", icons::WARNING))),
+            None => drop(ui.weak("Reading its settings...")),
+        }
+        ui.end_row();
+        return;
+    };
+    for setting in settings.settings.iter().filter(|s| s.numbers == 1) {
+        let label = display_name(&setting.name, false);
+        let default = setting.default[0];
+        let value = effect.value(&setting.name).unwrap_or(default);
+        let row = id.with(("setting", &setting.name));
+        match element_number_row(ui, row, &label, &setting.tooltip, value, default, f32::MIN..=f32::MAX) {
+            Some(value) if value == default => effect.reset_value(&setting.name),
+            Some(value) => effect.set_value(&setting.name, value),
+            None => {}
+        }
+    }
+}
+
 /// Buttons that fill in everything at once.
 fn presets<T>(ui: &mut egui::Ui, value: &mut T, presets: &[(&str, fn() -> T)]) {
     // Not among the favourites (`details_view`): they're not a row.
@@ -729,6 +821,7 @@ fn all_sections(panel: &mut Panel, object: &mut LevelObjectData, entity: Entity,
     panel.sound_zone(object);
     panel.tv(object, commands);
     panel.camera(object);
+    panel.post_process(object, entity, commands);
     panel.placed_widget(object);
     panel.sky(object, commands);
     panel.clouds(object);
@@ -1079,6 +1172,34 @@ impl Panel<'_, '_> {
             if let Some(look) = &mut camera.vhs {
                 vhs_settings(ui, "camera_vhs", look);
             }
+        });
+    }
+
+    /// Unreal's Post Process > Rendering Features > Post Process Materials on
+    /// a camera: its screen effects, an array of a shader and its weight, each
+    /// with its shader's settings under it.
+    fn post_process(&mut self, object: &mut LevelObjectData, entity: Entity, commands: &mut Commands) {
+        let ObjectKind::Camera(camera) = &mut object.kind else { return };
+        let words = "post process materials rendering features shader effect blendable weight screen";
+        self.section("Post Process", words, |ui, files| {
+            grid(ui, "post_process", |ui| {
+                const LABEL: &str = "Post Process Materials";
+                if !details_view::shows_row(ui, LABEL, !camera.effects.is_empty()) {
+                    return;
+                }
+                let hint = "Shaders run over its picture in this order, each mixed in by its weight, with its \
+                            settings. Game code changes them while playing (screen.add_effect)";
+                let new = ScreenEffect::default();
+                let materials = Array { id: "post_process_materials", of: egui::Id::new(entity), label: LABEL, hint, enabled: true, default: &[], new, within: None };
+                array_field::array_with_children(
+                    ui,
+                    materials,
+                    &mut camera.effects,
+                    |ui, id, effect| effect_row(ui, id, effect, files, commands),
+                    |ui, id, effect| effect_settings(ui, id, effect, files),
+                );
+            });
+            note(ui, "Shaders are .wgsl files in assets/.");
         });
     }
 
@@ -1753,7 +1874,7 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         (Tv { video: v, camera: c }, Tv { video: v0, camera: c0 }, Tv { video: v1, camera: c1 }) => {
             copy!(v v0 v1, c c0 c1)
         }
-        (Camera(to), Camera(before), Camera(after)) => copy_changes!(to, before, after, fov width far vhs),
+        (Camera(to), Camera(before), Camera(after)) => copy_changes!(to, before, after, fov width far vhs effects),
         (Model { path: p, autoplay: a, .. }, Model { path: p0, .. }, Model { path: p1, autoplay: a1, .. }) => {
             if p0 != p1 {
                 p.clone_from(p1);
@@ -3818,6 +3939,114 @@ mod tests {
         let mut untouched = cube().with_volume(CollisionVolume::cuboid(Vec3::ONE));
         copy_changes_to(&mut untouched, &after, &after, false);
         assert_eq!(untouched.volume, Some(CollisionVolume::cuboid(Vec3::ONE)), "not edited: kept");
+    }
+
+    /// An app that reads screen effects' shaders as the engine does, with
+    /// `sources` loaded as those files (there are none here).
+    fn effect_shaders(sources: &[(&'static str, &'static str)]) -> App {
+        use ps2_engine::render::screen_effect::ScreenEffectPlugin;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<Shader>().add_plugins(ScreenEffectPlugin);
+        let effects = sources.iter().map(|(path, _)| ScreenEffect { shader: (*path).into(), ..default() }).collect();
+        app.world_mut().spawn((Camera3d::default(), ScreenEffects(effects)));
+        app.update();
+        for (path, source) in sources {
+            let handle = app.world().resource::<AssetServer>().get_handle::<Shader>(*path).expect("asked for");
+            app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), Shader::from_wgsl(*source, *path));
+        }
+        app.update();
+        app
+    }
+
+    #[test]
+    fn post_process_materials_show_each_shaders_settings_and_keep_only_what_differs() {
+        use property_menu::Action::{Paste, Reset};
+        use std::cell::RefCell;
+        let tape = "struct Settings {\n /// Snow over the picture.\n noise: f32, // = 0.45\n tint: vec3<f32>,\n speed: f32, // = 2\n}";
+        let app = effect_shaders(&[("Shaders/Tape.wgsl", tape), ("Shaders/Bad.wgsl", "struct Settings { a: i32 }")]);
+        let shaders = vec!["Shaders/Tape.wgsl".to_owned(), "Shaders/Grey.wgsl".to_owned(), "Shaders/Bad.wgsl".to_owned()];
+        let files = Files { shaders, effects: Some(app.world().resource::<EffectShaders>()), ..default() };
+        let tape = ScreenEffect { shader: "Shaders/Tape.wgsl".into(), ..default() };
+        let camera = SecurityCamera { effects: vec![tape], ..default() };
+        let object = RefCell::new(LevelObjectData::new("Cam", Transform::default(), ObjectKind::Camera(camera)));
+        let entity = Entity::from_raw(3);
+        let draw = |panel: &mut Panel, commands: &mut Commands| panel.post_process(&mut object.borrow_mut(), entity, commands);
+        let effects = || match &object.borrow().kind {
+            ObjectKind::Camera(camera) => camera.effects.clone(),
+            _ => unreachable!(),
+        };
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let frame = |clipboard: &str| panel_frame_input(&ctx, clipboard, default(), &files, draw).2;
+        frame("");
+        let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
+        for shown in ["Post Process", "Post Process Materials", "1 Array elements", "Index [ 0 ]", "Tape.wgsl", "Weight", "Noise", "Speed"] {
+            assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
+        }
+        assert!(!texts.iter().any(|t| t == "Tint"), "vectors not yet");
+
+        // A setting changed is kept; at its default again, it isn't.
+        let choose = |row: &str, action, clipboard: &str| {
+            property_menu::open_menu_of(&ctx, row);
+            frame("");
+            property_menu::choose_in_open_menu(&ctx, action);
+            frame(clipboard);
+        };
+        choose("Noise", Paste, "0.2");
+        assert_eq!(effects()[0].values, [("noise".to_owned(), 0.2)]);
+        choose("Speed", Paste, "2");
+        assert_eq!(effects()[0].values.len(), 1, "pasted as its default: not kept");
+        choose("Noise", Reset, "");
+        assert!(effects()[0].values.is_empty());
+        choose("Weight", Paste, "0.25");
+        assert_eq!(effects()[0].weight, 0.25);
+        choose("Weight", Paste, "3");
+        assert_eq!(effects()[0].weight, 1.0, "0 to 1");
+
+        // Another shader, chosen in the picker's list: its own settings, from their defaults.
+        choose("Noise", Paste, "0.3");
+        let element = array_field::array_id("post_process_materials", egui::Id::new(entity)).with(("element", 0usize));
+        crate::asset_picker::open_picker_of(&ctx, &format!("shader {}", element.short_debug_format()));
+        frame("");
+        let texts = frame("");
+        let grey = texts.iter().find(|(t, _)| t == "Grey.wgsl").expect("in the list").1.center();
+        click_in_panel(&ctx, &files, "", grey, draw);
+        assert_eq!(effects()[0], ScreenEffect { shader: "Shaders/Grey.wgsl".into(), ..default() });
+        let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
+        assert!(texts.iter().any(|t| t == "Reading its settings..."), "not loaded: {texts:?}");
+
+        // One that can't be read says why.
+        choose("Index [ 0 ]", Paste, r#"(shader: "Shaders/Bad.wgsl", weight: 0.5)"#);
+        assert_eq!(effects()[0].weight, 0.5);
+        let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
+        assert!(texts.iter().any(|t| t.contains("Not drawn") && t.contains("isn't f32")), "{texts:?}");
+
+        // In a narrow Details the picker gives way: the element's dropdown,
+        // the array's buttons and reset arrow stay on the panel.
+        for width in [360.0, 300.0] {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))), ..default() };
+            panel_frame_input(&ctx, "", input.clone(), &files, draw);
+            let texts = panel_frame_input(&ctx, "", input, &files, draw).2;
+            let buttons = [icons::CARET_DOWN, icons::PLUS, icons::TRASH, icons::ARROW_COUNTER_CLOCKWISE];
+            let shown: Vec<&(String, egui::Rect)> = texts.iter().filter(|(t, _)| buttons.contains(&t.as_str())).collect();
+            assert!(shown.iter().filter(|(t, _)| t == icons::CARET_DOWN).count() >= 3, "fold, picker and element dropdown: {texts:?}");
+            for (icon, rect) in shown {
+                assert!(rect.right() <= width, "{icon:?} at {rect:?} past the panel's {width}");
+            }
+        }
+
+        // Other selected cameras take the change.
+        let (before, after) = (object.borrow().clone(), {
+            let mut after = object.borrow().clone();
+            if let ObjectKind::Camera(c) = &mut after.kind {
+                c.effects[0].weight = 0.25;
+            }
+            after
+        });
+        let mut other = LevelObjectData::new("Other", Transform::default(), ObjectKind::Camera(SecurityCamera { fov: 40.0, ..default() }));
+        copy_changes_to(&mut other, &before, &after, false);
+        let ObjectKind::Camera(other) = &other.kind else { unreachable!() };
+        assert_eq!((other.fov, other.effects.len(), other.effects[0].weight), (40.0, 1, 0.25));
     }
 
     #[test]

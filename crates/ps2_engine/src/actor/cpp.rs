@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 27;
+pub const PS2_API_VERSION: u32 = 28;
 
 // --- What crosses the border (mirrored in engine.h) ---
 

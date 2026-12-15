@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 27
+#define PS2_API_VERSION 28
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -151,7 +151,7 @@ enum {
 
 /* Ps2Field::asset: the kind of file of assets/ a text names, so Details shows an
    asset picker (Unreal: a TSoftObjectPtr<USoundBase> property). */
-enum { PS2_ASSET_NONE = 0, PS2_ASSET_SOUND = 1, PS2_ASSET_TEXTURE = 2, PS2_ASSET_VIDEO = 3, PS2_ASSET_MODEL = 4 };
+enum { PS2_ASSET_NONE = 0, PS2_ASSET_SOUND = 1, PS2_ASSET_TEXTURE = 2, PS2_ASSET_VIDEO = 3, PS2_ASSET_MODEL = 4, PS2_ASSET_SHADER = 5 };
 
 /* Ps2Field::flags, together: clamp_min is set, clamp_max is set, hidden (not
    greyed out) while its edit condition isn't met. */

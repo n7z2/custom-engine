@@ -1487,6 +1487,8 @@ enum class AssetKind : uint32_t {
     Texture = PS2_ASSET_TEXTURE,
     Video = PS2_ASSET_VIDEO,
     Model = PS2_ASSET_MODEL,
+    /// A screen effect's shader (.wgsl), for screen.add_effect.
+    Shader = PS2_ASSET_SHADER,
 };
 
 /// The /// comment above a field in a game's header, as ps2_header_tool reads

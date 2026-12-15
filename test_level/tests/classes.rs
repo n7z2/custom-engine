@@ -521,6 +521,40 @@ fn the_apartments_tape_look_has_the_settings_its_classes_set() {
 }
 
 #[test]
+fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
+    use ps2_engine::cctv::{CctvPlugin, Lens};
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let camera = level.objects.iter().find(|o| o.name == "Storage Camera").expect("the Storage Camera");
+    let ObjectKind::Camera(settings) = &camera.kind else { panic!("{:?}", camera.kind) };
+    let shaders: Vec<(&str, f32)> = settings.effects.iter().map(|e| (e.shader.as_str(), e.weight)).collect();
+    assert_eq!(shaders, [("Shaders/VHS.wgsl", 1.0)], "saved in the level");
+    assert!(settings.vhs.is_none(), "not the engine's own look");
+    let overlay = camera.actor.as_ref().expect("its CctvOverlay");
+    assert!(!overlay.fields.contains_key("look"), "its writing only: the look isn't put on again from code");
+
+    // On the camera and its lens (what a TV shows, in the editor too), and after play.
+    let mut app = test_app_with(60.0, (GamePlugin, ps2_engine::widget::WidgetPlugin, CctvPlugin));
+    let camera = spawn_object(app.world_mut(), camera);
+    app.update();
+    app.update();
+    let on_lens = |app: &mut App| {
+        let mut lenses = app.world_mut().query_filtered::<&ScreenEffects, With<Lens>>();
+        lenses.single(app.world()).ok().map(|e| e.0.iter().map(|e| e.shader.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(on_lens(&mut app).unwrap(), ["Shaders/VHS.wgsl"]);
+    run(&mut app, 0.2);
+    assert_eq!(on_lens(&mut app).unwrap(), ["Shaders/VHS.wgsl"], "while playing");
+    assert_eq!(text_of(&mut app, "Label"), "CAM 2  STORAGE");
+    stop(&mut app);
+    app.update();
+    assert_eq!(app.world().get::<ScreenEffects>(camera).unwrap().0.len(), 1, "still the camera's after play");
+
+    // CctvOverlay's look, for one from code, is picked as a shader in Details.
+    let registry = app.world().resource::<ActorRegistry>();
+    assert_eq!(registry.0["CctvOverlay"].info("look").asset, Some(AssetKind::Shader));
+}
+
+#[test]
 fn stalker_only_moves_unseen() {
     let at = |z| Transform::from_xyz(0.0, 0.0, z);
     let stalker = |z| {

@@ -28,6 +28,11 @@ use crate::{
 pub const THUMBNAIL: f32 = 48.0;
 /// Room kept at the end of a row for its reset arrow.
 const RESET_ROOM: f32 = 22.0;
+/// The narrowest a picker's name gets, in a narrow panel.
+const MIN_NAME: f32 = 56.0;
+/// The narrowest a picker's name gets beside its thumbnail: narrower, the
+/// thumbnail is left out.
+const NAME_WITH_THUMBNAIL: f32 = 100.0;
 /// Width of the dropdown's list of assets.
 const LIST_WIDTH: f32 = 280.0;
 /// Height of the list in the dropdown, and of the whole dropdown about.
@@ -151,14 +156,23 @@ fn picker(
 ) -> bool {
     let before = chosen.clone();
     only_paste_assets(ui.ctx(), chosen, choice, row);
-    // At least room for a short name (in a grid's column, the width it had).
-    let room = (ui.available_width() - RESET_ROOM).max(THUMBNAIL + 4.0 + 140.0);
+    // The width its grid column had (at least room for a name), but no further
+    // than the panel's edge (in an array's element: its dropdown's place,
+    // `array_field`), where it leaves its thumbnail out before the name gets
+    // short, then gives way down to a short name.
+    let wanted = (ui.available_width() - RESET_ROOM).max(THUMBNAIL + 4.0 + 140.0);
+    let visible = ui.clip_rect().right() - ui.cursor().min.x - RESET_ROOM;
+    let with_thumbnail = visible >= THUMBNAIL + 4.0 + NAME_WITH_THUMBNAIL;
+    let beside = if with_thumbnail { THUMBNAIL + 4.0 } else { 0.0 };
+    let room = wanted.min(visible).max(beside + MIN_NAME);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        thumbnail(ui, id, chosen.as_deref(), choice, library, commands);
+        if with_thumbnail {
+            thumbnail(ui, id, chosen.as_deref(), choice, library, commands);
+        }
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            let width = (room - THUMBNAIL - 4.0).min(320.0);
+            let width = (room - beside).min(320.0);
             dropdown(ui, id, chosen, choice, library, width);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;

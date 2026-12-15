@@ -5,6 +5,75 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 80, Details: a camera's Post Process Materials (item 20 part 2)
+
+**Done** (engine, editor, the Apartment)
+- Engine: `SecurityCamera::effects` (a placed Camera's Post Process Materials,
+  Unreal's `WeightedBlendables`), saved in the level only when there are some;
+  `ScreenEffect` saved (`Default`: no shader, weight 1; only changed settings
+  written), `reset_value`, `EffectShaders::problem`. `cctv.rs`
+  `apply_saved_effects` makes them the Camera's `ScreenEffects` in the editor
+  and while playing; game code's `screen.add_effect` and the others start from
+  them and they come back on Stop. A lens isn't built again when only its
+  effects change. An element without a shader loads nothing.
+- `AssetKind::Shader` (`PS2_ASSET_SHADER` = 5, `ps2::AssetKind::Shader`,
+  `PS2_API_VERSION` 28); the editor's `ContentKind::Shader` (`.wgsl`, green,
+  Unreal's material colour).
+- Editor: a Camera's **Post Process** section with **Post Process Materials**
+  (the array rows): each element a shader picker, then under it **Weight** and
+  the shader's `f32` settings, named from the `Settings` struct with its `///`
+  tooltips, each with a reset arrow and its own right-click menu
+  (`array_field::array_with_children`); an unread shader says why, a new one
+  "Reading its settings...". Pasting a whole element isn't stopped by its
+  picker's asset check (`property_menu::paste_anything_into_this_row`). Other
+  selected cameras take the change. Where we differ (EDITOR.md 4): the
+  settings are the element's own, not a Material Instance asset; two "Later"
+  lines.
+- Apartment: the Storage Camera's tape look is its own Post Process Material
+  (`Shaders/VHS.wgsl`, weight 1), so the editor's CCTV TV shows it;
+  CctvOverlay keeps only the writing, its `look` now a Shader field for a look
+  from code (empty in the level). Three lines in DOCS_TODO.md.
+- Tests: engine (an effect's RON, an empty shader not loaded and an unread one's
+  problem, saved effects on the camera and lens, edited without rebuilding the
+  lens, play's changes gone on Stop, saved only when there are some,
+  `AssetKind` 5); editor (`.wgsl` is a Shader; Post Process Materials: rows,
+  vectors left out, paste / reset of a setting and the weight, another shader
+  from the picker's list clears the old settings, a whole element pasted, an
+  unread shader's message, other cameras); test_level (the Storage Camera's
+  look from the level on its lens before and during play, CctvOverlay's `look`
+  a Shader field, built with MSVC). Built and tested with the Windows
+  `cargo.exe` (rule 12): editor 192, engine 195, manual 14, header tool 6,
+  derive 2, classes 52, all passing.
+
+**After review**: Post Process Materials fit a narrow Details (the 1600x900
+default): an array's element keeps out of its dropdown's place at the right
+edge (`array_field` narrows the element's clip), an asset picker stops at the
+panel's edge and leaves its thumbnail out before its name gets short (any
+picker in an array element, sounds and textures too), and "N Array elements"
+is cut short with ... so the array's +, bin and reset arrow stay on the panel.
+Test: at 360 and 300 px wide every button stays on the panel.
+
+**Checked by eye**: `screenshots/item20p2-post-process.png`, retaken on the
+final build (editor at the default 1600x900 layout, Storage Camera selected,
+Details searched for "post"): Post Process > Post Process Materials, "1 Array
+ele..." with +, bin and reset arrow on the panel, Index [ 0 ] with VHS.wgsl's
+picker (no thumbnail at this width) and its Insert / Delete dropdown at the
+right edge, Weight 1.0, then Scanlines, Noise, Bleed, Wobble, Tracking,
+Colour at their defaults; the CCTV Monitor in the viewport showing the
+storage room grey and grainy (the tape look, not playing). Next to Unreal 5.8
+from memory of its camera's Rendering Features (an array of weight and
+asset); Unreal edits parameters in a Material Instance instead.
+
+**Unverified**: the tooltips, the picker's dropdown listing shaders and the
+Content Browser's shader icon (not shot; the list is clicked in a test); the
+element's dropdown opened (`--details-element-menu "post_process_materials,0"`
+didn't open it in the shot; its button is seen); editing by hand; while
+playing, the writing from CctvOverlay (unchanged, shot in part 1).
+
+**Next**: item 20 part 3 (Post Process Volume).
+
+---
+
 ## 2026-12-15: Session 79, Details: favourites (item 19 part 9b; item 19 done)
 
 **Done** (editor only)

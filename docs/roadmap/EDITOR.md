@@ -1041,6 +1041,16 @@ it, as far as we know it (where unsure, it says so):
       own section. Volumes are drawn pink (Unreal's shape colour) while editing
       (Show > Volumes and zones) and in the Collision view mode, also while playing
 - [ ] Property Matrix: several objects' settings side by side in a table
+- [x] A Camera's **Post Process** section with **Post Process Materials**
+      (Unreal: Post Process > Rendering Features > Post Process Materials, an
+      array of weighted blendables): per element its weight and a shader
+      picker (the Shader asset kind, `.wgsl`), saved in the level and shown in
+      the editor (on the TVs showing it) and while playing ([Widgets](UI.md) 5,
+      item 20 part 2). Where we differ: Unreal edits a material's parameters in
+      a Material Instance asset; ours has no such asset, so each element's
+      shader settings are rows under it, named and with tooltips from the
+      shader's `Settings` struct (`///`), only those changed from the shader's
+      default saved. Vector settings wait for item 20 part 5.
 
 ## 5. World Settings
 What there is: ambient light, sun colour and direction, fog, colour levels and
@@ -1191,3 +1201,8 @@ a game needs them:
 - [ ] Details' settings dropdown, its other entries: Show All Advanced, Show
       Hidden Properties while Playing, Collapse All Categories, Expand All
       Categories (left out of roadmap item 19 part 9a)
+- [ ] Post Process Materials: Unreal's "Asset reference / Choose" dropdown in
+      each element, and a material instance asset of its own to share settings
+      between cameras (left out of roadmap item 20 part 2)
+- [ ] The Content Browser's type filter for shaders (left out of roadmap item
+      20 part 2; shaders show with their own icon and colour)

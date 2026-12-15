@@ -1,9 +1,10 @@
 // The Apartment's tape look, as a screen effect (the engine's post-process
 // shaders, like a post-process material in Unreal): colour that smears
 // sideways, lines that wobble, a band of bad tracking that rolls down, snow,
-// and dark lines between the bright ones. Put on a camera from code with
-// screen.add_effect(camera, "Shaders/VHS.wgsl"); its settings below are set
-// with screen.set_effect_value. The defaults are a security camera's.
+// and dark lines between the bright ones. Put on a camera in its Details
+// (Post Process Materials, where its settings below show with these comments)
+// or from code with screen.add_effect(camera, "Shaders/VHS.wgsl") and
+// screen.set_effect_value. The defaults are a security camera's.
 
 #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
 #import ps2::screen_effect::{screen_colour, screen_info}

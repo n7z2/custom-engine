@@ -37,6 +37,8 @@ pub mod kind {
     pub const EFFECT: Color32 = Color32::from_rgb(236, 170, 220);
     pub const IMAGE: Color32 = Color32::from_rgb(214, 110, 140);
     pub const LEVEL: Color32 = Color32::from_rgb(240, 150, 80);
+    /// A shader, green as Unreal's materials.
+    pub const SHADER: Color32 = Color32::from_rgb(110, 190, 90);
 }
 
 pub fn fonts() -> egui::FontDefinitions {

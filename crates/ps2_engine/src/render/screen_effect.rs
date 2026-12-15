@@ -57,6 +57,8 @@ use bevy::{
     },
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::level::{LevelObject, ObjectKind};
 
 /// `ps2::screen_effect`, which a game's effect imports.
@@ -90,16 +92,29 @@ impl Plugin for ScreenEffectPlugin {
 
 // --- On a camera ---
 
-/// One shader over a camera's picture.
-#[derive(Clone, Debug, PartialEq)]
+/// One shader over a camera's picture: an element of a camera's Post Process
+/// Materials, set in Details and saved in the level, or put on from code.
+/// Unreal: `FWeightedBlendable`, with its material instance's parameters.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ScreenEffect {
-    /// The shader's file under the game's `assets/`, such as `"Shaders/Grey.wgsl"`.
+    /// The shader's file under the game's `assets/`, such as `"Shaders/Grey.wgsl"`;
+    /// "" for none yet (nothing is drawn).
     pub shader: String,
     /// 0 to 1: how much of the effect's picture is mixed over the picture
     /// before it (0 is off). Unreal: a blendable's weight.
     pub weight: f32,
-    /// Settings set from code, by name; the others keep the shader's defaults.
+    /// Settings set (in Details or from code), by name; the others keep the
+    /// shader's defaults.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<(String, f32)>,
+}
+
+impl Default for ScreenEffect {
+    /// No shader yet, at full weight (Unreal's new blendable's 1).
+    fn default() -> Self {
+        Self { shader: String::new(), weight: 1.0, values: Vec::new() }
+    }
 }
 
 impl ScreenEffect {
@@ -114,6 +129,11 @@ impl ScreenEffect {
             Some((_, v)) => *v = value,
             None => self.values.push((name.to_owned(), value)),
         }
+    }
+
+    /// `name` back to the shader's default: its value no longer set.
+    pub fn reset_value(&mut self, name: &str) {
+        self.values.retain(|(n, _)| n != name);
     }
 }
 
@@ -379,6 +399,12 @@ impl EffectShaders {
     pub fn settings(&self, shader: &str) -> Option<&EffectSettings> {
         self.shaders.get(shader)?.settings.as_ref()?.as_ref().ok()
     }
+
+    /// Why `shader`'s settings couldn't be read (it isn't drawn then), if
+    /// it's loaded and they couldn't.
+    pub fn problem(&self, shader: &str) -> Option<&str> {
+        self.shaders.get(shader)?.settings.as_ref()?.as_ref().err().map(String::as_str)
+    }
 }
 
 fn load_effect_shaders(
@@ -386,7 +412,8 @@ fn load_effect_shaders(
     server: Res<AssetServer>,
     mut shaders: ResMut<EffectShaders>,
 ) {
-    for effect in effects.iter().flat_map(|e| &e.0) {
+    // An element of Post Process Materials with no shader chosen yet has none to load.
+    for effect in effects.iter().flat_map(|e| &e.0).filter(|e| !e.shader.trim().is_empty()) {
         if !shaders.shaders.contains_key(&effect.shader) {
             let handle = server.load(&effect.shader);
             shaders.shaders.insert(effect.shader.clone(), EffectShader { handle, settings: None });
@@ -761,6 +788,44 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(names(&app).unwrap(), ["grain"]);
+    }
+
+    #[test]
+    fn an_effect_is_saved_with_only_what_is_set() {
+        let new = ScreenEffect::default();
+        assert_eq!((new.shader.as_str(), new.weight), ("", 1.0), "a new element: no shader, full weight");
+        let mut tape = ScreenEffect { shader: "Shaders/Tape.wgsl".into(), weight: 0.5, values: Vec::new() };
+        assert_eq!(ron::to_string(&tape).unwrap(), r#"(shader:"Shaders/Tape.wgsl",weight:0.5)"#);
+        tape.set_value("noise", 0.2);
+        tape.set_value("colour", 0.0);
+        tape.reset_value("colour");
+        let saved = ron::to_string(&tape).unwrap();
+        assert_eq!(saved, r#"(shader:"Shaders/Tape.wgsl",weight:0.5,values:[("noise",0.2)])"#);
+        assert_eq!(ron::from_str::<ScreenEffect>(&saved).unwrap(), tape);
+        let short: ScreenEffect = ron::from_str(r#"(shader: "Shaders/Tape.wgsl")"#).unwrap();
+        assert_eq!(short.weight, 1.0, "what isn't written is the default");
+    }
+
+    #[test]
+    fn a_shader_not_chosen_is_not_loaded_and_one_that_cant_be_read_says_why() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Shader>()
+            .init_resource::<EffectShaders>()
+            .add_systems(Update, (load_effect_shaders, read_effect_settings).chain());
+        let effects = ScreenEffects(vec![ScreenEffect::default(), ScreenEffect { shader: "Shaders/Bad.wgsl".into(), ..default() }]);
+        app.world_mut().spawn((Camera3d::default(), effects));
+        app.update();
+        let loaded: Vec<String> = app.world().resource::<EffectShaders>().shaders.keys().cloned().collect();
+        assert_eq!(loaded, ["Shaders/Bad.wgsl"], "an element without a shader loads nothing");
+        assert_eq!(app.world().resource::<EffectShaders>().problem("Shaders/Bad.wgsl"), None, "not loaded yet");
+        let handle = app.world().resource::<EffectShaders>().shaders["Shaders/Bad.wgsl"].handle.clone();
+        let shader = Shader::from_wgsl("struct Settings { a: i32 }", "Bad.wgsl");
+        app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), shader);
+        app.update();
+        let shaders = app.world().resource::<EffectShaders>();
+        assert!(shaders.problem("Shaders/Bad.wgsl").unwrap().contains("isn't f32"));
+        assert!(shaders.settings("Shaders/Bad.wgsl").is_none());
     }
 
     #[test]

@@ -1,15 +1,17 @@
 #pragma once
 #include <ps2/actor.hpp>
 
-/// What a Security Camera's picture looks like, on the camera it's on (its
-/// actor class), on every TV tuned to it: the tape look (`look`, a screen
-/// effect, with its `noise` and `colour`), `label` at the top left, a blinking
+/// The writing over a Security Camera's picture, on the camera it's on (its
+/// actor class), on every TV tuned to it: `label` at the top left, a blinking
 /// red dot and "REC" at the top right, the clock (running from `start`,
 /// "HH:MM:SS") and `date` at the bottom left, and a red warning, `text`,
 /// blinking at the bottom right. Sizes are in pixels of a 480-line picture.
+/// The tape look itself is the camera's own (its Post Process Materials, in
+/// Details); `look` puts one on from code instead, while playing.
 class CctvOverlay : public ps2::Actor {
 public:
-    /// The screen effect over the picture, a shader file in the assets; empty for none.
+    /// A screen effect put on the camera from code when play starts, with its
+    /// `noise` and `colour`; empty for none (the camera's own look stays).
     std::string look;
     /// Snow in the picture, 0 to 1.
     float noise = 0.45f;
@@ -27,7 +29,7 @@ public:
     float blink_every = 0.8f;
 
     static void fields(ps2::Fields<CctvOverlay>& f) {
-        f.add("look", &CctvOverlay::look);
+        f.add("look", &CctvOverlay::look).asset(ps2::AssetKind::Shader);
         f.add("noise", &CctvOverlay::noise).clamp_min(0).clamp_max(1);
         f.add("colour", &CctvOverlay::colour).clamp_min(0).clamp_max(1);
         f.add("label", &CctvOverlay::label);

@@ -3,9 +3,10 @@
 //!
 //! Each Camera object gets a child `Lens` that renders the scene into a small
 //! image. A lens only renders while some screen shows it. Game code can draw
-//! widgets over its picture (`widgets.create_on_camera`) and run screen
-//! effects over it (`screen.add_effect`, kept on the Camera object and passed
-//! to its lens).
+//! widgets over its picture (`widgets.create_on_camera`). Its screen effects
+//! (its Post Process Materials, set in Details and saved with it, changed from
+//! code with `screen.add_effect`) are kept on the Camera object and passed to
+//! its lens.
 
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
@@ -22,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     level::{LevelObject, ObjectKind},
     render::{
-        screen_effect::ScreenEffects,
+        screen_effect::{ScreenEffect, ScreenEffects, ScreenEffectsFromPlay},
         sky::SKY_LAYER,
         vhs::{Vhs, VhsLook},
         Ps2Environment, Ps2Material,
@@ -35,7 +36,9 @@ impl Plugin for CctvPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PostUpdate,
-            (build_lenses, show_feeds, pass_effects_to_lenses).chain().before(TransformSystem::TransformPropagate),
+            (apply_saved_effects, build_lenses, show_feeds, pass_effects_to_lenses)
+                .chain()
+                .before(TransformSystem::TransformPropagate),
         );
     }
 }
@@ -54,15 +57,29 @@ pub struct SecurityCamera {
     pub far: f32,
     /// How its picture looks: grainy, with a clock. `None` is a clean picture.
     pub vhs: Option<VhsLook>,
+    /// Its Post Process Materials: screen effects run over its picture in this
+    /// order, each with its weight and settings, in the editor and while
+    /// playing (game code changes them with `screen.add_effect` and the
+    /// others until play stops). Unreal: a camera's
+    /// `PostProcessSettings.WeightedBlendables`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<ScreenEffect>,
 }
 
 impl Default for SecurityCamera {
     fn default() -> Self {
-        Self { fov: 70.0, width: 192, far: 80.0, vhs: Some(VhsLook::security()) }
+        Self { fov: 70.0, width: 192, far: 80.0, vhs: Some(VhsLook::security()), effects: Vec::new() }
     }
 }
 
 impl SecurityCamera {
+    /// What its lens is built from: everything but its effects, which are
+    /// passed to the lens as they change (`pass_effects_to_lenses`), so a lens
+    /// isn't built again while one is edited.
+    fn lens_settings(&self) -> SecurityCamera {
+        SecurityCamera { effects: Vec::new(), ..self.clone() }
+    }
+
     pub fn size(&self) -> UVec2 {
         let w = self.width.clamp(32, 1024);
         UVec2::new(w, (w * 3 / 4).max(24))
@@ -94,7 +111,8 @@ fn build_lenses(
     for (entity, object, children) in &cameras {
         let ObjectKind::Camera(settings) = &object.0 else { continue };
         let old: Vec<Entity> = children.into_iter().flatten().copied().filter(|c| lenses.contains(*c)).collect();
-        if old.len() == 1 && lenses.get(old[0]).is_ok_and(|l| l.settings == *settings) {
+        let settings = settings.lens_settings();
+        if old.len() == 1 && lenses.get(old[0]).is_ok_and(|l| l.settings == settings) {
             continue;
         }
         for lens in old {
@@ -182,6 +200,25 @@ fn show_feeds(
         let active = watched.contains(&entity);
         if camera.is_active != active {
             camera.is_active = active;
+        }
+    }
+}
+
+/// A Camera object's own effects (its Post Process Materials, saved in the
+/// level) are its `ScreenEffects`, but while game code has changed them: then
+/// they're the game's until play stops, and come back after.
+fn apply_saved_effects(
+    mut commands: Commands,
+    cameras: Query<(Entity, &LevelObject, Option<&ScreenEffects>), Without<ScreenEffectsFromPlay>>,
+) {
+    for (entity, object, has) in &cameras {
+        let ObjectKind::Camera(settings) = &object.0 else { continue };
+        let saved = &settings.effects;
+        match has {
+            Some(effects) if effects.0 == *saved => {}
+            None if saved.is_empty() => {}
+            Some(_) if saved.is_empty() => drop(commands.entity(entity).remove::<ScreenEffects>()),
+            _ => drop(commands.entity(entity).insert(ScreenEffects(saved.clone()))),
         }
     }
 }
@@ -287,6 +324,73 @@ mod tests {
         app.update();
         let mut with_effects = app.world_mut().query_filtered::<(), With<ScreenEffects>>();
         assert_eq!(with_effects.iter(app.world()).count(), 0, "gone when play stops, from the lens too");
+    }
+
+    #[test]
+    fn a_cameras_post_process_materials_are_its_effects_in_the_editor_and_after_play() {
+        use crate::{actor::ActorContext, testing::stop};
+        let tape = ScreenEffect { shader: "Shaders/Tape.wgsl".into(), weight: 0.5, values: vec![("noise".into(), 0.2)] };
+        let saved = SecurityCamera { effects: vec![tape.clone()], ..default() };
+        let mut app = test_app_with(60.0, CctvPlugin);
+        let cam = spawn_object(app.world_mut(), &object("Cam", ObjectKind::Camera(saved)));
+        app.update();
+        app.update();
+        let shaders = |app: &mut App, of: Entity| {
+            app.world().get::<ScreenEffects>(of).map(|e| e.0.iter().map(|e| (e.shader.clone(), e.weight)).collect::<Vec<_>>())
+        };
+        let mut lenses = app.world_mut().query_filtered::<Entity, With<Lens>>();
+        let the_lens = lenses.single(app.world()).unwrap();
+        let tape_at = |weight| vec![("Shaders/Tape.wgsl".to_owned(), weight)];
+        assert_eq!(shaders(&mut app, cam), Some(tape_at(0.5)), "on the camera without playing (the editor)");
+        assert_eq!(shaders(&mut app, the_lens), Some(tape_at(0.5)), "and on its lens");
+
+        // Edited in Details: the lens follows, without being built again.
+        let edited = SecurityCamera { effects: vec![ScreenEffect { weight: 0.8, ..tape.clone() }], ..default() };
+        app.world_mut().get_mut::<LevelObject>(cam).unwrap().0 = ObjectKind::Camera(edited);
+        app.update();
+        app.update();
+        let mut lenses = app.world_mut().query_filtered::<Entity, With<Lens>>();
+        assert_eq!(lenses.single(app.world()).unwrap(), the_lens, "the same lens");
+        assert_eq!(shaders(&mut app, the_lens), Some(tape_at(0.8)));
+
+        // Game code adds to them while playing; its settings are read as saved.
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: cam };
+        assert_eq!(ctx.screen().effect_value(cam, "Shaders/Tape.wgsl", "noise"), 0.2, "as the level sets it");
+        assert!(ctx.screen().add_effect(cam, "Shaders/Grey.wgsl", 1.0));
+        assert!(ctx.screen().set_effect_value(cam, "Shaders/Tape.wgsl", "noise", 0.9));
+        app.update();
+        let both = vec![("Shaders/Tape.wgsl".to_owned(), 0.8), ("Shaders/Grey.wgsl".to_owned(), 1.0)];
+        assert_eq!(shaders(&mut app, cam), Some(both.clone()), "after the saved ones");
+        assert_eq!(shaders(&mut app, the_lens), Some(both));
+
+        // Stopped: back to what's saved (the level as play started: the test
+        // app plays from the start), the game's changes gone.
+        stop(&mut app);
+        app.update();
+        app.update();
+        let cam = app.world_mut().query_filtered::<Entity, With<LevelObject>>().single(app.world()).unwrap();
+        assert_eq!(shaders(&mut app, cam), Some(tape_at(0.5)));
+        assert_eq!(app.world().get::<ScreenEffects>(cam).unwrap().0[0].value("noise"), Some(0.2));
+        let mut lenses = app.world_mut().query_filtered::<Entity, With<Lens>>();
+        let the_lens = lenses.single(app.world()).unwrap();
+        assert_eq!(shaders(&mut app, the_lens), Some(tape_at(0.5)));
+
+        // None left: none on the camera or its lens.
+        app.world_mut().get_mut::<LevelObject>(cam).unwrap().0 = ObjectKind::Camera(SecurityCamera::default());
+        app.update();
+        app.update();
+        assert_eq!(shaders(&mut app, cam), None);
+        assert_eq!(shaders(&mut app, the_lens), None);
+    }
+
+    #[test]
+    fn a_cameras_effects_are_saved_only_when_it_has_some() {
+        let plain = ron::to_string(&SecurityCamera::default()).unwrap();
+        assert!(!plain.contains("effects"), "{plain}");
+        let taped = SecurityCamera { vhs: None, effects: vec![ScreenEffect { shader: "Shaders/Tape.wgsl".into(), ..default() }], ..default() };
+        let saved = ron::to_string(&taped).unwrap();
+        assert!(saved.contains(r#"effects:[(shader:"Shaders/Tape.wgsl",weight:1.0)]"#), "{saved}");
+        assert_eq!(ron::from_str::<SecurityCamera>(&saved).unwrap(), taped);
     }
 
     #[test]

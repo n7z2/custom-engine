@@ -110,7 +110,25 @@ pub(crate) fn element_name(i: usize) -> String {
 /// The array `items` as rows of a two-column grid (`details::grid`): its own row,
 /// then, while it's open, a row per element drawn by `element` (given the
 /// element's own id). Gives true if it changed.
-pub(crate) fn array<T>(ui: &mut egui::Ui, array: Array<T>, items: &mut Vec<T>, mut element: impl FnMut(&mut egui::Ui, egui::Id, &mut T)) -> bool
+pub(crate) fn array<T>(ui: &mut egui::Ui, array: Array<T>, items: &mut Vec<T>, element: impl FnMut(&mut egui::Ui, egui::Id, &mut T)) -> bool
+where
+    T: Clone + PartialEq + Serialize + DeserializeOwned,
+{
+    array_with_children(ui, array, items, element, |_, _, _| {})
+}
+
+/// [`array`] whose elements have rows of their own under them, drawn by
+/// `children` after each element's row (given its id), as Unreal shows a
+/// struct's members under its element: a camera's Post Process Materials show
+/// each shader's settings. They're part of the element: copied, pasted and
+/// reset with it.
+pub(crate) fn array_with_children<T>(
+    ui: &mut egui::Ui,
+    array: Array<T>,
+    items: &mut Vec<T>,
+    mut element: impl FnMut(&mut egui::Ui, egui::Id, &mut T),
+    mut children: impl FnMut(&mut egui::Ui, egui::Id, &mut T),
+) -> bool
 where
     T: Clone + PartialEq + Serialize + DeserializeOwned,
 {
@@ -144,8 +162,18 @@ where
         }
     }).response;
     let cells = cell(ui, enabled, |ui| {
-        let count = egui::RichText::new(format!("{} Array elements", items.len())).color(theme::TEXT_DIM);
-        ui.label(count);
+        // Cut short with … where the panel is narrow, so its buttons stay on it.
+        let count = format!("{} Array elements", items.len());
+        let reset = if items.as_slice() != array.default { RESET_WIDTH } else { 0.0 };
+        let buttons = 2.0 * 18.0 + reset + 3.0 * ui.spacing().item_spacing.x;
+        let room = ui.clip_rect().right() - ui.cursor().min.x - buttons;
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let shown = theme::fitted(ui, &count, font, theme::TEXT_DIM, room.max(24.0), 1);
+        let cut = shown.text() != count;
+        let label = ui.label(shown);
+        if cut {
+            label.on_hover_text(count);
+        }
         if small_icon(ui, id.with("add"), icons::PLUS, "Adds Element", true).clicked() {
             edits.push(Edit::Add);
             open = true;
@@ -198,7 +226,13 @@ where
                 ui.label(&shown);
             }).response;
             let cells = cell(ui, enabled, |ui| {
+                // The element keeps to the panel, leaving room for its dropdown
+                // at the right edge (a picker gives way, a text box narrows).
+                let clip = ui.clip_rect();
+                let menu = ELEMENT_MENU_WIDTH + ui.spacing().item_spacing.x;
+                ui.set_clip_rect(clip.with_max_x((clip.right() - menu).max(ui.cursor().min.x)));
                 element(ui, row, &mut items[i]);
+                ui.set_clip_rect(clip);
                 if let Some(edit) = element_menu(ui, row, array.id, i, editable) {
                     edits.push(edit);
                 }
@@ -220,6 +254,7 @@ where
                 let line = egui::Stroke::new(2.0_f32, theme::ACCENT);
                 ui.painter().hline(name.rect.left()..=rect.right(), y, line);
             }
+            children(ui, row, &mut items[i]);
         }
         let released = ui.input(|i| i.pointer.any_released());
         if let (Some(dragged), Some(to), true) = (dragged, drop_at, released) {
@@ -280,6 +315,8 @@ pub fn open_element_menu_of(ctx: &egui::Context, id: &str, index: usize) {
 
 /// How wide an element's dropdown button is.
 const ELEMENT_MENU_WIDTH: f32 = 20.0;
+/// About how wide a row's reset arrow is.
+const RESET_WIDTH: f32 = 20.0;
 
 /// An element's dropdown, as Unreal's: a caret opening **Insert**, **Delete**
 /// and **Duplicate**. Gives what was chosen.
@@ -369,9 +406,10 @@ pub(crate) fn text(ui: &mut egui::Ui, id: egui::Id, value: &mut String, empty: &
     let edit = id.with("text");
     let focused = ui.memory(|m| m.has_focus(edit));
     let mut text: String = if focused { ui.data(|d| d.get_temp(edit)).unwrap_or_else(|| value.clone()) } else { value.clone() };
-    // Out to the panel's edge, but for the dropdown after it (a grid's cell
+    // Out to the panel's edge (in an element, its dropdown's room is already
+    // left out of the clip: `array`), a little short of it (a grid's cell
     // doesn't know its width until it's drawn).
-    let after = ELEMENT_MENU_WIDTH + ui.spacing().item_spacing.x + 22.0;
+    let after = 22.0;
     let width = width.unwrap_or_else(|| (ui.clip_rect().right() - ui.cursor().min.x - after).max(60.0));
     let field = egui::TextEdit::singleline(&mut text).id(edit).hint_text(empty).desired_width(width);
     let field = ui.add(field);
