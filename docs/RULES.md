@@ -92,6 +92,14 @@ call, like Unreal's C++ API reference.
 - The examples are copied into `crates/ps2_engine/tests/manual.rs`, so they're checked
   to compile and work on every `cargo test`.
 
+- **For now the manual waits (decided 2026-12-15).** While the engine is being
+  built, new and changed functions don't get manual pages. Each gets one line in
+  [DOCS_TODO.md](DOCS_TODO.md) instead (the function, its file, the Unreal
+  equivalent), and the pages are written together in the last roadmap item. The
+  `///` comment on each function in the code is still written (it's short, and
+  tooltips and the manual come from it). `tests/manual.rs` is only changed when
+  the code it uses changes, so it keeps compiling.
+
 ## 9. The test level lives in its own folder
 
 The engine must not know the test level exists. Everything that belongs to the
@@ -126,6 +134,9 @@ fit the engine: scale, export, detail, materials, textures, collision, animation
   (a new material setting, normal maps, shape keys…), the guide changes in the
   same commit.
 - It says plainly which lines are how the engine works and which are only advice.
+- **For now it waits too (decided 2026-12-15):** a change to how models are used
+  gets one line in [DOCS_TODO.md](DOCS_TODO.md), and the guide, the README and
+  `docs/CODING.md` are brought up to date in the last roadmap item.
 
 ## 11. Game code can be written in C++
 
@@ -218,7 +229,8 @@ showing digits needs `SetText` on a widget, not a keypad feature.
 The editor's look and use follow Unreal Engine 5.8, so anyone who knows Unreal
 finds their way at once: the same panels and where they sit, the same names, the
 same buttons and menus in the same places, the same shortcuts, the same way of
-choosing options. Rule 14 is about what the engine *does*; this rule is about how
+choosing options. **Unreal-like, not an exact copy:** match what someone who knows
+Unreal reaches for first, not every extra Unreal has. Rule 14 is about what the engine *does*; this rule is about how
 the editor *looks and feels*.
 
 - **Copy the layout and the controls.** Menu bar, main toolbar, a viewport with its
@@ -231,9 +243,16 @@ the editor *looks and feels*.
 - **Same names and shortcuts:** W / E / R, F to focus, G for game view, End to the
   floor, Ctrl+D, F2, Ctrl+Space, Alt+drag to duplicate, Ctrl+1..9 camera bookmarks,
   F8 to eject while playing. A name only differs where ours means something else.
+- **Core first, extras later.** Build what a level designer uses all the time
+  (the panel, its main controls, names, shortcuts, the way of choosing options).
+  Leave out the extras until a game needs them: eyedroppers, drag handles to
+  reorder, hex and HSV boxes, saved colours, right-click copy / paste on every
+  row, favourites, "show only modified", and the like. Each one left out gets one
+  line under "Later" in [EDITOR.md](roadmap/EDITOR.md). A roadmap part that is
+  only extras is skipped with that line.
 - **Before building or changing a part of the editor,** look at how Unreal 5.8 does
-  it (its documentation, or the editor itself) and describe it in the roadmap item
-  first. If unsure what 5.8 does exactly, say so and ask; don't invent.
+  it (its documentation, or the editor itself) and write the plan in a few lines.
+  If unsure what 5.8 does exactly, say so and ask; don't invent.
 - **Units stay metres and degrees** (1 unit = 1 m, Unreal uses centimetres); snap
   steps and fields show units (`0.5 m`, `15°`).
 - **The viewport draws at its own size,** sharp, like Unreal's; how the game will

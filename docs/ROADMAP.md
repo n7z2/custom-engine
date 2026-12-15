@@ -77,6 +77,7 @@ itself written in `test_level/` from them. The mechanic never goes in the engine
 33. [ ] AI perception: sight (view cone, distance, line of sight, how lit the target is) and hearing (item 31's noise), set per character, with events when something is sensed or lost (Unreal: AI Perception component, sight and hearing senses, `OnTargetPerceptionUpdated`). Then the Apartment: search, chase and getting caught written in the Stalker from them
 34. [ ] Editor, logs and performance ([Editor](roadmap/EDITOR.md) 11): Output Log, console commands, stats over the viewport, a profiler, Message Log
 35. [ ] A finished game 1 to 3: engine pause, level loading, saving values, the build (Platforms > Package Project); the Apartment's menus and what it saves written in the game
+36. [ ] Write the docs (rules 8 and 10): every line of [DOCS_TODO.md](DOCS_TODO.md) as a manual page with syntax, an example and the Unreal / Unity equivalent, its example in `tests/manual.rs`; the Blender guide, README (features and pictures) and `docs/CODING.md` brought up to date; DOCS_TODO.md emptied
 
 After that, roughly in this order, each when a game needs it: prefabs that update
 their placed copies ([Editor](roadmap/EDITOR.md) 8); Outliner columns and attaching

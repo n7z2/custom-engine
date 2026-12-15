@@ -6,8 +6,10 @@ editor (`crates/editor`). See README.md for features and layout.
 ## Session rules
 - Follow [docs/RULES.md](docs/RULES.md): nothing in a level hard-coded, engine /
   editor / game kept separate, tested, checked by eye, PS2 look, credited assets,
-  and every function game code can call documented in `docs/manual`; Blender settings
-  in `docs/blender_guide.md` updated with any change to how models are used; the test
+  and every function game code can call documented in `docs/manual` (for now: one line
+  in `docs/DOCS_TODO.md`, the pages written in the last roadmap item); Blender settings
+  in `docs/blender_guide.md` updated with any change to how models are used (for now:
+  also a line in `docs/DOCS_TODO.md`); the test
   level in its own `test_level/` folder that the engine never mentions; every game
   code function also callable from C++ (rule 11), the test level's classes being C++;
   built and tested only with the Windows toolchain (Windows `cargo.exe`, fine to start
@@ -17,7 +19,7 @@ editor (`crates/editor`). See README.md for features and layout.
   engine function is modelled on what Unreal (or Unity, Godot) gives for the same
   need, kept as general and named for what it does (rule 14); the editor's
   look and use follow Unreal Engine 5.8: layout, names, toolbars, dropdowns with
-  radio buttons, shortcuts (rule 15).
+  radio buttons, shortcuts; Unreal-like, core first, extras later (rule 15).
 - This is a long-term project. Each session does **one small task**: the
   next unticked item in `docs/ROADMAP.md`, or a part of one. Don't start
   extra features unasked.
