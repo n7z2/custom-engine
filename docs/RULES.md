@@ -224,25 +224,54 @@ showing digits needs `SetText` on a widget, not a keypad feature.
   from them find it.
 - If no big engine has such a function, that's a sign it belongs in game code.
 
-## 15. The editor works like Unreal Engine 5.8
+## 15. The editor: familiar to Unreal users, its own look and names
 
-The editor's look and use follow Unreal Engine 5.8, so anyone who knows Unreal
-finds their way at once: the same panels and where they sit, the same names, the
-same buttons and menus in the same places, the same shortcuts, the same way of
-choosing options. **Unreal-like, not an exact copy:** match what someone who knows
-Unreal reaches for first, not every extra Unreal has. Rule 14 is about what the engine *does*; this rule is about how
-the editor *looks and feels*.
+Someone who knows Unreal Engine 5.8 should find their way at once, but the editor
+is not a copy of it: it has **its own panel names, its own layout and its own
+look** (decided 2026-12-15, to keep clear of Epic's look and names). Copy how
+Unreal *works*, not how it *looks*. Rule 14 is about what the engine *does*; this
+rule is about how the editor *looks and feels*.
 
-- **Copy the layout and the controls.** Menu bar, main toolbar, a viewport with its
-  own toolbar along its top, Outliner, Details, World Settings as its own tab, the
-  Content Drawer at the bottom (Ctrl+Space), panels that dock as tabs, a status bar.
-  Options are shown the way Unreal shows them: a dropdown with radio buttons where
-  one is chosen (view mode Lit / Unlit / Wireframe, Perspective / Top / Front), check
-  boxes where several can be on (show flags), a toggle with a dropdown of values
-  next to it (snapping: on or off, and its step).
-- **Same names and shortcuts:** W / E / R, F to focus, G for game view, End to the
-  floor, Ctrl+D, F2, Ctrl+Space, Alt+drag to duplicate, Ctrl+1..9 camera bookmarks,
-  F8 to eject while playing. A name only differs where ours means something else.
+- **Same way of working.** Panels that dock as tabs, a viewport with its own
+  toolbar, a tree of the level's objects, a properties panel, an asset browser, a
+  status bar. Options chosen the way Unreal users expect: a dropdown with radio
+  buttons where one is chosen (Lit / Unlit / Wireframe, Perspective / Top /
+  Front), check boxes where several can be on (show flags), a toggle with a
+  dropdown of values next to it (snapping).
+- **Same shortcuts** (they're common to editors, and users' hands know them):
+  W / E / R, F to focus, G for game view, End to the floor, Ctrl+D, F2,
+  Ctrl+Space, Alt+drag to duplicate, Ctrl+1..9 camera bookmarks, F8 while playing.
+- **Our own names.** Never Unreal's panel, menu or feature names; use these, and
+  for anything new pick a plain name for what it does:
+
+  | Unreal | Ours |
+  |---|---|
+  | Outliner | **Scene** |
+  | Details | **Properties** |
+  | World Settings | **Level Settings** |
+  | Content Browser / Content Drawer | **Assets** / **Asset Tray** |
+  | Place Actors / Quick Add | **Create** (+ Create) |
+  | Selection Mode | **Select** |
+  | Sequencer | **Timeline** |
+  | Output Log / Message Log | **Console** / **Messages** |
+  | Editor Preferences | **Preferences** |
+  | Eject (F8) | **Detach** |
+  | Actor (menu, and "actor" in the UI) | **Object** (code keeps `Actor` classes) |
+  | Viewport 1 | **Viewport** |
+  | Default Editor Layout | **Default Layout** |
+  | Live Coding | **Hot Reload** |
+  | Platforms > Package Project | **Export > Export Game** |
+
+  Plain words any editor uses stay (File, Edit, Window, Help, Play, Simulate,
+  Project Settings, Lit, Static / Movable).
+- **Our own layout.** One top bar: the menus on the left, Play / Simulate / Stop
+  in the middle, Save, Create, Select and Export on the right (Unreal has a menu
+  row and a toolbar row). **Scene** on the left, full height beside the viewport;
+  **Properties** on the right, with **Level Settings** as a tab beside it; the
+  **Asset Tray** along the bottom (Ctrl+Space). The status bar keeps its job.
+- **Our own look.** A dark charcoal theme with a muted amber accent (not Unreal's
+  grey-blue and blue highlight), our own spacing and rounded panels, icons from the
+  open icon font we use. Never Unreal's icons, logos, images, fonts or text.
 - **Core first, extras later.** Build what a level designer uses all the time
   (the panel, its main controls, names, shortcuts, the way of choosing options).
   Leave out the extras until a game needs them: eyedroppers, drag handles to
@@ -251,8 +280,8 @@ the editor *looks and feels*.
   line under "Later" in [EDITOR.md](roadmap/EDITOR.md). A roadmap part that is
   only extras is skipped with that line.
 - **Before building or changing a part of the editor,** look at how Unreal 5.8 does
-  it (its documentation, or the editor itself) and write the plan in a few lines.
-  If unsure what 5.8 does exactly, say so and ask; don't invent.
+  it (what a user expects it to do) and write the plan in a few lines, then give
+  it our names and look. If unsure what 5.8 does, say so; don't invent.
 - **Units stay metres and degrees** (1 unit = 1 m, Unreal uses centimetres); snap
   steps and fields show units (`0.5 m`, `15°`).
 - **The viewport draws at its own size,** sharp, like Unreal's; how the game will
@@ -260,7 +289,7 @@ the editor *looks and feels*.
   default.
 - **Where we deliberately differ,** say so in [EDITOR.md](roadmap/EDITOR.md):
   anything Unreal does with tools we leave to Blender (modelling, animation, effects authoring: see EDITOR.md, "Left to Blender").
-- Each part checked by eye next to how Unreal does it (rule 5).
+- Each part checked by eye (rule 5): works the way an Unreal user expects, looks like ours.
 
 ## 16. Engine functions: Unreal's structure, our own names
 

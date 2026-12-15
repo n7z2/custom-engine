@@ -17,9 +17,10 @@ editor (`crates/editor`). See README.md for features and layout.
   building blocks and every game mechanic (pick up, inventory, keys, flashlight,
   what E does) is game code in `test_level/`, built from them (rule 13); a new
   engine function is modelled on what Unreal (or Unity, Godot) gives for the same
-  need, kept as general and named for what it does (rule 14); the editor's
-  look and use follow Unreal Engine 5.8: layout, names, toolbars, dropdowns with
-  radio buttons, shortcuts; Unreal-like, core first, extras later (rule 15).
+  need, kept as general and named for what it does (rule 14); the editor
+  works the way Unreal 5.8 users expect (docking, dropdowns with radio buttons,
+  shortcuts) but has its own panel names, layout and look, never Unreal's; core
+  first, extras later (rule 15).
 - This is a long-term project. Each session does **one small task**: the
   next unticked item in `docs/ROADMAP.md`, or a part of one. Don't start
   extra features unasked.

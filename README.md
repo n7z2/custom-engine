@@ -1,7 +1,7 @@
 # Nostic Engine
 
 A game engine for **PS2-era looking first / third person games**, built on
-[Bevy](https://bevyengine.org) (Rust), with an **Unreal-style editor**.
+[Bevy](https://bevyengine.org) (Rust), with an editor that works the way **Unreal users** expect.
 
 The goal: short first-person horror games in the style of *Alternate Watch* and
 *The Gretlow Tapes*, with an old school look.
