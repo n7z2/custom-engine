@@ -2285,6 +2285,16 @@
             kind: SoundZone((size: (3.6, 2.7, 4.0), edge: 0.6, reverb: 0.4, room: 0.65, soft: 0.4, outside: 1.0)),
         ),
         (
+            name: "Post Process: Storage",
+            folder: "Storage",
+            transform: (
+                translation: (3.0, 1.35, -2.8),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: PostProcessVolume((size: (3.6, 2.7, 4.0), priority: 0.0, blend_radius: 1.0, blend_weight: 1.0, enabled: true, unbound: false, effects: [(shader: "Shaders/Vignette.wgsl", weight: 0.6)])),
+        ),
+        (
             name: "Night Sky",
             folder: "Outside",
             transform: (

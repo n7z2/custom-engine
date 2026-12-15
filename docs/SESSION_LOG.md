@@ -5,6 +5,73 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 81, Post Process Volume (item 20 part 3)
+
+**Done** (engine, editor)
+- Engine: `render/post_process_volume.rs`: `ObjectKind::PostProcessVolume`
+  (`PostProcessVolume`: size, priority, blend_radius, blend_weight, enabled,
+  unbound, effects; Unreal's `APostProcessVolume`), saved in the level;
+  `weight_at` (inside: its weight; through its blend distance: less; off: 0;
+  unbound: everywhere). Each active 3D camera's `FinalScreenEffects` (what
+  it draws) = the volumes it's in, lowest priority first, each faded by how
+  far in it is, then the camera's own effects over them (Unreal: volumes,
+  then the camera); one shader in two places is drawn once, the later
+  blending its weight and settings in (`final_effects`). The player's view,
+  the editor's viewport and placed Cameras' lenses all see them;
+  `IgnorePostProcessVolumes` keeps them off the editor's thumbnails.
+  A volume's shaders load for Details even while no view is in it. Camera
+  and volume shaders count as the object's asset paths
+  (`ObjectKind::asset_paths_mut`; moving a shader in the Content Browser
+  renames them in the open level and level files). No new game-code
+  functions (changing a volume from code: an unticked line in UI.md 5), so
+  no C API change. Where blending differs from Unreal is written in UI.md 5
+  part 3 and the module's comment.
+- Editor: Add > Effects > Post Process Volume (Unreal's Place Actors:
+  Visual Effects); Details: Post Process Materials (as a Camera's), Post
+  Process Volume Settings (Priority, Blend Radius, Blend Weight, Enabled,
+  Infinite Extent (Unbound)), Brush Settings (Size); other selected volumes
+  take the change; its box drawn pink while editing (Show > Volumes and
+  zones); its own Outliner icon. Two lines in DOCS_TODO.md.
+- Apartment (coordinator's call for rule 4, easily undone): "Post Process:
+  Storage", a volume over the storage room (the room the CCTV watches) with
+  its own `Shaders/Vignette.wgsl` (darker edges, a little less colour;
+  `strength`, `desaturate` with `///` tooltips) at weight 0.6, Blend Radius
+  1 m so it fades in at the doorway, priority 0, not unbound. The Storage
+  Camera is inside it, so its TV picture gets it under the tape look.
+- Tests: engine (weight inside / blend distance / outside / off / unbound /
+  turned and scaled; priority order, blending one shader, the camera's own
+  last; a camera moving into a volume, edited off without rebuilding, a
+  preview left alone; saved RON); editor (the volume's Details rows,
+  pasting Priority, Blend Radius and a shader setting, other selected
+  volumes; Add menu round trip; a move in the Content Browser renames a
+  Camera's and a volume's shaders in the open level); engine also checks a
+  Camera's and a volume's shaders are asset paths and can be rewritten
+  (`ObjectKind::asset_paths_mut`); test_level (the storage room's volume
+  and its shader's settings, drawn at the Storage Camera, not at the
+  player's start).
+
+**Checked by eye** (editor, a temporary copy of the Apartment with a volume
+over the living room carrying VHS.wgsl, colour 0, scanlines 1):
+`screenshots/item20p3-inside.png` (view inside: black and white with
+scanlines, the box drawn, Details' Post Process Materials),
+`item20p3-settings.png` (0.6 m outside, in the 1 m blend distance: colour
+back, the lines faint; Details searched "settings": Post Process Volume
+Settings and Brush Settings), `item20p3-outside.png` (far outside: no
+effect, the pink box); `item20p3-storage.png` (the Apartment, editor view
+inside the storage room: edges a little darker, colour a little less, the
+volume's Details with Vignette.wgsl, Weight 0.6, Strength, Desaturate).
+Next to Unreal 5.8 from memory of its Post Process
+Volume's Details.
+
+**Unverified**: while playing (the player's view runs the same system as
+the editor's camera, tested, not shot); the Storage Camera's TV with the
+vignette under its tape look; overlapping volumes on screen (tested only); editing by hand.
+Where we differ: the viewport's lines go under a volume's effects (EDITOR.md 4).
+
+**Next**: item 20 part 4 (hot reload).
+
+---
+
 ## 2026-12-15: Session 80, Details: a camera's Post Process Materials (item 20 part 2)
 
 **Done** (engine, editor, the Apartment)

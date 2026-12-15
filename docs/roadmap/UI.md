@@ -219,8 +219,23 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
       Shader asset kind (`.wgsl`) for the Content Browser and class fields
       (`AssetKind::Shader`, `PS2_API_VERSION` 28). The Storage Camera's tape look
       is now its own Post Process Material, so the editor's CCTV TV shows it.
-- [ ] Part 3: Post Process Volume: a box in the level whose effects work while the
-      view is inside it (blend distance, priority, unbound).
+- [x] **Part 3: Post Process Volume.** (done 2026-12-15) A box placed in the
+      level (Add > Effects > Post Process Volume) whose Post Process Materials
+      work on a view inside it: the player's view, the editor's viewport and
+      placed Cameras, faded in over its Blend Radius, times its Blend Weight,
+      by Priority (higher later), Enabled, Infinite Extent (Unbound); the
+      camera's own effects over them, one shader blended rather than drawn
+      twice; saved in the level, its box drawn in the editor. The Apartment's
+      storage room has one (`Shaders/Vignette.wgsl`, subtle). Where blending
+      differs from Unreal: a volume's partial amount (blend distance times
+      Blend Weight) scales its effect's weight, the mix of its picture over
+      the one before; Unreal draws a partly-weighted material at full strength
+      with its parameters lerped (`OverrideBlendableSettings`). A camera's own
+      effect of a shader a volume has takes the volume's place in the order.
+- [ ] A volume changed from game code: its Enabled, Blend Weight, Priority and
+      Post Process Materials (Unreal: `APostProcessVolume` `bEnabled`,
+      `BlendWeight`, `Priority`, `Settings`, writable from Blueprint and C++),
+      e.g. fading a volume's weight in during a scare; in Rust and C++.
 - [ ] Part 4: hot reload: a changed shader file seen without restarting. (Started in
       part 1: a shader's settings are read again on its Modified event; still
       needs Bevy's file watcher on.)
@@ -230,9 +245,9 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
       VHS section removed (the Apartment stopped using them in part 1).
 - [x] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's
       picture (Unreal: post-process material) (item 20 part 1)
-- [ ] Put one on the player's view, on a placed camera, or on everything inside a box
+- [x] Put one on the player's view, on a placed camera, or on everything inside a box
       in the level (Unreal: Post Process Volume) (from code on a camera: part 1;
-      the box: part 3)
+      the box: part 3, done)
 - [x] Settings changed from Details and from code (from code:
       `screen.set_effect_value`, part 1; Details: part 2; vectors: part 5)
 - [ ] Hot reload: change the shader file, see it without restarting

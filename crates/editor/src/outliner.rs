@@ -97,6 +97,7 @@ pub fn look_of(kind: &ObjectKind, has_actor: bool) -> (&'static str, egui::Color
         ObjectKind::Sky(_) => (icons::MOON, kind::SKY),
         ObjectKind::Clouds(_) => (icons::CLOUD, kind::SKY),
         ObjectKind::Particles(_) => (icons::SPARKLE, kind::EFFECT),
+        ObjectKind::PostProcessVolume(_) => (icons::BOUNDING_BOX, kind::EFFECT),
         ObjectKind::Player => (icons::GAME_CONTROLLER, kind::CHARACTER),
         ObjectKind::Mannequin => (icons::PERSON, kind::CHARACTER),
         ObjectKind::Tv { .. } => (icons::TELEVISION, kind::MODEL),
@@ -114,7 +115,9 @@ pub fn group_of(data: &LevelObjectData) -> &'static str {
     match &data.kind {
         ObjectKind::PointLight { .. } | ObjectKind::SpotLight { .. } => "Lights",
         ObjectKind::Sound(_) | ObjectKind::SoundZone(_) => "Sounds",
-        ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => "Sky and effects",
+        ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) | ObjectKind::PostProcessVolume(_) => {
+            "Sky and effects"
+        }
         ObjectKind::Player | ObjectKind::Mannequin => "Characters",
         ObjectKind::Empty => "Events",
         _ if data.actor.is_some() => "Events",

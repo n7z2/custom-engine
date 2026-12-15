@@ -119,6 +119,13 @@ fn groups() -> Vec<Group> {
         effect("Smoke", 0.1, Particles::smoke(), ""),
         effect("Fire", 0.1, Particles::fire(), "Put a flickering light next to it"),
         effect("Sparks", 1.5, Particles::sparks(), "A broken lamp or socket"),
+        // Unreal's Place Actors puts it under Visual Effects too.
+        item(
+            "Post Process Volume",
+            PostProcessVolume::default().size[1] / 2.0,
+            ObjectKind::PostProcessVolume(PostProcessVolume::default()),
+            "A box: its Post Process Materials show while the view is in it. Choose them under Details",
+        ),
     ];
 
     let mut player = item("Player", 0.0, ObjectKind::Player, "Where you start");

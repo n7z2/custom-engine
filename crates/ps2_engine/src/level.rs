@@ -29,7 +29,7 @@ use crate::{
     bake::{clear_static, BakeCountdown, StaticGeometry},
     look::{Look, MadeOf},
     particles::Particles,
-    render::sky::{Clouds, Sky},
+    render::{post_process_volume::PostProcessVolume, sky::{Clouds, Sky}},
     demo::{checker_image, DemoFlicker, DemoOrbit},
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
@@ -496,6 +496,8 @@ pub enum ObjectKind {
     Sound(SoundSource),
     /// A box with its own echo.
     SoundZone(SoundZone),
+    /// A box whose screen effects work while the view is in it.
+    PostProcessVolume(PostProcessVolume),
     Sky(Sky),
     Clouds(Clouds),
     Particles(Particles),
@@ -517,6 +519,18 @@ impl ObjectKind {
             Self::Sky(sky) => sky.texture.as_mut(),
             Self::Particles(particles) => particles.texture.as_mut(),
             _ => None,
+        }
+    }
+
+    /// Every file in `assets/` it names: the one it's made from, and a
+    /// Camera's or Post Process Volume's Post Process Materials' shaders.
+    /// What moving or renaming one of those files changes.
+    pub fn asset_paths_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Self::Camera(SecurityCamera { effects, .. }) | Self::PostProcessVolume(PostProcessVolume { effects, .. }) => {
+                effects.iter_mut().map(|e| &mut e.shader).collect()
+            }
+            kind => kind.asset_path_mut().into_iter().collect(),
         }
     }
 }
@@ -600,7 +614,7 @@ pub struct LevelObjectData {
 impl LevelObjectData {
     /// Every text in it that may be the path of an asset.
     pub fn asset_paths_mut(&mut self) -> Vec<&mut String> {
-        let mut paths: Vec<_> = self.kind.asset_path_mut().into_iter().collect();
+        let mut paths = self.kind.asset_paths_mut();
         paths.push(&mut self.footsteps);
         paths.extend(self.look.texture.as_mut());
         paths.extend(self.physics.as_mut().map(|prop| &mut prop.hit_sound));
@@ -902,9 +916,9 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
             world.entity_mut(id).insert((character, PlayerController::default()));
         }
         ObjectKind::Mannequin => build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65)),
-        // `render::sky`, `particles` and `sound::zone` look at the kind.
+        // `render::sky`, `particles`, `sound::zone` and `render::post_process_volume` look at the kind.
         // `widget::world` builds its panel.
-        ObjectKind::Empty | ObjectKind::Camera(_) | ObjectKind::Panel(_) | ObjectKind::SoundZone(_) | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
+        ObjectKind::Empty | ObjectKind::Camera(_) | ObjectKind::Panel(_) | ObjectKind::SoundZone(_) | ObjectKind::PostProcessVolume(_) | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
     }
 
     let mut entity = world.entity_mut(id);
@@ -1146,11 +1160,13 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
         light_from_kind(&current.kind).is_some() && light_from_kind(&data.kind).is_some();
     let both_sounds =
         matches!((&current.kind, &data.kind), (ObjectKind::Sound(_), ObjectKind::Sound(_)));
-    // Other systems follow changes of these: `look`, `render::sky`, `particles`.
+    // Other systems follow changes of these: `look`, `render::sky`, `particles`,
+    // `render::post_process_volume`.
     let follows = matches!(
         (&current.kind, &data.kind),
         (ObjectKind::Primitive { .. }, ObjectKind::Primitive { .. })
             | (ObjectKind::SoundZone(_), ObjectKind::SoundZone(_))
+            | (ObjectKind::PostProcessVolume(_), ObjectKind::PostProcessVolume(_))
             | (ObjectKind::Sky(_), ObjectKind::Sky(_))
             | (ObjectKind::Clouds(_), ObjectKind::Clouds(_))
             | (ObjectKind::Particles(_), ObjectKind::Particles(_))
@@ -1319,7 +1335,30 @@ fn handle_level_commands(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::demo::demo_level;
+    use crate::{demo::demo_level, render::screen_effect::ScreenEffect};
+
+    #[test]
+    fn post_process_materials_shaders_are_asset_paths() {
+        let effects = |names: &[&str]| names.iter().map(|n| ScreenEffect { shader: (*n).into(), ..default() }).collect::<Vec<_>>();
+        let camera = ObjectKind::Camera(SecurityCamera { effects: effects(&["Shaders/Tape.wgsl", ""]), ..default() });
+        let volume = ObjectKind::PostProcessVolume(PostProcessVolume { effects: effects(&["Shaders/Grey.wgsl"]), ..default() });
+        let mut camera = LevelObjectData::new("Cam", Transform::IDENTITY, camera);
+        let mut volume = LevelObjectData::new("Volume", Transform::IDENTITY, volume);
+        let paths = |data: &mut LevelObjectData| data.asset_paths_mut().into_iter().map(|p| p.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&mut camera), ["Shaders/Tape.wgsl", "", ""], "its shaders, then footsteps");
+        assert_eq!(paths(&mut volume), ["Shaders/Grey.wgsl", ""]);
+
+        // Rewritten through them, as a move in the Content Browser does.
+        for path in volume.asset_paths_mut() {
+            if let Some(rest) = path.strip_prefix("Shaders/") {
+                *path = format!("Looks/{rest}");
+            }
+        }
+        let ObjectKind::PostProcessVolume(moved) = &volume.kind else { unreachable!() };
+        assert_eq!(moved.effects[0].shader, "Looks/Grey.wgsl");
+        let mut model = ObjectKind::Model { path: "Meshes/a.glb".into(), animated: false, autoplay: None };
+        assert_eq!(model.asset_paths_mut().into_iter().map(|p| p.clone()).collect::<Vec<_>>(), ["Meshes/a.glb"], "others: their one file");
+    }
 
     #[test]
     fn demo_level_round_trips_through_ron() {

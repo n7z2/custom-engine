@@ -14,6 +14,7 @@
 
 pub mod draw_mode;
 mod mipmap;
+pub mod post_process_volume;
 pub mod screen_effect;
 pub mod sky;
 pub mod vhs;
@@ -57,7 +58,7 @@ impl Plugin for Ps2RenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ps2_vertex_lit.wgsl");
 
-        app.add_plugins((sky::SkyPlugin, vhs::VhsPlugin, screen_effect::ScreenEffectPlugin, draw_mode::DrawModePlugin)).add_plugins(MaterialPlugin::<Ps2Material> {
+        app.add_plugins((sky::SkyPlugin, vhs::VhsPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin)).add_plugins(MaterialPlugin::<Ps2Material> {
             // We don't use Bevy's shadow maps or prepasses: shadows are
             // baked into vertex colours or drawn as blobs.
             prepass_enabled: false,

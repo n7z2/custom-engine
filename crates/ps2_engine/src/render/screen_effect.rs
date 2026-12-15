@@ -30,7 +30,8 @@
 //! the numbers after `// =` are their defaults (0 without one), the `///`
 //! lines above them say what they do. Effects run after tonemapping and
 //! before widgets are drawn (as in Unreal, post-process materials don't touch
-//! UMG), in the order they were added.
+//! UMG), in the order they were added, after those of the Post Process
+//! Volumes the camera is in (`post_process_volume`).
 
 use std::collections::HashMap;
 
@@ -59,6 +60,7 @@ use bevy::{
 
 use serde::{Deserialize, Serialize};
 
+use super::post_process_volume::FinalScreenEffects;
 use crate::level::{LevelObject, ObjectKind};
 
 /// `ps2::screen_effect`, which a game's effect imports.
@@ -409,11 +411,17 @@ impl EffectShaders {
 
 fn load_effect_shaders(
     effects: Query<&ScreenEffects, Changed<ScreenEffects>>,
+    volumes: Query<&LevelObject, Changed<LevelObject>>,
     server: Res<AssetServer>,
     mut shaders: ResMut<EffectShaders>,
 ) {
+    // A Post Process Volume's too, also while no view is in it (for Details).
+    let in_volumes = volumes.iter().flat_map(|object| match &object.0 {
+        ObjectKind::PostProcessVolume(volume) => &volume.effects[..],
+        _ => &[],
+    });
     // An element of Post Process Materials with no shader chosen yet has none to load.
-    for effect in effects.iter().flat_map(|e| &e.0).filter(|e| !e.shader.trim().is_empty()) {
+    for effect in effects.iter().flat_map(|e| &e.0).chain(in_volumes).filter(|e| !e.shader.trim().is_empty()) {
         if !shaders.shaders.contains_key(&effect.shader) {
             let handle = server.load(&effect.shader);
             shaders.shaders.insert(effect.shader.clone(), EffectShader { handle, settings: None });
@@ -421,7 +429,7 @@ fn load_effect_shaders(
     }
 }
 
-fn read_effect_settings(
+pub(super) fn read_effect_settings(
     mut events: EventReader<AssetEvent<Shader>>,
     assets: Res<Assets<Shader>>,
     mut shaders: ResMut<EffectShaders>,
@@ -462,7 +470,7 @@ struct ExtractedEffect {
 
 fn extract_screen_effects(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, Option<&ScreenEffects>), With<Camera>>>,
+    cameras: Extract<Query<(RenderEntity, Option<&FinalScreenEffects>), With<Camera>>>,
     shaders: Extract<Res<EffectShaders>>,
     time: Extract<Res<Time>>,
 ) {

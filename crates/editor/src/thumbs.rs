@@ -21,6 +21,7 @@ use ps2_engine::{
     level::spawn_object,
     object_light::ObjectLight,
     prelude::*,
+    render::post_process_volume::IgnorePostProcessVolumes,
     sound::{is_sound_file, SoundFile},
 };
 
@@ -255,6 +256,8 @@ fn set_up(world: &mut World, path: String, parts: &[LevelObjectData]) -> Shoot {
         .spawn((
             Name::new("Thumbnail Camera"),
             EditorHidden,
+            // A picture of the asset alone, as Unreal's thumbnails.
+            IgnorePostProcessVolumes,
             Camera3d::default(),
             Camera {
                 target: RenderTarget::Image(image.clone().into()),

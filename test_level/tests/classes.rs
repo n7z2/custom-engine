@@ -555,6 +555,37 @@ fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
 }
 
 #[test]
+fn the_storage_room_has_its_own_post_process_volume() {
+    use ps2_engine::render::{
+        post_process_volume::{final_effects, PostProcessVolume},
+        screen_effect::read_settings,
+    };
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let object = level.objects.iter().find(|o| o.name == "Post Process: Storage").expect("the storage room's volume");
+    let ObjectKind::PostProcessVolume(volume) = &object.kind else { panic!("{:?}", object.kind) };
+    let shaders: Vec<(&str, f32)> = volume.effects.iter().map(|e| (e.shader.as_str(), e.weight)).collect();
+    assert_eq!(shaders, [("Shaders/Vignette.wgsl", 0.6)], "subtle: a low weight");
+    assert!(volume.enabled && !volume.unbound && volume.blend_radius > 0.0, "{volume:?}");
+    assert_eq!(volume.priority, PostProcessVolume::default().priority);
+
+    // Its shader's settings can be read, each with its tooltip.
+    let source = std::fs::read_to_string(asset_root().join("Shaders/Vignette.wgsl")).unwrap();
+    let settings = read_settings(&source).unwrap();
+    let names: Vec<&str> = settings.settings.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["strength", "desaturate"]);
+    assert!(settings.settings.iter().all(|s| s.numbers == 1 && !s.tooltip.is_empty()));
+
+    // In the room (where the Storage Camera is) it's drawn; in the living room, not.
+    let place = GlobalTransform::from(Transform::from(&object.transform));
+    let drawn = |at: Vec3| final_effects([(volume, volume.weight_at(&place, at))], &[], |_, _| None);
+    let camera = level.objects.iter().find(|o| o.name == "Storage Camera").expect("the Storage Camera");
+    let in_room = Vec3::from(camera.transform.translation);
+    assert_eq!(drawn(in_room).iter().map(|e| e.weight).collect::<Vec<_>>(), [0.6]);
+    let player = level.objects.iter().find(|o| o.name == "Player").expect("the player");
+    assert!(drawn(Vec3::from(player.transform.translation)).is_empty(), "not where the player starts");
+}
+
+#[test]
 fn stalker_only_moves_unseen() {
     let at = |z| Transform::from_xyz(0.0, 0.0, z);
     let stalker = |z| {

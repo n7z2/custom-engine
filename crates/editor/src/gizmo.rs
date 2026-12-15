@@ -419,6 +419,7 @@ fn only_lines(kind: &ObjectKind) -> bool {
             | ObjectKind::SpotLight { .. }
             | ObjectKind::Sound(_)
             | ObjectKind::SoundZone(_)
+            | ObjectKind::PostProcessVolume(_)
             | ObjectKind::Particles(_)
             | ObjectKind::Camera(_)
             | ObjectKind::Empty
@@ -442,6 +443,13 @@ pub fn draw_markers(
         let (color, area) = match &object.0 {
             ObjectKind::Particles(particles) if show.volumes => (Color::srgba(0.93, 0.67, 0.86, alpha), Some(particles.area)),
             ObjectKind::SoundZone(zone) if show.volumes => (Color::srgba(0.3, 0.78, 0.67, alpha), Some(zone.size)),
+            // Its box always, as Unreal draws a volume's brush.
+            ObjectKind::PostProcessVolume(volume) if show.volumes => {
+                let color = Color::srgba(0.93, 0.67, 0.86, alpha);
+                let size = Transform::from_scale(Vec3::from(volume.size).abs().max(Vec3::splat(0.01)));
+                gizmos.cuboid(global.mul_transform(size), color);
+                (color, None)
+            }
             ObjectKind::Empty if show.helpers => (Color::srgba(0.77, 0.53, 0.94, alpha), None),
             ObjectKind::Camera(camera) if show.cameras => {
                 draw_view(&mut gizmos, global, camera, Color::srgba(0.85, 0.85, 0.9, alpha), selected);

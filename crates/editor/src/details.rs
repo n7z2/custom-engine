@@ -822,6 +822,7 @@ fn all_sections(panel: &mut Panel, object: &mut LevelObjectData, entity: Entity,
     panel.tv(object, commands);
     panel.camera(object);
     panel.post_process(object, entity, commands);
+    panel.post_process_volume(object);
     panel.placed_widget(object);
     panel.sky(object, commands);
     panel.clouds(object);
@@ -1176,30 +1177,67 @@ impl Panel<'_, '_> {
     }
 
     /// Unreal's Post Process > Rendering Features > Post Process Materials on
-    /// a camera: its screen effects, an array of a shader and its weight, each
-    /// with its shader's settings under it.
+    /// a camera or a Post Process Volume: its screen effects, an array of a
+    /// shader and its weight, each with its shader's settings under it.
     fn post_process(&mut self, object: &mut LevelObjectData, entity: Entity, commands: &mut Commands) {
-        let ObjectKind::Camera(camera) = &mut object.kind else { return };
+        let (effects, hint) = match &mut object.kind {
+            ObjectKind::Camera(camera) => (
+                &mut camera.effects,
+                "Shaders run over its picture in this order, each mixed in by its weight, with its settings. \
+                 Game code changes them while playing (screen.add_effect)",
+            ),
+            ObjectKind::PostProcessVolume(volume) => (
+                &mut volume.effects,
+                "Shaders run over the picture of a view inside the box, in this order, each mixed in by its \
+                 weight, with its settings",
+            ),
+            _ => return,
+        };
         let words = "post process materials rendering features shader effect blendable weight screen";
         self.section("Post Process", words, |ui, files| {
             grid(ui, "post_process", |ui| {
                 const LABEL: &str = "Post Process Materials";
-                if !details_view::shows_row(ui, LABEL, !camera.effects.is_empty()) {
+                if !details_view::shows_row(ui, LABEL, !effects.is_empty()) {
                     return;
                 }
-                let hint = "Shaders run over its picture in this order, each mixed in by its weight, with its \
-                            settings. Game code changes them while playing (screen.add_effect)";
                 let new = ScreenEffect::default();
                 let materials = Array { id: "post_process_materials", of: egui::Id::new(entity), label: LABEL, hint, enabled: true, default: &[], new, within: None };
                 array_field::array_with_children(
                     ui,
                     materials,
-                    &mut camera.effects,
+                    effects,
                     |ui, id, effect| effect_row(ui, id, effect, files, commands),
                     |ui, id, effect| effect_settings(ui, id, effect, files),
                 );
             });
             note(ui, "Shaders are .wgsl files in assets/.");
+        });
+    }
+
+    /// Unreal's Post Process Volume Settings, then its Brush Settings (here
+    /// the box's size).
+    fn post_process_volume(&mut self, object: &mut LevelObjectData) {
+        let ObjectKind::PostProcessVolume(volume) = &mut object.kind else { return };
+        let normal = PostProcessVolume::default();
+        let words = "priority blend radius distance weight enabled infinite extent unbound";
+        self.section("Post Process Volume Settings", words, |ui, _| {
+            grid(ui, "post_process_volume", |ui| {
+                field(ui, "Priority", "Where volumes overlap, a higher one is applied later, over the others", &mut volume.priority, &normal.priority, |ui, v| {
+                    ui.add(number(ui, v, 0.1, f32::MIN..=f32::MAX, ""));
+                });
+                field(ui, "Blend Radius", "Its effects fade in over this distance outside the box", &mut volume.blend_radius, &normal.blend_radius, |ui, v| {
+                    ui.add(number(ui, v, 0.02, 0.0..=500.0, " m"));
+                });
+                field(ui, "Blend Weight", "How much of its effects it gives, 0 (none) to 1", &mut volume.blend_weight, &normal.blend_weight, part);
+                field(ui, "Enabled", "Off: it does nothing", &mut volume.enabled, &normal.enabled, |ui, v| drop(ui.checkbox(v, "")));
+                let hint = "Works wherever the view is, not only in the box";
+                field(ui, "Infinite Extent (Unbound)", hint, &mut volume.unbound, &normal.unbound, |ui, v| drop(ui.checkbox(v, "")));
+            });
+        });
+        self.section("Brush Settings", "box size brush shape", |ui, _| {
+            grid(ui, "post_process_volume_brush", |ui| {
+                field(ui, "Size", "The box, turned and scaled with the object", &mut volume.size, &normal.size, |ui, v| xyz(ui, v, 0.02, 0.01..=10000.0, " m"));
+            });
         });
     }
 
@@ -1875,6 +1913,10 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
             copy!(v v0 v1, c c0 c1)
         }
         (Camera(to), Camera(before), Camera(after)) => copy_changes!(to, before, after, fov width far vhs effects),
+        (PostProcessVolume(to), PostProcessVolume(before), PostProcessVolume(after)) => copy_changes!(
+            to, before, after,
+            size priority blend_radius blend_weight enabled unbound effects
+        ),
         (Model { path: p, autoplay: a, .. }, Model { path: p0, .. }, Model { path: p1, autoplay: a1, .. }) => {
             if p0 != p1 {
                 p.clone_from(p1);
@@ -4047,6 +4089,58 @@ mod tests {
         copy_changes_to(&mut other, &before, &after, false);
         let ObjectKind::Camera(other) = &other.kind else { unreachable!() };
         assert_eq!((other.fov, other.effects.len(), other.effects[0].weight), (40.0, 1, 0.25));
+    }
+
+    #[test]
+    fn a_post_process_volume_shows_its_materials_settings_and_box() {
+        use property_menu::Action::Paste;
+        use std::cell::RefCell;
+        let app = effect_shaders(&[("Shaders/Grey.wgsl", "struct Settings {\n /// How grey.\n amount: f32, // = 1\n}")]);
+        let files = Files { shaders: vec!["Shaders/Grey.wgsl".to_owned()], effects: Some(app.world().resource::<EffectShaders>()), ..default() };
+        let grey = ScreenEffect { shader: "Shaders/Grey.wgsl".into(), ..default() };
+        let volume = PostProcessVolume { effects: vec![grey], ..default() };
+        let object = RefCell::new(LevelObjectData::new("Post Process Volume", Transform::default(), ObjectKind::PostProcessVolume(volume)));
+        let entity = Entity::from_raw(4);
+        let draw = |panel: &mut Panel, commands: &mut Commands| {
+            let mut object = object.borrow_mut();
+            panel.post_process(&mut object, entity, commands);
+            panel.post_process_volume(&mut object);
+        };
+        let volume = || match &object.borrow().kind {
+            ObjectKind::PostProcessVolume(volume) => volume.clone(),
+            _ => unreachable!(),
+        };
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let frame = |clipboard: &str| panel_frame_input(&ctx, clipboard, default(), &files, draw).2;
+        frame("");
+        let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
+        for shown in [
+            "Post Process", "Post Process Materials", "Grey.wgsl", "Weight", "Amount",
+            "Post Process Volume Settings", "Priority", "Blend Radius", "Blend Weight", "Enabled", "Infinite Extent (Unbound)",
+            "Brush Settings", "Size",
+        ] {
+            assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
+        }
+        let choose = |row: &str, clipboard: &str| {
+            property_menu::open_menu_of(&ctx, row);
+            frame("");
+            property_menu::choose_in_open_menu(&ctx, Paste);
+            frame(clipboard);
+        };
+        choose("Priority", "2");
+        choose("Blend Radius", "3.5");
+        choose("Amount", "0.4");
+        let edited = volume();
+        assert_eq!((edited.priority, edited.blend_radius), (2.0, 3.5));
+        assert_eq!(edited.effects[0].values, [("amount".to_owned(), 0.4)]);
+
+        // Other selected volumes take what was edited, and keep the rest.
+        let before = LevelObjectData { kind: ObjectKind::PostProcessVolume(PostProcessVolume::default()), ..object.borrow().clone() };
+        let after = LevelObjectData { kind: ObjectKind::PostProcessVolume(PostProcessVolume { unbound: true, ..default() }), ..before.clone() };
+        let mut other = LevelObjectData::new("Other", Transform::default(), ObjectKind::PostProcessVolume(PostProcessVolume { priority: 5.0, ..default() }));
+        copy_changes_to(&mut other, &before, &after, false);
+        assert_eq!(other.kind, ObjectKind::PostProcessVolume(PostProcessVolume { priority: 5.0, unbound: true, ..default() }));
     }
 
     #[test]

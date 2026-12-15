@@ -538,7 +538,8 @@ pub fn follow_move(world: &mut World, from: &str, to: &str) {
         Option<&mut ActorData>,
     )>();
     for (mut object, sound, footsteps, actor) in objects.iter_mut(world) {
-        object.0.asset_path_mut().map(correct);
+        // A Camera's and a Post Process Volume's shaders too.
+        object.0.asset_paths_mut().into_iter().for_each(correct);
         if let Some(mut sound) = sound {
             correct(&mut sound.sound);
         }
@@ -1606,6 +1607,15 @@ mod tests {
         assert_eq!(world.get::<Footsteps>(object).unwrap().0, "Shared/Audio/Wood");
         let mut actor = world.get_mut::<ActorData>(object).unwrap();
         assert_eq!(actor.texts_mut().next().unwrap(), "Shared/Audio/Open");
+
+        // Post Process Materials' shaders, on a Camera and a Post Process Volume.
+        let effect = |shader: &str| ScreenEffect { shader: shader.into(), ..default() };
+        let camera = |shader: &str| ObjectKind::Camera(SecurityCamera { effects: vec![effect(shader)], ..default() });
+        let volume = |shader: &str| ObjectKind::PostProcessVolume(PostProcessVolume { effects: vec![effect(shader)], ..default() });
+        let (cam, vol) = (world.spawn(LevelObject(camera("Shaders/Tape.wgsl"))).id(), world.spawn(LevelObject(volume("Shaders/Grey.wgsl"))).id());
+        follow_move(&mut world, "Shaders", "Looks");
+        assert_eq!(world.get::<LevelObject>(cam).unwrap().0, camera("Looks/Tape.wgsl"));
+        assert_eq!(world.get::<LevelObject>(vol).unwrap().0, volume("Looks/Grey.wgsl"));
     }
 
     /// Draws the panel; returns what the user did and where each text is.

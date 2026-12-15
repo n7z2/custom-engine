@@ -1051,6 +1051,15 @@ it, as far as we know it (where unsure, it says so):
       shader settings are rows under it, named and with tooltips from the
       shader's `Settings` struct (`///`), only those changed from the shader's
       default saved. Vector settings wait for item 20 part 5.
+- [x] A **Post Process Volume**'s Details (item 20 part 3): its Post Process
+      Materials as a Camera's, **Post Process Volume Settings** (Priority, Blend
+      Radius in m, Blend Weight, Enabled, Infinite Extent (Unbound)) and
+      **Brush Settings** (where Unreal has the brush's shape and X, Y, Z: one
+      Size row, as our box has no other shape). Added from Add > Effects (Unreal's
+      Place Actors: Visual Effects), its box drawn always (Show > Volumes and zones).
+      Where we differ: the viewport's lines (boxes, the move arrows) are drawn
+      in the picture, so a volume's effects run over them too; Unreal draws
+      its editor lines after post-processing
 
 ## 5. World Settings
 What there is: ambient light, sun colour and direction, fog, colour levels and
