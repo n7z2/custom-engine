@@ -200,10 +200,10 @@ fn read_input(
 }
 
 /// Whether the user is in the middle of an edit as egui sees it: typing in a
-/// field, or picking a colour (the whole pick is one step, or none if it's
-/// cancelled: `colour_picker`).
+/// field. (A colour being picked doesn't hold the history: it's seen as it was
+/// until OK, `take_snapshot`.)
 fn is_busy(ctx: &egui::Context) -> bool {
-    ctx.wants_keyboard_input() || crate::colour_picker::is_open(ctx)
+    ctx.wants_keyboard_input()
 }
 
 fn update_history(world: &mut World) {
@@ -271,8 +271,12 @@ fn accept_sequence_pose(world: &mut World, history: &mut EditorHistory) {
     }
 }
 
+/// The level as it is, but for a colour being picked (`colour_picker`), seen
+/// as it was until OK: so an edit made while picking is a step of its own, the
+/// pick one step on OK and none on Cancel.
 fn take_snapshot(world: &mut World, ids: &mut Ids) -> Snapshot {
     let folders = world.get_resource::<LevelFolders>().cloned().unwrap_or_default();
+    let picked = world.get_resource::<crate::colour_picker::PickedNow>().and_then(|p| p.0.clone());
     let mut query = world
         .query_filtered::<(Entity, Option<&HistoryId>), (With<LevelObject>, Without<ChildOf>)>();
     let found: Vec<_> = query.iter(world).map(|(e, id)| (e, id.copied())).collect();
@@ -287,13 +291,20 @@ fn take_snapshot(world: &mut World, ids: &mut Ids) -> Snapshot {
         if let Some(order) = world.get::<ListOrder>(entity) {
             ids.order.insert(id, *order);
         }
-        if let Some(data) = object_data(world.entity(entity)) {
+        if let Some(mut data) = object_data(world.entity(entity)) {
+            if let Some(picked) = &picked {
+                picked.without_pick(entity, &mut data);
+            }
             objects.insert(id, data);
         }
     }
+    let mut environment = world.resource::<Ps2Environment>().clone();
+    if let Some(picked) = &picked {
+        picked.world_without_pick(&mut environment);
+    }
     Snapshot {
         objects,
-        environment: world.resource::<Ps2Environment>().into(),
+        environment: (&environment).into(),
         folders,
     }
 }
@@ -670,69 +681,323 @@ mod tests {
         assert_eq!(steps(&world), (0, 3));
     }
 
-    #[test]
-    fn a_colour_picked_is_one_step_and_a_cancelled_one_none() {
-        use crate::colour_picker::{self, ColourPick, End, Owner, Restore};
-        let mut world = test_world();
-        let light = ObjectKind::PointLight {
-            color: [1.0, 0.5, 0.2],
-            intensity: 1.5,
-            range: 8.0,
-            mode: LightMobility::Dynamic,
-            length: 0.0,
-            shadows: true,
-        };
-        let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
-        let e = spawn_object(&mut world, &data);
-        update_history(&mut world);
-        let ctx = egui::Context::default();
-        let open = |world: &mut World| {
+    /// The colour picker on a lamp's colour, as the editor runs it: the row
+    /// sets the colour (`frame`), the history looks each frame, and the picker
+    /// ends after the panels (`end_frame`, `colour_picker::end_now`).
+    struct Picking {
+        world: World,
+        ctx: egui::Context,
+        lamp: Entity,
+        data: LevelObjectData,
+    }
+
+    impl Picking {
+        fn new() -> Self {
+            let mut world = test_world();
+            let light = ObjectKind::PointLight {
+                color: [1.0, 0.5, 0.2],
+                intensity: 1.5,
+                range: 8.0,
+                mode: LightMobility::Dynamic,
+                length: 0.0,
+                shadows: true,
+            };
+            let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
+            let lamp = spawn_object(&mut world, &data);
+            world.resource_mut::<EditorState>().selected.set([lamp]);
+            update_history(&mut world);
+            Self { world, ctx: egui::Context::default(), lamp, data }
+        }
+
+        fn open(&mut self) {
+            use crate::colour_picker::{self, ColourPick, Owner, Restore};
             let mut pick = ColourPick::new(egui::Id::new("light_colour"), &[1.0, 0.5, 0.2], false, egui::Pos2::ZERO);
-            pick.owner = Some(Owner::Object(e));
-            pick.restore = Some(Restore::Objects(vec![(e, object_data(world.entity(e)).unwrap())]));
-            colour_picker::store(&ctx, Some(pick));
-        };
-        // A frame: the row shows the colour being picked, the history looks.
-        let frame = |world: &mut World, colour: Option<[f32; 3]>| {
+            pick.owner = Some(Owner::Object(self.lamp));
+            pick.restore = Some(Restore::objects([(self.lamp, object_data(self.world.entity(self.lamp)).unwrap())]));
+            colour_picker::store(&self.ctx, Some(pick));
+            self.end_frame();
+        }
+
+        fn colour(&self) -> [f32; 3] {
+            match object_data(self.world.entity(self.lamp)).unwrap().kind {
+                ObjectKind::PointLight { color, .. } => color,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        /// A frame: the history looks, then the row shows `colour` (Details
+        /// noting it as the picker's).
+        fn frame(&mut self, colour: Option<[f32; 3]>) {
+            use crate::colour_picker;
+            self.world.resource_mut::<EditorHistory>().busy = is_busy(&self.ctx);
+            update_history(&mut self.world);
+            // Its row is drawn.
+            let mut pick = colour_picker::current(&self.ctx);
+            if let Some(on) = pick.as_mut() {
+                on.shown = true;
+            }
+            colour_picker::store(&self.ctx, pick);
             if let Some(colour) = colour {
-                let mut now = object_data(world.entity(e)).unwrap();
-                if let ObjectKind::PointLight { color, .. } = &mut now.kind {
+                let before = object_data(self.world.entity(self.lamp)).unwrap();
+                let mut after = before.clone();
+                if let ObjectKind::PointLight { color, .. } = &mut after.kind {
                     *color = colour;
                 }
-                apply_object(world, e, &now);
+                let mut pick = colour_picker::current(&self.ctx);
+                let on = pick.as_mut().unwrap();
+                on.set_rgb(colour);
+                on.wrote = true;
+                colour_picker::store(&self.ctx, pick);
+                colour_picker::follow(&self.ctx, self.lamp, &before, &after, false);
+                apply_object(&mut self.world, self.lamp, &after);
             }
-            world.resource_mut::<EditorHistory>().busy = is_busy(&ctx);
-            update_history(world);
-        };
-        let end = |world: &mut World, how: End| {
-            let mut pick = colour_picker::current(&ctx);
+            self.end_frame();
+        }
+
+        /// After the panels: the picker ends if it's done.
+        fn end_frame(&mut self) {
+            let then = self.world.resource_mut::<EditorState>().colour_picker.then.take();
+            let main = self.world.resource::<EditorState>().selected.main();
+            let leaving = self.world.resource::<EditorState>().leaving.is_some();
+            let (status, ended) = crate::colour_picker::end_now(&self.ctx, then, leaving, main, [false, false], 0);
+            self.note(status);
+            if let Some(ended) = ended {
+                ended.apply(&mut self.world);
+            }
+        }
+
+        /// What `end_colour_picker` notes for the next frame.
+        fn note(&mut self, status: crate::colour_picker::Status) {
+            self.world.resource_mut::<EditorState>().colour_picker = status;
+            let picked = crate::colour_picker::current(&self.ctx).and_then(|p| p.restore);
+            self.world.insert_resource(crate::colour_picker::PickedNow(picked));
+        }
+
+        fn x(&self) -> f32 {
+            self.world.get::<Transform>(self.lamp).unwrap().translation.x
+        }
+
+        /// OK or Cancel clicked, with the row drawn.
+        fn end(&mut self, how: crate::colour_picker::End) {
+            let mut pick = crate::colour_picker::current(&self.ctx);
             pick.as_mut().unwrap().end = Some(how);
-            if let Some(restore) = colour_picker::end_if_done(&mut pick, Some(e), [false, false]) {
-                restore.apply(world);
-            }
-            colour_picker::store(&ctx, pick);
-        };
+            crate::colour_picker::store(&self.ctx, pick);
+            self.frame(None);
+        }
+
+        /// The picker has ended and the history isn't waiting for it.
+        fn ended(&mut self) -> bool {
+            self.frame(None);
+            !crate::colour_picker::is_open(&self.ctx) && !self.world.resource::<EditorHistory>().busy()
+        }
+    }
+
+    #[test]
+    fn a_colour_picked_is_one_step_and_a_cancelled_one_none() {
+        use crate::colour_picker::End;
+        let mut p = Picking::new();
 
         // Cancel: the colours tried leave nothing to undo.
-        open(&mut world);
-        frame(&mut world, Some([0.0, 1.0, 0.0]));
-        frame(&mut world, Some([0.0, 0.0, 1.0]));
-        assert_eq!(steps(&world), (0, 0), "nothing while it's open");
-        end(&mut world, End::Cancel);
-        frame(&mut world, None);
-        assert_eq!(steps(&world), (0, 0));
-        assert_eq!(objects(&mut world), vec![data.clone()]);
+        p.open();
+        p.frame(Some([0.0, 1.0, 0.0]));
+        p.frame(Some([0.0, 0.0, 1.0]));
+        p.frame(None);
+        assert_eq!(steps(&p.world), (0, 0), "nothing while it's open");
+        p.end(End::Cancel);
+        assert!(p.ended());
+        assert_eq!(steps(&p.world), (0, 0));
+        assert_eq!(objects(&mut p.world), vec![p.data.clone()]);
 
         // OK: one step, whatever was tried on the way.
-        open(&mut world);
-        frame(&mut world, Some([0.0, 1.0, 0.0]));
-        frame(&mut world, Some([0.2, 0.2, 0.9]));
-        assert_eq!(steps(&world), (0, 0));
-        end(&mut world, End::Ok);
-        frame(&mut world, None);
-        assert_eq!(steps(&world), (1, 0));
-        undo(&mut world);
-        assert_eq!(objects(&mut world), vec![data]);
+        p.open();
+        p.frame(Some([0.0, 1.0, 0.0]));
+        p.frame(Some([0.2, 0.2, 0.9]));
+        assert_eq!(steps(&p.world), (0, 0));
+        p.end(End::Ok);
+        assert!(p.ended());
+        assert_eq!(steps(&p.world), (1, 0));
+        undo(&mut p.world);
+        assert_eq!(objects(&mut p.world), vec![p.data.clone()]);
+    }
+
+    #[test]
+    fn edits_made_while_picking_are_steps_of_their_own() {
+        use crate::{colour_picker::End, menu::{self, MenuCommand}};
+        // Open, move, move, OK: three steps, the colour last.
+        let mut p = Picking::new();
+        p.open();
+        p.frame(Some([0.0, 1.0, 0.0]));
+        set_x(&mut p.world, p.lamp, 1.0);
+        p.frame(None);
+        p.frame(Some([0.0, 0.0, 1.0]));
+        set_x(&mut p.world, p.lamp, 2.0);
+        p.frame(None);
+        assert_eq!(steps(&p.world), (2, 0), "each move a step, without the colour");
+        p.end(End::Ok);
+        assert!(p.ended());
+        assert_eq!(steps(&p.world), (3, 0));
+        undo(&mut p.world);
+        assert_eq!((p.colour(), p.x()), ([1.0, 0.5, 0.2], 2.0), "the colour first");
+        undo(&mut p.world);
+        assert_eq!((p.colour(), p.x()), ([1.0, 0.5, 0.2], 1.0));
+        undo(&mut p.world);
+        assert_eq!(objects(&mut p.world), vec![p.data.clone()]);
+
+        // Open, move, move, Ctrl+Z: the colour back, only the second move undone.
+        let mut p = Picking::new();
+        p.open();
+        p.frame(Some([0.0, 1.0, 0.0]));
+        set_x(&mut p.world, p.lamp, 1.0);
+        p.frame(None);
+        set_x(&mut p.world, p.lamp, 2.0);
+        p.frame(None);
+        assert!(p.world.resource::<EditorState>().colour_picker.changed);
+        menu::run(&mut p.world, MenuCommand::Undo);
+        p.frame(None);
+        assert!(p.ended());
+        assert_eq!((p.colour(), p.x()), ([1.0, 0.5, 0.2], 1.0));
+        assert_eq!(steps(&p.world), (1, 1));
+        // Cancel after moves: the moves stay, the colour leaves no step.
+        p.open();
+        p.frame(Some([0.0, 1.0, 0.0]));
+        set_x(&mut p.world, p.lamp, 4.0);
+        p.frame(None);
+        p.end(End::Cancel);
+        assert!(p.ended());
+        assert_eq!((p.colour(), p.x(), steps(&p.world)), ([1.0, 0.5, 0.2], 4.0, (2, 0)));
+    }
+
+    #[test]
+    fn leaving_the_level_keeps_the_colour_picked_and_asks_to_save_it() {
+        use bevy::{ecs::system::RunSystemOnce, window::WindowCloseRequested};
+        use crate::ui::{leave_level, Leave, Leaving};
+        // The window's X, and a level opened from File > Open Level or the
+        // Content Browser (none of them a menu command).
+        for how in ["close", "open"] {
+            let mut p = Picking::new();
+            p.world.insert_resource(State::new(EngineMode::Editing));
+            p.world.init_resource::<NextState<EngineMode>>();
+            p.world.init_resource::<Events<WindowCloseRequested>>();
+            p.world.init_resource::<Events<LevelCommand>>();
+            p.world.init_resource::<Events<AppExit>>();
+            p.open();
+            p.frame(Some([0.0, 1.0, 0.0]));
+            p.frame(None);
+            assert!(!p.world.resource::<EditorHistory>().unsaved(), "the pick isn't a change yet");
+            match how {
+                "close" => {
+                    let window = p.world.spawn_empty().id();
+                    p.world.send_event(WindowCloseRequested { window });
+                }
+                _ => p.world.resource_mut::<EditorState>().leaving = Some(Leaving::new(Leave::Open("Other.level.ron".into()))),
+            }
+            for _ in 0..5 {
+                p.world.run_system_once(leave_level).unwrap();
+                p.frame(None);
+            }
+            assert!(!crate::colour_picker::is_open(&p.ctx), "{how}: ended");
+            assert_eq!(p.colour(), [0.0, 1.0, 0.0], "{how}: as OK");
+            assert!(p.world.resource::<EditorHistory>().unsaved(), "{how}: Save the changes? is asked");
+            assert!(p.world.resource::<EditorState>().leaving.is_some(), "{how}: still waiting for the answer");
+            assert!(p.world.resource::<Events<AppExit>>().is_empty() && p.world.resource::<Events<LevelCommand>>().is_empty());
+        }
+    }
+
+    #[test]
+    fn while_a_colour_is_picked_the_editor_goes_on_and_ctrl_z_cancels_it_first() {
+        use crate::{colour_picker::End, menu::{self, MenuCommand}};
+        let mut p = Picking::new();
+        set_x(&mut p.world, p.lamp, 2.0);
+        p.frame(None);
+        assert_eq!(steps(&p.world), (1, 0), "moved before");
+
+        // Moved with the gizmo while picking: Cancel takes back the colour only.
+        p.open();
+        p.frame(Some([0.0, 1.0, 0.0]));
+        set_x(&mut p.world, p.lamp, 3.0);
+        p.frame(Some([0.0, 0.0, 1.0]));
+        p.end(End::Cancel);
+        assert!(p.ended());
+        assert_eq!(p.colour(), [1.0, 0.5, 0.2], "the colour from before");
+        assert_eq!(p.world.get::<Transform>(p.lamp).unwrap().translation.x, 3.0, "still moved");
+        assert_eq!(steps(&p.world), (2, 0), "the move, a step of its own");
+        undo(&mut p.world);
+        assert_eq!(p.world.get::<Transform>(p.lamp).unwrap().translation.x, 2.0);
+
+        // Ctrl+Z while open: the colour goes back, then the last step is undone.
+        p.open();
+        assert!(p.world.resource::<EditorState>().colour_picker.open);
+        p.frame(Some([0.0, 1.0, 0.0]));
+        let now = |world: &World| menu::MenuContext::new(false, world.resource::<EditorState>(), world.resource::<EditorHistory>());
+        assert_eq!(MenuCommand::Undo.why_not(&now(&p.world)), None);
+        menu::run(&mut p.world, MenuCommand::Undo);
+        assert!(p.world.resource::<EditorHistory>().request.is_none(), "waits for the picker");
+        p.frame(None);
+        assert!(!crate::colour_picker::is_open(&p.ctx), "cancelled");
+        assert_eq!(p.colour(), [1.0, 0.5, 0.2]);
+        assert!(p.ended(), "and the undo ran");
+        assert_eq!(p.world.get::<Transform>(p.lamp).unwrap().translation.x, 0.0, "the first move undone");
+        assert_eq!(steps(&p.world), (0, 2));
+        assert_eq!(p.colour(), [1.0, 0.5, 0.2]);
+
+        // Ctrl+Z with nothing to undo: only the pick goes.
+        p.open();
+        p.frame(Some([0.0, 1.0, 0.0]));
+        assert_eq!(MenuCommand::Undo.why_not(&now(&p.world)), None, "Undo is there for the pick");
+        menu::run(&mut p.world, MenuCommand::Undo);
+        p.frame(None);
+        assert!(p.ended());
+        assert_eq!((p.colour(), steps(&p.world)), ([1.0, 0.5, 0.2], (0, 2)));
+
+        // Ctrl+S while open: kept as OK first, one step, and saved with it.
+        p.open();
+        p.frame(Some([0.0, 1.0, 0.0]));
+        menu::run(&mut p.world, MenuCommand::SaveLevel);
+        p.frame(None);
+        assert!(p.ended());
+        assert_eq!((p.colour(), steps(&p.world)), ([0.0, 1.0, 0.0], (1, 0)));
+        assert!(p.world.resource::<EditorState>().show_save_as, "then saved (a new level asks for a name)");
+
+        // Another object selected (in the viewport or the Outliner): cancelled.
+        let other = spawn_object(&mut p.world, &cube());
+        p.frame(None);
+        p.open();
+        p.frame(Some([0.0, 0.0, 1.0]));
+        p.world.resource_mut::<EditorState>().selected.set([other]);
+        p.frame(None);
+        assert!(p.ended());
+        assert_eq!(p.colour(), [0.0, 1.0, 0.0]);
+
+        // The same object clicked again: still open.
+        p.world.resource_mut::<EditorState>().selected.set([p.lamp]);
+        p.open();
+        p.frame(Some([0.0, 0.0, 1.0]));
+        p.world.resource_mut::<EditorState>().selected.set([p.lamp]);
+        p.frame(None);
+        assert!(crate::colour_picker::is_open(&p.ctx));
+        // A row not drawn (Details closed), Play started, another level: ended.
+        for how in ["row", "play", "level"] {
+            if !crate::colour_picker::is_open(&p.ctx) {
+                p.open();
+            }
+            match how {
+                "row" => {}
+                "play" => {
+                    let then = None;
+                    let (status, ended) = crate::colour_picker::end_now(&p.ctx, then, false, Some(p.lamp), [false, true], 0);
+                    p.note(status);
+                    ended.unwrap().apply(&mut p.world);
+                }
+                _ => {
+                    let (status, ended) = crate::colour_picker::end_now(&p.ctx, None, false, Some(p.lamp), [false, false], 1);
+                    p.note(status);
+                    assert!(ended.is_none(), "nothing put back in another level");
+                }
+            }
+            // The row isn't drawn (`shown` stays false): ended next frame.
+            p.end_frame();
+            assert!(p.ended(), "{how}");
+        }
     }
 
     #[test]

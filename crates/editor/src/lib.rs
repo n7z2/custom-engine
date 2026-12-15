@@ -76,6 +76,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .init_resource::<EditorState>()
         .insert_resource(colour_picker::SavedColours::load())
         .init_resource::<colour_picker::ColourSample>()
+        .init_resource::<colour_picker::PickedNow>()
         // The user's own layout (Unreal's EditorLayout.ini), not the project's.
         .insert_resource(layout::startup_layout())
         .init_resource::<theme::ThemeReady>()

@@ -5,6 +5,68 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 73, Details: the Colour Picker not modal (item 19 part 6, follow-up)
+
+**Done** (editor only; ROADMAP unchanged, part 6 stays ticked)
+- `colour_picker.rs`: the window is a floating egui `Area` on the windows'
+  layer, not an egui `Modal`, as Unreal's from Details (the user's choice): the
+  viewport's camera, clicks in the viewport, Outliner and Details, and the
+  shortcuts (W / E / R, F, Alt views, Delete, Ctrl+S...) work while it's open;
+  `holds_keys` holds them only while a box is typed in. Esc is the picker's
+  (Cancel) only while it has the focus (on opening, or clicked) or the mouse;
+  else the editor's (`EditorState::colour_picker`, `MenuContext::picking`).
+- Ending rules still in `end_colour_picker` (`end_now`, `end_if_done`): another
+  object selected cancels; Play cancels; another level ends it with nothing put
+  back (new); another swatch keeps this colour (as OK) and opens next frame.
+  Cancel now takes back only the colour (`Restore` notes what the picker alone
+  changed, `colour_picker::follow` from Details), so a gizmo move meanwhile stays.
+- `colour_picker::ends_before` + `menu::run`: Ctrl+Z / Undo (and Redo) cancel the
+  pick first, then undo (Undo enabled for the pick even with nothing to undo;
+  decided by the coordinator);
+  Ctrl+S and Save As keep it first as OK, so the save has the colour as its
+  own undo step (Unreal saves what the picker shows; written in EDITOR.md, with
+  ours closing the picker where Unreal's stays open). Leaving the level by any
+  way (New / Open Level, Content Browser, Exit, the window's X: `leaving` set)
+  ends it as OK before "Save the changes?" (second review; test
+  `leaving_the_level_keeps_the_colour_picked_and_asks_to_save_it`).
+- Eyedropper on: a full-screen area under the window takes clicks, so nothing is
+  selected; `ui_viewport` also skips box / select / gizmo while it's on.
+- After review: the history no longer waits for the whole pick (`is_busy` is
+  typing only); `history::take_snapshot` sees the picked colour as it was
+  (`colour_picker::PickedNow`, `Restore::without_pick`), so a move or another
+  edit while picking is its own step, the colour one step on OK, none on Cancel
+  (test `edits_made_while_picking_are_steps_of_their_own`: open, move, move, OK
+  = 3 steps; open, move, move, Ctrl+Z = colour back and only the second move
+  undone). Redo is greyed out once the pick has changed the colour. EDITOR.md:
+  the picker owns its row's colour while open (Paste / Reset overwritten);
+  Ctrl+Z cancelling first was the coordinator's decision, not checked.
+- Tests (Windows `cargo.exe`): `colour_picker`
+  `it_is_not_modal_the_editor_keeps_its_keys_and_clicks`,
+  `another_swatch_clicked_keeps_this_colour_and_opens_its_own`, Esc test updated;
+  `history` `while_a_colour_is_picked_the_editor_goes_on_and_ctrl_z_cancels_it_first`
+  (gizmo move kept on Cancel, Ctrl+Z cancel then undo, Ctrl+Z with nothing to undo,
+  Ctrl+S as OK, another object, same object again, row gone, Play, another level;
+  the history not busy after each), the one-step test reworked; `menu` shortcuts
+  with the picker open.
+- Docs: EDITOR.md 4 part 6 (not modal, Esc, Ctrl+Z / Ctrl+S, where we differ),
+  README (Details → colours).
+
+**Checked by eye**: `screenshots/item19p6-nonmodal.png` (Ceiling Tube Light's
+Colour: the floating window over the viewport and Details, no backdrop, the
+gizmo and panels drawn as usual). Next to Unreal 5.8's picker from memory.
+
+**Unverified**
+- By hand: orbiting / clicking the viewport, Outliner and Details while it's open,
+  Esc with the focus or mouse on it and not, Ctrl+Z / Ctrl+S with real keys, the
+  eyedropper's click over the panels, dragging the window. Whether Unreal 5.8's
+  Ctrl+S leaves its picker open (from memory). Not committed; `.claude/` left alone.
+
+**Next**
+- Item 19 part 8 (greyed-out fields and tooltips from C++ comments, a field kind
+  for assets), then part 9.
+
+---
+
 ## 2026-12-15: Session 72, Details: class fields that name an object, part 5b of 9 (roadmap item 19)
 
 **Done** (engine, C API, editor, the Apartment's EventZone and Keypad; part 5 done)

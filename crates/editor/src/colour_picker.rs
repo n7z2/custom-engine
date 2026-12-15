@@ -7,15 +7,26 @@
 //! **OK** / **Cancel**.
 //!
 //! What's chosen shows at once in the level (Unreal's live preview); Cancel
-//! (or Esc) puts back what was there, OK (or closing the window) keeps it. The
-//! history waits while the picker is open (`history::read_input`), so the whole
-//! pick is one undo step after OK and none after Cancel.
+//! (or Esc) puts back the colour that was there, OK (or closing the window)
+//! keeps it. While the picker is open the history sees the colour as it was
+//! ([`PickedNow`], `history::take_snapshot`), so other edits meanwhile are
+//! steps of their own, the pick is one undo step after OK and none after Cancel.
+//!
+//! It isn't modal, as Unreal's from Details isn't: a floating window over the
+//! editor, which goes on working meanwhile (the viewport's camera, clicks in
+//! the viewport, Outliner and Details, the shortcuts). Its keys are its own only
+//! while typing in its boxes, and Esc while it has the focus or the mouse.
+//! Ctrl+Z (and Redo, greyed out once the colour changed) cancels it first and
+//! then undoes; saving keeps the colour first, as OK ([`ends_before`]), and
+//! so does leaving the level by any way (New Level, Open Level, the Content
+//! Browser, Exit, the window's X), so "Save the changes?" knows of the colour.
 //!
 //! The picker belongs to its row: it's ended in one place after the panels
 //! ([`end_colour_picker`]), as Cancel, when its row isn't drawn (Details closed
 //! or behind World Settings, the section folded or searched away), when Details
-//! shows another object, and when Play starts. While it's open it's modal: the
-//! rest of the editor (and its shortcuts, `menu::menus_open`) waits.
+//! shows another object (another selected), and when Play starts or stops;
+//! another level opened ends it with nothing put back. Another swatch clicked
+//! keeps this one's colour (as OK) and opens its own.
 //!
 //! Colours are kept as the level keeps them: sRGB from 0 to 1 (`Hex sRGB` is
 //! that as bytes, `Hex Linear` the same colour as linear light).
@@ -34,6 +45,7 @@ use ps2_engine::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    menu::MenuCommand,
     number_field,
     theme::{self, icons},
     ui::EditorState,
@@ -70,27 +82,73 @@ pub enum Owner {
     World,
 }
 
-/// What Cancel puts back: the objects edited (the one Details shows and the
-/// others selected, which take its changes) or the world settings, as they
-/// were when the picker opened.
+/// What Cancel puts back: the colour of the objects edited (the one Details
+/// shows and the others selected, which take its changes) or of the world
+/// settings, as it was when the picker opened. Only the colour: what else was
+/// changed meanwhile (moved with the gizmo, another field) stays.
 #[derive(Clone, Debug)]
 pub enum Restore {
-    Objects(Vec<(Entity, LevelObjectData)>),
+    Objects(Vec<Picked>),
+    /// The world settings when it opened: their colours are put back (only
+    /// the picker changes those while it's open, as another swatch ends it).
     World(Box<Ps2Environment>),
 }
 
+/// An object whose colour is being picked: as it was, and as the picker alone
+/// has changed it (Cancel takes back the difference).
+#[derive(Clone, Debug)]
+pub struct Picked {
+    pub entity: Entity,
+    pub was: LevelObjectData,
+    pub live: LevelObjectData,
+}
+
 impl Restore {
+    /// The objects as they are when the picker opens.
+    pub fn objects(objects: impl IntoIterator<Item = (Entity, LevelObjectData)>) -> Self {
+        Restore::Objects(objects.into_iter().map(|(entity, was)| Picked { entity, live: was.clone(), was }).collect())
+    }
+
+    /// The picker changed Details' object from `before` to `after` (and the
+    /// others selected as Details does): that's what Cancel takes back.
+    pub fn took(&mut self, before: &LevelObjectData, after: &LevelObjectData, in_proportion: bool) {
+        if let Restore::Objects(objects) = self {
+            for picked in objects {
+                crate::details::copy_changes_to(&mut picked.live, before, after, in_proportion);
+            }
+        }
+    }
+
+    /// `data`, `entity`'s now, as it would be without the pick: only the
+    /// colour taken back, what else changed kept.
+    pub fn without_pick(&self, entity: Entity, data: &mut LevelObjectData) {
+        if let Restore::Objects(objects) = self {
+            if let Some(picked) = objects.iter().find(|p| p.entity == entity) {
+                crate::details::copy_changes_to(data, &picked.live, &picked.was, false);
+            }
+        }
+    }
+
+    /// The world settings as they would be without the pick.
+    pub fn world_without_pick(&self, environment: &mut Ps2Environment) {
+        if let Restore::World(was) = self {
+            crate::details::put_back_world_colours(environment, was);
+        }
+    }
+
     pub fn apply(self, world: &mut World) {
-        match self {
+        match &self {
             Restore::Objects(objects) => {
-                for (entity, data) in objects {
-                    let now = world.get_entity(entity).ok().and_then(object_data);
-                    if now.is_some_and(|now| now != data) {
-                        crate::details::set_object(world, entity, &data);
+                for entity in objects.iter().map(|p| p.entity) {
+                    let Some(now) = world.get_entity(entity).ok().and_then(object_data) else { continue };
+                    let mut back = now.clone();
+                    self.without_pick(entity, &mut back);
+                    if back != now {
+                        crate::details::set_object(world, entity, &back);
                     }
                 }
             }
-            Restore::World(environment) => *world.resource_mut::<Ps2Environment>() = *environment,
+            Restore::World(_) => self.world_without_pick(&mut world.resource_mut::<Ps2Environment>()),
         }
     }
 }
@@ -134,6 +192,19 @@ pub struct ColourPick {
     /// Whether it was opened while playing (noted by [`end_colour_picker`] the
     /// frame it opens): Play starting or stopping ends it.
     pub playing: Option<bool>,
+    /// The level it was opened in (`CurrentLevel::generation`, noted as
+    /// `playing`): another level opened ends it, putting nothing back.
+    pub level: Option<u32>,
+    /// Its row set the colour this frame: the tab that drew it notes the
+    /// change as the picker's ([`follow`]).
+    pub wrote: bool,
+    /// The window has the focus: opened, or last clicked (Unreal's picker is a
+    /// window of its own, which has the keys until another is clicked).
+    pub focused: bool,
+    /// Esc is the picker's, at the end of last frame: it has the focus or the
+    /// mouse, or its eyedropper is on, and no box is being typed in.
+    pub escape: bool,
+
     /// A box of the window (hex, number) had the keys at the end of last frame:
     /// an Esc now is that box's (egui drops the focus before anything is drawn).
     typing: bool,
@@ -161,6 +232,10 @@ impl ColourPick {
             window: egui::Rect::NOTHING,
             dropper: Dropper::Off,
             playing: None,
+            level: None,
+            wrote: false,
+            focused: true,
+            escape: true,
             typing: false,
             hex: default(),
         }
@@ -310,9 +385,11 @@ fn with<R>(ctx: &egui::Context, change: impl FnOnce(&mut Option<ColourPick>) -> 
     ctx.data_mut(|d| change(d.get_temp_mut_or_default::<Option<ColourPick>>(key())))
 }
 
-/// Whether a colour is being picked: the history waits meanwhile.
+/// Whether a colour is being picked (the editor reads it through
+/// `EditorState::colour_picker`).
+#[cfg(test)]
 pub fn is_open(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<Option<ColourPick>>(key()).is_some_and(|p| p.is_some()))
+    with(ctx, |pick| pick.is_some())
 }
 
 /// Opens the picker of the swatch called `id` the next time it's drawn, as a
@@ -346,6 +423,9 @@ pub fn swatch(ui: &mut egui::Ui, id: &str, value: &mut [f32], alpha: bool) -> eg
     let live = with(ui.ctx(), |pick| {
         pick.as_mut().filter(|p| p.row == row).map(|p| {
             p.shown = true;
+            if value[..count] != p.new[..count] {
+                p.wrote = true;
+            }
             p.new
         })
     });
@@ -375,7 +455,21 @@ pub fn swatch(ui: &mut egui::Ui, id: &str, value: &mut [f32], alpha: bool) -> eg
         });
     if (response.clicked() || asked) && can_open {
         let at = rect.left_bottom() + egui::vec2(0.0, 4.0);
-        with(ui.ctx(), |pick| *pick = Some(ColourPick::new(row, value, alpha, at)));
+        // Another row's picker open: it keeps its colour (as OK) and ends, and
+        // this one opens next frame, so the history sees each pick on its own.
+        let waits = with(ui.ctx(), |pick| match pick {
+            Some(other) => {
+                other.end = Some(End::Ok);
+                true
+            }
+            None => {
+                *pick = Some(ColourPick::new(row, value, alpha, at));
+                false
+            }
+        });
+        if waits {
+            open_of(ui.ctx(), id);
+        }
     }
     response
 }
@@ -515,6 +609,11 @@ pub fn ui_colour_picker(
 /// and down) the eyedropper clicked, to be read.
 pub fn window(ctx: &egui::Context, pick: &mut ColourPick, saved: &mut SavedColours, viewport: Option<egui::Rect>) -> Option<egui::Vec2> {
     let typing = pick.typing || ctx.wants_keyboard_input();
+    // The focus goes with the last click: on the window, or elsewhere.
+    if let Some(at) = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin()).flatten()) {
+        pick.focused = pick.window.contains(at);
+    }
+    let hovered = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| pick.window.contains(at));
     let escape = || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     let dropping = pick.dropper == Dropper::Armed;
     let mut sample = None;
@@ -532,30 +631,36 @@ pub fn window(ctx: &egui::Context, pick: &mut ColourPick, saved: &mut SavedColou
                 None => pick.dropper = Dropper::Off,
             }
         }
-    } else if !typing && escape() {
+    } else if !typing && (pick.focused || hovered) && escape() {
         pick.end = Some(End::Cancel);
     }
+    let id = egui::Id::new("colour picker window");
     if pick.dropper == Dropper::Armed {
         ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        // The eyedropper's click is its own: nothing under it (a row of the
+        // Outliner, an object in the viewport) takes it too: an area over the
+        // docked panels (on their layer), under the window.
+        let screen = ctx.screen_rect();
+        egui::Area::new(id.with("eyedropper"))
+            .order(egui::Order::Background)
+            .fixed_pos(screen.min)
+            .constrain(false)
+            .show(ctx, |ui| ui.allocate_rect(screen, egui::Sense::click_and_drag()));
     }
 
-    let id = egui::Id::new("colour picker window");
-    let area = egui::Area::new(id)
-        .kind(egui::UiKind::Modal)
-        .order(egui::Order::Foreground)
+    // A floating window, as Unreal's: not modal, the editor goes on working.
+    let shown = egui::Area::new(id)
+        .kind(egui::UiKind::Window)
+        .order(egui::Order::Middle)
         .sense(egui::Sense::hover())
         .interactable(true)
         .constrain(true)
-        .fixed_pos(pick.at);
-    // Modal as Unreal's: the editor waits (no backdrop darkening the screen,
-    // so the eyedropper reads what's really there).
-    let shown = egui::Modal::new(id)
-        .area(area)
-        .backdrop_color(egui::Color32::TRANSPARENT)
-        .frame(egui::Frame::window(&ctx.style()).inner_margin(10))
+        .fixed_pos(pick.at)
         .show(ctx, |ui| {
-            ui.set_width(WIDTH);
-            contents(ui, pick, saved, dropping)
+            egui::Frame::window(&ctx.style()).inner_margin(10).show(ui, |ui| {
+                ui.set_width(WIDTH);
+                contents(ui, pick, saved, dropping)
+            });
         });
     // Any other click on the window turns the eyedropper off.
     let clicked_on_it = ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|at| shown.response.rect.contains(at)));
@@ -565,7 +670,15 @@ pub fn window(ctx: &egui::Context, pick: &mut ColourPick, saved: &mut SavedColou
     pick.window = shown.response.rect;
     pick.at = shown.response.rect.min;
     pick.typing = ctx.wants_keyboard_input();
+    let hovered = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|at| pick.window.contains(at));
+    pick.escape = !pick.typing && (pick.dropper != Dropper::Off || pick.focused || hovered);
     sample
+}
+
+/// Whether the picker's eyedropper waits for a click (or is reading one): the
+/// viewport neither selects nor drags meanwhile.
+pub fn dropper_on(ctx: &egui::Context) -> bool {
+    with(ctx, |pick| pick.as_ref().is_some_and(|p| p.dropper != Dropper::Off))
 }
 
 fn contents(ui: &mut egui::Ui, pick: &mut ColourPick, saved: &mut SavedColours, dropping: bool) {
@@ -862,41 +975,149 @@ fn hex_box(ui: &mut egui::Ui, pick: &mut ColourPick, which: usize, label: &str, 
 // Ending it
 // ---------------------------------------------------------------------------
 
+/// The picker as the editor's keys and commands see it, noted after the
+/// panels for the next frame (`EditorState::colour_picker`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status {
+    pub open: bool,
+    /// Esc is the picker's (Cancel, or the eyedropper off), not Unselect All
+    /// or Stop.
+    pub escape: bool,
+    /// A command that waits for the picker to end first ([`ends_before`]),
+    /// and how it ends it.
+    pub then: Option<(End, MenuCommand)>,
+    /// The pick has changed the colour: Redo waits (in Unreal the change
+    /// would already have emptied the redo list).
+    pub changed: bool,
+}
+
+/// What the open picker would put back, for the history to see the level as
+/// it would be without the pick (`history::take_snapshot`): another edit made
+/// meanwhile is a step of its own, without the colour being picked. Set after
+/// the panels ([`end_colour_picker`]).
+#[derive(Resource, Clone, Debug, Default)]
+pub struct PickedNow(pub Option<Restore>);
+
+/// How `command`, run while the picker is open, ends it first: Undo and Redo
+/// cancel it (Ctrl+Z first takes back the colour being picked, then undoes as
+/// ever); saving keeps it, as OK, so what's saved has the colour and the pick
+/// is an undo step of its own (Unreal saves the colour the picker shows).
+/// Others leave it open. (New Level and Exit, as every way of leaving the
+/// level, end it as OK through `EditorState::leaving`: [`end_now`].)
+pub fn ends_before(command: MenuCommand) -> Option<End> {
+    use MenuCommand::*;
+    match command {
+        Undo | Redo => Some(End::Cancel),
+        SaveLevel | SaveLevelAs => Some(End::Ok),
+        _ => None,
+    }
+}
+
 /// After the panels, the one place the picker ends: on OK or Cancel (and Esc,
-/// the window's X), and as Cancel when its row wasn't drawn this frame, when
-/// Details shows another object than the one it was opened for, or when Play
-/// starts or stops (or is about to), so it's never left open unseen or applied
-/// later. Opened while playing (Details edits what's playing), it stays until
-/// Play stops.
+/// the window's X, another swatch), before a command that ends it first
+/// ([`ends_before`], which runs right after), and as Cancel when its row wasn't
+/// drawn this frame, when Details shows another object than the one it was
+/// opened for, or when Play starts or stops (or is about to), so it's never
+/// left open unseen or applied later. Opened while playing (Details edits
+/// what's playing), it stays until Play stops. Another level opened ends it
+/// with nothing put back.
 pub fn end_colour_picker(
     mut contexts: EguiContexts,
-    state: Res<EditorState>,
+    mut state: ResMut<EditorState>,
     mode: Res<State<EngineMode>>,
     next: Res<NextState<EngineMode>>,
+    level: Res<CurrentLevel>,
+    mut picked: ResMut<PickedNow>,
     mut commands: Commands,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else { return };
-    let mut pick = current(ctx);
-    if pick.is_none() {
-        return;
-    }
     let playing = *mode.get() == EngineMode::Playing;
     let after = match *next {
         NextState::Pending(next) => next == EngineMode::Playing,
         NextState::Unchanged => playing,
     };
-    if let Some(restore) = end_if_done(&mut pick, state.selected.main(), [playing, after]) {
-        commands.queue(move |world: &mut World| restore.apply(world));
+    let then = if state.colour_picker.then.is_some() { state.colour_picker.then.take() } else { None };
+    let leaving = state.leaving.is_some();
+    let (status, ended) = end_now(ctx, then, leaving, state.selected.main(), [playing, after], level.generation);
+    if state.colour_picker != status {
+        state.colour_picker = status;
     }
+    let now = current(ctx).and_then(|p| p.restore);
+    if now.is_some() || picked.0.is_some() {
+        picked.0 = now;
+    }
+    if let Some(ended) = ended {
+        commands.queue(move |world: &mut World| ended.apply(world));
+    }
+}
+
+/// What's left to do once the picker has ended: put back what it changed
+/// (cancelled), then run the command that waited for it.
+pub struct Ended {
+    pub restore: Option<Restore>,
+    pub then: Option<MenuCommand>,
+}
+
+impl Ended {
+    pub fn apply(self, world: &mut World) {
+        if let Some(restore) = self.restore {
+            restore.apply(world);
+        }
+        if let Some(command) = self.then {
+            crate::menu::run(world, command);
+        }
+    }
+}
+
+/// [`end_colour_picker`] on the picker kept in `ctx`: `then`, a command
+/// waiting for it to end, and how it ends it; `leaving`, the level is being
+/// left (by any way: `EditorState::leaving`), which keeps the colour as OK so
+/// the history has it before "Save the changes?" is asked; the rest as
+/// [`end_if_done`]. Gives what the editor's keys see next frame, and what's
+/// left to do.
+pub fn end_now(
+    ctx: &egui::Context,
+    then: Option<(End, MenuCommand)>,
+    leaving: bool,
+    main: Option<Entity>,
+    playing: [bool; 2],
+    level: u32,
+) -> (Status, Option<Ended>) {
+    let mut pick = current(ctx);
+    if let Some(on) = pick.as_mut().filter(|p| leaving && p.end.is_none()) {
+        on.end = Some(End::Ok);
+    }
+    let then = then.map(|(end, command)| {
+        if let Some(on) = pick.as_mut() {
+            on.end = Some(end);
+        }
+        command
+    });
+    let restore = if pick.is_some() { end_if_done(&mut pick, main, playing, level) } else { None };
+    if let Some(on) = pick.as_mut() {
+        on.wrote = false;
+    }
+    let status = Status {
+        open: pick.is_some(),
+        escape: pick.as_ref().is_some_and(|p| p.escape),
+        then: None,
+        changed: pick.as_ref().is_some_and(|p| p.new != p.old),
+    };
     store(ctx, pick);
+    let ended = (restore.is_some() || then.is_some()).then_some(Ended { restore, then });
+    (status, ended)
 }
 
 /// [`end_colour_picker`]'s rules; `playing`: whether Play is on now, and once
-/// a change of mode waiting to happen has. Gives what to put back if it was
-/// cancelled.
-pub fn end_if_done(pick: &mut Option<ColourPick>, main: Option<Entity>, playing: [bool; 2]) -> Option<Restore> {
+/// a change of mode waiting to happen has; `level`: the level's generation.
+/// Gives what to put back if it was cancelled.
+pub fn end_if_done(pick: &mut Option<ColourPick>, main: Option<Entity>, playing: [bool; 2], level: u32) -> Option<Restore> {
     let on = pick.as_mut()?;
     let opened_playing = *on.playing.get_or_insert(playing[0]);
+    if *on.level.get_or_insert(level) != level {
+        *pick = None;
+        return None;
+    }
     let same_mode = playing.iter().all(|now| *now == opened_playing);
     let owned = match on.owner {
         Some(Owner::Object(entity)) => main == Some(entity),
@@ -914,10 +1135,24 @@ pub fn end_if_done(pick: &mut Option<ColourPick>, main: Option<Entity>, playing:
     None
 }
 
-/// Whether the editor's own keys wait: egui has them (typing in a field), or
-/// the colour picker is open (it's modal).
+/// Whether the editor's own keys wait: egui has them (typing in a field, the
+/// picker's hex and number boxes too). The picker being open doesn't hold
+/// them: it isn't modal.
 pub fn holds_keys(ctx: &egui::Context) -> bool {
-    ctx.wants_keyboard_input() || is_open(ctx)
+    ctx.wants_keyboard_input()
+}
+
+/// Called by Details after drawing `entity`, which changed from `before` to
+/// `after`: if its colour picker set that colour, the change is the picker's,
+/// for Cancel to take back.
+pub fn follow(ctx: &egui::Context, entity: Entity, before: &LevelObjectData, after: &LevelObjectData, in_proportion: bool) {
+    with(ctx, |pick| {
+        let Some(on) = pick.as_mut().filter(|p| p.wrote && p.owner == Some(Owner::Object(entity))) else { return };
+        on.wrote = false;
+        if let Some(restore) = &mut on.restore {
+            restore.took(before, after, in_proportion);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1062,10 +1297,10 @@ mod tests {
         // Still going: shown is looked at again next frame.
         const EDITING: [bool; 2] = [false, false];
         let mut pick = object_owned();
-        assert!(end_if_done(&mut pick, Some(lamp), EDITING).is_none());
+        assert!(end_if_done(&mut pick, Some(lamp), EDITING, 0).is_none());
         assert!(pick.as_ref().is_some_and(|p| !p.shown && p.playing == Some(false)));
         // Its row not drawn since: cancelled, with what to put back.
-        assert!(matches!(end_if_done(&mut pick, Some(lamp), EDITING), Some(Restore::Objects(_))));
+        assert!(matches!(end_if_done(&mut pick, Some(lamp), EDITING, 0), Some(Restore::Objects(_))));
         assert!(pick.is_none());
 
         let ended = |mut pick: Option<ColourPick>, main, editing: bool, end| {
@@ -1073,7 +1308,7 @@ mod tests {
                 on.end = end;
                 on.playing = Some(false);
             }
-            let restore = end_if_done(&mut pick, main, [!editing; 2]);
+            let restore = end_if_done(&mut pick, main, [!editing; 2], 0);
             assert!(pick.is_none(), "ended");
             restore.is_some()
         };
@@ -1087,7 +1322,7 @@ mod tests {
         unclaimed.as_mut().unwrap().owner = None;
         ended(unclaimed, None, true, None);
         let mut world = world_owned();
-        assert!(end_if_done(&mut world, Some(lamp), EDITING).is_none() && world.is_some(), "World Settings' doesn't mind the selection");
+        assert!(end_if_done(&mut world, Some(lamp), EDITING, 0).is_none() && world.is_some(), "World Settings' doesn't mind the selection");
     }
 
     #[test]
@@ -1098,18 +1333,18 @@ mod tests {
         // The frame it opens, while playing, and the next ones.
         for _ in 0..3 {
             pick.as_mut().unwrap().shown = true;
-            assert!(end_if_done(&mut pick, Some(lamp), [true, true]).is_none());
+            assert!(end_if_done(&mut pick, Some(lamp), [true, true], 0).is_none());
             assert_eq!(pick.as_ref().map(|p| p.playing), Some(Some(true)), "still open");
         }
         // Stop about to happen: cancelled.
         pick.as_mut().unwrap().shown = true;
-        end_if_done(&mut pick, Some(lamp), [true, false]);
+        end_if_done(&mut pick, Some(lamp), [true, false], 0);
         assert!(pick.is_none());
 
         // Opened while editing the frame Play is asked for: never kept.
         let mut pick = Some(ColourPick::new(egui::Id::new("x"), &[1.0; 3], false, egui::Pos2::ZERO));
         pick.as_mut().unwrap().owner = Some(Owner::World);
-        end_if_done(&mut pick, None, [false, true]);
+        end_if_done(&mut pick, None, [false, true], 0);
         assert!(pick.is_none());
     }
 
@@ -1170,8 +1405,126 @@ mod tests {
         typed(&mut pick, "00FF00FF", egui::Key::Enter);
         assert_eq!(pick.new, [0.0, 1.0, 0.0, 1.0], "Enter takes it");
 
-        // Esc otherwise is Cancel.
+        // Esc with the focus elsewhere (the last click was in the viewport)
+        // and the mouse off the window is the editor's.
+        assert!(!pick.focused && !pick.escape);
+        run(&mut pick, vec![key(egui::Key::Escape)]);
+        assert_eq!(pick.end, None);
+        // With the mouse over it, it's Cancel.
+        let over = pick.window.center();
+        run(&mut pick, vec![egui::Event::PointerMoved(over)]);
+        assert!(pick.escape);
         run(&mut pick, vec![key(egui::Key::Escape)]);
         assert_eq!(pick.end, Some(End::Cancel));
+    }
+
+    #[test]
+    fn it_is_not_modal_the_editor_keeps_its_keys_and_clicks() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut saved = SavedColours::default();
+        let viewport = egui::Rect::from_min_size(egui::pos2(500.0, 300.0), egui::vec2(200.0, 100.0));
+        let editor_clicked = std::cell::Cell::new(false);
+        let mut run = |pick: &mut ColourPick, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                window(ctx, pick, &mut saved, Some(viewport));
+                // The editor under it, as the docked panels (drawn after it).
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if ui.allocate_rect(ui.max_rect(), egui::Sense::click()).clicked() {
+                        editor_clicked.set(true);
+                    }
+                });
+            });
+        };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: default() };
+        let mut pick = ColourPick::new(egui::Id::new("x"), &[1.0; 3], false, egui::pos2(10.0, 10.0));
+        run(&mut pick, vec![]);
+        store(&ctx, Some(pick.clone()));
+        assert!(pick.focused && pick.escape, "it has the focus when it opens");
+        assert!(!holds_keys(&ctx), "W / E / R, F, Delete, Ctrl+S... go on working");
+        assert!(!crate::menu::menus_open(&ctx), "not a popup the shortcuts wait for");
+
+        // A click in the viewport is the viewport's (its layer is under it),
+        // and takes the focus; the picker stays.
+        let inside = egui::pos2(600.0, 350.0);
+        run(&mut pick, vec![egui::Event::PointerMoved(inside)]);
+        run(&mut pick, vec![click(inside, true)]);
+        run(&mut pick, vec![click(inside, false)]);
+        assert!(editor_clicked.take(), "the editor took the click");
+        assert_eq!((pick.end, pick.focused, pick.escape), (None, false, false));
+        assert_eq!(pick.dropper, Dropper::Off, "no eyedropper: nothing sampled");
+        // A click on it takes the focus back; the window is over the editor.
+        let on_it = pick.window.left_top() + egui::vec2(40.0, 60.0);
+        run(&mut pick, vec![egui::Event::PointerMoved(on_it)]);
+        run(&mut pick, vec![click(on_it, true)]);
+        run(&mut pick, vec![click(on_it, false), egui::Event::PointerMoved(inside)]);
+        assert!(!editor_clicked.take(), "the window is over the editor");
+        assert!(pick.focused && pick.escape && pick.end.is_none());
+
+        // Typing in its boxes holds the keys, and Esc there is the box's.
+        let hex_id = egui::Id::new(("colour picker hex", 1));
+        ctx.memory_mut(|m| m.request_focus(hex_id));
+        run(&mut pick, vec![]);
+        assert!(holds_keys(&ctx) && !pick.escape);
+        ctx.memory_mut(|m| m.surrender_focus(hex_id));
+        run(&mut pick, vec![]);
+
+        // The eyedropper on: the whole screen is its, under the window.
+        pick.dropper = Dropper::Armed;
+        run(&mut pick, vec![]);
+        let elsewhere = egui::pos2(780.0, 580.0);
+        let dropper = egui::Id::new("colour picker window").with("eyedropper");
+        assert_eq!(ctx.layer_id_at(elsewhere).map(|l| l.id), Some(dropper), "clicks don't reach the editor");
+        assert_eq!(ctx.layer_id_at(on_it).map(|l| l.id), Some(egui::Id::new("colour picker window")), "the window on top");
+        store(&ctx, Some(pick.clone()));
+        assert!(dropper_on(&ctx));
+        run(&mut pick, vec![egui::Event::PointerMoved(elsewhere)]);
+        run(&mut pick, vec![click(elsewhere, true)]);
+        run(&mut pick, vec![click(elsewhere, false)]);
+        assert!(!editor_clicked.take(), "the eyedropper's click, not the editor's");
+        assert_eq!(pick.dropper, Dropper::Off, "outside the viewport's picture: off");
+        pick.dropper = Dropper::Armed;
+        run(&mut pick, vec![]);
+        run(&mut pick, vec![key(egui::Key::Escape)]);
+        assert_eq!((pick.dropper, pick.end), (Dropper::Off, None), "Esc stops it only");
+        run(&mut pick, vec![]);
+        assert_eq!(ctx.layer_id_at(elsewhere), Some(egui::LayerId::background()), "the editor's again");
+    }
+
+    #[test]
+    fn another_swatch_clicked_keeps_this_colour_and_opens_its_own() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut value = [1.0, 0.5, 0.0];
+        let rect = frame(&ctx, &mut value, vec![]);
+        open_of(&ctx, "light_colour");
+        frame(&ctx, &mut value, vec![]);
+        with(&ctx, |pick| pick.as_mut().unwrap().set_rgb([0.0, 1.0, 0.0]));
+        frame(&ctx, &mut value, vec![]);
+        assert!(current(&ctx).unwrap().wrote, "the row set the colour");
+        // Fog colour's swatch sits under the light's.
+        let fog = rect.center() + egui::vec2(0.0, rect.height() + 4.0);
+        frame(&ctx, &mut value, vec![egui::Event::PointerMoved(fog), click(fog, true)]);
+        frame(&ctx, &mut value, vec![click(fog, false)]);
+        let pick = current(&ctx).unwrap();
+        assert_eq!((pick.row, pick.end), (egui::Id::new(("colour swatch", "light_colour")), Some(End::Ok)));
+        // Ended after the panels, as OK: nothing put back, the history free.
+        let (status, ended) = end_now(&ctx, None, false, None, [false; 2], 0);
+        assert!(!status.open && ended.is_none() && !is_open(&ctx));
+        assert_eq!(value, [0.0, 1.0, 0.0], "kept");
+        // Next frame Fog colour's opens.
+        let _ = ctx.run(default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                swatch(ui, "light_colour", &mut value, false);
+                let mut fog = [0.0, 0.0, 1.0];
+                swatch(ui, "fog_colour", &mut fog, false);
+            });
+        });
+        assert_eq!(current(&ctx).map(|p| p.row), Some(egui::Id::new(("colour swatch", "fog_colour"))));
     }
 }

@@ -663,22 +663,57 @@ it, as far as we know it (where unsure, it says so):
    in part 3; hue 0 to 360), Hex Linear and Hex sRGB (`RRGGBBAA`, a `#` and six
    digits also taken, on Enter or when left; Esc or anything else goes back), OK and
    Cancel. The row shows the colour being picked live, on every selected object.
-   It's modal, as an egui `Modal` without a darkened backdrop: the editor and its
-   shortcuts wait (the menus' through `menu::menus_open`; W / E / R, F and the
-   viewport's Alt keys through `colour_picker::holds_keys`), its title bar drags it. It ends in one
+   It isn't modal (session 73, the user's choice, as Unreal's opened from
+   Details): a floating window over the docked panels (an egui `Area` on the
+   windows' layer, so not counted by `menu::menus_open`), its title bar drags it.
+   While it's open the editor goes on: the viewport's camera, clicks in the
+   viewport, Outliner and Details, and the shortcuts (W / E / R, F, the Alt views,
+   Delete, Ctrl+S...); `colour_picker::holds_keys` holds them only while a box is
+   being typed in (its hex or number boxes, or any other). Esc is the picker's
+   (Cancel) only while it has the focus (it has it when it opens and when clicked;
+   a click elsewhere takes it away, as Unreal's window of its own) or the mouse,
+   and no box is typed in; otherwise it's the editor's (Unselect All, which then
+   ends the picker, or Stop). It ends in one
    place after the panels (`colour_picker::end_colour_picker`): OK and the
    window's X keep the colour; Cancel and Esc (Esc in a hex or number box only
-   leaves the box; with the eyedropper on, it only turns it off) put back every
-   selected object (or World Settings) as it was when the picker opened; and as
-   Cancel when its row wasn't drawn (Details closed or behind World Settings, the
-   section folded or searched away), when Details shows another object, and when
-   Play starts or stops (or is about to), so it's never left open unseen nor
-   applied later. Opened while playing, it edits what's playing (as Details does)
-   and stays until Stop.
-   The history waits while it's open (`history::is_busy`), so OK is one undo step
-   and Cancel none. The eyedropper: a click in the viewport takes that pixel of its
+   leaves the box; with the eyedropper on, it only turns it off) put back the
+   colour of every selected object (or of World Settings) as it was when the
+   picker opened, and only the colour: a move with the gizmo or another field
+   changed meanwhile stays (`Restore` notes what the picker alone changed); and
+   as Cancel when its row wasn't drawn (Details closed or behind World Settings,
+   the section folded or searched away), when Details shows another object
+   (another selected in the viewport or Outliner, or none: Unreal's picker
+   closes when its Details view changes), and when Play starts or stops (or is
+   about to), so it's never left open unseen nor applied later; another level
+   opened ends it with nothing put back. Another colour row's swatch clicked
+   keeps this one's colour (as OK) and opens its own the next frame, so each pick
+   is an undo step of its own. Opened while playing, it edits what's playing (as
+   Details does) and stays until Stop.
+   Commands that end it first (`colour_picker::ends_before`, run once it has
+   ended): **Ctrl+Z** (and Edit > Undo; Redo too, which is greyed out once the
+   pick has changed the colour, as in Unreal that change would already have
+   emptied the redo list) cancels the pick first,
+   putting the old colour back, then undoes as usual (Undo is there for the pick
+   even with nothing else to undo); **Ctrl+S** (and Save As) keeps the colour
+   first, as OK, so the saved level has it and the pick is saved as an undo step
+   of its own: in Unreal the colour shown while picking is already the object's
+   (each change a transaction), and saving writes it; we close the picker where
+   Unreal's would stay open, since ours makes the whole pick one step. Leaving
+   the level by any way (New Level, File > Open Level, a level opened from the
+   Content Browser, Exit, the window's X: whenever `EditorState::leaving` is
+   set) keeps the colour too, as OK, before "Save the changes?" is asked, so a
+   colour picked is never lost unasked.
+   The history doesn't wait while it's open: it sees the picked colour as it was
+   (`colour_picker::PickedNow`, `history::take_snapshot`), so an edit made
+   meanwhile (a gizmo move, another field, a rename) is an undo step of its own,
+   the colour one step on OK and none on Cancel. While it's open the picker owns
+   its row's colour: a Paste or Reset to Default on that row is overwritten by
+   the colour being picked, and Cancel puts back the colour from before the
+   picker opened. The eyedropper: a click in the viewport takes that pixel of its
    picture (the game's screen, read with a screenshot of it); a click elsewhere, or
-   Esc, turns it off. Rows are told apart by their own ids (`light_colour`,
+   Esc, turns it off; while it's on, a click anywhere is its own (an area over
+   the panels and under the window takes it), so nothing is selected or clicked
+   by it. Rows are told apart by their own ids (`light_colour`,
    `world_fog`...), not by where they're drawn. Screenshot flag `--details-colour
    light_colour` opens a row's picker. Where we differ or weren't sure: values are
    kept as sRGB (as the level always has), so R G B and H S V are sRGB numbers where
@@ -690,8 +725,11 @@ it, as far as we know it (where unsure, it says so):
    windows as Unreal's), and the colour comes on the click, not live as the mouse
    moves; the cursor is a crosshair (egui has no eyedropper cursor); the window is
    drawn inside the editor's window, not as a window of its own; the X keeping the
-   colour (as OK) and the window being modal are from memory of Unreal's
-   `SColorPicker`, not checked in 5.8; the title says "Colour" as every name in
+   colour (as OK), the picker not being modal and what Ctrl+S does while it's
+   open are from memory of Unreal's `SColorPicker`, not checked in 5.8; Ctrl+Z
+   cancelling the pick before undoing was decided in session 73 by the
+   coordinator, not checked against Unreal or asked of the user (in Unreal each
+   change while picking is undone on its own); the title says "Colour" as every name in
    this editor does.
 7. [x] **Arrays** in classes: add, remove, reorder entries (engine: class fields as
    lists, as a `UPROPERTY` `TArray`). Unreal (`SPropertyEditorArray` and the rows

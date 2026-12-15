@@ -279,8 +279,9 @@ impl MenuCommand {
             Stop if !now.playing => Some("Not playing"),
             NewLevel(_) | Exit | Play | Stop => None,
             _ if now.playing => Some(editing),
-            Undo if now.undo.is_none() => Some("Nothing to undo"),
+            Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
+            Redo if now.colour_changed => Some("A colour is being picked"),
             Duplicate | Delete | Rename | HideSelected | SnapToFloor | UnselectAll if now.selected == 0 => {
                 Some("Nothing is selected")
             }
@@ -302,9 +303,15 @@ pub struct MenuContext {
     pub content_keys: bool,
     /// A menu or popup was open last frame: Esc and the keys were its.
     pub menu_open: bool,
-    /// An object picker's eyedropper was on last frame: Esc ends it (and only
-    /// it), the other shortcuts work as ever.
+    /// An object picker's eyedropper was on last frame, or the colour picker
+    /// had the focus or the mouse: Esc ends it (and only it), the other
+    /// shortcuts work as ever.
     pub picking: bool,
+    /// The colour picker is open: Undo takes back the colour being picked
+    /// first, even with nothing else to undo.
+    pub picking_colour: bool,
+    /// ...and has changed the colour: nothing to redo after that change.
+    pub colour_changed: bool,
 }
 
 impl MenuContext {
@@ -316,7 +323,9 @@ impl MenuContext {
             redo: history.next_label(HistoryRequest::Redo).map(str::to_owned),
             content_keys: state.content.has_keys(),
             menu_open: state.menu_open,
-            picking: state.eyedropper_on,
+            picking: state.eyedropper_on || state.colour_picker.escape,
+            picking_colour: state.colour_picker.open,
+            colour_changed: state.colour_picker.changed,
         }
     }
 }
@@ -539,6 +548,15 @@ const CONTROLS: &str = "Viewport: hold RMB + WASD / Q E to fly, wheel while flyi
 /// Runs `command` (from a menu or its shortcut).
 pub fn run(world: &mut World, command: MenuCommand) {
     use MenuCommand::*;
+    // The colour picker open: Undo takes back its colour first, a save keeps
+    // it first; the command runs once it has ended (`end_colour_picker`).
+    if let Some(end) = crate::colour_picker::ends_before(command) {
+        let mut state = world.resource_mut::<EditorState>();
+        if state.colour_picker.open {
+            state.colour_picker.then = Some((end, command));
+            return;
+        }
+    }
     let selected = world.resource::<EditorState>().selected.all().to_vec();
     let leave = |world: &mut World, to: Leave| world.resource_mut::<EditorState>().leaving = Some(Leaving::new(to));
     match command {
@@ -632,6 +650,7 @@ pub fn menu_shortcuts(
     let now = MenuContext::new(*mode.get() == EngineMode::Playing, &state, &history);
     let Some(command) = shortcut_command(&keys, &now) else { return };
     // Undo waits while something is being dragged, so a whole drag is one step.
+    // (With the colour picker open, it ends the pick first: `run`.)
     if matches!(command, MenuCommand::Undo | MenuCommand::Redo) && history.busy() {
         return;
     }
@@ -804,6 +823,23 @@ mod tests {
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &picking), None);
         assert_eq!(shortcut_command(&ctrl(KeyCode::KeyZ), &picking), Some(C::Undo));
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Delete), &picking), Some(C::Delete));
+        // The colour picker open: the shortcuts work (it isn't modal); Undo is
+        // there to take back the pick even with nothing else to undo; Esc is
+        // the editor's unless the picker has the focus or the mouse.
+        let colour = MenuContext { picking_colour: true, ..closed.clone() };
+        assert_eq!(shortcut_command(&ctrl(KeyCode::KeyZ), &colour), Some(C::Undo));
+        assert_eq!(shortcut_command(&ctrl(KeyCode::KeyS), &colour), Some(C::SaveLevel));
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Delete), &colour), Some(C::Delete));
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &colour), Some(C::UnselectAll));
+        let focused = MenuContext { picking: true, ..colour.clone() };
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &focused), None);
+        // Redo waits once the pick has changed the colour.
+        let redo = keys(&[KeyCode::ControlLeft], KeyCode::KeyY);
+        let can_redo = MenuContext { redo: Some("Move".into()), ..colour };
+        assert_eq!(shortcut_command(&redo, &can_redo), Some(C::Redo));
+        let changed = MenuContext { colour_changed: true, ..can_redo };
+        assert_eq!(shortcut_command(&redo, &changed), None);
+        assert_eq!(C::Redo.why_not(&changed), Some("A colour is being picked"));
         // AltGr (the right Alt alone, as winit gives it on Windows) + S types a
         // letter; Ctrl with either Alt + S is Save As.
         let now = MenuContext::default();

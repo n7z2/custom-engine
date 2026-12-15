@@ -97,6 +97,14 @@ pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
     }
 }
 
+/// The colours of World Settings (its swatches): what the colour picker's
+/// Cancel puts back there.
+pub(crate) fn put_back_world_colours(now: &mut Ps2Environment, was: &Ps2Environment) {
+    now.ambient_color = was.ambient_color;
+    now.sun_color = was.sun_color;
+    now.fog_color = was.fog_color;
+}
+
 /// The Details tab: the settings of what's selected (what was despawned is
 /// left out; `layout::ui_dock` also drops it from the selection).
 pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
@@ -202,7 +210,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     if let Some(entity) = main {
         colour_picker::claim(ui.ctx(), colour_picker::Owner::Object(entity), || {
             let data = |e: &Entity| Some((*e, world.get_entity(*e).ok().and_then(object_data)?));
-            colour_picker::Restore::Objects(alive.iter().filter_map(data).collect())
+            colour_picker::Restore::objects(alive.iter().filter_map(data))
         });
     }
     queue.apply(world);
@@ -214,6 +222,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     if before == after {
         return;
     }
+    colour_picker::follow(ui.ctx(), entity, &before, &after, in_proportion);
     for other in alive.iter().copied().filter(|e| *e != entity) {
         let Some(old) = world.get_entity(other).ok().and_then(object_data) else { continue };
         let mut new = old.clone();
@@ -1465,7 +1474,7 @@ macro_rules! copy_changes {
 ///
 /// `in_proportion`: Scale's padlock changed the main one's scale, so the others'
 /// own scales change by as much (Unreal's Preserve Scale Ratio on several).
-fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &LevelObjectData, in_proportion: bool) {
+pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &LevelObjectData, in_proportion: bool) {
     if !to.locked && before.transform != after.transform {
         let moved = move_along((&to.transform).into(), (&before.transform).into(), (&after.transform).into(), in_proportion);
         to.transform = (&moved).into();
@@ -2634,7 +2643,7 @@ mod tests {
 
         let mut pick = colour_picker::current(&ctx);
         pick.as_mut().unwrap().end = Some(colour_picker::End::Cancel);
-        colour_picker::end_if_done(&mut pick, Some(main), [false, false]).expect("something to put back").apply(world);
+        colour_picker::end_if_done(&mut pick, Some(main), [false, false], 0).expect("something to put back").apply(world);
         assert!(pick.is_none());
         assert_eq!((colour(world, red), colour(world, blue)), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), "each its own again");
     }

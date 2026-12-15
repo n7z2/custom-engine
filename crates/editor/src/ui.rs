@@ -91,6 +91,9 @@ pub struct EditorState {
     /// The eyedropper was waiting for a click at the end of the last UI pass:
     /// the next frame's Esc ends it and isn't a shortcut.
     pub eyedropper_on: bool,
+    /// The colour picker at the end of the last UI pass: open, whether Esc is
+    /// its own, and a command waiting for it to end (`colour_picker::Status`).
+    pub colour_picker: crate::colour_picker::Status,
 }
 
 /// What happens to the open level next.
@@ -747,6 +750,13 @@ pub fn ui_viewport(
                     let pixel = Some(on_target(pos));
                     state.placing = Some(Placing { path, pixel, animated: false });
                 }
+                return;
+            }
+
+            // The colour picker's eyedropper: a click is its (it reads the
+            // pixel), not a selection or a box.
+            if crate::colour_picker::dropper_on(ui.ctx()) {
+                *box_start = None;
                 return;
             }
 
