@@ -8,6 +8,7 @@ use ps2_engine::{level::object_data, prelude::*};
 
 use crate::{
     content::{after_move, file_name, join, parent},
+    object_picker::ObjectPick,
     selection::{set_hidden, set_locked, show_all, Selection},
     theme::{self, icons, Row},
     ui::{assets_root, EditorHidden, EditorState},
@@ -532,6 +533,7 @@ fn panel(
     folders: &[String],
     parts: &dyn Fn(Entity) -> Vec<Item>,
     selected: &mut Selection,
+    pick: &mut Option<ObjectPick>,
     editing: bool,
     keys: bool,
 ) -> Option<Action> {
@@ -605,12 +607,21 @@ fn panel(
             // The empty space below: deselect, or drop to take out of a folder.
             let rest = egui::vec2(ui.available_width(), (height - (ui.cursor().top() - top) - 8.0).max(32.0));
             let (_, space) = ui.allocate_exact_size(rest, egui::Sense::click());
-            if space.clicked() {
+            if space.clicked() && ObjectPick::waiting(pick) {
+                ObjectPick::click(pick, None);
+            } else if space.clicked() {
                 selected.clear();
                 outliner.folder = None;
             }
             view.take_drop(ui, &space, "", selected);
         });
+    // An object picker's eyedropper: a click on a row picks it.
+    if let Some((entity, _)) = view.clicked.take_if(|_| ObjectPick::waiting(pick)) {
+        ObjectPick::click(pick, Some(entity));
+    }
+    if ObjectPick::waiting(pick) && ui.rect_contains_pointer(ui.min_rect()) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
     if let Some((entity, click)) = view.clicked {
         let row = |e: Entity| view.rows.iter().position(|r| *r == e);
         match (click, selected.main().and_then(row), row(entity)) {
@@ -720,7 +731,7 @@ pub fn ui_outliner(
     // F2 is the Content Browser's while it has the keys.
     let keys = !state.content.has_keys();
     let action =
-        panel(ui, &mut state.outliner, &items, &folders, &parts, &mut state.selected, editing, keys);
+        panel(ui, &mut state.outliner, &items, &folders, &parts, &mut state.selected, &mut state.object_pick, editing, keys);
     if let Some(action) = action {
         commands.queue(move |world: &mut World| apply(world, action));
     }
@@ -970,6 +981,7 @@ mod tests {
         items: Vec<Item>,
         folders: Vec<String>,
         selected: Selection,
+        pick: Option<ObjectPick>,
         time: f64,
         modifiers: egui::Modifiers,
     }
@@ -995,6 +1007,7 @@ mod tests {
                 items: vec![item(1, "Fridge", "Kitchen"), item(2, "Loose", "")],
                 folders: vec!["Attic".into(), "Kitchen".into()],
                 selected: Selection::default(),
+                pick: None,
                 time: 0.0,
                 modifiers: default(),
             };
@@ -1011,11 +1024,11 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            let Self { ctx, outliner, items, folders, selected, .. } = self;
+            let Self { ctx, outliner, items, folders, selected, pick, .. } = self;
             let mut action = None;
             let output = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let new = panel(ui, outliner, items, folders, &|_| vec![], selected, true, true);
+                    let new = panel(ui, outliner, items, folders, &|_| vec![], selected, pick, true, true);
                     action = new.or(action.take());
                 });
             });
@@ -1052,6 +1065,25 @@ mod tests {
             self.time += 1.0; // not a double click
             self.drag(at, at)
         }
+    }
+
+    #[test]
+    fn the_eyedropper_picks_a_row_instead_of_selecting_it() {
+        let mut test = Test::new();
+        let loose = test.find("Loose").unwrap();
+        let on = |choice: u32| Some(ObjectPick { picker: "tv_camera".into(), choices: vec![Entity::from_raw(choice)], ..default() });
+        test.pick = on(2);
+        test.click(loose);
+        assert_eq!(test.pick.as_ref().and_then(|p| p.picked), Some(Entity::from_raw(2)));
+        assert!(test.selected.all().is_empty(), "not selected");
+        // A row it doesn't take ends it, and isn't selected either.
+        test.pick = on(1);
+        test.click(loose);
+        assert!(test.pick.is_none());
+        assert!(test.selected.all().is_empty());
+        // Afterwards a click selects again.
+        test.click(loose);
+        assert_eq!(test.selected.all(), [Entity::from_raw(2)]);
     }
 
     #[test]

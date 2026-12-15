@@ -302,6 +302,9 @@ pub struct MenuContext {
     pub content_keys: bool,
     /// A menu or popup was open last frame: Esc and the keys were its.
     pub menu_open: bool,
+    /// An object picker's eyedropper was on last frame: Esc ends it (and only
+    /// it), the other shortcuts work as ever.
+    pub picking: bool,
 }
 
 impl MenuContext {
@@ -313,6 +316,7 @@ impl MenuContext {
             redo: history.next_label(HistoryRequest::Redo).map(str::to_owned),
             content_keys: state.content.has_keys(),
             menu_open: state.menu_open,
+            picking: state.eyedropper_on,
         }
     }
 }
@@ -408,6 +412,10 @@ pub fn commands_in(entries: &[Entry]) -> Vec<MenuCommand> {
 /// All while editing, Stop while playing).
 pub fn shortcut_command(keys: &ButtonInput<KeyCode>, now: &MenuContext) -> Option<MenuCommand> {
     if now.menu_open {
+        return None;
+    }
+    // Esc ends the eyedropper, as Unreal's actor picker mode, not Unselect All.
+    if now.picking && keys.just_pressed(KeyCode::Escape) {
         return None;
     }
     MenuCommand::ALL
@@ -789,6 +797,11 @@ mod tests {
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &menu), None);
         let closed = MenuContext { menu_open: false, ..menu };
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &closed), Some(C::UnselectAll));
+        // With the eyedropper on, Esc is its own; Undo and the rest still work.
+        let picking = MenuContext { picking: true, undo: Some("Move".into()), ..closed.clone() };
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &picking), None);
+        assert_eq!(shortcut_command(&ctrl(KeyCode::KeyZ), &picking), Some(C::Undo));
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Delete), &picking), Some(C::Delete));
         // AltGr (the right Alt alone, as winit gives it on Windows) + S types a
         // letter; Ctrl with either Alt + S is Save As.
         let now = MenuContext::default();

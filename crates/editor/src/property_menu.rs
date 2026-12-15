@@ -56,9 +56,10 @@ struct MenuState {
     paste_check: Option<PasteCheck>,
 }
 
-/// Whether a value pasted into a row, as text, fits it.
+/// What a value pasted into a row, as text, is stored as: the value's text as
+/// the row keeps it, or `None` where it doesn't fit.
 #[derive(Clone)]
-struct PasteCheck(std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>);
+struct PasteCheck(std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>);
 
 const STATE: &str = "details property menu";
 
@@ -112,11 +113,12 @@ pub fn is_pasting(ctx: &egui::Context) -> bool {
     with(ctx, |s| matches!(s.doing, Some((_, Action::Paste | Action::PasteAll))))
 }
 
-/// The row being drawn only takes pasted values for which `fits` (given the
-/// value as text) is true; others are a "Can't paste" toast. For a widget
-/// inside a row (an asset picker), while [`is_pasting`].
-pub fn only_paste_for_this_row(ctx: &egui::Context, fits: impl Fn(&str) -> bool + Send + Sync + 'static) {
-    with(ctx, |s| s.paste_check = Some(PasteCheck(std::sync::Arc::new(fits))));
+/// The row being drawn only takes pasted values that `read` (given the value
+/// as text) reads: it gives the value's text as the row keeps it (what's
+/// stored), or `None` where it doesn't fit (a "Can't paste" toast). For a
+/// widget inside a row (an asset or object picker), while [`is_pasting`].
+pub fn only_paste_for_this_row(ctx: &egui::Context, read: impl Fn(&str) -> Option<String> + Send + Sync + 'static) {
+    with(ctx, |s| s.paste_check = Some(PasteCheck(std::sync::Arc::new(read))));
 }
 
 /// Says that `text` can't be pasted into `name` (a toast after the frame).
@@ -187,20 +189,29 @@ pub fn row<T: Serialize + DeserializeOwned + Clone + PartialEq>(
         let doing = s.doing.filter(|(on, _)| *on == id).map(|(_, action)| action);
         (doing, s.clipboard.clone(), line, check)
     });
-    let fits = |text: &str| check.as_ref().is_none_or(|c| (c.0)(text));
+    // What `text` pastes as: the value, `Err(true)` where it's a value but
+    // doesn't fit (the row's check), `Err(false)` where it isn't one.
+    let paste = |text: &str| -> Result<T, bool> {
+        let value = value_from_text::<T>(text).ok_or(false)?;
+        match &check {
+            None => Ok(value),
+            // Stored as the check read it, not as typed (`"x.png"` into a texture).
+            Some(check) => (check.0)(text).and_then(|kept| value_from_text(&kept)).ok_or(true),
+        }
+    };
     let mut new = None;
     if let Some(line) = line {
-        match value_from_text(&line) {
-            Some(pasted) if fits(&line) => {
+        match paste(&line) {
+            Ok(pasted) => {
                 with(&ctx, |s| s.pasted += 1);
                 new = Some(pasted);
             }
             // Counted as taken, so the section doesn't also say nothing fitted.
-            Some(_) => {
+            Err(true) => {
                 with(&ctx, |s| s.pasted += 1);
                 cannot_paste(&ctx, name, &line);
             }
-            None => {}
+            Err(false) => {}
         }
     }
     match doing {
@@ -208,9 +219,9 @@ pub fn row<T: Serialize + DeserializeOwned + Clone + PartialEq>(
         Some(Action::CopyName) => ctx.copy_text(name.to_owned()),
         Some(Action::Paste) if editable => {
             let clipboard = clipboard.unwrap_or_default();
-            match value_from_text(&clipboard) {
-                Some(pasted) if fits(&clipboard) => new = Some(pasted),
-                _ => cannot_paste(&ctx, name, &clipboard),
+            match paste(&clipboard) {
+                Ok(pasted) => new = Some(pasted),
+                Err(_) => cannot_paste(&ctx, name, &clipboard),
             }
         }
         Some(Action::Reset) if editable => new = default.cloned(),

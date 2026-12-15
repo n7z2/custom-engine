@@ -22,6 +22,7 @@ use transform_gizmo_egui::{
 
 use crate::{
     camera::EditorCamera,
+    object_picker::ObjectPick,
     selection::{adding, Selection},
     ui::{EditorHidden, EditorState},
     viewport::{Snapping, ViewportSettings},
@@ -130,24 +131,79 @@ pub fn viewport_gizmo(
     gizmo.is_focused()
 }
 
-/// Resolves a click queued by the viewport (`EditorState::pending_pick`).
+/// Resolves a click queued by the viewport (`EditorState::pending_pick`): selects
+/// what was clicked, or while an object picker's eyedropper is on
+/// (`EditorState::object_pick`), picks it for the picker; then also finds what's
+/// under the mouse, for the hint beside it.
+#[allow(clippy::too_many_arguments)]
 pub fn process_viewport_pick(
     mut state: ResMut<EditorState>,
     mut ray_cast: MeshRayCast,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     parents: Query<&ChildOf>,
-    lights: Query<
-        (Entity, &GlobalTransform, &LevelObject),
-        (Without<HiddenInEditor>, Without<Locked>),
-    >,
+    lights: Query<(Entity, &GlobalTransform, &LevelObject, Has<Locked>), Without<HiddenInEditor>>,
     locked: Query<&Name, With<Locked>>,
+    names: Query<&Name>,
     keys: Res<ButtonInput<KeyCode>>,
     ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
 ) {
-    let Some(pixel) = state.pending_pick.take() else {
+    // Only while it waits for a click: a pick being handed over to Details
+    // leaves clicks to select again.
+    let picking = ObjectPick::waiting(&state.object_pick);
+    let pointer = state.object_pick.as_mut().filter(|_| picking).and_then(|pick| pick.pointer.take());
+    if state.pending_pick.is_none() && pointer.is_none() {
+        return;
+    }
+    let Ok((camera, cam_global)) = cameras.single() else {
         return;
     };
-    let Ok((camera, cam_global)) = cameras.single() else {
+    let game_view = state.game_view;
+    // Alt picks a part of a model, not the whole (not for the eyedropper).
+    let exact = !picking && (keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight));
+    let mut object_at = |pixel: Vec2| -> Option<Entity> {
+        // These have no mesh: click their shape (not a locked one, nor in game
+        // view where there are no shapes; the eyedropper takes any, as Unreal's).
+        let light = lights
+            .iter()
+            .filter(|(_, _, object, locked)| (picking || (!game_view && !locked)) && only_lines(&object.0))
+            .filter_map(|(light, at, ..)| {
+                let on_screen = camera.world_to_viewport(cam_global, at.translation()).ok()?;
+                Some((light, on_screen.distance(pixel)))
+            })
+            .filter(|(_, distance)| *distance < 12.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((light, _)) = light {
+            return Some(light);
+        }
+        let ray = camera.viewport_to_world(cam_global, pixel).ok()?;
+        let filter = |e: Entity| !ignore.contains(e);
+        let settings = MeshRayCastSettings::default()
+            .with_filter(&filter)
+            .with_visibility(RayCastVisibility::Visible);
+        let mut entity = ray_cast.cast_ray(ray, &settings).first().map(|(e, _)| *e)?;
+        if !exact {
+            while let Ok(parent) = parents.get(entity) {
+                entity = parent.parent();
+            }
+        }
+        Some(entity)
+    };
+    if picking {
+        let hovered = pointer.and_then(&mut object_at);
+        let click = state.pending_pick.take().map(&mut object_at);
+        let pick = &mut state.object_pick;
+        if let Some(on) = pick.as_mut() {
+            on.hovered = hovered.map(|e| {
+                let name = names.get(e).map_or_else(|_| format!("Object {}", e.index()), |n| n.to_string());
+                (name, on.choices.contains(&e))
+            });
+        }
+        if let Some(clicked) = click {
+            ObjectPick::click(pick, clicked);
+        }
+        return;
+    }
+    let Some(pixel) = state.pending_pick.take() else {
         return;
     };
     let select = |state: &mut EditorState, entity: Option<Entity>| match entity {
@@ -155,38 +211,7 @@ pub fn process_viewport_pick(
         None if adding(&keys) => {}
         entity => state.selected.set(entity),
     };
-    // These have no mesh: click their shape.
-    let light = lights
-        .iter()
-        .filter(|(_, _, object)| !state.game_view && only_lines(&object.0))
-        .filter_map(|(light, at, _)| {
-            let on_screen = camera.world_to_viewport(cam_global, at.translation()).ok()?;
-            Some((light, on_screen.distance(pixel)))
-        })
-        .filter(|(_, distance)| *distance < 12.0)
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((light, _)) = light {
-        select(&mut state, Some(light));
-        return;
-    }
-    let Ok(ray) = camera.viewport_to_world(cam_global, pixel) else {
-        return;
-    };
-    let filter = |e: Entity| !ignore.contains(e);
-    let settings = MeshRayCastSettings::default()
-        .with_filter(&filter)
-        .with_visibility(RayCastVisibility::Visible);
-
-    let hit = ray_cast.cast_ray(ray, &settings).first().map(|(e, _)| *e);
-    let hit = hit.map(|mut entity| {
-        let exact = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
-        if !exact {
-            while let Ok(parent) = parents.get(entity) {
-                entity = parent.parent();
-            }
-        }
-        entity
-    });
+    let hit = object_at(pixel);
     // A locked wall isn't selected, and neither is what's behind it.
     let blocked = hit.map(|hit| parents.root_ancestor(hit)).and_then(|root| locked.get(root).ok());
     if let Some(name) = blocked {

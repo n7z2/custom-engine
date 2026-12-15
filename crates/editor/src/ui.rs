@@ -85,6 +85,11 @@ pub struct EditorState {
     pub typing: bool,
     /// The main toolbar's mode and play mode.
     pub toolbar: ToolbarChoices,
+    /// An object picker's eyedropper, while it's on (`object_picker`).
+    pub object_pick: Option<crate::object_picker::ObjectPick>,
+    /// The eyedropper was waiting for a click at the end of the last UI pass:
+    /// the next frame's Esc ends it and isn't a shortcut.
+    pub eyedropper_on: bool,
 }
 
 /// What happens to the open level next.
@@ -738,6 +743,27 @@ pub fn ui_viewport(
                 if let Some((path, pos)) = take_drop(ui, image_rect) {
                     let pixel = Some(on_target(pos));
                     state.placing = Some(Placing { path, pixel, animated: false });
+                }
+                return;
+            }
+
+            // An object picker's eyedropper: a click picks what's under the
+            // mouse (`process_viewport_pick`), no gizmo, no box.
+            if crate::object_picker::ObjectPick::waiting(&state.object_pick) {
+                *box_start = None;
+                let over = pointer.filter(|p| over_viewport && image_rect.contains(*p));
+                if let Some(pick) = state.object_pick.as_mut() {
+                    pick.pointer = over.map(on_target);
+                    if over.is_none() {
+                        pick.hovered = None;
+                    }
+                }
+                if let (Some(at), Some(pick)) = (over, state.object_pick.as_ref()) {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    crate::object_picker::viewport_hint(ui, pick, at);
+                    if pressed {
+                        state.pending_pick = Some(on_target(at));
+                    }
                 }
                 return;
             }

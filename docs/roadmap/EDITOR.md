@@ -550,6 +550,57 @@ it, as far as we know it (where unsure, it says so):
    click one in the viewport, for fields that name another object (TV > Camera, class
    fields), no typed names. Popups as real egui popups, open only while shown (item
    17 part 3's lesson: anything on the Foreground layer blocks the editor's keys).
+   Unreal (an actor property's `SPropertyEditorAsset`): no thumbnail; a dropdown
+   with the actor's name opening a menu, **Current Actor** (Copy, Paste, Clear)
+   and **Browse** (a search box over the level's actors of the property's class),
+   and beside it a **Use Selected** arrow, a **Browse** magnifying glass that
+   selects the actor in the level, and the eyedropper, **Pick Actor from scene**
+   (`FEdModeActorPicker`): the mouse says what's under it and whether it fits, a
+   left click picks a fitting actor and ends the mode, Esc ends it.
+   - [x] **5a, the picker, for TV > Camera** (`object_picker.rs`): a dropdown cut
+     short to fit, its menu **CURRENT ACTOR** Copy / Paste / Clear (the row's own,
+     as the asset pickers') and **BROWSE**, a search box (focused, every word
+     anywhere in the name) over the level's objects of the kind with their Outliner
+     icons and kind, "N items"; a missing name in orange. Beside it **Use Selected
+     Actor from the Level** (another object of the kind selected too: select the
+     camera, Ctrl+click the TV), **Select Actor in the Level** (selects the chosen
+     object, so Details then shows it, as in Unreal without a locked Details) and
+     the eyedropper, lit while on: the gizmo and box selection stop, the cursor is
+     a crosshair and a hint by it says "Pick a Camera (Esc to cancel)", the name in
+     green over a camera or "Sofa isn't a Camera" in orange; a left click in the
+     viewport picks a camera (anything else ends it unchanged), a click on an
+     Outliner row picks it the same way without selecting it, Esc ends it (and isn't
+     Unselect All; every other shortcut, Ctrl+Z, Ctrl+S, W / E / R, Delete, works
+     as ever), the eyedropper clicked again turns it off. It also ends by itself,
+     in one place after the panels (`object_picker::end_eyedropper`), when its
+     picker isn't drawn (Details closed or behind World Settings, the TV section
+     folded or hidden by a search), when another object is selected, and on Play,
+     so it's never left on unseen and a pick is never applied later. The pick is an edit like any other (undone with
+     Ctrl+Z, copied to other selected TVs). A paste into the row takes only the
+     name of such an object (or none): `Storage Camera`, `"Storage Camera"` or
+     `Some("Storage Camera")`. Screenshot flags `--details-picker tv_camera` (the
+     dropdown) and `--details-eyedropper tv_camera` (the eyedropper on; with
+     `--hover X,Y` over the viewport, its hint). Also: an asset picker's paste is
+     stored as the check read it, as its row keeps it (a typed `"Textures/x.png"`
+     into a texture is stored without its quotes; `Some("Sounds/x.ogg")` into
+     a sound is the path, not that text; `property_menu::only_paste_for_this_row`
+     now gives what to store). Where we differ or weren't sure: the eyedropper's
+     cursor is a crosshair (egui has no eyedropper cursor); the exact 5.8 tooltips
+     of the arrow and the magnifying glass for an actor ("Use Selected Actor from
+     the Level", "Select Actor in the Level" here) weren't checked; Unreal's
+     Browse list is a small Scene Outliner with columns, ours a list with the kind
+     on the right; an object is kept by its name, as the level file always has, so
+     renaming the camera leaves the TV pointing at the old name (shown in orange)
+     where Unreal's reference follows the actor. The eyedropper picks any object
+     of the kind, as Unreal's, also a locked one (the Outliner's lock is about
+     moving it) and in game view (G), where cameras' shapes aren't drawn.
+   - [ ] **5b, class fields that name another object** (engine: a field kind for
+     another object, as a `UPROPERTY` `TObjectPtr<AActor>` / `TSoftObjectPtr`, in
+     Rust and C++, in the manual, the C API version up; the editor shows such a
+     field with the picker above, taking any object or a class's). The Apartment's
+     EventZone `target` and Keypad `door` are typed names (`std::string`) until
+     then. Question for then: keep references by name, or give objects a lasting
+     id so a rename doesn't break them (Unreal's way).
 6. [ ] **Colour picker** as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent
    colours; a real popup as in part 5.
 7. [ ] **Arrays** in classes: add, remove, reorder entries (engine: class fields as
@@ -574,6 +625,7 @@ it, as far as we know it (where unsure, it says so):
       asset from Content Browser" and "Browse to" buttons (roadmap item 19 part 4)
 - [ ] Object pickers for fields that name another object: a dropdown of the level's
       objects and an eyedropper to click one in the viewport (no typed names)
+      (roadmap item 19 part 5: 5a done, TV > Camera; 5b left, class fields)
 - [ ] Colour picker as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent colours
 - [ ] Lists in classes (arrays): add, remove, reorder entries
 - [ ] Fields greyed out when they don't apply (Unreal's edit conditions), tooltips

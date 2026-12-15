@@ -5,6 +5,76 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 68, Details: object pickers, part 5a of 9 (roadmap item 19)
+
+**Done** (editor only; no engine, game-code, C++ or Apartment change)
+- New `crates/editor/src/object_picker.rs`, Unreal's actor picker: a dropdown
+  (CURRENT ACTOR Copy / Paste / Clear; BROWSE: a focused search box over the
+  level's objects of the kind with their Outliner icons, "N items"), **Use
+  Selected Actor from the Level**, **Select Actor in the Level** and the
+  eyedropper, **Pick Actor from scene**. TV > Camera uses it (the old plain list
+  `name_picker` is gone; `details::level_objects` lists the candidates).
+- Eyedropper (`EditorState::object_pick`): while on, the viewport has no gizmo or
+  box selection, a crosshair and a hint by the mouse (green name over a camera,
+  "Player isn't a Camera" in orange otherwise, `object_picker::viewport_hint`);
+  `gizmo::process_viewport_pick` finds what's under the mouse and takes a click
+  (`ObjectPick::click`: a fitting object is picked, locked or not, also in game
+  view; anything else ends it); an Outliner row click picks without selecting;
+  Details hands the pick to its picker next frame (an undoable edit).
+- After review: the eyedropper ends in one place, `object_picker::end_eyedropper`
+  after the panels: on Esc, on Play, when another object is selected and when its
+  picker wasn't drawn this frame (Details closed or behind World Settings, the
+  section folded or searched away), so it can't stay on unseen, block keys or be
+  applied later. Only Esc is special while it's on (`MenuContext::picking`: not
+  Unselect All); Ctrl+Z, Ctrl+S, W / E / R, Delete work. A pick waiting to be
+  handed over no longer holds the viewport (`ObjectPick::waiting`). Tests
+  `the_eyedropper_ends_when_details_doesnt_draw_its_picker`,
+  `the_eyedropper_ends_on_play_esc_and_another_selection`, and Esc / Undo /
+  Delete while picking in `menu`.
+- A paste into an object row takes only such an object's name (`Storage
+  Camera`, `"…"` or `Some("…")`) or none.
+- Review leftover: `property_menu::only_paste_for_this_row` now gives the text
+  to store, so an asset row stores the path it checked: `"Textures/x.png"` into
+  a texture without its quotes, `Some("Sounds/x.ogg")` into a sound as the path.
+  The asset picker's dropdown pieces are shared (`dropdown_button`,
+  `dropdown_menu`, `search_box`, `item_count`).
+- Screenshot flag `--details-eyedropper tv_camera`; `--details-picker tv_camera`
+  opens the object picker's dropdown.
+- Tests (Windows `cargo.exe`): `object_picker` (dropdown list / search / choose
+  / Clear, Use Selected only another object of its kind, the magnifying glass
+  selects, the eyedropper starts / stops and only its own picker takes the pick,
+  a click picks or ends it, pasted names), `details`
+  (`a_pasted_asset_is_stored_as_its_row_keeps_it`,
+  `a_tvs_camera_takes_only_a_camera_of_the_level`,
+  `what_the_eyedropper_picked_is_the_tvs_camera`,
+  `details_hands_the_eyedroppers_pick_to_its_picker_and_ends_it`), `outliner`
+  (`the_eyedropper_picks_a_row_instead_of_selecting_it`).
+- Docs: EDITOR.md 4 (part 5 split: 5a ticked with how Unreal does it and where
+  we differ, 5b left), README (Details → objects), ROADMAP item 19 line.
+
+**Checked by eye**: `screenshots/item19p5-tv-camera.png` (Camera row: dropdown,
+arrow, magnifying glass, eyedropper, reset arrow inside the panel),
+`item19p5-camera-dropdown.png` (menu above the row, search focused, Storage
+Camera highlighted with its icon and kind, 1 item), `item19p5-eyedropper.png`
+(eyedropper lit, the same size as off; gizmo gone; "Storage Camera" in green by
+the mouse over the camera), `item19p5-eyedropper-wrong.png` ("Player isn't a
+Camera" in orange). Next to Unreal 5.8's actor picker from memory.
+
+**Unverified**
+- By hand: a real click in the viewport or the Outliner while the eyedropper is
+  on, Esc with a real keyboard, the crosshair cursor (not in the pictures), Use
+  Selected and the magnifying glass with the real mouse (all tested in code
+  only). Unreal 5.8's exact tooltips for an actor's arrow and magnifying glass
+  not checked. Not committed; `.claude/` left alone.
+
+**Next**
+- Item 19 part 5b: object-reference class fields (engine field kind in Rust and
+  C++, manual, C API version; EventZone `target`, Keypad `door` through the
+  picker). Ask the user first whether references stay by name or objects get a
+  lasting id.
+
+---
+
 ## 2026-12-15: Session 67, Details: asset pickers, part 4 of 9 (roadmap item 19)
 
 **Done** (editor only; no engine, game-code, C++ or Apartment change)

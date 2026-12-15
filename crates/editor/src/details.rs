@@ -17,6 +17,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     asset_picker::{asset_picker, Choice, Library},
+    object_picker::{object_picker, Candidate, ObjectChoice, PickerScene},
     content::ContentKind,
     history::rebuild_object,
     outliner,
@@ -36,10 +37,12 @@ struct Files<'w> {
     textures: Vec<String>,
     videos: Vec<String>,
     models: Vec<String>,
-    /// Names of the level's security cameras.
-    cameras: Vec<String>,
+    /// The level's security cameras, for TV > Camera.
+    cameras: Vec<Candidate>,
     /// The Content Browser's selection and thumbnails, for asset pickers.
     library: Library<'w>,
+    /// The level's selection and the eyedropper, for object pickers.
+    scene: PickerScene,
 }
 
 impl Files<'_> {
@@ -58,6 +61,11 @@ impl Files<'_> {
 
     fn sound_picker(&self, ui: &mut egui::Ui, id: &str, sound: &mut String, commands: &mut Commands) -> bool {
         sound_picker(ui, id, sound, &self.sounds, &self.library, commands)
+    }
+
+    /// An object picker (`object_picker`) choosing out of `objects`, of `kind`.
+    fn object_picker(&self, ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, kind: &str, none: &str, objects: &[Candidate], commands: &mut Commands) -> bool {
+        object_picker(ui, id, chosen, ObjectChoice { kind, none, objects }, &self.scene, commands)
     }
 }
 
@@ -90,20 +98,25 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         ..default()
     };
     let in_browser = content.selected().map(str::to_owned);
-    let mut cameras = world.query::<(&Name, &LevelObject)>();
-    files.cameras = cameras
-        .iter(world)
-        .filter(|(_, object)| matches!(object.0, ObjectKind::Camera(_)))
-        .map(|(name, _)| name.as_str().to_owned())
-        .collect();
-    files.cameras.sort();
-    files.cameras.dedup();
+    // What the eyedropper picked is given to its picker now (it's ended
+    // elsewhere: `object_picker::end_eyedropper`).
+    let main = alive.last().copied();
+    let picked = state
+        .object_pick
+        .as_ref()
+        .filter(|pick| pick.owner == main)
+        .and_then(|pick| Some((pick.picker.clone(), pick.picked?)));
+    if picked.is_some() {
+        state.object_pick = None;
+    }
+    let picking = state.object_pick.as_ref().map(|pick| pick.picker.clone());
+    files.scene = PickerScene { selected: alive.clone(), editing: main, picking, picked };
+    files.cameras = level_objects(world, |kind| matches!(kind, ObjectKind::Camera(_)));
     // Thumbnails are drawn while the world is only read.
     let mut thumbs = world.remove_resource::<Thumbnails>();
     let pictures = thumbs.as_mut().zip(world.get_resource::<Assets<Image>>());
     files.library = Library::new(in_browser, pictures);
 
-    let main = alive.last().copied();
     let before = main.and_then(|e| world.get_entity(e).ok()).and_then(object_data);
     let mut after = before.clone();
     let mut queue = CommandQueue::default();
@@ -546,21 +559,20 @@ fn mobility_row(ui: &mut egui::Ui, object: &mut LevelObjectData) {
     }
 }
 
-/// Chooses one of `names` (other objects; `None` is none). Object pickers with
-/// an eyedropper are roadmap item 19 part 5.
-fn name_picker(ui: &mut egui::Ui, id: &str, none: &str, chosen: &mut Option<String>, names: &[String]) {
-    let text = match chosen.as_deref() {
-        None => egui::RichText::new(none),
-        Some(name) if names.iter().any(|n| n == name) => egui::RichText::new(name),
-        Some(name) => egui::RichText::new(name).color(egui::Color32::from_rgb(230, 120, 90)),
-    };
-    let width = (ui.available_width() - 22.0).clamp(80.0, 220.0);
-    egui::ComboBox::from_id_salt(id).selected_text(text).width(width).truncate().height(340.0).show_ui(ui, |ui| {
-        ui.selectable_value(chosen, None, none);
-        for name in names {
-            ui.selectable_value(chosen, Some(name.clone()), name);
-        }
-    });
+/// The level's objects whose kind `fits`, as object pickers choose them: by
+/// name, with their Outliner icon.
+fn level_objects(world: &mut World, fits: impl Fn(&ObjectKind) -> bool) -> Vec<Candidate> {
+    let mut objects = world.query::<(Entity, &Name, &LevelObject, Has<ActorData>)>();
+    let mut found: Vec<Candidate> = objects
+        .iter(world)
+        .filter(|(_, _, object, _)| fits(&object.0))
+        .map(|(entity, name, object, actor)| {
+            let (icon, colour) = outliner::look_of(&object.0, actor);
+            Candidate { entity, name: name.as_str().to_owned(), icon, colour }
+        })
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name).then(a.entity.cmp(&b.entity)));
+    found
 }
 
 /// Ready-made settings for [`PhysicsProp`]: friction, bounciness, kilograms per
@@ -839,7 +851,7 @@ impl Panel<'_, '_> {
         self.section("TV", "video screen monitor security camera feed", |ui, files| {
             grid(ui, "tv", |ui| {
                 field(ui, "Camera", "Shows what this Camera object sees, instead of a video", camera, &None, |ui, v| {
-                    name_picker(ui, "tv_camera", "None, play the video", v, &files.cameras);
+                    files.object_picker(ui, "tv_camera", v, "Camera", "None, play the video", &files.cameras, commands);
                 });
                 if camera.is_none() {
                     field(ui, "Video", "Files in assets/", video, &None, |ui, v| {
@@ -2191,6 +2203,118 @@ mod tests {
         let (_, failed) = on_menu(&ctx, &files, ("Footsteps", false), Paste, "\"Sounds/gone.ogg\"", physics);
         assert!(failed.is_some());
         assert_eq!(object.borrow().footsteps, "");
+    }
+
+    #[test]
+    fn a_pasted_asset_is_stored_as_its_row_keeps_it() {
+        use property_menu::Action::Paste;
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let files = Files { textures: vec!["Textures/wood.png".into()], sounds: vec!["Sounds/a.ogg".into()], ..default() };
+        let mut barrel = cube();
+        barrel.physics = Some(PhysicsProp::default());
+        let object = RefCell::new(barrel);
+        let material = |panel: &mut Panel, commands: &mut Commands| panel.material(&mut object.borrow_mut(), commands);
+        let physics = |panel: &mut Panel, commands: &mut Commands| panel.physics(&mut object.borrow_mut(), commands);
+        // A sound row's quoted path, typed or copied, into a texture row: the
+        // path, not the quotes.
+        let (_, failed) = on_menu(&ctx, &files, ("Texture", false), Paste, "\"Textures/wood.png\"", material);
+        assert_eq!(failed, None);
+        let texture = match &object.borrow().kind {
+            ObjectKind::Primitive { texture, .. } => texture.clone(),
+            _ => None,
+        };
+        assert_eq!(texture.as_deref(), Some("Textures/wood.png"));
+        // A texture row's `Some("…")` into a sound row: the path, not that text.
+        let (_, failed) = on_menu(&ctx, &files, ("Hit sound", false), Paste, "Some(\"Sounds/a.ogg\")", physics);
+        assert_eq!(failed, None);
+        assert_eq!(object.borrow().physics.as_ref().unwrap().hit_sound, "Sounds/a.ogg");
+        // `None` into a sound row clears it, as "".
+        let (_, failed) = on_menu(&ctx, &files, ("Hit sound", false), Paste, "None", physics);
+        assert_eq!(failed, None);
+        assert_eq!(object.borrow().physics.as_ref().unwrap().hit_sound, "");
+    }
+
+    fn tv(camera: Option<&str>) -> LevelObjectData {
+        let kind = ObjectKind::Tv { video: None, camera: camera.map(str::to_owned) };
+        LevelObjectData::new("CCTV Monitor", Transform::default(), kind)
+    }
+
+    fn storage_camera() -> Candidate {
+        Candidate { entity: Entity::from_raw(7), name: "Storage Camera".into(), icon: icons::VIDEO_CAMERA, colour: theme::TEXT }
+    }
+
+    #[test]
+    fn a_tvs_camera_takes_only_a_camera_of_the_level() {
+        use property_menu::Action::{Copy, Paste};
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let files = Files { cameras: vec![storage_camera()], ..default() };
+        let monitor = RefCell::new(tv(None));
+        let draw = |panel: &mut Panel, commands: &mut Commands| panel.tv(&mut monitor.borrow_mut(), commands);
+        let camera = || match &monitor.borrow().kind {
+            ObjectKind::Tv { camera, .. } => camera.clone(),
+            _ => None,
+        };
+        // A camera's name, as typed or as a row copies it.
+        let (_, failed) = on_menu(&ctx, &files, ("Camera", false), Paste, "Storage Camera", draw);
+        assert_eq!((failed, camera().as_deref()), (None, Some("Storage Camera")));
+        let (copied, _) = on_menu(&ctx, &files, ("Camera", false), Copy, "", draw);
+        assert_eq!(copied, ["Some(\"Storage Camera\")"]);
+        // Not an object of the level that's a camera: refused, nothing changes.
+        let (_, failed) = on_menu(&ctx, &files, ("Camera", false), Paste, "\"Sofa\"", draw);
+        assert!(failed.is_some());
+        assert_eq!(camera().as_deref(), Some("Storage Camera"));
+        // None clears it.
+        let (_, failed) = on_menu(&ctx, &files, ("Camera", false), Paste, "None", draw);
+        assert_eq!((failed, camera()), (None, None));
+    }
+
+    #[test]
+    fn what_the_eyedropper_picked_is_the_tvs_camera() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let monitor = Entity::from_raw(1);
+        let scene = PickerScene { editing: Some(monitor), picked: Some(("tv_camera".into(), storage_camera().entity)), ..default() };
+        let files = Files { cameras: vec![storage_camera()], scene, ..default() };
+        let object = std::cell::RefCell::new(tv(None));
+        let draw = |panel: &mut Panel, commands: &mut Commands| panel.tv(&mut object.borrow_mut(), commands);
+        panel_frame_input(&ctx, "", default(), &files, draw);
+        assert!(matches!(&object.borrow().kind, ObjectKind::Tv { camera: Some(c), .. } if c == "Storage Camera"));
+    }
+
+    #[test]
+    fn details_hands_the_eyedroppers_pick_to_its_picker_and_ends_it() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_resource::<EditorState>()
+            .init_resource::<ActorRegistry>();
+        let world = app.world_mut();
+        let storage = LevelObjectData::new("Storage Camera", Transform::default(), ObjectKind::Camera(SecurityCamera::default()));
+        let camera = spawn_object(world, &storage);
+        let monitor = spawn_object(world, &tv(None));
+        let mut state = world.resource_mut::<EditorState>();
+        state.selected.set([monitor]);
+        state.object_pick = Some(crate::object_picker::ObjectPick {
+            picker: "tv_camera".into(),
+            owner: Some(monitor),
+            choices: vec![camera],
+            picked: Some(camera),
+            ..default()
+        });
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let _ = ctx.run(default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| details_tab(ui, world));
+        });
+        assert!(world.resource::<EditorState>().object_pick.is_none(), "ended");
+        let kind = &world.get::<LevelObject>(monitor).unwrap().0;
+        assert!(matches!(kind, ObjectKind::Tv { camera: Some(c), .. } if c == "Storage Camera"), "{kind:?}");
     }
 
     #[test]

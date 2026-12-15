@@ -26,6 +26,7 @@ mod history;
 mod layout;
 mod menu;
 mod number_field;
+mod object_picker;
 mod outliner;
 mod property_menu;
 mod references;
@@ -93,6 +94,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                     toast::ui_toasts,
                     ui::ui_unsaved,
                     autosave::ui_recover,
+                    object_picker::end_eyedropper,
                     menu::note_open_menus,
                 )
                     .chain()
