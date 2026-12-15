@@ -192,6 +192,7 @@ pub mod prelude {
         LightHidden, Ps2PointLight, Ps2PresentPlugin, Ps2RenderSettings, Ps2RenderTarget, Ps2ScreenCamera, Ps2SpotLight,
     };
     pub use crate::render::draw_mode::{DrawMode, ShowFlag, ShowFlags};
+    pub use crate::render::screen_effect::{ScreenEffect, ScreenEffects};
     pub use crate::render::sky::{Clouds, Sky};
     pub use crate::render::vhs::{Vhs, VhsLook};
     pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};

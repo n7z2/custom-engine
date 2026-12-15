@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 26
+#define PS2_API_VERSION 27
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -465,6 +465,13 @@ struct Ps2Api {
     /* Whether 0 fog, 1 the sky or 2 particles are drawn, until play stops. */
     void (*screen_set_show_flag)(void*, uint32_t flag, bool on);
     bool (*screen_show_flag)(void*, uint32_t flag);
+    /* A shader file in the game's assets run over a camera's picture (the
+       player's view or a placed Camera), mixed in by weight 0 to 1. */
+    bool (*screen_add_effect)(void*, Ps2Entity camera, const char* shader, float weight);
+    bool (*screen_remove_effect)(void*, Ps2Entity camera, const char* shader);
+    /* An f32 in the shader's Settings struct. */
+    bool (*screen_set_effect_value)(void*, Ps2Entity camera, const char* shader, const char* name, float value);
+    float (*screen_effect_value)(void*, Ps2Entity camera, const char* shader, const char* name);
 
     /* 0 info, 1 warning, 2 error; with the actor's name. */
     void (*log_write)(void*, uint32_t level, const char* message);

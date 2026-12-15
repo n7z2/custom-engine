@@ -1,0 +1,794 @@
+//! Screen effects: a game's own shader run over a camera's whole picture, with
+//! named settings, like Unreal's post-process materials on a camera
+//! (`UCameraComponent::AddOrUpdateBlendable`, a `UMaterialInstanceDynamic`'s
+//! scalar parameters). Game code puts them on with `screen.add_effect`.
+//!
+//! The shader is a `.wgsl` file in the game's `assets/`. It imports what the
+//! engine gives (`ps2::screen_effect`: the picture so far, a sampler, the
+//! picture's size and the time), declares its settings as a `struct Settings`
+//! at binding 3 and has a `fragment` entry point:
+//!
+//! ```wgsl
+//! #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+//! #import ps2::screen_effect::screen_colour
+//!
+//! struct Settings {
+//!     /// 0 keeps the colour, 1 is black and white.
+//!     grey: f32, // = 1.0
+//! }
+//! @group(0) @binding(3) var<uniform> settings: Settings;
+//!
+//! @fragment
+//! fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+//!     let c = screen_colour(in.uv).rgb;
+//!     let y = dot(c, vec3(0.299, 0.587, 0.114));
+//!     return vec4(mix(c, vec3(y), settings.grey), 1.0);
+//! }
+//! ```
+//!
+//! Settings are `f32` (set from code by name) or `vec2<f32>` to `vec4<f32>`;
+//! the numbers after `// =` are their defaults (0 without one), the `///`
+//! lines above them say what they do. Effects run after tonemapping and
+//! before widgets are drawn (as in Unreal, post-process materials don't touch
+//! UMG), in the order they were added.
+
+use std::collections::HashMap;
+
+use bevy::{
+    asset::{load_internal_asset, weak_handle},
+    core_pipeline::{
+        core_3d::graph::{Core3d, Node3d},
+        fullscreen_vertex_shader::fullscreen_shader_vertex_state,
+    },
+    ecs::query::QueryItem,
+    prelude::*,
+    render::{
+        render_graph::{
+            NodeRunError, RenderGraphApp, RenderGraphContext, RenderLabel, ViewNode, ViewNodeRunner,
+        },
+        render_resource::{
+            binding_types::{sampler, texture_2d, uniform_buffer_sized},
+            *,
+        },
+        renderer::{RenderContext, RenderDevice},
+        sync_world::RenderEntity,
+        view::ViewTarget,
+        Extract, ExtractSchedule, Render, RenderApp, RenderSet,
+    },
+};
+
+use crate::level::{LevelObject, ObjectKind};
+
+/// `ps2::screen_effect`, which a game's effect imports.
+const IMPORT_SHADER: Handle<Shader> = weak_handle!("6f1c2d4e-8a3b-4c5d-9e7f-0a1b2c3d4e5f");
+/// The picture as it is, under an effect mixed in by a weight below 1.
+const COPY_SHADER: Handle<Shader> = weak_handle!("7a2d3e5f-9b4c-4d6e-8f80-1b2c3d4e5f60");
+
+pub struct ScreenEffectPlugin;
+
+impl Plugin for ScreenEffectPlugin {
+    fn build(&self, app: &mut App) {
+        load_internal_asset!(app, IMPORT_SHADER, "screen_effect.wgsl", Shader::from_wgsl);
+        load_internal_asset!(app, COPY_SHADER, "screen_effect_copy.wgsl", Shader::from_wgsl);
+        app.init_resource::<EffectShaders>()
+            .add_systems(PostUpdate, (load_effect_shaders, read_effect_settings).chain());
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+        render_app
+            .init_resource::<SpecializedRenderPipelines<ScreenEffectPipeline>>()
+            .add_systems(ExtractSchedule, extract_screen_effects)
+            .add_systems(Render, prepare_screen_effects.in_set(RenderSet::PrepareResources))
+            .add_render_graph_node::<ViewNodeRunner<ScreenEffectNode>>(Core3d, ScreenEffectLabel)
+            .add_render_graph_edges(Core3d, (Node3d::Tonemapping, ScreenEffectLabel, Node3d::EndMainPassPostProcessing));
+    }
+
+    fn finish(&self, app: &mut App) {
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.init_resource::<ScreenEffectPipeline>();
+        }
+    }
+}
+
+// --- On a camera ---
+
+/// One shader over a camera's picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenEffect {
+    /// The shader's file under the game's `assets/`, such as `"Shaders/Grey.wgsl"`.
+    pub shader: String,
+    /// 0 to 1: how much of the effect's picture is mixed over the picture
+    /// before it (0 is off). Unreal: a blendable's weight.
+    pub weight: f32,
+    /// Settings set from code, by name; the others keep the shader's defaults.
+    pub values: Vec<(String, f32)>,
+}
+
+impl ScreenEffect {
+    /// The value set from code for `name`, if one was.
+    pub fn value(&self, name: &str) -> Option<f32> {
+        self.values.iter().find(|(n, _)| n == name).map(|(_, v)| *v)
+    }
+
+    /// Sets `name` to `value`.
+    pub fn set_value(&mut self, name: &str, value: f32) {
+        match self.values.iter_mut().find(|(n, _)| n == name) {
+            Some((_, v)) => *v = value,
+            None => self.values.push((name.to_owned(), value)),
+        }
+    }
+}
+
+/// On a camera (or a Camera placed in the level): the effects over its
+/// picture, run in this order. Unreal: a camera's `PostProcessSettings.WeightedBlendables`.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct ScreenEffects(pub Vec<ScreenEffect>);
+
+impl ScreenEffects {
+    /// The effect of `shader`, if it's on.
+    pub fn get(&self, shader: &str) -> Option<&ScreenEffect> {
+        self.0.iter().find(|e| e.shader == shader)
+    }
+
+    /// The effect of `shader`, if it's on, to change it.
+    pub fn get_mut(&mut self, shader: &str) -> Option<&mut ScreenEffect> {
+        self.0.iter_mut().find(|e| e.shader == shader)
+    }
+
+    /// Puts `shader` on after the others with `weight` (0 to 1), or only
+    /// changes its weight if it's on already.
+    pub fn add_or_update(&mut self, shader: &str, weight: f32) {
+        let weight = if weight.is_nan() { 0.0 } else { weight.clamp(0.0, 1.0) };
+        match self.get_mut(shader) {
+            Some(effect) => effect.weight = weight,
+            None => self.0.push(ScreenEffect { shader: shader.to_owned(), weight, values: Vec::new() }),
+        }
+    }
+
+    /// Takes `shader` off; false if it wasn't on.
+    pub fn remove(&mut self, shader: &str) -> bool {
+        let before = self.0.len();
+        self.0.retain(|e| e.shader != shader);
+        self.0.len() != before
+    }
+}
+
+/// Effects game code put on; taken off when play stops.
+#[derive(Component)]
+pub(crate) struct ScreenEffectsFromPlay;
+
+/// Whether `camera` can have effects: a 3D camera (effects are drawn in the
+/// 3D pipeline; 2D and screen cameras have none), or a Camera placed in the
+/// level (its picture's lens gets them).
+fn can_have_effects(world: &World, camera: Entity) -> bool {
+    world.get::<Camera3d>(camera).is_some()
+        || world.get::<LevelObject>(camera).is_some_and(|o| matches!(o.0, ObjectKind::Camera(_)))
+}
+
+/// Changes `camera`'s effects with `change`, storing them only if they changed.
+fn change_effects<R>(world: &mut World, camera: Entity, change: impl FnOnce(&mut ScreenEffects) -> R) -> R {
+    let before = world.get::<ScreenEffects>(camera).cloned().unwrap_or_default();
+    let mut effects = before.clone();
+    let result = change(&mut effects);
+    if effects != before {
+        world.entity_mut(camera).insert((effects, ScreenEffectsFromPlay));
+    }
+    result
+}
+
+/// See `ScreenGroup::add_effect`.
+pub(crate) fn add_effect(world: &mut World, camera: Entity, shader: &str, weight: f32) -> bool {
+    if shader.trim().is_empty() || world.get_entity(camera).is_err() || !can_have_effects(world, camera) {
+        return false;
+    }
+    change_effects(world, camera, |effects| effects.add_or_update(shader, weight));
+    true
+}
+
+/// See `ScreenGroup::remove_effect`.
+pub(crate) fn remove_effect(world: &mut World, camera: Entity, shader: &str) -> bool {
+    if world.get::<ScreenEffects>(camera).is_none_or(|e| e.get(shader).is_none()) {
+        return false;
+    }
+    change_effects(world, camera, |effects| effects.remove(shader))
+}
+
+/// See `ScreenGroup::set_effect_value`.
+pub(crate) fn set_effect_value(world: &mut World, camera: Entity, shader: &str, name: &str, value: f32) -> bool {
+    if world.get::<ScreenEffects>(camera).is_none_or(|e| e.get(shader).is_none()) {
+        return false;
+    }
+    let known = world.get_resource::<EffectShaders>().and_then(|s| s.settings(shader));
+    if let Some(settings) = known {
+        if settings.get(name).is_none_or(|s| s.numbers != 1) {
+            warn!("Screen effect {shader} has no setting \"{name}\" of one number (f32) in its Settings");
+            return false;
+        }
+    }
+    change_effects(world, camera, |effects| {
+        if let Some(effect) = effects.get_mut(shader) {
+            effect.set_value(name, value);
+        }
+    });
+    true
+}
+
+/// See `ScreenGroup::effect_value`.
+pub(crate) fn effect_value(world: &World, camera: Entity, shader: &str, name: &str) -> f32 {
+    let Some(effect) = world.get::<ScreenEffects>(camera).and_then(|e| e.get(shader)) else { return 0.0 };
+    effect.value(name).unwrap_or_else(|| {
+        let settings = world.get_resource::<EffectShaders>().and_then(|s| s.settings(shader));
+        settings.and_then(|s| s.get(name)).map_or(0.0, |s| s.default[0])
+    })
+}
+
+// --- A shader's settings ---
+
+/// One setting of an effect's shader: a field of its `Settings` struct.
+/// Unreal: a material's scalar or vector parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectSetting {
+    pub name: String,
+    /// How many numbers: 1 for `f32`, 2 to 4 for `vec2<f32>` to `vec4<f32>`.
+    pub numbers: u32,
+    /// Bytes from the start of `Settings`, as WGSL lays it out.
+    pub offset: u32,
+    /// From `// = ...` after it; 0 where none is given.
+    pub default: [f32; 4],
+    /// The `///` lines above it.
+    pub tooltip: String,
+}
+
+/// The settings a shader's `Settings` struct has, and its size in bytes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EffectSettings {
+    pub settings: Vec<EffectSetting>,
+    /// A multiple of 16, at least 16.
+    pub size: u32,
+}
+
+impl EffectSettings {
+    /// The setting called `name`, if the shader has one.
+    pub fn get(&self, name: &str) -> Option<&EffectSetting> {
+        self.settings.iter().find(|s| s.name == name)
+    }
+
+    /// The bytes of the `Settings` uniform: the defaults, with `values` (by
+    /// name, one number each) where they're set. Names it doesn't have are
+    /// left out.
+    pub fn pack(&self, values: &[(String, f32)]) -> Vec<u8> {
+        let mut bytes = vec![0u8; self.size as usize];
+        for setting in &self.settings {
+            let mut numbers = setting.default;
+            if setting.numbers == 1 {
+                if let Some((_, v)) = values.iter().find(|(n, _)| *n == setting.name) {
+                    numbers[0] = *v;
+                }
+            }
+            for (i, n) in numbers.iter().take(setting.numbers as usize).enumerate() {
+                let at = (setting.offset as usize) + i * 4;
+                bytes[at..at + 4].copy_from_slice(&n.to_le_bytes());
+            }
+        }
+        bytes
+    }
+}
+
+/// Reads the `struct Settings { ... }` of an effect's WGSL `source`: its
+/// fields' names, where each sits, their defaults and descriptions. A shader
+/// without one has no settings. An error says what it can't read.
+pub fn read_settings(source: &str) -> Result<EffectSettings, String> {
+    let Some(body) = settings_body(source) else {
+        return Ok(EffectSettings { settings: Vec::new(), size: 16 });
+    };
+    let mut settings: Vec<EffectSetting> = Vec::new();
+    let (mut end, mut align) = (0u32, 16u32);
+    let mut doc = String::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if let Some(text) = line.strip_prefix("///") {
+            if !doc.is_empty() {
+                doc.push(' ');
+            }
+            doc.push_str(text.trim());
+            continue;
+        }
+        let (code, comment) = match line.find("//") {
+            Some(at) => (&line[..at], Some(&line[at + 2..])),
+            None => (line, None),
+        };
+        let default = match comment.and_then(|c| c.trim().strip_prefix('=')) {
+            Some(numbers) => read_numbers(numbers)?,
+            None => [0.0; 4],
+        };
+        for field in code.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+            if field.starts_with('@') {
+                return Err(format!("\"{field}\": attributes (@align, @size) aren't read in Settings"));
+            }
+            let Some((name, kind)) = field.split_once(':') else {
+                return Err(format!("\"{field}\" isn't \"name: type\""));
+            };
+            let name = name.trim();
+            let (numbers, size, field_align) = match kind.split_whitespace().collect::<String>().as_str() {
+                "f32" => (1, 4, 4),
+                "vec2<f32>" | "vec2f" => (2, 8, 8),
+                "vec3<f32>" | "vec3f" => (3, 12, 16),
+                "vec4<f32>" | "vec4f" => (4, 16, 16),
+                other => return Err(format!("{name}: {other} isn't f32 or vec2<f32> to vec4<f32>")),
+            };
+            if settings.iter().any(|s| s.name == name) {
+                return Err(format!("{name} is there twice"));
+            }
+            let offset = end.div_ceil(field_align) * field_align;
+            end = offset + size;
+            align = align.max(field_align);
+            settings.push(EffectSetting { name: name.to_owned(), numbers, offset, default, tooltip: doc.clone() });
+        }
+        doc.clear();
+    }
+    Ok(EffectSettings { settings, size: end.div_ceil(align).max(1) * align })
+}
+
+/// What's between the braces of `struct Settings`, if there is one.
+fn settings_body(source: &str) -> Option<&str> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    for (at, _) in source.match_indices("struct") {
+        if source[..at].chars().next_back().is_some_and(ident) {
+            continue;
+        }
+        let rest = &source[at + "struct".len()..];
+        let name_at = rest.len() - rest.trim_start().len();
+        if name_at == 0 {
+            continue;
+        }
+        let rest = &rest[name_at..];
+        let name_end = rest.find(|c: char| !ident(c)).unwrap_or(rest.len());
+        if &rest[..name_end] != "Settings" {
+            continue;
+        }
+        let Some(body) = rest[name_end..].trim_start().strip_prefix('{') else { continue };
+        return body.find('}').map(|end| &body[..end]);
+    }
+    None
+}
+
+/// Up to four numbers, separated by commas (the rest of the comment after the
+/// last one is skipped).
+fn read_numbers(text: &str) -> Result<[f32; 4], String> {
+    let mut numbers = [0.0; 4];
+    for (i, part) in text.split(',').take(4).enumerate() {
+        let word = part.split_whitespace().next().unwrap_or("");
+        numbers[i] = word.trim_end_matches('f').parse().map_err(|_| format!("\"{}\" after // = isn't a number", word))?;
+    }
+    Ok(numbers)
+}
+
+/// Effects' shaders by file, loaded once and read for their settings (again
+/// when the file changes).
+#[derive(Resource, Default)]
+pub struct EffectShaders {
+    shaders: HashMap<String, EffectShader>,
+}
+
+struct EffectShader {
+    handle: Handle<Shader>,
+    /// None until loaded.
+    settings: Option<Result<EffectSettings, String>>,
+}
+
+impl EffectShaders {
+    /// The settings of `shader`, once it's loaded and could be read.
+    pub fn settings(&self, shader: &str) -> Option<&EffectSettings> {
+        self.shaders.get(shader)?.settings.as_ref()?.as_ref().ok()
+    }
+}
+
+fn load_effect_shaders(
+    effects: Query<&ScreenEffects, Changed<ScreenEffects>>,
+    server: Res<AssetServer>,
+    mut shaders: ResMut<EffectShaders>,
+) {
+    for effect in effects.iter().flat_map(|e| &e.0) {
+        if !shaders.shaders.contains_key(&effect.shader) {
+            let handle = server.load(&effect.shader);
+            shaders.shaders.insert(effect.shader.clone(), EffectShader { handle, settings: None });
+        }
+    }
+}
+
+fn read_effect_settings(
+    mut events: EventReader<AssetEvent<Shader>>,
+    assets: Res<Assets<Shader>>,
+    mut shaders: ResMut<EffectShaders>,
+) {
+    let changed: Vec<AssetId<Shader>> =
+        events.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
+    for (path, shader) in &mut shaders.shaders {
+        if shader.settings.is_some() && !changed.contains(&shader.handle.id()) {
+            continue;
+        }
+        let Some(loaded) = assets.get(&shader.handle) else { continue };
+        let read = match &loaded.source {
+            Source::Wgsl(source) => read_settings(source),
+            _ => Err("only WGSL shaders are read".into()),
+        };
+        if let Err(problem) = &read {
+            warn!("Screen effect {path}: {problem}; it isn't drawn");
+        }
+        shader.settings = Some(read);
+    }
+}
+
+// --- Drawing ---
+
+/// On a view in the render world: its effects this frame.
+#[derive(Component)]
+struct ExtractedScreenEffects {
+    time: f32,
+    delta: f32,
+    effects: Vec<ExtractedEffect>,
+}
+
+struct ExtractedEffect {
+    shader: Handle<Shader>,
+    weight: f32,
+    settings: Vec<u8>,
+}
+
+fn extract_screen_effects(
+    mut commands: Commands,
+    cameras: Extract<Query<(RenderEntity, Option<&ScreenEffects>), With<Camera>>>,
+    shaders: Extract<Res<EffectShaders>>,
+    time: Extract<Res<Time>>,
+) {
+    for (view, effects) in &cameras {
+        let effects: Vec<ExtractedEffect> = effects
+            .into_iter()
+            .flat_map(|e| &e.0)
+            .filter(|e| e.weight > 0.0)
+            .filter_map(|e| {
+                let shader = shaders.shaders.get(&e.shader)?;
+                let Some(Ok(settings)) = &shader.settings else { return None };
+                Some(ExtractedEffect { shader: shader.handle.clone(), weight: e.weight, settings: settings.pack(&e.values) })
+            })
+            .collect();
+        let Ok(mut view) = commands.get_entity(view) else { continue };
+        if effects.is_empty() {
+            view.remove::<(ExtractedScreenEffects, PreparedScreenEffects)>();
+        } else {
+            view.insert(ExtractedScreenEffects { time: time.elapsed_secs_wrapped(), delta: time.delta_secs(), effects });
+        }
+    }
+}
+
+/// An effect ready to draw.
+struct PreparedEffect {
+    pipeline: CachedRenderPipelineId,
+    /// Drawn first, when the weight is below 1.
+    copy: Option<CachedRenderPipelineId>,
+    weight: f32,
+    info: Buffer,
+    settings: Buffer,
+}
+
+#[derive(Component)]
+struct PreparedScreenEffects(Vec<PreparedEffect>);
+
+fn prepare_screen_effects(
+    mut commands: Commands,
+    views: Query<(Entity, &ViewTarget, &ExtractedScreenEffects)>,
+    pipeline: Res<ScreenEffectPipeline>,
+    mut pipelines: ResMut<SpecializedRenderPipelines<ScreenEffectPipeline>>,
+    cache: Res<PipelineCache>,
+    device: Res<RenderDevice>,
+) {
+    for (view, target, extracted) in &views {
+        let format = target.main_texture_format();
+        let size = target.main_texture().size();
+        let numbers = [size.width as f32, size.height as f32, extracted.time, extracted.delta];
+        let info = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("screen_effect_info"),
+            contents: &numbers.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>(),
+            usage: BufferUsages::UNIFORM,
+        });
+        let prepared = extracted
+            .effects
+            .iter()
+            .map(|effect| {
+                let blend = effect.weight < 1.0;
+                let key = EffectKey { shader: effect.shader.clone(), format, blend };
+                let copy = blend.then(|| {
+                    let key = EffectKey { shader: COPY_SHADER, format, blend: false };
+                    pipelines.specialize(&cache, &pipeline, key)
+                });
+                PreparedEffect {
+                    pipeline: pipelines.specialize(&cache, &pipeline, key),
+                    copy,
+                    weight: effect.weight,
+                    info: info.clone(),
+                    settings: device.create_buffer_with_data(&BufferInitDescriptor {
+                        label: Some("screen_effect_settings"),
+                        contents: &effect.settings,
+                        usage: BufferUsages::UNIFORM,
+                    }),
+                }
+            })
+            .collect();
+        commands.entity(view).insert(PreparedScreenEffects(prepared));
+    }
+}
+
+#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+struct ScreenEffectLabel;
+
+#[derive(Default)]
+struct ScreenEffectNode;
+
+impl ViewNode for ScreenEffectNode {
+    type ViewQuery = (&'static ViewTarget, &'static PreparedScreenEffects);
+
+    fn run(
+        &self,
+        _graph: &mut RenderGraphContext,
+        render_context: &mut RenderContext,
+        (target, prepared): QueryItem<Self::ViewQuery>,
+        world: &World,
+    ) -> Result<(), NodeRunError> {
+        let pipeline = world.resource::<ScreenEffectPipeline>();
+        let cache = world.resource::<PipelineCache>();
+        for effect in &prepared.0 {
+            // One that isn't ready (or didn't compile) is left out this frame.
+            let Some(draw) = cache.get_render_pipeline(effect.pipeline) else { continue };
+            let copy = match effect.copy {
+                Some(id) => match cache.get_render_pipeline(id) {
+                    Some(copy) => Some(copy),
+                    None => continue,
+                },
+                None => None,
+            };
+            let post = target.post_process_write();
+            let bind_group = render_context.render_device().create_bind_group(
+                "screen_effect_bind_group",
+                &pipeline.layout,
+                &BindGroupEntries::sequential((
+                    post.source,
+                    &pipeline.sampler,
+                    effect.info.as_entire_binding(),
+                    effect.settings.as_entire_binding(),
+                )),
+            );
+            let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("screen_effect_pass"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: post.destination,
+                    resolve_target: None,
+                    ops: Operations::default(),
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_bind_group(0, &bind_group, &[]);
+            if let Some(copy) = copy {
+                pass.set_render_pipeline(copy);
+                pass.draw(0..3, 0..1);
+                pass.set_blend_constant(LinearRgba::gray(effect.weight));
+            }
+            pass.set_render_pipeline(draw);
+            pass.draw(0..3, 0..1);
+        }
+        Ok(())
+    }
+}
+
+/// Which pipeline an effect needs.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct EffectKey {
+    shader: Handle<Shader>,
+    format: TextureFormat,
+    /// Mixed over what's drawn by the weight (the blend constant).
+    blend: bool,
+}
+
+#[derive(Resource)]
+struct ScreenEffectPipeline {
+    layout: BindGroupLayout,
+    sampler: Sampler,
+}
+
+impl FromWorld for ScreenEffectPipeline {
+    fn from_world(world: &mut World) -> Self {
+        let device = world.resource::<RenderDevice>();
+        let layout = device.create_bind_group_layout(
+            "screen_effect_bind_group_layout",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    texture_2d(TextureSampleType::Float { filterable: true }),
+                    sampler(SamplerBindingType::Filtering),
+                    uniform_buffer_sized(false, None),
+                    uniform_buffer_sized(false, None),
+                ),
+            ),
+        );
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..default()
+        });
+        Self { layout, sampler }
+    }
+}
+
+impl SpecializedRenderPipeline for ScreenEffectPipeline {
+    type Key = EffectKey;
+
+    fn specialize(&self, key: EffectKey) -> RenderPipelineDescriptor {
+        let mix = BlendComponent {
+            src_factor: BlendFactor::Constant,
+            dst_factor: BlendFactor::OneMinusConstant,
+            operation: BlendOperation::Add,
+        };
+        RenderPipelineDescriptor {
+            label: Some("screen_effect_pipeline".into()),
+            layout: vec![self.layout.clone()],
+            vertex: fullscreen_shader_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: key.shader,
+                shader_defs: vec![],
+                entry_point: "fragment".into(),
+                targets: vec![Some(ColorTargetState {
+                    format: key.format,
+                    blend: key.blend.then_some(BlendState { color: mix, alpha: mix }),
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            push_constant_ranges: vec![],
+            zero_initialize_workgroup_memory: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHADER: &str = "
+        #import ps2::screen_effect::screen_colour
+        // struct Settings in a comment before isn't it: it has no braces next.
+        struct Other { a: f32 }
+        struct Settings {
+            /// Snow.
+            /// Over the whole picture.
+            noise: f32, // = 0.25 grain
+            tint: vec3<f32>, // = 1, 0.5, 0
+            wobble: f32,
+            amount: f32, edge: vec2f, // = 0.5
+        }
+        @group(0) @binding(3) var<uniform> settings: Settings;
+    ";
+
+    #[test]
+    fn settings_are_read_from_the_shader() {
+        let read = read_settings(SHADER).unwrap();
+        let names: Vec<_> = read.settings.iter().map(|s| (s.name.as_str(), s.numbers, s.offset)).collect();
+        // As WGSL lays out a uniform: a vec3 starts on 16 bytes, a vec2 on 8.
+        assert_eq!(names, [("noise", 1, 0), ("tint", 3, 16), ("wobble", 1, 28), ("amount", 1, 32), ("edge", 2, 40)]);
+        assert_eq!(read.size, 48, "rounded up to 16");
+        let noise = read.get("noise").unwrap();
+        assert_eq!(noise.default, [0.25, 0.0, 0.0, 0.0]);
+        assert_eq!(noise.tooltip, "Snow. Over the whole picture.");
+        assert_eq!(read.get("tint").unwrap().default, [1.0, 0.5, 0.0, 0.0]);
+        assert_eq!(read.get("wobble").unwrap().default, [0.0; 4], "none given");
+        assert_eq!(read.get("wobble").unwrap().tooltip, "", "a comment is for one field");
+        assert_eq!(read.get("edge").unwrap().default[0], 0.5, "the line's default is its last field's");
+
+        let none = read_settings("@fragment fn fragment() {}").unwrap();
+        assert!(none.settings.is_empty() && none.size == 16, "no Settings, still 16 bytes to bind");
+        let one = read_settings("struct Settings { a: f32 }").unwrap();
+        assert_eq!(one.size, 16);
+
+        assert!(read_settings("struct Settings { a: i32, }").unwrap_err().contains("isn't f32"));
+        assert!(read_settings("struct Settings { @align(16) a: f32, }").is_err());
+        assert!(read_settings("struct Settings { a: f32, a: f32 }").unwrap_err().contains("twice"));
+        assert!(read_settings("struct Settings {\n a: f32, // = lots\n}").unwrap_err().contains("isn't a number"));
+    }
+
+    #[test]
+    fn values_are_packed_where_the_shader_reads_them() {
+        let read = read_settings(SHADER).unwrap();
+        let bytes = read.pack(&[("wobble".into(), 2.0), ("tint".into(), 9.0), ("nothing".into(), 1.0)]);
+        let at = |offset: usize| f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        assert_eq!(bytes.len(), 48);
+        assert_eq!(at(0), 0.25, "a default");
+        assert_eq!((at(16), at(20), at(24)), (1.0, 0.5, 0.0), "a vector keeps its default");
+        assert_eq!(at(28), 2.0, "set from code");
+        assert_eq!((at(40), at(44)), (0.5, 0.0));
+    }
+
+    #[test]
+    fn effects_are_added_once_and_taken_off() {
+        let mut effects = ScreenEffects::default();
+        effects.add_or_update("a.wgsl", 1.0);
+        effects.add_or_update("b.wgsl", 3.0);
+        effects.add_or_update("a.wgsl", 0.5);
+        let order: Vec<_> = effects.0.iter().map(|e| (e.shader.as_str(), e.weight)).collect();
+        assert_eq!(order, [("a.wgsl", 0.5), ("b.wgsl", 1.0)], "kept in place, weights 0 to 1");
+        effects.add_or_update("c.wgsl", f32::NAN);
+        assert_eq!(effects.get("c.wgsl").unwrap().weight, 0.0);
+        let a = effects.get_mut("a.wgsl").unwrap();
+        a.set_value("noise", 0.1);
+        a.set_value("noise", 0.2);
+        assert_eq!(a.values, [("noise".to_owned(), 0.2)]);
+        assert!(effects.remove("a.wgsl"));
+        assert!(!effects.remove("a.wgsl"));
+        assert_eq!(effects.0.len(), 2);
+    }
+
+    #[test]
+    fn effects_shaders_are_read_once_loaded_and_again_when_changed() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Shader>()
+            .init_resource::<EffectShaders>()
+            .add_systems(Update, (load_effect_shaders, read_effect_settings).chain());
+        let camera = app.world_mut().spawn(Camera3d::default()).id();
+        assert!(add_effect(app.world_mut(), camera, "Shaders/Test.wgsl", 1.0));
+        app.update();
+        let handle = app.world().resource::<EffectShaders>().shaders["Shaders/Test.wgsl"].handle.clone();
+        assert!(app.world().resource::<EffectShaders>().settings("Shaders/Test.wgsl").is_none(), "not loaded yet");
+        // Set before it's loaded: kept.
+        assert!(set_effect_value(app.world_mut(), camera, "Shaders/Test.wgsl", "noise", 0.7));
+
+        // Loaded (here put in by hand: there's no file).
+        let shader = Shader::from_wgsl("struct Settings { noise: f32, // = 0.3\n speed: f32, // = 2\n }", "Test.wgsl");
+        app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), shader);
+        app.update();
+        let names = |app: &App| {
+            let shaders = app.world().resource::<EffectShaders>();
+            shaders.settings("Shaders/Test.wgsl").map(|s| s.settings.iter().map(|s| s.name.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(names(&app).unwrap(), ["noise", "speed"]);
+        assert_eq!(effect_value(app.world(), camera, "Shaders/Test.wgsl", "noise"), 0.7, "as set");
+        assert_eq!(effect_value(app.world(), camera, "Shaders/Test.wgsl", "speed"), 2.0, "the shader's default");
+        assert!(!set_effect_value(app.world_mut(), camera, "Shaders/Test.wgsl", "nothing", 1.0), "not one of its settings");
+
+        // The file changed (hot reload).
+        let shader = Shader::from_wgsl("struct Settings { grain: f32 }", "Test.wgsl");
+        app.world_mut().resource_mut::<Assets<Shader>>().insert(handle.id(), shader);
+        // Its event is sent at the end of the frame, and read on the next.
+        app.update();
+        app.update();
+        assert_eq!(names(&app).unwrap(), ["grain"]);
+    }
+
+    #[test]
+    fn only_cameras_get_effects() {
+        use crate::cctv::SecurityCamera;
+        let mut world = World::new();
+        let view = world.spawn(Camera3d::default()).id();
+        let flat = world.spawn(Camera2d).id();
+        let placed = world.spawn(LevelObject(ObjectKind::Camera(SecurityCamera::default()))).id();
+        let other = world.spawn(LevelObject(ObjectKind::Empty)).id();
+        let gone = world.spawn_empty().id();
+        world.despawn(gone);
+        assert!(add_effect(&mut world, view, "a.wgsl", 1.0));
+        assert!(add_effect(&mut world, placed, "a.wgsl", 1.0));
+        assert!(!add_effect(&mut world, other, "a.wgsl", 1.0), "not a camera");
+        assert!(!add_effect(&mut world, flat, "a.wgsl", 1.0), "a 2D camera has no 3D picture to change");
+        assert!(!add_effect(&mut world, gone, "a.wgsl", 1.0));
+        assert!(!add_effect(&mut world, view, " ", 1.0), "no file");
+        assert!(world.get::<ScreenEffectsFromPlay>(view).is_some());
+
+        assert!(set_effect_value(&mut world, view, "a.wgsl", "noise", 0.5));
+        assert!(!set_effect_value(&mut world, view, "b.wgsl", "noise", 0.5), "not on it");
+        assert_eq!(effect_value(&world, view, "a.wgsl", "noise"), 0.5);
+        assert_eq!(effect_value(&world, view, "a.wgsl", "unknown"), 0.0, "not loaded: 0");
+        assert_eq!(effect_value(&world, other, "a.wgsl", "noise"), 0.0);
+        assert!(remove_effect(&mut world, view, "a.wgsl"));
+        assert!(!remove_effect(&mut world, view, "a.wgsl"));
+        assert!(!remove_effect(&mut world, other, "a.wgsl"));
+        assert_eq!(world.get::<ScreenEffects>(view), Some(&ScreenEffects::default()));
+    }
+}

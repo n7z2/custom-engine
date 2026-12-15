@@ -2322,10 +2322,14 @@
                 rotation: (-0.065261, -0.922428, -0.179302, 0.335736),
                 scale: (1.0, 1.0, 1.0),
             ),
-            kind: Camera((fov: 70.0, width: 192, far: 80.0, vhs: Some((scanlines: 0.6, noise: 0.45, bleed: 0.3, wobble: 0.25, tracking: 0.1, colour: 0.15, rec: true, label: "CAM 2  STORAGE", date: "12-12-1999", clock: "03:14:00", battery: false)))),
+            kind: Camera((fov: 70.0, width: 192, far: 80.0, vhs: None)),
             actor: Some((
                 class: "CctvOverlay",
                 fields: {
+                    "look": "Shaders/VHS.wgsl",
+                    "label": "CAM 2  STORAGE",
+                    "start": "03:14:00",
+                    "date": "12-12-1999",
                     "text": "MOTION",
                 },
             )),

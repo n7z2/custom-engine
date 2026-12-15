@@ -1,21 +1,52 @@
 #pragma once
 #include <ps2/actor.hpp>
 
-/// Over the picture of the Security Camera it's on (its actor class): a red
-/// warning, `text`, blinking at the bottom right, clear of the VHS label and
-/// clock. It shows on every TV tuned to the camera. Sizes are in pixels of a
-/// 480-line picture.
+/// What a Security Camera's picture looks like, on the camera it's on (its
+/// actor class), on every TV tuned to it: the tape look (`look`, a screen
+/// effect, with its `noise` and `colour`), `label` at the top left, a blinking
+/// red dot and "REC" at the top right, the clock (running from `start`,
+/// "HH:MM:SS") and `date` at the bottom left, and a red warning, `text`,
+/// blinking at the bottom right. Sizes are in pixels of a 480-line picture.
 class CctvOverlay : public ps2::Actor {
 public:
+    /// The screen effect over the picture, a shader file in the assets; empty for none.
+    std::string look;
+    /// Snow in the picture, 0 to 1.
+    float noise = 0.45f;
+    /// 0 is black and white, 1 full colour.
+    float colour = 0.15f;
+    /// At the top left.
+    std::string label = "CAM 1";
+    /// Where the clock starts, "HH:MM:SS"; empty for no clock.
+    std::string start = "03:14:00";
+    /// Under the clock.
+    std::string date = "12-12-1999";
     /// The warning shown.
     std::string text = "MOTION";
     /// From one blink to the next.
     float blink_every = 0.8f;
 
     static void fields(ps2::Fields<CctvOverlay>& f) {
+        f.add("look", &CctvOverlay::look);
+        f.add("noise", &CctvOverlay::noise).clamp_min(0).clamp_max(1);
+        f.add("colour", &CctvOverlay::colour).clamp_min(0).clamp_max(1);
+        f.add("label", &CctvOverlay::label);
+        f.add("start", &CctvOverlay::start);
+        f.add("date", &CctvOverlay::date);
         f.add("text", &CctvOverlay::text);
         f.add("blink_every", &CctvOverlay::blink_every).units(ps2::Unit::Seconds).clamp_min(0.05);
     }
 
     void on_begin() override;
+    void on_tick(float dt) override;
+
+private:
+    /// The clock's text; none without a start.
+    ps2::Entity clock;
+    float seconds = 0.0f;
+    long showing = -1;
+
+    /// Writing in the camera's look, in `parent`.
+    ps2::Entity add_text(ps2::Entity parent, const std::string& name, const std::string& words);
+    void add_warning(ps2::Entity root);
 };

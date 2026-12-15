@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 26;
+pub const PS2_API_VERSION: u32 = 27;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -574,6 +574,14 @@ pub struct Ps2Api {
     /// [`ShowFlag`] as a number: 0 fog, 1 sky, 2 particles.
     pub screen_set_show_flag: extern "C" fn(Ctx, u32, bool),
     pub screen_show_flag: extern "C" fn(Ctx, u32) -> bool,
+    /// Camera, shader, weight.
+    pub screen_add_effect: extern "C" fn(Ctx, u64, Text, f32) -> bool,
+    /// Camera, shader.
+    pub screen_remove_effect: extern "C" fn(Ctx, u64, Text) -> bool,
+    /// Camera, shader, setting, value.
+    pub screen_set_effect_value: extern "C" fn(Ctx, u64, Text, Text, f32) -> bool,
+    /// Camera, shader, setting.
+    pub screen_effect_value: extern "C" fn(Ctx, u64, Text, Text) -> f32,
     /// 0 info, 1 warning, 2 error.
     pub log_write: extern "C" fn(Ctx, u32, Text),
     /// Direction, scale.
@@ -1181,6 +1189,18 @@ extern "C" fn api_screen_set_show_flag(ctx: Ctx, flag: u32, on: bool) {
 extern "C" fn api_screen_show_flag(ctx: Ctx, flag: u32) -> bool {
     ShowFlag::from_index(flag).is_some_and(|flag| with(ctx, |ctx| ctx.screen().show_flag(flag)))
 }
+extern "C" fn api_screen_add_effect(ctx: Ctx, camera: u64, shader: Text, weight: f32) -> bool {
+    with(ctx, |ctx| entity(camera).is_some_and(|c| ctx.screen().add_effect(c, text(shader), weight)))
+}
+extern "C" fn api_screen_remove_effect(ctx: Ctx, camera: u64, shader: Text) -> bool {
+    with(ctx, |ctx| entity(camera).is_some_and(|c| ctx.screen().remove_effect(c, text(shader))))
+}
+extern "C" fn api_screen_set_effect_value(ctx: Ctx, camera: u64, shader: Text, name: Text, value: f32) -> bool {
+    with(ctx, |ctx| entity(camera).is_some_and(|c| ctx.screen().set_effect_value(c, text(shader), text(name), value)))
+}
+extern "C" fn api_screen_effect_value(ctx: Ctx, camera: u64, shader: Text, name: Text) -> f32 {
+    with(ctx, |ctx| entity(camera).map_or(0.0, |c| ctx.screen().effect_value(c, text(shader), text(name))))
+}
 
 // log
 extern "C" fn api_log_write(ctx: Ctx, level: u32, message: Text) {
@@ -1443,6 +1463,10 @@ static API: Ps2Api = Ps2Api {
     screen_draw_mode: api_screen_draw_mode,
     screen_set_show_flag: api_screen_set_show_flag,
     screen_show_flag: api_screen_show_flag,
+    screen_add_effect: api_screen_add_effect,
+    screen_remove_effect: api_screen_remove_effect,
+    screen_set_effect_value: api_screen_set_effect_value,
+    screen_effect_value: api_screen_effect_value,
     log_write: api_log_write,
     motion_add_input: api_motion_add_input,
     motion_control_rotation: api_motion_control_rotation,
@@ -2433,6 +2457,30 @@ mod tests {
         assert!(!(API.screen_show_flag)(ctx, 0) && (API.screen_show_flag)(ctx, 1) && !(API.screen_show_flag)(ctx, 7));
         assert_eq!(*app.world().resource::<DrawMode>(), DrawMode::LightingOnly);
         assert!(!app.world().resource::<crate::render::draw_mode::ShowFlags>().fog);
+    }
+
+    #[test]
+    fn screen_effects_from_cpp() {
+        use crate::render::screen_effect::ScreenEffects;
+        let mut app = test_app(60.0);
+        let view = app.world_mut().spawn(Camera3d::default()).id();
+        let me = app.world_mut().spawn(Transform::default()).id();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let (v, shader, noise) = (view.to_bits(), c"Shaders/Tape.wgsl".as_ptr(), c"noise".as_ptr());
+        assert!((API.screen_add_effect)(ctx, v, shader, 0.5));
+        assert!(!(API.screen_add_effect)(ctx, me.to_bits(), shader, 1.0), "not a camera");
+        assert!(!(API.screen_add_effect)(ctx, 0, shader, 1.0), "no object");
+        assert!(!(API.screen_add_effect)(ctx, v, std::ptr::null(), 1.0), "no file");
+        assert!((API.screen_set_effect_value)(ctx, v, shader, noise, 0.25));
+        assert_eq!((API.screen_effect_value)(ctx, v, shader, noise), 0.25);
+        assert_eq!((API.screen_effect_value)(ctx, 0, shader, noise), 0.0);
+        let effects = actx.get::<ScreenEffects>(view).unwrap();
+        assert_eq!((effects.0[0].shader.as_str(), effects.0[0].weight), ("Shaders/Tape.wgsl", 0.5));
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!((API.screen_remove_effect)(ctx, v, shader));
+        assert!(!(API.screen_remove_effect)(ctx, v, shader));
+        assert!(!(API.screen_set_effect_value)(ctx, v, shader, noise, 1.0), "not on any more");
     }
 
     #[test]

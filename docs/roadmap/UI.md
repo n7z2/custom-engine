@@ -199,11 +199,37 @@ on a camera's picture are part of that picture and stay at its size. Built in pa
 - [x] Manual page "Widgets" rewritten for code (rule 8); every function in C++ in the
       same commit (rule 11) (item 16 part 5)
 ## 5. Screen effects (post-process materials)
-- [ ] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's
-      picture (Unreal: post-process material)
+### Roadmap item 20 in parts (planned 2026-12-15)
+Each part builds, passes the tests and leaves the Apartment and editor working.
+- [x] **Part 1: screen effects from code.** (done 2026-12-15) A game's `.wgsl` file (its `assets/`)
+      with a `Settings` struct (its named settings, a default after `// =`), run
+      over a camera's picture after tonemapping, in the order added, mixed in by a
+      weight: `screen.add_effect(camera, shader, weight)`, `remove_effect`,
+      `set_effect_value`, `effect_value` (Unreal `UCameraComponent::AddOrUpdateBlendable`,
+      `RemoveBlendable`, `UMaterialInstanceDynamic::SetScalarParameterValue` /
+      `GetScalarParameterValue`), on the player's view or a placed camera, in Rust
+      and C++. The Apartment's Storage Camera gets its tape look from its own
+      `Shaders/VHS.wgsl` through CctvOverlay, which also writes the label, REC,
+      clock and date (the level's camera `vhs` setting off).
+- [ ] Part 2: Details: a camera's Post Process Materials (a shader asset picker, the
+      weight, its settings with their `///` tooltips), saved in the level and shown
+      in the editor; a Shader asset kind for class fields.
+- [ ] Part 3: Post Process Volume: a box in the level whose effects work while the
+      view is inside it (blend distance, priority, unbound).
+- [ ] Part 4: hot reload: a changed shader file seen without restarting. (Started in
+      part 1: a shader's settings are read again on its Modified event; still
+      needs Bevy's file watcher on.)
+- [ ] Part 5: vector settings (`vec2` to `vec4`, colours) set from code and Details
+      (Unreal `SetVectorParameterValue`).
+- [ ] Part 6: `render/vhs.rs`, cameras' `vhs` setting, `screen.set_vhs` and Details'
+      VHS section removed (the Apartment stopped using them in part 1).
+- [x] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's
+      picture (Unreal: post-process material) (item 20 part 1)
 - [ ] Put one on the player's view, on a placed camera, or on everything inside a box
-      in the level (Unreal: Post Process Volume)
-- [ ] Settings changed from Details and from code: `ctx.set_effect_value(...)`
+      in the level (Unreal: Post Process Volume) (from code on a camera: part 1;
+      the box: part 3)
+- [ ] Settings changed from Details and from code (from code:
+      `screen.set_effect_value`, part 1; Details: part 2)
 - [ ] Hot reload: change the shader file, see it without restarting
 ## 6. The VHS look out of the engine
 - [x] The crosshair and "[E] Open" are the Apartment's own (its `Hands` class)

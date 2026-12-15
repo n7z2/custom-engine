@@ -19,6 +19,7 @@ use crate::{
     player::{InputMode, PlayerCamera, PlayerController, PlayerInput, VIEW_PITCH_LIMIT},
     render::{
         draw_mode::{DrawMode, ShowFlag, ShowFlags},
+        screen_effect,
         vhs::{Vhs, VhsLook},
     },
     nav::{self, MoveResult},
@@ -76,7 +77,8 @@ groups! {
     /// Lights: a spot light added to an object, and any light's settings, like
     /// Unreal's `USpotLightComponent` and `ULightComponent` setters.
     light -> LightGroup;
-    /// How the picture is drawn, like Unreal's view modes and show flags.
+    /// How the picture is drawn, and screen effects over a camera's picture,
+    /// like Unreal's view modes, show flags and post-process materials.
     screen -> ScreenGroup;
     /// Messages in the log with the actor's name, like Unreal's `UE_LOG`.
     log -> LogGroup;
@@ -947,6 +949,40 @@ impl ScreenGroup<'_, '_> {
     /// Whether fog, the sky or particles are drawn now.
     pub fn show_flag(self, flag: ShowFlag) -> bool {
         self.ctx.ecs.get_resource::<ShowFlags>().copied().unwrap_or_default().get(flag)
+    }
+
+    /// Runs `shader` (a `.wgsl` file in the game's `assets/`, such as
+    /// `"Shaders/Grey.wgsl"`) over the picture of `camera`: the player's view
+    /// (`ctx.camera().object()`) or a Camera placed in the level. It runs after
+    /// the effects already on it; if it's on already, only its weight changes.
+    /// `weight` from 0 (off) to 1 (all of the effect's picture) mixes it over
+    /// the picture before it. It stays until [`ScreenGroup::remove_effect`] or
+    /// play stops. False if `camera` isn't a camera. Unreal:
+    /// `UCameraComponent::AddOrUpdateBlendable` with a post-process material.
+    pub fn add_effect(self, camera: Entity, shader: &str, weight: f32) -> bool {
+        screen_effect::add_effect(self.ctx.ecs, camera, shader, weight)
+    }
+
+    /// Takes `shader` off `camera`'s picture; false if it wasn't on. Unreal:
+    /// `UCameraComponent::RemoveBlendable`.
+    pub fn remove_effect(self, camera: Entity, shader: &str) -> bool {
+        screen_effect::remove_effect(self.ctx.ecs, camera, shader)
+    }
+
+    /// Sets the setting `name` (an `f32` in the shader's `Settings` struct) of
+    /// the effect `shader` on `camera`; the others keep the shader's defaults.
+    /// False if that effect isn't on `camera`, or (once the shader is loaded)
+    /// it has no such setting, which is also logged. Unreal:
+    /// `UMaterialInstanceDynamic::SetScalarParameterValue`.
+    pub fn set_effect_value(self, camera: Entity, shader: &str, name: &str, value: f32) -> bool {
+        screen_effect::set_effect_value(self.ctx.ecs, camera, shader, name, value)
+    }
+
+    /// The setting `name` of the effect `shader` on `camera`: as set, else the
+    /// shader's default once it's loaded, else 0 (also if the effect isn't
+    /// on). Unreal: `UMaterialInstanceDynamic::GetScalarParameterValue`.
+    pub fn effect_value(self, camera: Entity, shader: &str, name: &str) -> f32 {
+        screen_effect::effect_value(self.ctx.ecs, camera, shader, name)
     }
 
     /// Puts a VHS look on what the player sees, or takes it off with `None`,

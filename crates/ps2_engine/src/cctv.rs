@@ -3,7 +3,9 @@
 //!
 //! Each Camera object gets a child `Lens` that renders the scene into a small
 //! image. A lens only renders while some screen shows it. Game code can draw
-//! widgets over its picture (`widgets.create_on_camera`).
+//! widgets over its picture (`widgets.create_on_camera`) and run screen
+//! effects over it (`screen.add_effect`, kept on the Camera object and passed
+//! to its lens).
 
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
@@ -20,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     level::{LevelObject, ObjectKind},
     render::{
+        screen_effect::ScreenEffects,
         sky::SKY_LAYER,
         vhs::{Vhs, VhsLook},
         Ps2Environment, Ps2Material,
@@ -30,7 +33,10 @@ pub struct CctvPlugin;
 
 impl Plugin for CctvPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, (build_lenses, show_feeds).chain().before(TransformSystem::TransformPropagate));
+        app.add_systems(
+            PostUpdate,
+            (build_lenses, show_feeds, pass_effects_to_lenses).chain().before(TransformSystem::TransformPropagate),
+        );
     }
 }
 
@@ -180,6 +186,26 @@ fn show_feeds(
     }
 }
 
+/// A Camera object's screen effects go on its lens, which draws its picture
+/// (also a lens built again).
+fn pass_effects_to_lenses(
+    mut commands: Commands,
+    lenses: Query<(Entity, &ChildOf, Option<&ScreenEffects>), With<Lens>>,
+    objects: Query<Ref<ScreenEffects>, Without<Lens>>,
+) {
+    for (lens, parent, has) in &lenses {
+        match objects.get(parent.parent()) {
+            Ok(effects) if has.is_none() || effects.is_changed() => {
+                commands.entity(lens).insert((*effects).clone());
+            }
+            Err(_) if has.is_some() => {
+                commands.entity(lens).remove::<ScreenEffects>();
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +253,40 @@ mod tests {
         let cameras: Vec<_> = cameras.iter(app.world()).collect();
         assert_eq!(cameras.len(), 1);
         assert!(!cameras[0].is_active);
+    }
+
+    #[test]
+    fn a_cameras_screen_effects_go_on_its_lens() {
+        use crate::{actor::ActorContext, testing::stop};
+        let mut app = test_app_with(60.0, CctvPlugin);
+        let cam = spawn_object(app.world_mut(), &object("Cam", ObjectKind::Camera(SecurityCamera::default())));
+        app.update();
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: cam };
+        assert!(ctx.screen().add_effect(cam, "Shaders/Tape.wgsl", 1.0));
+        app.update();
+        let lens_effects = |app: &mut App| {
+            let mut lenses = app.world_mut().query_filtered::<Option<&ScreenEffects>, With<Lens>>();
+            lenses.single(app.world()).unwrap().map(|e| e.0.iter().map(|e| e.shader.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(lens_effects(&mut app).unwrap(), ["Shaders/Tape.wgsl"]);
+
+        // A lens built again (other settings) gets them too.
+        let wider = SecurityCamera { fov: 90.0, ..default() };
+        app.world_mut().get_mut::<LevelObject>(cam).unwrap().0 = ObjectKind::Camera(wider);
+        app.update();
+        app.update();
+        assert_eq!(lens_effects(&mut app).unwrap(), ["Shaders/Tape.wgsl"]);
+
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: cam };
+        assert!(ctx.screen().set_effect_value(cam, "Shaders/Tape.wgsl", "noise", 0.5));
+        app.update();
+        let mut lenses = app.world_mut().query_filtered::<&ScreenEffects, With<Lens>>();
+        assert_eq!(lenses.single(app.world()).unwrap().0[0].value("noise"), Some(0.5), "changes follow");
+
+        stop(&mut app);
+        app.update();
+        let mut with_effects = app.world_mut().query_filtered::<(), With<ScreenEffects>>();
+        assert_eq!(with_effects.iter(app.world()).count(), 0, "gone when play stops, from the lens too");
     }
 
     #[test]

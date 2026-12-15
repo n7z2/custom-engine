@@ -1126,7 +1126,8 @@ public:
     float cone_angle(Entity of) const { return api().light_cone_angle(ctx(), of.bits()); }
 };
 
-/// `screen`: how the picture is drawn. Unreal: view modes, show flags.
+/// `screen`: how the picture is drawn, and screen effects over a camera's
+/// picture. Unreal: view modes, show flags, post-process materials.
 class ScreenGroup : public detail::Group {
 public:
     using Group::Group;
@@ -1136,6 +1137,31 @@ public:
     /// Whether fog, the sky or particles are drawn, until play stops.
     void set_show_flag(ShowFlag flag, bool on) { api().screen_set_show_flag(ctx(), static_cast<uint32_t>(flag), on); }
     bool show_flag(ShowFlag flag) const { return api().screen_show_flag(ctx(), static_cast<uint32_t>(flag)); }
+    /// Runs `shader` (a .wgsl file in the game's assets, "Shaders/Grey.wgsl")
+    /// over the picture of `camera`: the player's view (camera.object()) or a
+    /// Camera placed in the level, after the effects already on it; if it's on
+    /// already, only its weight changes. `weight` 0 (off) to 1 mixes it over
+    /// the picture before it. Until remove_effect or play stops. False if
+    /// `camera` isn't a camera. Unreal: UCameraComponent::AddOrUpdateBlendable.
+    bool add_effect(Entity camera, const std::string& shader, float weight = 1.0f) {
+        return api().screen_add_effect(ctx(), camera.bits(), shader.c_str(), weight);
+    }
+    /// False if it wasn't on. Unreal: UCameraComponent::RemoveBlendable.
+    bool remove_effect(Entity camera, const std::string& shader) {
+        return api().screen_remove_effect(ctx(), camera.bits(), shader.c_str());
+    }
+    /// Sets `name`, an f32 in the shader's Settings struct; the others keep
+    /// the shader's defaults. False if the effect isn't on `camera` or (once
+    /// the shader is loaded) has no such setting. Unreal:
+    /// UMaterialInstanceDynamic::SetScalarParameterValue.
+    bool set_effect_value(Entity camera, const std::string& shader, const std::string& name, float value) {
+        return api().screen_set_effect_value(ctx(), camera.bits(), shader.c_str(), name.c_str(), value);
+    }
+    /// As set, else the shader's default once loaded, else 0. Unreal:
+    /// UMaterialInstanceDynamic::GetScalarParameterValue.
+    float effect_value(Entity camera, const std::string& shader, const std::string& name) const {
+        return api().screen_effect_value(ctx(), camera.bits(), shader.c_str(), name.c_str());
+    }
 };
 
 /// `log`: messages in the log, after the actor's name. Unreal: UE_LOG.

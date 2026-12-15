@@ -456,22 +456,68 @@ fn notice_writes_itself_on_its_panel() {
 }
 
 #[test]
-fn cctv_overlay_blinks_over_its_cameras_picture() {
+fn cctv_overlay_gives_its_camera_the_tape_look_and_writing() {
     use ps2_engine::{
-        cctv::{CctvPlugin, SecurityCamera},
+        cctv::{CctvPlugin, Lens, SecurityCamera},
         widget::{CameraRoot, Change, WidgetPlugin},
     };
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin, CctvPlugin));
+    let fields = [
+        ("text", "\"INTRUDER\""),
+        ("look", "\"Shaders/VHS.wgsl\""),
+        ("noise", "0.3"),
+        ("label", "\"CAM 9\""),
+        ("start", "\"23:59:59\""),
+        ("date", "\"01-01-2000\""),
+    ];
     let camera = LevelObjectData::new("Cam", Transform::from_xyz(0.0, 2.0, 0.0), ObjectKind::Camera(SecurityCamera::default()))
-        .with_actor(actor("CctvOverlay", &[("text", "\"INTRUDER\"")]));
+        .with_actor(actor("CctvOverlay", &fields));
     let camera = spawn_object(app.world_mut(), &camera);
     run(&mut app, 0.2);
     let (warning, _) = element(&mut app, "Warning").expect("the overlay makes its widget");
     assert_eq!(app.world().get::<CameraRoot>(root_of(&app, warning)), Some(&CameraRoot(camera)));
     assert_eq!(text_of(&mut app, "WarningText"), "INTRUDER");
     assert_eq!(animations_of(&app, warning), [Change::Blink { every: 0.8, shown: 0.6 }]);
+    assert_eq!(text_of(&mut app, "Label"), "CAM 9");
+    assert_eq!(text_of(&mut app, "RecText"), "REC");
+    let (dot, _) = element(&mut app, "RecDot").unwrap();
+    assert_eq!(animations_of(&app, dot), [Change::Blink { every: 1.0, shown: 0.6 }], "the red dot blinks");
+    assert_eq!(text_of(&mut app, "Clock"), "23:59:59");
+    assert_eq!(text_of(&mut app, "Date"), "01-01-2000");
+    run(&mut app, 1.0);
+    assert_eq!(text_of(&mut app, "Clock"), "00:00:00", "the clock runs, round midnight");
+
+    // The tape look is a screen effect on the camera, passed to its lens.
+    let effects = app.world().get::<ScreenEffects>(camera).expect("the look is on the camera").clone();
+    let look = effects.get("Shaders/VHS.wgsl").expect("its shader");
+    assert_eq!(look.weight, 1.0);
+    assert_eq!((look.value("noise"), look.value("colour")), (Some(0.3), Some(0.15)), "its fields, set from code");
+    let mut lenses = app.world_mut().query_filtered::<&ScreenEffects, With<Lens>>();
+    assert_eq!(lenses.single(app.world()).unwrap(), &effects);
+
     stop(&mut app);
     assert!(element(&mut app, "Warning").is_none(), "gone on stop");
+    assert!(app.world().get::<ScreenEffects>(camera).is_none(), "the look too");
+
+    // Without a look or start: no effect, no clock.
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin, CctvPlugin));
+    let plain = LevelObjectData::new("Cam", Transform::IDENTITY, ObjectKind::Camera(SecurityCamera::default()))
+        .with_actor(actor("CctvOverlay", &[("start", "\"\"")]));
+    let plain = spawn_object(app.world_mut(), &plain);
+    run(&mut app, 0.2);
+    assert!(app.world().get::<ScreenEffects>(plain).is_none());
+    assert!(element(&mut app, "Clock").is_none() && element(&mut app, "Label").is_some());
+}
+
+#[test]
+fn the_apartments_tape_look_has_the_settings_its_classes_set() {
+    use ps2_engine::render::screen_effect::read_settings;
+    let source = std::fs::read_to_string(asset_root().join("Shaders/VHS.wgsl")).unwrap();
+    let settings = read_settings(&source).unwrap();
+    let names: Vec<&str> = settings.settings.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["scanlines", "noise", "bleed", "wobble", "tracking", "colour"]);
+    assert!(settings.settings.iter().all(|s| s.numbers == 1 && !s.tooltip.is_empty()));
+    assert_eq!(settings.get("colour").unwrap().default[0], 0.15);
 }
 
 #[test]

@@ -5,6 +5,79 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 77, screen effects from code (item 20 part 1)
+
+**Done** (engine render + C API, the Apartment)
+- Item 20 split in 6 parts in [Widgets](roadmap/UI.md) 5; part 1 done.
+- Engine `render/screen_effect.rs` (`ScreenEffectPlugin`): a game's `.wgsl`
+  (imports `ps2::screen_effect`: `screen_colour`, `screen_texture`,
+  `screen_sampler`, `screen_info` with size, time, delta; its `struct Settings`
+  at binding 3, `// = default`, `///` tooltips; entry `fragment`) run over a
+  camera's picture after tonemapping, before widgets, in the order added, mixed
+  by a weight (below 1: the picture copied, the effect blended over it). Kept
+  as `ScreenEffects` on the camera, or on a placed Camera and passed to its lens
+  (`cctv.rs`); settings read from the loaded shader, and again on its
+  Modified event (part 4's hot reload started here; it needs Bevy's file
+  watcher, which isn't on yet); taken off when play stops. Only 3D cameras
+  (and placed Cameras) take effects; a 2D or screen camera gives false.
+- `screen.add_effect(camera, shader, weight)`, `remove_effect`,
+  `set_effect_value`, `effect_value` (Unreal `AddOrUpdateBlendable`,
+  `RemoveBlendable`, MID `Set/GetScalarParameterValue`) in Rust, the C API and
+  `actor.hpp` (`PS2_API_VERSION` 27). Six lines in DOCS_TODO.md.
+- Apartment: `assets/Shaders/VHS.wgsl` (the tape look as game code);
+  CctvOverlay gains `look`, `noise`, `colour`, `label`, `start`, `date` and
+  writes the label, blinking REC, running clock and date itself; the Storage
+  Camera's engine `vhs` is off (None) and its CctvOverlay has the look.
+- Tests: engine (settings read with offsets / defaults / tooltips / errors,
+  packing, add / update / remove, shaders read when loaded and changed, only
+  cameras, C API, effects passed to a lens and gone on Stop); test_level
+  (CctvOverlay look, writing, clock round midnight, gone on stop; VHS.wgsl's
+  settings).
+
+**Checked by eye**: `screenshots/item20p1-cctv-vhs.png` (game, a temporary
+level copy with the player at the CCTV monitor, removed afterwards): the
+Storage Camera's picture grey, grainy, with scanlines, as the engine's old
+look (`item16p3-tv-scale1.png`), "CAM 2  STORAGE", REC, 03:14:03 running,
+the date and MOTION from the game. `item20p1-cctv-vhs-weight05.png` (a
+temporary weight 0.5, reverted): half the clean picture mixed back in.
+
+**After review**: `///` lines on `ScreenEffects::get_mut` and
+`EffectSettings::get`; effects only on 3D cameras (test with a 2D one); the
+hot-reload start noted here and under part 4 in UI.md.
+
+**Unverified**: no test compiles the WGSL (no GPU in tests; seen working
+in the shots only); the effect on the player's view (same code path, not
+shot); in the editor (not playing) the CCTV TV now shows a clean picture
+without writing until part 2 gives cameras effects in Details; the C++ only
+built with MSVC.
+
+**Next**: item 20 part 2 (Details: a camera's Post Process Materials, a
+Shader asset kind for class fields such as CctvOverlay's `look`).
+
+---
+
+## 2026-12-15: Session 76, item 19 part 9 skipped by rule 15; item 19 done
+
+**Done** (docs only)
+- Part 9 ("Show only modified" and favourites in Details) is only extras that
+  rule 15 names ("favourites, 'show only modified'"), and the rule says a part
+  that is only extras is skipped with a line each under "Later" in EDITOR.md.
+  So no code: EDITOR.md gets a "Later" section at its end with the two lines
+  (Show Only Modified Properties; favourites kept per user in `.editor/`),
+  part 9 marked skipped, the section 4 checklist line moved there.
+- Parts 1 to 8 (5, 7 and 8 with their a / b halves) were all done, so roadmap
+  item 19 is ticked in ROADMAP.md.
+
+**Checked by eye**: nothing (nothing on screen changed).
+
+**Unverified**: nothing new; the full build and tests were run on the
+unchanged code with the Windows `cargo.exe`.
+
+**Next**: the next unticked item in ROADMAP.md. If the user wants the two
+Details extras now, they're the "Later" lines in EDITOR.md.
+
+---
+
 ## 2026-12-15: Session 75, Details: tooltips from comments, field kinds by a derive, display names (item 19 part 8b; part 8 done)
 
 **Done** (two new engine crates, engine, C API, C++, editor, the Apartment)

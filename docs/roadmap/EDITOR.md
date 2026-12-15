@@ -951,7 +951,10 @@ it, as far as we know it (where unsure, it says so):
      from a macro or inside `#if` isn't seen; a base class's field gets no
      comment; `fields` written in a `.cpp` only finds fields named as their
      members). No `DisplayName` from the derive (it's in `fields`).
-9. [ ] **"Show only modified"** filter and **favourites** (a star; favourites on top).
+9. [x] **"Show only modified"** filter and **favourites** (a star; favourites on top).
+   Skipped by rule 15 (session 76): both are extras the rule names, and a part
+   that is only extras is skipped; each is a line under "Later" at the end of
+   this file, built when a game needs it.
 - [x] Sections, name, sound picker, fields of game classes
 - [x] Material: texture, tint, tiling, glow
 - [x] Reset any value to its default
@@ -978,7 +981,6 @@ it, as far as we know it (where unsure, it says so):
       code: tooltips, units, limits, edit conditions, asset kinds; 8b, tooltips
       read from the `///` comments by the header tool and `#[derive(ClassFields)]`,
       Rust field kinds by that derive, names shown as Unreal's)
-- [ ] "Show only modified" filter, favourite settings on top (star)
 - [ ] Remember which sections are folded
 - [ ] A component list at the top, as Unreal's, once objects have components
       ([Object settings](OBJECTS.md) 6)
@@ -1134,3 +1136,13 @@ What there is: Play and Stop; the level goes back as it was on Stop.
       width (without `--window`, at a display scale of 1.5, the picture is 1.5 times
       the editor's size with the editor in its top-left corner, probably the same
       cause). The mirror should follow the window's size (found in item 16 part 2)
+
+## Later
+Extras left out by rule 15 (Unreal-like, core first), one line each, built when
+a game needs them:
+- [ ] Details: **Show Only Modified Properties** (Unreal's Details settings
+      dropdown: only fields that differ from their default, a section's title
+      only where something shows) (was roadmap item 19 part 9)
+- [ ] Details: **favourites** (right-click a row, Add to Favorites / Remove from
+      Favorites; a Favorites section at the top; kept per user in `.editor/`, not
+      in the level) (was roadmap item 19 part 9)

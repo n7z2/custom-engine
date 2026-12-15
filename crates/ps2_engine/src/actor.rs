@@ -48,7 +48,10 @@ pub use group::LogLevel;
 use crate::{
     nav::MoveEnd,
     level::{apply_object, object_data, LevelObject, LevelObjectData},
-    render::vhs::Vhs,
+    render::{
+        screen_effect::{ScreenEffects, ScreenEffectsFromPlay},
+        vhs::Vhs,
+    },
     shadows::BlobShadow,
     EngineMode,
 };
@@ -98,6 +101,7 @@ impl Plugin for ActorPlugin {
                     revive_destroyed.in_set(StopSet::Revive),
                     restore_level.in_set(StopSet::Restore),
                     remove_play_vhs.in_set(StopSet::Cleanup),
+                    remove_play_effects.in_set(StopSet::Cleanup),
                 ),
             );
     }
@@ -118,6 +122,13 @@ fn start_play_clock(mut commands: Commands, time: Res<Time>) {
 fn remove_play_vhs(mut commands: Commands, views: Query<Entity, With<VhsFromPlay>>) {
     for view in &views {
         commands.entity(view).remove::<(Vhs, VhsFromPlay)>();
+    }
+}
+
+/// Screen effects game code put on cameras go when play stops.
+fn remove_play_effects(mut commands: Commands, cameras: Query<Entity, With<ScreenEffectsFromPlay>>) {
+    for camera in &cameras {
+        commands.entity(camera).remove::<(ScreenEffects, ScreenEffectsFromPlay)>();
     }
 }
 
