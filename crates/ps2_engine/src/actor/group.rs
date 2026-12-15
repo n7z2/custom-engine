@@ -14,7 +14,7 @@ use bevy::{ecs::component::Mutable, prelude::*};
 use super::{Actor, ActorContext, ActorCreated, ActorData, ActorRegistry, SpawnedInPlay, VhsFromPlay};
 use crate::{
     character::{Character, Pawn},
-    level::{clean_tags, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
+    level::{clean_tag, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
     input_actions::{ActionState, InputActions, InputKey},
     player::{InputMode, PlayerCamera, PlayerController, PlayerInput, VIEW_PITCH_LIMIT},
     render::{
@@ -875,25 +875,32 @@ impl TagsGroup<'_, '_> {
     }
 
     /// Gives the object a tag until play stops: a door can be tagged `Open`
-    /// while it is. Nothing if it has it. Unreal: `Tags.AddUnique`.
+    /// while it is. Nothing if it has it (or the tag is empty). Its other tags
+    /// stay as they are. Unreal: `Tags.AddUnique`.
     pub fn add(self, of: Entity, tag: &str) {
+        let tag = clean_tag(tag);
         let mut tags = self.ctx.tags().all(of);
+        if tag.is_empty() || tags.iter().any(|t| t == tag) {
+            return;
+        }
         tags.push(tag.to_owned());
         self.ctx.set_tags(of, tags);
     }
 
     /// Takes a tag off the object until play stops; only that exact tag, not
-    /// those under it. Unreal: `Tags.Remove`.
+    /// those under it. Its other tags stay as they are. Unreal: `Tags.Remove`.
     pub fn remove(self, of: Entity, tag: &str) {
+        let tag = clean_tag(tag);
         let mut tags = self.ctx.tags().all(of);
-        tags.retain(|t| t != tag.trim());
+        tags.retain(|t| t != tag);
         self.ctx.set_tags(of, tags);
     }
 }
 
 impl ActorContext<'_> {
+    /// Sets the object's tags as given (no cleaning: an empty or repeated tag
+    /// from its Details stays where it is).
     fn set_tags(&mut self, entity: Entity, tags: Vec<String>) {
-        let tags = clean_tags(&tags);
         let Ok(mut object) = self.ecs.get_entity_mut(entity) else { return };
         if tags.is_empty() {
             object.remove::<Tags>();

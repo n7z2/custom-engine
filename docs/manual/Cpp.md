@@ -143,7 +143,7 @@ logged); don't call them from the constructor.
 | `world.despawn(e)` | removes an object until Play stops |
 | `world.first_with_tag("Candle")`, `world.all_with_tag("Candle")` | the first object with the tag, or all of them (`std::vector<ps2::Entity>`), in the Outliner's order |
 | `tags.has(e, "Item.Key")` | it has the tag, or one under it (`Item.Key.Red`) |
-| `tags.count(e)`, `tags.at(e, i)`, `tags.all(e)` | its tags, one at a time or as a `std::vector<std::string>` |
+| `tags.count(e)`, `tags.at(e, i)`, `tags.all(e)` | its tags, one at a time or as a `std::vector<std::string>`; `at` past the end gives `""`, as does a tag left empty in Details, so count tells them apart |
 | `tags.add(e, "Open")`, `tags.remove(e, "Open")` | changes its tags until Play stops |
 | `physics.cast_ray(start, end)`, `physics.cast_ray(start, end, {a, b})` | the first solid thing on the line, leaving out this actor (and `a`, `b`): `std::optional<ps2::Hit>`. What the player looks at: from `camera.view_point()` along its `forward()` |
 | `physics.overlap_box(center, half_size)`, `physics.overlap_box(center, half_size, rotation, {a, b})` | the solid objects in a box, nearest first, leaving out this actor (and `a`, `b`) |

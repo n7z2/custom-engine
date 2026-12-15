@@ -174,6 +174,23 @@ pub fn row<T: Serialize + DeserializeOwned + Clone + PartialEq>(
     editable: bool,
 ) -> Option<T> {
     let id = ui.id().with(("details row", name));
+    row_with_id(ui, id, name, rect, value, default, editable, true)
+}
+
+/// [`row`] with its own `id` (rows of one name in one grid: an array's
+/// `Index [ 0 ]`). `in_section`: whether it takes part in its section's Copy
+/// All and Paste All (an array's element doesn't: its array does, whole).
+#[allow(clippy::too_many_arguments)]
+pub fn row_with_id<T: Serialize + DeserializeOwned + Clone + PartialEq>(
+    ui: &egui::Ui,
+    id: egui::Id,
+    name: &str,
+    rect: egui::Rect,
+    value: &T,
+    default: Option<&T>,
+    editable: bool,
+    in_section: bool,
+) -> Option<T> {
     let ctx = ui.ctx().clone();
     let text = value_text(value);
     let (doing, clipboard, line, check) = with(&ctx, |s| {
@@ -181,8 +198,10 @@ pub fn row<T: Serialize + DeserializeOwned + Clone + PartialEq>(
             s.chosen = Some((id, action));
         }
         let check = s.paste_check.take();
-        s.rows.push((name.to_owned(), text.clone()));
-        let line = s.pasting.as_mut().filter(|_| editable).and_then(|lines| {
+        if in_section {
+            s.rows.push((name.to_owned(), text.clone()));
+        }
+        let line = s.pasting.as_mut().filter(|_| editable && in_section).and_then(|lines| {
             let at = lines.iter().position(|(n, _)| n == name)?;
             Some(lines.remove(at).1)
         });

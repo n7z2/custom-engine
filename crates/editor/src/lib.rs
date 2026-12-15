@@ -15,6 +15,7 @@
 //! bar along the bottom (`status_bar`) and toasts above its right end (`toast`). A game's widgets are made by its code
 //! (`widgets.create_on_screen`...), as UMG widgets built in C++.
 
+mod array_field;
 mod asset_picker;
 mod autosave;
 mod camera;
@@ -101,6 +102,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                     autosave::ui_recover,
                     object_picker::end_eyedropper,
                     colour_picker::end_colour_picker,
+                    array_field::end_array_menus,
                     menu::note_open_menus,
                 )
                     .chain()

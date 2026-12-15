@@ -975,7 +975,8 @@ public:
     /// Unreal: ActorHasTag.
     bool has(Entity of, const std::string& tag) const { return api().tags_has(ctx(), of.bits(), tag.c_str()); }
     uint32_t count(Entity of) const { return api().tags_count(ctx(), of.bits()); }
-    /// Tag number `index`, from 0 to count - 1; empty if there's none.
+    /// Tag number `index`, from 0 to count - 1; empty if there's none. A tag
+    /// left empty in Details is "" too: only `count` tells them apart.
     std::string at(Entity of, uint32_t index) const {
         std::string tag(64, '\0');
         uint32_t length = api().tags_at(ctx(), of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));

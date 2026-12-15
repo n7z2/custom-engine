@@ -28,7 +28,9 @@
 //!   until a click, and `--details-eyedropper "tv_camera"` turns on that object
 //!   picker's eyedropper (Pick Actor from scene); `--details-colour
 //!   "light_colour"` opens the colour picker of that colour row (`material_colour`,
-//!   `sky_above`, `particles_first`, `world_fog`..., the ids in `details`).
+//!   `sky_above`, `particles_first`, `world_fog`..., the ids in `details`);
+//!   `--details-element-menu "tags,1"` opens the dropdown (Insert, Delete,
+//!   Duplicate) of that array's element (`array_field`).
 //!   `--hover X,Y`
 //!   puts the mouse there in the window (logical pixels, from frame 60), to see
 //!   what hovering shows (a tooltip: take the picture at `--frames 150`).
@@ -179,6 +181,7 @@ struct AutoScreenshot {
     details_picker: Option<String>,
     details_eyedropper: Option<String>,
     details_colour: Option<String>,
+    details_element_menu: Option<String>,
     hover: Option<Vec2>,
 }
 
@@ -210,6 +213,7 @@ impl AutoScreenshot {
             details_picker: value_after("--details-picker"),
             details_eyedropper: value_after("--details-eyedropper"),
             details_colour: value_after("--details-colour"),
+            details_element_menu: value_after("--details-element-menu"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -297,6 +301,13 @@ fn auto_screenshot(
         }
         if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.details_colour) {
             crate::colour_picker::open_of(ctx, id);
+        }
+        let element = auto.details_element_menu.as_deref().and_then(|v| v.split_once(','));
+        if let (Some(ctx), Some((array, index))) = (contexts.try_ctx_mut(), element) {
+            match index.trim().parse() {
+                Ok(index) => crate::array_field::open_element_menu_of(ctx, array.trim(), index),
+                Err(_) => warn!("--details-element-menu wants an array and an index: \"tags,1\""),
+            }
         }
         let tabs = |names: &Option<String>| {
             let names: Vec<String> = names.iter().flat_map(|n| n.split(',')).map(str::to_owned).collect();

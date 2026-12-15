@@ -9,13 +9,14 @@ use bevy::{ecs::world::CommandQueue, prelude::*};
 use bevy_egui::egui;
 use ps2_engine::{
     anim::SkeletonBakeJob,
-    level::{apply_object, clean_tags, object_data, BlobShadowData, EnvironmentData},
+    level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
     prelude::*,
 };
 use ron::{Number, Value};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
+    array_field::{self, Array},
     asset_picker::{asset_picker, Choice, Library},
     colour_picker,
     object_picker::{object_picker, Candidate, ObjectChoice, PickerScene},
@@ -168,7 +169,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             panel.physics(object, &mut commands);
             panel.collision_volume(object);
             panel.rendering(object);
-            panel.tags(object);
+            panel.tags(object, entity);
             panel.class(object, world.resource::<ActorRegistry>(), &mut commands);
             panel.animation(object, world, entity, &mut commands);
             if panel.shown == 0 {
@@ -335,7 +336,7 @@ pub(crate) fn field_row<T: Clone + PartialEq + Serialize + DeserializeOwned>(
 
 /// Where a right-click opens a row's menu: its cells, out to the panel's right
 /// edge, as tall as a widget.
-fn row_rect(ui: &egui::Ui, cells: egui::Rect) -> egui::Rect {
+pub(crate) fn row_rect(ui: &egui::Ui, cells: egui::Rect) -> egui::Rect {
     let tall = (ui.spacing().interact_size.y - cells.height()).max(0.0) / 2.0;
     egui::Rect::from_x_y_ranges(cells.left()..=ui.clip_rect().right().max(cells.right()), cells.y_range()).expand2(egui::vec2(0.0, tall))
 }
@@ -1260,38 +1261,18 @@ impl Panel<'_, '_> {
         });
     }
 
-    fn tags(&mut self, object: &mut LevelObjectData) {
-        self.section("Tags", "tag group label find pickup door", |ui, _| {
-            let mut remove = None;
-            ui.horizontal_wrapped(|ui| {
-                for (i, tag) in object.tags.iter().enumerate() {
-                    let chip = egui::Button::new(egui::RichText::new(format!("{tag}  {}", icons::X)).size(12.0));
-                    if ui.add(chip).on_hover_text("Take this tag off").clicked() {
-                        remove = Some(i);
-                    }
-                }
-                if object.tags.is_empty() {
-                    ui.weak("No tags");
-                }
+    /// Unreal's Tags: an array of words (`array_field`).
+    fn tags(&mut self, object: &mut LevelObjectData, entity: Entity) {
+        self.section("Tags", "tag group label find pickup door array", |ui, _| {
+            grid(ui, "tags", |ui| {
+                let hint = "What game code finds it by (tags.has, world.all_with_tag). \
+                            Item.Key matches Item.Key.Red too";
+                let of = egui::Id::new(entity);
+                let tags = Array { id: "tags", of, label: "Tags", hint, default: &[], new: String::new() };
+                array_field::array(ui, tags, &mut object.tags, |ui, id, tag| {
+                    array_field::text(ui, id, tag, |typed| clean_tag(typed).to_owned());
+                });
             });
-            if let Some(i) = remove {
-                object.tags.remove(i);
-            }
-            let id = egui::Id::new("details new tag");
-            let mut text: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
-            let field = egui::TextEdit::singleline(&mut text)
-                .hint_text("Add: Door, Pickup, Item.Key.Red")
-                .desired_width(f32::INFINITY);
-            let hint = "What game code finds it by (tags.has, world.all_with_tag). Enter adds it. \
-                        Item.Key matches Item.Key.Red too";
-            let field = ui.add(field).on_hover_text(hint);
-            if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                let typed = text.split([',', ' ']).map(String::from);
-                object.tags = clean_tags(&object.tags.iter().cloned().chain(typed).collect::<Vec<_>>());
-                text.clear();
-                field.request_focus();
-            }
-            ui.data_mut(|d| d.insert_temp(id, text));
         });
     }
 
@@ -1462,7 +1443,11 @@ fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &L
         }
         copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow);
     }
-    if before.tags != after.tags {
+    // The same tags as the main one: as it has them, order and all. Others:
+    // those taken off it go, those added to it come.
+    if before.tags != after.tags && to.tags == before.tags {
+        to.tags.clone_from(&after.tags);
+    } else if before.tags != after.tags {
         to.tags.retain(|t| after.tags.contains(t) || !before.tags.contains(t));
         for tag in after.tags.iter().filter(|t| !before.tags.contains(t)) {
             if !to.tags.contains(tag) {
@@ -2374,6 +2359,39 @@ mod tests {
     }
 
     #[test]
+    fn tags_reset_in_details_go_from_every_selected_object() {
+        use property_menu::Action::Reset;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_resource::<EditorState>()
+            .init_resource::<ActorRegistry>();
+        let world = app.world_mut();
+        let tagged = |tags: &[&str]| LevelObjectData { tags: tags.iter().map(|t| t.to_string()).collect(), ..cube() };
+        let same = spawn_object(world, &tagged(&["Door", "Old"]));
+        let own = spawn_object(world, &tagged(&["Old", "Pickup"]));
+        let main = spawn_object(world, &tagged(&["Door", "Old"]));
+        world.resource_mut::<EditorState>().selected.set([same, own, main]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let draw = |world: &mut World| {
+            let _ = ctx.run(default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| details_tab(ui, world));
+            });
+        };
+        draw(world);
+        property_menu::open_menu_of(&ctx, "Tags");
+        draw(world);
+        property_menu::choose_in_open_menu(&ctx, Reset);
+        draw(world);
+        let tags = |world: &World, e: Entity| object_data(world.entity(e)).unwrap().tags;
+        assert!(tags(world, main).is_empty() && tags(world, same).is_empty());
+        assert_eq!(tags(world, own), ["Pickup"], "its own stays");
+    }
+
+    #[test]
     fn a_checker_texture_pastes_into_another_texture() {
         use property_menu::Action::{Copy, Paste};
         use std::cell::RefCell;
@@ -2734,6 +2752,15 @@ mod tests {
             copy_changes_to(&mut other, &before, &after, false);
             assert_eq!(other.tags, expected);
         }
+        // The same tags as the main one: its array as it is now (an element moved,
+        // duplicated, an empty one added); others only get the one added.
+        let after = LevelObjectData { tags: tags(&["Old", "Door", "Door", ""]), ..cube() };
+        let mut same = LevelObjectData { tags: tags(&["Door", "Old"]), ..lamp("B", 1.0, 1.0) };
+        copy_changes_to(&mut same, &before, &after, false);
+        assert_eq!(same.tags, after.tags);
+        let mut own = LevelObjectData { tags: tags(&["Pickup"]), ..lamp("B", 1.0, 1.0) };
+        copy_changes_to(&mut own, &before, &after, false);
+        assert_eq!(own.tags, tags(&["Pickup", ""]));
     }
 
     #[test]

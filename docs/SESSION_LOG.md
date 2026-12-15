@@ -5,6 +5,76 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 70, Details: arrays, part 7a of 9 (roadmap item 19)
+
+**Done** (editor, and one small engine change; no new game-code function, no C++
+API change, nothing in the Apartment to change)
+- Part 7 split in two, honestly: **7a** (this session) the array rows in Details,
+  used by Tags; **7b** (left) class fields that are arrays, which needs a new
+  field kind in the engine and the C++ API (`Ps2Field` / `Ps2Value`,
+  `std::vector<T>`, Rust `Vec<T>` with its element's kind), so it's its own part.
+- New `crates/editor/src/array_field.rs`, Unreal's array rows: **N Array
+  elements**, **+** (an empty element at the end), a bin (remove all), the reset
+  arrow; per element **Index [ i ]** with a drag handle (a blue line shows where it
+  goes; let go to move, Esc to give up: egui's drag and drop), its value and a
+  dropdown with **Insert / Delete / Duplicate**. Right-click on the array or an
+  element is part 2's menu (`property_menu::row_with_id`, a row with its own id;
+  elements stay out of Copy All / Paste All, the array is one line of it).
+- Details > Tags uses it (the chips and "Add:" box are gone): each tag is a text box
+  that counts on Enter or when left, Esc keeps the old tag. With several selected,
+  those with the same tags as the main one get its array as it is (order,
+  duplicates); others lose / gain the tags taken off / added, as before.
+- While an element is dragged the editor's keys wait (`menu::note_open_menus`), so
+  Esc only gives up the drag (not Unselect All or Stop).
+- The element dropdown is an egui popup, and ends by itself after the panels when
+  its row wasn't drawn (`array_field::end_array_menus`, in the chain after
+  `end_colour_picker`).
+- Engine: `level::set_tags` keeps an object's tags as the level has them (each
+  trimmed with the new `level::clean_tag`; empty and repeated tags kept, as
+  Unreal's `Tags` array), so **+** and **Duplicate** show; an empty tag matches
+  nothing. After review: `tags.add` (as `AddUnique`) and `tags.remove` (as
+  `Remove`) now change only the tag given (cleaned with `clean_tag`; an empty one
+  isn't added) and leave the others as they are, so C++ `tags.count` / `tags.at`
+  don't shift. Manual (`tags.all`, `tags.add`, `tags.remove`, Cpp.md `tags.at`)
+  and `actor.hpp`'s `tags.at` comment say so. No C API change.
+- After review: the array's ids include the object shown (`Array::of`), so a tag
+  being typed never lands on another object's element; + and the bin say "Adds
+  Element" / "Removes All Elements". Left: part 3's number boxes still take their
+  ids from where they're drawn (per object they'd also make section folding and
+  grid measuring per object).
+- Screenshot flag `--details-element-menu "tags,1"`.
+- Tests (Windows `cargo.exe`): `array_field` (the edits, + / bin / typing with Enter
+  and Esc, the dropdown's Duplicate and its end when not drawn, a drag by the handle
+  and Esc during a drag, right-click Paste / Reset on the array and on an element),
+  engine `adding_and_removing_a_tag_leaves_the_others_as_they_are`,
+  `details` (`tags_of_others` with the same-tags case,
+  `tags_reset_in_details_go_from_every_selected_object`), engine
+  `tags_are_saved_and_put_back` (empty and repeated tags kept).
+- Docs: EDITOR.md 4 part 7 (Unreal's way, 7a, 7b, where we differ), README
+  (Details → arrays), ROADMAP item 19 line, manual `tags.all`.
+
+**Checked by eye**: `screenshots/item19p7-tags.png` (Tape's Tags: 2 Array elements,
++, bin, reset arrow, Index [ 0 ] / [ 1 ] with handles, text boxes and dropdowns),
+`item19p7-element-menu.png` (Index [ 1 ]'s Insert / Delete / Duplicate),
+`item19p7-row-menu.png` (right-click on the array's row), `item19p7-empty.png`
+(Sofa: 0 Array elements, bin greyed, no fold arrow). Next to Unreal 5.8's array
+rows from memory of `SPropertyEditorArray`.
+
+**Unverified**
+- By hand: dragging an element with a real mouse (tested with egui events only),
+  clicking another object while a tag is being typed,
+  typing in a tag's box, the popup and right-click with a real mouse, Ctrl+Z of an
+  array edit in the running editor (the edit goes through the same path as every
+  Details edit). The exact 5.8 tooltips of + / bin / Insert / Delete / Duplicate
+  and whether 5.8 starts arrays folded: from memory, not checked. Not committed;
+  `.claude/` left alone.
+
+**Next**
+- Item 19 part 7b (class fields that are arrays: engine field kind, C++ and Rust,
+  manual, API version), or 5b (parked for the user), or 8.
+
+---
+
 ## 2026-12-15: Session 69, Details: colour picker, part 6 of 9 (roadmap item 19)
 
 **Done** (editor only; no engine, game-code, C++ or Apartment change)

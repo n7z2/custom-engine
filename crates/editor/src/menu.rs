@@ -602,7 +602,9 @@ pub fn run(world: &mut World, command: MenuCommand) {
 /// After the panels are drawn: whether a menu is open, for the next frame's keys.
 pub fn note_open_menus(mut contexts: EguiContexts, mut state: ResMut<EditorState>) {
     let Some(ctx) = contexts.try_ctx_mut() else { return };
-    let open = menus_open(ctx);
+    // An array element being dragged: Esc is the drag's (Unreal's), not
+    // Unselect All or Stop.
+    let open = menus_open(ctx) || crate::array_field::is_dragging(ctx);
     if state.menu_open != open {
         state.menu_open = open;
     }

@@ -458,7 +458,7 @@ it, as far as we know it (where unsure, it says so):
    texture or picture. Scale's padlock is only for an edit of one axis in its
    boxes: Paste, Reset to Default and the reset arrow set the value as it is, as
    Unreal's. Paste All is greyed out on a folded section, like Copy All. World
-   Settings (its own tab) and Tags (a list: part 7) have no menu. Screenshot flags
+   Settings (its own tab) has no menu; Tags (a list) has its own since part 7a. Screenshot flags
    `--details-menu "Mass"` (a row's menu), `--details-section-menu "Transform"`
    (a section title's) and `--details-search`. Where we differ or weren't sure: no **Copy Property Path**
    (our settings have no property paths yet; with part 8's per-field metadata);
@@ -657,7 +657,62 @@ it, as far as we know it (where unsure, it says so):
    `SColorPicker`, not checked in 5.8; the title says "Colour" as every name in
    this editor does.
 7. [ ] **Arrays** in classes: add, remove, reorder entries (engine: class fields as
-   lists, as a `UPROPERTY` `TArray`).
+   lists, as a `UPROPERTY` `TArray`). Unreal (`SPropertyEditorArray` and the rows
+   of its elements): an array's row has an arrow to fold it, its name, **N Array
+   elements** (always "elements", also for 1), **+** (add an element at the end)
+   and a bin (remove all; no question asked, it's undoable); folded open, a row
+   per element named **Index [ 0 ]**, **Index [ 1 ]**..., indented, with a drag
+   handle on its left to move it (a line shows where it goes), its value, and a
+   dropdown (an arrow) with **Insert**, **Delete**, **Duplicate**. Right-click
+   menus as on any row; Copy on the array copies all of it. Split in two, as the
+   second needs the engine and the C++ API:
+   - [x] **7a, the array in Details, for Tags** (`array_field.rs`, editor; one
+     engine change): Details > Tags is such an array (the chips and the "Add:"
+     box are gone): **N Array elements**, **+** (an empty tag, shown as "None",
+     at the end, unfolding it), the bin (greyed out when empty), the reset arrow
+     when it isn't empty; each element **Index [ i ]** with its text box (counts
+     on Enter or when left, Esc keeps the old tag; spaces and dots around it
+     taken off, as `clean_tag`), its dropdown (**Insert** before it, **Delete**,
+     **Duplicate** after it) and its handle (dragged over the rows, a blue line
+     says where it goes; let go to move it, Esc to give up: egui's drag and drop,
+     ended by egui wherever the mouse is; while it lasts the editor's keys wait,
+     so that Esc isn't also Unselect All or Stop). Right-click on the array's row: Copy,
+     Paste (`["Door","Pickup"]`, as the level file writes it), Copy Display Name,
+     Reset to Default (no tags); on an element's: the same for one tag (Paste
+     takes words; its default is empty). The array is one line of its section's
+     Copy All / Paste All (`Tags=["Door"]`); elements aren't
+     (`property_menu::row_with_id`, a row with its own id and out of its
+     section's lines). An edit is undone with Ctrl+Z as any. With several
+     selected: those with the same tags as the main one get its array as it is
+     now (moved, duplicated, an empty one); others keep their own, losing the
+     tags taken off and getting those added, as before. The dropdown is an egui
+     popup (a click elsewhere or Esc closes it) and ends by itself in one place
+     after the panels (`array_field::end_array_menus`) when its row isn't drawn,
+     so it never comes back open. Engine: an object's tags are kept as the level
+     has them (`level::set_tags`: each trimmed with the new `clean_tag`, empty
+     and repeated ones kept, as Unreal's `Tags` array; an empty tag matches
+     nothing); game code's `tags.add` (Unreal's `AddUnique`) and `tags.remove`
+     (`Remove`) change only the tag they're given and leave the others as they
+     are, empty and repeated ones too. The array's rows' ids include the object
+     shown, so what's typed into one object's tag never lands on another's
+     (Details' number boxes of part 3 don't yet: their ids come from where they're
+     drawn; giving them the object's would also make each section's folding and
+     each grid's measuring per object, so it's left).
+     Screenshot flag `--details-element-menu "tags,1"`. Where we differ or weren't
+     sure: the tooltips of **+** and the bin are "Adds Element" / "Removes All
+     Elements" as remembered of Unreal's `PropertyCustomizationHelpers`, and those
+     of the Insert / Delete / Duplicate entries, weren't checked in 5.8; whether an array
+     starts folded in 5.8 wasn't checked (open here); elements have no reset arrow
+     of their own (Reset to Default is in their right-click menu); with several
+     selected Unreal shows "Multiple Values" where the arrays differ, ours shows
+     the main one's (as every row of Details). No other list in Details yet: Tags
+     is the only one.
+   - [ ] **7b, class fields that are arrays** (engine: a field kind for a list of
+     numbers, whole numbers, true / false or words, as a `UPROPERTY` `TArray<T>`:
+     `std::vector<float>`... in C++ through `Ps2Field` and `Ps2Value`, `Vec<T>` in
+     Rust with the element's kind known even when the default is empty; in the
+     manual, `PS2_API_VERSION` up; Details shows them with `array_field::array`;
+     the Apartment uses one only if a class needs it).
 8. [ ] **Greyed-out fields and tooltips:** edit conditions and tooltips from the C++
    comments (engine: per-field metadata, as `UPROPERTY` `meta=(ToolTip, ClampMin,
    Units, EditCondition)`).

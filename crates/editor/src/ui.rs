@@ -77,8 +77,9 @@ pub struct EditorState {
     pub leaving: Option<Leaving>,
     pub show_save_as: bool,
     pub save_as_name: String,
-    /// A menu or popup was shown at the end of the last UI pass (`menu::menus_open`):
-    /// the next frame's Esc closes it and isn't a shortcut.
+    /// A menu or popup was shown at the end of the last UI pass (`menu::menus_open`),
+    /// or an array's element was being dragged (`array_field::is_dragging`): the
+    /// next frame's Esc closes it (or gives up the drag) and isn't a shortcut.
     pub menu_open: bool,
     /// A text field of the editor (the Outliner's search...) had the keys at the
     /// end of the last UI pass: its Esc ends the typing, not Play.

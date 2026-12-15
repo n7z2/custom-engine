@@ -700,10 +700,16 @@ pub fn tag_matches(tag: &str, wanted: &str) -> bool {
         && tag.strip_prefix(wanted).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-/// Tags as they're kept: trimmed, without empty ones or the same one twice.
+/// One tag as it's kept: without spaces or dots around it (`" .Door "` is `Door`).
+pub fn clean_tag(tag: &str) -> &str {
+    tag.trim().trim_matches(|c: char| c == '.' || c.is_whitespace())
+}
+
+/// Tags as game code keeps them (`tags.add`): each [`clean_tag`], without empty
+/// ones or the same one twice.
 pub fn clean_tags(tags: &[String]) -> Vec<String> {
     let mut clean: Vec<String> = Vec::new();
-    for tag in tags.iter().map(|t| t.trim().trim_matches('.')) {
+    for tag in tags.iter().map(|t| clean_tag(t)) {
         if !tag.is_empty() && !clean.iter().any(|t| t == tag) {
             clean.push(tag.to_owned());
         }
@@ -766,9 +772,12 @@ pub fn level_path(name: &str) -> PathBuf {
         .join(format!("{name}.{LEVEL_EXTENSION}"))
 }
 
-/// Gives an object [`Tags`], cleaned; none takes them away.
+/// Gives an object [`Tags`] as the level has them, each [`clean_tag`]; none
+/// takes them away. An empty tag or the same one twice stay, as in Unreal's
+/// `Tags` array (Details adds an empty one with + and copies one with
+/// Duplicate); an empty tag matches nothing.
 pub fn set_tags(entity: &mut EntityWorldMut, tags: &[String]) {
-    let tags = clean_tags(tags);
+    let tags: Vec<String> = tags.iter().map(|t| clean_tag(t).to_owned()).collect();
     if tags.is_empty() {
         entity.remove::<Tags>();
     } else if entity.get::<Tags>().is_none_or(|t| t.0 != tags) {
@@ -1394,7 +1403,12 @@ mod tests {
         assert_eq!(object_data(app.world().entity(id)).unwrap().tags, cube.tags);
         let changed = LevelObjectData { tags: vec!["Door".into(), " Door".into()], ..cube.clone() };
         assert!(apply_object(app.world_mut(), id, &changed));
-        assert_eq!(app.world().get::<Tags>(id), Some(&Tags(vec!["Door".into()])));
+        assert_eq!(app.world().get::<Tags>(id), Some(&Tags(vec!["Door".into(), "Door".into()])), "trimmed, both kept");
+        // An empty one (Details' +) stays where it is, and matches nothing.
+        let added = LevelObjectData { tags: vec!["Door".into(), String::new(), "Door".into()], ..cube.clone() };
+        assert!(apply_object(app.world_mut(), id, &added));
+        assert_eq!(object_data(app.world().entity(id)).unwrap().tags, added.tags);
+        assert!(!app.world().get::<Tags>(id).unwrap().has(""));
         assert!(apply_object(app.world_mut(), id, &LevelObjectData { tags: Vec::new(), ..cube }));
         assert!(app.world().get::<Tags>(id).is_none());
     }

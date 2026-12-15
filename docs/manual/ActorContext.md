@@ -1647,7 +1647,9 @@ fn on_event(&mut self, ctx: &mut ActorContext, name: &str, from: Entity) {
 ctx.tags().all(of: Entity) -> Vec<String>
 ```
 The object's tags, in the order they are in its Details. Empty if it has none or
-it's gone. In C++ also `tags.count(e)` and `tags.at(e, i)`.
+it's gone. As in Unreal's `Tags` array, what Details has is kept: a tag left empty
+(**+** without typing a name) is there as `""` and matches nothing, and a tag
+written twice is there twice. In C++ also `tags.count(e)` and `tags.at(e, i)`.
 
 **Unity:** `gameObject.tag` · **Unreal:** `AActor::Tags`
 
@@ -1657,9 +1659,10 @@ it's gone. In C++ also `tags.count(e)` and `tags.at(e, i)`.
 ```rust
 ctx.tags().add(of: Entity, tag: &str)
 ```
-Gives the object a tag, until Play stops. For a state others can see without
-knowing the class: a door tagged `Open` while it's open. Nothing if it has it
-already or is gone.
+Gives the object a tag (without spaces or dots around it), until Play stops. For
+a state others can see without knowing the class: a door tagged `Open` while it's
+open. Nothing if it has it already, the tag is empty or the object is gone; its
+other tags stay as they are (empty or repeated ones from Details too).
 
 **Example**
 ```rust
@@ -1675,8 +1678,8 @@ ctx.tags().add(me, "Open");
 ```rust
 ctx.tags().remove(of: Entity, tag: &str)
 ```
-Takes that exact tag off the object, until Play stops; tags under it stay
-(`Item` doesn't take off `Item.Key`).
+Takes that exact tag off the object (every time it's there), until Play stops;
+tags under it stay (`Item` doesn't take off `Item.Key`), and so do its other tags.
 
 **Unity:** setting `gameObject.tag` · **Unreal:** `Tags.Remove`, `RemoveGameplayTag`
 

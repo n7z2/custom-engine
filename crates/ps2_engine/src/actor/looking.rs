@@ -394,4 +394,20 @@ mod tests {
         stop(&mut app);
         assert_eq!(app.world().get::<Tags>(door).map(|t| t.0.clone()), Some(vec!["Door".to_string()]));
     }
+
+    #[test]
+    fn adding_and_removing_a_tag_leaves_the_others_as_they_are() {
+        let mut app = test_app(60.0);
+        // Empty and repeated, as Details may leave them (Unreal's Tags array).
+        let thing = spawn_object(app.world_mut(), &boxed("Thing", Vec3::ZERO, &["A", "", "A"]));
+        run(&mut app, 0.1);
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: thing };
+        ctx.tags().add(thing, "B");
+        assert_eq!(ctx.tags().all(thing), ["A", "", "A", "B"]);
+        ctx.tags().add(thing, "A");
+        ctx.tags().add(thing, " ");
+        assert_eq!(ctx.tags().all(thing), ["A", "", "A", "B"], "it has A; an empty one isn't added");
+        ctx.tags().remove(thing, "B");
+        assert_eq!(ctx.tags().all(thing), ["A", "", "A"]);
+    }
 }
