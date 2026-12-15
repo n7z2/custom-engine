@@ -550,6 +550,8 @@ extern "C" {
     fn action_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/Jumper.cpp.
     fn jumper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/LightProbe.cpp.
+    fn light_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -1181,6 +1183,91 @@ fn the_player_looks_with_the_mouse_through_its_action() {
     app.update();
     let pitch = app.world().get::<Pawn>(player).unwrap().pitch;
     assert!((pitch + 0.1).abs() < 1e-5, "inverted: {pitch}");
+}
+
+/// The Flashlight class on an object of its own, as in the Apartment.
+fn flashlight() -> LevelObjectData {
+    LevelObjectData::new("Flashlight", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Flashlight", &[]))
+}
+
+/// The Apartment's Flashlight: the beam the engine's own flashlight had (warm
+/// white, 1.8 bright, 14 m, 24 degrees), off as play starts, F switching it,
+/// held low and right of the eyes, keeping up with the view at once but turning
+/// after it (14 a second), from the eyes in third person too; gone on Stop.
+#[test]
+fn the_flashlight_switches_with_f_and_follows_the_view() {
+    use ps2_engine::render::LightHidden;
+    // A wall 1.5 m behind where the player will look, to pull the view in.
+    let look = Quat::from_rotation_y(1.0);
+    let wall = Transform::from_translation(look * Vec3::Z * 1.5 + Vec3::Y * 1.5).with_rotation(look);
+    let mut app = app(&[floor(), player(Vec3::ZERO), flashlight(), solid(Shape::Cuboid { size: [4.0, 3.0, 0.2] }, wall)]);
+    let player = {
+        let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
+        query.single(app.world()).unwrap()
+    };
+    let beam = |app: &mut App| {
+        let mut query = app.world_mut().query_filtered::<(Entity, &Ps2SpotLight, &GlobalTransform), With<LevelObject>>();
+        query.iter(app.world()).map(|(e, l, t)| (e, l.clone(), t.compute_transform())).next()
+    };
+    let shining = |app: &mut App| {
+        let (light, ..) = beam(app).unwrap();
+        app.world().get::<LightHidden>(light).is_none()
+    };
+    let (_, light, _) = beam(&mut app).expect("its object is the light");
+    let old = Ps2SpotLight::default();
+    assert_eq!((light.color, light.intensity, light.range, light.angle), (old.color, old.intensity, old.range, old.angle));
+    assert!(!shining(&mut app), "off as play starts");
+    tap(&mut app, KeyCode::KeyF);
+    assert!(shining(&mut app), "F switches it on");
+
+    // Held low and right of the eyes, turning after the view.
+    let eyes = Vec3::Y * app.world().get::<Character>(player).unwrap().eye_height;
+    app.world_mut().get_mut::<Pawn>(player).unwrap().yaw = 1.0;
+    run(&mut app, 0.05);
+    let (.., held) = beam(&mut app).unwrap();
+    assert!(held.translation.abs_diff_eq(eyes + look * Vec3::new(0.2, -0.25, 0.0), 1e-3), "{held:?}");
+    let early = held.rotation.to_euler(EulerRot::YXZ).0;
+    assert!(early > 0.1 && early < 0.95, "lags behind: {early}");
+    run(&mut app, 1.0);
+    let (.., held) = beam(&mut app).unwrap();
+    assert!(held.rotation.angle_between(look) < 0.01, "caught up: {held:?}");
+
+    // In third person the view is behind, pulled in by the wall; the beam
+    // still at the eyes, from the frame V is pressed.
+    key(&mut app, KeyCode::KeyV, ButtonState::Pressed);
+    app.update();
+    let (.., held) = beam(&mut app).unwrap();
+    assert!(held.translation.abs_diff_eq(eyes + look * Vec3::new(0.2, -0.25, 0.0), 1e-3), "third person: {held:?}");
+    key(&mut app, KeyCode::KeyV, ButtonState::Released);
+    run(&mut app, 0.1);
+    let view = {
+        let mut query = app.world_mut().query_filtered::<&GlobalTransform, With<PlayerCamera>>();
+        query.single(app.world()).unwrap().translation()
+    };
+    let back = view.distance(eyes);
+    assert!(back > 0.3 && back < 1.5, "the view pulled in: {back}");
+    let (.., held) = beam(&mut app).unwrap();
+    assert!(held.translation.abs_diff_eq(eyes + look * Vec3::new(0.2, -0.25, 0.0), 1e-3), "still at the eyes: {held:?}");
+
+    tap(&mut app, KeyCode::KeyF);
+    assert!(!shining(&mut app), "and off again");
+    tap(&mut app, KeyCode::KeyF);
+    stop(&mut app);
+    assert!(beam(&mut app).is_none(), "no light after Stop");
+}
+
+#[test]
+fn cpp_lights_are_added_set_and_read_back() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(light_probe_test_classes);
+    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("LightProbe", &[("other", "\"Box\"")]));
+    let probe = spawn_object(app.world_mut(), &probe);
+    let mut thing = solid(Shape::Cuboid { size: [0.2; 3] }, Transform::IDENTITY);
+    thing.name = "Box".into();
+    spawn_object(app.world_mut(), &thing);
+    run(&mut app, 0.1);
+    let tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+    assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight"]);
 }
 
 #[test]

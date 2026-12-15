@@ -73,6 +73,9 @@ groups! {
     /// The player's view and the arm it's on, like Unreal's
     /// `APlayerCameraManager` and a character's `USpringArmComponent`.
     camera -> CameraGroup;
+    /// Lights: a spot light added to an object, and any light's settings, like
+    /// Unreal's `USpotLightComponent` and `ULightComponent` setters.
+    light -> LightGroup;
     /// How the picture is drawn, like Unreal's view modes and show flags.
     screen -> ScreenGroup;
     /// Messages in the log with the actor's name, like Unreal's `UE_LOG`.

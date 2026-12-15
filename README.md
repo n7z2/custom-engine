@@ -42,7 +42,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Lights placed in the level | `render/` | Point, tube (light bars, neon) and spot lights, each baked or dynamic, with or without shadows |
 | Baked lighting in vertex colours | `render/` + `bake.rs` | Uses `COLOR_0` from Blender **or** the in-engine baker (soft shadows and one bounce of reflected light, via ray casts) |
 | Sound | `sound/` | Placed sounds with attenuation, muffled by walls, random variation, groups, footsteps by floor |
-| Flashlight | `flashlight.rs` | Per-pixel cone that follows the view, F switches it |
+| Lights from code | `actor/light.rs`, `actor/attach.rs` | A spot light drawn per pixel added to any object (`light.add_spot_light`), any light's settings changed while playing, attachments that catch up with a lag, the view arm's root at the eyes to attach to (`camera.arm_object`): the Apartment's `Flashlight` class is made from them |
 | Baked light on moving objects | `object_light.rs` | Doors, characters and props pick up the room's light, with shadows |
 | Dynamic shadows | `shadows.rs` | Blob shadows ray-cast to the ground and aligned to its normal (the classic PS2 approach) |
 | PS2 framebuffer look | `render/` | the picture at the window's own size, or a lower render scale from `project.ron` (`rendering.render_scale`, 0.1 to 1, like Unreal's screen percentage) for the PS2's big pixels with a nearest upscale; screen widgets drawn sharp over it at the screen's own size, as Unreal's UI; RGB555 colour quantisation, 4x4 Bayer dither, per-vertex fog, no MSAA, no tonemapping |
@@ -68,7 +68,6 @@ crates/ps2_engine/         runtime (use this from your game)
   src/render/              PS2 material + shader, render target, glTF conversion
   src/bake.rs              vertex light baker
   src/object_light.rs      baked light for things that move
-  src/flashlight.rs        the player's flashlight
   src/shadows.rs           blob shadows
   src/video.rs             video textures
   src/anim/                glTF/Mixamo animation, sequencer, clip baking
@@ -223,7 +222,7 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | Ctrl+Z / Ctrl+Y (or Ctrl+Shift+Z) | undo / redo (also in the Edit menu) |
 | Ctrl+D / Delete / F2 | duplicate / delete / rename |
 | Build > Build Lighting Only (Ctrl+Shift+;) | bake the light of Baked lights on Static objects. Tools > Sound Volumes: the volume of each sound group |
-| ▶ Play (Alt+P) | the main toolbar's: play in the editor viewport (its ⋮ menu: the play mode, Selected Viewport). Ctrl+S or the toolbar's disk saves the level. WASD, Shift run, Space jump, **E** use, **F** flashlight, mouse look (the Apartment's `PlayerCharacter`), **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
+| ▶ Play (Alt+P) | the main toolbar's: play in the editor viewport (its ⋮ menu: the play mode, Selected Viewport). Ctrl+S or the toolbar's disk saves the level. WASD, Shift run, Space jump, **E** use, **F** flashlight (the Apartment's `Hands` and `Flashlight`), mouse look (the Apartment's `PlayerCharacter`), **V** first/third person, **Esc** stop. In the standalone game Esc frees the mouse and a click takes it back |
 | Sequencer | select an object → move it → ◆ Key selected → move the playhead → repeat |
 
 ## Long-term plan

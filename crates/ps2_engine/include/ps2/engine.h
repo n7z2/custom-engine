@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 20
+#define PS2_API_VERSION 21
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -300,6 +300,11 @@ struct Ps2Api {
        or play stops. */
     void (*transform_attach)(void*, Ps2Entity child, Ps2Entity parent, Ps2Transform offset);
     void (*transform_detach)(void*, Ps2Entity child);
+    /* Lets an attached `child` catch up with its place: each speed is the share
+       of the way it closes a second (1 - e^(-speed * seconds)); 0 keeps it in
+       its place at once (the default). Until play stops. Unreal:
+       USpringArmComponent::CameraLagSpeed, CameraRotationLagSpeed. */
+    void (*transform_set_attach_lag)(void*, Ps2Entity child, float location_speed, float rotation_speed);
 
     /* Tags: "Item.Key" matches Item.Key.Red too. */
     bool (*tags_has)(void*, Ps2Entity of, const char* tag);
@@ -339,6 +344,10 @@ struct Ps2Api {
     Ps2Transform (*camera_view_point)(void*);
     /* The player's camera, to attach things to; 0 if there's none. */
     Ps2Entity (*camera_object)(void*);
+    /* The root of the arm the view is on, to attach things to: at the player's
+       eyes, turned where they look, in first and third person; 0 if there's no
+       player. Unreal: the character's USpringArmComponent itself. */
+    Ps2Entity (*camera_arm_object)(void*);
     /* How far behind the player's eyes the view is, in metres: 0 is first
        person; below 0 counts as 0. Unreal: USpringArmComponent::TargetArmLength. */
     void (*camera_set_arm_length)(void*, float metres);
@@ -350,6 +359,29 @@ struct Ps2Api {
     void (*camera_set_view_pitch_limits)(void*, float min, float max);
     float (*camera_view_pitch_min)(void*);
     float (*camera_view_pitch_max)(void*);
+
+    /* Lights. Gives `of` a spot light drawn per pixel, along its -Z, until play
+       stops (one is drawn at a time); false if it's gone or already a light.
+       Unreal: AddComponentByClass with a USpotLightComponent. */
+    bool (*light_add_spot_light)(void*, Ps2Entity of);
+    /* The setters last until play stops and give false if `of` isn't a light.
+       Off or on again, keeping its settings. Unreal: SetVisibility. */
+    bool (*light_set_visible)(void*, Ps2Entity of, bool visible);
+    bool (*light_is_visible)(void*, Ps2Entity of);
+    /* 0 or more; the getter gives 0 if it isn't a light. Unreal: SetIntensity. */
+    bool (*light_set_intensity)(void*, Ps2Entity of, float intensity);
+    float (*light_intensity)(void*, Ps2Entity of);
+    /* Alpha left out; the getter gives transparent black if it isn't a light.
+       Unreal: SetLightColor. */
+    bool (*light_set_colour)(void*, Ps2Entity of, Ps2Colour colour);
+    Ps2Colour (*light_colour)(void*, Ps2Entity of);
+    /* Metres it reaches, 0.01 or more. Unreal: SetAttenuationRadius. */
+    bool (*light_set_range)(void*, Ps2Entity of, float metres);
+    float (*light_range)(void*, Ps2Entity of);
+    /* A spot light's degrees from its middle to its edge, 0 to 89; false and 0
+       for any other light. Unreal: SetOuterConeAngle. */
+    bool (*light_set_cone_angle)(void*, Ps2Entity of, float degrees);
+    float (*light_cone_angle)(void*, Ps2Entity of);
 
     /* How surfaces are drawn (0 lit, 1 unlit, 2 wireframe, 3 lit wireframe,
        4 lighting only, 5 light complexity, 6 collision, 7 vertex colours,

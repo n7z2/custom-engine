@@ -5,6 +5,75 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 62, the flashlight as the game's class, part 4 of 5 (roadmap item 18)
+
+**Done**
+- The engine has no flashlight and reads no F: `flashlight.rs`, its
+  `FlashlightPlugin` and the `Flashlight` component every player had are gone.
+- New general functions, Rust, C API 21 (same order in `engine.h`, `cpp.rs`) and
+  C++ (`actor.hpp`): a `light` group (`actor/light.rs`): `add_spot_light`
+  (a per-pixel `Ps2SpotLight` on any object until Stop; Unreal
+  `AddComponentByClass` with a `USpotLightComponent`), `set_visible` /
+  `is_visible` (`SetVisibility`; a `LightHidden` marker the renderer leaves out),
+  `set_intensity` / `intensity` (flickering lights keep flickering around it),
+  `set_colour` / `colour`, `set_range` / `range`, `set_cone_angle` / `cone_angle`
+  (`SetIntensity`, `SetLightColor`, `SetAttenuationRadius`, `SetOuterConeAngle`),
+  on placed and added lights, put back on Stop; and
+  `transform.set_attach_lag(child, location_speed, rotation_speed)`
+  (`USpringArmComponent::CameraLagSpeed` / `CameraRotationLagSpeed`), worked out
+  after `PlaySet::Camera`, so the beam aims from this frame's view (`detach`
+  forgets where it was, so a later attach doesn't swoop from there); and
+  `camera.arm_object()`, the root of the view's arm (a `PlayerViewArm` entity made
+  on first ask, moved by `player_camera`): at the eyes, turned where the player
+  looks, in first and third person (Unreal: attaching to the
+  `USpringArmComponent` itself). `set_cone_angle(NaN)` counts as 0.
+- Fixed on the way: the view arm's pull-in ray only saw meshes in view, so with
+  a wall behind the player in third person the view jumped between pulled in and
+  4.5 m back every other frame (the wall was out of view once pulled in front of
+  it). It now sees every mesh that's shown, in view or not
+  (`RayCastVisibility::Visible`, as the editor's picking); hidden ones still
+  don't pull the view in. Manual:
+  ActorContext.md (a `light` section, `set_attach_lag`, Unity and Unreal for each),
+  Cpp.md rows, CODING.md, README, Widget.md.
+- The Apartment (C++): new `Flashlight` class on a new Empty "Flashlight" in
+  Characters (TextureTest's local copy got one by hand, its generator keeps one):
+  binds F as "Flashlight" in its own context, gives its object the old beam
+  (1.8, warm white, 14 m, 24°, all fields), attaches it to `camera.object()` 0.2 m
+  right and 0.25 m below the eyes with a turning lag of 14 (the old
+  `follow_speed`), off as play starts (`starts_on`). It's attached to
+  `camera.arm_object()`, so in third person it shines from the eyes too, also
+  when a wall pulls the view in (most of the time in the Apartment's rooms).
+- The editor's help (Help, controls) no longer lists the Apartment's keys as the
+  editor's: "Play: the game's own keys (its input actions), Esc stop".
+- Manual examples for `light.set_intensity`, `set_colour`, `set_range` and
+  `camera.arm_object`, copied into `the_light_examples_work`.
+- Tests (Windows `cargo.exe`): engine (light group on added and placed lights,
+  put back on Stop; attach lag: in place at once, turning after, location lag,
+  0 puts it back, gone on Stop; C API), manual (`the_light_examples_work`),
+  test_level (`the_flashlight_switches_with_f_and_follows_the_view`: the old
+  beam's settings, off at start, F on and off, held where it was, lags as before,
+  from the eyes in third person from the frame V is pressed and with a wall
+  pulling the view in, gone on Stop; engine: the view arm at the eyes while the
+  view is pulled in, every frame, and a hidden mesh not pulling it in; `cpp_lights_are_added_set_and_read_back`
+  with a new C++ probe `LightProbe`).
+
+**Checked by eye**: `screenshots/item18p4-off.png` (the Apartment as it starts:
+no beam, as before) and `item18p4-on.png` (a copy of the level with `starts_on`:
+the warm round beam on the bar, kitchen floor and far wall, a little right of and
+below the middle). No picture of the old flashlight to set beside it; that the
+beam is the same is from the tests (same settings, place and lag).
+
+**Unverified**
+- By hand: F in the game and the editor's Play, the beam's turn after the mouse,
+  third person with V and the steadier pull-in against walls (tested only). Not
+  committed; `.claude/` left alone.
+
+**Next**
+- Item 18 part 5: the engine's Esc / click for the mouse to the game's bindings,
+  and rebinding keys in the Apartment's options menu.
+
+---
+
 ## 2026-12-14: Session 61, mouse look as the game's action, part 3 of 5 (roadmap item 18)
 
 **Done**

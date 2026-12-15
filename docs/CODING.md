@@ -20,6 +20,7 @@ so a class you write shows up in the editor after a rebuild.
 | `BeginPlay`, `Tick(DeltaSeconds)`, `EndPlay` | `on_begin()`, `on_tick(dt)`, `on_end()` |
 | `GetActorLocation()`, `ActorHasTag()`, `GetWorld()->...` | the class's members, grouped by system: `transform.location()`, `tags.has(e, "Door")`, `world.find("Door")` (Rust: `ctx.transform().location()`) |
 | Interact interface, "press E" widget | the game's own: a class (on an object of its own next to the Player) using `camera.view_point()`, `physics.cast_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
+| A flashlight: `USpotLightComponent` on the camera, `SetVisibility`, `SetIntensity` | the game's own: a class on an object of its own that gives it a spot light (`light.add_spot_light`), attaches it to `camera.arm_object()` (the eyes, as Unreal's spring arm itself) with `transform.attach` and `transform.set_attach_lag` (Unreal's spring arm rotation lag), and switches it with an input action (`light.set_visible`) (the Apartment's `Flashlight`) |
 | `LineTraceSingleByChannel`, `FHitResult` | `physics.cast_ray(start, end, ignore)`, `Hit` |
 | `SetTimer`, `ClearTimer`, `FTimerHandle`; custom events | `timers.after(seconds, fn)`, `timers.every`, `timers.cancel(handle)`, `TimerHandle`; `events.send(...)`, `on_event` |
 | `SpawnActor`, `Destroy` | `world.spawn(...)` (Rust only for now), `world.despawn(...)` |
@@ -259,14 +260,20 @@ if let Some(voice) = voice {
 - A glowing object doesn't light the room. Put a Baked light next to it.
 - Doors, characters and physics props pick up baked light too: one colour and
   direction for the whole object, measured at its middle.
-- The player has a flashlight (F). To take it away or change it from a class:
+- The engine has no flashlight: a game makes one from a spot light added to
+  an object (`light.add_spot_light`), attached to the root of the player's view
+  arm at the eyes (`camera.arm_object`, `transform.attach`, `transform.set_attach_lag`
+  for a beam that turns after the view) and switched with an input action (`light.set_visible`). The
+  Apartment's is its `Flashlight` class (`test_level/src/Flashlight.cpp`). Any
+  light's settings can be changed from code the same way (`light.set_intensity`,
+  `set_colour`, `set_range`, `set_cone_angle`), until Play stops:
 
   ```rust
-  if let Some(player) = ctx.world().player_pawn() {
-      if let Some(mut flashlight) = ctx.components().get_mut::<Flashlight>(player) {
-          flashlight.on = false;
-          flashlight.owned = false; // F does nothing until you give it back
-      }
+  let me = ctx.me();
+  ctx.light().add_spot_light(me);
+  if let Some(arm) = ctx.camera().arm_object() {
+      ctx.transform().attach(me, arm, Transform::from_xyz(0.2, -0.25, 0.0));
+      ctx.transform().set_attach_lag(me, 0.0, 14.0);
   }
   ```
 

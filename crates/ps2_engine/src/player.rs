@@ -17,7 +17,7 @@ use bevy::{
         mouse::{AccumulatedMouseMotion, MouseButtonInput},
         ButtonState, InputSystem,
     },
-    picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings},
+    picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility},
     prelude::*,
     window::{CursorGrabMode, CursorMoved, PrimaryWindow},
 };
@@ -25,7 +25,6 @@ use bevy::{
 use crate::{
     actor::PlaySet,
     character::{Character, Pawn},
-    flashlight::Flashlight,
     shadows::Effect,
     widget::{text_box_has_keys, WidgetSet},
     EngineMode,
@@ -84,7 +83,7 @@ pub struct PlayerKeysSet;
 
 /// Marks the character the player controls, and how they see it.
 #[derive(Component, Clone, Debug, Reflect)]
-#[require(Transform, Visibility, Character, Flashlight)]
+#[require(Transform, Visibility, Character)]
 pub struct PlayerController {
     /// How far behind the eyes the camera is, in metres, pulled in where
     /// something's in the way: 0 is first person, more is third person.
@@ -170,8 +169,8 @@ pub enum InputMode {
     /// keys are still the game's. Unreal: `FInputModeGameAndUI`.
     GameAndWidgets,
     /// Widgets only: the mouse is free to work widgets, and the game reads no
-    /// keys (`input.is_down` is false; the player doesn't walk, look or switch
-    /// the flashlight). Unreal: `FInputModeUIOnly`.
+    /// keys (`input.is_down` is false, no input action is down: the player
+    /// doesn't walk or look). Unreal: `FInputModeUIOnly`.
     Widgets,
 }
 
@@ -359,6 +358,14 @@ fn update_look_delta(
 #[derive(Component, Default, Clone, Copy)]
 pub struct PlayerCamera;
 
+/// The root of the arm the player's view is on: at the player's eyes, turned
+/// where they look, whether the view is there (first person) or on the arm
+/// behind (third person). Made the first time game code asks for it
+/// (`camera.arm_object`), moved with the view each frame. Unreal: the
+/// character's `USpringArmComponent` (the camera boom) itself, not its end.
+#[derive(Component, Default, Clone, Copy)]
+pub struct PlayerViewArm;
+
 fn set_cursor(windows: &mut Query<&mut Window, With<PrimaryWindow>>, grab: bool, visible: bool) {
     let Ok(mut window) = windows.single_mut() else {
         return;
@@ -399,7 +406,8 @@ pub(crate) fn eye_ray(transform: &Transform, character: &Character, pawn: &Pawn)
 fn player_camera(
     mut ray_cast: MeshRayCast,
     players: Query<(Entity, &Transform, &PlayerController, &Character, &Pawn), Without<PlayerCamera>>,
-    mut cameras: Query<&mut Transform, With<PlayerCamera>>,
+    mut cameras: Query<&mut Transform, (With<PlayerCamera>, Without<PlayerViewArm>)>,
+    mut arms: Query<&mut Transform, (With<PlayerViewArm>, Without<PlayerController>, Without<PlayerCamera>)>,
     children: Query<&Children>,
     decals: Query<(), With<Effect>>,
 ) {
@@ -408,6 +416,9 @@ fn player_camera(
     };
     let pivot = player.translation + Vec3::Y * character.eye_height;
     let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
+    for mut arm in &mut arms {
+        *arm = Transform::from_translation(pivot).with_rotation(look);
+    }
 
     let camera_transform = if p.first_person() {
         Transform::from_translation(pivot).with_rotation(look)
@@ -418,7 +429,10 @@ fn player_camera(
         let mut excluded: HashSet<Entity> = children.iter_descendants(player_entity).collect();
         excluded.insert(player_entity);
         let filter = |e: Entity| !excluded.contains(&e) && !decals.contains(e);
-        let settings = MeshRayCastSettings::default().with_filter(&filter);
+        // Every mesh that's shown, not only those in view: once the view is
+        // pulled in front of a wall the wall is behind it, and it must still
+        // hold the view in. Hidden ones never do.
+        let settings = MeshRayCastSettings::default().with_filter(&filter).with_visibility(RayCastVisibility::Visible);
         if let Ok(dir) = Dir3::new(back) {
             if let Some((_, hit)) = ray_cast.cast_ray(Ray3d::new(pivot, dir), &settings).first() {
                 distance = distance.min((hit.distance - 0.2).max(0.3));

@@ -38,8 +38,8 @@ def make_level():
     for i, density in enumerate(DENSITIES):
         for source in objects + [tape, lamp]:
             x, y, z = map(float, position.search(source).groups())
-            # One player, and one Hands, the player's E, on its own object.
-            once = 'kind: Player' in source or 'class: "Hands"' in source
+            # One player, and one Hands (the player's E) and Flashlight, each on its own object.
+            once = 'kind: Player' in source or 'class: "Hands"' in source or 'class: "Flashlight"' in source
             if x > 1.05 or "kind: Sound" in source or (i > 0 and once):
                 continue
             copy = position.sub(f"translation: ({x + i * SPACING}, {y}, {z})", source)

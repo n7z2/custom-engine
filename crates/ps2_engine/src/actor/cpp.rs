@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 20;
+pub const PS2_API_VERSION: u32 = 21;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -68,6 +68,13 @@ pub struct Ps2Colour {
 impl From<Ps2Colour> for Color {
     fn from(c: Ps2Colour) -> Self {
         Color::srgba(c.r, c.g, c.b, c.a)
+    }
+}
+
+impl From<Color> for Ps2Colour {
+    fn from(c: Color) -> Self {
+        let c = c.to_srgba();
+        Ps2Colour { r: c.red, g: c.green, b: c.blue, a: c.alpha }
     }
 }
 
@@ -401,6 +408,8 @@ pub struct Ps2Api {
     /// Child, parent, offset.
     pub transform_attach: extern "C" fn(Ctx, u64, u64, Ps2Transform),
     pub transform_detach: extern "C" fn(Ctx, u64),
+    /// Child, location speed, rotation speed.
+    pub transform_set_attach_lag: extern "C" fn(Ctx, u64, f32, f32),
     pub tags_has: extern "C" fn(Ctx, u64, Text) -> bool,
     pub tags_count: extern "C" fn(Ctx, u64) -> u32,
     /// Copies tag `index` into `out` (`size` bytes with the NUL), cut if it
@@ -425,6 +434,8 @@ pub struct Ps2Api {
     pub camera_view_point: extern "C" fn(Ctx) -> Ps2Transform,
     /// 0 without a player camera.
     pub camera_object: extern "C" fn(Ctx) -> u64,
+    /// 0 without a player.
+    pub camera_arm_object: extern "C" fn(Ctx) -> u64,
     /// Metres; 0 is first person.
     pub camera_set_arm_length: extern "C" fn(Ctx, f32),
     pub camera_arm_length: extern "C" fn(Ctx) -> f32,
@@ -432,6 +443,21 @@ pub struct Ps2Api {
     pub camera_set_view_pitch_limits: extern "C" fn(Ctx, f32, f32),
     pub camera_view_pitch_min: extern "C" fn(Ctx) -> f32,
     pub camera_view_pitch_max: extern "C" fn(Ctx) -> f32,
+    /// False if it's gone or already a light.
+    pub light_add_spot_light: extern "C" fn(Ctx, u64) -> bool,
+    /// The setters give false if `of` isn't a light (a spot light for the cone).
+    pub light_set_visible: extern "C" fn(Ctx, u64, bool) -> bool,
+    pub light_is_visible: extern "C" fn(Ctx, u64) -> bool,
+    pub light_set_intensity: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_intensity: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_colour: extern "C" fn(Ctx, u64, Ps2Colour) -> bool,
+    pub light_colour: extern "C" fn(Ctx, u64) -> Ps2Colour,
+    /// Metres.
+    pub light_set_range: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_range: extern "C" fn(Ctx, u64) -> f32,
+    /// Degrees from the middle to the edge.
+    pub light_set_cone_angle: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_cone_angle: extern "C" fn(Ctx, u64) -> f32,
     /// [`DrawMode::index`]; one it doesn't know is left alone.
     pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
     pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
@@ -865,6 +891,9 @@ extern "C" fn api_transform_attach(ctx: Ctx, child: u64, parent: u64, offset: Ps
 extern "C" fn api_transform_detach(ctx: Ctx, child: u64) {
     with(ctx, |ctx| entity(child).map(|e| ctx.transform().detach(e)));
 }
+extern "C" fn api_transform_set_attach_lag(ctx: Ctx, child: u64, location_speed: f32, rotation_speed: f32) {
+    with(ctx, |ctx| entity(child).map(|e| ctx.transform().set_attach_lag(e, location_speed, rotation_speed)));
+}
 
 // tags
 extern "C" fn api_tags_has(ctx: Ctx, of: u64, tag: Text) -> bool {
@@ -946,6 +975,9 @@ extern "C" fn api_camera_view_point(ctx: Ctx) -> Ps2Transform {
 extern "C" fn api_camera_object(ctx: Ctx) -> u64 {
     with(ctx, |ctx| bits(ctx.camera().object()))
 }
+extern "C" fn api_camera_arm_object(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| bits(ctx.camera().arm_object()))
+}
 extern "C" fn api_camera_set_arm_length(ctx: Ctx, metres: f32) {
     with(ctx, |ctx| ctx.camera().set_arm_length(metres))
 }
@@ -960,6 +992,41 @@ extern "C" fn api_camera_view_pitch_min(ctx: Ctx) -> f32 {
 }
 extern "C" fn api_camera_view_pitch_max(ctx: Ctx) -> f32 {
     with(ctx, |ctx| ctx.camera().view_pitch_max())
+}
+
+// light
+extern "C" fn api_light_add_spot_light(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().add_spot_light(e)))
+}
+extern "C" fn api_light_set_visible(ctx: Ctx, of: u64, visible: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_visible(e, visible)))
+}
+extern "C" fn api_light_is_visible(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().is_visible(e)))
+}
+extern "C" fn api_light_set_intensity(ctx: Ctx, of: u64, intensity: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_intensity(e, intensity)))
+}
+extern "C" fn api_light_intensity(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().intensity(e)))
+}
+extern "C" fn api_light_set_colour(ctx: Ctx, of: u64, colour: Ps2Colour) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_colour(e, colour.into())))
+}
+extern "C" fn api_light_colour(ctx: Ctx, of: u64) -> Ps2Colour {
+    with(ctx, |ctx| entity(of).map_or(Color::NONE, |e| ctx.light().colour(e)).into())
+}
+extern "C" fn api_light_set_range(ctx: Ctx, of: u64, metres: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_range(e, metres)))
+}
+extern "C" fn api_light_range(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().range(e)))
+}
+extern "C" fn api_light_set_cone_angle(ctx: Ctx, of: u64, degrees: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_cone_angle(e, degrees)))
+}
+extern "C" fn api_light_cone_angle(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().cone_angle(e)))
 }
 
 // screen
@@ -1199,6 +1266,7 @@ static API: Ps2Api = Ps2Api {
     transform_bounds_of: api_transform_bounds_of,
     transform_attach: api_transform_attach,
     transform_detach: api_transform_detach,
+    transform_set_attach_lag: api_transform_set_attach_lag,
     tags_has: api_tags_has,
     tags_count: api_tags_count,
     tags_at: api_tags_at,
@@ -1213,11 +1281,23 @@ static API: Ps2Api = Ps2Api {
     physics_is_overlapping_of: api_physics_is_overlapping_of,
     camera_view_point: api_camera_view_point,
     camera_object: api_camera_object,
+    camera_arm_object: api_camera_arm_object,
     camera_set_arm_length: api_camera_set_arm_length,
     camera_arm_length: api_camera_arm_length,
     camera_set_view_pitch_limits: api_camera_set_view_pitch_limits,
     camera_view_pitch_min: api_camera_view_pitch_min,
     camera_view_pitch_max: api_camera_view_pitch_max,
+    light_add_spot_light: api_light_add_spot_light,
+    light_set_visible: api_light_set_visible,
+    light_is_visible: api_light_is_visible,
+    light_set_intensity: api_light_set_intensity,
+    light_intensity: api_light_intensity,
+    light_set_colour: api_light_set_colour,
+    light_colour: api_light_colour,
+    light_set_range: api_light_set_range,
+    light_range: api_light_range,
+    light_set_cone_angle: api_light_set_cone_angle,
+    light_cone_angle: api_light_cone_angle,
     screen_set_draw_mode: api_screen_set_draw_mode,
     screen_draw_mode: api_screen_draw_mode,
     screen_set_show_flag: api_screen_set_show_flag,
@@ -1759,6 +1839,43 @@ mod tests {
         let moved = app.world().get::<Transform>(g).unwrap().translation;
         assert!(moved.x > at.x && moved.z < at.z, "for one frame: {moved}");
         assert_eq!(*MOVE_ENDS.lock().unwrap(), [MoveEnd::Arrived as u32; 2], "AtGoal reports arriving too");
+    }
+
+    #[test]
+    fn lights_are_added_and_set_and_attached_things_lag_from_cpp() {
+        let mut app = test_app(60.0);
+        let view = app.world_mut().spawn((Transform::from_xyz(0.0, 1.5, 0.0), crate::player::PlayerCamera)).id();
+        let torch = LevelObjectData::new("Torch", Transform::IDENTITY, ObjectKind::Empty);
+        let torch = spawn_object(app.world_mut(), &torch);
+        run(&mut app, 0.1);
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: torch };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let t = torch.to_bits();
+        assert!(!(API.light_set_intensity)(ctx, t, 1.0), "not a light yet");
+        assert_eq!((API.light_colour)(ctx, t), Ps2Colour::default(), "transparent black");
+        assert!((API.light_add_spot_light)(ctx, t));
+        assert!(!(API.light_add_spot_light)(ctx, t));
+        assert!((API.light_set_intensity)(ctx, t, 2.5));
+        assert!((API.light_set_colour)(ctx, t, Ps2Colour { r: 1.0, g: 0.5, b: 0.0, a: 1.0 }));
+        assert!((API.light_set_range)(ctx, t, 9.0));
+        assert!((API.light_set_cone_angle)(ctx, t, 30.0));
+        assert_eq!((API.light_intensity)(ctx, t), 2.5);
+        assert_eq!((API.light_colour)(ctx, t), Ps2Colour { r: 1.0, g: 0.5, b: 0.0, a: 1.0 });
+        assert_eq!(((API.light_range)(ctx, t), (API.light_cone_angle)(ctx, t)), (9.0, 30.0));
+        assert!((API.light_is_visible)(ctx, t));
+        assert!((API.light_set_visible)(ctx, t, false));
+        assert!(!(API.light_is_visible)(ctx, t));
+        assert!(!(API.light_set_visible)(ctx, 0, false), "nothing");
+
+        assert_eq!((API.camera_arm_object)(ctx), 0, "no player, no arm");
+        (API.transform_attach)(ctx, t, (API.camera_object)(ctx), Transform::IDENTITY.into());
+        (API.transform_set_attach_lag)(ctx, t, 0.0, 5.0);
+        run(&mut app, 0.1);
+        app.world_mut().get_mut::<Transform>(view).unwrap().rotation = Quat::from_rotation_y(1.0);
+        run(&mut app, 0.05);
+        let turned = app.world().get::<GlobalTransform>(torch).unwrap().compute_transform().rotation;
+        let yaw = turned.to_euler(EulerRot::YXZ).0;
+        assert!(yaw > 0.05 && yaw < 0.9, "turns after the view: {yaw}");
     }
 
     #[test]

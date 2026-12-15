@@ -133,6 +133,7 @@ logged); don't call them from the constructor.
 | `transform.distance_to(e)` | metres to another object |
 | `transform.bounds_of(e)` | the box its meshes fill: `std::optional<ps2::Bounds>` |
 | `transform.attach(child, parent, offset)`, `transform.detach(child)` | moves and turns `child` with `parent`, until detached or Stop |
+| `transform.set_attach_lag(child, 0.0f, 14.0f)` | an attached `child` catches up with its place (location speed, rotation speed; 0 at once), worked out after the view moves (Unreal `USpringArmComponent::CameraLagSpeed` / `CameraRotationLagSpeed`). See [set_attach_lag](ActorContext.md#transformset_attach_lag) |
 | `world.delta_seconds()`, `world.time_seconds()` | seconds since the last frame / since Play started |
 | `world.find("Name")`, `world.player_pawn()` | another object, by its Outliner name; the player's character |
 | `world.despawn(e)` | removes an object until Play stops |
@@ -147,8 +148,12 @@ logged); don't call them from the constructor.
 | `physics.overlapping()`, `physics.overlapping_of(e)`, `physics.is_overlapping(other)` | what is in this actor's (or `e`'s) volume, in the order it came in: `std::vector<ps2::Entity>`; whether `other` is (Unreal: `GetOverlappingActors`, `IsOverlappingActor`) |
 | `camera.view_point()` | where the player's view is and the way it faces (`.forward()`) |
 | `camera.object()` | the player's camera, to attach things to |
+| `camera.arm_object()` | the root of the arm the view is on: at the player's eyes, turned where they look, in first and third person; to attach things that should come from the player, such as a flashlight (Unreal: the character's `USpringArmComponent` itself). See [arm_object](ActorContext.md#cameraarm_object) |
 | `camera.set_arm_length(4.5f)`, `camera.arm_length()` | how far behind the player's eyes the view is, in metres: 0 is first person (Unreal `USpringArmComponent::TargetArmLength`) |
 | `camera.set_view_pitch_limits(-1.45f, 1.45f)`, `camera.view_pitch_min()`, `camera.view_pitch_max()` | how far down and up the player can look, in radians (Unreal `APlayerCameraManager::ViewPitchMin` / `ViewPitchMax`) |
+| `light.add_spot_light(e)` | gives `e` a spot light drawn per pixel along its -Z until Play stops; `false` if it's gone or a light already (Unreal `AddComponentByClass` with a `USpotLightComponent`). See [light](ActorContext.md#light) |
+| `light.set_visible(e, false)`, `light.is_visible(e)` | a light off or on again, keeping its settings (Unreal `SetVisibility`) |
+| `light.set_intensity(e, 1.8f)`, `light.intensity(e)`, `light.set_colour(e, ps2::Colour(1, 0.95f, 0.82f))`, `light.colour(e)`, `light.set_range(e, 14.0f)`, `light.range(e)`, `light.set_cone_angle(e, 24.0f)`, `light.cone_angle(e)` | any light's settings, placed or added, until Play stops; the setters give `false` if it isn't a light (the cone: a spot light), the getters 0 or transparent black (Unreal `SetIntensity`, `SetLightColor`, `SetAttenuationRadius`, `SetOuterConeAngle`) |
 | `screen.set_draw_mode(ps2::DrawMode::Wireframe)`, `screen.draw_mode()` | how surfaces are drawn, until Play stops |
 | `screen.set_show_flag(ps2::ShowFlag::Fog, false)`, `screen.show_flag(flag)` | fog, sky or particles drawn or not, until Play stops |
 | `log.info(text)`, `log.warning(text)`, `log.error(text)` | a message in the log, with the actor's name |

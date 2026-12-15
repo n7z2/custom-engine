@@ -24,6 +24,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 mod attach;
 pub mod cpp;
 pub mod group;
+mod light;
 mod looking;
 mod overlaps;
 mod senses;
@@ -48,6 +49,7 @@ pub struct ActorPlugin;
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         attach::build(app);
+        light::build(app);
         overlaps::build(app);
         senses::build(app);
         timers::build(app);

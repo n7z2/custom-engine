@@ -890,6 +890,14 @@ public:
     }
     /// Lets go of it where it is now. Unreal: DetachFromActor.
     void detach(Entity child) { api().transform_detach(ctx(), child.bits()); }
+    /// Lets an attached `child` catch up with its place instead of keeping to
+    /// it, for things that feel carried: each speed is the share of the way it
+    /// closes a second (1 - e^(-speed * seconds)); 0 keeps it there at once
+    /// (the default). Worked out after the player's view moves, until play
+    /// stops. Unreal: USpringArmComponent::CameraLagSpeed, CameraRotationLagSpeed.
+    void set_attach_lag(Entity child, float location_speed, float rotation_speed) {
+        api().transform_set_attach_lag(ctx(), child.bits(), location_speed, rotation_speed);
+    }
 };
 
 /// `world`: the level as a whole: time, finding, removing objects. Unreal:
@@ -1022,6 +1030,11 @@ public:
     ps2::Transform view_point() const { return detail::cpp(api().camera_view_point(ctx())); }
     /// The player's camera as an object, to attach things to: they stay put on screen.
     Entity object() const { return Entity(api().camera_object(ctx())); }
+    /// The root of the arm the view is on, as an object to attach things to: at
+    /// the player's eyes, turned where they look, in first and third person
+    /// (object() is the view at the arm's end, pulled in by walls). False if
+    /// there's no player. Unreal: the character's USpringArmComponent itself.
+    Entity arm_object() const { return Entity(api().camera_arm_object(ctx())); }
     /// Puts the player's view that far behind their eyes, in metres, pulled in
     /// where something's in the way: 0 is first person, more third person.
     /// Unreal: USpringArmComponent::TargetArmLength.
@@ -1033,6 +1046,43 @@ public:
     void set_view_pitch_limits(float min, float max) { api().camera_set_view_pitch_limits(ctx(), min, max); }
     float view_pitch_min() const { return api().camera_view_pitch_min(ctx()); }
     float view_pitch_max() const { return api().camera_view_pitch_max(ctx()); }
+};
+
+/// `light`: a spot light added to an object, and any light's settings, placed
+/// in the level or added, until play stops. The setters give false if `of`
+/// isn't a light. Unreal: USpotLightComponent, ULightComponent's setters.
+class LightGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Gives `of` a spot light drawn per pixel along its -Z (1.8 bright, warm
+    /// white, 14 m, 24 degrees until set); one is drawn at a time. False if it's
+    /// gone or already a light. Unreal: AddComponentByClass(USpotLightComponent).
+    bool add_spot_light(Entity of) { return api().light_add_spot_light(ctx(), of.bits()); }
+    /// Off or on again, keeping its settings. Unreal: SetVisibility.
+    bool set_visible(Entity of, bool visible) { return api().light_set_visible(ctx(), of.bits(), visible); }
+    /// False if it isn't a light. Unreal: IsVisible.
+    bool is_visible(Entity of) const { return api().light_is_visible(ctx(), of.bits()); }
+    /// 0 or more. Unreal: SetIntensity.
+    bool set_intensity(Entity of, float intensity) { return api().light_set_intensity(ctx(), of.bits(), intensity); }
+    /// 0 if it isn't a light. Unreal: Intensity.
+    float intensity(Entity of) const { return api().light_intensity(ctx(), of.bits()); }
+    /// Alpha left out. Unreal: SetLightColor.
+    bool set_colour(Entity of, Colour colour) {
+        return api().light_set_colour(ctx(), of.bits(), {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// Transparent black if it isn't a light. Unreal: GetLightColor.
+    Colour colour(Entity of) const {
+        Ps2Colour c = api().light_colour(ctx(), of.bits());
+        return {c.r, c.g, c.b, c.a};
+    }
+    /// Metres it reaches, 0.01 or more. Unreal: SetAttenuationRadius.
+    bool set_range(Entity of, float metres) { return api().light_set_range(ctx(), of.bits(), metres); }
+    float range(Entity of) const { return api().light_range(ctx(), of.bits()); }
+    /// A spot light's degrees from its middle to its edge, 0 to 89; false for
+    /// any other light. Unreal: SetOuterConeAngle.
+    bool set_cone_angle(Entity of, float degrees) { return api().light_set_cone_angle(ctx(), of.bits(), degrees); }
+    /// 0 if it isn't a spot light. Unreal: OuterConeAngle.
+    float cone_angle(Entity of) const { return api().light_cone_angle(ctx(), of.bits()); }
 };
 
 /// `screen`: how the picture is drawn. Unreal: view modes, show flags.
@@ -1308,6 +1358,7 @@ protected:
     TagsGroup tags{link_};
     PhysicsGroup physics{link_};
     CameraGroup camera{link_};
+    LightGroup light{link_};
     ScreenGroup screen{link_};
     LogGroup log{link_};
     RenderingGroup rendering{link_};

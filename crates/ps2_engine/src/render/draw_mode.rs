@@ -37,7 +37,7 @@ pub enum DrawMode {
     Wireframe,
     /// As in the game, with the edges on top.
     LitWireframe,
-    /// Light only, on white surfaces: baked, dynamic and the flashlight.
+    /// Light only, on white surfaces: baked, dynamic and the spot light.
     LightingOnly,
     /// How many dynamic lights reach each surface: black none, then blue, green,
     /// yellow, red, white for 5 or more. Each one costs on every vertex.
@@ -47,7 +47,7 @@ pub enum DrawMode {
     Collision,
     /// The colours stored in the meshes' vertices, as they are.
     VertexColors,
-    /// The baked light alone: no dynamic lights, no flashlight, no textures.
+    /// The baked light alone: no dynamic lights, no spot light, no textures.
     BakedLighting,
 }
 

@@ -902,3 +902,92 @@ fn the_input_action_examples_work() {
     let z = app.world().get::<Transform>(mover).unwrap().translation.z;
     assert!(z < -0.5, "walked along -Z: {z}");
 }
+
+/// ActorContext.md: light.add_spot_light, set_visible, is_visible,
+/// set_cone_angle, set_intensity, and transform.set_attach_lag: a flashlight
+/// on an object of its own, as a game would make one.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Torch {
+    narrow: bool,
+}
+
+impl Actor for Torch {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        ctx.input().bind_key("Torch", "Flashlight", KeyCode::KeyF, Vec3::X);
+        ctx.input().add_context("Torch", 0, true);
+        // light.add_spot_light: the game's flashlight, on its own object.
+        let me = ctx.me();
+        ctx.light().add_spot_light(me);
+        ctx.light().set_cone_angle(me, 24.0);
+        if let Some(arm) = ctx.camera().arm_object() {
+            ctx.transform().attach(me, arm, Transform::from_xyz(0.2, -0.25, 0.0));
+        }
+        // transform.set_attach_lag, camera.arm_object: a beam that turns after the view.
+        let torch = me;
+        if let Some(arm) = ctx.camera().arm_object() {
+            ctx.transform().attach(torch, arm, Transform::from_xyz(0.2, -0.25, 0.0));
+            ctx.transform().set_attach_lag(torch, 0.0, 14.0);
+        }
+        // light.set_cone_angle: a narrower, brighter beam.
+        if self.narrow {
+            ctx.light().set_cone_angle(me, 15.0);
+            ctx.light().set_intensity(me, 2.5);
+        }
+        // light.set_range: the flashlight reaches less as its batteries run down.
+        let reach = ctx.light().range(me);
+        ctx.light().set_range(me, (reach - 0.5).max(4.0));
+        // light.set_intensity: a lamp at half strength while the power fails.
+        if let Some(lamp) = ctx.world().find("Hall Lamp") {
+            let full = ctx.light().intensity(lamp);
+            ctx.light().set_intensity(lamp, full * 0.5);
+        }
+        // light.set_colour: the hall lamp goes red when the alarm starts.
+        if let Some(lamp) = ctx.world().find("Hall Lamp") {
+            ctx.light().set_colour(lamp, Color::srgb(1.0, 0.1, 0.05));
+        }
+    }
+
+    fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        let me = ctx.me();
+        // light.set_visible: F switches it.
+        if ctx.input().action_started("Flashlight") {
+            let on = !ctx.light().is_visible(me);
+            ctx.light().set_visible(me, on);
+        }
+    }
+}
+
+#[test]
+fn the_light_examples_work() {
+    use bevy::input::ButtonState;
+    use ps2_engine::testing::{key, player_camera, stop};
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<Torch>();
+    });
+    app.world_mut().spawn(player_camera());
+    spawn_object(app.world_mut(), &floor());
+    let player = spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+    let lamp = ObjectKind::PointLight { color: [1.0; 3], intensity: 2.0, range: 5.0, mode: LightMobility::Dynamic, length: 0.0, shadows: false };
+    let lamp = spawn_object(app.world_mut(), &LevelObjectData::new("Hall Lamp", Transform::from_xyz(0.0, 2.5, 0.0), lamp));
+    let mut data = ActorData::new("Torch");
+    data.set("narrow", "true").unwrap();
+    let torch = spawn_object(app.world_mut(), &LevelObjectData::new("Torch", Transform::IDENTITY, ObjectKind::Empty).with_actor(data));
+    run(&mut app, 0.2);
+    let light = app.world().get::<Ps2SpotLight>(torch).expect("a spot light on its object").clone();
+    assert_eq!((light.angle, light.intensity, light.range), (15.0, 2.5, 13.5));
+    let arm = app.world().get::<ChildOf>(torch).map(ChildOf::parent).expect("attached");
+    assert!(app.world().get::<PlayerViewArm>(arm).is_some(), "to the view's arm");
+    let eyes = Vec3::Y * app.world().get::<Character>(player).unwrap().eye_height;
+    let at = app.world().get::<GlobalTransform>(torch).unwrap().translation();
+    assert!(at.abs_diff_eq(eyes + Vec3::new(0.2, -0.25, 0.0), 1e-4), "held low and right of the eyes: {at}");
+    let hall = app.world().get::<Ps2PointLight>(lamp).unwrap();
+    assert_eq!((hall.intensity, hall.color), (1.0, Color::srgb(1.0, 0.1, 0.05)), "half as bright, and red");
+
+    key(&mut app, KeyCode::KeyF, ButtonState::Pressed);
+    run(&mut app, 0.05);
+    assert!(app.world().get::<LightHidden>(torch).is_some(), "F switched it off");
+    key(&mut app, KeyCode::KeyF, ButtonState::Released);
+    stop(&mut app);
+    assert!(app.world().get::<Ps2SpotLight>(torch).is_none(), "gone after Stop");
+}

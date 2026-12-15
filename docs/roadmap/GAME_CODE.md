@@ -157,9 +157,33 @@ does, notes) are written by the game from these, never added to the engine.
         pawn at once, not gathered for the controller's next update; any pawn can
         turn, not only a player-controlled one. Mouse wheel and gamepad sticks as
         axes are left for "Gamepads" below
-      - [ ] Part 4: the flashlight as an Apartment class (a light attached to the
-        view, light settings from code); the engine's `flashlight` module and its F
-        removed
+      - [x] Part 4: the flashlight as an Apartment class: the engine's
+        `flashlight` module, its `Flashlight` component and F removed. New general
+        functions in Rust, the C API (`PS2_API_VERSION` 21) and C++, a `light`
+        group: `light.add_spot_light(of)` (a spot light drawn per pixel on any
+        object until Stop, one drawn at a time; Unreal `AddComponentByClass` with a
+        `USpotLightComponent`), `set_visible` / `is_visible` (`SetVisibility`),
+        `set_intensity` / `intensity` (`SetIntensity`; a flickering light flickers
+        around it), `set_colour` / `colour` (`SetLightColor`), `set_range` / `range`
+        (`SetAttenuationRadius`), `set_cone_angle` / `cone_angle`
+        (`SetOuterConeAngle`), on added and placed lights alike, put back on Stop;
+        `transform.set_attach_lag(child, location_speed, rotation_speed)`
+        (`USpringArmComponent::CameraLagSpeed` / `CameraRotationLagSpeed`), worked
+        out after the player's view has moved, so nothing attached to the view
+        aims a frame late; and `camera.arm_object()`, the root of the view's arm
+        at the eyes, turned where the player looks, in first and third person
+        (attaching to Unreal's `USpringArmComponent` itself rather than its
+        socket). The arm's pull-in ray now sees walls shown but out of view too
+        (it used to let go of a wall behind the pulled-in view every other
+        frame); hidden meshes still don't count. The
+        Apartment's `Flashlight` (C++, on an Empty "Flashlight" next to the
+        Player) binds F as "Flashlight" in its context "Flashlight", gives its
+        object the old beam (fields: 1.8, warm white, 14 m, 24°), attaches it to
+        `camera.arm_object()` 0.2 m right and 0.25 m below the eyes, turning
+        after the view at `follow_speed` 14 as before, off as play starts
+        (`starts_on`); in third person it shines from the eyes whether or not a
+        wall pulls the view in. Where it differs from Unreal: the light is on the
+        object, not a component of its own (an object has one of each)
       - [ ] Part 5: the engine's own Esc / click for the mouse in `InputMode::Game`
         moved to the game's bindings; rebinding keys in the Apartment's options
         menu (`keys_for_action`, `unbind_key`, `bind_key`)
@@ -180,6 +204,9 @@ does, notes) are written by the game from these, never added to the engine.
 - [ ] Game mode as Unreal's: a class per level (chosen in World Settings) that holds
       the rules, which class is the player and which shows the HUD
 - [ ] `ctx.freeze_player(bool)`, `ctx.teleport(e, at)`
+- [ ] The view arm traces collision (Unreal's spring arm `ProbeChannel`) instead of
+      the meshes drawn, so objects without collision and meshes attached in front of
+      the camera don't pull it in (now it pulls in on any mesh shown)
 - [ ] Camera: `shake(strength, seconds)`, `look_at(e, seconds)`, `set_fov`,
       switching to a placed camera and back (`SetViewTargetWithBlend`)
 - [ ] Screen: `fade_out(seconds)`, `fade_in`, `flash(colour)`
@@ -198,7 +225,8 @@ roadmap item 16).
 ## 7. Sound, light, animation
 - [x] `play_sound`, `start_sound`, `stop_sound`
 - [ ] `play_sound_at(sound, point)`, music: `play_music(file, fade)`, `stop_music`
-- [ ] Lights: `set_light(e, on)`, `set_intensity`, `flicker(e, seconds)`
+- [ ] Lights: `flicker(e, seconds)`, fades (on, off, colour and intensity from code are done:
+      the `light` group, Next up 18 part 4)
 - [ ] Animation: `play_animation(e, "Open")`, `on_animation_end`, blending
       (`Animator.Play`, `PlayAnimMontage`)
 ## 8. Game state and saving

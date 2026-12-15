@@ -241,10 +241,12 @@ impl Default for Ps2PointLight {
     }
 }
 
-/// The player's flashlight; for lamps in a level use [`Ps2PointLight`]. A cone
-/// of light along the object's forward direction (-Z), evaluated per
-/// pixel so its edge stays round on big triangles. Only one is drawn at a time.
-/// Like the dynamic point lights it shines through walls.
+/// A spot light drawn per pixel, so its edge stays round on big triangles: a
+/// cone of light along the object's forward direction (-Z), such as a game's
+/// flashlight. Game code adds it with `light.add_spot_light`; lamps placed in a
+/// level are [`Ps2PointLight`]s (a Spot Light object is one with an angle). Only
+/// one is drawn at a time, the first shown. Like the dynamic point lights it
+/// shines through walls.
 #[derive(Component, Clone, Debug, Reflect)]
 #[require(Transform, Visibility)]
 pub struct Ps2SpotLight {
@@ -265,6 +267,11 @@ impl Default for Ps2SpotLight {
         }
     }
 }
+
+/// A light switched off by game code (`light.set_visible`): it gives no light
+/// until shown again or play stops. Baked light stays in the walls.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct LightHidden;
 
 pub fn linear_rgb(c: Color) -> Vec3 {
     let l = c.to_linear();
@@ -434,8 +441,8 @@ fn sync_material_uniforms(
     env: Res<Ps2Environment>,
     draw: Option<Res<draw_mode::DrawMode>>,
     show: Option<Res<draw_mode::ShowFlags>>,
-    lights: Query<(&Ps2PointLight, &GlobalTransform, &InheritedVisibility)>,
-    spots: Query<(&Ps2SpotLight, &GlobalTransform, &InheritedVisibility)>,
+    lights: Query<(&Ps2PointLight, &GlobalTransform, &InheritedVisibility), Without<LightHidden>>,
+    spots: Query<(&Ps2SpotLight, &GlobalTransform, &InheritedVisibility), Without<LightHidden>>,
     mut materials: ResMut<Assets<Ps2Material>>,
 ) {
     let (mut spot_pos, mut spot_dir, mut spot_color) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO);

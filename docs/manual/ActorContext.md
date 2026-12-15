@@ -22,12 +22,13 @@ because a struct can't hold the world while the world is being changed.
 | [`events`](#events) | `send` | custom events, interfaces |
 | [`sound`](#sound) | `play`, `play_with`, `start`, `fade_out` | `UGameplayStatics` sound, `UAudioComponent` |
 | [`widgets`](#widgets) | `create_on_screen`, `create_on_panel`, `create_on_camera`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `set_outline`, `set_edge`, `set_corners`, `set_button_colours`, `on_clicked`, `set_checked`, `is_checked`, `set_value`, `value`, `set_range`, `set_hint`, `set_max_length`, `text`, `on_check_changed`, `on_value_changed`, `on_text_changed`, `on_text_committed`, `set_opacity`, `set_translation`, `play_blink`, `play_fade`, `play_move`, `stop_animations`, `is_animating`, `aim_pointer`, `press_pointer`, `release_pointer` | `CreateWidget`, widget components, `UWidgetInteractionComponent`, building UMG widgets in C++ |
-| [`transform`](#transform) | `get`, `set`, `location`, `get_of`, `set_of`, `location_of`, `distance_to`, `bounds_of`, `attach`, `detach` | `AActor` transform and attachment |
+| [`transform`](#transform) | `get`, `set`, `location`, `get_of`, `set_of`, `location_of`, `distance_to`, `bounds_of`, `attach`, `detach`, `set_attach_lag` | `AActor` transform and attachment, `USpringArmComponent` lag |
 | [`world`](#world) | `delta_seconds`, `time_seconds`, `find`, `player_pawn`, `spawn`, `despawn`, `first_with_tag`, `all_with_tag` | `UWorld`, `UGameplayStatics` |
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
 | [`components`](#components) | `get`, `get_mut` | `FindComponentByClass` |
 | [`physics`](#physics) | `cast_ray`, `overlap_box`, `set_collision_enabled`, `set_volume`, `remove_volume`, `overlapping`, `overlapping_of`, `is_overlapping` | line traces, overlap queries, collision, Box / Sphere / Capsule Collision components |
-| [`camera`](#camera) | `view_point`, `object`, `arm_length`, `set_arm_length` | `APlayerCameraManager`, `USpringArmComponent` |
+| [`camera`](#camera) | `view_point`, `object`, `arm_object`, `arm_length`, `set_arm_length` | `APlayerCameraManager`, `USpringArmComponent` |
+| [`light`](#light) | `add_spot_light`, `set_visible`, `is_visible`, `set_intensity`, `intensity`, `set_colour`, `colour`, `set_range`, `range`, `set_cone_angle`, `cone_angle` | `USpotLightComponent`, `ULightComponent` setters |
 | [`screen`](#screen) | `set_vhs`, `set_draw_mode`, `draw_mode`, `set_show_flag`, `show_flag` | view modes, show flags, post-process |
 | [`log`](#log) | `info`, `warning`, `error` | `UE_LOG` |
 | [`motion`](#motion) | `add_input`, `control_rotation` | `APawn` movement input and control rotation |
@@ -105,7 +106,7 @@ Who gets the player's mouse and keys, the game or widgets:
 |---|---|---|---|
 | `Game` (as play starts) | taken to turn the view, hidden. Esc frees it and a click takes it back, to get out of the window | the game's | `FInputModeGameOnly` |
 | `GameAndWidgets` | free, works screen widgets; doesn't turn the view; a click doesn't take it | the game's | `FInputModeGameAndUI` |
-| `Widgets` | free, works screen widgets | nobody's: `is_down` and `just_pressed` say no, the player doesn't walk, look, jump or switch the flashlight (a text box still takes what's typed) | `FInputModeUIOnly` |
+| `Widgets` | free, works screen widgets | nobody's: `is_down` and `just_pressed` say no, no input action is down, so the player doesn't walk, look or jump (a text box still takes what's typed) | `FInputModeUIOnly` |
 
 The mouse is freed or taken from the next frame. Changing the mode lets go of the
 keys held then ([release_held_keys](#inputrelease_held_keys)), so the Tab that opened
@@ -1051,8 +1052,9 @@ the actor goes or Play stops. In C++ any function, such as a lambda:
 **While the player types in a text box** (from clicking it until Enter, Escape or a
 click elsewhere), its keys are the box's, as a focused text box takes the keys in
 Unreal: [`input.is_down` and `just_pressed`](#input) say no for every key (also for
-the Enter or Escape that ends it), the player doesn't walk, run, jump or turn, F
-doesn't switch the flashlight and Escape doesn't free the mouse. Changing the box or
+the Enter or Escape that ends it), no input action is down (the Apartment's
+player doesn't walk, run, jump or turn, nor its flashlight switch) and Escape
+doesn't free the mouse. Changing the box or
 its widget (`set_colour` and the like) keeps it typing; hiding it (`set_visible`,
 its widget, or the Panel object it's on) ends the typing with `FocusLost`, removing
 it ends it without a call.
@@ -1318,6 +1320,39 @@ Lets go of an attached object where it is now in the world. Nothing if it isn't
 attached.
 
 **Unity:** `transform.SetParent(null)` · **Unreal:** `AActor::DetachFromActor` (Keep World)
+
+### transform.set_attach_lag
+
+An attached thing that catches up with its place instead of keeping to it, so
+it feels carried: a flashlight's beam that turns after the view, a camera that
+trails a car.
+
+**Syntax**
+```rust
+ctx.transform().set_attach_lag(child: Entity, location_speed: f32, rotation_speed: f32)
+```
+From now until Play stops, `child` moves toward the place
+[`attach`](#transformattach) gives it at `location_speed` and turns toward its
+turn at `rotation_speed`: each the share of the way it closes a second, as
+`1 - e^(-speed × seconds)` (14 closes most of it in a tenth of a second). 0 keeps
+it there at once, the default; both 0 put it back in its place. It's kept through
+`attach` and `detach`, so it can be set before attaching. Worked out after the
+player's view has moved for the frame, so a thing attached to
+[`camera.object`](#cameraobject) or [`camera.arm_object`](#cameraarm_object) aims
+from where the view is now. Below 0 counts as
+0; nothing if `child` is gone. In C++ the same name.
+
+**Example**: a beam held low and right of the eyes that turns after the view.
+```rust
+if let Some(arm) = ctx.camera().arm_object() {
+    ctx.transform().attach(torch, arm, Transform::from_xyz(0.2, -0.25, 0.0));
+    ctx.transform().set_attach_lag(torch, 0.0, 14.0);
+}
+```
+
+**Unity:** Cinemachine's damping, or `Vector3.SmoothDamp` / `Quaternion.Slerp` in
+`LateUpdate` · **Unreal:** `USpringArmComponent::CameraLagSpeed`,
+`CameraRotationLagSpeed` (`bEnableCameraLag`, `bEnableCameraRotationLag`)
 
 ---
 
@@ -1805,6 +1840,33 @@ place on screen. `None` if there's no player camera.
 
 **Unity:** `Camera.main` · **Unreal:** the player's `UCameraComponent`
 
+### camera.arm_object
+
+**Syntax**
+```rust
+ctx.camera().arm_object() -> Option<Entity>
+```
+The root of the arm the player's view is on, as an object to
+[attach](#transformattach) things to: at the player's eyes and turned where they
+look, in first and third person alike. [`camera.object`](#cameraobject) is the
+view at the arm's end, behind the player in third person and pulled in when a
+wall is behind them; this stays at the eyes. What's attached to it moves with them
+the same frame: a flashlight that shines from the player, a thing carried in
+front of them. In first person it's where `object` is. Made the first time it's
+asked for and kept; `None` if there's no player. In C++ the same name (false
+`ps2::Entity` without a player).
+
+**Example**: a beam held low and to the right of the eyes, in either view.
+```rust
+if let Some(arm) = ctx.camera().arm_object() {
+    ctx.transform().attach(torch, arm, Transform::from_xyz(0.2, -0.25, 0.0));
+}
+```
+
+**Unity:** a child of the player's head or camera pivot object · **Unreal:**
+attaching to the character's `USpringArmComponent` (the camera boom) itself,
+not to its socket where the camera is
+
 ### camera.arm_length, set_arm_length
 
 **Syntax**
@@ -1866,6 +1928,152 @@ fn on_begin(&mut self, ctx: &mut ActorContext) {
 
 ---
 
+## light
+
+Lights from code: a spot light added to any object, and the settings of every
+light, placed in the level (Point Light, Spot Light) or added, changed while
+playing. A flashlight, a lamp switched off, a room's lights dimming are made from
+these in the game (rule 13). Every change lasts until Play stops, when placed
+lights are as they were and added ones are gone. The setters give `false` if `of`
+isn't a light (or, for the cone, not a spot light). Baked lights are in the walls'
+vertex colours: changing or hiding one changes only what it gives moving things
+and dynamic light. In C++ the same names (`light.set_intensity(e, 2.0f)`), with
+`ps2::Colour`.
+
+**Unity:** `Light` (`enabled`, `intensity`, `color`, `range`, `spotAngle`) ·
+**Unreal:** `USpotLightComponent`, `ULightComponent`, `ULocalLightComponent`
+
+### light.add_spot_light
+
+**Syntax**
+```rust
+ctx.light().add_spot_light(of: Entity) -> bool
+```
+Gives `of` a spot light until Play stops: a cone along its forward direction
+(−Z), drawn per pixel so its edge stays round on big triangles, 1.8 bright, warm
+white, 14 m and 24° from its middle to its edge until set. An Empty is a good
+object for it; attach that to [`camera.arm_object`](#cameraarm_object) for a light
+that shines from the player's eyes where they look. Only one spot light is drawn at a time, the first
+shown; lamps placed in the level are lit per vertex, and there can be many.
+`false` if `of` is gone or is a light already.
+
+**Example**: the game's flashlight, on its own object.
+```rust
+let me = ctx.me();
+ctx.light().add_spot_light(me);
+ctx.light().set_cone_angle(me, 24.0);
+if let Some(arm) = ctx.camera().arm_object() {
+    ctx.transform().attach(me, arm, Transform::from_xyz(0.2, -0.25, 0.0));
+}
+```
+
+**Unity:** `AddComponent<Light>()` with `type = LightType.Spot` · **Unreal:**
+`AActor::AddComponentByClass` with a `USpotLightComponent` (or one made in the
+constructor with `CreateDefaultSubobject` and attached to the camera)
+
+### light.set_visible, is_visible
+
+**Syntax**
+```rust
+ctx.light().set_visible(of: Entity, visible: bool) -> bool
+ctx.light().is_visible(of: Entity) -> bool
+```
+Switches a light off (`false`) or on again, keeping its settings. `is_visible`
+is `false` for anything that isn't a light.
+
+**Example**: F switches it.
+```rust
+if ctx.input().action_started("Flashlight") {
+    let on = !ctx.light().is_visible(me);
+    ctx.light().set_visible(me, on);
+}
+```
+
+**Unity:** `light.enabled` · **Unreal:** `USceneComponent::SetVisibility`,
+`IsVisible` on the light component
+
+### light.set_intensity, intensity
+
+**Syntax**
+```rust
+ctx.light().set_intensity(of: Entity, intensity: f32) -> bool
+ctx.light().intensity(of: Entity) -> f32
+```
+How bright it is, 0 or more (below 0 counts as 0); as Details' Intensity. A
+light set to flicker flickers around the new value, and `intensity` gives that
+steady value. 0 if it isn't a light.
+
+**Example**: a lamp at half strength while the power fails.
+```rust
+if let Some(lamp) = ctx.world().find("Hall Lamp") {
+    let full = ctx.light().intensity(lamp);
+    ctx.light().set_intensity(lamp, full * 0.5);
+}
+```
+
+**Unity:** `light.intensity` · **Unreal:** `ULightComponent::SetIntensity`, `Intensity`
+
+### light.set_colour, colour
+
+**Syntax**
+```rust
+ctx.light().set_colour(of: Entity, colour: Color) -> bool
+ctx.light().colour(of: Entity) -> Color
+```
+Its colour, as a colour picker shows it; alpha is left out (always 1).
+`colour` gives transparent black (`Color::NONE`) if it isn't a light.
+
+**Example**: the hall lamp goes red when the alarm starts.
+```rust
+if let Some(lamp) = ctx.world().find("Hall Lamp") {
+    ctx.light().set_colour(lamp, Color::srgb(1.0, 0.1, 0.05));
+}
+```
+
+**Unity:** `light.color` · **Unreal:** `ULightComponent::SetLightColor`, `GetLightColor`
+
+### light.set_range, range
+
+**Syntax**
+```rust
+ctx.light().set_range(of: Entity, metres: f32) -> bool
+ctx.light().range(of: Entity) -> f32
+```
+How far it reaches, in metres, at least 0.01; its light fades to nothing there.
+0 if it isn't a light.
+
+**Example**: the flashlight reaches less as its batteries run down.
+```rust
+let reach = ctx.light().range(me);
+ctx.light().set_range(me, (reach - 0.5).max(4.0));
+```
+
+**Unity:** `light.range` · **Unreal:** `ULocalLightComponent::SetAttenuationRadius`,
+`AttenuationRadius`
+
+### light.set_cone_angle, cone_angle
+
+**Syntax**
+```rust
+ctx.light().set_cone_angle(of: Entity, degrees: f32) -> bool
+ctx.light().cone_angle(of: Entity) -> f32
+```
+A spot light's cone: degrees from its middle to its edge, 0 to 89 (kept
+within). The edge is soft, fading in over its outer part, so there's no second,
+inner angle. Works on added spot lights and Spot Lights placed in the level;
+`false` (and 0 read back) for a point light or anything else.
+
+**Example**: a narrower, brighter beam.
+```rust
+ctx.light().set_cone_angle(me, 15.0);
+ctx.light().set_intensity(me, 2.5);
+```
+
+**Unity:** `light.spotAngle` (the whole cone, twice ours) · **Unreal:**
+`USpotLightComponent::SetOuterConeAngle`, `OuterConeAngle`
+
+---
+
 ## screen
 
 ### screen.set_vhs
@@ -1909,7 +2117,7 @@ toolbar's view mode. For a debug key, or a "see the level's bones" effect.
 | `LightComplexity` | how many dynamic lights reach each surface: black none, then blue, green, yellow, red, white for 5 or more |
 | `Collision` | only what's solid: blue stays put, orange is a physics prop |
 | `VertexColors` | the colours stored in the meshes' vertices |
-| `BakedLighting` | the baked light alone, without dynamic lights or the flashlight |
+| `BakedLighting` | the baked light alone, without dynamic lights or the spot light |
 
 `DrawMode::from_name("lighting only")` finds one by name.
 
