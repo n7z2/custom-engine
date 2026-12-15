@@ -181,13 +181,13 @@ mod tests {
 
     use super::*;
     use crate::{
-        actor::{ActorAppExt, ActorData},
+        actor::{ActorAppExt, ActorData, ClassFields},
         level::{spawn_object, LevelObjectData, ObjectKind},
         testing::{run, stop, test_app},
     };
 
     /// Sets timers when it begins and writes down when they call it.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Clock {
         #[serde(skip)]
@@ -229,7 +229,7 @@ mod tests {
         }
     }
 
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     struct Other;
 
     impl Actor for Other {

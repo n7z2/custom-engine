@@ -21,38 +21,37 @@ public:
     std::string key = "F";
     /// On as play starts.
     bool starts_on = false;
-    /// The beam: how bright, its colour (0 to 1, as a colour picker), how far
-    /// it reaches in metres, and degrees from its middle to its edge.
+    /// How bright the beam is.
     float intensity = 1.8f;
+    /// The beam's colour, 0 to 1, as a colour picker.
     float red = 1.0f;
+    /// The beam's colour, 0 to 1, as a colour picker.
     float green = 0.95f;
+    /// The beam's colour, 0 to 1, as a colour picker.
     float blue = 0.82f;
+    /// How far the beam reaches.
     float range = 14.0f;
+    /// From the beam's middle to its edge.
     float cone_angle = 24.0f;
     /// How quickly the beam turns after the view (0: at once). Lower feels heavier.
     float follow_speed = 14.0f;
-    /// Where it's held from the eyes, in metres: right, and below.
+    /// How far right of the eyes it's held.
     float hand_right = 0.2f;
+    /// How far below the eyes it's held.
     float hand_below = 0.25f;
 
     static void fields(ps2::Fields<Flashlight>& f) {
-        f.add("key", &Flashlight::key).tooltip("The key bound to the action \"Flashlight\".");
-        f.add("starts_on", &Flashlight::starts_on).tooltip("On as play starts.");
-        f.add("intensity", &Flashlight::intensity).tooltip("How bright the beam is.").clamp_min(0);
-        f.add("red", &Flashlight::red).tooltip("The beam's colour, 0 to 1, as a colour picker.").clamp_min(0).clamp_max(1);
-        f.add("green", &Flashlight::green).tooltip("The beam's colour, 0 to 1, as a colour picker.").clamp_min(0).clamp_max(1);
-        f.add("blue", &Flashlight::blue).tooltip("The beam's colour, 0 to 1, as a colour picker.").clamp_min(0).clamp_max(1);
-        f.add("range", &Flashlight::range).tooltip("How far the beam reaches.").units(ps2::Unit::Metres).clamp_min(0);
-        f.add("cone_angle", &Flashlight::cone_angle)
-            .tooltip("From the beam's middle to its edge.")
-            .units(ps2::Unit::Degrees)
-            .clamp_min(1)
-            .clamp_max(89);
-        f.add("follow_speed", &Flashlight::follow_speed)
-            .tooltip("How quickly the beam turns after the view (0: at once). Lower feels heavier.")
-            .clamp_min(0);
-        f.add("hand_right", &Flashlight::hand_right).tooltip("How far right of the eyes it's held.").units(ps2::Unit::Metres);
-        f.add("hand_below", &Flashlight::hand_below).tooltip("How far below the eyes it's held.").units(ps2::Unit::Metres);
+        f.add("key", &Flashlight::key);
+        f.add("starts_on", &Flashlight::starts_on);
+        f.add("intensity", &Flashlight::intensity).clamp_min(0);
+        f.add("red", &Flashlight::red).clamp_min(0).clamp_max(1);
+        f.add("green", &Flashlight::green).clamp_min(0).clamp_max(1);
+        f.add("blue", &Flashlight::blue).clamp_min(0).clamp_max(1);
+        f.add("range", &Flashlight::range).units(ps2::Unit::Metres).clamp_min(0);
+        f.add("cone_angle", &Flashlight::cone_angle).units(ps2::Unit::Degrees).clamp_min(1).clamp_max(89);
+        f.add("follow_speed", &Flashlight::follow_speed).clamp_min(0);
+        f.add("hand_right", &Flashlight::hand_right).units(ps2::Unit::Metres);
+        f.add("hand_below", &Flashlight::hand_below).units(ps2::Unit::Metres);
     }
 
     void on_begin() override;

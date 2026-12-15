@@ -19,7 +19,9 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -1461,6 +1463,28 @@ enum class AssetKind : uint32_t {
     Model = PS2_ASSET_MODEL,
 };
 
+/// The /// comment above a field in a game's header, as ps2_header_tool reads
+/// it at build time (Unreal's header tool reads them the same way): Details shows
+/// it as the field's tooltip where f.add(...) gives none.
+struct FieldComment {
+    /// The class, with its namespaces ("Door", "game::Door").
+    const char* class_name;
+    /// The field, as f.add names it.
+    const char* field;
+    const char* text;
+};
+
+/// The comments of a game's headers: `count` at `list`.
+struct FieldComments {
+    const FieldComment* list = nullptr;
+    size_t count = 0;
+};
+
+/// No comments read: a game without ps2_header_tool. The header it makes
+/// (ps2_field_comments.h, included before PS2_GAME_CLASSES) gives a
+/// game_field_comments(int), which PS2_CLASS then takes instead.
+inline FieldComments game_field_comments(long) { return {}; }
+
 /// What Details shows about a field besides its value, given by f.add(...) in a
 /// class's `fields`; its setters chain:
 ///     f.add("range", &Lamp::range).tooltip("How far it lights.").units(ps2::Unit::Metres).clamp_min(0);
@@ -1471,6 +1495,13 @@ public:
     /// Shown when the mouse is over the field's name. Unreal: ToolTip.
     FieldInfo& tooltip(const char* text) {
         c_.tooltip = text;
+        return *this;
+    }
+    /// Shown in Details instead of the name made from the field's ("signed_by"
+    /// is shown "Signed By"). Only what's shown: levels keep the field's name.
+    /// Unreal: DisplayName.
+    FieldInfo& display_name(const char* text) {
+        c_.display_name = text;
         return *this;
     }
     /// Shown after its number (or each number of an array). Unreal: Units.
@@ -1619,12 +1650,28 @@ struct Class {
         }();
         return f;
     }
-    static const std::vector<Ps2Field>& c_fields() {
-        static const std::vector<Ps2Field> list = [] {
-            std::vector<Ps2Field> list;
-            for (auto& m : fields().list()) list.push_back(m.info.c());
-            return list;
-        }();
+    /// Whether `class_name`, as a comment of ps2_header_tool names it
+    /// ("game::Door"), is the class registered as `name` ("Door" or "game::Door").
+    static bool same_class(const char* class_name, const char* name) {
+        if (std::strcmp(class_name, name) == 0) return true;
+        size_t full = std::strlen(class_name), part = std::strlen(name);
+        return full > part + 2 && std::strcmp(class_name + full - part, name) == 0 &&
+               class_name[full - part - 1] == ':' && class_name[full - part - 2] == ':';
+    }
+    /// The fields as the engine reads them; a field without a tooltip gets the
+    /// /// comment above it in the class's header, if ps2_header_tool read one.
+    static std::vector<Ps2Field> c_fields(const char* name, FieldComments comments) {
+        std::vector<Ps2Field> list;
+        for (auto& m : fields().list()) {
+            Ps2Field field = m.info.c();
+            for (size_t i = 0; field.tooltip == nullptr && i < comments.count; ++i) {
+                const FieldComment& c = comments.list[i];
+                if (c.class_name && c.field && same_class(c.class_name, name) && std::strcmp(c.field, field.name) == 0) {
+                    field.tooltip = c.text;
+                }
+            }
+            list.push_back(field);
+        }
         return list;
     }
     static T& self(void* o) { return *static_cast<T*>(o); }
@@ -1741,13 +1788,14 @@ struct Class {
         event(o, c, [&](Actor& a) { a.widgets.changed(control, what, number, text, how); });
     }
 
-    static const Ps2Class* table(const char* name) {
+    static const Ps2Class* table(const char* name, FieldComments comments) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from ps2::Actor");
         static_assert(std::is_default_constructible_v<T>, "an actor class needs a constructor without arguments");
+        static const std::vector<Ps2Field> c = c_fields(name, comments);
         static const Ps2Class t = {
             name,
-            c_fields().data(),
-            static_cast<uint32_t>(c_fields().size()),
+            c.data(),
+            static_cast<uint32_t>(c.size()),
             ticks<T>::value,
             T::base,
             create, destroy, get_field, set_field,
@@ -1760,16 +1808,19 @@ struct Class {
 
 }  // namespace detail
 
-/// The engine's description of a class, under its name in the editor.
+/// The engine's description of a class, under its name in the editor, with the
+/// /// comments ps2_header_tool read from the game's headers (none: {}).
 template <class T>
-const Ps2Class* class_of(const char* name) {
-    return detail::Class<T>::table(name);
+const Ps2Class* class_of(const char* name, FieldComments comments = {}) {
+    return detail::Class<T>::table(name, comments);
 }
 
 }  // namespace ps2
 
-/// One class for PS2_GAME_CLASSES, shown under its C++ name.
-#define PS2_CLASS(T) ::ps2::class_of<T>(#T)
+/// One class for PS2_GAME_CLASSES, shown under its C++ name. Its fields'
+/// tooltips default to the /// comments above them where the game's build ran
+/// ps2_header_tool and included the header it made, ps2_field_comments.h.
+#define PS2_CLASS(T) ::ps2::class_of<T>(#T, ::ps2::game_field_comments(0))
 
 /// Hands the game's classes to the engine. Once per game, in one .cpp file.
 #define PS2_GAME_CLASSES(...)                                                    \

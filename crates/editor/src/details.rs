@@ -1763,7 +1763,9 @@ fn actor_settings(
                 continue;
             }
             let mut value = actor.fields.get(name).unwrap_or(default).clone();
-            let shown_name = name.replace('_', " ");
+            // As Unreal shows a property's name (`signed_by` is "Signed By"), or
+            // as the class says (`DisplayName`).
+            let shown_name = class.display_name(name);
             let label = ClassLabel { of, name, text: &shown_name, info, enabled };
             if let Some(kind) = class.arrays.get(name) {
                 let object_class = class.objects.get(name).map_or("", String::as_str);
@@ -2806,7 +2808,7 @@ mod tests {
     }
 
     /// A class with arrays (Unreal's `TArray` properties), empty by default.
-    #[derive(Component, Default, serde::Deserialize, Serialize)]
+    #[derive(Component, Default, serde::Deserialize, Serialize, ClassFields)]
     #[serde(default)]
     struct Lists {
         delays: Vec<f32>,
@@ -2879,7 +2881,7 @@ mod tests {
         assert_eq!(fields(world, other)["delays"], fields(world, main)["delays"]);
 
         // Reset to Default (none): no longer stored, as any field at its default.
-        property_menu::open_menu_of(&ctx, "names");
+        property_menu::open_menu_of(&ctx, "Names");
         draw(world, vec![]);
         property_menu::choose_in_open_menu(&ctx, Reset);
         draw(world, vec![]);
@@ -2887,7 +2889,7 @@ mod tests {
     }
 
     /// A class that says more about its fields (Unreal's `UPROPERTY` meta).
-    #[derive(Component, Default, serde::Deserialize, Serialize)]
+    #[derive(Component, Default, serde::Deserialize, Serialize, ClassFields)]
     #[serde(default)]
     struct Lamp {
         lit: bool,
@@ -2908,7 +2910,7 @@ mod tests {
             f.field("hum_sound").asset(AssetKind::Sound);
             f.field("picture").asset(AssetKind::Texture);
             f.field("delays").units(Unit::Seconds).clamp_min(0.0).edit_condition("lit");
-            f.field("level").clamp_min(0.5).clamp_max(9.7);
+            f.field("level").clamp_min(0.5).clamp_max(9.7).display_name("How Loud");
             f.field("counts").clamp_min(0.5).clamp_max(10.0);
         }
     }
@@ -2955,15 +2957,18 @@ mod tests {
         // Off: range and delays greyed out, steps shown; units after the numbers.
         let off = lamp(&[]);
         let seen = texts(&off);
-        assert!(has(&seen, "range") && has(&seen, "0.0 m") && has(&seen, "steps"), "{seen:?}");
+        assert!(has(&seen, "Range") && has(&seen, "0.0 m") && has(&seen, "Steps"), "{seen:?}");
+        // Names shown as Unreal shows them (`hum_sound` is "Hum Sound"), or as the
+        // class says (DisplayName).
+        assert!(has(&seen, "Hum Sound") && has(&seen, "How Loud") && !has(&seen, "hum sound"), "{seen:?}");
         // The sound and the picture are asset pickers ("None" chosen), the note a text box.
         assert_eq!(seen.iter().filter(|(t, _)| t == "None").count(), 2, "{seen:?}");
         // Greyed out: Paste into it does nothing.
         let range = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut off.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
-        on_menu(&ctx, &files, ("range", false), Paste, "5.0", range);
+        on_menu(&ctx, &files, ("Range", false), Paste, "5.0", range);
         assert!(!fields(&off).contains_key("range"), "greyed out");
         // Its tooltip, over its name.
-        let at = seen.iter().find(|(t, _)| t == "range").unwrap().1.center();
+        let at = seen.iter().find(|(t, _)| t == "Range").unwrap().1.center();
         ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
         let hover = || egui::RawInput { events: vec![egui::Event::PointerMoved(at)], ..default() };
         shown(&off, "", hover());
@@ -2973,11 +2978,11 @@ mod tests {
         // On: range can be edited, kept within its limits; steps hidden.
         let on = lamp(&[("lit", "true")]);
         let seen = texts(&on);
-        assert!(!has(&seen, "steps"), "hidden while lit (EditConditionHides)");
+        assert!(!has(&seen, "Steps"), "hidden while lit (EditConditionHides)");
         let range = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut on.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
-        on_menu(&ctx, &files, ("range", false), Paste, "50", range);
+        on_menu(&ctx, &files, ("Range", false), Paste, "50", range);
         assert_eq!(fields(&on)["range"], Value::Number(Number::new(20.0)), "at most 20");
-        on_menu(&ctx, &files, ("range", false), Paste, "-3", range);
+        on_menu(&ctx, &files, ("Range", false), Paste, "-3", range);
         assert!(!fields(&on).contains_key("range"), "at least 0: the default, so not stored");
         // A value outside the limits in the level stays until it's edited.
         let far = lamp(&[("lit", "true"), ("range", "35.0")]);
@@ -2991,18 +2996,21 @@ mod tests {
         // array and on an element.
         let lists = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut listed.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
         let seq = |text: &str| ron::from_str::<Value>(text).unwrap();
-        on_menu(&ctx, &files, ("delays", false), Paste, "[-5, 50]", lists);
+        on_menu(&ctx, &files, ("Delays", false), Paste, "[-5, 50]", lists);
         assert_eq!(fields(&listed)["delays"], seq("[0.0, 50.0]"));
         on_menu(&ctx, &files, ("Index [ 1 ]", false), Paste, "-3", lists);
         assert_eq!(fields(&listed)["delays"], seq("[0.0, 0.0]"));
         // Whole numbers: the least rounded up, the most down.
-        on_menu(&ctx, &files, ("counts", false), Paste, "[0, 20, 4]", lists);
+        on_menu(&ctx, &files, ("Counts", false), Paste, "[0, 20, 4]", lists);
         assert_eq!(fields(&listed)["counts"], seq("[1, 10, 4]"));
         // (Not 0: that's the default, which Reset to Default puts back as it is.)
-        on_menu(&ctx, &files, ("level", false), Paste, "-2", lists);
+        on_menu(&ctx, &files, ("How Loud", false), Paste, "-2", lists);
         assert_eq!(fields(&listed)["level"], seq("1"), "0.5 lets 1 through, not 0");
-        on_menu(&ctx, &files, ("level", false), Paste, "12", lists);
+        on_menu(&ctx, &files, ("How Loud", false), Paste, "12", lists);
         assert_eq!(fields(&listed)["level"], seq("9"));
+        // Copy Display Name copies the name shown; the level still saves `level`.
+        let (copied, _) = on_menu(&ctx, &files, ("How Loud", false), property_menu::Action::CopyName, "", lists);
+        assert_eq!(copied, ["How Loud"]);
 
         // + adds a value within the limits (and the click lands, as below).
         let click = |object: &RefCell<LevelObjectData>, at: egui::Pos2| {
@@ -3019,7 +3027,7 @@ mod tests {
         let greyed = lamp(&[("delays", "[0.5]")]);
         let draw = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut greyed.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
         texts(&greyed);
-        on_menu(&ctx, &files, ("delays", false), Paste, "[2.0]", draw);
+        on_menu(&ctx, &files, ("Delays", false), Paste, "[2.0]", draw);
         on_menu(&ctx, &files, ("Index [ 0 ]", false), Paste, "2.0", draw);
         assert_eq!(fields(&greyed)["delays"], seq("[0.5]"));
         let array = array_field::array_id("class.delays", egui::Id::new(Entity::PLACEHOLDER));
@@ -3032,7 +3040,7 @@ mod tests {
     }
 
     /// A class another one's fields may want: only one of these.
-    #[derive(Component, Default, serde::Deserialize, Serialize)]
+    #[derive(Component, Default, serde::Deserialize, Serialize, ClassFields)]
     #[serde(default)]
     struct Bulb {
         on: bool,
@@ -3040,7 +3048,7 @@ mod tests {
     impl Actor for Bulb {}
 
     /// A class with fields naming other objects (Unreal's `TObjectPtr<ABulb>`).
-    #[derive(Component, Default, serde::Deserialize, Serialize)]
+    #[derive(Component, Default, serde::Deserialize, Serialize, ClassFields)]
     #[serde(default)]
     struct Switch {
         bulb: ObjectRef<Bulb>,

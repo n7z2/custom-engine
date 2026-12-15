@@ -15,10 +15,10 @@ use bevy::prelude::*;
 use ps2_engine::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Lamp {
-    /// Shown and saved in Details.
+    /// Shown and saved in Details, this comment its tooltip.
     on: bool,
     /// Play state only: not shown, not saved.
     #[serde(skip)]
@@ -42,7 +42,7 @@ does.
 
 | Needed | Why |
 |---|---|
-| `#[derive(Component, Default, Serialize, Deserialize)]` | The engine stores it on the object, makes it, and saves its fields |
+| `#[derive(Component, Default, Serialize, Deserialize, ClassFields)]` | The engine stores it on the object, makes it, and saves its fields; [`ClassFields`](#classfields) tells it what each field is and gives the `///` comment above it as its tooltip |
 | `#[serde(default)]` | Fields not in the level file get their default |
 | `#[serde(skip)]` on a field | Not shown in Details or saved; for things that only matter while playing |
 | `#[require(Character)]` or `#[require(Pawn)]` | Built on another class (C++: `class Stalker : public ps2::Character`) |
@@ -50,9 +50,13 @@ does.
 ## Fields
 
 Every field that isn't `#[serde(skip)]` is shown in **Details > Actor class** and
-saved in the level where it differs from the class's default. What Details shows
+saved in the level where it differs from the class's default. Its name is shown
+as Unreal shows a property's: `signed_by` (or `SignedBy`) is **Signed By**, a
+`bool` called `bLocked` is **Locked**; the level still saves `signed_by`. Its
+`///` comment is its tooltip ([ClassFields](#classfields)). What Details shows
 depends on its type, and on what the class says about it in `fields` (a tooltip,
-a unit, limits, an edit condition, an asset kind: [Field settings](#field-settings)):
+a name shown, a unit, limits, an edit condition, an asset kind:
+[Field settings](#field-settings)):
 
 | Rust field | C++ field | In Details |
 |---|---|---|
@@ -61,7 +65,7 @@ a unit, limits, an edit condition, an asset kind: [Field settings](#field-settin
 | `bool` | `bool` | a check box |
 | `String` | `std::string` | a text box; an asset picker if the class says it names a sound, texture, video or model (see [Field settings](#field-settings)) |
 | `ObjectRef`, `ObjectRef<Door>` | `ps2::Entity`, added with `f.add("door", &Keypad::door, "Door")` | an object picker: the level's objects (only Doors), Use Selected, Select Actor in the Level and the eyedropper; see [Objects](#objects) |
-| `Vec<f32>`, `Vec<i32>`, `Vec<bool>`, `Vec<String>`, `Vec<ObjectRef>` | `std::vector<float>`, `std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>`, `std::vector<ps2::Entity>` | an array: **N Array elements** with **+** and a bin, a row per element (**Index [ 0 ]**...) of the kind above, each with Insert / Delete / Duplicate and a handle to drag it |
+| `Vec<f32>`, `Vec<i32>`, `Vec<bool>`, `Vec<String>`, `Vec<ObjectRef>` (also `Vec<f64>` and the other whole numbers, `Vec<u32>`, `Vec<i64>`...) | `std::vector<float>`, `std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>`, `std::vector<ps2::Entity>` | an array: **N Array elements** with **+** and a bin, a row per element (**Index [ 0 ]**...) of the kind above, each with Insert / Delete / Duplicate and a handle to drag it |
 | anything else (`Vec3`, a struct) | none | "set in code": saved, not edited |
 
 ### Arrays
@@ -72,7 +76,7 @@ pub lines: Vec<String>,
 ```
 A field that's a list of numbers, whole numbers, true / false or texts. Details
 knows what its elements are even when the default is empty (an empty
-`Vec<f32>` gets number boxes), and the level saves it as a list (`"delays":
+`Vec<f32>` gets number boxes; [ClassFields](#classfields) says so), and the level saves it as a list (`"delays":
 [0.5, 2.0]`). Empty and repeated elements are kept as they are. A `Vec<String>`
 the class says names sounds (`f.field("wail_sounds").asset(AssetKind::Sound)`, see
 [Field settings](#field-settings)) is a list of sound pickers; the field's unit
@@ -81,7 +85,7 @@ and limits are each number's. A list of anything else
 
 **Example**
 ```rust
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Siren {
     /// Seconds between wails, one after the other.
@@ -136,7 +140,7 @@ none. In C++ the field is the object itself, a `ps2::Entity`, false for none.
 
 **Example**
 ```rust
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Lever {
     /// What pulling it opens: only a Door.
@@ -170,7 +174,8 @@ The Apartment's `Keypad` (C++) names its door this way, and `EventZone` its targ
 ```rust
 fn fields(f: &mut Fields)                      // in impl Actor; C++: static void fields(ps2::Fields<T>& f)
 f.field("name") -> &mut FieldInfo              // C++: f.add("name", &T::member) gives a ps2::FieldInfo&
-    .tooltip("text")                           // shown over the field's name
+    .tooltip("text")                           // shown over the field's name (else its /// comment)
+    .display_name("Hum")                       // shown instead of the name made from the field's
     .units(Unit::Metres)                       // after its number: Metres, Degrees, Radians, Seconds,
                                                // Kilograms, MetresPerSecond, DegreesPerSecond, Percent, Pixels
     .clamp_min(0.0).clamp_max(20.0)            // the least and most Details sets it to
@@ -183,8 +188,16 @@ metadata. Each setter gives the field's settings back, so they chain, and a fiel
 can be named again to add more. None of them changes what the class holds:
 
 - **tooltip**: shown when the mouse is over the field's name in Details, greyed
-  out or not. Unreal: `ToolTip` (Unreal also takes the `///` comment above the
-  field; ours doesn't read comments yet).
+  out or not. Without it, the `///` comment above the field is the tooltip
+  ([ClassFields](#classfields); C++: [the header tool](Cpp.md#tooltips-from-comments));
+  give one here only where the comment isn't what Details should say. Unreal:
+  `ToolTip`, or the comment above the `UPROPERTY`.
+- **display_name**: the name Details shows for the field (its rows, Copy Display
+  Name), instead of the one made from the field's name (`hum_sound` is **Hum
+  Sound**). Only what's shown: the level, edit conditions and game code still use
+  `hum_sound`. Unreal: `DisplayName`. (`ps2_engine::actor::display_name(name,
+  is_bool)` and `ActorClass::display_name(field)`, which give the name shown,
+  are for the editor, as `ActorClass::can_edit`: not functions for game code.)
 - **units**: shown after the number (`4.5 m`), or each number of an array; other
   units of its kind can be typed (`50 cm`, `1 min`). Values stay in the engine's
   units (metres, degrees or radians, seconds). Unreal: `Units`.
@@ -212,35 +225,73 @@ about and left out.
 
 **Example**
 ```rust
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Beacon {
+    /// On as play starts.
     lit: bool,
+    /// How far it lights.
     range: f32,
     hum_sound: String,
 }
 
 impl Actor for Beacon {
     fn fields(f: &mut Fields) {
-        f.field("lit").tooltip("On as play starts.");
-        f.field("range")
-            .tooltip("How far it lights.")
-            .units(Unit::Metres)
-            .clamp_min(0.0)
-            .clamp_max(20.0)
-            .edit_condition("lit");
-        f.field("hum_sound").tooltip("Played while it's lit.").asset(AssetKind::Sound);
+        f.field("range").units(Unit::Metres).clamp_min(0.0).clamp_max(20.0).edit_condition("lit");
+        f.field("hum_sound").tooltip("Played while it's lit.").display_name("Hum").asset(AssetKind::Sound);
     }
 }
 ```
-The Apartment's classes (C++) give every field a tooltip; their sounds are sound
-fields, and `ScreenOptions`' `start_rebinding` (only used when the menu starts
+The Apartment's classes (C++) give every field a tooltip, from the comments in
+their headers; their sounds are sound fields, the Door's `hinge` is shown
+**Hinge Offset**, and `ScreenOptions`' `start_rebinding` (only used when the menu starts
 open) is hidden unless `start_open`. Give a field an edit condition only where
 the other field really decides whether it's used.
 
 **Unity:** `[Tooltip("...")]`, `[Range(0, 20)]`, `[Min(0)]` on a field (no edit
 conditions or units without an editor script) · **Unreal:**
-`UPROPERTY(EditAnywhere, meta = (ToolTip = "...", Units = "m", ClampMin = 0, ClampMax = 20, EditCondition = "bLit"))`
+`UPROPERTY(EditAnywhere, meta = (ToolTip = "...", DisplayName = "Hum", Units = "m", ClampMin = 0, ClampMax = 20, EditCondition = "bLit"))`
+
+### ClassFields
+
+**Syntax**
+```rust
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]   // on every class
+T::class_fields() -> Vec<ClassField>   // what it read: name, doc, value: Option<FieldType>
+```
+What a class's own code says about its fields, read when it's compiled, as
+Unreal's header tool reads a C++ class's `UPROPERTY`s. Every [`Actor`](#actor)
+needs it (without it the compiler says "`Lamp` doesn't say what its fields are:
+add ClassFields to its derives"). For each field that's saved it gives:
+
+- its **name** as the level saves it (serde's `#[serde(rename = "...")]`
+  followed; `#[serde(skip)]` and `skip_serializing` fields left out);
+- its **`///` comment** (lines joined with spaces, an empty `///` line starting
+  a new line): the field's tooltip in Details, unless `fields` gives one;
+- its **type**, where the engine can describe it (the `FieldValue` trait):
+  `f32` (`f64`), `i32` (and the other whole numbers: `u8`...`u64`,
+  `i8`...`i64`, `usize`, `isize`), `bool`, `String`, `ObjectRef<T>` (with
+  `T`'s name), or a `Vec` of one of them, so an empty `Vec<f32>` is known as a
+  list of numbers and an `ObjectRef<Door>` takes only Doors. Any other type
+  (`Vec3`, your own struct, `Vec<(f32, f32)>`) is "set in code" in Details, as
+  before. So is a field saved by its own functions (`#[serde(with = "...")]`,
+  `serialize_with`, `deserialize_with`), and every field of a struct saved in
+  another shape (`#[serde(transparent)]`, `into`, `from`, `try_from`): what's
+  saved isn't the type's shape, so Details doesn't edit it as one. Details
+  doesn't keep an unsigned number from going below 0: give it `clamp_min(0.0)`.
+
+It can't describe a tuple struct or an enum, `#[serde(flatten)]`, or serde's
+`rename_all` (rename each field instead): those are compile errors saying so.
+Settings it doesn't read (units, limits, edit conditions, asset kinds, a name
+shown) are given in [`fields`](#field-settings).
+
+**Example**: [Arrays](#arrays)' `Siren`, whose comment "Seconds between wails,
+one after the other." is the tooltip of `delays`, and whose empty `delays` is
+known as numbers.
+
+**Unity:** none (fields are found by reflection; `[Tooltip]` for the text) ·
+**Unreal:** UnrealHeaderTool and `UPROPERTY()`, which make a class's reflection
+data, the comment above a property its `ToolTip`
 
 ## Registering
 

@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 25;
+pub const PS2_API_VERSION: u32 = 26;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -266,6 +266,9 @@ pub struct Ps2Field {
     /// Another true / false field that must be on (`"!name"`: off) for this
     /// one to be edited, or null. Unreal: `EditCondition`.
     pub edit_condition: *const c_char,
+    /// Shown in Details instead of the name made from `name` (`signed_by` is
+    /// shown "Signed By"), or null. Unreal: `DisplayName`.
+    pub display_name: *const c_char,
 }
 
 impl Ps2Field {
@@ -282,6 +285,7 @@ impl Ps2Field {
             clamp_min: 0.0,
             clamp_max: 0.0,
             edit_condition: std::ptr::null(),
+            display_name: std::ptr::null(),
         }
     }
 
@@ -298,6 +302,7 @@ impl Ps2Field {
         }
         FieldInfo {
             tooltip: text(self.tooltip).to_owned(),
+            display_name: text(self.display_name).to_owned(),
             units,
             clamp_min: (self.flags & PS2_FIELD_CLAMP_MIN != 0).then_some(self.clamp_min),
             clamp_max: (self.flags & PS2_FIELD_CLAMP_MAX != 0).then_some(self.clamp_max),
@@ -1830,7 +1835,8 @@ mod tests {
             ..Ps2Field::new(NAMES[0].as_ptr(), PS2_FLOAT)
         },
         Ps2Field { units: 99, ..Ps2Field::new(NAMES[1].as_ptr(), PS2_INT) },
-        Ps2Field::new(NAMES[2].as_ptr(), PS2_BOOL),
+        // `f.add(...).display_name(...)`.
+        Ps2Field { display_name: c"Switched On".as_ptr(), ..Ps2Field::new(NAMES[2].as_ptr(), PS2_BOOL) },
         Ps2Field {
             asset: 2,
             edit_condition: c"!on".as_ptr(),
@@ -1968,7 +1974,9 @@ mod tests {
         assert_eq!(*class.info("count"), FieldInfo::NONE, "a unit it doesn't know: none");
         let label = class.info("label");
         assert_eq!((label.asset, label.condition(), label.edit_condition_hides), (Some(AssetKind::Texture), Some(("on", false)), true));
-        assert_eq!(class.info.len(), 2, "only fields something is said about");
+        assert_eq!(class.info.len(), 3, "only fields something is said about");
+        // Names as Details shows them: as C++ says, else made from the name.
+        assert_eq!((class.display_name("on"), class.display_name("speed")), ("Switched On".into(), "Speed".into()));
 
         let mut actor = ActorData::new("Fake");
         actor.set("speed", "2").unwrap(); // a whole number for a decimal field

@@ -8,14 +8,17 @@
 /// the panel's own pixels (240 lines high in the Apartment).
 class Notice : public ps2::Actor {
 public:
+    /// In red, over a line.
     std::string title = "NOTICE";
+    /// A row each; an empty one for a gap.
     std::vector<std::string> lines;
+    /// At the bottom right.
     std::string signed_by;
 
     static void fields(ps2::Fields<Notice>& f) {
-        f.add("title", &Notice::title).tooltip("In red, over a line.");
-        f.add("lines", &Notice::lines).tooltip("A row each; an empty one for a gap.");
-        f.add("signed_by", &Notice::signed_by).tooltip("At the bottom right.");
+        f.add("title", &Notice::title);
+        f.add("lines", &Notice::lines);
+        f.add("signed_by", &Notice::signed_by);
     }
 
     void on_begin() override;

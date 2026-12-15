@@ -11,20 +11,23 @@
 /// Apartment).
 class Keypad : public ps2::Actor {
 public:
+    /// The keys to press, in order, to unlock the door.
     std::string code = "1999";
-    /// The door it unlocks, chosen in Details (only a Door).
+    /// The door it unlocks (only a Door).
     ps2::Entity door;
-    /// Sound files or folders.
+    /// Played for each key pressed: a sound file or folder.
     std::string key_sound;
+    /// Played when the code is right.
     std::string right_sound;
+    /// Played when the code is wrong.
     std::string wrong_sound;
 
     static void fields(ps2::Fields<Keypad>& f) {
-        f.add("code", &Keypad::code).tooltip("The keys to press, in order, to unlock the door.");
-        f.add("door", &Keypad::door, "Door").tooltip("The door it unlocks (only a Door).");
-        f.add("key_sound", &Keypad::key_sound).tooltip("Played for each key pressed: a sound file or folder.").asset(ps2::AssetKind::Sound);
-        f.add("right_sound", &Keypad::right_sound).tooltip("Played when the code is right.").asset(ps2::AssetKind::Sound);
-        f.add("wrong_sound", &Keypad::wrong_sound).tooltip("Played when the code is wrong.").asset(ps2::AssetKind::Sound);
+        f.add("code", &Keypad::code);
+        f.add("door", &Keypad::door, "Door");
+        f.add("key_sound", &Keypad::key_sound).asset(ps2::AssetKind::Sound);
+        f.add("right_sound", &Keypad::right_sound).asset(ps2::AssetKind::Sound);
+        f.add("wrong_sound", &Keypad::wrong_sound).asset(ps2::AssetKind::Sound);
     }
 
     void on_begin() override;

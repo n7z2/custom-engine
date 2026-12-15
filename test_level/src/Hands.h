@@ -26,37 +26,33 @@ class Hands : public ps2::Actor {
 public:
     /// The key bound to the action "Use".
     std::string use_key = "E";
-    /// How far away things can be used, in metres.
+    /// How far away things can be used.
     float reach = 2.5f;
-    /// The prompt's height in design pixels (of a 480-line picture), and the
-    /// crosshair's side.
+    /// The prompt's height, in pixels of a 480-line picture.
     float prompt_size = 22.0f;
+    /// The crosshair's side, in pixels of a 480-line picture.
     float crosshair_size = 3.0f;
-    /// Where a held thing is: metres in front of the eyes, and below them.
+    /// How far in front of the eyes a held thing is.
     float hold_distance = 0.55f;
+    /// How far below the eyes a held thing is.
     float hold_below = 0.2f;
     /// How far above the surface a thing is put down.
     float put_down_lift = 0.02f;
-    /// Sound files or folders.
+    /// Played as a thing is picked up.
     std::string pick_up_sound;
+    /// Played as a thing is put down.
     std::string put_down_sound;
 
     static void fields(ps2::Fields<Hands>& f) {
-        f.add("use_key", &Hands::use_key).tooltip("The key bound to the action \"Use\".");
-        f.add("reach", &Hands::reach).tooltip("How far away things can be used.").units(ps2::Unit::Metres).clamp_min(0);
-        f.add("prompt_size", &Hands::prompt_size)
-            .tooltip("The prompt's height, in pixels of a 480-line picture.")
-            .units(ps2::Unit::Pixels)
-            .clamp_min(1);
-        f.add("crosshair_size", &Hands::crosshair_size)
-            .tooltip("The crosshair's side, in pixels of a 480-line picture.")
-            .units(ps2::Unit::Pixels)
-            .clamp_min(0);
-        f.add("hold_distance", &Hands::hold_distance).tooltip("How far in front of the eyes a held thing is.").units(ps2::Unit::Metres);
-        f.add("hold_below", &Hands::hold_below).tooltip("How far below the eyes a held thing is.").units(ps2::Unit::Metres);
-        f.add("put_down_lift", &Hands::put_down_lift).tooltip("How far above the surface a thing is put down.").units(ps2::Unit::Metres);
-        f.add("pick_up_sound", &Hands::pick_up_sound).tooltip("Played as a thing is picked up.").asset(ps2::AssetKind::Sound);
-        f.add("put_down_sound", &Hands::put_down_sound).tooltip("Played as a thing is put down.").asset(ps2::AssetKind::Sound);
+        f.add("use_key", &Hands::use_key);
+        f.add("reach", &Hands::reach).units(ps2::Unit::Metres).clamp_min(0);
+        f.add("prompt_size", &Hands::prompt_size).units(ps2::Unit::Pixels).clamp_min(1);
+        f.add("crosshair_size", &Hands::crosshair_size).units(ps2::Unit::Pixels).clamp_min(0);
+        f.add("hold_distance", &Hands::hold_distance).units(ps2::Unit::Metres);
+        f.add("hold_below", &Hands::hold_below).units(ps2::Unit::Metres);
+        f.add("put_down_lift", &Hands::put_down_lift).units(ps2::Unit::Metres);
+        f.add("pick_up_sound", &Hands::pick_up_sound).asset(ps2::AssetKind::Sound);
+        f.add("put_down_sound", &Hands::put_down_sound).asset(ps2::AssetKind::Sound);
     }
 
     void on_begin() override;

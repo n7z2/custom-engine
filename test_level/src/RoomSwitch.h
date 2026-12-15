@@ -6,14 +6,14 @@
 /// input actions "Room1" to "Room9" in the mapping context "RoomSwitch".
 class RoomSwitch : public ps2::Actor {
 public:
-    /// Metres from one copy to the next.
+    /// From one copy to the next.
     float spacing = 30.0f;
     /// How many there are.
     int rooms = 3;
 
     static void fields(ps2::Fields<RoomSwitch>& f) {
-        f.add("spacing", &RoomSwitch::spacing).tooltip("From one copy to the next.").units(ps2::Unit::Metres);
-        f.add("rooms", &RoomSwitch::rooms).tooltip("How many there are.").clamp_min(1);
+        f.add("spacing", &RoomSwitch::spacing).units(ps2::Unit::Metres);
+        f.add("rooms", &RoomSwitch::rooms).clamp_min(1);
     }
 
     void on_begin() override;

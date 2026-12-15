@@ -5,6 +5,99 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 75, Details: tooltips from comments, field kinds by a derive, display names (item 19 part 8b; part 8 done)
+
+**Done** (two new engine crates, engine, C API, C++, editor, the Apartment)
+- `crates/ps2_header_tool` (no dependencies; Unreal's UnrealHeaderTool in our
+  name): a game's `build.rs` gives it its headers (`headers_in("src")`,
+  `write_field_comments(&headers, OUT_DIR)`); it reads the `///` lines (joined
+  with spaces, an empty one a line break), `/** */` blocks and `///<` of each
+  field of each class (nested, in namespaces; `float a, b;` share it;
+  `f.add("name", &C::member)` in the header maps a field named otherwise),
+  skipping functions, types, `static` / `using`, preprocessor lines, strings
+  (raw too) and char literals, and writes `ps2_field_comments.h` (non-ASCII as
+  octal escapes for MSVC). `actor.hpp`: `ps2::FieldComment(s)`,
+  `game_field_comments(long)` (none) and the header's `static
+  game_field_comments(int)`, which `PS2_CLASS` takes where `Game.cpp`
+  includes it; a field without `.tooltip(...)` gets its comment (explicit
+  wins). The Apartment's `build.rs` runs it on `src/*.h` (and on
+  `tests/cpp/*.h` into its own folder for the test classes).
+- `crates/ps2_derive`: `#[derive(ClassFields)]` (syn / quote), now a
+  supertrait of `Actor` (a clear `on_unimplemented` message without it):
+  saved names (serde `rename` followed, `skip` left out; `flatten`,
+  `rename_all`, tuple structs and enums are compile errors), `///` comments as
+  tooltips (unless `fields` gives one), and types via the engine's `FieldValue`
+  (`f32`, `i32`, `bool`, `String`, `ObjectRef<T>`, `Vec` of them; others none,
+  shown by their default, by autoref specialisation). Engine
+  `actor/class_fields.rs` (`ClassFields`, `ClassField`, `FieldType`,
+  `FieldValue`, `kinds`); `array_kinds` (the trial) and `object_ref`'s probe
+  and `$class` gone, `ObjectRef` saves as its name; `extern crate self as
+  ps2_engine`. All 34 Rust classes (engine, editor tests, manual) derive it.
+- Display names as Unreal's `NameToDisplayString`
+  (`actor::display_name(name, is_bool)`: `signed_by` / `SignedBy` "Signed By",
+  bool `bLocked` "Locked"), or `FieldInfo::display_name` (Rust) /
+  `.display_name("...")` (C++, `Ps2Field::display_name`, `PS2_API_VERSION`
+  25 -> 26); `ActorClass::display_name(field)`; Details' rows, array rows and
+  Copy Display Name use it; saved names unchanged.
+- Apartment: no `.tooltip(...)` left in its headers, one `///` comment per
+  field (where one covered several, each got its own; ScreenOptions'
+  `controls` keeps its longer comment); Door's `hinge` shown "Hinge Offset".
+- Tests (Windows `cargo.exe`): header tool 6 (comments, multi-line, blocks,
+  `///<`, fields without comments, odd formatting: namespaces, bases with
+  templates, braces / raw strings in initialisers, arrays, bit fields,
+  constructors with init lists, nested structs, enums, preprocessor lines,
+  member-name mapping, the written header and its escapes); derive 2 (names,
+  docs with paragraphs, rename / skip, the errors, generics); engine
+  `array_fields_are_known_by_their_elements_and_loaded` (kinds from the
+  derive, rename / skip, a type it can't describe, doc as tooltip),
+  `field_info_says_...` (doc tooltip, explicit wins, display names and the
+  name rule), `cpp_classes_work_like_rust_ones` (C display name); manual
+  examples (Beacon, Siren: comments as tooltips, "Hum"); test_level
+  `cpp_tooltips_come_from_the_comments_in_the_headers` (new
+  `tests/cpp/CommentProbe.h/.cpp`: comment, two lines, explicit wins, member
+  mapping, plain `//` none, `///<`, `/** */` with "°", display name) and
+  `cpp_field_info_reaches_details_as_cpp_says_it` (layout with
+  `display_name`, Apartment comments, "Signed By", "Hinge Offset"); editor
+  `class_fields_show_...` (rows "Range", "Hum Sound", "How Loud", menus by
+  the shown name, Copy Display Name copies "How Loud").
+- After review: a field with serde's `with` / `serialize_with` /
+  `deserialize_with`, and every field of a struct with `transparent` / `into` /
+  `from` / `try_from`, is described as none ("set in code": not saved in its
+  type's shape); `FieldValue` covers `f64` and the other whole numbers too
+  (`Vec<u32>`, `Vec<i64>`..., as the old trial found them); the header tool
+  follows a `\` line continuation before CRLF (test); `display_name` is said
+  to be for the editor, not game code; `ObjectRef`'s rustdoc example derives
+  ClassFields. Tests: derive (`with`, `deserialize_with`, `from` / `into`),
+  header tool (CRLF), engine Lists (`Vec<u32>`, `Vec<f64>`).
+- Docs: manual Actor.md (ClassFields section, display_name, examples derive
+  it), Cpp.md (Tooltips from comments, display_name, Ps2Field), manual
+  README, Characters.md, CODING.md (Unreal table, Spinner, sound field),
+  README (crates, Details), EDITOR.md 4 part 8 (8b and 8 ticked, 7b note),
+  ROADMAP item 19 line (part 8 done; item stays open for part 9).
+
+**Checked by eye**: `screenshots/item19p8b-notice.png` (Storage Notice:
+Lines, **Signed By**, Title), `item19p8b-door.png` (Bedroom Door: Close
+Sound, **Hinge Offset**, Locked Sound, Open Sound...),
+`item19p8b-tooltip.png` (hovering Hinge Offset: "Where the hinge is, in
+metres to the side of the object's position.", from Door.h's comment). Next
+to Unreal 5.8's Details from memory (its names are spaced and capitalised
+the same way; it lists properties in declaration order, ours by saved name,
+as before).
+
+**Unverified**
+- Unreal 5.8's exact display-name rules for acronyms and digits
+  (`HTTPServer` kept whole, a digit after a letter starts a word here);
+  Unreal keeps a comment's line breaks, ours joins lines. The header tool
+  reads text, not preprocessed code (macros, `#if`, base-class fields,
+  `fields` in a `.cpp` with other names aren't seen). Hovering, Copy Display
+  Name and the greyed path by hand in a real window. Not committed; `.claude/`
+  left alone.
+
+**Next**
+- Item 19 part 9: "show only modified" and favourites.
+
+---
+
 ## 2026-12-15: Session 74, Details: class-field metadata, part 8a of 9 (roadmap item 19)
 
 **Done** (engine, C API, C++, editor, the Apartment; part 8 split, 8a done, 8b left)

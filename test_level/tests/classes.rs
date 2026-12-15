@@ -560,6 +560,8 @@ extern "C" {
     fn field_info_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// `Ps2Field`'s size and where each member starts, as C++ lays it out.
     fn field_info_probe_layout(out: *mut u32) -> u32;
+    /// And in tests/cpp/CommentProbe.cpp, its tooltips from its header's comments.
+    fn comment_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -1942,6 +1944,7 @@ fn cpp_field_info_reaches_details_as_cpp_says_it() {
         offset_of!(Ps2Field, clamp_min),
         offset_of!(Ps2Field, clamp_max),
         offset_of!(Ps2Field, edit_condition),
+        offset_of!(Ps2Field, display_name),
     ]
     .map(|n| n as u32);
     assert_eq!(&layout[..count], rust.as_slice());
@@ -1980,6 +1983,14 @@ fn cpp_field_info_reaches_details_as_cpp_says_it() {
     assert_eq!(player.info("walk_speed").units, Some(Unit::MetresPerSecond));
     let options = &registry.0["ScreenOptions"];
     assert!(options.info("start_rebinding").edit_condition_hides);
+    // Their tooltips are the /// comments above the fields in their headers,
+    // read by the engine's header tool when building (build.rs).
+    assert_eq!(registry.0["Door"].info("angle").tooltip, "Degrees it opens.");
+    assert_eq!(registry.0["Notice"].info("lines").tooltip, "A row each; an empty one for a gap.");
+    // Names as Unreal shows them, or as the class says.
+    assert_eq!(registry.0["Notice"].display_name("signed_by"), "Signed By");
+    assert_eq!(registry.0["Door"].display_name("hinge"), "Hinge Offset");
+    assert_eq!(registry.0["Door"].display_name("open_sound"), "Open Sound");
     let untold: Vec<_> = registry
         .0
         .iter()
@@ -1987,4 +1998,28 @@ fn cpp_field_info_reaches_details_as_cpp_says_it() {
         .flat_map(|(name, class)| class.defaults.iter().filter(|(f, _)| class.info(f).tooltip.is_empty()).map(move |(f, _)| format!("{name}.{f}")))
         .collect();
     assert!(untold.is_empty(), "fields of the Apartment without a tooltip: {untold:?}");
+}
+
+#[test]
+fn cpp_tooltips_come_from_the_comments_in_the_headers() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(comment_probe_test_classes);
+    let class = &app.world().resource::<ActorRegistry>().0["CommentProbe"];
+    let tooltip = |field: &str| class.info(field).tooltip.clone();
+    assert_eq!(tooltip("range"), "Read from its comment, over two lines.");
+    assert_eq!(tooltip("lit"), "Said in code.", "a tooltip given in code wins");
+    assert_eq!(tooltip("start"), "Given to the field f.add names \"start\".", "found by its member");
+    assert_eq!(tooltip("signed_by"), "", "a plain // comment is none");
+    assert_eq!(tooltip("count"), "After it, on its line; shown as \"How Many\".");
+    assert_eq!(tooltip("angle"), "In degrees: 90°.", "a /** */ block, and not ASCII");
+    assert_eq!(class.display_name("count"), "How Many", "as f.add(...).display_name says");
+    assert_eq!(class.display_name("signed_by"), "Signed By");
+    // A class whose game didn't include the header has none (FieldInfoProbe's
+    // .cpp doesn't), and the saved names stay as they are.
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(field_info_probe_test_classes);
+    let probe = &app.world().resource::<ActorRegistry>().0["FieldInfoProbe"];
+    assert_eq!(probe.info("note").tooltip, "");
+    let names: Vec<_> = class.defaults.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["angle", "count", "lit", "range", "signed_by", "start"]);
 }

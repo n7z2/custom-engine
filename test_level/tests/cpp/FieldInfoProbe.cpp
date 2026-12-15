@@ -53,6 +53,7 @@ extern "C" uint32_t field_info_probe_layout(uint32_t* out) {
         offsetof(Ps2Field, clamp_min),
         offsetof(Ps2Field, clamp_max),
         offsetof(Ps2Field, edit_condition),
+        offsetof(Ps2Field, display_name),
     };
     const uint32_t count = sizeof(layout) / sizeof(layout[0]);
     for (uint32_t n = 0; n < count; ++n) out[n] = layout[n];

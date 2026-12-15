@@ -9,7 +9,7 @@ use ps2_engine::{
 use serde::{Deserialize, Serialize};
 
 /// Uses every example from Actor.md and ActorContext.md.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 #[require(Character)]
 struct Example {
@@ -394,7 +394,7 @@ fn the_widget_examples_work() {
 }
 
 /// ActorContext.md, "widgets": the crosshair and prompt, a menu, a button.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 struct Crosshair {
     #[serde(skip)]
@@ -480,7 +480,7 @@ fn the_widgets_from_code_examples_work() {
 /// ActorContext.md, widgets.create_on_panel, create_on_camera and aim_pointer:
 /// a sign that fills its own panel, labels a camera's picture, and presses
 /// panels with E.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 struct Sign {
     #[serde(skip)]
@@ -560,7 +560,7 @@ use ps2_engine::widget::TextCommit;
 
 /// ActorContext.md, widgets.on_check_changed and the rest: an options menu, and
 /// the looks and animations.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 struct OptionsMenu {
     subtitles: bool,
@@ -668,7 +668,7 @@ fn the_control_and_animation_examples_work() {
 
 /// ActorContext.md, input.set_mode and set_mouse_cursor_visible: a pause menu
 /// that takes the mouse and keys while it's open.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 struct PauseMenu {
     #[serde(skip)]
@@ -739,7 +739,7 @@ fn the_input_mode_example_works() {
 
 /// ActorContext.md, input actions: bind_key and add_context, action_value and
 /// action_started, keys_for_action.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 #[require(Character)]
 struct UseAndMove {
@@ -777,7 +777,7 @@ impl Actor for UseAndMove {
 /// Characters.md, the player's controls; ActorContext.md: motion.control_rotation,
 /// add_yaw_input, add_pitch_input, camera.set_view_pitch_limits, movement.jump,
 /// set_orient_to_movement, camera.set_arm_length; a mouse axis bound to "Look".
-#[derive(Component, Serialize, Deserialize)]
+#[derive(Component, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 #[require(Character)]
 struct PlayerControls {
@@ -906,7 +906,7 @@ fn the_input_action_examples_work() {
 /// ActorContext.md: light.add_spot_light, set_visible, is_visible,
 /// set_cone_angle, set_intensity, and transform.set_attach_lag: a flashlight
 /// on an object of its own, as a game would make one.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 struct Torch {
     narrow: bool,
@@ -995,7 +995,7 @@ fn the_light_examples_work() {
 /// ActorContext.md: input.set_mouse_captured (Esc and a click as the game's
 /// own actions), input.keys_just_pressed and input.binding_value (rebinding the
 /// key of "Move" that walks ahead to the next key pressed; Escape cancels).
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 #[require(Character)]
 struct Rebinder {
@@ -1090,7 +1090,7 @@ fn the_mouse_and_rebinding_examples_work() {
 }
 
 /// ActorContext.md: widgets.is_hovered (a click outside the menu closes it).
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 struct ClickAway {
     #[serde(skip)]
@@ -1135,7 +1135,7 @@ fn the_is_hovered_example_works() {
 }
 
 /// Actor.md: Fields, Arrays.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Siren {
     /// Seconds between wails, one after the other.
@@ -1170,24 +1170,20 @@ fn the_array_field_example_works() {
 }
 
 /// Actor.md: Fields, Field settings.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Beacon {
+    /// On as play starts.
     lit: bool,
+    /// How far it lights.
     range: f32,
     hum_sound: String,
 }
 
 impl Actor for Beacon {
     fn fields(f: &mut Fields) {
-        f.field("lit").tooltip("On as play starts.");
-        f.field("range")
-            .tooltip("How far it lights.")
-            .units(Unit::Metres)
-            .clamp_min(0.0)
-            .clamp_max(20.0)
-            .edit_condition("lit");
-        f.field("hum_sound").tooltip("Played while it's lit.").asset(AssetKind::Sound);
+        f.field("range").units(Unit::Metres).clamp_min(0.0).clamp_max(20.0).edit_condition("lit");
+        f.field("hum_sound").tooltip("Played while it's lit.").display_name("Hum").asset(AssetKind::Sound);
     }
 }
 
@@ -1202,6 +1198,9 @@ fn the_field_settings_example_works() {
     let range = beacon.info("range");
     assert_eq!((range.tooltip.as_str(), range.units, range.range()), ("How far it lights.", Some(Unit::Metres), 0.0..=20.0));
     assert_eq!(beacon.info("hum_sound").asset, Some(AssetKind::Sound));
+    // The comments are the tooltips (ClassFields), the name shown as said.
+    assert_eq!(beacon.info("lit").tooltip, "On as play starts.");
+    assert_eq!((beacon.display_name("hum_sound"), beacon.display_name("lit")), ("Hum".into(), "Lit".into()));
     let mut lit = ActorData::new("Beacon");
     assert!(!beacon.can_edit("range", &lit), "greyed out while lit is off");
     lit.set("lit", "true").unwrap();
@@ -1210,10 +1209,12 @@ fn the_field_settings_example_works() {
     let siren = &registry.0["Siren"];
     assert_eq!(siren.info("delays").units, Some(Unit::Seconds));
     assert_eq!(siren.info("wail_sounds").asset, Some(AssetKind::Sound));
+    assert_eq!(siren.info("delays").tooltip, "Seconds between wails, one after the other.");
+    assert_eq!(siren.display_name("wail_sounds"), "Wail Sounds");
 }
 
 /// Actor.md: Fields, Objects. A door that writes down what it was told.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Door {
     #[serde(skip)]
@@ -1227,7 +1228,7 @@ impl Actor for Door {
 }
 
 /// A lamp, told too.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Bulb {
     #[serde(skip)]
@@ -1240,7 +1241,7 @@ impl Actor for Bulb {
     }
 }
 
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Lever {
     /// What pulling it opens: only a Door.
@@ -1263,7 +1264,7 @@ impl Actor for Lever {
 }
 
 /// Pulls its lever as it begins.
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 pub struct Puller {
     lever: ObjectRef<Lever>,

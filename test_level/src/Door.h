@@ -15,24 +15,24 @@ public:
     float speed = 140.0f;
     /// Where the hinge is, in metres to the side of the object's position.
     float hinge = 0.5f;
+    /// Doesn't open for the player until it gets the event "unlock".
     bool locked = false;
-    /// Sound files or folders.
+    /// Played as it opens: a sound file or folder.
     std::string open_sound;
+    /// Played as it shuts: a sound file or folder.
     std::string close_sound;
+    /// Played when the player tries it while it's locked: a sound file or folder.
     std::string locked_sound;
 
     static void fields(ps2::Fields<Door>& f) {
-        f.add("angle", &Door::angle).tooltip("Degrees it opens.").units(ps2::Unit::Degrees).clamp_min(0).clamp_max(180);
-        f.add("speed", &Door::speed).tooltip("Degrees per second.").units(ps2::Unit::DegreesPerSecond).clamp_min(1);
-        f.add("hinge", &Door::hinge)
-            .tooltip("Where the hinge is, in metres to the side of the object's position.")
-            .units(ps2::Unit::Metres);
-        f.add("locked", &Door::locked).tooltip("Doesn't open for the player until it gets the event \"unlock\".");
-        f.add("open_sound", &Door::open_sound).tooltip("Played as it opens: a sound file or folder.").asset(ps2::AssetKind::Sound);
-        f.add("close_sound", &Door::close_sound).tooltip("Played as it shuts: a sound file or folder.").asset(ps2::AssetKind::Sound);
-        f.add("locked_sound", &Door::locked_sound)
-            .tooltip("Played when the player tries it while it's locked: a sound file or folder.")
-            .asset(ps2::AssetKind::Sound);
+        f.add("angle", &Door::angle).units(ps2::Unit::Degrees).clamp_min(0).clamp_max(180);
+        f.add("speed", &Door::speed).units(ps2::Unit::DegreesPerSecond).clamp_min(1);
+        // Shown "Hinge Offset", not "Hinge" (Unreal's DisplayName).
+        f.add("hinge", &Door::hinge).display_name("Hinge Offset").units(ps2::Unit::Metres);
+        f.add("locked", &Door::locked);
+        f.add("open_sound", &Door::open_sound).asset(ps2::AssetKind::Sound);
+        f.add("close_sound", &Door::close_sound).asset(ps2::AssetKind::Sound);
+        f.add("locked_sound", &Door::locked_sound).asset(ps2::AssetKind::Sound);
     }
 
     void on_begin() override;

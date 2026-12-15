@@ -239,13 +239,13 @@ mod tests {
 
     use super::*;
     use crate::{
-        actor::{Actor, ActorAppExt, ActorContext, ActorData},
+        actor::{Actor, ActorAppExt, ActorContext, ActorData, ClassFields},
         level::{spawn_object, LevelObjectData, ObjectKind, Shape},
         testing::{floor, run, solid, stop, test_app},
     };
 
     /// Goes where its fields say and writes down how each move ended.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     #[require(Character)]
     struct Goer {

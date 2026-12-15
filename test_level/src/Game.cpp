@@ -12,6 +12,9 @@
 #include "RoomSwitch.h"
 #include "ScreenOptions.h"
 #include "Stalker.h"
+// The /// comments above their fields, read by the engine's header tool when
+// building (build.rs): the fields' tooltips in Details.
+#include "ps2_field_comments.h"
 
 PS2_GAME_CLASSES(
     PS2_CLASS(Camcorder),

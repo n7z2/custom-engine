@@ -1037,7 +1037,7 @@ mod tests {
     }
 
     /// A class naming other objects (Unreal's `TObjectPtr<AActor>`).
-    #[derive(Component, Default, serde::Serialize, serde::Deserialize)]
+    #[derive(Component, Default, serde::Serialize, serde::Deserialize, ClassFields)]
     #[serde(default)]
     struct Switch {
         lamp: ObjectRef,

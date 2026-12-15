@@ -25,13 +25,16 @@ They're the best examples.
 /// Buzzes when the player is near.
 class Lamp : public ps2::Actor {
 public:
-    /// Metres. Shown in Details, saved with the level.
+    /// How far away it starts buzzing.
     float range = 4.0f;
+    /// Its buzz.
     std::string buzz_sound;
 
+    // Shown in Details, saved with the level; the /// comments above are their
+    // tooltips (the engine's header tool reads them as the game builds).
     static void fields(ps2::Fields<Lamp>& f) {
-        f.add("range", &Lamp::range).tooltip("How far away it starts buzzing.").units(ps2::Unit::Metres).clamp_min(0);
-        f.add("buzz_sound", &Lamp::buzz_sound).tooltip("Its buzz.").asset(ps2::AssetKind::Sound);
+        f.add("range", &Lamp::range).units(ps2::Unit::Metres).clamp_min(0);
+        f.add("buzz_sound", &Lamp::buzz_sound).asset(ps2::AssetKind::Sound);
     }
 
     void on_tick(float dt) override;
@@ -58,7 +61,9 @@ Then add it to the list in `Game.cpp` and rebuild:
 PS2_GAME_CLASSES(PS2_CLASS(Door), PS2_CLASS(Lamp))
 ```
 
-It shows up in the editor under **Details > Actor class**, with its fields.
+It shows up in the editor under **Details > Actor class**, with its fields
+(shown "Range" and "Buzz Sound", as Unreal shows a property's name), and each
+field's `///` comment as its tooltip: see [Tooltips from comments](#tooltips-from-comments).
 
 **Unity:** a `MonoBehaviour` · **Unreal:** a C++ class deriving from `AActor`
 
@@ -108,35 +113,44 @@ Details, as Unreal's `UPROPERTY` meta; its setters chain (see
 
 | C++ | Rust | Unreal |
 |---|---|---|
-| `.tooltip("How far it lights.")` | `.tooltip(...)` | `ToolTip` |
+| `.tooltip("How far it lights.")`; without it, the `///` comment above the member ([Tooltips from comments](#tooltips-from-comments)) | `.tooltip(...)`; without it, the `///` comment ([ClassFields](Actor.md#classfields)) | `ToolTip`; the comment above the `UPROPERTY` |
+| `.display_name("Hinge Offset")`: shown instead of the name made from the field's (`signed_by` is shown "Signed By"); the level still saves `signed_by` | `.display_name(...)` | `DisplayName` |
 | `.units(ps2::Unit::Metres)` (`Degrees`, `Radians`, `Seconds`, `Kilograms`, `MetresPerSecond`, `DegreesPerSecond`, `Percent`, `Pixels`) | `.units(Unit::Metres)` | `Units` |
 | `.clamp_min(0)`, `.clamp_max(20)` | the same | `ClampMin`, `ClampMax` |
 | `.edit_condition("lit")` (`"!lit"`: while it's false), `.edit_condition_hides()` | the same | `EditCondition`, `EditConditionHides` |
 | `.asset(ps2::AssetKind::Sound)` (`Texture`, `Video`, `Model`): an asset picker for a `std::string` or `std::vector<std::string>` | `.asset(AssetKind::Sound)` | `TSoftObjectPtr<USoundBase>` |
 
-Texts given to `tooltip` and `edit_condition`, like a field's name, must be string
-literals (or live as long as the program): the engine keeps the pointers. A text
+Texts given to `tooltip`, `display_name` and `edit_condition`, like a field's
+name, must be string literals (or live as long as the program): the engine keeps
+the pointers. A text
 field is a plain text box unless it says it names an asset, whatever its name.
 
 ```cpp
 class Notice : public ps2::Actor {
 public:
+    /// In red, over a line.
     std::string title = "NOTICE";
-    std::vector<std::string> lines;  // a row each in Details
+    /// A row each; an empty one for a gap.
+    std::vector<std::string> lines;
+    /// At the bottom right.
+    std::string signed_by;  // shown "Signed By"
     static void fields(ps2::Fields<Notice>& f) {
-        f.add("title", &Notice::title).tooltip("In red, over a line.");
-        f.add("lines", &Notice::lines).tooltip("A row each; an empty one for a gap.");
+        f.add("title", &Notice::title);
+        f.add("lines", &Notice::lines);
+        f.add("signed_by", &Notice::signed_by);
     }
 };
 
 class Spotlight : public ps2::Actor {
 public:
+    /// Turns to follow the player.
     bool follows_player = false;
     float follow_speed = 2.0f;
     static void fields(ps2::Fields<Spotlight>& f) {
-        f.add("follows_player", &Spotlight::follows_player).tooltip("Turns to follow the player.");
+        f.add("follows_player", &Spotlight::follows_player);
         f.add("follow_speed", &Spotlight::follow_speed)
-            .tooltip("How quickly it turns after the player.")
+            .tooltip("How quickly it turns after the player.")  // said here: no comment needed
+            .display_name("Turn Speed")                         // not "Follow Speed"
             .units(ps2::Unit::DegreesPerSecond)
             .clamp_min(0)
             .edit_condition("follows_player");  // greyed out while it doesn't follow
@@ -161,7 +175,62 @@ no object of that name and class (a warning says so).
 
 **Unreal:** `UPROPERTY(EditAnywhere)`, `UPROPERTY(EditAnywhere) TArray<FString>`,
 `UPROPERTY(EditAnywhere) TObjectPtr<ADoor>`,
-`UPROPERTY(EditAnywhere, meta = (ToolTip = "...", Units = "m", ClampMin = 0, EditCondition = "bFollowsPlayer"))`
+`UPROPERTY(EditAnywhere, meta = (ToolTip = "...", DisplayName = "Turn Speed", Units = "m", ClampMin = 0, EditCondition = "bFollowsPlayer"))`
+
+### Tooltips from comments
+
+**Syntax**
+```rust
+// build.rs (Rust), with ps2_header_tool as a [build-dependency]
+let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+let headers = ps2_header_tool::headers_in("src").unwrap();   // the game's .h / .hpp files
+ps2_header_tool::write_field_comments(&headers, &out).unwrap(); // writes ps2_field_comments.h there
+build.include(&out);                                          // the cc::Build of the classes
+```
+```cpp
+// Game.cpp, before PS2_GAME_CLASSES
+#include "ps2_field_comments.h"
+```
+The engine's header tool (`crates/ps2_header_tool`, no dependencies) reads the
+`///` comments above the fields of a game's class headers as it builds, and
+writes them into `ps2_field_comments.h`; `PS2_CLASS` then gives each comment to
+the engine as its field's tooltip, where `f.add(...)` gives none
+(`.tooltip(...)` wins; `.tooltip("")` for none at all). So the comment a class
+already has for its readers is what Details shows, said once:
+
+```cpp
+class Door : public ps2::Actor {
+public:
+    /// Degrees it opens.
+    float angle = 95.0f;
+    float speed = 140.0f;  ///< Degrees per second (a comment after it, on its line).
+    /** Where the hinge is, in metres to the side of the object's position. */
+    float hinge = 0.5f;
+    static void fields(ps2::Fields<Door>& f) {
+        f.add("angle", &Door::angle).units(ps2::Unit::Degrees);  // tooltip "Degrees it opens."
+        f.add("speed", &Door::speed);
+        f.add("hinge", &Door::hinge);
+    }
+};
+```
+
+What it reads: `///` lines right above a field (lines in a row make one tooltip,
+joined with spaces; an empty `///` line starts a new line in it), a `/** */`
+block, or `///<` after the field on its line; fields declared together
+(`float a, b;`) share it. A plain `//` or `/* */` comment isn't read, nor
+comments above functions, types, `static` and `using` lines. The comment is
+found by the class's name (with its namespaces, as `PS2_CLASS` names it) and the
+member's: a field `f.add` names otherwise than its member (`f.add("start",
+&Camcorder::start_time)`) gets the member's comment when the `f.add` is in the
+header too. It reads the text without compiling it: a field made by a macro, or
+inside `#if`, isn't seen; `fields` written in the `.cpp` only finds fields named
+as their members; a field of a base class gets no comment. A game that doesn't
+run it (or doesn't include the header) simply has no tooltips from comments.
+The Apartment's `build.rs` runs it on `test_level/src/*.h`; every Apartment
+field's tooltip is its comment.
+
+**Unity:** none (`[Tooltip("...")]` only) · **Unreal:** UnrealHeaderTool, which
+reads the comment above each `UPROPERTY` into its `ToolTip` metadata
 
 Underneath (only for writing the class tables by hand): a field's `Ps2Field::kind`
 is `PS2_FLOAT`, `PS2_INT`, `PS2_BOOL`, `PS2_TEXT`, `PS2_OBJECT`, or `PS2_ARRAY`
@@ -171,8 +240,11 @@ elements at `items`, each a `Ps2Value` of the element's kind; an object's is
 `entity` (0 for none), with its name in `text` when the engine sets it. What
 `FieldInfo` sets is in the rest of `Ps2Field`: `tooltip`, `units` (`PS2_UNIT_*`),
 `asset` (`PS2_ASSET_*`), `flags` (`PS2_FIELD_CLAMP_MIN`, `PS2_FIELD_CLAMP_MAX`,
-`PS2_FIELD_EDIT_CONDITION_HIDES`), `clamp_min`, `clamp_max` and `edit_condition`,
-each NULL or 0 for nothing said (`PS2_API_VERSION` 25).
+`PS2_FIELD_EDIT_CONDITION_HIDES`), `clamp_min`, `clamp_max`, `edit_condition`
+and `display_name`, each NULL or 0 for nothing said (`PS2_API_VERSION` 26). The
+header tool's comments reach `PS2_CLASS` as `ps2::FieldComments` (`class_name`,
+`field`, `text` each), from the `ps2::game_field_comments(int)` the header it
+writes gives; `actor.hpp`'s own `game_field_comments(long)` gives none.
 
 ## The members
 
@@ -372,5 +444,6 @@ exception thrown in an event is caught and logged instead of crashing the editor
 a bad pointer can still crash it.
 
 For now the test level compiles its C++ into its Rust binaries (`test_level/build.rs`,
-with g++ on Linux and Visual Studio's compiler on Windows). Building a game as
+with g++ on Linux and Visual Studio's compiler on Windows), after the header tool
+has read its headers' field comments. Building a game as
 its own DLL is [roadmap/CPP.md](../roadmap/CPP.md) step 3.

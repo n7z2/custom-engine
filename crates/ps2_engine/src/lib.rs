@@ -20,6 +20,10 @@
 //! * [`project`] – the game's own settings, `project.ron` (Unreal: Project Settings).
 //! * [`settings`] – each player's screen settings over the project's (Unreal: `UGameUserSettings`).
 
+// So `#[derive(ClassFields)]`, which names `::ps2_engine`, works in the engine's
+// own code and tests too.
+extern crate self as ps2_engine;
+
 pub mod actor;
 pub mod anim;
 pub mod bake;
@@ -158,8 +162,8 @@ pub fn window_plugin(title: &str) -> WindowPlugin {
 
 pub mod prelude {
     pub use crate::actor::{
-        Actor, ActorAppExt, ActorContext, ActorData, ActorRegistry, AnyObject, AssetKind, Bounds, FieldInfo, Fields, Hit, ObjectRef,
-        TimerHandle, Unit,
+        Actor, ActorAppExt, ActorContext, ActorData, ActorRegistry, AnyObject, AssetKind, Bounds, ClassFields, FieldInfo, Fields, Hit,
+        ObjectRef, TimerHandle, Unit,
     };
     pub use crate::actor::cpp::{CppActor, CppAppExt};
     pub use crate::character::{Character, Pawn};

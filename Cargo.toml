@@ -18,6 +18,9 @@ avian3d = { version = "0.3", default-features = false, features = [
 ] }
 ps2_engine = { path = "crates/ps2_engine" }
 editor = { path = "crates/editor" }
+# Build-time tools: reading C++ headers, and the Rust derive for class fields.
+ps2_header_tool = { path = "crates/ps2_header_tool" }
+ps2_derive = { path = "crates/ps2_derive" }
 ron = "0.8"
 serde = { version = "1", features = ["derive"] }
 

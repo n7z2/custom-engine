@@ -997,7 +997,7 @@ fn remove_all(
 mod tests {
     use super::*;
     use crate::{
-        actor::{Actor, ActorAppExt, ActorData},
+        actor::{Actor, ActorAppExt, ActorData, ClassFields},
         level::{spawn_object, LevelObjectData, ObjectKind},
         testing::{run, stop, test_app_with},
         widget::WidgetPlugin,
@@ -1201,7 +1201,7 @@ mod tests {
     }
 
     /// Makes a button when it begins, and counts its clicks.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Menu {
         #[serde(skip)]
@@ -1293,7 +1293,7 @@ mod tests {
     }
 
     /// Makes a check box, a slider and a text box, and keeps what they say.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Options {
         #[serde(skip)]
@@ -1397,7 +1397,7 @@ mod tests {
     }
 
     /// Notes, each frame, whether it saw W held or E pressed.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct KeyWatcher {
         #[serde(skip)]

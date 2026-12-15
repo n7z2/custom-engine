@@ -5,18 +5,17 @@
 /// the start when it reaches them. Waits for the event "wake" if `asleep`.
 class Stalker : public ps2::Character {
 public:
+    /// How fast it walks.
     float speed = 3.0f;
-    /// Notices the player within this many metres.
+    /// Notices the player within this distance.
     float notice_distance = 15.0f;
+    /// Waits for the event "wake".
     bool asleep = false;
 
     static void fields(ps2::Fields<Stalker>& f) {
-        f.add("speed", &Stalker::speed).tooltip("How fast it walks.").units(ps2::Unit::MetresPerSecond).clamp_min(0);
-        f.add("notice_distance", &Stalker::notice_distance)
-            .tooltip("Notices the player within this distance.")
-            .units(ps2::Unit::Metres)
-            .clamp_min(0);
-        f.add("asleep", &Stalker::asleep).tooltip("Waits for the event \"wake\".");
+        f.add("speed", &Stalker::speed).units(ps2::Unit::MetresPerSecond).clamp_min(0);
+        f.add("notice_distance", &Stalker::notice_distance).units(ps2::Unit::Metres).clamp_min(0);
+        f.add("asleep", &Stalker::asleep);
     }
 
     void on_begin() override;

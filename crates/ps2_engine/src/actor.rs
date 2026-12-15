@@ -22,6 +22,7 @@ use ron::Value;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 mod attach;
+pub mod class_fields;
 pub mod cpp;
 mod field_info;
 pub mod group;
@@ -32,7 +33,11 @@ mod overlaps;
 mod senses;
 mod timers;
 
-pub use field_info::{AssetKind, FieldInfo, Fields, Unit};
+pub use class_fields::{ClassField, ClassFields, FieldType, FieldValue};
+/// `#[derive(ClassFields)]`, which every [`Actor`] needs (the trait and the
+/// derive share the name, as serde's `Serialize`).
+pub use ps2_derive::ClassFields;
+pub use field_info::{display_name, AssetKind, FieldInfo, Fields, Unit};
 pub use looking::{Bounds, Hit};
 pub use object_ref::{AnyObject, ObjectRef};
 pub(crate) use looking::{cast, world_transform};
@@ -145,21 +150,23 @@ pub enum StopSet {
 /// A class of game object, like a C++ class deriving from Unreal's `AActor`.
 /// See `docs/CODING.md`.
 ///
-/// Derive `Component, Default, Serialize, Deserialize` and add
-/// `#[serde(default)]`. To build on another class, require it:
+/// Derive `Component, Default, Serialize, Deserialize, ClassFields` and add
+/// `#[serde(default)]`: [`ClassFields`] says each field's kind and gives the
+/// `///` comment above it as its tooltip. To build on another class, require it:
 /// `#[require(Character)]` (C++: `class Stalker : public ps2::Character`).
 /// Its events get the [`ActorContext`], whose groups reach the engine.
 #[allow(unused_variables)]
 pub trait Actor:
-    Component<Mutability = Mutable> + Default + Serialize + DeserializeOwned
+    Component<Mutability = Mutable> + Default + Serialize + DeserializeOwned + ClassFields
 {
     /// Set to false if the class has no `on_tick`, to save the call (Unreal:
     /// `PrimaryActorTick.bCanEverTick`).
     const TICKS: bool = true;
 
-    /// Says more about its fields for Details: a tooltip, a unit, limits, an
-    /// edit condition, an asset kind ([`FieldInfo`]). Unreal: the `meta` of
-    /// each field's `UPROPERTY`.
+    /// Says more about its fields for Details: a tooltip (where the `///`
+    /// comment above the field isn't the one wanted), a unit, limits, an edit
+    /// condition, an asset kind, a name shown ([`FieldInfo`]). Unreal: the
+    /// `meta` of each field's `UPROPERTY`.
     ///
     /// ```ignore
     /// fn fields(f: &mut Fields) {
@@ -306,6 +313,19 @@ impl ActorClass {
         self.info.get(name).unwrap_or(&NONE)
     }
 
+    /// The name Details shows for its field `name`: the one the class says
+    /// ([`FieldInfo::display_name`]), else one made from `name` as Unreal's
+    /// ([`crate::actor::display_name`]: `signed_by` is "Signed By"). For the
+    /// editor, as [`can_edit`](Self::can_edit), not game code.
+    pub fn display_name(&self, name: &str) -> String {
+        let said = self.info(name).display_name.trim();
+        if !said.is_empty() {
+            return said.to_owned();
+        }
+        let is_bool = matches!(self.defaults.iter().find(|(n, _)| n == name), Some((_, Value::Bool(_))));
+        field_info::display_name(name, is_bool)
+    }
+
     /// Whether the field `name` of an object with these fields can be edited:
     /// its edit condition ([`FieldInfo::edit_condition`]) is met, or it has
     /// none. Unreal: `UObject::CanEditChange`, from the `EditCondition`.
@@ -330,7 +350,7 @@ pub trait ActorAppExt {
 impl ActorAppExt for App {
     fn add_actor<T: Actor>(&mut self) -> &mut Self {
         let name = class_name::<T>();
-        let mut defaults = match ron::to_string(&T::default()).map(|text| ron::from_str(&text)) {
+        let defaults = match ron::to_string(&T::default()).map(|text| ron::from_str(&text)) {
             Ok(Ok(Value::Map(fields))) => fields
                 .into_iter()
                 .filter_map(|(key, value)| match key {
@@ -340,9 +360,17 @@ impl ActorAppExt for App {
                 .collect(),
             _ => Vec::new(), // a class without fields
         };
-        let mut objects = object_ref::object_fields(&mut defaults);
-        let arrays = array_kinds::<T>(&defaults, &mut objects);
+        // What the struct says about its fields (`#[derive(ClassFields)]`): an
+        // array's elements and an object's class, and the comments, each the
+        // field's tooltip unless `fields` gives one.
+        let described = T::class_fields();
+        let (arrays, objects) = class_fields::kinds(&name, &defaults, &described);
         let mut fields = Fields::default();
+        for field in described.iter().filter(|f| !f.doc.is_empty()) {
+            if defaults.iter().any(|(n, _)| n == field.name) {
+                fields.field(field.name).tooltip(field.doc);
+            }
+        }
         T::fields(&mut fields);
         let mut info = fields.list;
         field_info::check(&name, &defaults, &arrays, &objects, &mut info);
@@ -366,53 +394,6 @@ impl ActorAppExt for App {
                 end_all_actors::<T>.in_set(StopSet::EndPlay),
             )
     }
-}
-
-/// The kind of elements of each of a Rust class's fields that are arrays, found
-/// by trying which kind of element the class takes there (an object's name,
-/// `[true]`, `["x"]`, `[0.5]`, `[1]`), so an empty `Vec<f32>` is known as one of
-/// numbers. An array of [`ObjectRef`]s is added to `objects` with its class.
-fn array_kinds<T: Serialize + DeserializeOwned>(
-    defaults: &[(String, Value)],
-    objects: &mut BTreeMap<String, String>,
-) -> BTreeMap<String, FieldKind> {
-    let takes = |field: &str, element: Value| {
-        let fields = defaults.iter().map(|(name, default)| {
-            let value = if name == field { Value::Seq(vec![element.clone()]) } else { default.clone() };
-            (Value::String(name.clone()), value)
-        });
-        Value::Map(fields.collect()).into_rust::<T>().ok()
-    };
-    let probes = [
-        // First: an ObjectRef takes a text too.
-        (FieldKind::Object, object_ref::probe()),
-        (FieldKind::Bool, Value::Bool(true)),
-        (FieldKind::Text, Value::String("x".into())),
-        // A float before a whole number: a float field takes 1 too, a whole one
-        // doesn't take 0.5.
-        (FieldKind::Float, Value::Number(ron::Number::new(0.5))),
-        (FieldKind::Int, Value::Number(ron::Number::Integer(1))),
-    ];
-    let mut kinds = BTreeMap::new();
-    for (name, default) in defaults {
-        if !matches!(default, Value::Seq(_)) {
-            continue;
-        }
-        for (kind, element) in &probes {
-            let Some(made) = takes(name, element.clone()) else { continue };
-            if *kind == FieldKind::Object {
-                // Only if it writes back what it took as an ObjectRef, with the
-                // class it takes: a struct with defaults or a map takes the
-                // probe too, and isn't one.
-                let written = ron::to_string(&made).ok().and_then(|text| ron::from_str::<Value>(&text).ok());
-                let Some(class) = written.and_then(|w| object_ref::class_in(&w, name)) else { continue };
-                objects.entry(name.clone()).or_insert(class);
-            }
-            kinds.insert(name.clone(), *kind);
-            break;
-        }
-    }
-    kinds
 }
 
 fn class_name<T>() -> String {
@@ -796,7 +777,7 @@ mod tests {
     };
 
     /// Uses every callback and writes down what happened.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Probe {
         speed: f32,
@@ -846,7 +827,7 @@ mod tests {
     }
 
     /// Built on Character, so it brings a pawn along.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[require(Character)]
     struct Walker;
 
@@ -962,13 +943,22 @@ mod tests {
     }
 
     /// A class with arrays (Unreal's `TArray` properties), most empty by default.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Lists {
         delays: Vec<f32>,
         codes: Vec<i32>,
         switches: Vec<bool>,
         names: Vec<String>,
+        /// Saved as `spots`: known by that name.
+        #[serde(rename = "spots")]
+        places: Vec<String>,
+        /// Not saved: not a field.
+        #[serde(skip)]
+        cache: Vec<f32>,
+        /// Other number types are numbers too.
+        levels: Vec<u32>,
+        heights: Vec<f64>,
         /// Not an array of a kind Details knows: "set in code".
         pairs: Vec<(f32, f32)>,
         /// Nor these, though they'd take an object's name as a map.
@@ -998,7 +988,16 @@ mod tests {
         let registry = app.world().resource::<ActorRegistry>();
         let kinds: Vec<_> = registry.0["Lists"].arrays.iter().map(|(n, k)| (n.as_str(), *k)).collect();
         let (float, int, bool, text) = (FieldKind::Float, FieldKind::Int, FieldKind::Bool, FieldKind::Text);
-        assert_eq!(kinds, [("codes", int), ("delays", float), ("names", text), ("switches", bool)], "known while empty");
+        assert_eq!(kinds, [("codes", int), ("delays", float), ("heights", float), ("levels", int), ("names", text), ("spots", text), ("switches", bool)], "known while empty");
+        // As `#[derive(ClassFields)]` read them, in the struct's order: what it
+        // can't describe is none, shown by its default.
+        let described = Lists::class_fields();
+        let names: Vec<_> = described.iter().map(|f| f.name).collect();
+        assert_eq!(names, ["delays", "codes", "switches", "names", "spots", "levels", "heights", "pairs", "waypoints", "labels", "pair"]);
+        assert_eq!(described[7].value, None, "Vec<(f32, f32)>");
+        assert_eq!(described[0].value, Some(FieldType { kind: float, array: true, object_class: String::new() }));
+        assert_eq!(described[4].doc, "Saved as `spots`: known by that name.");
+        assert_eq!(registry.0["Lists"].info("spots").tooltip, described[4].doc, "its comment is its tooltip");
         assert!(registry.0["Probe"].arrays.is_empty());
         assert!(registry.0["Lists"].objects.is_empty(), "structs and maps aren't objects");
 
@@ -1017,7 +1016,7 @@ mod tests {
 
     /// A class with fields naming other objects (Unreal's `TObjectPtr<AActor>`):
     /// any object, only a `Probe`, and lists of them.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Pointer {
         target: ObjectRef,
@@ -1088,14 +1087,17 @@ mod tests {
     }
 
     /// A class that says more about its fields (Unreal's `UPROPERTY` meta).
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Lamp {
         on: bool,
+        /// Not its tooltip: the one `fields` gives wins.
         range: f32,
         steps: i32,
         buzz_sound: String,
         flicker_sounds: Vec<String>,
+        /// Its tooltip, from its comment
+        /// (read by `#[derive(ClassFields)]`).
         label: String,
     }
 
@@ -1103,7 +1105,7 @@ mod tests {
         fn fields(f: &mut Fields) {
             f.field("range").tooltip("How far it lights.").units(Unit::Metres).clamp_min(0.0).clamp_max(20.0);
             f.field("range").edit_condition("on");
-            f.field("steps").edit_condition("!on").edit_condition_hides();
+            f.field("steps").edit_condition("!on").edit_condition_hides().display_name("Step Count");
             f.field("buzz_sound").asset(AssetKind::Sound);
             f.field("flicker_sounds").asset(AssetKind::Sound);
             // Can't mean anything: warned about; the unknown field left out,
@@ -1142,6 +1144,28 @@ mod tests {
         assert_eq!(class.info("on").range(), f64::NEG_INFINITY..=f64::INFINITY);
         assert!(!class.info.contains_key("gone"), "not a field");
         assert_eq!(class.info("label").units, Some(Unit::Seconds), "kept, though Details shows no unit on a text");
+        assert_eq!(class.info("label").tooltip, "Its tooltip, from its comment (read by `#[derive(ClassFields)]`).");
+        // Names as Details shows them: made from the field's as Unreal does, or
+        // as the class says (Unreal's DisplayName).
+        assert_eq!((class.display_name("buzz_sound"), class.display_name("on")), ("Buzz Sound".into(), "On".into()));
+        assert_eq!(class.display_name("steps"), "Step Count");
+        assert_eq!(class.display_name("gone"), "Gone", "a name it doesn't have still gets one");
+        for (name, is_bool, shown) in [
+            ("signed_by", false, "Signed By"),
+            ("SignedBy", false, "Signed By"),
+            ("bLocked", true, "Locked"),
+            ("bLocked", false, "B Locked"),
+            ("b", true, "B"),
+            ("max_hp", false, "Max Hp"),
+            ("HTTPServer", false, "HTTPServer"),
+            ("texture2d", false, "Texture 2d"),
+            ("__odd__name_", false, "Odd Name"),
+            ("über_größe", false, "Über Größe"),
+            ("_", false, "_"),
+            ("", false, ""),
+        ] {
+            assert_eq!(display_name(name, is_bool), shown, "{name}");
+        }
 
         // The edit conditions, from what the object has or the class's default.
         let mut lamp = ActorData::new("Lamp");

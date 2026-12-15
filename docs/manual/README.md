@@ -11,12 +11,12 @@ register a class), then come back here to look things up.
 
 | Page | What's in it | Unity | Unreal |
 |---|---|---|---|
-| [Actor](Actor.md) | A class of game object and its events: `on_begin`, `on_tick`, `on_event`, `on_end`, `on_move_done`, `on_overlap_begin`, `on_overlap_end`; its fields (arrays, objects) and their settings in Details (`fields`: tooltip, units, limits, edit condition, asset kind) | `MonoBehaviour`, `[SerializeField]`, `[Tooltip]`, `[Range]` | `AActor`, `UPROPERTY` and its `meta` |
+| [Actor](Actor.md) | A class of game object and its events: `on_begin`, `on_tick`, `on_event`, `on_end`, `on_move_done`, `on_overlap_begin`, `on_overlap_end`; its fields (arrays, objects), `#[derive(ClassFields)]` (their kinds, `///` comments as tooltips) and their settings in Details (`fields`: tooltip, display name, units, limits, edit condition, asset kind) | `MonoBehaviour`, `[SerializeField]`, `[Tooltip]`, `[Range]` | `AActor`, `UPROPERTY` and its `meta`, UnrealHeaderTool |
 | [ActorContext](ActorContext.md) | every function an actor calls, grouped by system: `input`, `world`, `transform`, `tags`, `sound`, `physics`, `motion`, `nav`, `movement`, `sight`, `rendering`, `timers`, `settings`… | `this`, `GameObject`, `Time`, `Input` | `AActor` functions, `UWorld`, `UGameplayStatics` |
 | [Characters](Characters.md) | `Pawn`, `Character`, `PlayerController` and their settings | `CharacterController` | `APawn`, `ACharacter`, `APlayerController` |
 | [Vhs](Vhs.md) | `VhsLook`: the taped look of a camcorder or security camera, with REC, date and clock | post-processing Volume + Canvas | post-process material + UMG widget |
 | [Widget](Widget.md) | Widgets made from code with [`widgets`](ActorContext.md#widgets): where they go and their units, the Panel placed in the level, pressing its buttons; `ShownWidget`, `WidgetEvent` for Rust tools | UI Toolkit from a script | UMG widgets built in C++, Widget Component |
-| [C++](Cpp.md) | Writing classes in C++: `ps2::Actor`, `ps2::Pawn`, `ps2::Character`, their grouped members, fields, and the old names | C# scripts | C++ classes |
+| [C++](Cpp.md) | Writing classes in C++: `ps2::Actor`, `ps2::Pawn`, `ps2::Character`, their grouped members, fields, tooltips from the `///` comments (the engine's header tool, `ps2_header_tool`), and the old names | C# scripts | C++ classes, UnrealHeaderTool |
 | [Sound](Sound.md) | `SoundSource`, `SoundPlace`: playing sounds with your own settings | `AudioSource` | `UGameplayStatics::PlaySoundAtLocation` |
 
 ## How a page reads

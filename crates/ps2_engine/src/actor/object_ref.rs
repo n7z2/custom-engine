@@ -6,23 +6,21 @@
 //! Rust: [`ObjectRef<T>`]; C++: a `ps2::Entity` field added with
 //! `f.add("door", &Keypad::door, "Door")` (`PS2_OBJECT`).
 
-use std::{any::TypeId, collections::BTreeMap, fmt, marker::PhantomData};
+use std::{any::TypeId, fmt, marker::PhantomData};
 
 use bevy::prelude::*;
 use ron::{Map, Number, Value};
 use serde::{
     de::{self, IgnoredAny, MapAccess, Visitor},
-    ser::SerializeMap,
     Deserialize, Deserializer, Serialize, Serializer,
 };
 
 use super::{class_name, ActorData, ActorRegistry};
 use crate::level::LevelObject;
 
-/// The keys of an [`ObjectRef`] as a value: how a class's defaults say a field
-/// is one (with the class it takes), and how the engine hands it the object.
+/// The keys of an [`ObjectRef`] as the engine hands a new actor its object:
+/// `{"$object": name, "$entity": bits}`.
 pub(crate) const OBJECT: &str = "$object";
-const CLASS: &str = "$class";
 const ENTITY: &str = "$entity";
 
 /// For [`ObjectRef`]: an object of any class, or of none.
@@ -38,7 +36,7 @@ pub struct AnyObject;
 /// serialized `public GameObject target;`.
 ///
 /// ```ignore
-/// #[derive(Component, Default, Serialize, Deserialize)]
+/// #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 /// #[serde(default)]
 /// struct Keypad { door: ObjectRef<Door>, lights: Vec<ObjectRef> }
 /// ```
@@ -100,14 +98,12 @@ impl<T: 'static> fmt::Debug for ObjectRef<T> {
     }
 }
 
-/// Written as `{"$object": name, "$class": class}`, so a class's defaults say
-/// which fields name an object, and of which class.
+/// Written as its name, as levels save it; a class's default is that name (""
+/// for none). Which fields are object references, and of which class, the
+/// engine knows from `#[derive(ClassFields)]`.
 impl<T: 'static> Serialize for ObjectRef<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(2))?;
-        map.serialize_entry(OBJECT, &self.name)?;
-        map.serialize_entry(CLASS, &Self::class())?;
-        map.end()
+        serializer.serialize_str(&self.name)
     }
 }
 
@@ -138,81 +134,6 @@ impl<'de, T: 'static> Deserialize<'de> for ObjectRef<T> {
             }
         }
         deserializer.deserialize_any(Reader(PhantomData))
-    }
-}
-
-/// The value at `key` in a map (ron 0.8's `Map` has no `get`).
-fn get<'a>(map: &'a Map, key: &str) -> Option<&'a Value> {
-    map.iter().find(|(k, _)| matches!(k, Value::String(k) if k == key)).map(|(_, v)| v)
-}
-
-/// The class an [`ObjectRef`] written as `value` takes ("" for any); none if
-/// `value` isn't one (an `ObjectRef` always writes both its keys, and nothing
-/// else).
-fn class_of_ref(value: &Value) -> Option<String> {
-    let Value::Map(map) = value else { return None };
-    if map.len() != 2 {
-        return None;
-    }
-    get(map, OBJECT)?;
-    match get(map, CLASS) {
-        Some(Value::String(class)) => Some(class.clone()),
-        _ => None,
-    }
-}
-
-/// The name in an [`ObjectRef`] written as `value`.
-fn name_of_ref(value: &Value) -> String {
-    match value {
-        Value::Map(map) => match get(map, OBJECT) {
-            Some(Value::String(name)) => name.clone(),
-            _ => String::new(),
-        },
-        _ => String::new(),
-    }
-}
-
-/// Finds a Rust class's fields that are [`ObjectRef`]s, or arrays of them with
-/// an element in their default, by how its defaults are written: gives each
-/// with the class it takes, and puts its name in the default instead (as the
-/// level saves it). An empty array is found by [`super::array_kinds`].
-pub(crate) fn object_fields(defaults: &mut [(String, Value)]) -> BTreeMap<String, String> {
-    let mut found = BTreeMap::new();
-    for (name, default) in defaults {
-        match default {
-            Value::Map(_) => {
-                if let Some(class) = class_of_ref(default) {
-                    found.insert(name.clone(), class);
-                    *default = Value::String(name_of_ref(default));
-                }
-            }
-            Value::Seq(items) => {
-                if let Some(class) = items.first().and_then(class_of_ref) {
-                    found.insert(name.clone(), class);
-                    items.iter_mut().for_each(|item| *item = Value::String(name_of_ref(item)));
-                }
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
-/// What an array field is tried with to see whether it takes [`ObjectRef`]s.
-pub(crate) fn probe() -> Value {
-    let mut map = Map::new();
-    map.insert(Value::String(OBJECT.into()), Value::String("x".into()));
-    Value::Map(map)
-}
-
-/// The class the [`ObjectRef`]s of `field` take, from how a class written as
-/// `written` (after taking [`probe`] there) writes them; none if what it took
-/// isn't written back as an `ObjectRef` (a struct or a map takes the probe too).
-pub(crate) fn class_in(written: &Value, field: &str) -> Option<String> {
-    let Value::Map(fields) = written else { return None };
-    match get(fields, field) {
-        Some(Value::Seq(items)) => items.first().and_then(class_of_ref),
-        _ => None,
     }
 }
 

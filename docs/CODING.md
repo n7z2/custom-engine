@@ -16,7 +16,8 @@ so a class you write shows up in the editor after a rebuild.
 | `APlayerController` + camera, spring arm | `PlayerController`: marks the player's pawn, holds the camera on its arm (`camera.set_arm_length`) and its pitch limits (`camera.set_view_pitch_limits`); its keys and mouse look are the game's input actions (the Apartment's `PlayerCharacter`: `"MouseXY"` to `motion.add_yaw_input` / `add_pitch_input`) |
 | `UActorComponent` | a Bevy `Component` |
 | `class AStalker : public ACharacter` | `class Stalker : public ps2::Character` (Rust: `#[require(Character)]`) |
-| `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct) |
+| `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct, with `#[derive(ClassFields)]`) |
+| UnrealHeaderTool reading the comment above a `UPROPERTY` as its tooltip | the engine's header tool (`ps2_header_tool`, run by the game's `build.rs`) reading the `///` comment above a C++ field; `#[derive(ClassFields)]` in Rust |
 | `BeginPlay`, `Tick(DeltaSeconds)`, `EndPlay` | `on_begin()`, `on_tick(dt)`, `on_end()` |
 | `GetActorLocation()`, `ActorHasTag()`, `GetWorld()->...` | the class's members, grouped by system: `transform.location()`, `tags.has(e, "Door")`, `world.find("Door")` (Rust: `ctx.transform().location()`) |
 | Interact interface, "press E" widget | the game's own: a class (on an object of its own next to the Player) using `camera.view_point()`, `physics.cast_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
@@ -49,12 +50,13 @@ game's plugin, with the Rust syntax in the manual.)
    /// Hands class sends it when the player presses E on an object tagged Usable.
    class Spinner : public ps2::Actor {
    public:
-       /// Degrees per second. Editable in Details.
+       /// How fast it turns. Its tooltip in Details.
        float speed = 90.0f;
 
-       // What Details shows: the field, its tooltip and unit (Unreal's UPROPERTY meta).
+       // What Details shows: the field and its unit (Unreal's UPROPERTY meta);
+       // the comment above it is its tooltip, read by the engine's header tool.
        static void fields(ps2::Fields<Spinner>& f) {
-           f.add("speed", &Spinner::speed).tooltip("Degrees per second.").units(ps2::Unit::DegreesPerSecond);
+           f.add("speed", &Spinner::speed).units(ps2::Unit::DegreesPerSecond);
        }
 
        void on_tick(float dt) override {
@@ -229,12 +231,12 @@ a sound (Unreal: a `TSoftObjectPtr<USoundBase>`). Details then shows a sound
 picker, so no file name ends up in code:
 
 ```rust
-/// Sound file or folder.
+/// Played on a click: a sound file or folder (its tooltip, with ClassFields).
 click_sound: String,
 
 // in impl Actor:
 fn fields(f: &mut Fields) {
-    f.field("click_sound").tooltip("Played on a click.").asset(AssetKind::Sound);
+    f.field("click_sound").asset(AssetKind::Sound);
 }
 ```
 

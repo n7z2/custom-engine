@@ -797,9 +797,10 @@ it, as far as we know it (where unsure, it says so):
      edge cases: a `Vec<ron::Value>` takes anything, so it's seen as true /
      false; a `Vec<char>` takes `"x"`, so it's seen as texts (a longer text in
      it then fails to load); a `HashSet<T>` or `BTreeSet<T>` is saved as a list,
-     so it's shown as an array (its order and duplicates aren't kept). To be
-     replaced by the field's kind said in the class (a derive or attribute,
-     with part 8's metadata). It saves it in the
+     so it's shown as an array (its order and duplicates aren't kept).
+     Replaced in 8b by the field's kind said by `#[derive(ClassFields)]` (only
+     `Vec` of f32, i32, bool, String, ObjectRef are arrays now; the others
+     are "set in code"). It saves it in the
      level as a list (`"lines": ["Tenants must not", ""]`), empty and repeated
      elements kept, and gives a C++ class each element in order (a value of the
      wrong kind is refused, as for any field). A list's texts are among the
@@ -831,7 +832,7 @@ it, as far as we know it (where unsure, it says so):
      references came with 5b), and no fixed-size C arrays (Unreal's `int32
      X[4]`); with several selected Unreal shows "Multiple Values" where the
      arrays differ, ours the main one's.
-8. [ ] **Greyed-out fields and tooltips:** edit conditions and tooltips from the C++
+8. [x] **Greyed-out fields and tooltips:** edit conditions and tooltips from the C++
    comments (engine: per-field metadata, as `UPROPERTY` `meta=(ToolTip, ClampMin,
    Units, EditCondition)`). The metadata should also say a field's kind where the
    engine now guesses it: a sound (or other asset) instead of `sound` in the
@@ -888,9 +889,9 @@ it, as far as we know it (where unsure, it says so):
      below the least, or not a number) are warned about and left out when the
      class is registered, and `FieldInfo::range` is always one `f64::clamp`
      takes, so they can't crash Details (second review). Where we
-     differ or weren't sure: the tooltips are written in `.tooltip(...)`, not
-     read from the `///` comment above the field yet (8b); no `UIMin` /
-     `UIMax` (a drag's range apart from the limits), `DisplayName`,
+     differ or weren't sure: the tooltips were written in `.tooltip(...)`
+     (read from the `///` comments since 8b); no `UIMin` /
+     `UIMax` (a drag's range apart from the limits), (`DisplayName` came in 8b),
      `Category` or an `EditCondition` that's an expression (`a && b`, `x >
      2`), only one bool field or its opposite; a greyed-out field's reset arrow
      isn't drawn (what Unreal 5.8 does there wasn't checked); the unit list is metric and
@@ -898,12 +899,58 @@ it, as far as we know it (where unsure, it says so):
      tooltip (it may add the property's name) wasn't checked. A class's text
      box is only as wide as the column's other widgets (seen in
      ScreenOptions, which has no wide widget; was so before 8a, not fixed).
-   - [ ] **8b, metadata from the code itself:** tooltips read from the `///`
-     comment above a field, as Unreal's header tool does (a C++ build step
-     for the game's headers; a derive for Rust classes, which reads the doc
-     comments), a Rust array's element kind said by that derive instead of
-     found by trial (7b), and maybe display names as Unreal's ("Signed By"
-     for `signed_by`, now "signed by").
+   - [x] **8b, metadata from the code itself** (two new engine crates, C API,
+     C++, editor, the Apartment): tooltips read from the `///` comment above a
+     field, as Unreal's header tool reads the comment above a `UPROPERTY`, a
+     Rust field's kind said by a derive instead of found by trial, and names
+     shown as Unreal shows them. **C++:** `crates/ps2_header_tool` (no
+     dependencies; Unreal's UnrealHeaderTool, named in our style), which a
+     game's `build.rs` runs with its headers' paths (`headers_in("src")`,
+     `write_field_comments(&headers, OUT_DIR)`): it reads `///` lines above a
+     field (lines in a row joined with spaces, an empty `///` line a line
+     break), `/** */` blocks and `///<` after a field, in classes, nested
+     classes and namespaces, fields declared together sharing the comment, and
+     `f.add("name", &Class::member)` in the header so a field named otherwise
+     than its member still gets its comment; it skips comments above
+     functions, types, `static` / `using` lines, preprocessor lines, strings
+     (raw too) and character literals; it writes `ps2_field_comments.h`
+     (texts as octal escapes outside printable ASCII, so MSVC reads them
+     alike), whose `static ps2::game_field_comments(int)` `PS2_CLASS` takes
+     instead of `actor.hpp`'s `game_field_comments(long)` (none) where the
+     game's `Game.cpp` includes it; `Class<T>::c_fields` gives each field
+     without a `.tooltip(...)` its comment (matched by class, with its
+     namespaces, and field name), so an explicit tooltip still wins. No C API
+     change for that. **Rust:** `crates/ps2_derive`, `#[derive(ClassFields)]`
+     (syn / quote), which every `Actor` now needs (a supertrait; without it
+     the compiler says "`X` doesn't say what its fields are", via
+     `#[diagnostic::on_unimplemented]`): each saved field's name (serde's
+     `rename` followed, `skip` / `skip_serializing` left out; `flatten`,
+     `rename_all`, tuple structs and enums are compile errors saying so), its
+     `///` comment (the tooltip unless `fields` gives one) and its type through
+     the engine's `FieldValue` trait (`f32`, `i32`, `bool`, `String`,
+     `ObjectRef<T>` with `T`'s name, a `Vec` of them; any other type is "set
+     in code" as before, by autoref specialisation, no error). The trial of
+     7b (`array_kinds`) and 5b's object-ref probe are gone; `ObjectRef` now
+     saves as its name (`$class` gone). **Display names:** Details shows a
+     class field's name as Unreal's `FName::NameToDisplayString` does
+     (`signed_by` and `SignedBy` are "Signed By", a bool `bLocked` is
+     "Locked", `max_hp` "Max Hp"; split at `_`, a small letter before a
+     capital and a letter before a digit), or as the class says
+     (`FieldInfo::display_name`, Unreal's `DisplayName`: `.display_name("...")`
+     in Rust and C++, `Ps2Field::display_name`, `PS2_API_VERSION` 25 -> 26,
+     the layout test extended); its rows, array rows and Copy Display Name use
+     it; levels, edit conditions and game code keep the saved name.
+     `ActorClass::display_name(field)`, `actor::display_name(name, is_bool)`.
+     The Apartment: its headers' `///` comments are its tooltips (no
+     `.tooltip(...)` left; a comment per field where one covered several),
+     the Door's `hinge` is shown "Hinge Offset". Where we differ or
+     weren't sure: Unreal 5.8's exact split rules (an acronym before a word,
+     `HTTPServer`, stays one word here; digits after a letter start a word)
+     weren't checked; Unreal keeps the comment's line breaks, ours joins lines
+     with spaces; the header tool reads text without a preprocessor (a field
+     from a macro or inside `#if` isn't seen; a base class's field gets no
+     comment; `fields` written in a `.cpp` only finds fields named as their
+     members). No `DisplayName` from the derive (it's in `fields`).
 9. [ ] **"Show only modified"** filter and **favourites** (a star; favourites on top).
 - [x] Sections, name, sound picker, fields of game classes
 - [x] Material: texture, tint, tiling, glow
@@ -926,10 +973,11 @@ it, as far as we know it (where unsure, it says so):
       (roadmap item 19 part 6)
 - [x] Lists in classes (arrays): add, remove, reorder entries (roadmap item 19
       part 7: 7a Tags, 7b class fields)
-- [ ] Fields greyed out when they don't apply (Unreal's edit conditions), tooltips
-      from the C++ comments (roadmap item 19 part 8: 8a done, metadata given in
-      code: tooltips, units, limits, edit conditions, asset kinds; 8b left,
-      tooltips read from the comments, Rust array kinds by a derive)
+- [x] Fields greyed out when they don't apply (Unreal's edit conditions), tooltips
+      from the C++ comments (roadmap item 19 part 8: 8a, metadata given in
+      code: tooltips, units, limits, edit conditions, asset kinds; 8b, tooltips
+      read from the `///` comments by the header tool and `#[derive(ClassFields)]`,
+      Rust field kinds by that derive, names shown as Unreal's)
 - [ ] "Show only modified" filter, favourite settings on top (star)
 - [ ] Remember which sections are folded
 - [ ] A component list at the top, as Unreal's, once objects have components

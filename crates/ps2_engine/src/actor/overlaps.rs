@@ -212,13 +212,13 @@ mod tests {
 
     use super::*;
     use crate::{
-        actor::{Actor, ActorAppExt, ActorContext},
+        actor::{Actor, ActorAppExt, ActorContext, ClassFields},
         level::{spawn_object, LevelObjectData, ObjectKind, Shape},
         testing::{floor, run, solid, stop, test_app_with},
     };
 
     /// Writes down what its volume tells it: "+Crate", "-Crate".
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Gate {
         #[serde(skip)]
@@ -293,7 +293,7 @@ mod tests {
     }
 
     /// Removes every object tagged "Prey" but the first that comes in.
-    #[derive(Component, Default, Serialize, Deserialize)]
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
     struct Hunter {
         #[serde(skip)]

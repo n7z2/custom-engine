@@ -4885,6 +4885,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ps2_derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "ps2_engine"
 version = "0.1.0"
 dependencies = [
@@ -4893,10 +4902,15 @@ dependencies = [
  "crossbeam-channel",
  "ffmpeg-next",
  "kira",
+ "ps2_derive",
  "ron",
  "serde",
  "uuid",
 ]
+
+[[package]]
+name = "ps2_header_tool"
+version = "0.1.0"
 
 [[package]]
 name = "pxfm"
@@ -5874,6 +5888,7 @@ dependencies = [
  "cc",
  "editor",
  "ps2_engine",
+ "ps2_header_tool",
  "serde",
 ]
 

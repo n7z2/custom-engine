@@ -18,7 +18,7 @@ that requires only `Pawn` (C++: `ps2::Pawn`, with `motion`) is told where to go
 but moves by your own code.
 
 ```rust
-#[derive(Component, Default, Serialize, Deserialize)]
+#[derive(Component, Default, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 #[require(Character)]
 pub struct Stalker { /* … */ }
@@ -115,7 +115,7 @@ in Unreal's templates (`IA_Look`, `IA_Move`, `IA_Jump` handled in the character'
 (`test_level/src/PlayerCharacter.cpp`) is this in C++; in Rust:
 
 ```rust
-#[derive(Component, Serialize, Deserialize)]
+#[derive(Component, Serialize, Deserialize, ClassFields)]
 #[serde(default)]
 #[require(Character)]
 struct PlayerControls {

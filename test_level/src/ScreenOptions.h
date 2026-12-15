@@ -44,19 +44,16 @@ public:
         "FORWARD:Player:Move:0 1 0, BACK:Player:Move:0 -1 0, LEFT:Player:Move:-1 0 0, "
         "RIGHT:Player:Move:1 0 0, RUN:Player:Run, JUMP:Player:Jump, VIEW:Player:SwitchView, "
         "USE:Hands:Use, FLASHLIGHT:Flashlight:Flashlight, OPTIONS:ScreenOptions:OpenMenu";
-    /// With `start_open`: the CONTROLS line (its name shown, "JUMP") waiting for
-    /// a key as play starts; empty for none.
+    /// The CONTROLS line (its name shown, "JUMP") waiting for a key as play
+    /// starts; empty for none. Only with start open.
     std::string start_rebinding;
 
     static void fields(ps2::Fields<ScreenOptions>& f) {
-        f.add("scales", &ScreenOptions::scales).tooltip("Render scales F10 goes through, in order.");
-        f.add("menu_key", &ScreenOptions::menu_key).tooltip("The key bound to the action that opens the menu.");
-        f.add("start_open", &ScreenOptions::start_open).tooltip("The menu is open as play starts.");
-        f.add("controls", &ScreenOptions::controls).tooltip("What CONTROLS lists: NAME:context:action[:value], separated by commas.");
-        f.add("start_rebinding", &ScreenOptions::start_rebinding)
-            .tooltip("The CONTROLS line (its name shown) waiting for a key as play starts; empty for none.")
-            .edit_condition("start_open")
-            .edit_condition_hides();
+        f.add("scales", &ScreenOptions::scales);
+        f.add("menu_key", &ScreenOptions::menu_key);
+        f.add("start_open", &ScreenOptions::start_open);
+        f.add("controls", &ScreenOptions::controls);
+        f.add("start_rebinding", &ScreenOptions::start_rebinding).edit_condition("start_open").edit_condition_hides();
     }
 
     void on_begin() override;

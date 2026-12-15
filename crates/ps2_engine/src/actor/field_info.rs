@@ -2,7 +2,8 @@
 //! `UPROPERTY(meta = (...))` specifiers: a tooltip (`ToolTip`), the unit of a
 //! number (`Units`), the least and most it may be set to (`ClampMin`,
 //! `ClampMax`), another field that must be on for it to be edited
-//! (`EditCondition`, greyed out or hidden with `EditConditionHides`) and, for a
+//! (`EditCondition`, greyed out or hidden with `EditConditionHides`), the name
+//! shown instead of the one made from the field's (`DisplayName`) and, for a
 //! text naming a file, the kind of asset it is (a `TSoftObjectPtr<USoundBase>`,
 //! or an `FSoftObjectPath` with `AllowedClasses`).
 //!
@@ -102,8 +103,14 @@ impl AssetKind {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FieldInfo {
     /// Shown when the mouse is over the field's name ("" for none). Unreal:
-    /// `ToolTip` (or the comment above the field).
+    /// `ToolTip`. Where the class doesn't say one, the `///` comment above the
+    /// field gives it (Rust: `#[derive(ClassFields)]`; C++: the header tool),
+    /// as Unreal's header tool does.
     pub tooltip: String,
+    /// Shown instead of the name made from the field's (`signed_by` is shown
+    /// "Signed By": [`display_name`]); "" for that one. Only what Details
+    /// shows: the level still saves the field's own name. Unreal: `DisplayName`.
+    pub display_name: String,
     /// Shown after a number, or each number of an array. Unreal: `Units`.
     pub units: Option<Unit>,
     /// The least and most a number (or each of an array's) can be set to in
@@ -127,6 +134,7 @@ impl FieldInfo {
     /// Nothing said about the field.
     pub const NONE: FieldInfo = FieldInfo {
         tooltip: String::new(),
+        display_name: String::new(),
         units: None,
         clamp_min: None,
         clamp_max: None,
@@ -138,6 +146,13 @@ impl FieldInfo {
     /// Shown when the mouse is over the field's name. Unreal: `ToolTip`.
     pub fn tooltip(&mut self, text: &str) -> &mut Self {
         self.tooltip = text.to_owned();
+        self
+    }
+
+    /// Shown in Details instead of the name made from the field's. Unreal:
+    /// `DisplayName`.
+    pub fn display_name(&mut self, text: &str) -> &mut Self {
+        self.display_name = text.to_owned();
         self
     }
 
@@ -198,6 +213,51 @@ impl FieldInfo {
         let least = self.clamp_min.filter(|n| !n.is_nan()).unwrap_or(f64::NEG_INFINITY);
         let most = self.clamp_max.filter(|n| !n.is_nan()).unwrap_or(f64::INFINITY);
         least..=most.max(least)
+    }
+}
+
+/// The name Details shows for a field called `name` (as saved), as Unreal
+/// shows a property's: words split at `_` and where a small letter is followed
+/// by a capital or a letter by a digit, each word starting with a capital
+/// (`signed_by` and `SignedBy` are "Signed By", `max_hp` "Max Hp",
+/// `texture2d` "Texture 2d"); for a true / false field, a leading `b` before a
+/// capital is left out (`bLocked` is "Locked"). Unreal:
+/// `FName::NameToDisplayString`. A class can say another one with
+/// [`FieldInfo::display_name`]. For the editor, not game code.
+pub fn display_name(name: &str, is_bool: bool) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let skip = usize::from(is_bool && chars.len() > 1 && chars[0] == 'b' && chars[1].is_uppercase());
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for (i, &c) in chars.iter().enumerate().skip(skip) {
+        if c == '_' || c.is_whitespace() {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        let before = (i > skip).then(|| chars[i - 1]);
+        let splits = match before {
+            Some(b) => (b.is_lowercase() && c.is_uppercase()) || (b.is_alphabetic() && c.is_ascii_digit()),
+            None => false,
+        };
+        if splits && !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+        word.push(c);
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    let capital = |word: String| {
+        let mut chars = word.chars();
+        chars.next().map_or(String::new(), |first| first.to_uppercase().chain(chars).collect())
+    };
+    let shown: Vec<String> = words.into_iter().map(capital).collect();
+    if shown.is_empty() {
+        name.to_owned()
+    } else {
+        shown.join(" ")
     }
 }
 

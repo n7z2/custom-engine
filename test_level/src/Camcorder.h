@@ -7,14 +7,17 @@
 /// battery at the bottom right. Sizes are in pixels of a 480-line picture.
 class Camcorder : public ps2::Actor {
 public:
+    /// At the top left.
     std::string label = "CAM 2";
+    /// Where the clock starts, "HH:MM:SS".
     std::string start = "03:14:07";
+    /// Under the clock.
     std::string date = "OCT. 31 1998";
 
     static void fields(ps2::Fields<Camcorder>& f) {
-        f.add("label", &Camcorder::label).tooltip("At the top left.");
-        f.add("start", &Camcorder::start).tooltip("Where the clock starts, \"HH:MM:SS\".");
-        f.add("date", &Camcorder::date).tooltip("Under the clock.");
+        f.add("label", &Camcorder::label);
+        f.add("start", &Camcorder::start);
+        f.add("date", &Camcorder::date);
     }
 
     void on_begin() override;

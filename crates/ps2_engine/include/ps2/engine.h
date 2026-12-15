@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 25
+#define PS2_API_VERSION 26
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -180,6 +180,9 @@ typedef struct Ps2Field {
     /* Another bool field that must be true ("!name": false) for this one to be
        edited, or NULL. Unreal: EditCondition. */
     const char* edit_condition;
+    /* Shown in Details instead of the name made from `name` (signed_by is shown
+       "Signed By"), or NULL. Unreal: DisplayName. */
+    const char* display_name;
 } Ps2Field;
 
 /* A field's value: `number` for floats and ints, `boolean`, `text`, or for

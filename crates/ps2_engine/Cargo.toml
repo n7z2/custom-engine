@@ -13,6 +13,8 @@ video-ffmpeg = ["dep:ffmpeg-next"]
 
 [dependencies]
 bevy = { workspace = true }
+# #[derive(ClassFields)] for actor classes.
+ps2_derive = { workspace = true }
 avian3d = { workspace = true }
 # Mixer tracks, filters and reverb, which Bevy's own audio doesn't have.
 kira = { version = "0.12", default-features = false, features = ["cpal", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
