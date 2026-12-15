@@ -222,7 +222,7 @@ does it, as far as we know it (where unsure, it says so):
       click runs Save Current Level from the command table (Unreal's opens the
       Save Content window, which we don't have: only the level is tracked).
       What it showed and Unreal's doesn't is gone from it: the level's name is in
-      the window's title ("Apartment* - PS2 Engine Editor", `*` while unsaved;
+      the window's title ("Apartment* - Nostic Engine Editor", `*` while unsaved;
       Unreal shows it on its level tab at the top left, which we don't have);
       the frame rate is the viewport's Options > Show FPS, as Unreal's; Playing /
       Editing is the toolbar's Play or Stop; the time the light took is in the

@@ -1,4 +1,4 @@
-# custom-engine (working title)
+# Nostic Engine
 
 A game engine for **PS2-era looking first / third person games**, built on
 [Bevy](https://bevyengine.org) (Rust), with an **Unreal-style editor**.
@@ -106,8 +106,8 @@ Mesa has no Vulkan-on-D3D12 driver. Use WSL for coding, Windows for testing.
    C++**, including the **MSVC x64/x86 build tools** and a **Windows SDK**.
 3. Clone and run:
    ```powershell
-   git clone https://github.com/n7z2/custom-engine.git
-   cd custom-engine
+   git clone https://github.com/n7z2/nostic-engine.git
+   cd nostic-engine
    .\run
    ```
    The first build takes 10 to 15 minutes.
@@ -117,8 +117,8 @@ the MSVC build tools and Windows SDK components in the Visual Studio
 Installer, or run cargo from **Developer PowerShell for VS**. The second fix
 covers Visual Studio versions newer than Rust's auto-detection.
 
-Day to day, keep the repo on a Windows drive (e.g. `D:\code\custom-engine`,
-which WSL sees as `/mnt/d/code/custom-engine`). Both sides then share the same
+Day to day, keep the repo on a Windows drive (e.g. `D:\code\nostic-engine`,
+which WSL sees as `/mnt/d/code/nostic-engine`). Both sides then share the same
 files, so there's nothing to push or pull between coding and testing:
 
 | | Windows terminal | WSL terminal |

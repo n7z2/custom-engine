@@ -1,6 +1,6 @@
 # Working on this repo
 
-PS2-style game engine on Bevy 0.16 (`crates/ps2_engine`) with an egui
+Nostic Engine: a PS2-style game engine on Bevy 0.16 (`crates/ps2_engine`) with an egui
 editor (`crates/editor`). See README.md for features and layout.
 
 ## Session rules

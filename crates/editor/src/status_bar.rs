@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// The editor window's own name.
-pub const EDITOR_TITLE: &str = "PS2 Engine Editor";
+pub const EDITOR_TITLE: &str = "Nostic Engine Editor";
 
 /// What the status bar shows besides the Content Drawer.
 pub struct StatusBar<'a> {
@@ -121,8 +121,8 @@ mod tests {
 
     #[test]
     fn the_window_title_names_the_level_and_marks_it_unsaved() {
-        assert_eq!(window_title("Apartment", false), "Apartment - PS2 Engine Editor");
-        assert_eq!(window_title("Apartment", true), "Apartment* - PS2 Engine Editor");
-        assert_eq!(window_title("", false), "Untitled - PS2 Engine Editor");
+        assert_eq!(window_title("Apartment", false), "Apartment - Nostic Engine Editor");
+        assert_eq!(window_title("Apartment", true), "Apartment* - Nostic Engine Editor");
+        assert_eq!(window_title("", false), "Untitled - Nostic Engine Editor");
     }
 }
