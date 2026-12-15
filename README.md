@@ -148,7 +148,7 @@ The first build takes a few minutes (Bevy is big); after that it's quick.
    Vertex lighting can only change at vertices.
 2. Optional: bake lighting into a **Color Attribute** in Blender (Cycles →
    Bake → target *Active Color Attribute*). The engine treats vertex colours
-   as baked light. Or just mark the object *Static* in the editor and choose
+   as baked light. Or just set the object's **Mobility** to *Static* in Details (Transform) and choose
    **Build > Build Lighting Only**.
 3. File → Export → glTF 2.0 (`.glb`) into a folder in your game's `assets/` (here `test_level/assets/`).
 4. In the editor: drag it from the Content Browser into the level. For characters,
@@ -203,6 +203,7 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | File menu | New Level > Empty Level (Ctrl+N) / Demo Level, Open Level, Save Current Level (Ctrl+S), Save Current Level As (Ctrl+Alt+S). Levels live in the game's `assets/levels/*.level.ron`, and the last one reopens on startup (else the first there, else an empty one). Opening another one or closing asks about unsaved changes. After a crash the editor offers the last copy, at most a minute old |
 | Tabs and Window menu | Every panel is a tab, as in Unreal: drag it into another tab stack, beside one, or out into a window of its own; its X closes it. **Window** opens a panel again where it was, **Window > Load Layout > Default Editor Layout** puts all back. The layout is yours, kept in the game's `.editor/EditorLayout.ron` |
 | Details → Actor class | attach a class from the game's code (`test_level/src`) and set its fields |
+| Details → Transform | Location (m), Rotation (°), Scale with its lock (Preserve Scale Ratio: one axis changes the others in proportion); **Mobility**: Static (baked light and shadows, never moves) or Movable (lit live, can move and simulate physics) |
 | Details → Physics | **Simulate physics**: it falls and can be pushed while playing; Stop puts it back. Mass, gravity, friction, bounciness, locks, hit sound. **Solid** off: you walk through it |
 | Details → Material | colour, see-through, texture, tiling, glow. Or drag a texture from the Content Browser onto the object |
 | Details → Shape | size and kind of a shape |

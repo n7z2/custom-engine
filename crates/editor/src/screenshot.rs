@@ -16,7 +16,8 @@
 //!
 //! * `--folder "Meshes/Props"` opens a folder in the Content Browser, and
 //!   `--select "Lamp"` selects an object by name, `--open "Lights,Props"`
-//!   opens folders in the Outliner (all at frame 60).
+//!   opens folders in the Outliner (all at frame 60). `--scale-lock` turns on
+//!   the padlock of Details > Transform > Scale (Preserve Scale Ratio).
 //!
 //! * `--play` presses Play (at frame 60), to see the game's own classes at work:
 //!   its widgets over the view, what they say.
@@ -157,6 +158,7 @@ struct AutoScreenshot {
     play: bool,
     build_lighting: bool,
     toasts: bool,
+    scale_lock: bool,
 }
 
 impl AutoScreenshot {
@@ -180,6 +182,7 @@ impl AutoScreenshot {
             play: args.iter().any(|a| a == "--play"),
             build_lighting: args.iter().any(|a| a == "--build-lighting"),
             toasts: args.iter().any(|a| a == "--toasts"),
+            scale_lock: args.iter().any(|a| a == "--scale-lock"),
             content_drawer: args.iter().any(|a| a == "--content-drawer"),
             drawer_size: value_after("--drawer-size"),
             drawer_auto_hide: args.iter().any(|a| a == "--drawer-auto-hide"),
@@ -238,8 +241,13 @@ fn auto_screenshot(
     objects: Query<(Entity, &Name), With<ps2_engine::prelude::LevelObject>>,
     mut mode: ResMut<NextState<ps2_engine::EngineMode>>,
     mut layout: ResMut<crate::layout::EditorLayout>,
+    mut contexts: EguiContexts,
 ) {
     if auto.elapsed == 60 {
+        if let Some(ctx) = contexts.try_ctx_mut().filter(|_| auto.scale_lock) {
+            let id = bevy_egui::egui::Id::new(crate::details::PRESERVE_SCALE_RATIO);
+            ctx.data_mut(|d| d.insert_temp(id, true));
+        }
         let tabs = |names: &Option<String>| {
             let names: Vec<String> = names.iter().flat_map(|n| n.split(',')).map(str::to_owned).collect();
             names.into_iter().filter_map(|n| {

@@ -209,6 +209,33 @@ pub fn toggle(
     if hint.is_empty() { response } else { response.on_hover_text(hint) }
 }
 
+/// Buttons side by side of which one is chosen, the chosen one lit: Unreal's
+/// segmented control (Details > Transform > Mobility). Gives true if another
+/// was chosen.
+pub fn segmented<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, choices: &[(T, &str, &str)]) -> bool {
+    let before = *value;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 1.0;
+        let last = choices.len().saturating_sub(1);
+        for (i, (choice, text, hint)) in choices.iter().enumerate() {
+            let on = *value == *choice;
+            let round = |edge: bool| if edge { 4 } else { 0 };
+            let corners = egui::CornerRadius { nw: round(i == 0), sw: round(i == 0), ne: round(i == last), se: round(i == last) };
+            let label = egui::RichText::new(*text).size(12.5).color(if on { Color32::WHITE } else { TEXT_DIM });
+            let button = egui::Button::new(label)
+                .fill(if on { ACCENT.gamma_multiply(0.45) } else { BG_WIDGET })
+                .corner_radius(corners)
+                .min_size(egui::vec2(70.0, 22.0));
+            let response = ui.add(button);
+            let response = if hint.is_empty() { response } else { response.on_hover_text(*hint) };
+            if response.clicked() {
+                *value = *choice;
+            }
+        }
+    });
+    *value != before
+}
+
 /// A line in a tree of folders.
 pub struct Row<'a> {
     pub depth: usize,

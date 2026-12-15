@@ -1841,7 +1841,7 @@ It moves, turns and sizes with its object; a capsule stands up along Y, and its
 
 What counts as in it: anything solid (characters, physics props, other objects)
 except its own object, removed objects, those whose collision is off, and
-**Static** ones (Details > Rendering > Static: the level's walls and floors), which
+**Static** ones (Details > Transform > Mobility: Static: the level's walls and floors), which
 don't generate overlaps, as Unreal's static meshes have Generate Overlap Events
 off. Turning that on and off per object, and collision channels, come with
 collision presets (roadmap item 30). With

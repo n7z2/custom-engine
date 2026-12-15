@@ -5,6 +5,58 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 64, Details: the Transform section as Unreal's, part 1 of 9 (roadmap item 19)
+
+**Done**
+- Item 19 split into 9 parts (EDITOR.md 4, "Roadmap item 19 in parts", with how
+  Unreal 5.8 does each and what wasn't checked); part 1 done, editor only.
+- Details > Transform as Unreal's: Location in metres, Rotation in degrees, Scale
+  with a padlock beside its name (Preserve Scale Ratio: one axis changes the others
+  in proportion; reset, or an axis that was or becomes 0, taken as typed and the
+  others left alone), reset arrows as before. With the padlock on, Scale's boxes
+  take a typed value on Enter (`update_while_editing(false)`), so "0.5" doesn't
+  pass through "0"; with several selected, each other object's own scale changes
+  by the same ratio (Unreal), not to the main one's. Every vector in Details is now
+  three boxes of one width (rows line up) with Unreal's red / green / blue edge
+  instead of X / Y / Z letters (`xyz_in`). New screenshot flag `--scale-lock`.
+- Mobility row under Scale, Static / Movable as Unreal's segmented buttons (new
+  `theme::segmented`), for things with a surface; it is the old Rendering > Static
+  check box (removed there): Static turns Simulate physics off, ticking Simulate
+  physics makes it Movable. With several selected, Static on the main one now also
+  wins over the others' physics (before, an other with physics stayed Movable).
+  The Outliner's lock greys out the values but not Mobility.
+- Lights keep their own Baked / Dynamic / Both in the Light section: our Both lights
+  Static things twice, unlike Unreal's Stationary (EDITOR.md says so).
+- Docs: EDITOR.md 4, OBJECTS.md 6 (Mobility ticked), README (Details > Transform,
+  Static), CODING.md, manual ActorContext.md (overlaps: Static is now Details >
+  Transform > Mobility). Transform's search words take "static" and "baked". No engine or game-code change, so no C++ or Apartment change
+  and no new manual entry (only the one line above reworded).
+- Tests (Windows `cargo.exe`): editor `a_locked_scale_keeps_its_proportions`
+  (also 0 and "0" then "0.5"), `a_locked_scale_scales_the_others_selected_by_as_much`,
+  `mobility_is_static_geometry_and_static_turns_physics_off`. After review: the
+  three fixes above (0 through the padlock, others' own ratio, the manual line),
+  rows aligned, search words.
+
+**Checked by eye**: `screenshots/item19p1-transform-static.png` (Breakfast Bar:
+Location `-3.60 m`..., Rotation `0.0°`, Scale with the open padlock, Mobility
+Static lit, Shape's Size with the coloured edges) and
+`item19p1-transform-movable.png` (Bedroom Door: Movable lit, Rotation `90.0°` with
+its reset arrow), `item19p1-scale-locked.png` (`--scale-lock`: the padlock
+closed and lit), the rows' boxes lined up after review. Next to Unreal 5.8's Transform rows from memory of its layout:
+same rows and order, coloured edges, padlock beside Scale, Mobility buttons.
+
+**Unverified**
+- By hand: clicking the padlock and dragging a Scale box with it locked (only the
+  maths is tested; typing into a box and Enter weren't driven in a test),
+  clicking Static / Movable with a real mouse. Whether 5.8 shows `cm` in Location by default, and
+  whether ticking Simulate physics on a Static mesh switches Mobility or only warns,
+  weren't checked. Not committed; `.claude/` left alone.
+
+**Next**
+- Item 19 part 2: right-click Copy / Paste / Reset on a value and on a section.
+
+---
+
 ## 2026-12-14: Session 63, Esc and the click for the mouse as the game's, rebinding keys, part 5 of 5 (roadmap item 18 done)
 
 **Done** (begun by a developer stopped partway, finished and checked here)

@@ -400,13 +400,65 @@ prefabs and textures in.
 ## 4. Details
 What can be set on an object has its own plan: [Object settings](OBJECTS.md). This
 part is about the panel itself, as Unreal's Details.
+
+### Roadmap item 19 in parts (planned 2026-12-14)
+Each part builds, passes the tests and leaves the editor working; each is one
+system (the Details panel) and as far as possible editor-only. How Unreal 5.8 does
+it, as far as we know it (where unsure, it says so):
+1. [x] **Transform section.** Unreal: rows Location, Rotation, Scale, then Mobility;
+   each vector as three boxes whose left edge is coloured red, green, blue for X, Y,
+   Z (UE5 dropped the X / Y / Z letters); a reset arrow at the row's end when
+   it differs from the default; next to the name Scale a padlock, **Preserve Scale
+   Ratio**, that makes one axis change the others in proportion; Mobility as three
+   buttons side by side, **Static / Stationary / Movable**, the chosen one lit.
+   Here: the same rows, Location in metres (`1.00 m`) and Rotation in degrees
+   (`90.0°`) as rule 15 asks (whether 5.8 shows `cm` in Location by default
+   depends on its Display Units preference; not checked), Scale with the padlock,
+   (with it on, a typed value counts on Enter, so "0.5" doesn't pass through "0";
+   an axis that is or becomes 0 is taken as typed and leaves the others; with
+   several selected each other object's own scale changes by the same ratio),
+   Mobility **Static / Movable** for things with a surface (shapes, models, TVs,
+   characters): Static is the old Rendering > Static check box (baked light and
+   shadows, never moves, turns Simulate physics off), Movable is lit live and can
+   simulate physics (ticking Simulate physics sets it, as before; whether 5.8
+   switches Mobility itself there or only warns wasn't checked). Every vector in
+   Details now has the coloured edges and boxes of one width, so rows line up. Where we differ: no
+   Stationary for objects (in Unreal it's for lights; a Stationary mesh means
+   nothing to our baker); lights keep their own **Baked / Dynamic / Both** in the
+   Light section, because our Both lights Static things twice (baked and live)
+   where Unreal's Stationary bakes them only, so calling it Stationary would be
+   wrong until the engine's Both changes (a later part, or a question for the
+   user); Location / Rotation / Scale have no Relative / World dropdown yet
+   (Unreal's arrow next to the name), nothing is attached to anything yet; the
+   padlock is kept while the editor runs, not saved per user as Unreal does; the
+   Outliner's lock greys out the values but not Mobility.
+2. [ ] **Right-click on a value:** Copy, Paste, Reset to Default (Unreal also has
+   Copy Display Name / Copy Property Path); on a section's title: copy and paste all
+   of it. Values as text on the system clipboard, as Unreal's.
+3. [ ] **Number fields:** drag on a field's name to change it, sums typed into
+   number fields (`2*1.5`), units on every field (m, °, kg, s).
+4. [ ] **Asset pickers:** a thumbnail, a dropdown with search, "Use selected asset
+   from Content Browser" and "Browse to" buttons (textures, sounds, videos, models).
+5. [ ] **Object pickers:** a dropdown of the level's objects and an eyedropper to
+   click one in the viewport, for fields that name another object (TV > Camera, class
+   fields), no typed names. Popups as real egui popups, open only while shown (item
+   17 part 3's lesson: anything on the Foreground layer blocks the editor's keys).
+6. [ ] **Colour picker** as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent
+   colours; a real popup as in part 5.
+7. [ ] **Arrays** in classes: add, remove, reorder entries (engine: class fields as
+   lists, as a `UPROPERTY` `TArray`).
+8. [ ] **Greyed-out fields and tooltips:** edit conditions and tooltips from the C++
+   comments (engine: per-field metadata, as `UPROPERTY` `meta=(ToolTip, ClampMin,
+   Units, EditCondition)`).
+9. [ ] **"Show only modified"** filter and **favourites** (a star; favourites on top).
 - [x] Sections, name, sound picker, fields of game classes
 - [x] Material: texture, tint, tiling, glow
 - [x] Reset any value to its default
 - [x] Search
 - [x] Several objects at once
-- [ ] Unreal's Transform section: Location, Rotation, Scale with a lock for keeping
+- [x] Unreal's Transform section: Location, Rotation, Scale with a lock for keeping
       the scale's proportions, each with a reset arrow; Mobility (Static, Movable)
+      (roadmap item 19 part 1)
 - [ ] Right-click on any value: Copy, Paste, Reset; on a section: copy all of it
 - [ ] Drag on a field's name to change it (as Unreal's sliders); sums typed into
       number fields (`2*1.5`); units shown (m, °, kg, s)

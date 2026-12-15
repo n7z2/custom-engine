@@ -84,7 +84,9 @@ this step brings components.
       move between points, open and close (game code, rule 13, offered as examples)
 - [ ] Attach to another object, or to a bone or socket, in Details and by dragging in
       the Outliner
-- [ ] Mobility: Static (baked, can't move), Movable
+- [x] Mobility: Static (baked, can't move), Movable, in Details > Transform as Unreal's
+      (roadmap item 19 part 1; was a Static check box under Rendering). Lights keep
+      their own Baked / Dynamic / Both in the Light section for now ([Editor](EDITOR.md) 4)
 
 ## 7. The panel
 The panel's own features (copy and paste, favourites, pickers) are in

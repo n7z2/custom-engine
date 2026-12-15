@@ -172,9 +172,9 @@ field `Door` closes all doors tagged `Door` (tags are set in Details).
 4. Export glTF 2.0 (`.glb`) into a folder in `assets/`, for example
    `assets/Meshes/Kitchen/Kitchen Props/`. Textures are packed into it.
 5. Editor: drag it from the Content Browser into the level.
-   - Furniture: keep it **Static** for baked light and shadows.
+   - Furniture: keep its **Mobility** (Details > Transform) **Static** for baked light and shadows.
    - Something to push over: turn on **Physics**.
-   - Something that does things: pick an **Actor class** and turn Static off.
+   - Something that does things: pick an **Actor class** and set Mobility to Movable.
 
 `test_level/tools/make_furniture.py` builds and exports all the furniture in the
 Apartment level, and shows the settings.

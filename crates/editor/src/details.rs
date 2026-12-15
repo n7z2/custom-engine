@@ -71,6 +71,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     let mut after = before.clone();
     let mut queue = CommandQueue::default();
     let mut commands = Commands::new(&mut queue, world);
+    let mut in_proportion = false;
 
     // As one closure, so `return` leaves only the drawing.
     let mut draw = |ui: &mut egui::Ui| {
@@ -98,7 +99,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         ui.add_space(2.0);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let mut panel = Panel { ui, find: find.trim().to_lowercase(), files: &files, shown: 0 };
-            panel.transform(object);
+            in_proportion = panel.transform(object);
             panel.shape(object);
             panel.material(object);
             panel.light(object);
@@ -132,7 +133,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     for other in alive.iter().copied().filter(|e| *e != entity) {
         let Some(old) = world.get_entity(other).ok().and_then(object_data) else { continue };
         let mut new = old.clone();
-        copy_changes_to(&mut new, &before, &after);
+        copy_changes_to(&mut new, &before, &after, in_proportion);
         if new != old {
             set_object(world, other, &new);
         }
@@ -169,7 +170,9 @@ fn part_of_model(ui: &mut egui::Ui, world: &World, entity: Entity, commands: &mu
     ui.weak("Part of a model. Changes here aren't saved; change the model in Blender.");
     let Some(old) = world.get::<Transform>(entity) else { return };
     let mut new = *old;
-    theme::section(ui, "Transform", |ui| transform_rows(ui, &mut new));
+    theme::section(ui, "Transform", |ui| {
+        transform_rows(ui, &mut new, false, None);
+    });
     if new != *old {
         commands.entity(entity).insert(new);
     }
@@ -184,10 +187,24 @@ fn field<T: Clone + PartialEq>(
     default: &T,
     widget: impl FnOnce(&mut egui::Ui, &mut T),
 ) {
-    let label = ui.label(label);
-    if !hint.is_empty() {
-        label.on_hover_text(hint);
-    }
+    let name = |ui: &mut egui::Ui| {
+        let label = ui.label(label);
+        if !hint.is_empty() {
+            label.on_hover_text(hint);
+        }
+    };
+    field_with(ui, name, value, default, widget);
+}
+
+/// [`field`] with its own name cell (Scale's lock).
+fn field_with<T: Clone + PartialEq>(
+    ui: &mut egui::Ui,
+    name: impl FnOnce(&mut egui::Ui),
+    value: &mut T,
+    default: &T,
+    widget: impl FnOnce(&mut egui::Ui, &mut T),
+) {
+    ui.horizontal(name);
     ui.horizontal(|ui| {
         widget(ui, value);
         if value != default {
@@ -204,10 +221,32 @@ fn number(value: &mut f32, speed: f64, range: std::ops::RangeInclusive<f32>) -> 
     egui::DragValue::new(value).speed(speed).range(range).max_decimals(3)
 }
 
+/// Unreal's colours of X, Y and Z, on the left edge of each box of a vector.
+const AXIS_COLOURS: [egui::Color32; 3] = [
+    egui::Color32::from_rgb(196, 58, 48),
+    egui::Color32::from_rgb(96, 168, 52),
+    egui::Color32::from_rgb(44, 108, 220),
+];
+
+/// Width of one box of a vector, the same in every row so they line up.
+const AXIS_BOX_WIDTH: f32 = 70.0;
+
 fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>) {
+    xyz_in(ui, v, speed, range, "", false);
+}
+
+/// X, Y and Z as Unreal's vector fields: a box each, its axis's colour on its
+/// left edge, the unit after the number (`" m"`, `"°"`, or none). `on_enter`:
+/// what's typed counts once Enter is pressed or the box is left, not at each key
+/// (Unreal's, needed where a value changes others, as Scale's padlock).
+fn xyz_in(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>, unit: &str, on_enter: bool) {
     ui.spacing_mut().item_spacing.x = 3.0;
-    for (value, axis) in v.iter_mut().zip(["X ", "Y ", "Z "]) {
-        ui.add(number(value, speed, range.clone()).prefix(axis).max_decimals(2));
+    let height = ui.spacing().interact_size.y;
+    for (value, colour) in v.iter_mut().zip(AXIS_COLOURS) {
+        let number = number(value, speed, range.clone()).suffix(unit).max_decimals(2).update_while_editing(!on_enter);
+        let field = ui.add_sized([AXIS_BOX_WIDTH, height], number);
+        let edge = egui::Rect::from_min_max(field.rect.left_top(), egui::pos2(field.rect.left() + 3.0, field.rect.bottom()));
+        ui.painter().rect_filled(edge, egui::CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, colour);
     }
 }
 
@@ -277,27 +316,126 @@ fn grid(ui: &mut egui::Ui, name: &str, rows: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(name).num_columns(2).min_col_width(84.0).spacing([8.0, 5.0]).show(ui, rows);
 }
 
-fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform) {
+/// Unreal's Transform rows: Location in metres, Rotation in degrees, Scale with
+/// its lock (Preserve Scale Ratio, kept while the editor runs). `locked` (the
+/// Outliner's lock) greys out the values; `mobility` adds the Mobility row.
+///
+/// Gives true if the padlock changed the scale's other axes in proportion, so
+/// other selected objects are scaled by as much ([`copy_changes_to`]).
+fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform, locked: bool, mobility: Option<&mut LevelObjectData>) -> bool {
+    let mut in_proportion = false;
     grid(ui, "transform", |ui| {
         let any = f32::NEG_INFINITY..=f32::INFINITY;
+        let values = |ui: &mut egui::Ui, v: &mut [f32; 3], speed: f64, unit: &str, on_enter: bool| {
+            if locked {
+                ui.disable();
+            }
+            xyz_in(ui, v, speed, any.clone(), unit, on_enter);
+        };
         let mut place = tf.translation.to_array();
-        field(ui, "Location", "", &mut place, &[0.0; 3], |ui, v| xyz(ui, v, 0.05, any.clone()));
+        field(ui, "Location", "", &mut place, &[0.0; 3], |ui, v| values(ui, v, 0.05, " m", false));
         tf.translation = place.into();
 
         let (y, x, z) = tf.rotation.to_euler(EulerRot::YXZ);
         // Without -0.0 and 89.99999.
         let mut turn = [x, y, z].map(|a| (a.to_degrees() * 1000.0).round() / 1000.0 + 0.0);
         let old = turn;
-        field(ui, "Rotation", "", &mut turn, &[0.0; 3], |ui, v| xyz(ui, v, 0.5, any.clone()));
+        field(ui, "Rotation", "", &mut turn, &[0.0; 3], |ui, v| values(ui, v, 0.5, "°", false));
         if turn != old {
             let [x, y, z] = turn.map(f32::to_radians);
             tf.rotation = Quat::from_euler(EulerRot::YXZ, y, x, z);
         }
 
-        let mut scale = tf.scale.to_array();
-        field(ui, "Scale", "", &mut scale, &[1.0; 3], |ui, v| xyz(ui, v, 0.01, any));
+        let id = egui::Id::new(PRESERVE_SCALE_RATIO);
+        let mut ratio: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
+        // While the padlock is on, typing "0.5" mustn't go through "0" first.
+        let on_enter = ratio;
+        let name = |ui: &mut egui::Ui| {
+            ui.label("Scale");
+            let (icon, hint) = if ratio {
+                (icons::LOCK_SIMPLE, "Preserve Scale Ratio is on: changing one axis changes the others in proportion. Click to unlock")
+            } else {
+                (icons::LOCK_SIMPLE_OPEN, "Preserve Scale Ratio: lock to keep the scale's proportions when one axis changes")
+            };
+            let colour = if ratio { theme::TEXT } else { theme::TEXT_DIM };
+            let lock = egui::Button::new(egui::RichText::new(icon).size(13.0).color(colour)).frame(false);
+            if ui.add_enabled(!locked, lock).on_hover_text(hint).clicked() {
+                ratio = !ratio;
+            }
+        };
+        let old = tf.scale.to_array();
+        let mut scale = old;
+        field_with(ui, name, &mut scale, &[1.0; 3], |ui, v| values(ui, v, 0.01, "", on_enter));
+        ui.data_mut(|d| d.insert_temp(id, ratio));
+        if let Some(scaled) = ratio.then(|| keep_scale_ratio(old, scale)).flatten() {
+            (scale, in_proportion) = (scaled, true);
+        }
         tf.scale = scale.into();
+
+        if let Some(object) = mobility {
+            mobility_row(ui, object);
+        }
     });
+    in_proportion
+}
+
+/// The egui memory id of Scale's padlock (a `bool`), kept while the editor runs.
+pub(crate) const PRESERVE_SCALE_RATIO: &str = "details preserve scale ratio";
+
+/// Unreal's Preserve Scale Ratio: when one axis went from `old` to `new`, the
+/// others change by as much. `None` (taken as typed, the others left alone) when
+/// nothing or several axes changed (the reset arrow), or the axis was or became 0
+/// (no proportion to keep; a drag through 0 doesn't squash the others).
+fn keep_scale_ratio(old: [f32; 3], new: [f32; 3]) -> Option<[f32; 3]> {
+    let changed: Vec<usize> = (0..3).filter(|&i| old[i] != new[i]).collect();
+    let [axis] = changed[..] else { return None };
+    if old[axis] == 0.0 || new[axis] == 0.0 {
+        return None;
+    }
+    let ratio = new[axis] / old[axis];
+    let mut scaled = old.map(|v| v * ratio);
+    scaled[axis] = new[axis];
+    Some(scaled)
+}
+
+/// Unreal's Mobility (`EComponentMobility`), for things with a surface. Static:
+/// never moves while playing, gets baked light and casts baked shadows (our
+/// `static_geometry`). Movable: lit live, can move and simulate physics.
+/// Unreal's Stationary is only for lights; ours keep their own (Light section).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mobility {
+    Static,
+    Movable,
+}
+
+fn mobility_of(object: &LevelObjectData) -> Mobility {
+    if object.static_geometry { Mobility::Static } else { Mobility::Movable }
+}
+
+/// Static turns physics off, as baked light would stay behind when it moves.
+fn set_mobility(object: &mut LevelObjectData, mobility: Mobility) {
+    object.static_geometry = mobility == Mobility::Static;
+    if object.static_geometry {
+        object.physics = None;
+    }
+}
+
+/// The Mobility row, as Unreal's: a button for each, the chosen one lit. Not
+/// greyed out by the Outliner's lock, which only keeps it from moving.
+fn mobility_row(ui: &mut egui::Ui, object: &mut LevelObjectData) {
+    if !has_surface(&object.kind) {
+        return;
+    }
+    ui.label("Mobility").on_hover_text("Whether it can move while playing, and so how it's lit");
+    let mut chosen = mobility_of(object);
+    theme::segmented(ui, &mut chosen, &[
+        (Mobility::Static, "Static", "Never moves while playing: baked light and shadows (Build Lighting). Turns off Simulate physics"),
+        (Mobility::Movable, "Movable", "Can move while playing and simulate physics: lit live, per vertex, no baked shadows"),
+    ]);
+    ui.end_row();
+    if chosen != mobility_of(object) {
+        set_mobility(object, chosen);
+    }
 }
 
 /// Chooses a file; `None` is nothing or the object's own.
@@ -346,19 +484,22 @@ impl Panel<'_> {
         theme::section(self.ui, title, |ui| add(ui, self.files));
     }
 
-    fn transform(&mut self, object: &mut LevelObjectData) {
-        self.section("Transform", "location position rotation scale size", |ui, _| {
-            if object.locked {
+    /// True if Scale's padlock scaled it in proportion.
+    fn transform(&mut self, object: &mut LevelObjectData) -> bool {
+        let mut in_proportion = false;
+        self.section("Transform", "location position rotation scale size ratio mobility static movable baked", |ui, _| {
+            let locked = object.locked;
+            if locked {
                 ui.weak(format!("{}  Locked. Unlock it in the Outliner.", icons::LOCK_SIMPLE));
-                ui.disable();
             }
             let old = Transform::from(&object.transform);
             let mut new = old;
-            transform_rows(ui, &mut new);
+            in_proportion = transform_rows(ui, &mut new, locked, Some(object));
             if new != old {
                 object.transform = (&new).into();
             }
         });
+        in_proportion
     }
 
     fn shape(&mut self, object: &mut LevelObjectData) {
@@ -446,7 +587,7 @@ impl Panel<'_> {
         self.section("Material", "colour color texture tint tiling glow transparent see-through scroll", |ui, files| {
             grid(ui, "material", |ui| {
                 field(ui, "Colour", "Multiplied with the texture", color, &normal.tint, |ui, c| rgb(ui, c));
-                field(ui, "See-through", "Needs no baked light: turn Static off for glass", &mut color[3], &1.0, |ui, a| {
+                field(ui, "See-through", "Needs no baked light: set Mobility (Transform) to Movable for glass", &mut color[3], &1.0, |ui, a| {
                     ui.add(egui::Slider::from_get_set(0.0..=100.0, |new| {
                         if let Some(new) = new {
                             *a = 1.0 - (new / 100.0) as f32;
@@ -761,7 +902,7 @@ impl Panel<'_> {
         let words = "simulate mass gravity friction bounce drag lock collision footsteps hit sound falls push";
         self.section("Physics", words, |ui, files| {
             let mut on = object.physics.is_some();
-            let hint = "Press Play and it falls, tumbles and can be pushed. Stop puts it back. Turns off Static";
+            let hint = "Press Play and it falls, tumbles and can be pushed. Stop puts it back. Sets Mobility to Movable";
             if ui.checkbox(&mut on, "Simulate physics").on_hover_text(hint).changed() {
                 object.physics = on.then(PhysicsProp::default);
                 // Baked light would stay behind when it moves.
@@ -903,16 +1044,9 @@ impl Panel<'_> {
 
     fn rendering(&mut self, object: &mut LevelObjectData) {
         let solid = has_surface(&object.kind);
-        self.section("Rendering", "static baked blob shadow hidden in game visible", |ui, _| {
+        self.section("Rendering", "blob shadow hidden in game visible", |ui, _| {
+            // Static is Transform's Mobility, as in Unreal.
             if solid {
-                let mut on = object.static_geometry;
-                let hint = "For things that never move: gets soft baked light and casts shadows. Turns off physics";
-                if ui.checkbox(&mut on, "Static").on_hover_text(hint).changed() {
-                    object.static_geometry = on;
-                    if on {
-                        object.physics = None;
-                    }
-                }
                 let normal = BlobShadow::default();
                 let (radius, opacity, max_distance) = (normal.radius, normal.opacity, normal.max_distance);
                 let normal = BlobShadowData { radius, opacity, max_distance };
@@ -1104,9 +1238,12 @@ macro_rules! copy_changes {
 
 /// Does to `to` what was done to the main object. What it doesn't have (a lamp
 /// has no physics) stays as it is.
-fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &LevelObjectData) {
+///
+/// `in_proportion`: Scale's padlock changed the main one's scale, so the others'
+/// own scales change by as much (Unreal's Preserve Scale Ratio on several).
+fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &LevelObjectData, in_proportion: bool) {
     if !to.locked && before.transform != after.transform {
-        let moved = move_along((&to.transform).into(), (&before.transform).into(), (&after.transform).into());
+        let moved = move_along((&to.transform).into(), (&before.transform).into(), (&after.transform).into(), in_proportion);
         to.transform = (&moved).into();
     }
     copy_kind_changes(&mut to.kind, &before.kind, &after.kind);
@@ -1126,7 +1263,11 @@ fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData, after: &L
             (to, before, after) if before != after => to.clone_from(after),
             _ => {}
         }
-        if to.physics.is_some() {
+        // Mobility set to Static on the main one: Static wins over the others'
+        // physics, as on the main one.
+        if after.static_geometry && !before.static_geometry {
+            set_mobility(to, Mobility::Static);
+        } else if to.physics.is_some() {
             to.static_geometry = false;
         }
         copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow);
@@ -1256,15 +1397,20 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
 }
 
 /// Moves `other` just as far as the main object, and sets the turn and size that
-/// were edited.
-fn move_along(mut other: Transform, before: Transform, after: Transform) -> Transform {
+/// were edited; `in_proportion`, scales its own size by as much instead.
+fn move_along(mut other: Transform, before: Transform, after: Transform, in_proportion: bool) -> Transform {
     other.translation += after.translation - before.translation;
     if after.rotation != before.rotation {
         other.rotation = after.rotation;
     }
     for axis in 0..3 {
-        if after.scale[axis] != before.scale[axis] {
+        if after.scale[axis] == before.scale[axis] {
+            continue;
+        }
+        if !in_proportion {
             other.scale[axis] = after.scale[axis];
+        } else if before.scale[axis] != 0.0 {
+            other.scale[axis] *= after.scale[axis] / before.scale[axis];
         }
     }
     other
@@ -1457,7 +1603,7 @@ mod tests {
         let volume = after.volume.as_mut().unwrap();
         (volume.only_pawns, volume.only_tag) = (true, "Player".into());
         let mut other = zone(3.0);
-        copy_changes_to(&mut other, &before, &after);
+        copy_changes_to(&mut other, &before, &after, false);
         let edited = other.volume.clone().unwrap();
         assert_eq!((edited.shape, edited.offset), (VolumeShape::Box { half_size: [3.0, 1.0, 2.0] }, [3.0, 0.0, 0.0]), "its own size and place");
         assert!(edited.only_pawns && edited.only_tag == "Player");
@@ -1465,22 +1611,22 @@ mod tests {
         // One axis of the extent: only that axis.
         let mut deeper = before.clone();
         deeper.volume.as_mut().unwrap().shape = VolumeShape::Box { half_size: [1.0, 1.0, 5.0] };
-        copy_changes_to(&mut other, &before, &deeper);
+        copy_changes_to(&mut other, &before, &deeper, false);
         assert_eq!(other.volume.as_ref().unwrap().shape, VolumeShape::Box { half_size: [3.0, 1.0, 5.0] });
         // Another kind of shape: the whole shape.
         let mut round = before.clone();
         round.volume.as_mut().unwrap().shape = VolumeShape::Sphere { radius: 2.0 };
-        copy_changes_to(&mut other, &before, &round);
+        copy_changes_to(&mut other, &before, &round, false);
         assert_eq!(other.volume.as_ref().unwrap().shape, VolumeShape::Sphere { radius: 2.0 });
         // ... but one that has that kind already keeps its own size.
         let mut ball = cube().with_volume(CollisionVolume::sphere(3.0));
-        copy_changes_to(&mut ball, &before, &round);
+        copy_changes_to(&mut ball, &before, &round, false);
         assert_eq!(ball.volume.as_ref().unwrap().shape, VolumeShape::Sphere { radius: 3.0 });
 
         // A field edited: one without a volume doesn't get one.
         let mut bare = cube();
-        copy_changes_to(&mut bare, &before, &after);
-        copy_changes_to(&mut bare, &before, &deeper);
+        copy_changes_to(&mut bare, &before, &after, false);
+        copy_changes_to(&mut bare, &before, &deeper, false);
         assert_eq!(bare.volume, None);
 
         // The main one a Sphere, the other a Box: its radius edited leaves the Box
@@ -1490,24 +1636,98 @@ mod tests {
         let volume = bigger.volume.as_mut().unwrap();
         (volume.shape, volume.only_tag) = (VolumeShape::Sphere { radius: 4.0 }, "Player".into());
         let mut boxed = zone(3.0);
-        copy_changes_to(&mut boxed, &sphere, &bigger);
+        copy_changes_to(&mut boxed, &sphere, &bigger, false);
         let kept = boxed.volume.unwrap();
         assert_eq!((kept.shape, kept.only_tag.as_str()), (VolumeShape::Box { half_size: [3.0, 1.0, 2.0] }, "Player"));
         let mut capsule = cube().with_volume(CollisionVolume::capsule(0.5, 1.0));
-        copy_changes_to(&mut capsule, &sphere, &bigger);
+        copy_changes_to(&mut capsule, &sphere, &bigger, false);
         assert_eq!(capsule.volume.unwrap().shape, VolumeShape::Capsule { radius: 0.5, half_height: 1.0 });
 
         // Added to the main one: to those without one, not over another's own.
         let mut own = zone(3.0);
         let mut none = cube();
-        copy_changes_to(&mut own, &cube(), &before);
-        copy_changes_to(&mut none, &cube(), &before);
+        copy_changes_to(&mut own, &cube(), &before, false);
+        copy_changes_to(&mut none, &cube(), &before, false);
         assert_eq!((own.volume, none.volume), (zone(3.0).volume, before.volume.clone()));
 
         // Taken away from the main one: from the others too.
         let mut gone = zone(3.0);
-        copy_changes_to(&mut gone, &before, &cube());
+        copy_changes_to(&mut gone, &before, &cube(), false);
         assert_eq!(gone.volume, None);
+    }
+
+    #[test]
+    fn a_locked_scale_keeps_its_proportions() {
+        let locked = |old, new| keep_scale_ratio(old, new).unwrap_or(new);
+        // One axis doubled: the others double too.
+        assert_eq!(keep_scale_ratio([1.0, 2.0, 0.5], [2.0, 2.0, 0.5]), Some([2.0, 4.0, 1.0]));
+        // Halved on Z.
+        assert_eq!(keep_scale_ratio([2.0, 4.0, 1.0], [2.0, 4.0, 0.5]), Some([1.0, 2.0, 0.5]));
+        // Nothing changed, the reset arrow (all at once), or an axis that was 0: as typed.
+        assert_eq!(keep_scale_ratio([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]), None);
+        assert_eq!(locked([2.0, 3.0, 4.0], [1.0, 1.0, 1.0]), [1.0, 1.0, 1.0]);
+        assert_eq!(locked([0.0, 3.0, 4.0], [2.0, 3.0, 4.0]), [2.0, 3.0, 4.0]);
+        // An axis that becomes 0 (a drag landing on 0.00) doesn't squash the others.
+        assert_eq!(locked([1.0, 2.0, 3.0], [0.0, 2.0, 3.0]), [0.0, 2.0, 3.0]);
+        // Typing "0.5" into X: the boxes commit on Enter while the padlock is on
+        // (`update_while_editing(false)`), but even key by key, "0" then "0.5",
+        // the others stay.
+        let typed = locked(locked([1.0, 2.0, 3.0], [0.0, 2.0, 3.0]), [0.5, 2.0, 3.0]);
+        assert_eq!(typed, [0.5, 2.0, 3.0]);
+        assert_eq!(locked([1.0, 2.0, 3.0], [0.5, 2.0, 3.0]), [0.5, 1.0, 1.5], "on Enter: in proportion");
+        // Negative (mirrored) scales keep their sign.
+        assert_eq!(locked([-1.0, 1.0, 1.0], [-3.0, 1.0, 1.0]), [-3.0, 3.0, 3.0]);
+    }
+
+    #[test]
+    fn a_locked_scale_scales_the_others_selected_by_as_much() {
+        let sized = |scale: [f32; 3]| {
+            let mut cube = cube();
+            cube.transform.scale = scale;
+            cube
+        };
+        let (before, after) = (sized([1.0; 3]), sized([2.0; 3]));
+        // The padlock doubled the main one: each other doubles its own scale.
+        let mut other = sized([1.0, 2.0, 1.0]);
+        copy_changes_to(&mut other, &before, &after, true);
+        assert_eq!(other.transform.scale, [2.0, 4.0, 2.0]);
+        // An axis of the main one at 0 stays out of it.
+        let (flat, wide) = (sized([1.0, 0.0, 1.0]), sized([3.0, 0.0, 3.0]));
+        let mut other = sized([1.0, 5.0, 2.0]);
+        copy_changes_to(&mut other, &flat, &wide, true);
+        assert_eq!(other.transform.scale, [3.0, 5.0, 6.0]);
+        // Without the padlock (the reset arrow, one axis typed): the main one's values.
+        let mut other = sized([1.0, 2.0, 1.0]);
+        copy_changes_to(&mut other, &before, &after, false);
+        assert_eq!(other.transform.scale, [2.0; 3]);
+    }
+
+    #[test]
+    fn mobility_is_static_geometry_and_static_turns_physics_off() {
+        let mut crate_ = cube();
+        crate_.physics = Some(PhysicsProp::default());
+        assert_eq!(mobility_of(&crate_), Mobility::Movable);
+        set_mobility(&mut crate_, Mobility::Movable);
+        assert!(crate_.physics.is_some(), "Movable keeps physics");
+        set_mobility(&mut crate_, Mobility::Static);
+        assert_eq!((mobility_of(&crate_), crate_.static_geometry, crate_.physics.clone()), (Mobility::Static, true, None));
+        set_mobility(&mut crate_, Mobility::Movable);
+        assert!(!crate_.static_geometry);
+
+        // Several selected: Static on the main one wins over the others' physics.
+        let (before, mut after) = (cube(), cube());
+        set_mobility(&mut after, Mobility::Static);
+        let mut other = cube();
+        other.physics = Some(PhysicsProp::default());
+        copy_changes_to(&mut other, &before, &after, false);
+        assert_eq!((other.static_geometry, other.physics), (true, None));
+        // Something else edited: the others' physics stays and keeps them Movable.
+        let mut other = cube();
+        other.physics = Some(PhysicsProp::default());
+        let mut tagged = after.clone();
+        tagged.tags.push("Door".into());
+        copy_changes_to(&mut other, &after, &tagged, false);
+        assert!(other.physics.is_some() && !other.static_geometry);
     }
 
     #[test]
@@ -1515,12 +1735,12 @@ mod tests {
         let before = cube();
         let after = cube().with_volume(CollisionVolume::sphere(2.0));
         let (mut lamp, mut other) = (lamp("L", 1.0, 5.0), cube().with_volume(CollisionVolume::cuboid(Vec3::ONE)));
-        copy_changes_to(&mut lamp, &before, &after);
+        copy_changes_to(&mut lamp, &before, &after, false);
         assert_eq!(lamp.volume, after.volume, "any object can have one");
-        copy_changes_to(&mut other, &before, &after);
+        copy_changes_to(&mut other, &before, &after, false);
         assert_eq!(other.volume, Some(CollisionVolume::cuboid(Vec3::ONE)), "keeps its own");
         let mut untouched = cube().with_volume(CollisionVolume::cuboid(Vec3::ONE));
-        copy_changes_to(&mut untouched, &after, &after);
+        copy_changes_to(&mut untouched, &after, &after, false);
         assert_eq!(untouched.volume, Some(CollisionVolume::cuboid(Vec3::ONE)), "not edited: kept");
     }
 
@@ -1531,14 +1751,14 @@ mod tests {
         after.transform.scale[1] = 2.0;
         let mut other = lamp("B", 7.0, 9.0);
         other.transform.scale = [4.0; 3];
-        copy_changes_to(&mut other, &before, &after);
+        copy_changes_to(&mut other, &before, &after, false);
         let mut expected = lamp("B", 2.0, 9.0);
         expected.transform.translation = [1.0, 3.0, 0.0];
         expected.transform.scale = [4.0, 2.0, 4.0];
         assert_eq!(other, expected);
         // A cube only moves along.
         let mut other = cube();
-        copy_changes_to(&mut other, &before, &after);
+        copy_changes_to(&mut other, &before, &after, false);
         assert_eq!(other.transform.translation, [5.0, 4.0, 0.0]);
         assert_eq!(other.kind, cube().kind);
     }
@@ -1555,7 +1775,7 @@ mod tests {
             (tags(&[]), tags(&["Locked"])),
         ] {
             let mut other = LevelObjectData { tags: other, ..lamp("B", 1.0, 1.0) };
-            copy_changes_to(&mut other, &before, &after);
+            copy_changes_to(&mut other, &before, &after, false);
             assert_eq!(other.tags, expected);
         }
     }
@@ -1565,20 +1785,20 @@ mod tests {
         let mut after = cube();
         after.physics = Some(PhysicsProp::default());
         let (mut other, mut light) = (cube().with_static(), lamp("A", 1.0, 1.0));
-        copy_changes_to(&mut other, &cube(), &after);
-        copy_changes_to(&mut light, &cube(), &after);
+        copy_changes_to(&mut other, &cube(), &after, false);
+        copy_changes_to(&mut light, &cube(), &after, false);
         assert!(other.physics.is_some() && !other.static_geometry);
         assert!(light.physics.is_none());
 
         let before = after.clone();
         after.physics.as_mut().unwrap().friction = 0.1;
         other.physics.as_mut().unwrap().mass = 99.0;
-        copy_changes_to(&mut other, &before, &after);
+        copy_changes_to(&mut other, &before, &after, false);
         let expected = PhysicsProp { mass: 99.0, friction: 0.1, ..default() };
         assert_eq!(other.physics, Some(expected));
         // One without physics doesn't get it from a change of friction.
         let mut other = cube();
-        copy_changes_to(&mut other, &before, &after);
+        copy_changes_to(&mut other, &before, &after, false);
         assert_eq!(other.physics, None);
     }
 
