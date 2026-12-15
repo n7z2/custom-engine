@@ -42,6 +42,9 @@ struct Files<'w> {
     models: Vec<String>,
     /// The level's security cameras, for TV > Camera.
     cameras: Vec<Candidate>,
+    /// Every object of the level, with its class ("" for none), for class
+    /// fields that name an object.
+    objects: Vec<(Candidate, String)>,
     /// The Content Browser's selection and thumbnails, for asset pickers.
     library: Library<'w>,
     /// The level's selection and the eyedropper, for object pickers.
@@ -69,6 +72,16 @@ impl Files<'_> {
     /// An object picker (`object_picker`) choosing out of `objects`, of `kind`.
     fn object_picker(&self, ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, kind: &str, none: &str, objects: &[Candidate], commands: &mut Commands) -> bool {
         object_picker(ui, id, chosen, ObjectChoice { kind, none, objects }, &self.scene, commands)
+    }
+
+    /// A picker for a class field naming an object whose class is `class` (any
+    /// if ""), as Unreal's for a `TObjectPtr<ADoor>`: only objects of that
+    /// class to choose. Gives true if it changed.
+    fn class_object_picker(&self, ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, class: &str, commands: &mut Commands) -> bool {
+        let objects: Vec<Candidate> =
+            self.objects.iter().filter(|(_, of)| class.is_empty() || of == class).map(|(c, _)| c.clone()).collect();
+        let kind = if class.is_empty() { "Actor" } else { class };
+        self.object_picker(ui, id, chosen, kind, "None", &objects, commands)
     }
 }
 
@@ -117,6 +130,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     let picking = state.object_pick.as_ref().map(|pick| pick.picker.clone());
     files.scene = PickerScene { selected: alive.clone(), editing: main, picking, picked };
     files.cameras = level_objects(world, |kind| matches!(kind, ObjectKind::Camera(_)));
+    files.objects = class_objects(world);
     // Thumbnails are drawn while the world is only read.
     let mut thumbs = world.remove_resource::<Thumbnails>();
     let pictures = thumbs.as_mut().zip(world.get_resource::<Assets<Image>>());
@@ -149,7 +163,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             part_of_model(ui, world, entity, &mut commands);
             return;
         };
-        header(ui, object, alive.len());
+        header(ui, object, entity, alive.len());
         theme::search_field(ui, &mut find, "Search settings", f32::INFINITY);
         ui.add_space(2.0);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -209,6 +223,9 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         }
     }
     set_object(world, entity, &after);
+    if before.name != after.name {
+        crate::references::follow_rename(world, &before.name, &after.name);
+    }
 }
 
 /// Sets an object to `data`; a model given another file is built again (its
@@ -229,17 +246,36 @@ pub(crate) fn set_object(world: &mut World, entity: Entity, data: &LevelObjectDa
     world.resource_mut::<EditorState>().selected.add([new]);
 }
 
-fn header(ui: &mut egui::Ui, object: &mut LevelObjectData, count: usize) {
+/// The object's name, or how many are selected. As Unreal's: a new name counts
+/// on Enter or when the box is left (Esc keeps the old one, as does an empty
+/// one), so what names the object in the level follows it once
+/// ([`details_tab`] calls `references::follow_rename`).
+fn header(ui: &mut egui::Ui, object: &mut LevelObjectData, entity: Entity, count: usize) {
     if count > 1 {
         ui.label(egui::RichText::new(format!("{count} objects")).font(theme::bold(15.0)));
         let text = format!("Showing {}. What you change here changes in all of them.", object.name);
         ui.label(egui::RichText::new(text).size(11.5).color(theme::TEXT_DIM));
     } else {
-        let field = egui::TextEdit::singleline(&mut object.name)
+        // Its id is the object's: what's typed stays with it.
+        let id = egui::Id::new(("object name", entity));
+        let typing = id.with("typed");
+        let typed = ui.memory(|m| m.has_focus(id)).then(|| ui.data(|d| d.get_temp::<String>(typing))).flatten();
+        let mut text = typed.unwrap_or_else(|| object.name.clone());
+        let field = egui::TextEdit::singleline(&mut text)
+            .id(id)
             .font(theme::bold(13.5))
             .margin(egui::Margin::symmetric(8, 5))
             .desired_width(f32::INFINITY);
-        ui.add(field);
+        let response = ui.add(field);
+        if response.has_focus() {
+            ui.data_mut(|d| d.insert_temp(typing, text));
+        } else {
+            let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if response.lost_focus() && !escape && !text.trim().is_empty() {
+                object.name = text;
+            }
+            ui.data_mut(|d| d.remove::<String>(typing));
+        }
     }
     ui.add_space(4.0);
 }
@@ -574,10 +610,26 @@ fn level_objects(world: &mut World, fits: impl Fn(&ObjectKind) -> bool) -> Vec<C
         .filter(|(_, _, object, _)| fits(&object.0))
         .map(|(entity, name, object, actor)| {
             let (icon, colour) = outliner::look_of(&object.0, actor);
-            Candidate { entity, name: name.as_str().to_owned(), icon, colour }
+            Candidate { entity, name: name.as_str().to_owned(), icon, colour, kind: String::new() }
         })
         .collect();
     found.sort_by(|a, b| a.name.cmp(&b.name).then(a.entity.cmp(&b.entity)));
+    found
+}
+
+/// Every object of the level as object pickers choose them, with its class
+/// ("" for none), for class fields that name an object of a class.
+fn class_objects(world: &mut World) -> Vec<(Candidate, String)> {
+    let mut objects = world.query::<(Entity, &Name, &LevelObject, Option<&ActorData>)>();
+    let mut found: Vec<(Candidate, String)> = objects
+        .iter(world)
+        .map(|(entity, name, object, actor)| {
+            let (icon, colour) = outliner::look_of(&object.0, actor.is_some());
+            let class = actor.map_or(String::new(), |a| a.class.clone());
+            (Candidate { entity, name: name.as_str().to_owned(), icon, colour, kind: class.clone() }, class)
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.name.cmp(&b.0.name).then(a.0.entity.cmp(&b.0.entity)));
     found
 }
 
@@ -1676,13 +1728,18 @@ fn actor_settings(
             let mut value = actor.fields.get(name).unwrap_or(default).clone();
             let shown_name = name.replace('_', " ");
             if let Some(kind) = class.arrays.get(name) {
-                let field = ClassArray { of, name, label: &shown_name, kind: *kind };
+                let object_class = class.objects.get(name).map_or("", String::as_str);
+                let field = ClassArray { of, name, label: &shown_name, kind: *kind, object_class };
                 match class_array(ui, field, &value, default, files, commands) {
                     // Only what differs from the default is stored.
                     Some(value) if value == *default => drop(actor.fields.remove(name)),
                     Some(value) => drop(actor.fields.insert(name.clone(), value)),
                     None => {}
                 }
+                continue;
+            }
+            if let Some(object_class) = class.objects.get(name) {
+                class_object(ui, ClassObject { of, name, label: &shown_name, class: object_class }, actor, default, files, commands);
                 continue;
             }
             let label = ui.label(&shown_name);
@@ -1740,6 +1797,54 @@ fn actor_settings(
 /// How wide a class's text field is, and each text of its arrays.
 const CLASS_TEXT_WIDTH: f32 = 130.0;
 
+/// A class field naming another object, for [`class_object`].
+struct ClassObject<'a> {
+    /// The object shown.
+    of: egui::Id,
+    /// The field's name, as saved.
+    name: &'a str,
+    /// As shown.
+    label: &'a str,
+    /// The class the object must have, "" for any.
+    class: &'a str,
+}
+
+/// A class field naming another object of the level (`ObjectRef<T>` in Rust,
+/// a `ps2::Entity` in C++; Unreal's `TObjectPtr<AActor>`): an object picker over
+/// the level's objects of its class, its reset arrow and its right-click menu,
+/// whose value is the object's name or none as TV > Camera's. The name is kept
+/// in `actor` only where it differs from the default.
+fn class_object(ui: &mut egui::Ui, field: ClassObject, actor: &mut ActorData, default: &Value, files: &Files, commands: &mut Commands) {
+    // As TV > Camera's: the name, or none for "".
+    let chosen_in = |value: &Value| Option::<String>::from_value(value).flatten();
+    let default_chosen = chosen_in(default);
+    let store = |actor: &mut ActorData, chosen: Option<String>| {
+        if chosen == default_chosen {
+            actor.fields.remove(field.name);
+        } else {
+            actor.fields.insert(field.name.to_owned(), chosen.value());
+        }
+    };
+    let label = ui.label(field.label);
+    let mut chosen = chosen_in(actor.fields.get(field.name).unwrap_or(default));
+    // Its id is the object's and the field's.
+    let id = class_array_id(field.name);
+    let changed = ui.push_id(field.of.with(field.name), |ui| files.class_object_picker(ui, &id, &mut chosen, field.class, commands)).inner;
+    if changed {
+        store(actor, chosen);
+    }
+    if actor.fields.contains_key(field.name) && ui.small_button("↺").on_hover_text("Reset to Default").clicked() {
+        actor.fields.remove(field.name);
+    }
+    ui.end_row();
+    // Copied and pasted as TV > Camera's: `Some("…")` or `None`.
+    let current = chosen_in(actor.fields.get(field.name).unwrap_or(default));
+    let rect = row_rect(ui, label.rect);
+    if let Some(pasted) = property_menu::row(ui, field.label, rect, &current, Some(&default_chosen.clone()), true) {
+        store(actor, pasted);
+    }
+}
+
 /// A class field that's an array, for [`class_array`].
 struct ClassArray<'a> {
     /// The object shown.
@@ -1750,6 +1855,8 @@ struct ClassArray<'a> {
     label: &'a str,
     /// Its elements' kind.
     kind: FieldKind,
+    /// For an array of objects, the class they must have ("" for any).
+    object_class: &'a str,
 }
 
 /// The id of a class field's array (`--details-element-menu "class.lines,0"`),
@@ -1761,8 +1868,8 @@ fn class_array_id(name: &str) -> String {
 /// A class field that's an array (`Vec<T>` in Rust, `std::vector<T>` in C++;
 /// Unreal's `TArray`), as Details > Tags: `array_field`'s rows, each element a
 /// box of the field's kind (a number box, a whole number's, a check box, a text
-/// box or, in a field with "sound" in its name, a sound picker). Gives the new
-/// array if it changed.
+/// box or, in a field with "sound" in its name, a sound picker; an object
+/// picker for an array of objects). Gives the new array if it changed.
 fn class_array(ui: &mut egui::Ui, field: ClassArray, value: &Value, default: &Value, files: &Files, commands: &mut Commands) -> Option<Value> {
     let id = class_array_id(field.name);
     fn row<'a, T>(id: &'a str, field: &ClassArray<'a>, new: T) -> Array<'a, T> {
@@ -1789,6 +1896,11 @@ fn class_array(ui: &mut egui::Ui, field: ClassArray, value: &Value, default: &Va
             // As wide as a class's text field: the grid's third column (the
             // other fields' reset arrows) stays on the panel.
             array_field::text(ui, id, text, "", Some(CLASS_TEXT_WIDTH), str::to_owned);
+        }),
+        // Unreal's TArray<TObjectPtr<AActor>>: an object picker per element,
+        // each its own (its eyedropper picks for that element).
+        FieldKind::Object => typed_array(ui, row(&id, &field, None), value, default, |ui, id, chosen: &mut Option<String>| {
+            files.class_object_picker(ui, &format!("{} {id:?}", class_array_id(field.name)), chosen, field.object_class, commands);
         }),
     }
 }
@@ -1872,6 +1984,20 @@ impl ElementValue for String {
     }
     fn value(self) -> Value {
         Value::String(self)
+    }
+}
+
+/// An object's name (none for ""), as an object picker and its row's menu
+/// take it; saved as the name, "" for none.
+impl ElementValue for Option<String> {
+    fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::String(name) => Some((!name.is_empty()).then(|| name.clone())),
+            _ => None,
+        }
+    }
+    fn value(self) -> Value {
+        Value::String(self.unwrap_or_default())
     }
 }
 
@@ -2389,7 +2515,7 @@ mod tests {
     }
 
     fn storage_camera() -> Candidate {
-        Candidate { entity: Entity::from_raw(7), name: "Storage Camera".into(), icon: icons::VIDEO_CAMERA, colour: theme::TEXT }
+        Candidate { entity: Entity::from_raw(7), name: "Storage Camera".into(), icon: icons::VIDEO_CAMERA, colour: theme::TEXT, kind: String::new() }
     }
 
     #[test]
@@ -2625,6 +2751,118 @@ mod tests {
         property_menu::choose_in_open_menu(&ctx, Reset);
         draw(world, vec![]);
         assert!(!fields(world, main).contains_key("names") && !fields(world, other).contains_key("names"));
+    }
+
+    /// A class another one's fields may want: only one of these.
+    #[derive(Component, Default, serde::Deserialize, Serialize)]
+    #[serde(default)]
+    struct Bulb {
+        on: bool,
+    }
+    impl Actor for Bulb {}
+
+    /// A class with fields naming other objects (Unreal's `TObjectPtr<ABulb>`).
+    #[derive(Component, Default, serde::Deserialize, Serialize)]
+    #[serde(default)]
+    struct Switch {
+        bulb: ObjectRef<Bulb>,
+        target: ObjectRef,
+        bulbs: Vec<ObjectRef<Bulb>>,
+    }
+    impl Actor for Switch {}
+
+    #[test]
+    fn class_object_fields_pick_objects_of_their_class_and_follow_renames() {
+        use crate::object_picker::ObjectPick;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_resource::<EditorState>()
+            .add_actor::<Bulb>()
+            .add_actor::<Switch>();
+        let world = app.world_mut();
+        let named = |name: &str, class: Option<&str>, fields: &[(&str, &str)]| {
+            let mut data = LevelObjectData { name: name.into(), ..cube() };
+            if let Some(class) = class {
+                let mut actor = ActorData::new(class);
+                fields.iter().for_each(|(field, value)| actor.set(field, value).unwrap());
+                data = data.with_actor(actor);
+            }
+            data
+        };
+        let bulb = spawn_object(world, &named("Hall Bulb", Some("Bulb"), &[]));
+        let sofa = spawn_object(world, &named("Sofa", None, &[]));
+        let switch = spawn_object(world, &named("Switch", Some("Switch"), &[("bulb", r#""Gone""#), ("bulbs", r#"["Hall Bulb"]"#)]));
+        world.resource_mut::<EditorState>().selected.set([switch]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let draw = |world: &mut World, events: Vec<egui::Event>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 1400.0)));
+            let input = egui::RawInput { events, screen_rect, ..default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| details_tab(ui, world));
+            });
+        };
+        let field = |world: &World, name: &str| object_data(world.entity(switch)).unwrap().actor.unwrap().fields.get(name).cloned();
+        let text = |name: &str| Some(Value::String(name.into()));
+        draw(world, vec![]);
+        draw(world, vec![]);
+
+        // The eyedropper of a Bulb field takes only Bulbs; of an Actor field, any.
+        crate::object_picker::start_eyedropper_of(&ctx, "class.bulb");
+        draw(world, vec![]);
+        let choices = |world: &World| world.resource::<EditorState>().object_pick.as_ref().map(|p| (p.kind.clone(), p.choices.clone()));
+        assert_eq!(choices(world), Some(("Bulb".into(), vec![bulb])));
+        crate::object_picker::start_eyedropper_of(&ctx, "class.target");
+        draw(world, vec![]);
+        let (kind, mut any) = choices(world).unwrap();
+        any.sort();
+        let mut all = vec![bulb, sofa, switch];
+        all.sort();
+        assert_eq!((kind.as_str(), any), ("Actor", all));
+
+        // What it picks is the field's, by name; something else isn't taken.
+        let pick = |world: &mut World, picker: &str, picked: Entity| {
+            let pick = ObjectPick { picker: picker.into(), owner: Some(switch), picked: Some(picked), shown: true, ..default() };
+            world.resource_mut::<EditorState>().object_pick = Some(pick);
+            draw(world, vec![]);
+        };
+        pick(world, "class.bulb", sofa);
+        assert_eq!(field(world, "bulb"), text("Gone"), "a Sofa isn't a Bulb");
+        pick(world, "class.bulb", bulb);
+        assert_eq!(field(world, "bulb"), text("Hall Bulb"));
+        pick(world, "class.target", sofa);
+        assert_eq!(field(world, "target"), text("Sofa"));
+        // Each element of an array of Bulbs has a picker of its own, also only for Bulbs.
+        let element = array_field::array_id("class.bulbs", egui::Id::new(switch)).with(("element", 0usize));
+        let element = format!("class.bulbs {element:?}");
+        crate::object_picker::start_eyedropper_of(&ctx, &element);
+        draw(world, vec![]);
+        assert_eq!(choices(world), Some(("Bulb".into(), vec![bulb])), "an element's eyedropper");
+        pick(world, &element, sofa);
+        assert_eq!(field(world, "bulbs"), Some(Value::Seq(vec![Value::String("Hall Bulb".into())])), "a Sofa isn't a Bulb");
+
+        // Renamed in the Outliner: what names it follows.
+        crate::references::rename_object(world, bulb, "Kitchen Bulb");
+        assert_eq!(field(world, "bulb"), text("Kitchen Bulb"));
+        assert_eq!(field(world, "bulbs"), Some(Value::Seq(vec![Value::String("Kitchen Bulb".into())])), "in an array too");
+        assert_eq!(field(world, "target"), text("Sofa"), "names of others stay");
+
+        // Renamed in Details' name box: on Enter, not while typing.
+        world.resource_mut::<EditorState>().selected.set([sofa]);
+        draw(world, vec![]);
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new(("object name", sofa))));
+        draw(world, vec![]);
+        let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: default() };
+        draw(world, vec![key(egui::Key::End, true), egui::Event::Text(" 2".into())]);
+        assert_eq!(world.get::<Name>(sofa).unwrap().as_str(), "Sofa", "not while typing");
+        assert_eq!(field(world, "target"), text("Sofa"));
+        draw(world, vec![key(egui::Key::Enter, true)]);
+        draw(world, vec![]);
+        assert_eq!(world.get::<Name>(sofa).unwrap().as_str(), "Sofa 2");
+        assert_eq!(field(world, "target"), text("Sofa 2"));
     }
 
     #[test]

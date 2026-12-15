@@ -99,6 +99,7 @@ each function with its syntax, an example and its Unreal equivalent:
 | `transform.get_of(e)`, `location_of(e)`, `distance_to(e)`, `bounds_of(e)` | another object |
 | `transform.attach(child, parent, offset)`, `transform.detach(child)` | one object following another |
 | `world.player_pawn()`, `world.find("Name")` | get another object, by its Outliner name |
+| a field `ps2::Entity door;` with `f.add("door", &Keypad::door, "Door")` (Rust `door: ObjectRef<Door>`, `self.door.get()`) | another object chosen in Details with an object picker, not a name in code (Unreal `TObjectPtr<ADoor>`; manual: [Objects](manual/Actor.md#objects)) |
 | `tags.has(e, "Door")`, `tags.all(e)`, `tags.add`, `tags.remove` | its tags, set in Details (Unity `CompareTag`, Unreal `ActorHasTag`) |
 | `world.first_with_tag("Candle")`, `world.all_with_tag("Candle")` | objects by tag (`FindGameObjectsWithTag`, `GetAllActorsWithTag`) |
 | `components.get::<C>(e)`, `components.get_mut::<C>(e)` | another object's components, or your own (Rust) |

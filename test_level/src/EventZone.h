@@ -8,8 +8,8 @@ class EventZone : public ps2::Actor {
 public:
     static constexpr bool ticks = false;
 
-    /// Name of the object to tell, as in the Outliner.
-    std::string target;
+    /// The object to tell, chosen in Details.
+    ps2::Entity target;
     /// And every object with this tag, e.g. "Door" (set in their Details).
     std::string tag;
     /// What to tell it, e.g. "close" for a Door.

@@ -546,7 +546,7 @@ it, as far as we know it (where unsure, it says so):
    list; Unreal's Copy puts the asset's path on the clipboard, ours the value as
    Details copies it (`Some("Textures/wall.png")`), though a plain path pastes
    in. TV > Camera names another object: an object picker, part 5.
-5. [ ] **Object pickers:** a dropdown of the level's objects and an eyedropper to
+5. [x] **Object pickers:** a dropdown of the level's objects and an eyedropper to
    click one in the viewport, for fields that name another object (TV > Camera, class
    fields), no typed names. Popups as real egui popups, open only while shown (item
    17 part 3's lesson: anything on the Foreground layer blocks the editor's keys).
@@ -589,21 +589,55 @@ it, as far as we know it (where unsure, it says so):
      of the arrow and the magnifying glass for an actor ("Use Selected Actor from
      the Level", "Select Actor in the Level" here) weren't checked; Unreal's
      Browse list is a small Scene Outliner with columns, ours a list with the kind
-     on the right; an object is kept by its name, as the level file always has, so
-     renaming the camera leaves the TV pointing at the old name (shown in orange)
-     where Unreal's reference follows the actor. The eyedropper picks any object
+     on the right; an object is kept by its name, as the level file always has
+     (since 5b a rename in the editor renames the TV's camera too; a name with no
+     such object shows in orange). The eyedropper picks any object
      of the kind, as Unreal's, also a locked one (the Outliner's lock is about
      moving it) and in game view (G), where cameras' shapes aren't drawn.
-   - [ ] **5b, class fields that name another object** (engine: a field kind for
-     another object, as a `UPROPERTY` `TObjectPtr<AActor>` / `TSoftObjectPtr`, in
-     Rust and C++, in the manual, the C API version up; the editor shows such a
-     field with the picker above, taking any object or a class's). The Apartment's
-     EventZone `target` and Keypad `door` are typed names (`std::string`) until
-     then. Question for then: keep references by name, or give objects a lasting
-     id so a rename doesn't break them (Unreal's way). With it (or with part 8's
-     metadata), a field that names an asset gets a kind of its own, as Unreal's
-     `TSoftObjectPtr<USoundBase>`, and the rule that a text field (or array of
-     texts) with `sound` in its name is a sound picker goes away.
+   - [x] **5b, class fields that name another object** (session 72). Unreal: a
+     `UPROPERTY(EditAnywhere) TObjectPtr<AActor>` (or `TObjectPtr<ADoor>`, which
+     only takes doors; `TArray<TObjectPtr<AActor>>` for several) is shown with
+     the actor picker above, its Browse list only the actors of that class, and
+     game code gets the actor itself. Here: engine `FieldKind::Object` and
+     `ActorClass::objects` (each such field with the class it takes, "" for
+     any: `FObjectProperty::PropertyClass`); in Rust a field `ObjectRef` /
+     `ObjectRef<Door>` (`get()` the object, `name()`), or `Vec<ObjectRef>`; in
+     C++ a `ps2::Entity` added with `f.add("door", &Keypad::door, "Door")`, or a
+     `std::vector<ps2::Entity>` (`PS2_OBJECT`, `Ps2Field::object_class`,
+     `Ps2Value::entity`, `PS2_API_VERSION` 24). As the user chose (option A),
+     the level keeps the object's **name**, as before; when the actor is
+     created (Play, or spawned) the engine finds the object of that name (and
+     class), so game code has an object handle for every other function, or
+     none, with a warning in the log, for a name the level hasn't got or an
+     object of another class. Details shows such a field with 5a's picker
+     (Browse lists only objects of its class, each with its class on the
+     right, as Unreal's Type column; Use Selected and the eyedropper take only
+     those); an array of them has a picker per element, each with its own
+     eyedropper. Copied and pasted as TV > Camera (`Some("…")`, `None`); a
+     paste takes only a fitting object's name. **Renames follow:** renaming an
+     object in the Outliner or in Details' name box renames every name of it
+     in the level (TV > Camera, class fields naming an object, also in
+     arrays) in the same undo step (`references::rename_object` /
+     `follow_rename`, from the engine's `LevelObjectData::object_names_mut`);
+     left alone where another object still has the old name (which one was
+     meant can't be told) or already has the new one (so they don't silently
+     move onto it; they show orange). Two objects of one name at Play: the
+     first is used, with a warning. A Rust array is an array of objects only
+     if what it takes is written back as an `ObjectRef` (a `Vec` of structs
+     with defaults or of maps stays "set in code"). Details' name box now counts on Enter or when it's
+     left, as Unreal's (Esc, or an empty name, keeps the old one), so a rename
+     follows once, not on every key. A name with no such object shows in
+     orange. The Apartment's EventZone `target` and Keypad `door` (only a
+     Door) are object fields now; the level file didn't change. Where we
+     differ or weren't sure: a renamed object's name in a sequence (its own
+     file, `assets/sequences/`) doesn't follow, nor a name in another level or
+     a prefab (Unreal's references are to the actor itself, in its level);
+     the class must be the object's own class (not one it's built on); a
+     Rust field's class is `T`'s name, so two classes of one name in
+     different modules can't be told apart. Not done here: fields naming an
+     asset don't have a kind of their own yet (Unreal's
+     `TSoftObjectPtr<USoundBase>`), so a text field with `sound` in its name is
+     still a sound picker; left for part 8, with the fields' other metadata.
 6. [x] **Colour picker** as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent
    colours; a real popup as in part 5. Unreal (`SColorPicker`, opened by a colour
    property's swatch, `FColorStructCustomization`): a **Color Picker** window with
@@ -754,8 +788,8 @@ it, as far as we know it (where unsure, it says so):
      empty one for a gap. Screenshot flag `--details-element-menu
      "class.lines,3"`. Where we differ: names are shown as the field's
      (`lines`, `signed by`), not Unreal's "Lines"; no arrays of vectors,
-     colours, structs or object references (those field kinds don't exist yet;
-     references are part 5b), and no fixed-size C arrays (Unreal's `int32
+     colours or structs (those field kinds don't exist yet; arrays of object
+     references came with 5b), and no fixed-size C arrays (Unreal's `int32
      X[4]`); with several selected Unreal shows "Multiple Values" where the
      arrays differ, ours the main one's.
 8. [ ] **Greyed-out fields and tooltips:** edit conditions and tooltips from the C++
@@ -779,9 +813,9 @@ it, as far as we know it (where unsure, it says so):
       number fields (`2*1.5`); units shown (m, °, kg, s) (roadmap item 19 part 3)
 - [x] Asset pickers as Unreal's: a thumbnail, a dropdown with search, "Use selected
       asset from Content Browser" and "Browse to" buttons (roadmap item 19 part 4)
-- [ ] Object pickers for fields that name another object: a dropdown of the level's
+- [x] Object pickers for fields that name another object: a dropdown of the level's
       objects and an eyedropper to click one in the viewport (no typed names)
-      (roadmap item 19 part 5: 5a done, TV > Camera; 5b left, class fields)
+      (roadmap item 19 part 5: 5a TV > Camera; 5b class fields, renames followed)
 - [x] Colour picker as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent colours
       (roadmap item 19 part 6)
 - [x] Lists in classes (arrays): add, remove, reorder entries (roadmap item 19

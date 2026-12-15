@@ -829,11 +829,8 @@ pub fn delete(world: &mut World, entities: &[Entity]) {
 
 fn apply(world: &mut World, action: Action) {
     match action {
-        Action::Rename(entity, name) => {
-            if let Ok(mut entity) = world.get_entity_mut(entity) {
-                entity.insert(Name::new(name));
-            }
-        }
+        // What names it in the level follows (TV > Camera, class fields).
+        Action::Rename(entity, name) => crate::references::rename_object(world, entity, &name),
         Action::Duplicate(entities) => duplicate(world, &entities),
         Action::Delete(entities) => delete(world, &entities),
         Action::MoveObjects(entities, folder) => {

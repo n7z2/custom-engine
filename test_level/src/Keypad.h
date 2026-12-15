@@ -12,8 +12,8 @@
 class Keypad : public ps2::Actor {
 public:
     std::string code = "1999";
-    /// The name of the door object it unlocks.
-    std::string door;
+    /// The door it unlocks, chosen in Details (only a Door).
+    ps2::Entity door;
     /// Sound files or folders.
     std::string key_sound;
     std::string right_sound;
@@ -21,7 +21,7 @@ public:
 
     static void fields(ps2::Fields<Keypad>& f) {
         f.add("code", &Keypad::code);
-        f.add("door", &Keypad::door);
+        f.add("door", &Keypad::door, "Door");
         f.add("key_sound", &Keypad::key_sound);
         f.add("right_sound", &Keypad::right_sound);
         f.add("wrong_sound", &Keypad::wrong_sound);

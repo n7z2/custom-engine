@@ -59,7 +59,8 @@ depends on its type:
 | `i32` | `int` | a number box, whole numbers |
 | `bool` | `bool` | a check box |
 | `String` | `std::string` | a text box; with `sound` in its name, a sound picker |
-| `Vec<f32>`, `Vec<i32>`, `Vec<bool>`, `Vec<String>` | `std::vector<float>`, `std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>` | an array: **N Array elements** with **+** and a bin, a row per element (**Index [ 0 ]**...) of the kind above, each with Insert / Delete / Duplicate and a handle to drag it |
+| `ObjectRef`, `ObjectRef<Door>` | `ps2::Entity`, added with `f.add("door", &Keypad::door, "Door")` | an object picker: the level's objects (only Doors), Use Selected, Select Actor in the Level and the eyedropper; see [Objects](#objects) |
+| `Vec<f32>`, `Vec<i32>`, `Vec<bool>`, `Vec<String>`, `Vec<ObjectRef>` | `std::vector<float>`, `std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>`, `std::vector<ps2::Entity>` | an array: **N Array elements** with **+** and a bin, a row per element (**Index [ 0 ]**...) of the kind above, each with Insert / Delete / Duplicate and a handle to drag it |
 | anything else (`Vec3`, a struct) | none | "set in code": saved, not edited |
 
 ### Arrays
@@ -88,6 +89,70 @@ pub struct Siren {
 The Apartment's `Notice` (C++) has its `lines` as such an array.
 
 **Unity:** a `[SerializeField] List<float>` · **Unreal:** `UPROPERTY(EditAnywhere) TArray<float>`
+
+### Objects
+
+**Syntax**
+```rust
+pub target: ObjectRef,          // any object of the level (ObjectRef<AnyObject>)
+pub door: ObjectRef<Door>,      // only an object whose class is Door
+pub lamps: Vec<ObjectRef>,      // a list of them
+self.door.get() -> Option<Entity>
+self.door.name() -> &str
+```
+A field naming another object of the level. In Details it's an object picker,
+as Unreal's for an actor: a dropdown of the level's objects (with `ObjectRef<Door>`,
+only those whose class is `Door`), **Use Selected Actor from the Level**,
+**Select Actor in the Level** and the eyedropper (**Pick Actor from scene**:
+click one in the viewport or the Outliner). No names are typed. The level saves
+the object's name (`"door": "Bedroom Door"`); renaming that object in the editor
+(Outliner or Details) renames it there too, in the same undo step, unless
+another object already has the new name or still has the old one (which one is
+meant can't be told; the name then shows in orange). A name the level has no
+object for shows in orange. `ObjectRef`'s class is `AnyObject` unless one is
+given: any object, of any class or none.
+
+References are looked up once, when the actor is created; an object destroyed
+during Play afterwards leaves the field holding a handle to nothing (there's no
+`is_valid` yet), so check what you get back where that can happen. Two objects
+of one name: the first is used, with a warning.
+
+When the actor is created (play starts, or it's spawned) the engine finds the
+object of that name, and `get()` gives it: an `Entity` to use with every other
+function (`ctx.events().send(door, "unlock")`). It gives `None` if the field
+names none, or an object the level doesn't have or that isn't of the class asked
+for (a warning in the log says which). `name()` is the name as saved; `""` for
+none. In C++ the field is the object itself, a `ps2::Entity`, false for none.
+
+**Example**
+```rust
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lever {
+    /// What pulling it opens: only a Door.
+    door: ObjectRef<Door>,
+    /// And what it lights up.
+    lamps: Vec<ObjectRef>,
+}
+
+impl Actor for Lever {
+    fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
+        if event == "pull" {
+            if let Some(door) = self.door.get() {
+                ctx.events().send(door, "open");
+            }
+            for lamp in self.lamps.iter().filter_map(ObjectRef::get) {
+                ctx.events().send(lamp, "on");
+            }
+        }
+    }
+}
+```
+The Apartment's `Keypad` (C++) names its door this way, and `EventZone` its target.
+
+**Unity:** a serialized `public GameObject door;` (or `public Door door;`) ·
+**Unreal:** `UPROPERTY(EditAnywhere) TObjectPtr<AActor>` (`TObjectPtr<ADoor>`), and
+`TArray<TObjectPtr<AActor>>`
 
 ## Registering
 

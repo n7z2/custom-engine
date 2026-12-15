@@ -554,6 +554,8 @@ extern "C" {
     fn light_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/ArrayProbe.cpp.
     fn array_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/ObjectProbe.cpp.
+    fn object_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -1302,6 +1304,65 @@ fn cpp_array_fields_are_shown_saved_and_given_to_the_class() {
     run(&mut app, 0.1);
     assert_eq!(tags_of(&app, given), ["Delays.3.18", "Code.7", "Code.3", "Off", "On", "Name=Hall", "Name="]);
     assert_eq!(tags_of(&app, plain), ["Delays.2.26", "On"], "its defaults");
+}
+
+#[test]
+fn cpp_object_fields_are_shown_and_given_the_objects_they_name() {
+    use ps2_engine::actor::FieldKind;
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(object_probe_test_classes);
+    // The editor knows which fields name an object, and of which class.
+    let registry = app.world().resource::<ActorRegistry>();
+    let class = &registry.0["ObjectProbe"];
+    let objects: Vec<_> = class.objects.iter().map(|(n, c)| (n.as_str(), c.as_str())).collect();
+    assert_eq!(objects, [("door", "Door"), ("others", ""), ("target", "")]);
+    assert_eq!(class.arrays.get("others"), Some(&FieldKind::Object));
+    // A value as the level file writes it.
+    let value = |text: &str| {
+        let mut data = ActorData::new("");
+        data.set("v", text).unwrap();
+        data.fields.remove("v").unwrap()
+    };
+    let defaults: Vec<_> = class.defaults.iter().map(|(n, v)| (n.as_str(), v.clone())).collect();
+    assert_eq!(defaults[0], ("door", value(r#""""#)), "none by default");
+    assert_eq!(defaults[1], ("others", value("[]")));
+    // The Apartment's classes that name an object.
+    assert_eq!(registry.0["Keypad"].objects.get("door").map(String::as_str), Some("Door"));
+    assert_eq!(registry.0["EventZone"].objects.get("target").map(String::as_str), Some(""));
+
+    // As the level gives them, by name: the class gets the objects.
+    let tags_of = |app: &App, e: Entity| app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+    let fields = [("target", r#""Lamp""#), ("door", r#""Door""#), ("others", r#"["Probe", "", "Gone", "Lamp"]"#)];
+    let given = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ObjectProbe", &fields));
+    // A door field given something that isn't a Door: none.
+    let wrong = LevelObjectData::new("Wrong", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ObjectProbe", &[("door", r#""Lamp""#)]));
+    let plain = LevelObjectData::new("Plain", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ObjectProbe", &[]));
+    let lamp = LevelObjectData::new("Lamp", Transform::IDENTITY, ObjectKind::Empty);
+    let [given, wrong, plain] = [given, wrong, plain].map(|o| spawn_object(app.world_mut(), &o));
+    spawn_object(app.world_mut(), &lamp);
+    spawn_object(app.world_mut(), &door(&[]));
+    run(&mut app, 0.1);
+    assert_eq!(tags_of(&app, given), ["Target=Lamp", "Door=Door", "Other0=Probe", "Other1=none", "Other2=none", "Other3=Lamp"]);
+    assert_eq!(tags_of(&app, wrong), ["Target=none", "Door=none"]);
+    assert_eq!(tags_of(&app, plain), ["Target=none", "Door=none"], "its defaults");
+}
+
+#[test]
+fn apartment_keypad_and_zones_name_objects_of_the_level() {
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let named = |class: &str, field: &str| -> Vec<String> {
+        let of_class = level.objects.iter().filter_map(|o| o.actor.as_ref()).filter(|a| a.class == class);
+        of_class.filter_map(|a| a.fields.get(field)).map(|v| v.clone().into_rust::<String>().unwrap()).collect()
+    };
+    let has = |name: &str, class: &str| {
+        level.objects.iter().any(|o| o.name == name && o.actor.as_ref().is_some_and(|a| class.is_empty() || a.class == class))
+    };
+    let doors = named("Keypad", "door");
+    assert_eq!(doors, ["Bedroom Door"]);
+    assert!(doors.iter().all(|d| has(d, "Door")), "a Keypad's door is a Door");
+    let targets = named("EventZone", "target");
+    assert_eq!(targets.len(), 2);
+    assert!(targets.iter().all(|t| level.objects.iter().any(|o| &o.name == t)), "{targets:?} are in the level");
 }
 
 #[test]

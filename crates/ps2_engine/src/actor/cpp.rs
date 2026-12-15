@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 23;
+pub const PS2_API_VERSION: u32 = 24;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -220,6 +220,9 @@ pub const PS2_FLOAT: u32 = 0;
 pub const PS2_INT: u32 = 1;
 pub const PS2_BOOL: u32 = 2;
 pub const PS2_TEXT: u32 = 3;
+/// Another object of the level, a `ps2::Entity`. Unreal: a `TObjectPtr<AActor>`
+/// property.
+pub const PS2_OBJECT: u32 = 4;
 /// Added to one of the kinds above, an array of it: `PS2_ARRAY | PS2_FLOAT` is a
 /// `std::vector<float>`. Unreal: a `TArray<T>` property.
 pub const PS2_ARRAY: u32 = 16;
@@ -229,10 +232,15 @@ pub const PS2_ARRAY: u32 = 16;
 pub struct Ps2Field {
     pub name: *const c_char,
     pub kind: u32,
+    /// For `PS2_OBJECT` (or an array of it): the class the object must have,
+    /// or null for any.
+    pub object_class: *const c_char,
 }
 
-/// A field's value: `number` for floats and ints, `boolean`, or `text`; for an
-/// array, its `count` elements at `items`, each a value of the element's kind.
+/// A field's value: `number` for floats and ints, `boolean`, `text`, or for
+/// `PS2_OBJECT` `entity` (0 for none; the engine also gives the object's name in
+/// `text`); for an array, its `count` elements at `items`, each a value of the
+/// element's kind.
 #[repr(C)]
 pub struct Ps2Value {
     pub number: f64,
@@ -240,11 +248,18 @@ pub struct Ps2Value {
     pub text: *const c_char,
     pub items: *const Ps2Value,
     pub count: u32,
+    pub entity: u64,
 }
 
 impl Ps2Value {
-    const NONE: Ps2Value =
-        Ps2Value { number: 0.0, boolean: false, text: std::ptr::null(), items: std::ptr::null(), count: 0 };
+    const NONE: Ps2Value = Ps2Value {
+        number: 0.0,
+        boolean: false,
+        text: std::ptr::null(),
+        items: std::ptr::null(),
+        count: 0,
+        entity: 0,
+    };
 }
 
 /// Everything the engine needs to know about one C++ class.
@@ -1532,6 +1547,8 @@ fn value_of(kind: u32, value: &Ps2Value) -> Value {
         )),
         PS2_INT => Value::Number(Number::Integer(value.number as i64)),
         PS2_BOOL => Value::Bool(value.boolean),
+        // C++ keeps the object, not its name: a class's default is none.
+        PS2_OBJECT => Value::String(String::new()),
         _ => Value::String(text(value.text).to_owned()),
     }
 }
@@ -1544,6 +1561,7 @@ fn array_kind(kind: u32) -> Option<super::FieldKind> {
         k if k == PS2_ARRAY | PS2_INT => Some(FieldKind::Int),
         k if k == PS2_ARRAY | PS2_BOOL => Some(FieldKind::Bool),
         k if k == PS2_ARRAY | PS2_TEXT => Some(FieldKind::Text),
+        k if k == PS2_ARRAY | PS2_OBJECT => Some(FieldKind::Object),
         _ => None,
     }
 }
@@ -1582,6 +1600,14 @@ fn value_for(kind: u32, value: &Value, held: &mut Vec<CString>) -> Option<Ps2Val
             // Moving a CString keeps its bytes where they are.
             held.push(CString::new(s.as_str()).ok()?);
             out.text = held.last()?.as_ptr();
+        }
+        // A name, as levels save it (not looked for: none), or the object the
+        // engine found for it (`object_ref::find_objects`).
+        (PS2_OBJECT, Value::String(_) | Value::Map(_)) => {
+            let found: super::ObjectRef = value.clone().into_rust().ok()?;
+            held.push(CString::new(found.name()).ok()?);
+            out.text = held.last()?.as_ptr();
+            out.entity = found.get().map_or(0, Entity::to_bits);
         }
         _ => return None,
     }
@@ -1647,6 +1673,11 @@ fn add_class(app: &mut App, class: &'static Ps2Class) {
         .iter()
         .filter_map(|field| Some((text(field.name).to_owned(), array_kind(field.kind)?)))
         .collect();
+    let objects = fields(class.0)
+        .iter()
+        .filter(|field| field.kind & !PS2_ARRAY == PS2_OBJECT)
+        .map(|field| (text(field.name).to_owned(), text(field.object_class).to_owned()))
+        .collect();
 
     let insert = Arc::new(move |entity: &mut EntityWorldMut, data: &super::ActorData| {
         match text(class.0.base) {
@@ -1676,7 +1707,7 @@ fn add_class(app: &mut App, class: &'static Ps2Class) {
         entity.insert(CppActor(Arc::new(object)));
         Ok(())
     });
-    let actor = ActorClass { defaults, arrays, insert, end: end_cpp_actor, call: call_cpp };
+    let actor = ActorClass { defaults, arrays, objects, insert, end: end_cpp_actor, call: call_cpp };
     app.world_mut().resource_mut::<ActorRegistry>().0.insert(name, actor);
 }
 
@@ -1711,10 +1742,10 @@ mod tests {
 
     const NAMES: [&CStr; 4] = [c"speed", c"count", c"on", c"label"];
     static FIELDS: [Ps2Field; 4] = [
-        Ps2Field { name: NAMES[0].as_ptr(), kind: PS2_FLOAT },
-        Ps2Field { name: NAMES[1].as_ptr(), kind: PS2_INT },
-        Ps2Field { name: NAMES[2].as_ptr(), kind: PS2_BOOL },
-        Ps2Field { name: NAMES[3].as_ptr(), kind: PS2_TEXT },
+        Ps2Field { name: NAMES[0].as_ptr(), kind: PS2_FLOAT, object_class: std::ptr::null() },
+        Ps2Field { name: NAMES[1].as_ptr(), kind: PS2_INT, object_class: std::ptr::null() },
+        Ps2Field { name: NAMES[2].as_ptr(), kind: PS2_BOOL, object_class: std::ptr::null() },
+        Ps2Field { name: NAMES[3].as_ptr(), kind: PS2_TEXT, object_class: std::ptr::null() },
     ];
 
     fn fake<'a>(o: *mut c_void) -> &'a mut Fake {
@@ -1890,10 +1921,10 @@ mod tests {
 
     static LIST_NAMES: [&CStr; 3] = [c"delays", c"names", c"odd"];
     static LIST_FIELDS: [Ps2Field; 3] = [
-        Ps2Field { name: LIST_NAMES[0].as_ptr(), kind: PS2_ARRAY | PS2_FLOAT },
-        Ps2Field { name: LIST_NAMES[1].as_ptr(), kind: PS2_ARRAY | PS2_TEXT },
+        Ps2Field { name: LIST_NAMES[0].as_ptr(), kind: PS2_ARRAY | PS2_FLOAT, object_class: std::ptr::null() },
+        Ps2Field { name: LIST_NAMES[1].as_ptr(), kind: PS2_ARRAY | PS2_TEXT, object_class: std::ptr::null() },
         // An array of a kind there's none of: saved, not shown as an array.
-        Ps2Field { name: LIST_NAMES[2].as_ptr(), kind: PS2_ARRAY | 9 },
+        Ps2Field { name: LIST_NAMES[2].as_ptr(), kind: PS2_ARRAY | 9, object_class: std::ptr::null() },
     ];
     /// What the last Lists made had, after its fields were set.
     static LISTS_SET: Mutex<Option<(Vec<f32>, Vec<String>)>> = Mutex::new(None);

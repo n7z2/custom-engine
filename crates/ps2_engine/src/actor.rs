@@ -26,11 +26,13 @@ pub mod cpp;
 pub mod group;
 mod light;
 mod looking;
+mod object_ref;
 mod overlaps;
 mod senses;
 mod timers;
 
 pub use looking::{Bounds, Hit};
+pub use object_ref::{AnyObject, ObjectRef};
 pub(crate) use looking::{cast, world_transform};
 pub use timers::{TimerFunction, TimerHandle};
 
@@ -214,6 +216,23 @@ impl ActorData {
         })
     }
 
+    /// The names in its fields that name another object of the level (the
+    /// class's [`ActorClass::objects`]), also in arrays of them: what a rename
+    /// of that object changes.
+    pub fn object_names_mut<'a>(&'a mut self, class: &'a ActorClass) -> impl Iterator<Item = &'a mut String> + 'a {
+        let fields = self.fields.iter_mut().filter(|(name, _)| class.objects.contains_key(*name));
+        fields.flat_map(|(_, value)| -> Box<dyn Iterator<Item = &mut String>> {
+            match value {
+                Value::String(name) => Box::new(std::iter::once(name)),
+                Value::Seq(items) => Box::new(items.iter_mut().filter_map(|item| match item {
+                    Value::String(name) => Some(name),
+                    _ => None,
+                })),
+                _ => Box::new(std::iter::empty()),
+            }
+        })
+    }
+
     fn create<T: Actor>(&self) -> Result<T, String> {
         if self.fields.is_empty() {
             return Ok(T::default());
@@ -227,7 +246,8 @@ impl ActorData {
 
 /// What kind of value a class field (or each element of an array field) holds:
 /// what Details shows for it. Unreal: the field's `FProperty` class
-/// (`FFloatProperty`, `FIntProperty`, `FBoolProperty`, `FStrProperty`).
+/// (`FFloatProperty`, `FIntProperty`, `FBoolProperty`, `FStrProperty`,
+/// `FObjectProperty`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldKind {
     /// `f32` in Rust, `float` in C++.
@@ -237,6 +257,9 @@ pub enum FieldKind {
     Bool,
     /// `String` in Rust, `std::string` in C++.
     Text,
+    /// Another object of the level, saved by its name: [`ObjectRef`] in Rust,
+    /// `ps2::Entity` in C++ (Unreal: `TObjectPtr<AActor>`).
+    Object,
 }
 
 pub struct ActorClass {
@@ -247,6 +270,11 @@ pub struct ActorClass {
     /// is empty. Unreal: a `TArray<T>` property (`FArrayProperty` and its
     /// `Inner`). An array of anything else isn't here ("set in code").
     pub arrays: BTreeMap<String, FieldKind>,
+    /// Its fields that name another object of the level ([`ObjectRef`],
+    /// `ps2::Entity` in C++), or arrays of them, with the class that object
+    /// must have ("" for any). Their defaults are names ("" for none), as the
+    /// level saves them. Unreal: an `FObjectProperty` and its `PropertyClass`.
+    pub objects: BTreeMap<String, String>,
     insert: Inserter,
     end: fn(&mut World, Entity),
     /// Runs one of its events on an object of the class.
@@ -269,7 +297,7 @@ pub trait ActorAppExt {
 impl ActorAppExt for App {
     fn add_actor<T: Actor>(&mut self) -> &mut Self {
         let name = class_name::<T>();
-        let defaults = match ron::to_string(&T::default()).map(|text| ron::from_str(&text)) {
+        let mut defaults = match ron::to_string(&T::default()).map(|text| ron::from_str(&text)) {
             Ok(Ok(Value::Map(fields))) => fields
                 .into_iter()
                 .filter_map(|(key, value)| match key {
@@ -279,10 +307,12 @@ impl ActorAppExt for App {
                 .collect(),
             _ => Vec::new(), // a class without fields
         };
-        let arrays = array_kinds::<T>(&defaults);
+        let mut objects = object_ref::object_fields(&mut defaults);
+        let arrays = array_kinds::<T>(&defaults, &mut objects);
         let class = ActorClass {
             defaults,
             arrays,
+            objects,
             insert: Arc::new(|entity, data| {
                 entity.insert(data.create::<T>()?);
                 Ok(())
@@ -301,17 +331,23 @@ impl ActorAppExt for App {
 }
 
 /// The kind of elements of each of a Rust class's fields that are arrays, found
-/// by trying which kind of element the class takes there (`[true]`, `["x"]`,
-/// `[0.5]`, `[1]`), so an empty `Vec<f32>` is known as one of numbers.
-fn array_kinds<T: DeserializeOwned>(defaults: &[(String, Value)]) -> BTreeMap<String, FieldKind> {
+/// by trying which kind of element the class takes there (an object's name,
+/// `[true]`, `["x"]`, `[0.5]`, `[1]`), so an empty `Vec<f32>` is known as one of
+/// numbers. An array of [`ObjectRef`]s is added to `objects` with its class.
+fn array_kinds<T: Serialize + DeserializeOwned>(
+    defaults: &[(String, Value)],
+    objects: &mut BTreeMap<String, String>,
+) -> BTreeMap<String, FieldKind> {
     let takes = |field: &str, element: Value| {
         let fields = defaults.iter().map(|(name, default)| {
             let value = if name == field { Value::Seq(vec![element.clone()]) } else { default.clone() };
             (Value::String(name.clone()), value)
         });
-        Value::Map(fields.collect()).into_rust::<T>().is_ok()
+        Value::Map(fields.collect()).into_rust::<T>().ok()
     };
     let probes = [
+        // First: an ObjectRef takes a text too.
+        (FieldKind::Object, object_ref::probe()),
         (FieldKind::Bool, Value::Bool(true)),
         (FieldKind::Text, Value::String("x".into())),
         // A float before a whole number: a float field takes 1 too, a whole one
@@ -319,14 +355,26 @@ fn array_kinds<T: DeserializeOwned>(defaults: &[(String, Value)]) -> BTreeMap<St
         (FieldKind::Float, Value::Number(ron::Number::new(0.5))),
         (FieldKind::Int, Value::Number(ron::Number::Integer(1))),
     ];
-    defaults
-        .iter()
-        .filter(|(_, default)| matches!(default, Value::Seq(_)))
-        .filter_map(|(name, _)| {
-            let kind = probes.iter().find(|(_, element)| takes(name, element.clone()))?.0;
-            Some((name.clone(), kind))
-        })
-        .collect()
+    let mut kinds = BTreeMap::new();
+    for (name, default) in defaults {
+        if !matches!(default, Value::Seq(_)) {
+            continue;
+        }
+        for (kind, element) in &probes {
+            let Some(made) = takes(name, element.clone()) else { continue };
+            if *kind == FieldKind::Object {
+                // Only if it writes back what it took as an ObjectRef, with the
+                // class it takes: a struct with defaults or a map takes the
+                // probe too, and isn't one.
+                let written = ron::to_string(&made).ok().and_then(|text| ron::from_str::<Value>(&text).ok());
+                let Some(class) = written.and_then(|w| object_ref::class_in(&w, name)) else { continue };
+                objects.entry(name.clone()).or_insert(class);
+            }
+            kinds.insert(name.clone(), *kind);
+            break;
+        }
+    }
+    kinds
 }
 
 fn class_name<T>() -> String {
@@ -447,6 +495,8 @@ fn create_actors(
 ) {
     let new: Vec<_> = new.iter(world).map(|(e, data)| (e, data.clone())).collect();
     for (e, data) in new {
+        // Names of other objects in its fields become those objects.
+        let data = object_ref::find_objects(world, e, &data);
         let insert = world.resource::<ActorRegistry>().0.get(&data.class).map(|c| c.insert.clone());
         let mut entity = world.entity_mut(e);
         let before: Vec<ComponentId> = entity.archetype().components().collect();
@@ -883,8 +933,18 @@ mod tests {
         names: Vec<String>,
         /// Not an array of a kind Details knows: "set in code".
         pairs: Vec<(f32, f32)>,
+        /// Nor these, though they'd take an object's name as a map.
+        waypoints: Vec<Waypoint>,
+        labels: Vec<std::collections::HashMap<String, String>>,
         /// Not an array at all (saved as a list too).
         pair: (f32, f32),
+    }
+
+    /// A struct with defaults: takes any map, unknown keys ignored.
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Waypoint {
+        x: f32,
     }
 
     impl Actor for Lists {
@@ -902,6 +962,7 @@ mod tests {
         let (float, int, bool, text) = (FieldKind::Float, FieldKind::Int, FieldKind::Bool, FieldKind::Text);
         assert_eq!(kinds, [("codes", int), ("delays", float), ("names", text), ("switches", bool)], "known while empty");
         assert!(registry.0["Probe"].arrays.is_empty());
+        assert!(registry.0["Lists"].objects.is_empty(), "structs and maps aren't objects");
 
         let mut actor = ActorData::new("Lists");
         for (field, value) in [("delays", "[1, 0.5]"), ("codes", "[7, 3]"), ("switches", "[true, false]"), ("names", r#"["Hall", ""]"#)] {
@@ -914,6 +975,78 @@ mod tests {
         spawn_object(app.world_mut(), &data);
         run(&mut app, 0.1);
         assert_eq!(app.world().resource::<Log>().0, [r#"[1.0, 0.5] [7, 3] [true, false] ["Hall", ""]"#]);
+    }
+
+    /// A class with fields naming other objects (Unreal's `TObjectPtr<AActor>`):
+    /// any object, only a `Probe`, and lists of them.
+    #[derive(Component, Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Pointer {
+        target: ObjectRef,
+        probe: ObjectRef<Probe>,
+        others: Vec<ObjectRef>,
+        probes: Vec<ObjectRef<Probe>>,
+    }
+
+    impl Actor for Pointer {
+        fn on_begin(&mut self, ctx: &mut ActorContext) {
+            let name = |ctx: &mut ActorContext, e: Option<Entity>| {
+                e.and_then(|e| ctx.ecs.get::<Name>(e)).map_or("none".to_owned(), |n| n.as_str().to_owned())
+            };
+            let mut line = vec![name(ctx, self.target.get()), name(ctx, self.probe.get())];
+            line.extend(self.others.iter().map(|o| name(ctx, o.get())));
+            line.extend(self.probes.iter().map(|o| name(ctx, o.get())));
+            log(ctx, line.join(" "));
+        }
+    }
+
+    #[test]
+    fn object_fields_are_known_and_given_the_objects_they_name() {
+        let mut app = app();
+        app.add_actor::<Pointer>();
+        let registry = app.world().resource::<ActorRegistry>();
+        let class = &registry.0["Pointer"];
+        let objects: Vec<_> = class.objects.iter().map(|(n, c)| (n.as_str(), c.as_str())).collect();
+        assert_eq!(objects, [("others", ""), ("probe", "Probe"), ("probes", "Probe"), ("target", "")], "with the class each takes");
+        let arrays: Vec<_> = class.arrays.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+        assert_eq!(arrays, [("others", FieldKind::Object), ("probes", FieldKind::Object)], "known while empty");
+        let defaults: Vec<_> = class.defaults.iter().map(|(n, v)| (n.as_str(), v.clone())).collect();
+        assert_eq!(defaults[1], ("probe", Value::String(String::new())), "a default is a name, none");
+        assert_eq!(defaults[0], ("others", Value::Seq(vec![])));
+        assert!(registry.0["Probe"].objects.is_empty());
+
+        // Saved by name; created with the objects of those names (and classes).
+        let mut actor = ActorData::new("Pointer");
+        for (field, value) in [
+            ("target", r#""Lamp""#),
+            ("probe", r#""Lamp""#), // not a Probe: none
+            ("others", r#"["Lamp", "", "Gone", "p"]"#),
+            ("probes", r#"["p"]"#),
+        ] {
+            actor.set(field, value).unwrap();
+        }
+        let mut names: Vec<_> = actor.object_names_mut(class).map(|n| n.clone()).collect();
+        names.sort();
+        assert_eq!(names, ["", "Gone", "Lamp", "Lamp", "Lamp", "p", "p"], "what a rename follows");
+        let pointer = LevelObjectData::new("pointer", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor.clone());
+        spawn_object(app.world_mut(), &pointer);
+        spawn_object(app.world_mut(), &LevelObjectData::new("Lamp", Transform::IDENTITY, ObjectKind::Empty));
+        spawn_object(app.world_mut(), &probe("p", &[]));
+        run(&mut app, 0.1);
+        let log = &app.world().resource::<Log>().0;
+        assert!(log.contains(&"Lamp none Lamp none none p p".to_owned()), "{log:?}");
+
+        // A name stays a name in the level: what's saved doesn't change.
+        stop(&mut app);
+        let saved = collect_level(app.world_mut(), "").objects;
+        let saved = saved.iter().find(|o| o.name == "pointer").unwrap();
+        assert_eq!(saved.actor.as_ref(), Some(&actor));
+
+        // A level object's names of others: a TV's camera and its class's fields.
+        let registry = app.world().resource::<ActorRegistry>();
+        let tv = ObjectKind::Tv { video: None, camera: Some("Hall Camera".into()) };
+        let mut tv = LevelObjectData::new("TV", Transform::IDENTITY, tv).with_actor(actor);
+        assert_eq!(tv.object_names_mut(registry).len(), 8);
     }
 
     #[test]

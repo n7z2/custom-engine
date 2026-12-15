@@ -1446,10 +1446,30 @@ public:
     void add(const char* name, std::vector<int> T::*m) { push(name, PS2_ARRAY | PS2_INT).is = m; }
     void add(const char* name, std::vector<bool> T::*m) { push(name, PS2_ARRAY | PS2_BOOL).bs = m; }
     void add(const char* name, std::vector<std::string> T::*m) { push(name, PS2_ARRAY | PS2_TEXT).ss = m; }
+    /// Another object of the level, chosen in Details with an object picker
+    /// (only objects whose class is `of_class`, if given) and saved by its name.
+    /// When the actor is created the field is that object, or none (false) if
+    /// the level has no object of that name and class. Unreal: a UPROPERTY
+    /// TObjectPtr<AActor>, or TObjectPtr<ADoor> for f.add("door", &Keypad::door, "Door").
+    /// `of_class`, like `name`, must be a string literal (or live as long as the
+    /// program): the engine keeps the pointer.
+    void add(const char* name, Entity T::*m, const char* of_class = nullptr) {
+        Member& member = push(name, PS2_OBJECT);
+        member.e = m;
+        member.object_class = of_class;
+    }
+    /// An array of them. Unreal: a UPROPERTY TArray<TObjectPtr<AActor>>.
+    void add(const char* name, std::vector<Entity> T::*m, const char* of_class = nullptr) {
+        Member& member = push(name, PS2_ARRAY | PS2_OBJECT);
+        member.es = m;
+        member.object_class = of_class;
+    }
 
     struct Member {
         const char* name;
         uint32_t kind;
+        /// For an object: the class it must have, or null for any.
+        const char* object_class = nullptr;
         float T::*f = nullptr;
         int T::*i = nullptr;
         bool T::*b = nullptr;
@@ -1458,6 +1478,8 @@ public:
         std::vector<int> T::*is = nullptr;
         std::vector<bool> T::*bs = nullptr;
         std::vector<std::string> T::*ss = nullptr;
+        Entity T::*e = nullptr;
+        std::vector<Entity> T::*es = nullptr;
     };
     const std::vector<Member>& list() const { return list_; }
 
@@ -1506,7 +1528,7 @@ struct Class {
     static const std::vector<Ps2Field>& c_fields() {
         static const std::vector<Ps2Field> list = [] {
             std::vector<Ps2Field> list;
-            for (auto& m : fields().list()) list.push_back({m.name, m.kind});
+            for (auto& m : fields().list()) list.push_back({m.name, m.kind, m.object_class});
             return list;
         }();
         return list;
@@ -1549,6 +1571,8 @@ struct Class {
             case PS2_ARRAY | PS2_TEXT:
                 give(t.*m.ss, out, [](Ps2Value& v, const std::string& x) { v.text = x.c_str(); });
                 break;
+            case PS2_OBJECT: out->entity = (t.*m.e).bits(); break;
+            case PS2_ARRAY | PS2_OBJECT: give(t.*m.es, out, [](Ps2Value& v, Entity x) { v.entity = x.bits(); }); break;
             default: break;
         }
     }
@@ -1559,6 +1583,7 @@ struct Class {
         auto whole = [](const Ps2Value& x) { return static_cast<int>(std::lround(x.number)); };
         auto boolean = [](const Ps2Value& x) { return x.boolean; };
         auto text = [](const Ps2Value& x) { return std::string(x.text ? x.text : ""); };
+        auto object = [](const Ps2Value& x) { return Entity(x.entity); };
         switch (m.kind) {
             case PS2_FLOAT: t.*m.f = number(*v); break;
             case PS2_INT: t.*m.i = whole(*v); break;
@@ -1568,6 +1593,8 @@ struct Class {
             case PS2_ARRAY | PS2_INT: take(t.*m.is, v, whole); break;
             case PS2_ARRAY | PS2_BOOL: take(t.*m.bs, v, boolean); break;
             case PS2_ARRAY | PS2_TEXT: take(t.*m.ss, v, text); break;
+            case PS2_OBJECT: t.*m.e = object(*v); break;
+            case PS2_ARRAY | PS2_OBJECT: take(t.*m.es, v, object); break;
             default: break;
         }
     }

@@ -35,6 +35,9 @@ pub struct Candidate {
     /// Its icon and colour in the Outliner.
     pub icon: &'static str,
     pub colour: egui::Color32,
+    /// What the list says it is, on its right (its class, as Unreal's Type
+    /// column); empty for the picker's kind ("Camera").
+    pub kind: String,
 }
 
 /// What a picker chooses from.
@@ -185,7 +188,7 @@ pub fn object_picker(
         let use_selected = button(ui, icons::ARROW_CIRCLE_LEFT, usable.is_some(), false)
             .on_hover_text("Use Selected Actor from the Level")
             .on_disabled_hover_text(format!(
-                "Use Selected Actor from the Level: select a {kind} too (Ctrl+click it, then this object again)"
+                "Use Selected Actor from the Level: select {} too (Ctrl+click it, then this object again)", a(kind)
             ));
         if use_selected.clicked() {
             *chosen = usable.map(|c| c.name.clone());
@@ -211,7 +214,7 @@ pub fn object_picker(
         }
         let asked = ui.data(|d| d.get_temp::<String>(eyedropper_request())).as_deref() == Some(id);
         let eyedropper = button(ui, icons::EYEDROPPER, true, on)
-            .on_hover_text(format!("Pick Actor from scene: click a {kind} in the viewport or the Outliner (Esc to cancel)"));
+            .on_hover_text(format!("Pick Actor from scene: click {} in the viewport or the Outliner (Esc to cancel)", a(kind)));
         if eyedropper.clicked() || asked {
             ui.data_mut(|d| d.remove::<String>(eyedropper_request()));
             let pick = (!on).then(|| ObjectPick {
@@ -254,6 +257,12 @@ fn pasted_name(text: &str) -> Option<String> {
     name.filter(|n| !n.is_empty())
 }
 
+/// `kind` with "a" or "an" before it: "a Camera", "an Actor".
+fn a(kind: &str) -> String {
+    let vowel = kind.chars().next().is_some_and(|c| "AEIOUaeiou".contains(c));
+    format!("{} {kind}", if vowel { "an" } else { "a" })
+}
+
 /// A small button beside the dropdown; `on` lights it (the eyedropper while
 /// it's picking).
 fn button(ui: &mut egui::Ui, icon: &str, enabled: bool, on: bool) -> egui::Response {
@@ -280,7 +289,7 @@ fn dropdown(ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, choice: Ob
         Some(name) => (name.to_owned(), theme::TEXT),
     };
     let hint = match chosen.as_deref() {
-        None => format!("{}. Choose a {} in the level", choice.none, choice.kind),
+        None => format!("{}. Choose {} in the level", choice.none, a(choice.kind)),
         Some(name) if missing => format!("Missing: there's no {} called \"{name}\" in the level", choice.kind),
         Some(name) => format!("{name} ({})", choice.kind),
     };
@@ -351,6 +360,7 @@ fn list_row(ui: &mut egui::Ui, candidate: &Candidate, selected: bool, kind: &str
         let left = rect.left() + 26.0;
         let width = rect.right() - left - 4.0;
         let small = egui::FontId::proportional(11.0);
+        let kind = if candidate.kind.is_empty() { kind } else { candidate.kind.as_str() };
         let kind = theme::fitted(ui, kind, small, theme::TEXT_DIM, width * 0.35, 1);
         let kind_width = kind.size().x;
         painter.galley(egui::pos2(rect.right() - 4.0 - kind_width, rect.center().y - kind.size().y / 2.0), kind, theme::TEXT_DIM);
@@ -364,9 +374,9 @@ fn list_row(ui: &mut egui::Ui, candidate: &Candidate, selected: bool, kind: &str
 /// picker mode: what a click would pick.
 pub fn viewport_hint(ui: &egui::Ui, pick: &ObjectPick, at: egui::Pos2) {
     let (text, colour) = match &pick.hovered {
-        None => (format!("{}  Pick a {} (Esc to cancel)", icons::EYEDROPPER, pick.kind), theme::TEXT),
+        None => (format!("{}  Pick {} (Esc to cancel)", icons::EYEDROPPER, a(&pick.kind)), theme::TEXT),
         Some((name, true)) => (format!("{}  {name}", icons::CHECK), egui::Color32::from_rgb(140, 210, 120)),
-        Some((name, false)) => (format!("{}  {name} isn't a {}", icons::PROHIBIT, pick.kind), MISSING),
+        Some((name, false)) => (format!("{}  {name} isn't {}", icons::PROHIBIT, a(&pick.kind)), MISSING),
     };
     let font = egui::FontId::proportional(13.0);
     let galley = ui.painter().layout_no_wrap(text, font, colour);
@@ -393,6 +403,7 @@ mod tests {
                 name: (*name).to_owned(),
                 icon: icons::VIDEO_CAMERA,
                 colour: theme::TEXT,
+                kind: String::new(),
             })
             .collect()
     }

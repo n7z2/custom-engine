@@ -9,12 +9,9 @@ void EventZone::on_overlap_begin(ps2::Entity other) {
 }
 
 void EventZone::fire() {
-    if (!target.empty()) {
-        if (ps2::Entity found = world.find(target)) {
-            events.send(found, event);
-        } else {
-            log.warning("there is no object named \"" + target + "\"");
-        }
+    // A target the level doesn't have is none (the engine warns as play starts).
+    if (target) {
+        events.send(target, event);
     }
     if (!tag.empty()) {
         std::vector<ps2::Entity> tagged = world.all_with_tag(tag);

@@ -6,6 +6,9 @@
 //! `"Sounds/Doors/Open"`); a `.gltf` uses the path from its own folder
 //! (`"plaster.png"`, `"../Shared/wood.png"`). The open level and the defaults
 //! of classes, written in code, are checked too.
+//!
+//! Objects of the level name each other by name (TV > Camera, class fields
+//! naming an object): a renamed object's names follow it ([`rename_object`]).
 
 use std::path::{Path, PathBuf};
 
@@ -270,6 +273,55 @@ pub fn retarget_open_level(world: &mut World, from: &str, to: &str) -> usize {
     changed
 }
 
+/// Renames a level object, and every name of it the level keeps (see
+/// [`follow_rename`]): together one undo step, as the history sees them change
+/// in one frame.
+pub fn rename_object(world: &mut World, entity: Entity, name: &str) {
+    let Some(old) = world.get::<Name>(entity).map(|n| n.as_str().to_owned()) else { return };
+    world.entity_mut(entity).insert(Name::new(name.to_owned()));
+    follow_rename(world, &old, name);
+}
+
+/// After an object called `from` was renamed `to`: every name of it the level
+/// keeps changes too (TV > Camera, class fields that name an object, also in
+/// arrays), as Unreal's references follow an actor; ours are names (the user's
+/// choice, kept in the level file). Left alone where another object is still
+/// called `from`, as which one they meant can't be told, and where another
+/// object is already called `to`, so they don't silently move onto it (they
+/// show orange instead). Called after the rename. Gives how many objects
+/// changed.
+pub fn follow_rename(world: &mut World, from: &str, to: &str) -> usize {
+    if from == to || from.is_empty() {
+        return 0;
+    }
+    let mut query = world.query_filtered::<(Entity, &Name), (With<LevelObject>, Without<ChildOf>)>();
+    let objects: Vec<(Entity, String)> = query.iter(world).map(|(e, n)| (e, n.as_str().to_owned())).collect();
+    let called = |wanted: &str| objects.iter().filter(|(_, name)| name == wanted).count();
+    // The renamed object is called `to` now.
+    if called(from) > 0 || called(to) > 1 {
+        return 0;
+    }
+    if !world.contains_resource::<ActorRegistry>() {
+        world.init_resource::<ActorRegistry>();
+    }
+    world.resource_scope(|world, classes: Mut<ActorRegistry>| {
+        let mut changed = 0;
+        for (entity, _) in objects {
+            let Some(mut data) = world.get_entity(entity).ok().and_then(object_data) else { continue };
+            let mut any = false;
+            for name in data.object_names_mut(&classes).into_iter().filter(|n| n.as_str() == from) {
+                *name = to.to_owned();
+                any = true;
+            }
+            if any {
+                changed += 1;
+                apply_object(world, entity, &data);
+            }
+        }
+        changed
+    })
+}
+
 /// What a referencer is called in a list.
 pub fn describe(referencer: &Referencer) -> (String, String) {
     match referencer {
@@ -338,6 +390,26 @@ mod tests {
         assert_eq!(world.get::<SoundSource>(used).unwrap().sound, "Sounds/b.wav");
         assert_eq!(world.get::<SoundSource>(other).unwrap().sound, "Sounds/ab.wav");
         assert_eq!(world.get::<Footsteps>(steps).unwrap().0, "Sounds/b.wav");
+    }
+
+    #[test]
+    fn a_tv_follows_its_renamed_camera() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<ps2_engine::render::Ps2Material>();
+        let world = app.world_mut();
+        let camera = |name: &str| LevelObjectData::new(name, Transform::default(), ObjectKind::Camera(default()));
+        let tv = |camera: &str| ObjectKind::Tv { video: None, camera: Some(camera.into()) };
+        let hall = spawn_object(world, &camera("Hall Camera"));
+        let monitor = spawn_object(world, &LevelObjectData::new("TV", Transform::default(), tv("Hall Camera")));
+        let other = spawn_object(world, &LevelObjectData::new("TV 2", Transform::default(), tv("Stairs Camera")));
+        rename_object(world, hall, "Storage Camera");
+        assert_eq!(world.get::<Name>(hall).unwrap().as_str(), "Storage Camera");
+        assert_eq!(world.get::<LevelObject>(monitor).unwrap().0, tv("Storage Camera"));
+        assert_eq!(world.get::<LevelObject>(other).unwrap().0, tv("Stairs Camera"), "another camera's TV");
+        assert_eq!(follow_rename(world, "Storage Camera", "Storage Camera"), 0, "the same name");
     }
 
     #[test]

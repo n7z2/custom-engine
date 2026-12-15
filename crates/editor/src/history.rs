@@ -771,6 +771,58 @@ mod tests {
         assert_eq!(world.get::<ActorData>(e), Some(&again));
     }
 
+    /// A class naming other objects (Unreal's `TObjectPtr<AActor>`).
+    #[derive(Component, Default, serde::Serialize, serde::Deserialize)]
+    #[serde(default)]
+    struct Switch {
+        lamp: ObjectRef,
+        lamps: Vec<ObjectRef>,
+    }
+    impl Actor for Switch {}
+
+    #[test]
+    fn a_rename_and_what_names_the_object_are_one_undo_step() {
+        let mut app = App::new();
+        app.add_actor::<Switch>();
+        let mut world = test_world();
+        world.insert_resource(app.world_mut().remove_resource::<ActorRegistry>().unwrap());
+        let named = |name: &str| LevelObjectData { name: name.into(), ..cube() };
+        let lamp = spawn_object(&mut world, &named("Lamp"));
+        let mut actor = ActorData::new("Switch");
+        actor.set("lamp", r#""Lamp""#).unwrap();
+        actor.set("lamps", r#"["Lamp", "Other", "Lamp"]"#).unwrap();
+        let switch = spawn_object(&mut world, &named("Switch").with_actor(actor.clone()));
+        update_history(&mut world);
+
+        crate::references::rename_object(&mut world, lamp, "Hall Lamp");
+        update_history(&mut world);
+        assert_eq!(steps(&world), (1, 0), "one step");
+        let mut renamed = actor.clone();
+        renamed.set("lamp", r#""Hall Lamp""#).unwrap();
+        renamed.set("lamps", r#"["Hall Lamp", "Other", "Hall Lamp"]"#).unwrap();
+        assert_eq!(world.get::<ActorData>(switch), Some(&renamed));
+        undo(&mut world);
+        assert_eq!(world.get::<Name>(lamp).unwrap().as_str(), "Lamp");
+        assert_eq!(world.get::<ActorData>(switch), Some(&actor), "what named it, as it was");
+        redo(&mut world);
+        assert_eq!(world.get::<Name>(lamp).unwrap().as_str(), "Hall Lamp");
+        assert_eq!(world.get::<ActorData>(switch), Some(&renamed));
+
+        // Renamed to another object's name: what named it stays (and shows
+        // orange), rather than silently naming that other object.
+        spawn_object(&mut world, &named("Desk Lamp"));
+        crate::references::rename_object(&mut world, lamp, "Desk Lamp");
+        assert_eq!(world.get::<ActorData>(switch), Some(&renamed));
+        crate::references::rename_object(&mut world, lamp, "Hall Lamp");
+        assert_eq!(world.get::<ActorData>(switch), Some(&renamed));
+
+        // Another object still has the old name: which one was meant can't be
+        // told, so what names it stays.
+        spawn_object(&mut world, &named("Hall Lamp"));
+        crate::references::rename_object(&mut world, lamp, "Floor Lamp");
+        assert_eq!(world.get::<ActorData>(switch), Some(&renamed));
+    }
+
     #[test]
     fn physics_setting_undoes_in_place() {
         let mut world = test_world();

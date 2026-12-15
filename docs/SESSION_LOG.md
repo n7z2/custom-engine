@@ -5,6 +5,93 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 72, Details: class fields that name an object, part 5b of 9 (roadmap item 19)
+
+**Done** (engine, C API, editor, the Apartment's EventZone and Keypad; part 5 done)
+- Engine (`actor/object_ref.rs`): a class field may name another object of the
+  level, as Unreal's `UPROPERTY` `TObjectPtr<AActor>` / `TObjectPtr<ADoor>`: Rust
+  `ObjectRef` / `ObjectRef<Door>` (`get()` the object, `name()`), `Vec<ObjectRef>`;
+  C++ a `ps2::Entity` added with `f.add("door", &Keypad::door, "Door")`, or
+  `std::vector<ps2::Entity>`. New `FieldKind::Object` and `ActorClass::objects`
+  (field to the class it takes, "" for any), known also for an empty Rust array
+  (tried with an object, then the class read back from how the class writes it).
+  As the user chose (option A) the level keeps the name; `create_actors` finds
+  the object of that name (and class) when the actor is created and hands it
+  over, or none with a warning (no such object, or one of another class).
+  `ActorData::object_names_mut` and `LevelObjectData::object_names_mut` (TV >
+  Camera too) say what a rename changes.
+- C API: `PS2_OBJECT` (4), `Ps2Field::object_class`, `Ps2Value::entity` (the
+  name in `text` too); `PS2_API_VERSION` 23 -> 24 in both files; `actor.hpp`'s
+  `Fields::add` takes `ps2::Entity` and `std::vector<ps2::Entity>` with an
+  optional class.
+- Editor: such a field is 5a's object picker in Details > Actor class (Browse
+  only objects of its class, each with its class on the right as Unreal's Type
+  column; Use Selected and the eyedropper only those; "an Actor" in hints for
+  any); an array of them a picker per element with its own eyedropper (element
+  ids as in 7b). Copied / pasted as TV > Camera (`Some("…")` / `None`). Renames
+  follow: `references::rename_object` / `follow_rename` rename every name of
+  the object in the level (TV > Camera, class fields, arrays), one undo step
+  with the rename; from the Outliner (F2, double-click) and Details' name box,
+  which now counts on Enter or when left (Esc or empty keeps the old name), as
+  Unreal's, so a rename follows once. Left alone where another object still
+  has the old name. A missing name shows orange (5a's picker).
+- Apartment: EventZone `target` (any object) and Keypad `door` (only a Door)
+  are `ps2::Entity` fields; `Apartment.level.ron` unchanged (names as before).
+- Not done: an asset kind for fields (`TSoftObjectPtr<USoundBase>`), so the
+  "sound in the name" rule stays; left for part 8 (EDITOR.md says so).
+- Tests (Windows `cargo.exe`): engine `object_fields_are_known_and_given_the_objects_they_name`;
+  manual `the_object_field_example_works` (Lever / Door / Bulb); test_level
+  `cpp_object_fields_are_shown_and_given_the_objects_they_name` (new
+  `tests/cpp/ObjectProbe.cpp`, real C++: wrong class and missing name give
+  none), `apartment_keypad_and_zones_name_objects_of_the_level`, and the
+  EventZone / Keypad tests still pass through the new fields; editor
+  `class_object_fields_pick_objects_of_their_class_and_follow_renames`
+  (eyedropper choices by class, picks, an element's picker, Outliner rename,
+  Details name on Enter not while typing), `history`
+  `a_rename_and_what_names_the_object_are_one_undo_step` (undo / redo, two of
+  one name left alone), `references` `a_tv_follows_its_renamed_camera`.
+- Docs: manual Actor.md (Fields table, new Objects section), Cpp.md (Fields,
+  `PS2_OBJECT`), CODING.md table, README (Details → objects), EDITOR.md 4 part
+  5 ticked (5b with where we differ), ROADMAP item 19 line.
+
+- After review: a Rust array counts as one of objects only if what it took is
+  written back as an `ObjectRef` (`$object` and `$class`, nothing else), so a
+  `Vec` of `#[serde(default)]` structs or of maps stays "set in code" (tested
+  in `array_fields_are_known_by_their_elements_and_loaded`); a rename to a
+  name another object already has leaves the references alone (orange), as
+  for a shared old name (`history` test); two objects of one name at Play: the
+  first, with a warning (`object_ref::look_up`, tested);
+  `ObjectRef::named` / `class` are crate-only; the manual names `AnyObject`,
+  says references are looked up when the actor is created and that one
+  destroyed during Play leaves a handle to nothing (no `is_valid` yet);
+  `actor.hpp` says `of_class` must be a literal, like `name`.
+
+**Checked by eye**: `screenshots/item19p5b-keypad.png` (Keypad's door: dropdown
+"Bedroom Door", arrow, magnifying glass, eyedropper, reset arrow in the third
+column like the other fields), `item19p5b-door-dropdown.png` (Browse: "Search
+Doors", only Bedroom Door and Storage Door, "2 items", Door on the right),
+`item19p5b-zone-target.png` (EventZone target: any of the 100 objects, each
+with its class: Door, Notice, CctvOverlay, Actor), `item19p5b-missing.png`
+(a copy of the level with the Keypad's door "Back Door": the name in orange,
+the magnifying glass greyed; the copy deleted, the editor's last level set back
+to the Apartment). Next to Unreal 5.8's actor picker from memory.
+
+**Unverified**
+- By hand: renaming with the real keyboard (F2 in the Outliner, Enter / Esc in
+  Details' name box), Ctrl+Z of a rename in the running editor (tested on the
+  history only), the eyedropper picking for a class field with a real click.
+  An array of object fields not seen on screen (no Apartment class has one;
+  tested in code). The warning for a missing name while playing not looked at
+  in the log. A renamed object's name in a sequence file, another level or a
+  prefab doesn't follow (noted in EDITOR.md). Not committed; `.claude/` left
+  alone.
+
+**Next**
+- Item 19 part 8 (greyed-out fields and tooltips from C++ comments; with it a
+  field kind for assets so the "sound in the name" rule can go), then part 9.
+
+---
+
 ## 2026-12-15: Session 71, Details: class fields that are arrays, part 7b of 9 (roadmap item 19)
 
 **Done** (engine, C++ API, editor, the Apartment's Notice)

@@ -76,7 +76,9 @@ void Keypad::press(char key) {
         return;
     }
     if (typed == code) {
-        events.send(world.find(door), "unlock");
+        if (door) {
+            events.send(door, "unlock");
+        }
         sound.play(right_sound);
     } else {
         sound.play(wrong_sound);

@@ -1163,3 +1163,95 @@ fn the_array_field_example_works() {
     let siren = app.world().get::<Siren>(siren).expect("the class runs");
     assert_eq!((siren.delays.as_slice(), siren.wail_sounds.len()), ([0.5, 2.0].as_slice(), 2), "empty ones kept");
 }
+
+/// Actor.md: Fields, Objects. A door that writes down what it was told.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Door {
+    #[serde(skip)]
+    told: Vec<String>,
+}
+
+impl Actor for Door {
+    fn on_event(&mut self, _ctx: &mut ActorContext, event: &str, _from: Entity) {
+        self.told.push(event.to_owned());
+    }
+}
+
+/// A lamp, told too.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bulb {
+    #[serde(skip)]
+    told: Vec<String>,
+}
+
+impl Actor for Bulb {
+    fn on_event(&mut self, _ctx: &mut ActorContext, event: &str, _from: Entity) {
+        self.told.push(event.to_owned());
+    }
+}
+
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Lever {
+    /// What pulling it opens: only a Door.
+    door: ObjectRef<Door>,
+    /// And what it lights up.
+    lamps: Vec<ObjectRef>,
+}
+
+impl Actor for Lever {
+    fn on_event(&mut self, ctx: &mut ActorContext, event: &str, _from: Entity) {
+        if event == "pull" {
+            if let Some(door) = self.door.get() {
+                ctx.events().send(door, "open");
+            }
+            for lamp in self.lamps.iter().filter_map(ObjectRef::get) {
+                ctx.events().send(lamp, "on");
+            }
+        }
+    }
+}
+
+/// Pulls its lever as it begins.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Puller {
+    lever: ObjectRef<Lever>,
+}
+
+impl Actor for Puller {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        if let Some(lever) = self.lever.get() {
+            ctx.events().send(lever, "pull");
+        }
+    }
+}
+
+#[test]
+fn the_object_field_example_works() {
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<Door>().add_actor::<Bulb>().add_actor::<Lever>().add_actor::<Puller>();
+    });
+    let class = &app.world().resource::<ActorRegistry>().0["Lever"];
+    assert_eq!(class.objects.get("door").map(String::as_str), Some("Door"), "only a Door");
+    assert_eq!(class.objects.get("lamps").map(String::as_str), Some(""), "any object");
+    let object = |name: &str, class: &str| LevelObjectData::new(name, Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new(class));
+    let mut lever = ActorData::new("Lever");
+    lever.set("door", r#""Cellar Door""#).unwrap();
+    lever.set("lamps", r#"["Hall Lamp", "Gone"]"#).unwrap();
+    let lever = LevelObjectData::new("Lever", Transform::IDENTITY, ObjectKind::Empty).with_actor(lever);
+    let door = spawn_object(app.world_mut(), &object("Cellar Door", "Door"));
+    let lamp = spawn_object(app.world_mut(), &object("Hall Lamp", "Bulb"));
+    let lever = spawn_object(app.world_mut(), &lever);
+    let mut puller = ActorData::new("Puller");
+    puller.set("lever", r#""Lever""#).unwrap();
+    spawn_object(app.world_mut(), &LevelObjectData::new("Hand", Transform::IDENTITY, ObjectKind::Empty).with_actor(puller));
+    run(&mut app, 0.2);
+    let found = app.world().get::<Lever>(lever).unwrap();
+    assert_eq!((found.door.get(), found.door.name()), (Some(door), "Cellar Door"));
+    assert_eq!(found.lamps.iter().map(ObjectRef::get).collect::<Vec<_>>(), [Some(lamp), None], "a missing one is none");
+    assert_eq!(app.world().get::<Door>(door).unwrap().told, ["open"]);
+    assert_eq!(app.world().get::<Bulb>(lamp).unwrap().told, ["on"]);
+}

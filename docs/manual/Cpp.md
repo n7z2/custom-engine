@@ -91,9 +91,12 @@ Override what the class needs; all are optional.
 ### Fields
 
 `static void fields(ps2::Fields<T>& f)` lists what Details shows and the level
-saves: `f.add("name", &T::member)`. A field is a `float`, `int`, `bool` or
-`std::string`, or an array of one of them: `std::vector<float>`,
-`std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>`, shown in
+saves: `f.add("name", &T::member)`. A field is a `float`, `int`, `bool`,
+`std::string` or `ps2::Entity` (another object of the level, chosen with an object
+picker: `f.add("door", &Keypad::door, "Door")` takes only an object whose class is
+`Door`; see [Objects](Actor.md#objects)), or an array of one of them:
+`std::vector<float>`, `std::vector<int>`, `std::vector<bool>`,
+`std::vector<std::string>`, `std::vector<ps2::Entity>`, shown in
 Details as Unreal shows a `TArray` (**N Array elements**, **+**, a bin, a row per
 element with Insert / Delete / Duplicate and a handle to drag it; see
 [Arrays](Actor.md#arrays)). A text field (or array of texts) with `sound` in its
@@ -110,14 +113,33 @@ public:
         f.add("lines", &Notice::lines);
     }
 };
+
+class Keypad : public ps2::Actor {
+public:
+    ps2::Entity door;  // the object itself as it begins; false if there's none
+    static void fields(ps2::Fields<Keypad>& f) {
+        f.add("door", &Keypad::door, "Door");  // only a Door
+    }
+    void unlock() {
+        if (door) events.send(door, "unlock");
+    }
+};
 ```
 
-**Unreal:** `UPROPERTY(EditAnywhere)`, `UPROPERTY(EditAnywhere) TArray<FString>`
+The level saves an object field as the object's name; the engine finds the object
+when the actor is created, so the field is that object, or none if the level has
+no object of that name and class (a warning says so).
+
+**Unreal:** `UPROPERTY(EditAnywhere)`, `UPROPERTY(EditAnywhere) TArray<FString>`,
+`UPROPERTY(EditAnywhere) TObjectPtr<ADoor>`
 
 Underneath (only for writing the class tables by hand): a field's `Ps2Field::kind`
-is `PS2_FLOAT`, `PS2_INT`, `PS2_BOOL`, `PS2_TEXT`, or `PS2_ARRAY` added to one of
-them (`PS2_ARRAY | PS2_FLOAT`); an array's `Ps2Value` has its `count` elements at
-`items`, each a `Ps2Value` of the element's kind (`PS2_API_VERSION` 23).
+is `PS2_FLOAT`, `PS2_INT`, `PS2_BOOL`, `PS2_TEXT`, `PS2_OBJECT`, or `PS2_ARRAY`
+added to one of them (`PS2_ARRAY | PS2_FLOAT`); `Ps2Field::object_class` is the
+class an object field takes (NULL for any). An array's `Ps2Value` has its `count`
+elements at `items`, each a `Ps2Value` of the element's kind; an object's is
+`entity` (0 for none), with its name in `text` when the engine sets it
+(`PS2_API_VERSION` 24).
 
 ## The members
 
