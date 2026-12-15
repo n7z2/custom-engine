@@ -11,16 +11,15 @@ use std::sync::Arc;
 
 use bevy::{ecs::component::Mutable, prelude::*};
 
-use super::{Actor, ActorContext, ActorCreated, ActorData, ActorRegistry, SpawnedInPlay, VhsFromPlay};
+use super::{Actor, ActorContext, ActorCreated, ActorData, ActorRegistry, SpawnedInPlay};
 use crate::{
     character::{Character, Pawn},
     level::{clean_tag, spawn_object, LevelObject, LevelObjectData, ListOrder, Tags},
     input_actions::{ActionState, InputActions, InputKey},
-    player::{InputMode, PlayerCamera, PlayerController, PlayerInput, VIEW_PITCH_LIMIT},
+    player::{InputMode, PlayerController, PlayerInput, VIEW_PITCH_LIMIT},
     render::{
         draw_mode::{DrawMode, ShowFlag, ShowFlags},
         screen_effect,
-        vhs::{Vhs, VhsLook},
     },
     nav::{self, MoveResult},
     settings::{self, UserSettings, WindowMode},
@@ -1002,21 +1001,6 @@ impl ScreenGroup<'_, '_> {
     /// `UMaterialInstanceDynamic::GetVectorParameterValue`.
     pub fn effect_vector(self, camera: Entity, shader: &str, name: &str) -> Vec4 {
         screen_effect::effect_vector(self.ctx.ecs, camera, shader, name)
-    }
-
-    /// Puts a VHS look on what the player sees, or takes it off with `None`,
-    /// until play stops. Unreal: a post-process material on the camera.
-    pub fn set_vhs(self, look: Option<VhsLook>) {
-        let world = &mut *self.ctx.ecs;
-        let mut views = world.query_filtered::<Entity, With<PlayerCamera>>();
-        let views: Vec<Entity> = views.iter(world).collect();
-        for view in views {
-            let mut view = world.entity_mut(view);
-            match look.clone() {
-                Some(look) => view.insert((Vhs(look), VhsFromPlay)),
-                None => view.remove::<(Vhs, VhsFromPlay)>(),
-            };
-        }
     }
 }
 

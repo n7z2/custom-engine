@@ -553,7 +553,6 @@ fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
     assert_eq!(shaders, [("Shaders/VHS.wgsl", 1.0)], "saved in the level");
     let tint = settings.effects[0].vector("tint").expect("its colour cast, set in Details");
     assert!(tint[1] > tint[0] && tint[1] > tint[2], "a security camera's green: {tint:?}");
-    assert!(settings.vhs.is_none(), "not the engine's own look");
     let overlay = camera.actor.as_ref().expect("its CctvOverlay");
     assert!(!overlay.fields.contains_key("look"), "its writing only: the look isn't put on again from code");
 

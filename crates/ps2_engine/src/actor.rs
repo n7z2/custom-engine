@@ -48,10 +48,7 @@ pub use group::LogLevel;
 use crate::{
     nav::MoveEnd,
     level::{apply_object, object_data, LevelObject, LevelObjectData},
-    render::{
-        screen_effect::{ScreenEffects, ScreenEffectsFromPlay},
-        vhs::Vhs,
-    },
+    render::screen_effect::{ScreenEffects, ScreenEffectsFromPlay},
     shadows::BlobShadow,
     EngineMode,
 };
@@ -100,16 +97,11 @@ impl Plugin for ActorPlugin {
                 (
                     revive_destroyed.in_set(StopSet::Revive),
                     restore_level.in_set(StopSet::Restore),
-                    remove_play_vhs.in_set(StopSet::Cleanup),
                     remove_play_effects.in_set(StopSet::Cleanup),
                 ),
             );
     }
 }
-
-/// A look `ctx.screen().set_vhs` put on the player's view; gone when play stops.
-#[derive(Component)]
-struct VhsFromPlay;
 
 /// When play started, in `Time`'s seconds: `world.time_seconds` counts from it.
 #[derive(Resource)]
@@ -117,12 +109,6 @@ struct PlayStarted(f32);
 
 fn start_play_clock(mut commands: Commands, time: Res<Time>) {
     commands.insert_resource(PlayStarted(time.elapsed_secs()));
-}
-
-fn remove_play_vhs(mut commands: Commands, views: Query<Entity, With<VhsFromPlay>>) {
-    for view in &views {
-        commands.entity(view).remove::<(Vhs, VhsFromPlay)>();
-    }
 }
 
 /// Screen effects game code put on cameras go when play stops.

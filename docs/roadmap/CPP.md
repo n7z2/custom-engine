@@ -11,7 +11,8 @@ in the [manual](../manual/README.md).
 - [x] The test level's classes (Door, EventZone, RoomSwitch, Stalker) rewritten in C++
 ## 2. Every function in C++
 - [ ] `spawn` (level objects and prefabs from C++), `play_sound_with` (sound settings)
-- [ ] `set_vhs` (a `VhsLook` as a flat struct of numbers and texts)
+- [x] ~~`set_vhs`~~ not needed: the engine's VHS look was removed (roadmap item 20
+      part 6); a game makes it with a screen effect (`screen.add_effect`, in C++)
 - [x] The widget functions, in C++ from the start (roadmap item 16, [UI.md](UI.md)
       "Roadmap item 16 in parts"); widget files and their functions removed (API 17)
 - [ ] Each new Rust function after this gets its C++ version at once (rule 11)

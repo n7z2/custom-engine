@@ -2332,7 +2332,7 @@
                 rotation: (-0.065261, -0.922428, -0.179302, 0.335736),
                 scale: (1.0, 1.0, 1.0),
             ),
-            kind: Camera((fov: 70.0, width: 192, far: 80.0, vhs: None, effects: [(shader: "Shaders/VHS.wgsl", weight: 1.0, vectors: [("tint", (0.72, 1.0, 0.78, 0.0))])])),
+            kind: Camera((fov: 70.0, width: 192, far: 80.0, effects: [(shader: "Shaders/VHS.wgsl", weight: 1.0, vectors: [("tint", (0.72, 1.0, 0.78, 0.0))])])),
             actor: Some((
                 class: "CctvOverlay",
                 fields: {

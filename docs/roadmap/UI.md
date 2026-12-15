@@ -264,8 +264,10 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
       only when changed (`vectors`, beside `values`); volumes blend them number
       by number. The Apartment: the storage room's vignette edges a cold blue,
       the Storage Camera's tape a security-camera green.
-- [ ] Part 6: `render/vhs.rs`, cameras' `vhs` setting, `screen.set_vhs` and Details'
-      VHS section removed (the Apartment stopped using them in part 1).
+- [x] **Part 6: the engine's VHS look removed.** (done 2026-12-15) `render/vhs.rs`
+      and `vhs.wgsl`, cameras' `vhs` setting (a level that still has one loads,
+      the setting skipped), `screen.set_vhs` and Details' VHS section. It was
+      never in the C API, so `PS2_API_VERSION` stays 29.
 - [x] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's
       picture (Unreal: post-process material) (item 20 part 1)
 - [x] Put one on the player's view, on a placed camera, or on everything inside a box
@@ -276,6 +278,6 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
 - [x] Hot reload: change the shader file, see it without restarting (part 4)
 ## 6. The VHS look out of the engine
 - [x] The crosshair and "[E] Open" are the Apartment's own (its `Hands` class)
-- [ ] The VHS look rebuilt in `test_level/`: a post-process shader, a "Camcorder"
+- [x] The VHS look rebuilt in `test_level/`: a post-process shader, a "Camcorder"
       widget made from code and a class that runs the clock. `render/vhs.rs` and the `vhs` setting
-      of cameras removed from the engine
+      of cameras removed from the engine (item 20 parts 1 and 6)

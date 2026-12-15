@@ -5,6 +5,44 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 84, the engine's VHS look removed (item 20 part 6, item 20 done)
+
+**Done** (engine, editor, test level)
+- Engine: `render/vhs.rs` and `vhs.wgsl` deleted (the `Vhs` / `VhsLook`
+  components, their render node, overlay and clock); `screen.set_vhs` and its
+  clean-up on Stop gone; a Camera's `vhs` setting gone from `SecurityCamera`
+  (a new Camera is a clean picture). A level that still has `vhs: Some(...)` or
+  `vhs: None` loads, the setting skipped (test). `set_vhs` was never in the C
+  API, so `PS2_API_VERSION` stays 29.
+- Editor: Details > Camera's VHS look check box and its settings gone.
+- Apartment: `vhs: None` dropped from the Storage Camera in `Apartment.level.ron`;
+  its look stays its own `Shaders/VHS.wgsl` + CctvOverlay, the player's
+  camcorder its C++ `Camcorder`.
+- Docs: one DOCS_TODO line for what the manual must drop (`Vhs.md`,
+  `screen.set_vhs`); CPP.md's `set_vhs` line closed as not needed; item 23
+  no longer lists VHS. UI.md part 6 and section 6's "VHS look out of the
+  engine" ticked; item 20 ticked in ROADMAP.md.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 195,
+  ps2_engine 200 (4 VHS tests gone, 1 new), manual 14, test_level classes 55,
+  ps2_derive 2, all passing.
+
+**Checked by eye** (final build): `screenshots/item20p6-cctv.png` (editor, the
+CCTV TV: the Storage Camera's grainy green tape picture as in part 5),
+`item20p6-camera.png` (Storage Camera's Camera section: Field of view,
+Sharpness, Distance, no VHS look), `item20p6-game.png` (the game's start view
+unchanged, the CCTV monitor's picture with its REC dot in the kitchen).
+
+**Unverified**: walking up to the CCTV monitor while playing (the editor's TV
+and the game's distant view were checked); an old level with a VHS look
+opened in the editor by hand (covered by the load test).
+
+**Next**: item 21 (the editor's own names, layout and look), or the unticked
+UI.md 5 follow-ups (a volume changed from game code; effects safe from their
+imports).
+
+---
+
 ## 2026-12-15: Session 83, vector and colour settings of screen effects (item 20 part 5)
 
 **Done** (engine, editor, test level)

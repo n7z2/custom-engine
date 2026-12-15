@@ -271,12 +271,6 @@ impl Example {
         sound.bus = SoundBus::Voice;
         ctx.sound().play_with(sound, SoundPlace::Everywhere);
 
-        // ActorContext.md: screen.set_vhs, Vhs.md
-        ctx.screen().set_vhs(Some(VhsLook::camcorder()));
-        let look = VhsLook { label: "TAPE 3".into(), date: "OCT. 31 1998".into(), clock: "23:58:00".into(), ..VhsLook::old_tape() };
-        ctx.screen().set_vhs(Some(look));
-        ctx.screen().set_vhs(None);
-
         // ActorContext.md: screen.set_draw_mode, screen.set_show_flag
         if ctx.input().just_pressed(KeyCode::F6) {
             let next = if ctx.screen().draw_mode() == DrawMode::Wireframe { DrawMode::Lit } else { DrawMode::Wireframe };

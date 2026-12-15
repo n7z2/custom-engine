@@ -25,7 +25,6 @@ use crate::{
     render::{
         screen_effect::{ScreenEffect, ScreenEffects, ScreenEffectsFromPlay},
         sky::SKY_LAYER,
-        vhs::{Vhs, VhsLook},
         Ps2Environment, Ps2Material,
     },
 };
@@ -44,8 +43,9 @@ impl Plugin for CctvPlugin {
 }
 
 /// Settings of a placed camera. It looks along its forward direction (-Z).
-/// Older level files may still name a widget file for its picture (`widget`);
-/// that's skipped.
+/// Older level files may still name a widget file for its picture (`widget`)
+/// or give it the engine's old VHS look (`vhs`, removed: a game makes that
+/// look with a screen effect); both are skipped.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SecurityCamera {
@@ -55,8 +55,6 @@ pub struct SecurityCamera {
     pub width: u32,
     /// Metres it can see.
     pub far: f32,
-    /// How its picture looks: grainy, with a clock. `None` is a clean picture.
-    pub vhs: Option<VhsLook>,
     /// Its Post Process Materials: screen effects run over its picture in this
     /// order, each with its weight and settings, in the editor and while
     /// playing (game code changes them with `screen.add_effect` and the
@@ -68,7 +66,7 @@ pub struct SecurityCamera {
 
 impl Default for SecurityCamera {
     fn default() -> Self {
-        Self { fov: 70.0, width: 192, far: 80.0, vhs: Some(VhsLook::security()), effects: Vec::new() }
+        Self { fov: 70.0, width: 192, far: 80.0, effects: Vec::new() }
     }
 }
 
@@ -153,9 +151,6 @@ fn build_lenses(
                 RenderLayers::from_layers(&[0, SKY_LAYER]),
             ))
             .id();
-        if let Some(look) = &settings.vhs {
-            commands.entity(lens).insert(Vhs(look.clone()));
-        }
         commands.entity(entity).add_child(lens);
     }
 }
@@ -387,7 +382,7 @@ mod tests {
     fn a_cameras_effects_are_saved_only_when_it_has_some() {
         let plain = ron::to_string(&SecurityCamera::default()).unwrap();
         assert!(!plain.contains("effects"), "{plain}");
-        let taped = SecurityCamera { vhs: None, effects: vec![ScreenEffect { shader: "Shaders/Tape.wgsl".into(), ..default() }], ..default() };
+        let taped = SecurityCamera { effects: vec![ScreenEffect { shader: "Shaders/Tape.wgsl".into(), ..default() }], ..default() };
         let saved = ron::to_string(&taped).unwrap();
         assert!(saved.contains(r#"effects:[(shader:"Shaders/Tape.wgsl",weight:1.0)]"#), "{saved}");
         assert_eq!(ron::from_str::<SecurityCamera>(&saved).unwrap(), taped);
@@ -400,6 +395,21 @@ mod tests {
         assert_eq!(old, ObjectKind::Camera(SecurityCamera { fov: 50.0, ..default() }));
         let saved = ron::to_string(&old).unwrap();
         assert!(!saved.contains("widget"), "{saved}");
+    }
+
+    #[test]
+    fn older_level_files_with_a_vhs_look_still_load() {
+        // Before part 6 of roadmap item 20 a camera had the engine's own VHS look; skipped now.
+        let old: ObjectKind = ron::from_str(
+            r#"Camera((fov: 50.0, vhs: Some((scanlines: 0.6, noise: 0.45, rec: true, label: "CAM 2", clock: "03:14:00")), effects: [(shader: "Shaders/Tape.wgsl")]))"#,
+        )
+        .unwrap();
+        let effects = vec![ScreenEffect { shader: "Shaders/Tape.wgsl".into(), ..default() }];
+        assert_eq!(old, ObjectKind::Camera(SecurityCamera { fov: 50.0, effects, ..default() }));
+        let off: ObjectKind = ron::from_str("Camera((width: 160, vhs: None))").unwrap();
+        assert_eq!(off, ObjectKind::Camera(SecurityCamera { width: 160, ..default() }));
+        let saved = ron::to_string(&old).unwrap();
+        assert!(!saved.contains("vhs"), "{saved}");
     }
 
     #[test]

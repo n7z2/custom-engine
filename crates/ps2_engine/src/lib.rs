@@ -200,7 +200,6 @@ pub mod prelude {
     pub use crate::render::post_process_volume::PostProcessVolume;
     pub use crate::render::screen_effect::{ScreenEffect, ScreenEffects};
     pub use crate::render::sky::{Clouds, Sky};
-    pub use crate::render::vhs::{Vhs, VhsLook};
     pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};
     pub use crate::settings::WindowMode;
     pub use crate::sound::{
