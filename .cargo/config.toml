@@ -1,0 +1,5 @@
+# Link Windows builds with Rust's own LLD instead of Microsoft's link.exe:
+# several times faster to relink after a change (tested: 22 s vs 177 s), same
+# result. Ships with the Windows Rust toolchain. Linux builds are unaffected.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
