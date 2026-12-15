@@ -18,8 +18,8 @@ use bevy::{ecs::entity_disabling::Disabled, prelude::*};
 use ron::{value::Number, Value};
 
 use super::{
-    end_actor_with, run_actor, ActorClass, ActorContext, ActorRegistry, Begun, Call,
-    Driver, LogLevel, PlaySet, StopSet, TimerHandle,
+    end_actor_with, run_actor, ActorClass, ActorContext, ActorRegistry, AssetKind, Begun, Call,
+    Driver, FieldInfo, LogLevel, PlaySet, StopSet, TimerHandle, Unit,
 };
 use crate::{
     character::{Character, Pawn},
@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 24;
+pub const PS2_API_VERSION: u32 = 25;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -227,7 +227,21 @@ pub const PS2_OBJECT: u32 = 4;
 /// `std::vector<float>`. Unreal: a `TArray<T>` property.
 pub const PS2_ARRAY: u32 = 16;
 
-/// A field of a class that the editor shows and levels save.
+/// `Ps2Field::units`: none, or a [`Unit`] (`PS2_UNIT_METRES` is 1, in the
+/// order of [`Unit::ALL`]).
+pub const PS2_UNIT_NONE: u32 = 0;
+/// `Ps2Field::asset`: none, or an [`AssetKind`] (`PS2_ASSET_SOUND` is 1, in the
+/// order of [`AssetKind::ALL`]).
+pub const PS2_ASSET_NONE: u32 = 0;
+/// `Ps2Field::flags`: `clamp_min` is set.
+pub const PS2_FIELD_CLAMP_MIN: u32 = 1;
+/// `clamp_max` is set.
+pub const PS2_FIELD_CLAMP_MAX: u32 = 2;
+/// Hidden, not greyed out, while its edit condition isn't met.
+pub const PS2_FIELD_EDIT_CONDITION_HIDES: u32 = 4;
+
+/// A field of a class that the editor shows and levels save, and what Details
+/// shows about it besides its value (Unreal: the `UPROPERTY`'s `meta`).
 #[repr(C)]
 pub struct Ps2Field {
     pub name: *const c_char,
@@ -235,6 +249,63 @@ pub struct Ps2Field {
     /// For `PS2_OBJECT` (or an array of it): the class the object must have,
     /// or null for any.
     pub object_class: *const c_char,
+    /// Shown when the mouse is over its name, or null. Unreal: `ToolTip`.
+    pub tooltip: *const c_char,
+    /// `PS2_UNIT_*`, for a number (or an array of them). Unreal: `Units`.
+    pub units: u32,
+    /// `PS2_ASSET_*`, for a text (or an array of them) naming a file of
+    /// `assets/`. Unreal: a `TSoftObjectPtr<USoundBase>`.
+    pub asset: u32,
+    /// `PS2_FIELD_CLAMP_MIN`, `PS2_FIELD_CLAMP_MAX`,
+    /// `PS2_FIELD_EDIT_CONDITION_HIDES`, together.
+    pub flags: u32,
+    /// The least and most Details sets it to, where `flags` says so. Unreal:
+    /// `ClampMin`, `ClampMax`.
+    pub clamp_min: f64,
+    pub clamp_max: f64,
+    /// Another true / false field that must be on (`"!name"`: off) for this
+    /// one to be edited, or null. Unreal: `EditCondition`.
+    pub edit_condition: *const c_char,
+}
+
+impl Ps2Field {
+    /// A field of `kind` called `name`, nothing else said about it.
+    pub const fn new(name: *const c_char, kind: u32) -> Ps2Field {
+        Ps2Field {
+            name,
+            kind,
+            object_class: std::ptr::null(),
+            tooltip: std::ptr::null(),
+            units: PS2_UNIT_NONE,
+            asset: PS2_ASSET_NONE,
+            flags: 0,
+            clamp_min: 0.0,
+            clamp_max: 0.0,
+            edit_condition: std::ptr::null(),
+        }
+    }
+
+    /// What Details shows about it besides its value.
+    fn info(&self, class: &str) -> FieldInfo {
+        let name = text(self.name);
+        let units = Unit::from_c(self.units);
+        if units.is_none() && self.units != PS2_UNIT_NONE {
+            warn!("Class {class}: \"{name}\" has a unit the engine doesn't know ({})", self.units);
+        }
+        let asset = AssetKind::from_c(self.asset);
+        if asset.is_none() && self.asset != PS2_ASSET_NONE {
+            warn!("Class {class}: \"{name}\" names a kind of asset the engine doesn't know ({})", self.asset);
+        }
+        FieldInfo {
+            tooltip: text(self.tooltip).to_owned(),
+            units,
+            clamp_min: (self.flags & PS2_FIELD_CLAMP_MIN != 0).then_some(self.clamp_min),
+            clamp_max: (self.flags & PS2_FIELD_CLAMP_MAX != 0).then_some(self.clamp_max),
+            edit_condition: text(self.edit_condition).to_owned(),
+            edit_condition_hides: self.flags & PS2_FIELD_EDIT_CONDITION_HIDES != 0,
+            asset,
+        }
+    }
 }
 
 /// A field's value: `number` for floats and ints, `boolean`, `text`, or for
@@ -1707,7 +1778,14 @@ fn add_class(app: &mut App, class: &'static Ps2Class) {
         entity.insert(CppActor(Arc::new(object)));
         Ok(())
     });
-    let actor = ActorClass { defaults, arrays, objects, insert, end: end_cpp_actor, call: call_cpp };
+    // Only fields something is said about.
+    let mut info = fields(class.0)
+        .iter()
+        .map(|field| (text(field.name).to_owned(), field.info(&name)))
+        .filter(|(_, info)| *info != FieldInfo::NONE)
+        .collect();
+    super::field_info::check(&name, &defaults, &arrays, &objects, &mut info);
+    let actor = ActorClass { defaults, arrays, objects, info, insert, end: end_cpp_actor, call: call_cpp };
     app.world_mut().resource_mut::<ActorRegistry>().0.insert(name, actor);
 }
 
@@ -1742,10 +1820,23 @@ mod tests {
 
     const NAMES: [&CStr; 4] = [c"speed", c"count", c"on", c"label"];
     static FIELDS: [Ps2Field; 4] = [
-        Ps2Field { name: NAMES[0].as_ptr(), kind: PS2_FLOAT, object_class: std::ptr::null() },
-        Ps2Field { name: NAMES[1].as_ptr(), kind: PS2_INT, object_class: std::ptr::null() },
-        Ps2Field { name: NAMES[2].as_ptr(), kind: PS2_BOOL, object_class: std::ptr::null() },
-        Ps2Field { name: NAMES[3].as_ptr(), kind: PS2_TEXT, object_class: std::ptr::null() },
+        // What Details shows about them, as `f.add(...).tooltip(...)...` gives it.
+        Ps2Field {
+            tooltip: c"Metres per second.".as_ptr(),
+            units: 6,
+            flags: PS2_FIELD_CLAMP_MIN | PS2_FIELD_CLAMP_MAX,
+            clamp_min: 0.0,
+            clamp_max: 10.0,
+            ..Ps2Field::new(NAMES[0].as_ptr(), PS2_FLOAT)
+        },
+        Ps2Field { units: 99, ..Ps2Field::new(NAMES[1].as_ptr(), PS2_INT) },
+        Ps2Field::new(NAMES[2].as_ptr(), PS2_BOOL),
+        Ps2Field {
+            asset: 2,
+            edit_condition: c"!on".as_ptr(),
+            flags: PS2_FIELD_EDIT_CONDITION_HIDES,
+            ..Ps2Field::new(NAMES[3].as_ptr(), PS2_TEXT)
+        },
     ];
 
     fn fake<'a>(o: *mut c_void) -> &'a mut Fake {
@@ -1869,6 +1960,15 @@ mod tests {
         assert_eq!(names, ["count", "label", "on", "speed"]);
         assert_eq!(defaults[3].1, Value::Number(Number::new(0.5)));
         assert_eq!(defaults[0].1, Value::Number(Number::Integer(3)));
+        // And what Details shows about them.
+        let class = &registry.0["Fake"];
+        let speed = class.info("speed");
+        assert_eq!(speed.tooltip, "Metres per second.");
+        assert_eq!((speed.units, speed.clamp_min, speed.clamp_max), (Some(Unit::MetresPerSecond), Some(0.0), Some(10.0)));
+        assert_eq!(*class.info("count"), FieldInfo::NONE, "a unit it doesn't know: none");
+        let label = class.info("label");
+        assert_eq!((label.asset, label.condition(), label.edit_condition_hides), (Some(AssetKind::Texture), Some(("on", false)), true));
+        assert_eq!(class.info.len(), 2, "only fields something is said about");
 
         let mut actor = ActorData::new("Fake");
         actor.set("speed", "2").unwrap(); // a whole number for a decimal field
@@ -1921,10 +2021,17 @@ mod tests {
 
     static LIST_NAMES: [&CStr; 3] = [c"delays", c"names", c"odd"];
     static LIST_FIELDS: [Ps2Field; 3] = [
-        Ps2Field { name: LIST_NAMES[0].as_ptr(), kind: PS2_ARRAY | PS2_FLOAT, object_class: std::ptr::null() },
-        Ps2Field { name: LIST_NAMES[1].as_ptr(), kind: PS2_ARRAY | PS2_TEXT, object_class: std::ptr::null() },
+        // Limits that can't be (a most below the least): left out, not a crash.
+        Ps2Field {
+            flags: PS2_FIELD_CLAMP_MIN | PS2_FIELD_CLAMP_MAX,
+            clamp_min: 5.0,
+            clamp_max: 1.0,
+            ..Ps2Field::new(LIST_NAMES[0].as_ptr(), PS2_ARRAY | PS2_FLOAT)
+        },
+        // A limit that isn't a number: left out.
+        Ps2Field { flags: PS2_FIELD_CLAMP_MIN, clamp_min: f64::NAN, ..Ps2Field::new(LIST_NAMES[1].as_ptr(), PS2_ARRAY | PS2_TEXT) },
         // An array of a kind there's none of: saved, not shown as an array.
-        Ps2Field { name: LIST_NAMES[2].as_ptr(), kind: PS2_ARRAY | 9, object_class: std::ptr::null() },
+        Ps2Field::new(LIST_NAMES[2].as_ptr(), PS2_ARRAY | 9),
     ];
     /// What the last Lists made had, after its fields were set.
     static LISTS_SET: Mutex<Option<(Vec<f32>, Vec<String>)>> = Mutex::new(None);
@@ -1987,6 +2094,9 @@ mod tests {
         assert_eq!(defaults[1], ("names", Value::Seq(vec![])), "an empty default");
         let kinds: Vec<_> = class.arrays.iter().map(|(n, k)| (n.as_str(), *k)).collect();
         assert_eq!(kinds, [("delays", super::super::FieldKind::Float), ("names", super::super::FieldKind::Text)]);
+        let delays = class.info("delays");
+        assert_eq!((delays.clamp_min, delays.clamp_max), (None, None), "reversed limits left out");
+        assert_eq!(class.info("names").clamp_min, None, "a NaN limit left out");
 
         let mut actor = ActorData::new("FakeLists");
         actor.set("delays", "[1, 0.5]").unwrap(); // whole numbers too

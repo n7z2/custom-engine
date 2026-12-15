@@ -12,8 +12,8 @@ public:
     int rooms = 3;
 
     static void fields(ps2::Fields<RoomSwitch>& f) {
-        f.add("spacing", &RoomSwitch::spacing);
-        f.add("rooms", &RoomSwitch::rooms);
+        f.add("spacing", &RoomSwitch::spacing).tooltip("From one copy to the next.").units(ps2::Unit::Metres);
+        f.add("rooms", &RoomSwitch::rooms).tooltip("How many there are.").clamp_min(1);
     }
 
     void on_begin() override;

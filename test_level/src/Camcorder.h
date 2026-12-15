@@ -12,9 +12,9 @@ public:
     std::string date = "OCT. 31 1998";
 
     static void fields(ps2::Fields<Camcorder>& f) {
-        f.add("label", &Camcorder::label);
-        f.add("start", &Camcorder::start);
-        f.add("date", &Camcorder::date);
+        f.add("label", &Camcorder::label).tooltip("At the top left.");
+        f.add("start", &Camcorder::start).tooltip("Where the clock starts, \"HH:MM:SS\".");
+        f.add("date", &Camcorder::date).tooltip("Under the clock.");
     }
 
     void on_begin() override;

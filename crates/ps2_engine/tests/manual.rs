@@ -1143,7 +1143,12 @@ pub struct Siren {
     wail_sounds: Vec<String>,
 }
 
-impl Actor for Siren {}
+impl Actor for Siren {
+    fn fields(f: &mut Fields) {
+        f.field("delays").units(Unit::Seconds).clamp_min(0.0);
+        f.field("wail_sounds").asset(AssetKind::Sound);
+    }
+}
 
 #[test]
 fn the_array_field_example_works() {
@@ -1162,6 +1167,49 @@ fn the_array_field_example_works() {
     run(&mut app, 0.1);
     let siren = app.world().get::<Siren>(siren).expect("the class runs");
     assert_eq!((siren.delays.as_slice(), siren.wail_sounds.len()), ([0.5, 2.0].as_slice(), 2), "empty ones kept");
+}
+
+/// Actor.md: Fields, Field settings.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Beacon {
+    lit: bool,
+    range: f32,
+    hum_sound: String,
+}
+
+impl Actor for Beacon {
+    fn fields(f: &mut Fields) {
+        f.field("lit").tooltip("On as play starts.");
+        f.field("range")
+            .tooltip("How far it lights.")
+            .units(Unit::Metres)
+            .clamp_min(0.0)
+            .clamp_max(20.0)
+            .edit_condition("lit");
+        f.field("hum_sound").tooltip("Played while it's lit.").asset(AssetKind::Sound);
+    }
+}
+
+#[test]
+fn the_field_settings_example_works() {
+    let app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<Beacon>();
+        app.add_actor::<Siren>();
+    });
+    let registry = app.world().resource::<ActorRegistry>();
+    let beacon = &registry.0["Beacon"];
+    let range = beacon.info("range");
+    assert_eq!((range.tooltip.as_str(), range.units, range.range()), ("How far it lights.", Some(Unit::Metres), 0.0..=20.0));
+    assert_eq!(beacon.info("hum_sound").asset, Some(AssetKind::Sound));
+    let mut lit = ActorData::new("Beacon");
+    assert!(!beacon.can_edit("range", &lit), "greyed out while lit is off");
+    lit.set("lit", "true").unwrap();
+    assert!(beacon.can_edit("range", &lit));
+    // Siren (Arrays): its elements' unit and asset kind.
+    let siren = &registry.0["Siren"];
+    assert_eq!(siren.info("delays").units, Some(Unit::Seconds));
+    assert_eq!(siren.info("wail_sounds").asset, Some(AssetKind::Sound));
 }
 
 /// Actor.md: Fields, Objects. A door that writes down what it was told.

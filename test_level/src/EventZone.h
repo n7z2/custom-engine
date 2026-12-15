@@ -20,11 +20,11 @@ public:
     bool once = true;
 
     static void fields(ps2::Fields<EventZone>& f) {
-        f.add("target", &EventZone::target);
-        f.add("tag", &EventZone::tag);
-        f.add("event", &EventZone::event);
-        f.add("delay", &EventZone::delay);
-        f.add("once", &EventZone::once);
+        f.add("target", &EventZone::target).tooltip("The object to tell.");
+        f.add("tag", &EventZone::tag).tooltip("And every object with this tag, e.g. \"Door\" (set in their Details).");
+        f.add("event", &EventZone::event).tooltip("What to tell it, e.g. \"close\" for a Door.");
+        f.add("delay", &EventZone::delay).tooltip("How long to wait first.").units(ps2::Unit::Seconds).clamp_min(0);
+        f.add("once", &EventZone::once).tooltip("Only the first time the player walks in.");
     }
 
     void on_overlap_begin(ps2::Entity other) override;

@@ -5,6 +5,101 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 74, Details: class-field metadata, part 8a of 9 (roadmap item 19)
+
+**Done** (engine, C API, C++, editor, the Apartment; part 8 split, 8a done, 8b left)
+- Engine (`actor/field_info.rs`): what a class says about a field besides its
+  value, as Unreal's `UPROPERTY` meta: `FieldInfo` (`tooltip`, `units`,
+  `clamp_min` / `clamp_max`, `edit_condition` with `"!name"`,
+  `edit_condition_hides`, `asset`), `Unit` (m, °, rad, s, kg, m/s, °/s, %, px),
+  `AssetKind` (Sound, Texture, Video, Model), `Fields`. Rust classes give it in
+  the new `Actor::fields(f: &mut Fields)`; `ActorClass::info` / `info(name)` and
+  `can_edit(name, data)` (Unreal's `CanEditChange` from the `EditCondition`).
+  Settings that can't mean anything are warned about at registration; settings
+  of a field the class lacks are dropped.
+- C API: `Ps2Field` gains `tooltip`, `units`, `asset`, `flags`, `clamp_min`,
+  `clamp_max`, `edit_condition` (`PS2_UNIT_*`, `PS2_ASSET_*`, `PS2_FIELD_*`),
+  `Ps2Field::new` on the Rust side; `PS2_API_VERSION` 24 -> 25 in both files.
+  `actor.hpp`: `ps2::Unit`, `ps2::AssetKind`, `ps2::FieldInfo` (chained
+  setters); `f.add(...)` gives the field's `FieldInfo&` (members in a
+  `std::deque`, so it stays valid after the next add).
+- Editor (`details.rs`, `array_field.rs`): class fields show the tooltip over
+  their name (greyed out too), their unit after each number (arrays too),
+  limits on drags, typing and Paste (a level's value outside them left alone:
+  `clamp_existing_to_range(false)`), an asset picker of the field's kind
+  (`Files::class_asset_picker`; text arrays too), and greyed-out rows (name,
+  value, array rows and elements; Copy only) or hidden rows by the edit
+  condition. The "`sound` in the name" rule is gone. Enabled rows are drawn as
+  before (`greyed_unless` only adds a child Ui when greyed); an array's fold
+  arrow still works when greyed out.
+- Apartment (C++): every field of its 12 classes has a tooltip; sound fields
+  are `AssetKind::Sound`; units and limits on numbers; `ScreenOptions`'
+  `start_rebinding` (only used when the menu starts open) hidden unless
+  `start_open`. Level file unchanged.
+- After review: Paste on an array of numbers, or on one element, keeps them
+  within the field's limits (`Array::within`), and **+** / Insert add a value
+  within them; whole numbers' limits are rounded inwards (`whole_range`:
+  `clamp_min(0.5)` lets 1 through, not 0), for fields and arrays.
+  `PlayerCharacter`'s `arm_length` lost its edit condition: it's used whenever
+  V switches view, not only when `third_person` starts it, so no Apartment field
+  is greyed out now (none truly depends on a bool); Cpp.md's example is a
+  Spotlight whose `follow_speed` depends on `follows_player`. EDITOR.md: with
+  several selected, the condition is the main object's. ROADMAP item 19 line:
+  the colour picker is "not modal" (was still "modal" since 876daf0).
+  Decided by the coordinator: Unreal's meta names kept, in snake_case
+  (`edit_condition`, `clamp_min`...), as rules 14 / 15 ask.
+- Second review: limits that can't be (a most below the least, NaN) crashed
+  `f64::clamp` in Details; now `field_info::check` warns about and drops them,
+  and `FieldInfo::range` is always a valid range (NaN as none, the most at
+  least the least), which `within_limits` / `whole_range` use (tests in the
+  engine's field-info test, the C++ fake's arrays in
+  `cpp_array_fields_cross_both_ways`, editor `limits_that_cant_be_never_panic`).
+- Tests (Windows `cargo.exe`): engine
+  `field_info_says_tooltips_units_limits_conditions_and_assets`, the C++ fake in
+  `cpp_classes_work_like_rust_ones` (with a unit number it doesn't know);
+  manual `the_field_settings_example_works` (Beacon, Siren); test_level
+  `cpp_field_info_reaches_details_as_cpp_says_it` (new
+  `tests/cpp/FieldInfoProbe.cpp`; `Ps2Field`'s size and offsets from C++
+  `offsetof` against Rust's `offset_of!`; the Apartment's sound fields, edit
+  conditions, and every Apartment field has a tooltip); editor
+  `class_fields_show_their_tooltips_units_limits_conditions_and_assets`
+  (units shown, pickers, greyed Paste refused, tooltip over a greyed name,
+  hidden row, Paste clamped, an out-of-range level value kept, array unit;
+  after review: Paste on arrays and elements clamped, whole-number limits
+  rounded inwards, + within the limits, a greyed-out array refusing Paste, +
+  and its element dropdown).
+- Docs: manual Actor.md (new Field settings, Fields table, Arrays), Cpp.md
+  (FieldInfo table, examples, Ps2Field), manual README, CODING.md (sound
+  fields, Spinner), README (Details → Actor class), EDITOR.md 4 part 8 (8a
+  ticked, 8b open; notes in parts 3, 5b, 7b), ROADMAP item 19 line.
+
+**Checked by eye**: `screenshots/item19p8-tooltip.png` (Player, retaken
+after review: arm length `4.5 m` no longer greyed, its tooltip over its name,
+speeds in m/s, pitch in rad; `item19p8-player.png` retaken in the same run,
+the same without the tooltip; the greyed look was seen on the first draft's
+arm length, before review dropped that condition),
+`item19p8-door.png` (Door: angle `95.0°`, speed `140.0°/s`, hinge `0.49 m`,
+the three sound pickers from `AssetKind::Sound`), `item19p8-options.png`
+(ScreenOptions: start rebinding hidden while start open is off). Next to
+Unreal 5.8's Details from memory.
+
+**Unverified**
+- By hand: dragging and typing past a limit in a real window, Paste and
+  Reset with real clicks, ticking a condition's bool and seeing the greyed
+  field come back at once, a texture / video / model class field (none in the Apartment;
+  tested in code only). Whether Unreal 5.8's property tooltip shows more than
+  the text, and what it does with a disabled field's reset arrow. Seen, not
+  fixed (was so before): a class's text box is only as wide as its column's
+  other widgets (ScreenOptions' `controls` box is narrow). Not committed;
+  `.claude/` left alone.
+
+**Next**
+- Item 19 part 8b: tooltips read from the `///` comments (a header step for
+  C++, a derive for Rust that also says arrays' element kinds), maybe display
+  names as Unreal's; then part 9.
+
+---
+
 ## 2026-12-15: Session 73, Details: the Colour Picker not modal (item 19 part 6, follow-up)
 
 **Done** (editor only; ROADMAP unchanged, part 6 stays ticked)

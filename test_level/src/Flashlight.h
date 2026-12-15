@@ -36,17 +36,23 @@ public:
     float hand_below = 0.25f;
 
     static void fields(ps2::Fields<Flashlight>& f) {
-        f.add("key", &Flashlight::key);
-        f.add("starts_on", &Flashlight::starts_on);
-        f.add("intensity", &Flashlight::intensity);
-        f.add("red", &Flashlight::red);
-        f.add("green", &Flashlight::green);
-        f.add("blue", &Flashlight::blue);
-        f.add("range", &Flashlight::range);
-        f.add("cone_angle", &Flashlight::cone_angle);
-        f.add("follow_speed", &Flashlight::follow_speed);
-        f.add("hand_right", &Flashlight::hand_right);
-        f.add("hand_below", &Flashlight::hand_below);
+        f.add("key", &Flashlight::key).tooltip("The key bound to the action \"Flashlight\".");
+        f.add("starts_on", &Flashlight::starts_on).tooltip("On as play starts.");
+        f.add("intensity", &Flashlight::intensity).tooltip("How bright the beam is.").clamp_min(0);
+        f.add("red", &Flashlight::red).tooltip("The beam's colour, 0 to 1, as a colour picker.").clamp_min(0).clamp_max(1);
+        f.add("green", &Flashlight::green).tooltip("The beam's colour, 0 to 1, as a colour picker.").clamp_min(0).clamp_max(1);
+        f.add("blue", &Flashlight::blue).tooltip("The beam's colour, 0 to 1, as a colour picker.").clamp_min(0).clamp_max(1);
+        f.add("range", &Flashlight::range).tooltip("How far the beam reaches.").units(ps2::Unit::Metres).clamp_min(0);
+        f.add("cone_angle", &Flashlight::cone_angle)
+            .tooltip("From the beam's middle to its edge.")
+            .units(ps2::Unit::Degrees)
+            .clamp_min(1)
+            .clamp_max(89);
+        f.add("follow_speed", &Flashlight::follow_speed)
+            .tooltip("How quickly the beam turns after the view (0: at once). Lower feels heavier.")
+            .clamp_min(0);
+        f.add("hand_right", &Flashlight::hand_right).tooltip("How far right of the eyes it's held.").units(ps2::Unit::Metres);
+        f.add("hand_below", &Flashlight::hand_below).tooltip("How far below the eyes it's held.").units(ps2::Unit::Metres);
     }
 
     void on_begin() override;

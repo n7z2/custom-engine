@@ -11,7 +11,7 @@ register a class), then come back here to look things up.
 
 | Page | What's in it | Unity | Unreal |
 |---|---|---|---|
-| [Actor](Actor.md) | A class of game object and its events: `on_begin`, `on_tick`, `on_event`, `on_end`, `on_move_done`, `on_overlap_begin`, `on_overlap_end` | `MonoBehaviour` | `AActor` |
+| [Actor](Actor.md) | A class of game object and its events: `on_begin`, `on_tick`, `on_event`, `on_end`, `on_move_done`, `on_overlap_begin`, `on_overlap_end`; its fields (arrays, objects) and their settings in Details (`fields`: tooltip, units, limits, edit condition, asset kind) | `MonoBehaviour`, `[SerializeField]`, `[Tooltip]`, `[Range]` | `AActor`, `UPROPERTY` and its `meta` |
 | [ActorContext](ActorContext.md) | every function an actor calls, grouped by system: `input`, `world`, `transform`, `tags`, `sound`, `physics`, `motion`, `nav`, `movement`, `sight`, `rendering`, `timers`, `settings`… | `this`, `GameObject`, `Time`, `Input` | `AActor` functions, `UWorld`, `UGameplayStatics` |
 | [Characters](Characters.md) | `Pawn`, `Character`, `PlayerController` and their settings | `CharacterController` | `APawn`, `ACharacter`, `APlayerController` |
 | [Vhs](Vhs.md) | `VhsLook`: the taped look of a camcorder or security camera, with REC, date and clock | post-processing Volume + Canvas | post-process material + UMG widget |

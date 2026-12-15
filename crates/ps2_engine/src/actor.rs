@@ -23,6 +23,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 mod attach;
 pub mod cpp;
+mod field_info;
 pub mod group;
 mod light;
 mod looking;
@@ -31,6 +32,7 @@ mod overlaps;
 mod senses;
 mod timers;
 
+pub use field_info::{AssetKind, FieldInfo, Fields, Unit};
 pub use looking::{Bounds, Hit};
 pub use object_ref::{AnyObject, ObjectRef};
 pub(crate) use looking::{cast, world_transform};
@@ -155,6 +157,18 @@ pub trait Actor:
     /// `PrimaryActorTick.bCanEverTick`).
     const TICKS: bool = true;
 
+    /// Says more about its fields for Details: a tooltip, a unit, limits, an
+    /// edit condition, an asset kind ([`FieldInfo`]). Unreal: the `meta` of
+    /// each field's `UPROPERTY`.
+    ///
+    /// ```ignore
+    /// fn fields(f: &mut Fields) {
+    ///     f.field("range").tooltip("How far it lights.").units(Unit::Metres).clamp_min(0.0);
+    ///     f.field("buzz_sound").asset(AssetKind::Sound);
+    /// }
+    /// ```
+    fn fields(f: &mut Fields) {}
+
     /// Once, when play starts or the actor is spawned. Unreal: `AActor::BeginPlay`.
     fn on_begin(&mut self, ctx: &mut ActorContext) {}
     /// Every frame; `dt` is the seconds since the last one. Unreal: `AActor::Tick`.
@@ -275,10 +289,29 @@ pub struct ActorClass {
     /// must have ("" for any). Their defaults are names ("" for none), as the
     /// level saves them. Unreal: an `FObjectProperty` and its `PropertyClass`.
     pub objects: BTreeMap<String, String>,
+    /// What the class says about its fields besides their values (a tooltip,
+    /// a unit, limits, an edit condition, an asset kind), by name; fields it
+    /// says nothing about aren't here. Unreal: each `UPROPERTY`'s `meta`.
+    pub info: BTreeMap<String, FieldInfo>,
     insert: Inserter,
     end: fn(&mut World, Entity),
     /// Runs one of its events on an object of the class.
     call: fn(&mut World, Entity, Call),
+}
+
+impl ActorClass {
+    /// What the class says about its field `name` (nothing, if it says nothing).
+    pub fn info(&self, name: &str) -> &FieldInfo {
+        static NONE: FieldInfo = FieldInfo::NONE;
+        self.info.get(name).unwrap_or(&NONE)
+    }
+
+    /// Whether the field `name` of an object with these fields can be edited:
+    /// its edit condition ([`FieldInfo::edit_condition`]) is met, or it has
+    /// none. Unreal: `UObject::CanEditChange`, from the `EditCondition`.
+    pub fn can_edit(&self, name: &str, data: &ActorData) -> bool {
+        field_info::condition_met(self.info(name), &data.fields, &self.defaults)
+    }
 }
 
 /// Puts a class's struct on an entity, made from its [`ActorData`].
@@ -309,10 +342,15 @@ impl ActorAppExt for App {
         };
         let mut objects = object_ref::object_fields(&mut defaults);
         let arrays = array_kinds::<T>(&defaults, &mut objects);
+        let mut fields = Fields::default();
+        T::fields(&mut fields);
+        let mut info = fields.list;
+        field_info::check(&name, &defaults, &arrays, &objects, &mut info);
         let class = ActorClass {
             defaults,
             arrays,
             objects,
+            info,
             insert: Arc::new(|entity, data| {
                 entity.insert(data.create::<T>()?);
                 Ok(())
@@ -1047,6 +1085,74 @@ mod tests {
         let tv = ObjectKind::Tv { video: None, camera: Some("Hall Camera".into()) };
         let mut tv = LevelObjectData::new("TV", Transform::IDENTITY, tv).with_actor(actor);
         assert_eq!(tv.object_names_mut(registry).len(), 8);
+    }
+
+    /// A class that says more about its fields (Unreal's `UPROPERTY` meta).
+    #[derive(Component, Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Lamp {
+        on: bool,
+        range: f32,
+        steps: i32,
+        buzz_sound: String,
+        flicker_sounds: Vec<String>,
+        label: String,
+    }
+
+    impl Actor for Lamp {
+        fn fields(f: &mut Fields) {
+            f.field("range").tooltip("How far it lights.").units(Unit::Metres).clamp_min(0.0).clamp_max(20.0);
+            f.field("range").edit_condition("on");
+            f.field("steps").edit_condition("!on").edit_condition_hides();
+            f.field("buzz_sound").asset(AssetKind::Sound);
+            f.field("flicker_sounds").asset(AssetKind::Sound);
+            // Can't mean anything: warned about; the unknown field left out,
+            // limits that can't be left out.
+            f.field("label").units(Unit::Seconds).edit_condition("range");
+            f.field("steps").clamp_min(5.0).clamp_max(1.0);
+            f.field("range").clamp_max(f64::NAN);
+            f.field("gone").tooltip("No such field");
+        }
+    }
+
+    #[test]
+    fn field_info_says_tooltips_units_limits_conditions_and_assets() {
+        let mut app = app();
+        app.add_actor::<Lamp>();
+        let registry = app.world().resource::<ActorRegistry>();
+        let class = &registry.0["Lamp"];
+        let range = class.info("range");
+        assert_eq!(range.tooltip, "How far it lights.");
+        assert_eq!((range.units, range.clamp_min, range.clamp_max), (Some(Unit::Metres), Some(0.0), None), "NaN left out");
+        assert_eq!(range.range(), 0.0..=f64::INFINITY);
+        let steps = class.info("steps");
+        assert_eq!((steps.clamp_min, steps.clamp_max), (None, None), "a most below the least: both left out");
+        // Even unchecked, the range is one f64::clamp takes.
+        let odd = FieldInfo { clamp_min: Some(5.0), clamp_max: Some(1.0), ..FieldInfo::NONE };
+        assert_eq!(odd.range(), 5.0..=5.0);
+        let nan = FieldInfo { clamp_min: Some(f64::NAN), clamp_max: Some(f64::NAN), ..FieldInfo::NONE };
+        assert_eq!(nan.range(), f64::NEG_INFINITY..=f64::INFINITY);
+        assert_eq!(7.0_f64.clamp(*odd.range().start(), *odd.range().end()), 5.0);
+        assert_eq!(range.condition(), Some(("on", true)), "set again: kept with the rest");
+        assert_eq!(class.info("steps").condition(), Some(("on", false)));
+        assert!(class.info("steps").edit_condition_hides);
+        assert_eq!(class.info("buzz_sound").asset, Some(AssetKind::Sound));
+        assert_eq!(class.info("flicker_sounds").asset, Some(AssetKind::Sound), "an array's elements");
+        assert_eq!(*class.info("on"), FieldInfo::NONE, "nothing said");
+        assert_eq!(class.info("on").range(), f64::NEG_INFINITY..=f64::INFINITY);
+        assert!(!class.info.contains_key("gone"), "not a field");
+        assert_eq!(class.info("label").units, Some(Unit::Seconds), "kept, though Details shows no unit on a text");
+
+        // The edit conditions, from what the object has or the class's default.
+        let mut lamp = ActorData::new("Lamp");
+        assert!(!class.can_edit("range", &lamp) && class.can_edit("steps", &lamp), "off by default");
+        lamp.set("on", "true").unwrap();
+        assert!(class.can_edit("range", &lamp) && !class.can_edit("steps", &lamp));
+        assert!(class.can_edit("label", &lamp), "a condition on a number: always editable");
+        assert!(class.can_edit("on", &lamp) && class.can_edit("anything", &lamp));
+        assert_eq!(Unit::Metres.symbol(), "m");
+        assert_eq!((Unit::from_c(1), Unit::from_c(9), Unit::from_c(0), Unit::from_c(10)), (Some(Unit::Metres), Some(Unit::Pixels), None, None));
+        assert_eq!((AssetKind::from_c(1), AssetKind::from_c(4), AssetKind::from_c(5)), (Some(AssetKind::Sound), Some(AssetKind::Model), None));
     }
 
     #[test]

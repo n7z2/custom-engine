@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 24
+#define PS2_API_VERSION 25
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -134,12 +134,52 @@ typedef struct Ps2Colour {
    property). */
 enum { PS2_FLOAT = 0, PS2_INT = 1, PS2_BOOL = 2, PS2_TEXT = 3, PS2_OBJECT = 4, PS2_ARRAY = 16 };
 
+/* Ps2Field::units: the unit of a number, shown after it in Details (Unreal: the
+   Units metadata, EUnit). */
+enum {
+    PS2_UNIT_NONE = 0,
+    PS2_UNIT_METRES = 1,
+    PS2_UNIT_DEGREES = 2,
+    PS2_UNIT_RADIANS = 3,
+    PS2_UNIT_SECONDS = 4,
+    PS2_UNIT_KILOGRAMS = 5,
+    PS2_UNIT_METRES_PER_SECOND = 6,
+    PS2_UNIT_DEGREES_PER_SECOND = 7,
+    PS2_UNIT_PERCENT = 8,
+    PS2_UNIT_PIXELS = 9
+};
+
+/* Ps2Field::asset: the kind of file of assets/ a text names, so Details shows an
+   asset picker (Unreal: a TSoftObjectPtr<USoundBase> property). */
+enum { PS2_ASSET_NONE = 0, PS2_ASSET_SOUND = 1, PS2_ASSET_TEXTURE = 2, PS2_ASSET_VIDEO = 3, PS2_ASSET_MODEL = 4 };
+
+/* Ps2Field::flags, together: clamp_min is set, clamp_max is set, hidden (not
+   greyed out) while its edit condition isn't met. */
+enum { PS2_FIELD_CLAMP_MIN = 1, PS2_FIELD_CLAMP_MAX = 2, PS2_FIELD_EDIT_CONDITION_HIDES = 4 };
+
+/* A field Details shows and levels save, and what Details shows about it besides
+   its value (Unreal: the UPROPERTY's meta). */
 typedef struct Ps2Field {
     const char* name;
     uint32_t kind;
     /* For PS2_OBJECT (or an array of it): the class the object must have, or
        NULL for any. Unreal: the class in TObjectPtr<ADoor>. */
     const char* object_class;
+    /* Shown when the mouse is over its name, or NULL. Unreal: ToolTip. */
+    const char* tooltip;
+    /* PS2_UNIT_*, for a number (or an array of them). Unreal: Units. */
+    uint32_t units;
+    /* PS2_ASSET_*, for a text (or an array of them). */
+    uint32_t asset;
+    /* PS2_FIELD_* */
+    uint32_t flags;
+    /* The least and most Details sets it to, where flags says so. Unreal:
+       ClampMin, ClampMax. */
+    double clamp_min;
+    double clamp_max;
+    /* Another bool field that must be true ("!name": false) for this one to be
+       edited, or NULL. Unreal: EditCondition. */
+    const char* edit_condition;
 } Ps2Field;
 
 /* A field's value: `number` for floats and ints, `boolean`, `text`, or for

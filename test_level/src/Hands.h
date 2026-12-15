@@ -42,15 +42,21 @@ public:
     std::string put_down_sound;
 
     static void fields(ps2::Fields<Hands>& f) {
-        f.add("use_key", &Hands::use_key);
-        f.add("reach", &Hands::reach);
-        f.add("prompt_size", &Hands::prompt_size);
-        f.add("crosshair_size", &Hands::crosshair_size);
-        f.add("hold_distance", &Hands::hold_distance);
-        f.add("hold_below", &Hands::hold_below);
-        f.add("put_down_lift", &Hands::put_down_lift);
-        f.add("pick_up_sound", &Hands::pick_up_sound);
-        f.add("put_down_sound", &Hands::put_down_sound);
+        f.add("use_key", &Hands::use_key).tooltip("The key bound to the action \"Use\".");
+        f.add("reach", &Hands::reach).tooltip("How far away things can be used.").units(ps2::Unit::Metres).clamp_min(0);
+        f.add("prompt_size", &Hands::prompt_size)
+            .tooltip("The prompt's height, in pixels of a 480-line picture.")
+            .units(ps2::Unit::Pixels)
+            .clamp_min(1);
+        f.add("crosshair_size", &Hands::crosshair_size)
+            .tooltip("The crosshair's side, in pixels of a 480-line picture.")
+            .units(ps2::Unit::Pixels)
+            .clamp_min(0);
+        f.add("hold_distance", &Hands::hold_distance).tooltip("How far in front of the eyes a held thing is.").units(ps2::Unit::Metres);
+        f.add("hold_below", &Hands::hold_below).tooltip("How far below the eyes a held thing is.").units(ps2::Unit::Metres);
+        f.add("put_down_lift", &Hands::put_down_lift).tooltip("How far above the surface a thing is put down.").units(ps2::Unit::Metres);
+        f.add("pick_up_sound", &Hands::pick_up_sound).tooltip("Played as a thing is picked up.").asset(ps2::AssetKind::Sound);
+        f.add("put_down_sound", &Hands::put_down_sound).tooltip("Played as a thing is put down.").asset(ps2::AssetKind::Sound);
     }
 
     void on_begin() override;

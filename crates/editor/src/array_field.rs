@@ -72,10 +72,16 @@ pub(crate) struct Array<'a, T> {
     pub label: &'a str,
     /// The name's tooltip.
     pub hint: &'a str,
+    /// False to grey it out, its rows and its elements (a class field whose
+    /// edit condition isn't met, Unreal's `EditCondition`).
+    pub enabled: bool,
     /// What Reset to Default puts back.
     pub default: &'a [T],
     /// What **+** and **Insert** add, and an element's Reset to Default.
     pub new: T,
+    /// Keeps a pasted element (or each of a pasted array) within the field's
+    /// limits (a class field's `ClampMin` / `ClampMax`); none for no limits.
+    pub within: Option<&'a dyn Fn(T) -> T>,
 }
 
 /// What's dragged by an element's handle.
@@ -115,51 +121,53 @@ where
     let mut open = ui.data(|d| d.get_temp(open_id)).unwrap_or(true);
     // A grid shown for the first time is drawn greyed and unseen once, to be
     // measured (`details::field_row`).
-    let editable = ui.is_enabled() || ui.is_sizing_pass();
+    let editable = array.enabled && (ui.is_enabled() || ui.is_sizing_pass());
+    let enabled = array.enabled;
     let mut edits = Vec::new();
 
     // The array's row: ▾ Name | N Array elements  +  bin  ↺
-    let name = ui
-        .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            // As Unreal's: the arrow only where there's something to unfold.
-            let caret = if open { icons::CARET_DOWN } else { icons::CARET_RIGHT };
-            let colour = if items.is_empty() { egui::Color32::TRANSPARENT } else { theme::TEXT_DIM };
-            let arrow = egui::Button::new(egui::RichText::new(caret).size(11.0).color(colour)).frame(false);
-            let arrow = ui.add_enabled(!items.is_empty(), arrow);
-            if arrow.on_hover_text(if open { "Fold" } else { "Unfold" }).clicked() {
-                open = !open;
+    // The fold arrow works where it's greyed out too.
+    let name = cell(ui, true, |ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        // As Unreal's: the arrow only where there's something to unfold.
+        let caret = if open { icons::CARET_DOWN } else { icons::CARET_RIGHT };
+        let colour = if items.is_empty() { egui::Color32::TRANSPARENT } else { theme::TEXT_DIM };
+        let arrow = egui::Button::new(egui::RichText::new(caret).size(11.0).color(colour)).frame(false);
+        let arrow = ui.add_enabled(!items.is_empty(), arrow);
+        if arrow.on_hover_text(if open { "Fold" } else { "Unfold" }).clicked() {
+            open = !open;
+        }
+        let label = ui.add_enabled(enabled, egui::Label::new(array.label));
+        if !array.hint.is_empty() {
+            label.on_hover_text(array.hint).on_disabled_hover_text(array.hint);
+        }
+    }).response;
+    let cells = cell(ui, enabled, |ui| {
+        let count = egui::RichText::new(format!("{} Array elements", items.len())).color(theme::TEXT_DIM);
+        ui.label(count);
+        if small_icon(ui, id.with("add"), icons::PLUS, "Adds Element", true).clicked() {
+            edits.push(Edit::Add);
+            open = true;
+        }
+        if small_icon(ui, id.with("empty"), icons::TRASH, "Removes All Elements", !items.is_empty()).clicked() {
+            edits.push(Edit::Empty);
+        }
+        if items.as_slice() != array.default {
+            let arrow = egui::RichText::new(icons::ARROW_COUNTER_CLOCKWISE).size(12.0).color(theme::TEXT_DIM);
+            if ui.add(egui::Button::new(arrow).frame(false)).on_hover_text("Reset to Default").clicked() {
+                *items = array.default.to_vec();
             }
-            let label = ui.label(array.label);
-            if !array.hint.is_empty() {
-                label.on_hover_text(array.hint);
-            }
-        })
-        .response;
-    let cells = ui
-        .horizontal(|ui| {
-            let count = egui::RichText::new(format!("{} Array elements", items.len())).color(theme::TEXT_DIM);
-            ui.label(count);
-            if small_icon(ui, id.with("add"), icons::PLUS, "Adds Element", true).clicked() {
-                edits.push(Edit::Add);
-                open = true;
-            }
-            if small_icon(ui, id.with("empty"), icons::TRASH, "Removes All Elements", !items.is_empty()).clicked() {
-                edits.push(Edit::Empty);
-            }
-            if items.as_slice() != array.default {
-                let arrow = egui::RichText::new(icons::ARROW_COUNTER_CLOCKWISE).size(12.0).color(theme::TEXT_DIM);
-                if ui.add(egui::Button::new(arrow).frame(false)).on_hover_text("Reset to Default").clicked() {
-                    *items = array.default.to_vec();
-                }
-            }
-        })
-        .response;
+        }
+    }).response;
     ui.end_row();
     let rect = row_rect(ui, name.rect.union(cells.rect));
     let default = array.default.to_vec();
     if let Some(new) = property_menu::row_with_id(ui, id, array.label, rect, items, Some(&default), editable, true) {
-        *items = new;
+        // A paste kept within the limits; Reset to Default as the default is.
+        *items = match array.within {
+            Some(within) if new != default => new.into_iter().map(within).collect(),
+            _ => new,
+        };
     }
 
     if open {
@@ -170,38 +178,37 @@ where
             let row = id.with(("element", i));
             let shown = element_name(i);
             // Indented under the array's name, the drag handle before it.
-            let name = ui
-                .horizontal(|ui| {
-                    ui.add_space(14.0);
-                    let size = egui::vec2(12.0, ui.spacing().interact_size.y);
-                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                    let sense = if editable { egui::Sense::drag() } else { egui::Sense::hover() };
-                    let handle = ui.interact(rect, row.with("handle"), sense);
-                    let colour = if handle.hovered() || handle.dragged() { theme::TEXT } else { theme::TEXT_DIM };
-                    let font = egui::FontId::proportional(12.0);
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icons::DOTS_SIX_VERTICAL, font, colour);
-                    if editable {
-                        let handle = handle.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag to move this element");
-                        handle.dnd_set_drag_payload(Dragged { array: id, from: i });
-                        if handle.dragged() && dragged.is_some() {
-                            theme::drag_label(ui, icons::DOTS_SIX_VERTICAL, &shown);
-                        }
+            let name = cell(ui, enabled, |ui| {
+                ui.add_space(14.0);
+                let size = egui::vec2(12.0, ui.spacing().interact_size.y);
+                let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                let sense = if editable { egui::Sense::drag() } else { egui::Sense::hover() };
+                let handle = ui.interact(rect, row.with("handle"), sense);
+                let colour = if handle.hovered() || handle.dragged() { theme::TEXT } else { theme::TEXT_DIM };
+                let font = egui::FontId::proportional(12.0);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icons::DOTS_SIX_VERTICAL, font, colour);
+                if editable {
+                    let handle = handle.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag to move this element");
+                    handle.dnd_set_drag_payload(Dragged { array: id, from: i });
+                    if handle.dragged() && dragged.is_some() {
+                        theme::drag_label(ui, icons::DOTS_SIX_VERTICAL, &shown);
                     }
-                    ui.label(&shown);
-                })
-                .response;
-            let cells = ui
-                .horizontal(|ui| {
-                    element(ui, row, &mut items[i]);
-                    if let Some(edit) = element_menu(ui, row, array.id, i, editable) {
-                        edits.push(edit);
-                    }
-                })
-                .response;
+                }
+                ui.label(&shown);
+            }).response;
+            let cells = cell(ui, enabled, |ui| {
+                element(ui, row, &mut items[i]);
+                if let Some(edit) = element_menu(ui, row, array.id, i, editable) {
+                    edits.push(edit);
+                }
+            }).response;
             ui.end_row();
             let rect = row_rect(ui, name.rect.union(cells.rect));
             if let Some(new) = property_menu::row_with_id(ui, row, &shown, rect, &items[i], Some(&array.new), editable, false) {
-                items[i] = new;
+                items[i] = match array.within {
+                    Some(within) if new != array.new => within(new),
+                    _ => new,
+                };
             }
             // Where a dragged element would go: before this one, or after it
             // over its lower half.
@@ -223,6 +230,11 @@ where
         apply(items, edit, &array.new);
     }
     *items != before
+}
+
+/// A cell of the grid: its widgets side by side, greyed out unless `enabled`.
+fn cell<R>(ui: &mut egui::Ui, enabled: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    ui.add_enabled_ui(enabled, |ui| ui.horizontal(add).inner)
 }
 
 /// A small icon button with its own id, greyed out where not `enabled`.
@@ -442,7 +454,7 @@ mod tests {
                 }
                 property_menu::start_frame(ctx, || clipboard.map(str::to_owned));
                 egui::Grid::new("tags").num_columns(2).show(ui, |ui| {
-                    let row = Array { id: "tags", of: egui::Id::NULL, label: "Tags", hint: "", default: &[], new: String::new() };
+                    let row = Array { id: "tags", of: egui::Id::NULL, label: "Tags", hint: "", enabled: true, default: &[], new: String::new(), within: None };
                     array(ui, row, tags, |ui, id, tag| text(ui, id, tag, "None", None, |t| t.trim().to_owned()));
                 });
                 property_menu::end_frame(ctx);

@@ -20,11 +20,11 @@ public:
     std::string wrong_sound;
 
     static void fields(ps2::Fields<Keypad>& f) {
-        f.add("code", &Keypad::code);
-        f.add("door", &Keypad::door, "Door");
-        f.add("key_sound", &Keypad::key_sound);
-        f.add("right_sound", &Keypad::right_sound);
-        f.add("wrong_sound", &Keypad::wrong_sound);
+        f.add("code", &Keypad::code).tooltip("The keys to press, in order, to unlock the door.");
+        f.add("door", &Keypad::door, "Door").tooltip("The door it unlocks (only a Door).");
+        f.add("key_sound", &Keypad::key_sound).tooltip("Played for each key pressed: a sound file or folder.").asset(ps2::AssetKind::Sound);
+        f.add("right_sound", &Keypad::right_sound).tooltip("Played when the code is right.").asset(ps2::AssetKind::Sound);
+        f.add("wrong_sound", &Keypad::wrong_sound).tooltip("Played when the code is wrong.").asset(ps2::AssetKind::Sound);
     }
 
     void on_begin() override;

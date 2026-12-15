@@ -496,8 +496,8 @@ it, as far as we know it (where unsure, it says so):
    roadmap asks for it, and the box drags as Unreal's too. A name that drags
    keeps its tooltip (fixed in part 4). A row of several numbers (a vector: Location,
    Size; Live for's two) is dragged on each box, not on its name, as there's no
-   one number to change. Class fields of C++ classes take sums and name drags
-   but show no unit until part 8 gives fields their `Units`. Unreal's units also include feet and inches; ours are
+   one number to change. Class fields of C++ classes take sums and name drags,
+   and show the unit the class gives them since part 8a (`Units`). Unreal's units also include feet and inches; ours are
    metric only. The Sound menu's volume sliders (not Details) are unchanged.
    Also fixed: Paste All of a Physics section copied from something made of
    none of the materials (`Made of=""`) leaves Made of as it is instead of a
@@ -637,7 +637,7 @@ it, as far as we know it (where unsure, it says so):
      different modules can't be told apart. Not done here: fields naming an
      asset don't have a kind of their own yet (Unreal's
      `TSoftObjectPtr<USoundBase>`), so a text field with `sound` in its name is
-     still a sound picker; left for part 8, with the fields' other metadata.
+     still a sound picker; left for part 8 (done in 8a: `.asset(AssetKind::Sound)`).
 6. [x] **Colour picker** as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent
    colours; a real popup as in part 5. Unreal (`SColorPicker`, opened by a colour
    property's swatch, `FColorStructCustomization`): a **Color Picker** window with
@@ -811,7 +811,8 @@ it, as far as we know it (where unsure, it says so):
      class's default) on the array and each element; each element a box of its
      kind: a number box (sums and drags as part 3, three decimals as a class's
      number), a whole number's, a check box, a text box (Enter or leaving it
-     counts, Esc keeps) or, in a field with `sound` in its name, a sound picker.
+     counts, Esc keeps) or, in a field with `sound` in its name, a sound picker
+     (since 8a: a field whose class says it names an asset).
      Each element's widgets have the element's id (the object shown, the field,
      the index). The array's rows share the class's grid, so the names line
      up; its text boxes are as wide as a class's text field (130), not out to
@@ -835,7 +836,74 @@ it, as far as we know it (where unsure, it says so):
    Units, EditCondition)`). The metadata should also say a field's kind where the
    engine now guesses it: a sound (or other asset) instead of `sound` in the
    name (see 5b), and a Rust array's element kind instead of finding it by
-   trial (see 7b).
+   trial (see 7b). In two parts:
+   - [x] **8a, field metadata given in code** (engine, C API, C++, editor, the
+     Apartment): what a class says about a field besides its value, as Unreal's
+     `UPROPERTY(meta = (...))`: a tooltip (`ToolTip`), a unit (`Units`: metres,
+     degrees, radians, seconds, kilograms, m/s, °/s, %, px), limits
+     (`ClampMin`, `ClampMax`), an edit condition on another bool field
+     (`EditCondition`, `"!name"` for off, and `EditConditionHides`) and an
+     asset kind for a text or an array of texts naming a file (Unreal's
+     `TSoftObjectPtr<USoundBase>`: Sound, Texture, Video, Model). Engine
+     (`actor/field_info.rs`): `FieldInfo` with chained setters, `Unit`,
+     `AssetKind`; Rust classes give it in `Actor::fields(f: &mut Fields)`
+     (`f.field("range").units(Unit::Metres).clamp_min(0.0)`), C++ ones from
+     `f.add(...)`, which now gives a `ps2::FieldInfo&` (`f.add("range",
+     &Lamp::range).tooltip("...").units(ps2::Unit::Metres)`; the members are
+     kept in a `std::deque`, so the reference stays valid); `Ps2Field` gains
+     `tooltip`, `units`, `asset`, `flags`, `clamp_min`, `clamp_max`,
+     `edit_condition` (`PS2_UNIT_*`, `PS2_ASSET_*`, `PS2_FIELD_*`,
+     `PS2_API_VERSION` 25; its layout checked against C++'s `offsetof` in a
+     test). `ActorClass::info` / `info(name)` and `can_edit(name, data)`
+     (Unreal's `CanEditChange` from the `EditCondition`, read from the
+     object's fields or the class's defaults). What can't mean anything (a
+     unit on a text, an edit condition that isn't a bool field, a name that
+     isn't a field) is warned about when the class is registered. Details:
+     the tooltip over the field's name (greyed out too, as Unreal's), the
+     unit after each number (an array's too), the limits on what's dragged,
+     typed or pasted (a value outside them already in the level stays until
+     it's edited: `clamp_existing_to_range(false)`, as Unreal's `ClampMin`
+     only stops an edit; Reset to Default puts back the class's default),
+     an asset picker of the field's kind for a text or each text of an array,
+     and a field whose edit condition isn't met greyed out (name, value,
+     array rows; can be copied, not edited, pasted into or reset; an array
+     can still be unfolded) or, with `edit_condition_hides`, not shown. The
+     rule "a text field with `sound` in its name is a sound picker" is gone:
+     a text field is a text box unless its class says it names an asset. The
+     Apartment: every field of its classes has a tooltip; its sound fields
+     are `AssetKind::Sound`; numbers have units and limits (Door angle
+     0-180°, speeds in m/s, sizes in px, the flashlight's colour 0-1...);
+     `ScreenOptions`' `start_rebinding` (only used when the menu starts open)
+     hidden unless `start_open`. No Apartment field is greyed out: none of them
+     truly depends on a bool (`PlayerCharacter`'s `arm_length` is used whenever
+     V switches view, whatever `third_person` says about the start; it had a
+     condition in the first draft, dropped after review). Paste keeps numbers
+     within the limits on an array and each element too, and **+** / Insert
+     add a value within them; a whole number's limits are rounded inwards (a
+     least of 0.5 lets 1 through, not 0). With several objects selected, the
+     edit condition is checked on the main object only (Unreal's behaviour
+     with mixed values wasn't checked). The Apartment has no greyed-out field
+     now; the greyed path is covered by the editor's tests and shares its
+     code with the hidden one (`ScreenOptions`). Limits that can't be (a most
+     below the least, or not a number) are warned about and left out when the
+     class is registered, and `FieldInfo::range` is always one `f64::clamp`
+     takes, so they can't crash Details (second review). Where we
+     differ or weren't sure: the tooltips are written in `.tooltip(...)`, not
+     read from the `///` comment above the field yet (8b); no `UIMin` /
+     `UIMax` (a drag's range apart from the limits), `DisplayName`,
+     `Category` or an `EditCondition` that's an expression (`a && b`, `x >
+     2`), only one bool field or its opposite; a greyed-out field's reset arrow
+     isn't drawn (what Unreal 5.8 does there wasn't checked); the unit list is metric and
+     short (no cm, ft, lumens...); Unreal 5.8's exact look of a property
+     tooltip (it may add the property's name) wasn't checked. A class's text
+     box is only as wide as the column's other widgets (seen in
+     ScreenOptions, which has no wide widget; was so before 8a, not fixed).
+   - [ ] **8b, metadata from the code itself:** tooltips read from the `///`
+     comment above a field, as Unreal's header tool does (a C++ build step
+     for the game's headers; a derive for Rust classes, which reads the doc
+     comments), a Rust array's element kind said by that derive instead of
+     found by trial (7b), and maybe display names as Unreal's ("Signed By"
+     for `signed_by`, now "signed by").
 9. [ ] **"Show only modified"** filter and **favourites** (a star; favourites on top).
 - [x] Sections, name, sound picker, fields of game classes
 - [x] Material: texture, tint, tiling, glow
@@ -859,7 +927,9 @@ it, as far as we know it (where unsure, it says so):
 - [x] Lists in classes (arrays): add, remove, reorder entries (roadmap item 19
       part 7: 7a Tags, 7b class fields)
 - [ ] Fields greyed out when they don't apply (Unreal's edit conditions), tooltips
-      from the C++ comments
+      from the C++ comments (roadmap item 19 part 8: 8a done, metadata given in
+      code: tooltips, units, limits, edit conditions, asset kinds; 8b left,
+      tooltips read from the comments, Rust array kinds by a derive)
 - [ ] "Show only modified" filter, favourite settings on top (star)
 - [ ] Remember which sections are folded
 - [ ] A component list at the top, as Unreal's, once objects have components

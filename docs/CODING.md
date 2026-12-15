@@ -52,7 +52,10 @@ game's plugin, with the Rust syntax in the manual.)
        /// Degrees per second. Editable in Details.
        float speed = 90.0f;
 
-       static void fields(ps2::Fields<Spinner>& f) { f.add("speed", &Spinner::speed); }
+       // What Details shows: the field, its tooltip and unit (Unreal's UPROPERTY meta).
+       static void fields(ps2::Fields<Spinner>& f) {
+           f.add("speed", &Spinner::speed).tooltip("Degrees per second.").units(ps2::Unit::DegreesPerSecond);
+       }
 
        void on_tick(float dt) override {
            if (stopped) return;
@@ -221,13 +224,21 @@ plays each time, never the same twice in a row.
 - **Doors**: the sound fields of the `Door` class.
 - **Volumes** per group are in the **Sound** menu. Not saved with the level.
 
-In your own class, add a text field with `sound` in its name. Details then shows the
-list of sounds, so no file name ends up in code:
+In your own class, add a text field and say in the class's `fields` that it names
+a sound (Unreal: a `TSoftObjectPtr<USoundBase>`). Details then shows a sound
+picker, so no file name ends up in code:
 
 ```rust
 /// Sound file or folder.
 click_sound: String,
+
+// in impl Actor:
+fn fields(f: &mut Fields) {
+    f.field("click_sound").tooltip("Played on a click.").asset(AssetKind::Sound);
+}
 ```
+
+In C++: `f.add("click_sound", &Switch::click_sound).asset(ps2::AssetKind::Sound);`.
 
 ```rust
 ctx.sound().play(&self.click_sound);            // once, here (C++: sound.play(click_sound))

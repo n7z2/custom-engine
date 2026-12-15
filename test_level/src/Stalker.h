@@ -11,9 +11,12 @@ public:
     bool asleep = false;
 
     static void fields(ps2::Fields<Stalker>& f) {
-        f.add("speed", &Stalker::speed);
-        f.add("notice_distance", &Stalker::notice_distance);
-        f.add("asleep", &Stalker::asleep);
+        f.add("speed", &Stalker::speed).tooltip("How fast it walks.").units(ps2::Unit::MetresPerSecond).clamp_min(0);
+        f.add("notice_distance", &Stalker::notice_distance)
+            .tooltip("Notices the player within this distance.")
+            .units(ps2::Unit::Metres)
+            .clamp_min(0);
+        f.add("asleep", &Stalker::asleep).tooltip("Waits for the event \"wake\".");
     }
 
     void on_begin() override;

@@ -22,13 +22,17 @@ public:
     std::string locked_sound;
 
     static void fields(ps2::Fields<Door>& f) {
-        f.add("angle", &Door::angle);
-        f.add("speed", &Door::speed);
-        f.add("hinge", &Door::hinge);
-        f.add("locked", &Door::locked);
-        f.add("open_sound", &Door::open_sound);
-        f.add("close_sound", &Door::close_sound);
-        f.add("locked_sound", &Door::locked_sound);
+        f.add("angle", &Door::angle).tooltip("Degrees it opens.").units(ps2::Unit::Degrees).clamp_min(0).clamp_max(180);
+        f.add("speed", &Door::speed).tooltip("Degrees per second.").units(ps2::Unit::DegreesPerSecond).clamp_min(1);
+        f.add("hinge", &Door::hinge)
+            .tooltip("Where the hinge is, in metres to the side of the object's position.")
+            .units(ps2::Unit::Metres);
+        f.add("locked", &Door::locked).tooltip("Doesn't open for the player until it gets the event \"unlock\".");
+        f.add("open_sound", &Door::open_sound).tooltip("Played as it opens: a sound file or folder.").asset(ps2::AssetKind::Sound);
+        f.add("close_sound", &Door::close_sound).tooltip("Played as it shuts: a sound file or folder.").asset(ps2::AssetKind::Sound);
+        f.add("locked_sound", &Door::locked_sound)
+            .tooltip("Played when the player tries it while it's locked: a sound file or folder.")
+            .asset(ps2::AssetKind::Sound);
     }
 
     void on_begin() override;

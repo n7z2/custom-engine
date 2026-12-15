@@ -18,7 +18,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     array_field::{self, Array},
-    asset_picker::{asset_picker, Choice, Library},
+    asset_picker::{asset_picker, asset_picker_text, Choice, Library},
     colour_picker,
     object_picker::{object_picker, Candidate, ObjectChoice, PickerScene},
     content::ContentKind,
@@ -52,14 +52,19 @@ struct Files<'w> {
 }
 
 impl Files<'_> {
-    /// An asset picker (`asset_picker`) choosing out of `files`.
-    fn picker(&self, ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, kind: ContentKind, none: &str, commands: &mut Commands) {
-        let files = match kind {
+    /// The files of `kind` to choose from.
+    fn of_kind(&self, kind: ContentKind) -> &[String] {
+        match kind {
             ContentKind::Image => &self.textures,
             ContentKind::Video => &self.videos,
             ContentKind::Model => &self.models,
             _ => &self.sounds,
-        };
+        }
+    }
+
+    /// An asset picker (`asset_picker`) choosing out of `files`.
+    fn picker(&self, ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, kind: ContentKind, none: &str, commands: &mut Commands) {
+        let files = self.of_kind(kind);
         // A model always has a file.
         let required = kind == ContentKind::Model;
         asset_picker(ui, id, chosen, Choice { kind, none, files, required }, &self.library, commands);
@@ -67,6 +72,20 @@ impl Files<'_> {
 
     fn sound_picker(&self, ui: &mut egui::Ui, id: &str, sound: &mut String, commands: &mut Commands) -> bool {
         sound_picker(ui, id, sound, &self.sounds, &self.library, commands)
+    }
+
+    /// A picker for a class's text field naming a file of `assets/` of `kind`
+    /// (Unreal's `TSoftObjectPtr<USoundBase>`), "" for none. Gives true if it
+    /// changed.
+    fn class_asset_picker(&self, ui: &mut egui::Ui, id: &str, path: &mut String, kind: AssetKind, commands: &mut Commands) -> bool {
+        let kind = match kind {
+            AssetKind::Sound => return self.sound_picker(ui, id, path, commands),
+            AssetKind::Texture => ContentKind::Image,
+            AssetKind::Video => ContentKind::Video,
+            AssetKind::Model => ContentKind::Model,
+        };
+        let choice = Choice { kind, none: "None", files: self.of_kind(kind), required: false };
+        asset_picker_text(ui, &format!("{} {id}", kind.label().to_lowercase()), path, choice, &self.library, commands)
     }
 
     /// An object picker (`object_picker`) choosing out of `objects`, of `kind`.
@@ -1330,7 +1349,7 @@ impl Panel<'_, '_> {
                 let hint = "What game code finds it by (tags.has, world.all_with_tag). \
                             Item.Key matches Item.Key.Red too";
                 let of = egui::Id::new(entity);
-                let tags = Array { id: "tags", of, label: "Tags", hint, default: &[], new: String::new() };
+                let tags = Array { id: "tags", of, label: "Tags", hint, enabled: true, default: &[], new: String::new(), within: None };
                 array_field::array(ui, tags, &mut object.tags, |ui, id, tag| {
                     array_field::text(ui, id, tag, "None", None, |typed| clean_tag(typed).to_owned());
                 });
@@ -1689,9 +1708,11 @@ fn actor_changes(
 /// Class picker and the class's fields. Only fields that differ from the
 /// defaults are stored; the arrow resets one.
 ///
-/// Text fields with "sound" in their name get a list of the sounds in `assets/`.
-/// Fields that are arrays get `array_field`'s rows, their ids made with `of`
-/// (the object shown).
+/// What the class says about a field (`FieldInfo`, Unreal's `UPROPERTY` meta)
+/// gives its name's tooltip, its number's unit and limits, an asset picker for
+/// a text naming a file of `assets/`, and greys it out (or hides it) while its
+/// edit condition isn't met. Fields that are arrays get `array_field`'s rows,
+/// their ids made with `of` (the object shown).
 fn actor_settings(
     ui: &mut egui::Ui,
     classes: &ActorRegistry,
@@ -1734,11 +1755,19 @@ fn actor_settings(
     // reset arrows of the other fields stay on the panel.
     egui::Grid::new("actor_fields").num_columns(3).show(ui, |ui| {
         for (name, default) in &class.defaults {
+            let info = class.info(name);
+            // Unreal's EditCondition: greyed out, or with EditConditionHides
+            // not shown, while the field it names isn't on.
+            let enabled = class.can_edit(name, actor);
+            if !enabled && info.edit_condition_hides {
+                continue;
+            }
             let mut value = actor.fields.get(name).unwrap_or(default).clone();
             let shown_name = name.replace('_', " ");
+            let label = ClassLabel { of, name, text: &shown_name, info, enabled };
             if let Some(kind) = class.arrays.get(name) {
                 let object_class = class.objects.get(name).map_or("", String::as_str);
-                let field = ClassArray { of, name, label: &shown_name, kind: *kind, object_class };
+                let field = ClassArray { label, kind: *kind, object_class };
                 match class_array(ui, field, &value, default, files, commands) {
                     // Only what differs from the default is stored.
                     Some(value) if value == *default => drop(actor.fields.remove(name)),
@@ -1748,52 +1777,53 @@ fn actor_settings(
                 continue;
             }
             if let Some(object_class) = class.objects.get(name) {
-                class_object(ui, ClassObject { of, name, label: &shown_name, class: object_class }, actor, default, files, commands);
+                class_object(ui, ClassObject { label, class: object_class }, actor, default, files, commands);
                 continue;
             }
-            let label = ui.label(&shown_name);
-            // Its name drags a number, as on every row (`number_field`).
-            // No tooltip until fields have their C++ comments (item 19 part 8).
-            let changed = number_field::with_name_drag(ui, &label, &shown_name, "", |ui| match &mut value {
-                Value::Bool(b) => ui.checkbox(b, "").changed(),
-                Value::String(text) if name.contains("sound") => {
-                    files.sound_picker(ui, name, text, commands)
-                }
-                Value::String(text) => {
-                    ui.add(egui::TextEdit::singleline(text).desired_width(CLASS_TEXT_WIDTH)).changed()
-                }
-                Value::Number(number) => {
-                    // Keep whole numbers whole: the field may be an integer.
-                    // No unit yet: that's the field's metadata (item 19 part 8).
-                    let is_whole = matches!(default, Value::Number(Number::Integer(_)));
-                    let old = number.into_f64();
-                    let mut n = old;
-                    let any = f64::NEG_INFINITY..=f64::INFINITY;
-                    let field = number_field::number(ui, &mut n, if is_whole { 1.0 } else { 0.05 }, any, "");
-                    let field = if is_whole { field.fixed_decimals(0) } else { field };
-                    ui.add(field);
-                    *number = if is_whole {
-                        Number::Integer(n.round() as i64)
-                    } else {
-                        Number::new((n * 1000.0).round() / 1000.0)
-                    };
-                    // Dragged by its name too, so not the box's `changed`.
-                    n != old
-                }
-                _ => {
-                    ui.weak("set in code");
-                    false
-                }
+            let label = label.show(ui);
+            // Its name drags a number, as on every row (`number_field`), and
+            // shows the field's tooltip.
+            let changed = number_field::with_name_drag(ui, &label, &shown_name, &info.tooltip, |ui| {
+                greyed_unless(ui, enabled, |ui| match &mut value {
+                    Value::Bool(b) => ui.checkbox(b, "").changed(),
+                    Value::String(text) => match info.asset {
+                        Some(kind) => ui.push_id(of.with(name), |ui| files.class_asset_picker(ui, name, text, kind, commands)).inner,
+                        None => ui.add(egui::TextEdit::singleline(text).desired_width(CLASS_TEXT_WIDTH)).changed(),
+                    },
+                    Value::Number(number) => {
+                        // Keep whole numbers whole: the field may be an integer.
+                        let is_whole = matches!(default, Value::Number(Number::Integer(_)));
+                        let old = number.into_f64();
+                        let mut n = old;
+                        let whole = whole_range(info);
+                        let range = if is_whole { *whole.start() as f64..=*whole.end() as f64 } else { info.range() };
+                        let field = number_field::number(ui, &mut n, if is_whole { 1.0 } else { 0.05 }, range, unit_of(info));
+                        // A value outside the limits in the level stays as it is
+                        // until it's edited (Unreal's ClampMin only stops an edit).
+                        let field = field.clamp_existing_to_range(false);
+                        let field = if is_whole { field.fixed_decimals(0) } else { field };
+                        ui.add(field);
+                        if n != old {
+                            *number = class_number(n, is_whole);
+                        }
+                        // Dragged by its name too, so not the box's `changed`.
+                        n != old
+                    }
+                    _ => {
+                        ui.weak("set in code");
+                        false
+                    }
+                })
             });
             if changed {
                 actor.fields.insert(name.clone(), value);
             }
-            if actor.fields.contains_key(name) && ui.small_button("↺").on_hover_text("Reset to Default").clicked() {
+            if enabled && actor.fields.contains_key(name) && ui.small_button("↺").on_hover_text("Reset to Default").clicked() {
                 actor.fields.remove(name);
             }
             ui.end_row();
             let current = actor.fields.get(name).unwrap_or(default).clone();
-            match class_field_menu(ui, &shown_name, row_rect(ui, label.rect), &current, default) {
+            match class_field_menu(ui, &shown_name, row_rect(ui, label.rect), &current, default, enabled, info) {
                 // Only what differs from the default is stored.
                 Some(value) if value == *default => drop(actor.fields.remove(name)),
                 Some(value) => drop(actor.fields.insert(name.clone(), value)),
@@ -1803,17 +1833,98 @@ fn actor_settings(
     });
 }
 
-/// How wide a class's text field is, and each text of its arrays.
-const CLASS_TEXT_WIDTH: f32 = 130.0;
+/// A class's number as the level keeps it: a whole one whole, another to three
+/// decimals.
+fn class_number(n: f64, is_whole: bool) -> Number {
+    if is_whole {
+        Number::Integer(n.round() as i64)
+    } else {
+        Number::new((n * 1000.0).round() / 1000.0)
+    }
+}
 
-/// A class field naming another object, for [`class_object`].
-struct ClassObject<'a> {
+/// A number kept within a class field's limits (`ClampMin` / `ClampMax`).
+fn within_limits(n: f64, info: &FieldInfo) -> f64 {
+    // `range` is always one `clamp` takes (no NaN, the most not below the least).
+    let range = info.range();
+    n.clamp(*range.start(), *range.end())
+}
+
+/// The whole numbers within a class field's limits: the least rounded up, the
+/// most down (a least of 0.5 lets 1 through, not 0); all of them for none.
+fn whole_range(info: &FieldInfo) -> std::ops::RangeInclusive<i64> {
+    let range = info.range();
+    // Casts saturate: no limit is i64::MIN or i64::MAX.
+    let (least, most) = (range.start().ceil() as i64, range.end().floor() as i64);
+    least..=most.max(least)
+}
+
+/// A whole number kept within a class field's limits.
+fn whole_within_limits(n: i64, info: &FieldInfo) -> i64 {
+    let range = whole_range(info);
+    n.clamp(*range.start(), *range.end())
+}
+
+/// What's shown after a class field's numbers: its unit (Unreal's `Units`), as
+/// the engine's own fields show theirs (`" m"`, `"°"`), or nothing.
+fn unit_of(info: &FieldInfo) -> &'static str {
+    match info.units {
+        None => "",
+        Some(Unit::Metres) => " m",
+        Some(Unit::Degrees) => "°",
+        Some(Unit::Radians) => " rad",
+        Some(Unit::Seconds) => " s",
+        Some(Unit::Kilograms) => " kg",
+        Some(Unit::MetresPerSecond) => " m/s",
+        Some(Unit::DegreesPerSecond) => "°/s",
+        Some(Unit::Percent) => "%",
+        Some(Unit::Pixels) => " px",
+    }
+}
+
+/// Draws `add` greyed out unless `enabled` (a class field whose edit condition
+/// isn't met); where it's enabled, straight into `ui`, as any other row's value.
+fn greyed_unless<R>(ui: &mut egui::Ui, enabled: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if enabled {
+        add(ui)
+    } else {
+        ui.add_enabled_ui(false, add).inner
+    }
+}
+
+/// The name cell of a class field, and what's said about the field.
+#[derive(Clone, Copy)]
+struct ClassLabel<'a> {
     /// The object shown.
     of: egui::Id,
     /// The field's name, as saved.
     name: &'a str,
     /// As shown.
-    label: &'a str,
+    text: &'a str,
+    info: &'a FieldInfo,
+    /// Its edit condition is met (else greyed out).
+    enabled: bool,
+}
+
+impl ClassLabel<'_> {
+    /// The name, greyed out where it can't be edited, with the field's tooltip
+    /// (shown greyed out too, as Unreal's).
+    fn show(&self, ui: &mut egui::Ui) -> egui::Response {
+        let label = ui.add_enabled(self.enabled, egui::Label::new(self.text));
+        let hint = self.info.tooltip.as_str();
+        if hint.is_empty() {
+            return label;
+        }
+        label.on_hover_text(hint).on_disabled_hover_text(hint)
+    }
+}
+
+/// How wide a class's text field is, and each text of its arrays.
+const CLASS_TEXT_WIDTH: f32 = 130.0;
+
+/// A class field naming another object, for [`class_object`].
+struct ClassObject<'a> {
+    label: ClassLabel<'a>,
     /// The class the object must have, "" for any.
     class: &'a str,
 }
@@ -1824,44 +1935,40 @@ struct ClassObject<'a> {
 /// whose value is the object's name or none as TV > Camera's. The name is kept
 /// in `actor` only where it differs from the default.
 fn class_object(ui: &mut egui::Ui, field: ClassObject, actor: &mut ActorData, default: &Value, files: &Files, commands: &mut Commands) {
+    let ClassLabel { of, name, text, enabled, .. } = field.label;
     // As TV > Camera's: the name, or none for "".
     let chosen_in = |value: &Value| Option::<String>::from_value(value).flatten();
     let default_chosen = chosen_in(default);
     let store = |actor: &mut ActorData, chosen: Option<String>| {
         if chosen == default_chosen {
-            actor.fields.remove(field.name);
+            actor.fields.remove(name);
         } else {
-            actor.fields.insert(field.name.to_owned(), chosen.value());
+            actor.fields.insert(name.to_owned(), chosen.value());
         }
     };
-    let label = ui.label(field.label);
-    let mut chosen = chosen_in(actor.fields.get(field.name).unwrap_or(default));
+    let label = field.label.show(ui);
+    let mut chosen = chosen_in(actor.fields.get(name).unwrap_or(default));
     // Its id is the object's and the field's.
-    let id = class_array_id(field.name);
-    let changed = ui.push_id(field.of.with(field.name), |ui| files.class_object_picker(ui, &id, &mut chosen, field.class, commands)).inner;
+    let id = class_array_id(name);
+    let changed = greyed_unless(ui, enabled, |ui| ui.push_id(of.with(name), |ui| files.class_object_picker(ui, &id, &mut chosen, field.class, commands)).inner);
     if changed {
         store(actor, chosen);
     }
-    if actor.fields.contains_key(field.name) && ui.small_button("↺").on_hover_text("Reset to Default").clicked() {
-        actor.fields.remove(field.name);
+    if enabled && actor.fields.contains_key(name) && ui.small_button("↺").on_hover_text("Reset to Default").clicked() {
+        actor.fields.remove(name);
     }
     ui.end_row();
     // Copied and pasted as TV > Camera's: `Some("…")` or `None`.
-    let current = chosen_in(actor.fields.get(field.name).unwrap_or(default));
+    let current = chosen_in(actor.fields.get(name).unwrap_or(default));
     let rect = row_rect(ui, label.rect);
-    if let Some(pasted) = property_menu::row(ui, field.label, rect, &current, Some(&default_chosen.clone()), true) {
+    if let Some(pasted) = property_menu::row(ui, text, rect, &current, Some(&default_chosen.clone()), enabled) {
         store(actor, pasted);
     }
 }
 
 /// A class field that's an array, for [`class_array`].
 struct ClassArray<'a> {
-    /// The object shown.
-    of: egui::Id,
-    /// The field's name, as saved.
-    name: &'a str,
-    /// As shown.
-    label: &'a str,
+    label: ClassLabel<'a>,
     /// Its elements' kind.
     kind: FieldKind,
     /// For an array of objects, the class they must have ("" for any).
@@ -1876,40 +1983,50 @@ fn class_array_id(name: &str) -> String {
 
 /// A class field that's an array (`Vec<T>` in Rust, `std::vector<T>` in C++;
 /// Unreal's `TArray`), as Details > Tags: `array_field`'s rows, each element a
-/// box of the field's kind (a number box, a whole number's, a check box, a text
-/// box or, in a field with "sound" in its name, a sound picker; an object
-/// picker for an array of objects). Gives the new array if it changed.
+/// box of the field's kind (a number box with the field's unit and limits, a
+/// whole number's, a check box, a text box or, for texts naming an asset, an
+/// asset picker of its kind; an object picker for an array of objects). Gives
+/// the new array if it changed.
 fn class_array(ui: &mut egui::Ui, field: ClassArray, value: &Value, default: &Value, files: &Files, commands: &mut Commands) -> Option<Value> {
-    let id = class_array_id(field.name);
-    fn row<'a, T>(id: &'a str, field: &ClassArray<'a>, new: T) -> Array<'a, T> {
-        Array { id, of: field.of, label: field.label, hint: "", default: &[], new }
+    let ClassLabel { name, info, .. } = field.label;
+    let id = class_array_id(name);
+    fn row<'a, T>(id: &'a str, label: ClassLabel<'a>, new: T) -> Array<'a, T> {
+        let ClassLabel { of, text, info, enabled, .. } = label;
+        Array { id, of, label: text, hint: &info.tooltip, enabled, default: &[], new, within: None }
     }
-    let any = f64::NEG_INFINITY..=f64::INFINITY;
+    let (range, unit) = (info.range(), unit_of(info));
+    // Pasted numbers kept within the field's limits, as what's dragged or typed.
+    let float_within = |n: f64| within_limits(n, info);
+    let whole_within = |n: i64| whole_within_limits(n, info);
     match field.kind {
-        FieldKind::Float => typed_array(ui, row(&id, &field, 0.0), value, default, |ui, _, n: &mut f64| {
+        FieldKind::Float => typed_array(ui, Array { within: Some(&float_within), ..row(&id, field.label, float_within(0.0)) }, value, default, |ui, _, n: &mut f64| {
             let old = *n;
-            ui.add(number_field::number(ui, n, 0.05, any.clone(), ""));
+            ui.add(number_field::number(ui, n, 0.05, range.clone(), unit).clamp_existing_to_range(false));
             if *n != old {
                 // As a class's number field keeps it.
                 *n = (*n * 1000.0).round() / 1000.0;
             }
         }),
-        FieldKind::Int => typed_array(ui, row(&id, &field, 0_i64), value, default, |ui, _, n: &mut i64| {
-            ui.add(number_field::number(ui, n, 1.0, i64::MIN..=i64::MAX, "").fixed_decimals(0));
+        FieldKind::Int => typed_array(ui, Array { within: Some(&whole_within), ..row(&id, field.label, whole_within(0)) }, value, default, |ui, _, n: &mut i64| {
+            // (No limit: as far as a whole number goes.)
+            let whole = whole_range(info);
+            ui.add(number_field::number(ui, n, 1.0, whole, unit).clamp_existing_to_range(false).fixed_decimals(0));
         }),
-        FieldKind::Bool => typed_array(ui, row(&id, &field, false), value, default, |ui, _, on: &mut bool| drop(ui.checkbox(on, ""))),
-        FieldKind::Text if field.name.contains("sound") => typed_array(ui, row(&id, &field, String::new()), value, default, |ui, id, sound: &mut String| {
-            files.sound_picker(ui, &format!("{} {:?}", field.name, id), sound, commands);
-        }),
-        FieldKind::Text => typed_array(ui, row(&id, &field, String::new()), value, default, |ui, id, text: &mut String| {
-            // As wide as a class's text field: the grid's third column (the
-            // other fields' reset arrows) stays on the panel.
-            array_field::text(ui, id, text, "", Some(CLASS_TEXT_WIDTH), str::to_owned);
-        }),
+        FieldKind::Bool => typed_array(ui, row(&id, field.label, false), value, default, |ui, _, on: &mut bool| drop(ui.checkbox(on, ""))),
+        FieldKind::Text => match info.asset {
+            Some(kind) => typed_array(ui, row(&id, field.label, String::new()), value, default, |ui, id, path: &mut String| {
+                files.class_asset_picker(ui, &format!("{name} {id:?}"), path, kind, commands);
+            }),
+            None => typed_array(ui, row(&id, field.label, String::new()), value, default, |ui, id, text: &mut String| {
+                // As wide as a class's text field: the grid's third column (the
+                // other fields' reset arrows) stays on the panel.
+                array_field::text(ui, id, text, "", Some(CLASS_TEXT_WIDTH), str::to_owned);
+            }),
+        },
         // Unreal's TArray<TObjectPtr<AActor>>: an object picker per element,
         // each its own (its eyedropper picks for that element).
-        FieldKind::Object => typed_array(ui, row(&id, &field, None), value, default, |ui, id, chosen: &mut Option<String>| {
-            files.class_object_picker(ui, &format!("{} {id:?}", class_array_id(field.name)), chosen, field.object_class, commands);
+        FieldKind::Object => typed_array(ui, row(&id, field.label, None), value, default, |ui, id, chosen: &mut Option<String>| {
+            files.class_object_picker(ui, &format!("{} {id:?}", class_array_id(name)), chosen, field.object_class, commands);
         }),
     }
 }
@@ -2012,18 +2129,25 @@ impl ElementValue for Option<String> {
 
 /// The right-click menu of a class field, with the field's own kind of value:
 /// words, a check box, a whole number (as the field may be an integer) or a
-/// number. Other kinds ("set in code") can only be copied.
-fn class_field_menu(ui: &egui::Ui, label: &str, rect: egui::Rect, current: &Value, default: &Value) -> Option<Value> {
+/// number, a pasted number kept within the field's limits. Other kinds ("set in
+/// code"), and a field greyed out by its edit condition (not `enabled`), can
+/// only be copied.
+fn class_field_menu(ui: &egui::Ui, label: &str, rect: egui::Rect, current: &Value, default: &Value, enabled: bool, info: &FieldInfo) -> Option<Value> {
     match (current, default) {
-        (Value::Bool(v), Value::Bool(d)) => property_menu::row(ui, label, rect, v, Some(d), true).map(Value::Bool),
-        (Value::String(v), Value::String(d)) => property_menu::row(ui, label, rect, v, Some(d), true).map(Value::String),
+        (Value::Bool(v), Value::Bool(d)) => property_menu::row(ui, label, rect, v, Some(d), enabled).map(Value::Bool),
+        (Value::String(v), Value::String(d)) => property_menu::row(ui, label, rect, v, Some(d), enabled).map(Value::String),
         (Value::Number(v), Value::Number(Number::Integer(d))) => {
             let v = v.into_f64().round() as i64;
-            property_menu::row(ui, label, rect, &v, Some(d), true).map(|v| Value::Number(Number::Integer(v)))
+            let pasted = property_menu::row(ui, label, rect, &v, Some(d), enabled)?;
+            // Reset to Default puts back the class's default as it is.
+            let pasted = if pasted == *d { pasted } else { whole_within_limits(pasted, info) };
+            Some(Value::Number(Number::Integer(pasted)))
         }
         (Value::Number(v), Value::Number(d)) => {
             let (v, d) = (v.into_f64(), d.into_f64());
-            property_menu::row(ui, label, rect, &v, Some(&d), true).map(|v| Value::Number(Number::new(v)))
+            let pasted = property_menu::row(ui, label, rect, &v, Some(&d), enabled)?;
+            let pasted = if pasted == d { pasted } else { within_limits(pasted, info) };
+            Some(Value::Number(Number::new(pasted)))
         }
         _ => property_menu::row(ui, label, rect, current, Some(default), false),
     }
@@ -2762,6 +2886,151 @@ mod tests {
         assert!(!fields(world, main).contains_key("names") && !fields(world, other).contains_key("names"));
     }
 
+    /// A class that says more about its fields (Unreal's `UPROPERTY` meta).
+    #[derive(Component, Default, serde::Deserialize, Serialize)]
+    #[serde(default)]
+    struct Lamp {
+        lit: bool,
+        range: f32,
+        steps: i32,
+        hum_sound: String,
+        picture: String,
+        note: String,
+        delays: Vec<f32>,
+        level: i32,
+        counts: Vec<i32>,
+    }
+    impl Actor for Lamp {
+        fn fields(f: &mut Fields) {
+            f.field("lit").tooltip("On as play starts.");
+            f.field("range").tooltip("How far it lights.").units(Unit::Metres).clamp_min(0.0).clamp_max(20.0).edit_condition("lit");
+            f.field("steps").edit_condition("!lit").edit_condition_hides();
+            f.field("hum_sound").asset(AssetKind::Sound);
+            f.field("picture").asset(AssetKind::Texture);
+            f.field("delays").units(Unit::Seconds).clamp_min(0.0).edit_condition("lit");
+            f.field("level").clamp_min(0.5).clamp_max(9.7);
+            f.field("counts").clamp_min(0.5).clamp_max(10.0);
+        }
+    }
+
+    #[test]
+    fn limits_that_cant_be_never_panic() {
+        // As a class could hand them over before its check: a most below the
+        // least, limits that aren't numbers.
+        let reversed = FieldInfo { clamp_min: Some(5.0), clamp_max: Some(1.0), ..FieldInfo::NONE };
+        let nan = FieldInfo { clamp_min: Some(f64::NAN), clamp_max: Some(f64::NAN), ..FieldInfo::NONE };
+        assert_eq!((within_limits(0.0, &reversed), within_limits(9.0, &reversed)), (5.0, 5.0));
+        assert_eq!(within_limits(-3.0, &nan), -3.0, "no limits");
+        assert_eq!(whole_range(&reversed), 5..=5);
+        assert_eq!(whole_range(&nan), i64::MIN..=i64::MAX);
+        assert_eq!(whole_within_limits(0, &nan), 0);
+    }
+
+    #[test]
+    fn class_fields_show_their_tooltips_units_limits_conditions_and_assets() {
+        use property_menu::Action::Paste;
+        use std::cell::RefCell;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_actor::<Lamp>();
+        let classes = app.world().resource::<ActorRegistry>();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let files = Files::default();
+        let lamp = |fields: &[(&str, &str)]| {
+            let mut actor = ActorData::new("Lamp");
+            fields.iter().for_each(|(name, value)| actor.set(name, value).unwrap());
+            RefCell::new(cube().with_actor(actor))
+        };
+        let shown = |object: &RefCell<LevelObjectData>, clipboard: &str, input: egui::RawInput| {
+            let draw = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut object.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
+            panel_frame_input(&ctx, clipboard, input, &files, draw)
+        };
+        let fields = |object: &RefCell<LevelObjectData>| object.borrow().actor.clone().unwrap().fields;
+        let texts = |object: &RefCell<LevelObjectData>| {
+            shown(object, "", default());
+            shown(object, "", default()).2
+        };
+        let has = |texts: &[(String, egui::Rect)], text: &str| texts.iter().any(|(t, _)| t == text);
+
+        // Off: range and delays greyed out, steps shown; units after the numbers.
+        let off = lamp(&[]);
+        let seen = texts(&off);
+        assert!(has(&seen, "range") && has(&seen, "0.0 m") && has(&seen, "steps"), "{seen:?}");
+        // The sound and the picture are asset pickers ("None" chosen), the note a text box.
+        assert_eq!(seen.iter().filter(|(t, _)| t == "None").count(), 2, "{seen:?}");
+        // Greyed out: Paste into it does nothing.
+        let range = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut off.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
+        on_menu(&ctx, &files, ("range", false), Paste, "5.0", range);
+        assert!(!fields(&off).contains_key("range"), "greyed out");
+        // Its tooltip, over its name.
+        let at = seen.iter().find(|(t, _)| t == "range").unwrap().1.center();
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let hover = || egui::RawInput { events: vec![egui::Event::PointerMoved(at)], ..default() };
+        shown(&off, "", hover());
+        let (_, _, hovered) = shown(&off, "", hover());
+        assert!(has(&hovered, "How far it lights."), "the tooltip shows over a greyed-out name too");
+
+        // On: range can be edited, kept within its limits; steps hidden.
+        let on = lamp(&[("lit", "true")]);
+        let seen = texts(&on);
+        assert!(!has(&seen, "steps"), "hidden while lit (EditConditionHides)");
+        let range = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut on.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
+        on_menu(&ctx, &files, ("range", false), Paste, "50", range);
+        assert_eq!(fields(&on)["range"], Value::Number(Number::new(20.0)), "at most 20");
+        on_menu(&ctx, &files, ("range", false), Paste, "-3", range);
+        assert!(!fields(&on).contains_key("range"), "at least 0: the default, so not stored");
+        // A value outside the limits in the level stays until it's edited.
+        let far = lamp(&[("lit", "true"), ("range", "35.0")]);
+        texts(&far);
+        assert_eq!(fields(&far)["range"], Value::Number(Number::new(35.0)));
+        // An array's numbers have the field's unit.
+        let listed = lamp(&[("lit", "true"), ("delays", "[0.5]")]);
+        assert!(has(&texts(&listed), "0.5 s"));
+
+        // Pasted numbers of arrays are kept within the limits too, on the
+        // array and on an element.
+        let lists = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut listed.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
+        let seq = |text: &str| ron::from_str::<Value>(text).unwrap();
+        on_menu(&ctx, &files, ("delays", false), Paste, "[-5, 50]", lists);
+        assert_eq!(fields(&listed)["delays"], seq("[0.0, 50.0]"));
+        on_menu(&ctx, &files, ("Index [ 1 ]", false), Paste, "-3", lists);
+        assert_eq!(fields(&listed)["delays"], seq("[0.0, 0.0]"));
+        // Whole numbers: the least rounded up, the most down.
+        on_menu(&ctx, &files, ("counts", false), Paste, "[0, 20, 4]", lists);
+        assert_eq!(fields(&listed)["counts"], seq("[1, 10, 4]"));
+        // (Not 0: that's the default, which Reset to Default puts back as it is.)
+        on_menu(&ctx, &files, ("level", false), Paste, "-2", lists);
+        assert_eq!(fields(&listed)["level"], seq("1"), "0.5 lets 1 through, not 0");
+        on_menu(&ctx, &files, ("level", false), Paste, "12", lists);
+        assert_eq!(fields(&listed)["level"], seq("9"));
+
+        // + adds a value within the limits (and the click lands, as below).
+        let click = |object: &RefCell<LevelObjectData>, at: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: default() };
+            shown(object, "", egui::RawInput { events: vec![egui::Event::PointerMoved(at), button(true)], ..default() });
+            shown(object, "", egui::RawInput { events: vec![button(false)], ..default() });
+            texts(object);
+        };
+        let counts = array_field::array_id("class.counts", egui::Id::new(Entity::PLACEHOLDER));
+        click(&listed, ctx.read_response(counts.with("add")).expect("its + button").rect.center());
+        assert_eq!(fields(&listed)["counts"], seq("[1, 10, 4, 1]"));
+
+        // A greyed-out array: no Paste on it or its elements, no +, no Insert.
+        let greyed = lamp(&[("delays", "[0.5]")]);
+        let draw = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut greyed.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
+        texts(&greyed);
+        on_menu(&ctx, &files, ("delays", false), Paste, "[2.0]", draw);
+        on_menu(&ctx, &files, ("Index [ 0 ]", false), Paste, "2.0", draw);
+        assert_eq!(fields(&greyed)["delays"], seq("[0.5]"));
+        let array = array_field::array_id("class.delays", egui::Id::new(Entity::PLACEHOLDER));
+        click(&greyed, ctx.read_response(array.with("add")).expect("its + button").rect.center());
+        assert_eq!(fields(&greyed)["delays"], seq("[0.5]"), "+ greyed out");
+        array_field::open_element_menu_of(&ctx, "class.delays", 0);
+        texts(&greyed);
+        let dropdown = array.with(("element", 0usize)).with("element dropdown");
+        assert!(!ctx.memory(|m| m.is_popup_open(dropdown)), "no Insert / Delete / Duplicate");
+    }
+
     /// A class another one's fields may want: only one of these.
     #[derive(Component, Default, serde::Deserialize, Serialize)]
     #[serde(default)]
@@ -3166,7 +3435,7 @@ mod tests {
                     property_menu::start_frame(ctx, || Some(clipboard.to_owned()));
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(300.0, 20.0));
-                        result = class_field_menu(ui, "hinge", rect, &current, &default);
+                        result = class_field_menu(ui, "hinge", rect, &current, &default, true, &FieldInfo::NONE);
                     });
                     property_menu::end_frame(ctx);
                 });

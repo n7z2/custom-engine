@@ -20,6 +20,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <exception>
 #include <functional>
 #include <map>
@@ -1433,19 +1434,106 @@ protected:
 
 // --- Fields the editor shows -------------------------------------------------
 
+/// The unit of a number field, shown after its number in Details (`4.5 m`);
+/// other units of its kind can be typed in (`50 cm`). Unreal: the Units
+/// metadata (EUnit).
+enum class Unit : uint32_t {
+    None = PS2_UNIT_NONE,
+    Metres = PS2_UNIT_METRES,
+    Degrees = PS2_UNIT_DEGREES,
+    Radians = PS2_UNIT_RADIANS,
+    Seconds = PS2_UNIT_SECONDS,
+    Kilograms = PS2_UNIT_KILOGRAMS,
+    MetresPerSecond = PS2_UNIT_METRES_PER_SECOND,
+    DegreesPerSecond = PS2_UNIT_DEGREES_PER_SECOND,
+    Percent = PS2_UNIT_PERCENT,
+    Pixels = PS2_UNIT_PIXELS,
+};
+
+/// What kind of file of assets/ a text field names: Details shows an asset
+/// picker over those files. Unreal: a TSoftObjectPtr<USoundBase> property.
+enum class AssetKind : uint32_t {
+    None = PS2_ASSET_NONE,
+    /// A sound file, or a folder of them (a random one plays each time).
+    Sound = PS2_ASSET_SOUND,
+    Texture = PS2_ASSET_TEXTURE,
+    Video = PS2_ASSET_VIDEO,
+    Model = PS2_ASSET_MODEL,
+};
+
+/// What Details shows about a field besides its value, given by f.add(...) in a
+/// class's `fields`; its setters chain:
+///     f.add("range", &Lamp::range).tooltip("How far it lights.").units(ps2::Unit::Metres).clamp_min(0);
+/// Unreal: the meta of a UPROPERTY. Texts given here (a tooltip, an edit
+/// condition) must be string literals, as a field's name: the engine keeps them.
+class FieldInfo {
+public:
+    /// Shown when the mouse is over the field's name. Unreal: ToolTip.
+    FieldInfo& tooltip(const char* text) {
+        c_.tooltip = text;
+        return *this;
+    }
+    /// Shown after its number (or each number of an array). Unreal: Units.
+    FieldInfo& units(Unit unit) {
+        c_.units = static_cast<uint32_t>(unit);
+        return *this;
+    }
+    /// The least it can be set to in Details. Unreal: ClampMin.
+    FieldInfo& clamp_min(double least) {
+        c_.clamp_min = least;
+        c_.flags |= PS2_FIELD_CLAMP_MIN;
+        return *this;
+    }
+    /// The most it can be set to in Details. Unreal: ClampMax.
+    FieldInfo& clamp_max(double most) {
+        c_.clamp_max = most;
+        c_.flags |= PS2_FIELD_CLAMP_MAX;
+        return *this;
+    }
+    /// Greyed out in Details unless the class's bool field `field` is true
+    /// ("!field": false). Unreal: EditCondition.
+    FieldInfo& edit_condition(const char* field) {
+        c_.edit_condition = field;
+        return *this;
+    }
+    /// Hidden, not greyed out, while its edit condition isn't met. Unreal:
+    /// EditConditionHides.
+    FieldInfo& edit_condition_hides() {
+        c_.flags |= PS2_FIELD_EDIT_CONDITION_HIDES;
+        return *this;
+    }
+    /// A text (or an array of texts) naming a file of assets/ of this kind:
+    /// Details shows an asset picker. Unreal: a TSoftObjectPtr<USoundBase>.
+    FieldInfo& asset(AssetKind kind) {
+        c_.asset = static_cast<uint32_t>(kind);
+        return *this;
+    }
+
+    /// As the engine reads it.
+    const Ps2Field& c() const { return c_; }
+
+private:
+    template <class>
+    friend class Fields;
+    Ps2Field c_{};
+};
+
 template <class T>
 class Fields {
 public:
-    void add(const char* name, float T::*m) { push(name, PS2_FLOAT).f = m; }
-    void add(const char* name, int T::*m) { push(name, PS2_INT).i = m; }
-    void add(const char* name, bool T::*m) { push(name, PS2_BOOL).b = m; }
-    void add(const char* name, std::string T::*m) { push(name, PS2_TEXT).s = m; }
+    FieldInfo& add(const char* name, float T::*m) { push(name, PS2_FLOAT).f = m; return last(); }
+    FieldInfo& add(const char* name, int T::*m) { push(name, PS2_INT).i = m; return last(); }
+    FieldInfo& add(const char* name, bool T::*m) { push(name, PS2_BOOL).b = m; return last(); }
+    FieldInfo& add(const char* name, std::string T::*m) { push(name, PS2_TEXT).s = m; return last(); }
     /// Arrays, shown in Details with a row per element. Unreal: a
     /// UPROPERTY TArray<float>, TArray<int32>, TArray<bool>, TArray<FString>.
-    void add(const char* name, std::vector<float> T::*m) { push(name, PS2_ARRAY | PS2_FLOAT).fs = m; }
-    void add(const char* name, std::vector<int> T::*m) { push(name, PS2_ARRAY | PS2_INT).is = m; }
-    void add(const char* name, std::vector<bool> T::*m) { push(name, PS2_ARRAY | PS2_BOOL).bs = m; }
-    void add(const char* name, std::vector<std::string> T::*m) { push(name, PS2_ARRAY | PS2_TEXT).ss = m; }
+    FieldInfo& add(const char* name, std::vector<float> T::*m) { push(name, PS2_ARRAY | PS2_FLOAT).fs = m; return last(); }
+    FieldInfo& add(const char* name, std::vector<int> T::*m) { push(name, PS2_ARRAY | PS2_INT).is = m; return last(); }
+    FieldInfo& add(const char* name, std::vector<bool> T::*m) { push(name, PS2_ARRAY | PS2_BOOL).bs = m; return last(); }
+    FieldInfo& add(const char* name, std::vector<std::string> T::*m) {
+        push(name, PS2_ARRAY | PS2_TEXT).ss = m;
+        return last();
+    }
     /// Another object of the level, chosen in Details with an object picker
     /// (only objects whose class is `of_class`, if given) and saved by its name.
     /// When the actor is created the field is that object, or none (false) if
@@ -1453,23 +1541,23 @@ public:
     /// TObjectPtr<AActor>, or TObjectPtr<ADoor> for f.add("door", &Keypad::door, "Door").
     /// `of_class`, like `name`, must be a string literal (or live as long as the
     /// program): the engine keeps the pointer.
-    void add(const char* name, Entity T::*m, const char* of_class = nullptr) {
+    FieldInfo& add(const char* name, Entity T::*m, const char* of_class = nullptr) {
         Member& member = push(name, PS2_OBJECT);
         member.e = m;
-        member.object_class = of_class;
+        member.info.c_.object_class = of_class;
+        return member.info;
     }
     /// An array of them. Unreal: a UPROPERTY TArray<TObjectPtr<AActor>>.
-    void add(const char* name, std::vector<Entity> T::*m, const char* of_class = nullptr) {
+    FieldInfo& add(const char* name, std::vector<Entity> T::*m, const char* of_class = nullptr) {
         Member& member = push(name, PS2_ARRAY | PS2_OBJECT);
         member.es = m;
-        member.object_class = of_class;
+        member.info.c_.object_class = of_class;
+        return member.info;
     }
 
     struct Member {
-        const char* name;
-        uint32_t kind;
-        /// For an object: the class it must have, or null for any.
-        const char* object_class = nullptr;
+        /// Its name, kind and what Details shows about it, as the engine reads them.
+        FieldInfo info;
         float T::*f = nullptr;
         int T::*i = nullptr;
         bool T::*b = nullptr;
@@ -1480,15 +1568,21 @@ public:
         std::vector<std::string> T::*ss = nullptr;
         Entity T::*e = nullptr;
         std::vector<Entity> T::*es = nullptr;
+        uint32_t kind() const { return info.c().kind; }
     };
-    const std::vector<Member>& list() const { return list_; }
+    /// A deque, so the FieldInfo an add gave stays where it is after the next add.
+    const std::deque<Member>& list() const { return list_; }
 
 private:
     Member& push(const char* name, uint32_t kind) {
-        list_.push_back(Member{name, kind});
-        return list_.back();
+        list_.emplace_back();
+        Member& member = list_.back();
+        member.info.c_.name = name;
+        member.info.c_.kind = kind;
+        return member;
     }
-    std::vector<Member> list_;
+    FieldInfo& last() { return list_.back().info; }
+    std::deque<Member> list_;
 };
 
 namespace detail {
@@ -1528,7 +1622,7 @@ struct Class {
     static const std::vector<Ps2Field>& c_fields() {
         static const std::vector<Ps2Field> list = [] {
             std::vector<Ps2Field> list;
-            for (auto& m : fields().list()) list.push_back({m.name, m.kind, m.object_class});
+            for (auto& m : fields().list()) list.push_back(m.info.c());
             return list;
         }();
         return list;
@@ -1560,7 +1654,7 @@ struct Class {
     static void get_field(void* o, uint32_t i, Ps2Value* out) {
         auto& m = fields().list().at(i);
         T& t = self(o);
-        switch (m.kind) {
+        switch (m.kind()) {
             case PS2_FLOAT: out->number = t.*m.f; break;
             case PS2_INT: out->number = t.*m.i; break;
             case PS2_BOOL: out->boolean = t.*m.b; break;
@@ -1584,7 +1678,7 @@ struct Class {
         auto boolean = [](const Ps2Value& x) { return x.boolean; };
         auto text = [](const Ps2Value& x) { return std::string(x.text ? x.text : ""); };
         auto object = [](const Ps2Value& x) { return Entity(x.entity); };
-        switch (m.kind) {
+        switch (m.kind()) {
             case PS2_FLOAT: t.*m.f = number(*v); break;
             case PS2_INT: t.*m.i = whole(*v); break;
             case PS2_BOOL: t.*m.b = boolean(*v); break;

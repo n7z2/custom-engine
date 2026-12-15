@@ -13,9 +13,9 @@ public:
     std::string signed_by;
 
     static void fields(ps2::Fields<Notice>& f) {
-        f.add("title", &Notice::title);
-        f.add("lines", &Notice::lines);
-        f.add("signed_by", &Notice::signed_by);
+        f.add("title", &Notice::title).tooltip("In red, over a line.");
+        f.add("lines", &Notice::lines).tooltip("A row each; an empty one for a gap.");
+        f.add("signed_by", &Notice::signed_by).tooltip("At the bottom right.");
     }
 
     void on_begin() override;

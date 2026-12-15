@@ -51,14 +51,15 @@ does.
 
 Every field that isn't `#[serde(skip)]` is shown in **Details > Actor class** and
 saved in the level where it differs from the class's default. What Details shows
-depends on its type:
+depends on its type, and on what the class says about it in `fields` (a tooltip,
+a unit, limits, an edit condition, an asset kind: [Field settings](#field-settings)):
 
 | Rust field | C++ field | In Details |
 |---|---|---|
 | `f32` | `float` | a number box |
 | `i32` | `int` | a number box, whole numbers |
 | `bool` | `bool` | a check box |
-| `String` | `std::string` | a text box; with `sound` in its name, a sound picker |
+| `String` | `std::string` | a text box; an asset picker if the class says it names a sound, texture, video or model (see [Field settings](#field-settings)) |
 | `ObjectRef`, `ObjectRef<Door>` | `ps2::Entity`, added with `f.add("door", &Keypad::door, "Door")` | an object picker: the level's objects (only Doors), Use Selected, Select Actor in the Level and the eyedropper; see [Objects](#objects) |
 | `Vec<f32>`, `Vec<i32>`, `Vec<bool>`, `Vec<String>`, `Vec<ObjectRef>` | `std::vector<float>`, `std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>`, `std::vector<ps2::Entity>` | an array: **N Array elements** with **+** and a bin, a row per element (**Index [ 0 ]**...) of the kind above, each with Insert / Delete / Duplicate and a handle to drag it |
 | anything else (`Vec3`, a struct) | none | "set in code": saved, not edited |
@@ -73,7 +74,9 @@ A field that's a list of numbers, whole numbers, true / false or texts. Details
 knows what its elements are even when the default is empty (an empty
 `Vec<f32>` gets number boxes), and the level saves it as a list (`"delays":
 [0.5, 2.0]`). Empty and repeated elements are kept as they are. A `Vec<String>`
-with `sound` in its name is a list of sound pickers. A list of anything else
+the class says names sounds (`f.field("wail_sounds").asset(AssetKind::Sound)`, see
+[Field settings](#field-settings)) is a list of sound pickers; the field's unit
+and limits are each number's. A list of anything else
 (`Vec<Vec3>`, `Vec<(f32, f32)>`) is "set in code".
 
 **Example**
@@ -84,6 +87,13 @@ pub struct Siren {
     /// Seconds between wails, one after the other.
     delays: Vec<f32>,
     wail_sounds: Vec<String>,
+}
+
+impl Actor for Siren {
+    fn fields(f: &mut Fields) {
+        f.field("delays").units(Unit::Seconds).clamp_min(0.0);
+        f.field("wail_sounds").asset(AssetKind::Sound);
+    }
 }
 ```
 The Apartment's `Notice` (C++) has its `lines` as such an array.
@@ -153,6 +163,84 @@ The Apartment's `Keypad` (C++) names its door this way, and `EventZone` its targ
 **Unity:** a serialized `public GameObject door;` (or `public Door door;`) ·
 **Unreal:** `UPROPERTY(EditAnywhere) TObjectPtr<AActor>` (`TObjectPtr<ADoor>`), and
 `TArray<TObjectPtr<AActor>>`
+
+### Field settings
+
+**Syntax**
+```rust
+fn fields(f: &mut Fields)                      // in impl Actor; C++: static void fields(ps2::Fields<T>& f)
+f.field("name") -> &mut FieldInfo              // C++: f.add("name", &T::member) gives a ps2::FieldInfo&
+    .tooltip("text")                           // shown over the field's name
+    .units(Unit::Metres)                       // after its number: Metres, Degrees, Radians, Seconds,
+                                               // Kilograms, MetresPerSecond, DegreesPerSecond, Percent, Pixels
+    .clamp_min(0.0).clamp_max(20.0)            // the least and most Details sets it to
+    .edit_condition("on")                      // greyed out unless the bool field `on` is true ("!on": false)
+    .edit_condition_hides()                    // hidden instead of greyed out
+    .asset(AssetKind::Sound)                   // a text naming a Sound, Texture, Video or Model file: an asset picker
+```
+What Details shows about a field besides its value, as Unreal's `UPROPERTY`
+metadata. Each setter gives the field's settings back, so they chain, and a field
+can be named again to add more. None of them changes what the class holds:
+
+- **tooltip**: shown when the mouse is over the field's name in Details, greyed
+  out or not. Unreal: `ToolTip` (Unreal also takes the `///` comment above the
+  field; ours doesn't read comments yet).
+- **units**: shown after the number (`4.5 m`), or each number of an array; other
+  units of its kind can be typed (`50 cm`, `1 min`). Values stay in the engine's
+  units (metres, degrees or radians, seconds). Unreal: `Units`.
+- **clamp_min / clamp_max**: what's dragged, typed or pasted in Details stops
+  there (an array's numbers too, and **+** adds one within them); a whole
+  number's limits are rounded inwards (`clamp_min(0.5)` lets 1 through, not 0). A value outside them already in the level, or set by game code, stays
+  as it is until it's edited. Reset to Default puts back the class's default.
+  Unreal: `ClampMin`, `ClampMax`.
+- **edit_condition**: the field is greyed out (shown, copied, not edited or
+  pasted into) while another `bool` field of the class is off (`"!name"`: on);
+  **edit_condition_hides** hides it instead. It's only about Details: game code
+  can still set the field. Unreal:
+  `EditCondition`, `EditConditionHides`.
+- **asset**: a `String` (or `Vec<String>`) naming a file of `assets/`: Details
+  shows an asset picker over the files of that kind, with thumbnails, Use
+  Selected and Browse (a sound may be a folder: a random file from it). Without
+  it a text field is a text box, whatever its name. Unreal: a
+  `TSoftObjectPtr<USoundBase>` (or `UTexture`...) property.
+
+A name that isn't one of the class's fields, a unit or limits on something that
+isn't a number, an asset kind on something that isn't a text, or an edit
+condition that isn't a `bool` field are warned about in the log when the class
+is registered. Limits that can't be (a most below the least, or NaN) are warned
+about and left out.
+
+**Example**
+```rust
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Beacon {
+    lit: bool,
+    range: f32,
+    hum_sound: String,
+}
+
+impl Actor for Beacon {
+    fn fields(f: &mut Fields) {
+        f.field("lit").tooltip("On as play starts.");
+        f.field("range")
+            .tooltip("How far it lights.")
+            .units(Unit::Metres)
+            .clamp_min(0.0)
+            .clamp_max(20.0)
+            .edit_condition("lit");
+        f.field("hum_sound").tooltip("Played while it's lit.").asset(AssetKind::Sound);
+    }
+}
+```
+The Apartment's classes (C++) give every field a tooltip; their sounds are sound
+fields, and `ScreenOptions`' `start_rebinding` (only used when the menu starts
+open) is hidden unless `start_open`. Give a field an edit condition only where
+the other field really decides whether it's used.
+
+**Unity:** `[Tooltip("...")]`, `[Range(0, 20)]`, `[Min(0)]` on a field (no edit
+conditions or units without an editor script) · **Unreal:**
+`UPROPERTY(EditAnywhere, meta = (ToolTip = "...", Units = "m", ClampMin = 0, ClampMax = 20, EditCondition = "bLit"))`
 
 ## Registering
 

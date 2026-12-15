@@ -30,8 +30,8 @@ public:
     std::string buzz_sound;
 
     static void fields(ps2::Fields<Lamp>& f) {
-        f.add("range", &Lamp::range);
-        f.add("buzz_sound", &Lamp::buzz_sound);
+        f.add("range", &Lamp::range).tooltip("How far away it starts buzzing.").units(ps2::Unit::Metres).clamp_min(0);
+        f.add("buzz_sound", &Lamp::buzz_sound).tooltip("Its buzz.").asset(ps2::AssetKind::Sound);
     }
 
     void on_tick(float dt) override;
@@ -99,9 +99,24 @@ picker: `f.add("door", &Keypad::door, "Door")` takes only an object whose class 
 `std::vector<std::string>`, `std::vector<ps2::Entity>`, shown in
 Details as Unreal shows a `TArray` (**N Array elements**, **+**, a bin, a row per
 element with Insert / Delete / Duplicate and a handle to drag it; see
-[Arrays](Actor.md#arrays)). A text field (or array of texts) with `sound` in its
-name gets sound pickers. Use the same name as the member, in `snake_case`, so
+[Arrays](Actor.md#arrays)). Use the same name as the member, in `snake_case`, so
 levels made with Rust classes still fit.
+
+`f.add(...)` gives the field's `ps2::FieldInfo&`, which says more about it for
+Details, as Unreal's `UPROPERTY` meta; its setters chain (see
+[Field settings](Actor.md#field-settings)):
+
+| C++ | Rust | Unreal |
+|---|---|---|
+| `.tooltip("How far it lights.")` | `.tooltip(...)` | `ToolTip` |
+| `.units(ps2::Unit::Metres)` (`Degrees`, `Radians`, `Seconds`, `Kilograms`, `MetresPerSecond`, `DegreesPerSecond`, `Percent`, `Pixels`) | `.units(Unit::Metres)` | `Units` |
+| `.clamp_min(0)`, `.clamp_max(20)` | the same | `ClampMin`, `ClampMax` |
+| `.edit_condition("lit")` (`"!lit"`: while it's false), `.edit_condition_hides()` | the same | `EditCondition`, `EditConditionHides` |
+| `.asset(ps2::AssetKind::Sound)` (`Texture`, `Video`, `Model`): an asset picker for a `std::string` or `std::vector<std::string>` | `.asset(AssetKind::Sound)` | `TSoftObjectPtr<USoundBase>` |
+
+Texts given to `tooltip` and `edit_condition`, like a field's name, must be string
+literals (or live as long as the program): the engine keeps the pointers. A text
+field is a plain text box unless it says it names an asset, whatever its name.
 
 ```cpp
 class Notice : public ps2::Actor {
@@ -109,8 +124,22 @@ public:
     std::string title = "NOTICE";
     std::vector<std::string> lines;  // a row each in Details
     static void fields(ps2::Fields<Notice>& f) {
-        f.add("title", &Notice::title);
-        f.add("lines", &Notice::lines);
+        f.add("title", &Notice::title).tooltip("In red, over a line.");
+        f.add("lines", &Notice::lines).tooltip("A row each; an empty one for a gap.");
+    }
+};
+
+class Spotlight : public ps2::Actor {
+public:
+    bool follows_player = false;
+    float follow_speed = 2.0f;
+    static void fields(ps2::Fields<Spotlight>& f) {
+        f.add("follows_player", &Spotlight::follows_player).tooltip("Turns to follow the player.");
+        f.add("follow_speed", &Spotlight::follow_speed)
+            .tooltip("How quickly it turns after the player.")
+            .units(ps2::Unit::DegreesPerSecond)
+            .clamp_min(0)
+            .edit_condition("follows_player");  // greyed out while it doesn't follow
     }
 };
 
@@ -131,15 +160,19 @@ when the actor is created, so the field is that object, or none if the level has
 no object of that name and class (a warning says so).
 
 **Unreal:** `UPROPERTY(EditAnywhere)`, `UPROPERTY(EditAnywhere) TArray<FString>`,
-`UPROPERTY(EditAnywhere) TObjectPtr<ADoor>`
+`UPROPERTY(EditAnywhere) TObjectPtr<ADoor>`,
+`UPROPERTY(EditAnywhere, meta = (ToolTip = "...", Units = "m", ClampMin = 0, EditCondition = "bFollowsPlayer"))`
 
 Underneath (only for writing the class tables by hand): a field's `Ps2Field::kind`
 is `PS2_FLOAT`, `PS2_INT`, `PS2_BOOL`, `PS2_TEXT`, `PS2_OBJECT`, or `PS2_ARRAY`
 added to one of them (`PS2_ARRAY | PS2_FLOAT`); `Ps2Field::object_class` is the
 class an object field takes (NULL for any). An array's `Ps2Value` has its `count`
 elements at `items`, each a `Ps2Value` of the element's kind; an object's is
-`entity` (0 for none), with its name in `text` when the engine sets it
-(`PS2_API_VERSION` 24).
+`entity` (0 for none), with its name in `text` when the engine sets it. What
+`FieldInfo` sets is in the rest of `Ps2Field`: `tooltip`, `units` (`PS2_UNIT_*`),
+`asset` (`PS2_ASSET_*`), `flags` (`PS2_FIELD_CLAMP_MIN`, `PS2_FIELD_CLAMP_MAX`,
+`PS2_FIELD_EDIT_CONDITION_HIDES`), `clamp_min`, `clamp_max` and `edit_condition`,
+each NULL or 0 for nothing said (`PS2_API_VERSION` 25).
 
 ## The members
 

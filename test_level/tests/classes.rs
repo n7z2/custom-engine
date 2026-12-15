@@ -556,6 +556,10 @@ extern "C" {
     fn array_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/ObjectProbe.cpp.
     fn object_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/FieldInfoProbe.cpp.
+    fn field_info_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// `Ps2Field`'s size and where each member starts, as C++ lays it out.
+    fn field_info_probe_layout(out: *mut u32) -> u32;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -1917,4 +1921,70 @@ fn apartment_options_menu_rebinds_any_key_and_the_mouse() {
     mouse(&mut app, Vec2::new(600.0, 200.0), MouseButton::Right, ButtonState::Pressed);
     assert_eq!(text_of(&mut app, "Key FORWARD"), "MOUSERIGHT");
     assert_eq!(text_of(&mut app, "Key BACK"), "S");
+}
+
+#[test]
+fn cpp_field_info_reaches_details_as_cpp_says_it() {
+    use ps2_engine::actor::cpp::Ps2Field;
+    use std::mem::{offset_of, size_of};
+    // Ps2Field is laid out alike on both sides.
+    let mut layout = [0_u32; 16];
+    let count = unsafe { field_info_probe_layout(layout.as_mut_ptr()) } as usize;
+    let rust = [
+        size_of::<Ps2Field>(),
+        offset_of!(Ps2Field, name),
+        offset_of!(Ps2Field, kind),
+        offset_of!(Ps2Field, object_class),
+        offset_of!(Ps2Field, tooltip),
+        offset_of!(Ps2Field, units),
+        offset_of!(Ps2Field, asset),
+        offset_of!(Ps2Field, flags),
+        offset_of!(Ps2Field, clamp_min),
+        offset_of!(Ps2Field, clamp_max),
+        offset_of!(Ps2Field, edit_condition),
+    ]
+    .map(|n| n as u32);
+    assert_eq!(&layout[..count], rust.as_slice());
+
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(field_info_probe_test_classes);
+    let registry = app.world().resource::<ActorRegistry>();
+    let class = &registry.0["FieldInfoProbe"];
+    let range = class.info("range");
+    assert_eq!(range.tooltip, "How far it lights.");
+    assert_eq!((range.units, range.clamp_min, range.clamp_max), (Some(Unit::Metres), Some(0.0), Some(20.0)));
+    assert_eq!((range.condition(), range.edit_condition_hides), (Some(("lit", true)), false));
+    let steps = class.info("steps");
+    assert_eq!((steps.condition(), steps.edit_condition_hides), (Some(("lit", false)), true));
+    assert_eq!(class.info("hum_sound").asset, Some(AssetKind::Sound));
+    assert_eq!(class.info("pictures").asset, Some(AssetKind::Texture), "on an array's texts");
+    let delays = class.info("delays");
+    assert_eq!((delays.units, delays.clamp_min, delays.clamp_max), (Some(Unit::Seconds), Some(0.1), None));
+    assert_eq!(class.info("lit").tooltip, "On as play starts.");
+    assert_eq!(*class.info("note"), FieldInfo::NONE);
+    assert!(!class.info.contains_key("note"), "nothing said: not kept");
+    // Its edit conditions, from the object's fields or the class's defaults.
+    let mut probe = ActorData::new("FieldInfoProbe");
+    assert!(!class.can_edit("range", &probe) && class.can_edit("steps", &probe));
+    probe.set("lit", "true").unwrap();
+    assert!(class.can_edit("range", &probe) && !class.can_edit("steps", &probe));
+
+    // The Apartment's classes say what their sound fields are, instead of
+    // Details guessing from "sound" in the name, and give their fields tooltips.
+    for (class, field) in [("Door", "open_sound"), ("Keypad", "key_sound"), ("Hands", "pick_up_sound")] {
+        assert_eq!(registry.0[class].info(field).asset, Some(AssetKind::Sound), "{class}.{field}");
+    }
+    let player = &registry.0["PlayerCharacter"];
+    // Used whenever V switches to third person, not only when it starts so: no condition.
+    assert_eq!(player.info("arm_length").condition(), None);
+    assert_eq!(player.info("walk_speed").units, Some(Unit::MetresPerSecond));
+    let options = &registry.0["ScreenOptions"];
+    assert!(options.info("start_rebinding").edit_condition_hides);
+    let untold: Vec<_> = registry
+        .0
+        .iter()
+        .filter(|(name, _)| !name.ends_with("Probe") && !["Nesting", "Mover", "Watcher"].contains(&name.as_str()))
+        .flat_map(|(name, class)| class.defaults.iter().filter(|(f, _)| class.info(f).tooltip.is_empty()).map(move |(f, _)| format!("{name}.{f}")))
+        .collect();
+    assert!(untold.is_empty(), "fields of the Apartment without a tooltip: {untold:?}");
 }
