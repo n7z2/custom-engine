@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn a_cameras_post_process_materials_are_its_effects_in_the_editor_and_after_play() {
         use crate::{actor::ActorContext, testing::stop};
-        let tape = ScreenEffect { shader: "Shaders/Tape.wgsl".into(), weight: 0.5, values: vec![("noise".into(), 0.2)] };
+        let tape = ScreenEffect { shader: "Shaders/Tape.wgsl".into(), weight: 0.5, values: vec![("noise".into(), 0.2)], ..default() };
         let saved = SecurityCamera { effects: vec![tape.clone()], ..default() };
         let mut app = test_app_with(60.0, CctvPlugin);
         let cam = spawn_object(app.world_mut(), &object("Cam", ObjectKind::Camera(saved)));

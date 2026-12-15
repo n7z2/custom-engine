@@ -985,6 +985,25 @@ impl ScreenGroup<'_, '_> {
         screen_effect::effect_value(self.ctx.ecs, camera, shader, name)
     }
 
+    /// Sets the vector or colour setting `name` (a `vec2<f32>` to `vec4<f32>`
+    /// in the shader's `Settings` struct) of the effect `shader` on `camera`:
+    /// x, y, z, w, as many as it has. A setting marked `// colour` takes red,
+    /// green, blue (and alpha) as a colour picker shows them (sRGB); the
+    /// shader gets it as linear light. False if that effect isn't on `camera`,
+    /// or (once the shader is loaded) it has no such setting, which is also
+    /// logged. Unreal: `UMaterialInstanceDynamic::SetVectorParameterValue`.
+    pub fn set_effect_vector(self, camera: Entity, shader: &str, name: &str, value: Vec4) -> bool {
+        screen_effect::set_effect_vector(self.ctx.ecs, camera, shader, name, value)
+    }
+
+    /// The vector or colour setting `name` of the effect `shader` on `camera`:
+    /// as set, else the shader's default once it's loaded, else 0 (also if the
+    /// effect isn't on, or the setting is one number). Unreal:
+    /// `UMaterialInstanceDynamic::GetVectorParameterValue`.
+    pub fn effect_vector(self, camera: Entity, shader: &str, name: &str) -> Vec4 {
+        screen_effect::effect_vector(self.ctx.ecs, camera, shader, name)
+    }
+
     /// Puts a VHS look on what the player sees, or takes it off with `None`,
     /// until play stops. Unreal: a post-process material on the camera.
     pub fn set_vhs(self, look: Option<VhsLook>) {

@@ -22,6 +22,8 @@ struct Settings {
     tracking: f32, // = 0.1
     /// 0 is black and white, 1 full colour.
     colour: f32, // = 0.15
+    /// A colour cast over the tape (white for none).
+    tint: vec3<f32>, // colour = 1, 1, 1
 }
 @group(0) @binding(3) var<uniform> settings: Settings;
 
@@ -81,6 +83,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // Every other line darker.
     let odd = floor(in.position.y) % 2.0;
     c *= 1.0 - settings.scanlines * 0.4 * odd;
+
+    // The tape's colour cast.
+    c *= to_screen(settings.tint);
 
     // Washed out blacks and slightly dark corners.
     c = mix(vec3(0.04 * settings.noise), vec3(1.0), c);

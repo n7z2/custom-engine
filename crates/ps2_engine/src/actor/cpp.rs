@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 28;
+pub const PS2_API_VERSION: u32 = 29;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -53,6 +53,28 @@ pub struct Ps2Quat {
     pub y: f32,
     pub z: f32,
     pub w: f32,
+}
+
+/// Four numbers, such as a screen effect's vector or colour setting.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ps2Vec4 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+impl From<Vec4> for Ps2Vec4 {
+    fn from(v: Vec4) -> Self {
+        Self { x: v.x, y: v.y, z: v.z, w: v.w }
+    }
+}
+
+impl From<Ps2Vec4> for Vec4 {
+    fn from(v: Ps2Vec4) -> Self {
+        Vec4::new(v.x, v.y, v.z, v.w)
+    }
 }
 
 /// A colour: red, green, blue and alpha, 0 to 1, as a colour picker shows them (sRGB).
@@ -582,6 +604,10 @@ pub struct Ps2Api {
     pub screen_set_effect_value: extern "C" fn(Ctx, u64, Text, Text, f32) -> bool,
     /// Camera, shader, setting.
     pub screen_effect_value: extern "C" fn(Ctx, u64, Text, Text) -> f32,
+    /// Camera, shader, setting, value (a vec2 to vec4, or a colour).
+    pub screen_set_effect_vector: extern "C" fn(Ctx, u64, Text, Text, Ps2Vec4) -> bool,
+    /// Camera, shader, setting.
+    pub screen_effect_vector: extern "C" fn(Ctx, u64, Text, Text) -> Ps2Vec4,
     /// 0 info, 1 warning, 2 error.
     pub log_write: extern "C" fn(Ctx, u32, Text),
     /// Direction, scale.
@@ -1201,6 +1227,12 @@ extern "C" fn api_screen_set_effect_value(ctx: Ctx, camera: u64, shader: Text, n
 extern "C" fn api_screen_effect_value(ctx: Ctx, camera: u64, shader: Text, name: Text) -> f32 {
     with(ctx, |ctx| entity(camera).map_or(0.0, |c| ctx.screen().effect_value(c, text(shader), text(name))))
 }
+extern "C" fn api_screen_set_effect_vector(ctx: Ctx, camera: u64, shader: Text, name: Text, value: Ps2Vec4) -> bool {
+    with(ctx, |ctx| entity(camera).is_some_and(|c| ctx.screen().set_effect_vector(c, text(shader), text(name), value.into())))
+}
+extern "C" fn api_screen_effect_vector(ctx: Ctx, camera: u64, shader: Text, name: Text) -> Ps2Vec4 {
+    with(ctx, |ctx| entity(camera).map_or(Vec4::ZERO, |c| ctx.screen().effect_vector(c, text(shader), text(name))).into())
+}
 
 // log
 extern "C" fn api_log_write(ctx: Ctx, level: u32, message: Text) {
@@ -1467,6 +1499,8 @@ static API: Ps2Api = Ps2Api {
     screen_remove_effect: api_screen_remove_effect,
     screen_set_effect_value: api_screen_set_effect_value,
     screen_effect_value: api_screen_effect_value,
+    screen_set_effect_vector: api_screen_set_effect_vector,
+    screen_effect_vector: api_screen_effect_vector,
     log_write: api_log_write,
     motion_add_input: api_motion_add_input,
     motion_control_rotation: api_motion_control_rotation,
@@ -2475,12 +2509,18 @@ mod tests {
         assert!((API.screen_set_effect_value)(ctx, v, shader, noise, 0.25));
         assert_eq!((API.screen_effect_value)(ctx, v, shader, noise), 0.25);
         assert_eq!((API.screen_effect_value)(ctx, 0, shader, noise), 0.0);
+        let (tint, red) = (c"tint".as_ptr(), Ps2Vec4 { x: 1.0, y: 0.0, z: 0.0, w: 1.0 });
+        assert!((API.screen_set_effect_vector)(ctx, v, shader, tint, red));
+        assert_eq!((API.screen_effect_vector)(ctx, v, shader, tint), red);
+        assert!(!(API.screen_set_effect_vector)(ctx, 0, shader, tint, red), "no object");
+        assert_eq!((API.screen_effect_vector)(ctx, v, shader, std::ptr::null()), Ps2Vec4::default(), "no name: not set");
         let effects = actx.get::<ScreenEffects>(view).unwrap();
         assert_eq!((effects.0[0].shader.as_str(), effects.0[0].weight), ("Shaders/Tape.wgsl", 0.5));
         let ctx = &mut actx as *mut ActorContext as Ctx;
         assert!((API.screen_remove_effect)(ctx, v, shader));
         assert!(!(API.screen_remove_effect)(ctx, v, shader));
         assert!(!(API.screen_set_effect_value)(ctx, v, shader, noise, 1.0), "not on any more");
+        assert!(!(API.screen_set_effect_vector)(ctx, v, shader, tint, red), "not on any more");
     }
 
     #[test]

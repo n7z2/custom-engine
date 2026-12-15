@@ -130,11 +130,12 @@ pub struct IgnorePostProcessVolumes;
 /// What a view draws: the effects of `volumes` (each with how much the view
 /// is in it, 0 to 1), lowest priority first, then the camera's `own` over
 /// them. `default` gives a shader's setting where an effect doesn't set it
-/// (the shader's own default), for blending the same shader from two places.
+/// (the shader's own default: one number in the first place, or a vector),
+/// for blending the same shader from two places.
 pub fn final_effects<'a>(
     volumes: impl IntoIterator<Item = (&'a PostProcessVolume, f32)>,
     own: &[ScreenEffect],
-    default: impl Fn(&str, &str) -> Option<f32>,
+    default: impl Fn(&str, &str) -> Option<[f32; 4]>,
 ) -> Vec<ScreenEffect> {
     let mut volumes: Vec<(&PostProcessVolume, f32)> = volumes.into_iter().filter(|(_, weight)| *weight > 0.0).collect();
     // Stable: volumes of the same priority keep the order they're given in.
@@ -160,14 +161,15 @@ pub fn final_effects<'a>(
 }
 
 /// `before` moved `amount` (0 to 1) of the way to `after`: its weight and
-/// each setting either of them sets. Unreal blends a post-process material's
-/// parameters into one already there the same way.
-fn blend(before: &mut ScreenEffect, after: &ScreenEffect, amount: f32, default: &impl Fn(&str, &str) -> Option<f32>) {
+/// each setting either of them sets, vectors and colours number by number.
+/// Unreal blends a post-process material's parameters into one already there
+/// the same way.
+fn blend(before: &mut ScreenEffect, after: &ScreenEffect, amount: f32, default: &impl Fn(&str, &str) -> Option<[f32; 4]>) {
     before.weight += (after.weight - before.weight) * amount;
     let mut names: Vec<String> = before.values.iter().map(|(n, _)| n.clone()).collect();
     names.extend(after.values.iter().map(|(n, _)| n.clone()).filter(|n| before.value(n).is_none()));
     for name in names {
-        let shader_default = default(&before.shader, &name);
+        let shader_default = default(&before.shader, &name).map(|d| d[0]);
         let (Some(from), Some(to)) = (
             before.value(&name).or(shader_default).or(after.value(&name)),
             after.value(&name).or(shader_default).or(before.value(&name)),
@@ -175,6 +177,18 @@ fn blend(before: &mut ScreenEffect, after: &ScreenEffect, amount: f32, default: 
             continue;
         };
         before.set_value(&name, from + (to - from) * amount);
+    }
+    let mut names: Vec<String> = before.vectors.iter().map(|(n, _)| n.clone()).collect();
+    names.extend(after.vectors.iter().map(|(n, _)| n.clone()).filter(|n| before.vector(n).is_none()));
+    for name in names {
+        let shader_default = default(&before.shader, &name);
+        let (Some(from), Some(to)) = (
+            before.vector(&name).or(shader_default).or(after.vector(&name)),
+            after.vector(&name).or(shader_default).or(before.vector(&name)),
+        ) else {
+            continue;
+        };
+        before.set_vector(&name, std::array::from_fn(|i| from[i] + (to[i] - from[i]) * amount));
     }
 }
 
@@ -197,7 +211,7 @@ fn update_final_effects(
         .collect();
     // The same order every frame for volumes of the same priority: the Outliner's.
     volumes.sort_by_key(|(_, _, order)| *order);
-    let default = |shader: &str, name: &str| shaders.settings(shader)?.get(name).map(|s| s.default[0]);
+    let default = |shader: &str, name: &str| shaders.settings(shader)?.get(name).map(|s| s.default);
     for (entity, camera, place, own, before, ignore) in &cameras {
         if !camera.is_active {
             continue;
@@ -221,7 +235,7 @@ mod tests {
     use crate::level::{spawn_object, LevelObjectData};
 
     fn effect(shader: &str, weight: f32, values: &[(&str, f32)]) -> ScreenEffect {
-        ScreenEffect { shader: shader.into(), weight, values: values.iter().map(|(n, v)| (n.to_string(), *v)).collect() }
+        ScreenEffect { shader: shader.into(), weight, values: values.iter().map(|(n, v)| (n.to_string(), *v)).collect(), ..default() }
     }
 
     fn shown(effects: &[ScreenEffect]) -> Vec<(&str, f32)> {
@@ -270,11 +284,28 @@ mod tests {
         // The same shader: a higher priority one blends its weight and settings
         // into the one before.
         let greyer = PostProcessVolume { priority: 1.0, effects: vec![effect("Grey.wgsl", 0.0, &[("amount", 0.5), ("tint", 1.0)])], ..default() };
-        let shader_default = |shader: &str, name: &str| (shader == "Grey.wgsl" && name == "tint").then_some(0.0);
+        let shader_default = |shader: &str, name: &str| match (shader, name) {
+            ("Grey.wgsl", "tint") => Some([0.0; 4]),
+            ("Grey.wgsl", "edge") => Some([1.0, 1.0, 1.0, 0.0]),
+            _ => None,
+        };
         let drawn = final_effects([(&greyer, 0.5), (&grey, 1.0)], &[], shader_default);
         assert_eq!(shown(&drawn), [("Grey.wgsl", 0.5)], "drawn once, half way to its weight");
         assert_eq!(drawn[0].value("amount"), Some(0.75));
         assert_eq!(drawn[0].value("tint"), Some(0.5), "from the shader's default");
+
+        // Vectors and colours, number by number.
+        let mut red = effect("Grey.wgsl", 1.0, &[]);
+        red.set_vector("edge", [1.0, 0.0, 0.0, 0.0]);
+        red.set_vector("centre", [0.5, 0.5, 0.0, 0.0]);
+        let mut moved = effect("Grey.wgsl", 1.0, &[]);
+        moved.set_vector("centre", [0.7, 0.3, 0.0, 0.0]);
+        let reds = PostProcessVolume { effects: vec![red], ..default() };
+        let moves = PostProcessVolume { priority: 1.0, effects: vec![moved], ..default() };
+        let drawn = final_effects([(&reds, 1.0), (&moves, 0.5)], &[], shader_default);
+        assert_eq!(drawn[0].vector("edge"), Some([1.0, 0.5, 0.5, 0.0]), "half way to the shader's white");
+        let centre = drawn[0].vector("centre").unwrap();
+        assert!((centre[0] - 0.6).abs() < 1e-6 && (centre[1] - 0.4).abs() < 1e-6, "{centre:?}");
 
         // The camera's own effect of the same shader is the one drawn.
         let own = [effect("Grey.wgsl", 0.3, &[]), effect("", 1.0, &[])];

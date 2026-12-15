@@ -133,6 +133,17 @@ struct Vec2 {
     constexpr bool operator!=(Vec2 o) const { return !(*this == o); }
 };
 
+/// Four numbers, such as a screen effect's vector or colour setting (Unreal:
+/// FVector4, or FLinearColor for a material's vector parameter).
+struct Vec4 {
+    float x = 0, y = 0, z = 0, w = 0;
+
+    constexpr Vec4() = default;
+    constexpr Vec4(float x, float y, float z = 0.0f, float w = 0.0f) : x(x), y(y), z(z), w(w) {}
+    constexpr bool operator==(Vec4 o) const { return x == o.x && y == o.y && z == o.z && w == o.w; }
+    constexpr bool operator!=(Vec4 o) const { return !(*this == o); }
+};
+
 /// A size in whole pixels, such as a screen resolution (Unreal: FIntPoint).
 struct UVec2 {
     uint32_t x = 0, y = 0;
@@ -1161,6 +1172,22 @@ public:
     /// UMaterialInstanceDynamic::GetScalarParameterValue.
     float effect_value(Entity camera, const std::string& shader, const std::string& name) const {
         return api().screen_effect_value(ctx(), camera.bits(), shader.c_str(), name.c_str());
+    }
+    /// Sets `name`, a vec2<f32> to vec4<f32> in the shader's Settings struct:
+    /// x, y, z, w, as many as it has. One marked // colour takes red, green,
+    /// blue (and alpha) as a colour picker shows them (sRGB); the shader gets
+    /// it as linear light. False if the effect isn't on `camera` or (once the
+    /// shader is loaded) has no such setting. Unreal:
+    /// UMaterialInstanceDynamic::SetVectorParameterValue.
+    bool set_effect_vector(Entity camera, const std::string& shader, const std::string& name, Vec4 value) {
+        Ps2Vec4 v{value.x, value.y, value.z, value.w};
+        return api().screen_set_effect_vector(ctx(), camera.bits(), shader.c_str(), name.c_str(), v);
+    }
+    /// As set, else the shader's default once loaded, else 0. Unreal:
+    /// UMaterialInstanceDynamic::GetVectorParameterValue.
+    Vec4 effect_vector(Entity camera, const std::string& shader, const std::string& name) const {
+        Ps2Vec4 v = api().screen_effect_vector(ctx(), camera.bits(), shader.c_str(), name.c_str());
+        return {v.x, v.y, v.z, v.w};
     }
 };
 

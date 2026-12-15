@@ -255,8 +255,15 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
 - [ ] A drawn effect safe from its imports too: the drawn copy keeps its own
       copies of the game modules it imports (checked with it), or the editor
       logs wgpu's uncaptured errors instead of panicking.
-- [ ] Part 5: vector settings (`vec2` to `vec4`, colours) set from code and Details
-      (Unreal `SetVectorParameterValue`).
+- [x] **Part 5: vector settings.** (done 2026-12-15) `vec2` to `vec4` settings set
+      from code (`screen.set_effect_vector` / `effect_vector`, Unreal
+      `SetVectorParameterValue` / `GetVectorParameterValue`, `PS2_API_VERSION` 29)
+      and Details (X / Y / Z / W boxes); a `vec3` / `vec4` marked `// colour`
+      (`// colour = 1, 0.8, 0.6`) is a colour, a swatch with the colour picker,
+      written as a picker shows it (sRGB) and given to the shader linear. Saved
+      only when changed (`vectors`, beside `values`); volumes blend them number
+      by number. The Apartment: the storage room's vignette edges a cold blue,
+      the Storage Camera's tape a security-camera green.
 - [ ] Part 6: `render/vhs.rs`, cameras' `vhs` setting, `screen.set_vhs` and Details'
       VHS section removed (the Apartment stopped using them in part 1).
 - [x] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's

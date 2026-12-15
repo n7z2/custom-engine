@@ -1216,3 +1216,6 @@ a game needs them:
       between cameras (left out of roadmap item 20 part 2)
 - [ ] The Content Browser's type filter for shaders (left out of roadmap item
       20 part 2; shaders show with their own icon and colour)
+- [ ] A screen effect's colour setting opened out into its R, G, B (, A) number
+      rows under the swatch, as Unreal's vector parameter can be (left out of
+      roadmap item 20 part 5; the swatch opens the colour picker, which has them)

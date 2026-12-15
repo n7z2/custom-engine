@@ -5,6 +5,59 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 83, vector and colour settings of screen effects (item 20 part 5)
+
+**Done** (engine, editor, test level)
+- Engine: a screen effect's `vec2` to `vec4` settings are set from code:
+  `screen.set_effect_vector(camera, shader, name, Vec4)` and
+  `screen.effect_vector` (Unreal `SetVectorParameterValue` /
+  `GetVectorParameterValue`), in Rust, the C API (`Ps2Vec4`,
+  `PS2_API_VERSION` 29) and `actor.hpp` (`ps2::Vec4`). A `vec3` / `vec4`
+  marked `// colour` (`// colour = 1, 0.8, 0.6`) is a colour: written and set
+  as a picker shows it (sRGB, as `Colour` everywhere in the engine), given to
+  the shader as linear light like the picture. Kept in `ScreenEffect::vectors`
+  beside `values` (Unreal's separate vector parameter list), saved only when
+  set; Post Process Volumes blend them number by number.
+- Editor: Details shows a vector as X / Y (/ Z / W) boxes with their axis
+  colours (a grey W), a colour as a swatch opening the colour picker, each
+  with a reset arrow and its right-click menu; at the default it isn't kept.
+  One "Later" line in EDITOR.md (a colour opened out into R, G, B, A rows).
+- Apartment: `Vignette.wgsl` has `edge_colour` (colour) and `centre` (vec2);
+  the storage room's volume turns its edges a cold dark blue. `VHS.wgsl` has a
+  `tint` colour; the Storage Camera's tape is a security-camera green. A C++
+  test class (`tests/cpp/EffectProbe.cpp`) sets and reads a colour through
+  `actor.hpp`. `test_level/build.rs` now builds again when a `.cpp` is added.
+- Tests: engine (the `// colour` mark and its mistakes, packing a vec2 and a
+  colour made linear, set / read before and after loading, a scalar refused
+  as a vector and the other way, saved form, volumes blending vectors, the C
+  API); editor (rows shown, pasting, a vec2 refusing three numbers, defaults
+  not kept, the swatch opening the picker and the pick kept); test_level (the
+  shaders' settings, the level's colours, the C++ probe).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 195,
+  ps2_engine 203, manual 14, test_level classes 55, the others 2 and 6, all
+  passing.
+
+**Checked by eye** (editor, on the final build): `screenshots/item20p5-camera.png`
+(Storage Camera, Details searched "post": Tint a pale green swatch with its
+reset arrow under VHS.wgsl's numbers), `item20p5-volume.png` (inside the
+storage room, its volume selected: Edge Colour a dark blue swatch, Centre two
+boxes with red and green edges), `item20p5-cctv.png` (the CCTV TV's tape
+faintly green). A temporary copy of the level (deleted) with a red edge colour
+at full strength and Centre 0.25 (`item20p5-strong.png`: red edges, the clear
+middle moved left) and a red tape tint (`item20p5-cctv-red.png`) showed the
+values reach the shader.
+
+**Unverified**: by hand: clicking the effect's swatch and picking in the
+picker (covered by a test, not by eye), dragging the X / Y boxes, Cancel in
+the picker for an effect colour; the player's view while playing in the
+storage room (the editor's viewport and the TV were checked).
+
+**Next**: item 20 part 6 (`render/vhs.rs` and the `vhs` settings removed), or
+the unticked "volume changed from game code" line in UI.md 5.
+
+---
+
 ## 2026-12-15: Session 82, hot reload of screen-effect shaders (item 20 part 4)
 
 **Done** (engine, editor)

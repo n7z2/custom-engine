@@ -24,6 +24,8 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     println!("cargo:rerun-if-changed={}", include.display());
+    // A class file added (or taken away) builds again too.
+    println!("cargo:rerun-if-changed=src");
     build.compile("test_level_classes");
 
     // Classes only the tests use (tests/cpp), not the Apartment's, with their
@@ -45,5 +47,6 @@ fn main() {
         }
         println!("cargo:rerun-if-changed={}", path.display());
     }
+    println!("cargo:rerun-if-changed=tests/cpp");
     tests.compile("test_level_test_classes");
 }

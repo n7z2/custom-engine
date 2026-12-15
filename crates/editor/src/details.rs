@@ -12,7 +12,7 @@ use ps2_engine::{
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
     prelude::*,
-    render::screen_effect::EffectShaders,
+    render::screen_effect::{EffectSetting, EffectShaders},
 };
 use ron::{Number, Value};
 use serde::{de::DeserializeOwned, Serialize};
@@ -434,17 +434,19 @@ fn number<'a>(ui: &egui::Ui, value: &'a mut f32, speed: f64, range: std::ops::Ra
     number_field::number(ui, value, speed, range, unit).max_decimals(3)
 }
 
-/// Unreal's colours of X, Y and Z, on the left edge of each box of a vector.
-const AXIS_COLOURS: [egui::Color32; 3] = [
+/// Unreal's colours of X, Y and Z (and a grey for W), on the left edge of
+/// each box of a vector.
+const AXIS_COLOURS: [egui::Color32; 4] = [
     egui::Color32::from_rgb(196, 58, 48),
     egui::Color32::from_rgb(96, 168, 52),
     egui::Color32::from_rgb(44, 108, 220),
+    egui::Color32::from_rgb(150, 150, 150),
 ];
 
 /// Width of one box of a vector, the same in every row so they line up.
 const AXIS_BOX_WIDTH: f32 = 70.0;
 
-/// X, Y and Z as Unreal's vector fields: a box each, its axis's colour on its
+/// X, Y and Z (and W) as Unreal's vector fields: a box each, its axis's colour on its
 /// left edge, the unit after the number (`" m"`, `"°"`, or none). As every number
 /// box, what's typed counts once Enter is pressed or the box is left, not at each
 /// key (Unreal's; Scale's padlock needs it, so "0.5" doesn't pass through "0").
@@ -520,7 +522,7 @@ fn effect_row(ui: &mut egui::Ui, id: egui::Id, effect: &mut ScreenEffect, files:
     // The element's row pastes a whole element, not only a shader.
     property_menu::paste_anything_into_this_row(ui.ctx());
     if effect.shader != before {
-        effect.values.clear();
+        effect.clear_settings();
     }
 }
 
@@ -558,11 +560,56 @@ fn element_number_row(ui: &mut egui::Ui, row: egui::Id, label: &str, hint: &str,
     (value_now != value).then_some(value_now)
 }
 
+/// A screen effect's vector or colour `setting` as a row under its element,
+/// as [`element_number_row`]: X, Y, Z (, W) boxes for its numbers, or for a
+/// colour a swatch opening the colour picker (Unreal's vector parameter).
+/// Gives the numbers if they changed.
+fn effect_vector_row(ui: &mut egui::Ui, row: egui::Id, setting: &EffectSetting, value: [f32; 4]) -> Option<[f32; 4]> {
+    let (label, hint) = (display_name(&setting.name, false), setting.tooltip.as_str());
+    let (label, count, default) = (label.as_str(), (setting.numbers as usize).clamp(2, 4), setting.default);
+    let mut now = value;
+    let name = ui.horizontal(|ui| {
+        ui.add_space(SETTING_INDENT);
+        let name = ui.label(label);
+        if !hint.is_empty() {
+            name.on_hover_text(hint);
+        }
+    });
+    let shown = ui.horizontal(|ui| {
+        if setting.colour {
+            let swatch = format!("effect setting {}", row.short_debug_format());
+            match count {
+                4 => rgba(ui, &swatch, &mut now),
+                _ => rgb(ui, &swatch, &mut now[..3]),
+            }
+        } else {
+            xyz(ui, &mut now[..count], 0.01, f32::MIN..=f32::MAX, "");
+        }
+        if now[..count] != default[..count] {
+            let arrow = egui::RichText::new(icons::ARROW_COUNTER_CLOCKWISE).size(12.0).color(theme::TEXT_DIM);
+            if ui.add(egui::Button::new(arrow).frame(false)).on_hover_text("Reset to Default").clicked() {
+                now = default;
+            }
+        }
+    });
+    ui.end_row();
+    let rect = row_rect(ui, name.response.rect.union(shown.response.rect));
+    let (numbers, defaults) = (now[..count].to_vec(), default[..count].to_vec());
+    if let Some(new) = property_menu::row_with_id(ui, row, label, rect, &numbers, Some(&defaults), true, false) {
+        // Pasted: only as many numbers as it has.
+        if new.len() == count {
+            now[..count].copy_from_slice(&new);
+        }
+    }
+    (now[..count] != value[..count]).then_some(now)
+}
+
 /// The rows under an element of Post Process Materials: its weight, then its
 /// shader's settings, named and described as its `Settings` struct says (its
-/// `///` lines), the default its `// =`. A setting at its default isn't kept.
-/// Unreal keeps a material's settings in a material instance; here they're the
-/// element's own. Vectors aren't shown yet.
+/// `///` lines), the default its `// =`: a number box, X / Y / Z / W boxes,
+/// or a colour swatch for one marked `// colour`. A setting at its default
+/// isn't kept. Unreal keeps a material's settings in a material instance;
+/// here they're the element's own.
 fn effect_settings(ui: &mut egui::Ui, id: egui::Id, effect: &mut ScreenEffect, files: &Files) {
     let hint = "How much of it is mixed over the picture, 0 (off) to 1";
     let default = ScreenEffect::default().weight;
@@ -591,14 +638,27 @@ fn effect_settings(ui: &mut egui::Ui, id: egui::Id, effect: &mut ScreenEffect, f
         }
         return;
     };
-    for setting in settings.settings.iter().filter(|s| s.numbers == 1) {
+    for setting in &settings.settings {
         let label = display_name(&setting.name, false);
-        let default = setting.default[0];
-        let value = effect.value(&setting.name).unwrap_or(default);
         let row = id.with(("setting", &setting.name));
-        match element_number_row(ui, row, &label, &setting.tooltip, value, default, f32::MIN..=f32::MAX) {
-            Some(value) if value == default => effect.reset_value(&setting.name),
-            Some(value) => effect.set_value(&setting.name, value),
+        if setting.numbers == 1 {
+            let default = setting.default[0];
+            let value = effect.value(&setting.name).unwrap_or(default);
+            match element_number_row(ui, row, &label, &setting.tooltip, value, default, f32::MIN..=f32::MAX) {
+                Some(value) if value == default => effect.reset_value(&setting.name),
+                Some(value) => effect.set_value(&setting.name, value),
+                None => {}
+            }
+            continue;
+        }
+        let (count, default) = (setting.numbers as usize, setting.default);
+        let value = effect.vector(&setting.name).unwrap_or(default);
+        match effect_vector_row(ui, row, setting, value) {
+            Some(value) if value[..count] == default[..count] => effect.reset_vector(&setting.name),
+            Some(mut value) => {
+                value[count..].fill(0.0);
+                effect.set_vector(&setting.name, value);
+            }
             None => {}
         }
     }
@@ -4032,7 +4092,10 @@ mod tests {
     fn post_process_materials_show_each_shaders_settings_and_keep_only_what_differs() {
         use property_menu::Action::{Paste, Reset};
         use std::cell::RefCell;
-        let tape = effect_source(" /// Snow over the picture.\n noise: f32, // = 0.45\n tint: vec3<f32>,\n speed: f32, // = 2");
+        let tape = effect_source(
+            " /// Snow over the picture.\n noise: f32, // = 0.45\n tint: vec3<f32>,\n speed: f32, // = 2\n \
+             centre: vec2<f32>, // = 0.5, 0.5\n glow: vec4<f32>, // colour = 1, 0.5, 0, 1",
+        );
         let app = effect_shaders(&[("Shaders/Tape.wgsl", tape), ("Shaders/Bad.wgsl", "struct Settings { a: i32 }".to_owned())]);
         let shaders = vec!["Shaders/Tape.wgsl".to_owned(), "Shaders/Grey.wgsl".to_owned(), "Shaders/Bad.wgsl".to_owned()];
         let files = Files { shaders, effects: Some(app.world().resource::<EffectShaders>()), ..default() };
@@ -4050,10 +4113,12 @@ mod tests {
         let frame = |clipboard: &str| panel_frame_input(&ctx, clipboard, default(), &files, draw).2;
         frame("");
         let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
-        for shown in ["Post Process", "Post Process Materials", "1 Array elements", "Index [ 0 ]", "Tape.wgsl", "Weight", "Noise", "Speed"] {
+        for shown in ["Post Process", "Post Process Materials", "1 Array elements", "Index [ 0 ]", "Tape.wgsl", "Weight", "Noise", "Speed", "Tint", "Centre", "Glow"] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
         }
-        assert!(!texts.iter().any(|t| t == "Tint"), "vectors not yet");
+        // Tint's three boxes, Centre's two (0.5 each), Glow a swatch (no boxes).
+        let boxes = |value: &str| texts.iter().filter(|t| *t == value).count();
+        assert_eq!((boxes("0.0"), boxes("0.5")), (3, 2), "{texts:?}");
 
         // A setting changed is kept; at its default again, it isn't.
         let choose = |row: &str, action, clipboard: &str| {
@@ -4068,6 +4133,31 @@ mod tests {
         assert_eq!(effects()[0].values.len(), 1, "pasted as its default: not kept");
         choose("Noise", Reset, "");
         assert!(effects()[0].values.is_empty());
+
+        // Vectors and colours: as many numbers as they have, kept only when changed.
+        choose("Centre", Paste, "[0.25, 0.75]");
+        assert_eq!(effects()[0].vectors, [("centre".to_owned(), [0.25, 0.75, 0.0, 0.0])]);
+        choose("Centre", Paste, "[1, 2, 3]");
+        assert_eq!(effects()[0].vectors[0].1, [0.25, 0.75, 0.0, 0.0], "three numbers aren't a vec2");
+        choose("Glow", Paste, "[0.0, 0.0, 1.0, 1.0]");
+        assert_eq!(effects()[0].vector("glow"), Some([0.0, 0.0, 1.0, 1.0]), "a colour as the picker shows it");
+        choose("Centre", Reset, "");
+        choose("Glow", Paste, "[1.0, 0.5, 0.0, 1.0]");
+        assert!(effects()[0].vectors.is_empty(), "both at their defaults: {:?}", effects()[0].vectors);
+
+        // A colour's swatch opens the colour picker; what's picked is kept.
+        let glow = array_field::array_id("post_process_materials", egui::Id::new(entity)).with(("element", 0usize)).with(("setting", "glow"));
+        colour_picker::open_of(&ctx, &format!("effect setting {}", glow.short_debug_format()));
+        frame("");
+        frame("");
+        let mut pick = colour_picker::current(&ctx).expect("Glow's swatch opened the colour picker");
+        pick.set_rgb([0.0, 1.0, 0.0]);
+        colour_picker::store(&ctx, Some(pick));
+        frame("");
+        assert_eq!(effects()[0].vector("glow"), Some([0.0, 1.0, 0.0, 1.0]), "alpha kept");
+        colour_picker::store(&ctx, None);
+        choose("Glow", Reset, "");
+        assert!(effects()[0].vectors.is_empty());
         choose("Weight", Paste, "0.25");
         assert_eq!(effects()[0].weight, 0.25);
         choose("Weight", Paste, "3");

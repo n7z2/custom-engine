@@ -515,9 +515,11 @@ fn the_apartments_tape_look_has_the_settings_its_classes_set() {
     let source = std::fs::read_to_string(asset_root().join("Shaders/VHS.wgsl")).unwrap();
     let settings = read_settings(&source).unwrap();
     let names: Vec<&str> = settings.settings.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["scanlines", "noise", "bleed", "wobble", "tracking", "colour"]);
-    assert!(settings.settings.iter().all(|s| s.numbers == 1 && !s.tooltip.is_empty()));
+    assert_eq!(names, ["scanlines", "noise", "bleed", "wobble", "tracking", "colour", "tint"]);
+    assert!(settings.settings.iter().all(|s| !s.tooltip.is_empty()));
     assert_eq!(settings.get("colour").unwrap().default[0], 0.15);
+    let tint = settings.get("tint").unwrap();
+    assert!(tint.colour && tint.numbers == 3 && tint.default == [1.0, 1.0, 1.0, 0.0], "white: no cast unless set");
 }
 
 #[test]
@@ -549,6 +551,8 @@ fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
     let ObjectKind::Camera(settings) = &camera.kind else { panic!("{:?}", camera.kind) };
     let shaders: Vec<(&str, f32)> = settings.effects.iter().map(|e| (e.shader.as_str(), e.weight)).collect();
     assert_eq!(shaders, [("Shaders/VHS.wgsl", 1.0)], "saved in the level");
+    let tint = settings.effects[0].vector("tint").expect("its colour cast, set in Details");
+    assert!(tint[1] > tint[0] && tint[1] > tint[2], "a security camera's green: {tint:?}");
     assert!(settings.vhs.is_none(), "not the engine's own look");
     let overlay = camera.actor.as_ref().expect("its CctvOverlay");
     assert!(!overlay.fields.contains_key("look"), "its writing only: the look isn't put on again from code");
@@ -593,8 +597,13 @@ fn the_storage_room_has_its_own_post_process_volume() {
     let source = std::fs::read_to_string(asset_root().join("Shaders/Vignette.wgsl")).unwrap();
     let settings = read_settings(&source).unwrap();
     let names: Vec<&str> = settings.settings.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["strength", "desaturate"]);
-    assert!(settings.settings.iter().all(|s| s.numbers == 1 && !s.tooltip.is_empty()));
+    assert_eq!(names, ["strength", "desaturate", "edge_colour", "centre"]);
+    assert!(settings.settings.iter().all(|s| !s.tooltip.is_empty()));
+    assert!(settings.get("edge_colour").unwrap().colour, "picked with a swatch in Details");
+    assert_eq!(settings.get("centre").unwrap().default, [0.5, 0.5, 0.0, 0.0]);
+    // The room's edges go a cold dark blue, set in Details (a colour as the picker shows it).
+    let edge = volume.effects[0].vector("edge_colour").expect("set in the level");
+    assert!(edge[2] > edge[0] && edge[2] < 0.2, "{edge:?}");
 
     // In the room (where the Storage Camera is) it's drawn; in the living room, not.
     let place = GlobalTransform::from(Transform::from(&object.transform));
@@ -684,6 +693,8 @@ extern "C" {
     fn jumper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/LightProbe.cpp.
     fn light_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/EffectProbe.cpp.
+    fn effect_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/ArrayProbe.cpp.
     fn array_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/ObjectProbe.cpp.
@@ -1410,6 +1421,23 @@ fn cpp_lights_are_added_set_and_read_back() {
     run(&mut app, 0.1);
     let tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
     assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight"]);
+}
+
+#[test]
+fn cpp_screen_effect_vectors_are_set_and_read_back() {
+    use ps2_engine::cctv::{CctvPlugin, SecurityCamera};
+    let mut app = test_app_with(60.0, (GamePlugin, CctvPlugin));
+    app.add_cpp_game(effect_probe_test_classes);
+    let fields = [("shader", "\"Shaders/Vignette.wgsl\"")];
+    let camera = LevelObjectData::new("Cam", Transform::IDENTITY, ObjectKind::Camera(SecurityCamera::default()))
+        .with_actor(actor("EffectProbe", &fields));
+    let camera = spawn_object(app.world_mut(), &camera);
+    run(&mut app, 0.1);
+    let tags = app.world().get::<ps2_engine::level::Tags>(camera).map(|t| t.0.clone()).unwrap_or_default();
+    assert_eq!(tags, ["Set", "ReadBack", "Unset", "NotOn"]);
+    let effects = app.world().get::<ScreenEffects>(camera).expect("put on from C++");
+    let vignette = effects.get("Shaders/Vignette.wgsl").unwrap();
+    assert_eq!(vignette.vector("edge_colour"), Some([0.1, 0.2, 0.9, 0.0]));
 }
 
 #[test]

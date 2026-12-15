@@ -2292,7 +2292,7 @@
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
-            kind: PostProcessVolume((size: (3.6, 2.7, 4.0), priority: 0.0, blend_radius: 1.0, blend_weight: 1.0, enabled: true, unbound: false, effects: [(shader: "Shaders/Vignette.wgsl", weight: 0.6)])),
+            kind: PostProcessVolume((size: (3.6, 2.7, 4.0), priority: 0.0, blend_radius: 1.0, blend_weight: 1.0, enabled: true, unbound: false, effects: [(shader: "Shaders/Vignette.wgsl", weight: 0.6, vectors: [("edge_colour", (0.04, 0.07, 0.12, 0.0))])])),
         ),
         (
             name: "Night Sky",
@@ -2332,7 +2332,7 @@
                 rotation: (-0.065261, -0.922428, -0.179302, 0.335736),
                 scale: (1.0, 1.0, 1.0),
             ),
-            kind: Camera((fov: 70.0, width: 192, far: 80.0, vhs: None, effects: [(shader: "Shaders/VHS.wgsl", weight: 1.0)])),
+            kind: Camera((fov: 70.0, width: 192, far: 80.0, vhs: None, effects: [(shader: "Shaders/VHS.wgsl", weight: 1.0, vectors: [("tint", (0.72, 1.0, 0.78, 0.0))])])),
             actor: Some((
                 class: "CctvOverlay",
                 fields: {

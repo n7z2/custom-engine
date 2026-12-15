@@ -26,9 +26,13 @@
 //! }
 //! ```
 //!
-//! Settings are `f32` (set from code by name) or `vec2<f32>` to `vec4<f32>`;
-//! the numbers after `// =` are their defaults (0 without one), the `///`
-//! lines above them say what they do. Effects run after tonemapping and
+//! Settings are `f32` (`screen.set_effect_value`) or `vec2<f32>` to
+//! `vec4<f32>` (`screen.set_effect_vector`); the numbers after `// =` are
+//! their defaults (0 without one), the `///` lines above them say what they
+//! do. A `vec3` or `vec4` marked `// colour` (`// colour = 1, 0.8, 0.6`) is a
+//! colour: written and set as a colour picker shows it (sRGB, as `Colour`
+//! everywhere in the engine), given to the shader as linear light like the
+//! picture it reads (alpha as it is), and picked with a swatch in Details. Effects run after tonemapping and
 //! before widgets are drawn (as in Unreal, post-process materials don't touch
 //! UMG), in the order they were added, after those of the Post Process
 //! Volumes the camera is in (`post_process_volume`).
@@ -112,16 +116,20 @@ pub struct ScreenEffect {
     /// 0 to 1: how much of the effect's picture is mixed over the picture
     /// before it (0 is off). Unreal: a blendable's weight.
     pub weight: f32,
-    /// Settings set (in Details or from code), by name; the others keep the
-    /// shader's defaults.
+    /// Settings of one number set (in Details or from code), by name; the
+    /// others keep the shader's defaults. Unreal: `ScalarParameterValues`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<(String, f32)>,
+    /// Vector and colour settings set, by name: x, y, z, w (or r, g, b, a),
+    /// as many used as the setting has. Unreal: `VectorParameterValues`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub vectors: Vec<(String, [f32; 4])>,
 }
 
 impl Default for ScreenEffect {
     /// No shader yet, at full weight (Unreal's new blendable's 1).
     fn default() -> Self {
-        Self { shader: String::new(), weight: 1.0, values: Vec::new() }
+        Self { shader: String::new(), weight: 1.0, values: Vec::new(), vectors: Vec::new() }
     }
 }
 
@@ -142,6 +150,30 @@ impl ScreenEffect {
     /// `name` back to the shader's default: its value no longer set.
     pub fn reset_value(&mut self, name: &str) {
         self.values.retain(|(n, _)| n != name);
+    }
+
+    /// The vector or colour set for `name`, if one was.
+    pub fn vector(&self, name: &str) -> Option<[f32; 4]> {
+        self.vectors.iter().find(|(n, _)| n == name).map(|(_, v)| *v)
+    }
+
+    /// Sets the vector or colour `name` to `value`.
+    pub fn set_vector(&mut self, name: &str, value: [f32; 4]) {
+        match self.vectors.iter_mut().find(|(n, _)| n == name) {
+            Some((_, v)) => *v = value,
+            None => self.vectors.push((name.to_owned(), value)),
+        }
+    }
+
+    /// The vector or colour `name` back to the shader's default.
+    pub fn reset_vector(&mut self, name: &str) {
+        self.vectors.retain(|(n, _)| n != name);
+    }
+
+    /// No settings set: every one at the shader's default.
+    pub fn clear_settings(&mut self) {
+        self.values.clear();
+        self.vectors.clear();
     }
 }
 
@@ -167,7 +199,7 @@ impl ScreenEffects {
         let weight = if weight.is_nan() { 0.0 } else { weight.clamp(0.0, 1.0) };
         match self.get_mut(shader) {
             Some(effect) => effect.weight = weight,
-            None => self.0.push(ScreenEffect { shader: shader.to_owned(), weight, values: Vec::new() }),
+            None => self.0.push(ScreenEffect { shader: shader.to_owned(), weight, ..default() }),
         }
     }
 
@@ -244,8 +276,43 @@ pub(crate) fn effect_value(world: &World, camera: Entity, shader: &str, name: &s
     let Some(effect) = world.get::<ScreenEffects>(camera).and_then(|e| e.get(shader)) else { return 0.0 };
     effect.value(name).unwrap_or_else(|| {
         let settings = world.get_resource::<EffectShaders>().and_then(|s| s.settings(shader));
-        settings.and_then(|s| s.get(name)).map_or(0.0, |s| s.default[0])
+        settings.and_then(|s| s.get(name)).filter(|s| s.numbers == 1).map_or(0.0, |s| s.default[0])
     })
+}
+
+/// See `ScreenGroup::set_effect_vector`.
+pub(crate) fn set_effect_vector(world: &mut World, camera: Entity, shader: &str, name: &str, value: Vec4) -> bool {
+    if world.get::<ScreenEffects>(camera).is_none_or(|e| e.get(shader).is_none()) {
+        return false;
+    }
+    let known = world.get_resource::<EffectShaders>().and_then(|s| s.settings(shader));
+    let mut value = value.to_array();
+    if let Some(settings) = known {
+        let Some(setting) = settings.get(name).filter(|s| s.numbers > 1) else {
+            warn!("Screen effect {shader} has no vector or colour setting \"{name}\" (vec2<f32> to vec4<f32>) in its Settings");
+            return false;
+        };
+        // Only the numbers it has.
+        value[setting.numbers as usize..].fill(0.0);
+    }
+    change_effects(world, camera, |effects| {
+        if let Some(effect) = effects.get_mut(shader) {
+            effect.set_vector(name, value);
+        }
+    });
+    true
+}
+
+/// See `ScreenGroup::effect_vector`.
+pub(crate) fn effect_vector(world: &World, camera: Entity, shader: &str, name: &str) -> Vec4 {
+    let Some(effect) = world.get::<ScreenEffects>(camera).and_then(|e| e.get(shader)) else { return Vec4::ZERO };
+    let setting = world.get_resource::<EffectShaders>().and_then(|s| s.settings(shader)).and_then(|s| s.get(name));
+    match (effect.vector(name), setting) {
+        (_, Some(setting)) if setting.numbers == 1 => Vec4::ZERO,
+        (Some(value), _) => Vec4::from_array(value),
+        (None, Some(setting)) => Vec4::from_array(setting.default),
+        (None, None) => Vec4::ZERO,
+    }
 }
 
 // --- A shader's settings ---
@@ -261,6 +328,9 @@ pub struct EffectSetting {
     pub offset: u32,
     /// From `// = ...` after it; 0 where none is given.
     pub default: [f32; 4],
+    /// Marked `// colour` (a `vec3` or `vec4` only): its numbers are a colour
+    /// as a picker shows it (sRGB), given to the shader as linear light.
+    pub colour: bool,
     /// The `///` lines above it.
     pub tooltip: String,
 }
@@ -279,16 +349,23 @@ impl EffectSettings {
         self.settings.iter().find(|s| s.name == name)
     }
 
-    /// The bytes of the `Settings` uniform: the defaults, with `values` (by
-    /// name, one number each) where they're set. Names it doesn't have are
-    /// left out.
-    pub fn pack(&self, values: &[(String, f32)]) -> Vec<u8> {
+    /// The bytes of the `Settings` uniform: the defaults, with the effect's
+    /// `values` (one number) and `vectors` (more) where they're set, colours
+    /// made linear. Names it doesn't have, or of the other kind, are left out.
+    pub fn pack(&self, effect: &ScreenEffect) -> Vec<u8> {
         let mut bytes = vec![0u8; self.size as usize];
         for setting in &self.settings {
             let mut numbers = setting.default;
             if setting.numbers == 1 {
-                if let Some((_, v)) = values.iter().find(|(n, _)| *n == setting.name) {
-                    numbers[0] = *v;
+                if let Some(v) = effect.value(&setting.name) {
+                    numbers[0] = v;
+                }
+            } else if let Some(v) = effect.vector(&setting.name) {
+                numbers = v;
+            }
+            if setting.colour {
+                for n in &mut numbers[..3] {
+                    *n = bevy::color::Srgba::gamma_function(*n);
                 }
             }
             for (i, n) in numbers.iter().take(setting.numbers as usize).enumerate() {
@@ -323,7 +400,12 @@ pub fn read_settings(source: &str) -> Result<EffectSettings, String> {
             Some(at) => (&line[..at], Some(&line[at + 2..])),
             None => (line, None),
         };
-        let default = match comment.and_then(|c| c.trim().strip_prefix('=')) {
+        // `// colour`, `// colour = 1, 0.5, 0`: a colour (the word alone or before `=`).
+        let comment = comment.map(str::trim);
+        let after_colour = comment.and_then(|c| c.strip_prefix("colour").or_else(|| c.strip_prefix("color")));
+        let after_colour = after_colour.map(str::trim_start).filter(|rest| rest.is_empty() || rest.starts_with('='));
+        let colour = after_colour.is_some();
+        let default = match after_colour.or(comment).and_then(|c| c.strip_prefix('=')) {
             Some(numbers) => read_numbers(numbers)?,
             None => [0.0; 4],
         };
@@ -345,10 +427,13 @@ pub fn read_settings(source: &str) -> Result<EffectSettings, String> {
             if settings.iter().any(|s| s.name == name) {
                 return Err(format!("{name} is there twice"));
             }
+            if colour && numbers < 3 {
+                return Err(format!("{name}: // colour is for vec3<f32> or vec4<f32>"));
+            }
             let offset = end.div_ceil(field_align) * field_align;
             end = offset + size;
             align = align.max(field_align);
-            settings.push(EffectSetting { name: name.to_owned(), numbers, offset, default, tooltip: doc.clone() });
+            settings.push(EffectSetting { name: name.to_owned(), numbers, offset, default, colour, tooltip: doc.clone() });
         }
         doc.clear();
     }
@@ -694,7 +779,7 @@ fn extract_screen_effects(
             .filter_map(|e| {
                 let shader = shaders.shaders.get(&e.shader)?;
                 let (drawn, settings) = (shader.drawn.as_ref()?, shader.settings.as_ref()?);
-                Some(ExtractedEffect { shader: drawn.clone(), weight: e.weight, settings: settings.pack(&e.values) })
+                Some(ExtractedEffect { shader: drawn.clone(), weight: e.weight, settings: settings.pack(e) })
             })
             .collect();
         let Ok(mut view) = commands.get_entity(view) else { continue };
@@ -940,18 +1025,59 @@ mod tests {
         assert!(read_settings("struct Settings { @align(16) a: f32, }").is_err());
         assert!(read_settings("struct Settings { a: f32, a: f32 }").unwrap_err().contains("twice"));
         assert!(read_settings("struct Settings {\n a: f32, // = lots\n}").unwrap_err().contains("isn't a number"));
+        assert!(!read.get("tint").unwrap().colour, "a vector unless marked");
+    }
+
+    #[test]
+    fn colours_are_marked_in_the_shader() {
+        let read = read_settings(
+            "struct Settings {
+                edge: vec3<f32>, // colour = 1, 0.5, 0
+                glow: vec4f, // color
+                fog: vec3<f32>, // colour of the fog, not a mark
+                spot: vec4<f32>, // colour=0.2, 0.2, 0.2, 1
+            }",
+        )
+        .unwrap();
+        let marked: Vec<_> = read.settings.iter().map(|s| (s.name.as_str(), s.colour, s.default)).collect();
+        assert_eq!(
+            marked,
+            [
+                ("edge", true, [1.0, 0.5, 0.0, 0.0]),
+                ("glow", true, [0.0; 4]),
+                ("fog", false, [0.0; 4]),
+                ("spot", true, [0.2, 0.2, 0.2, 1.0]),
+            ]
+        );
+        let wrong = read_settings("struct Settings { a: vec2<f32>, // colour\n}").unwrap_err();
+        assert!(wrong.contains("vec3<f32> or vec4<f32>"), "{wrong}");
+        assert!(read_settings("struct Settings { a: f32, // colour = 1\n}").is_err());
     }
 
     #[test]
     fn values_are_packed_where_the_shader_reads_them() {
         let read = read_settings(SHADER).unwrap();
-        let bytes = read.pack(&[("wobble".into(), 2.0), ("tint".into(), 9.0), ("nothing".into(), 1.0)]);
-        let at = |offset: usize| f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        let values = vec![("wobble".into(), 2.0), ("tint".into(), 9.0), ("nothing".into(), 1.0)];
+        let mut effect = ScreenEffect { values, ..default() };
+        let bytes = read.pack(&effect);
+        let at = |bytes: &[u8], offset: usize| f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
         assert_eq!(bytes.len(), 48);
-        assert_eq!(at(0), 0.25, "a default");
-        assert_eq!((at(16), at(20), at(24)), (1.0, 0.5, 0.0), "a vector keeps its default");
-        assert_eq!(at(28), 2.0, "set from code");
-        assert_eq!((at(40), at(44)), (0.5, 0.0));
+        assert_eq!(at(&bytes, 0), 0.25, "a default");
+        assert_eq!((at(&bytes, 16), at(&bytes, 20), at(&bytes, 24)), (1.0, 0.5, 0.0), "a vector keeps its default");
+        assert_eq!(at(&bytes, 28), 2.0, "set from code");
+        assert_eq!((at(&bytes, 40), at(&bytes, 44)), (0.5, 0.0));
+
+        effect.set_vector("edge", [0.1, 0.2, 7.0, 7.0]);
+        effect.set_vector("noise", [5.0; 4]);
+        let bytes = read.pack(&effect);
+        assert_eq!((at(&bytes, 40), at(&bytes, 44)), (0.1, 0.2), "a vec2's two numbers");
+        assert_eq!(at(&bytes, 0), 0.25, "one number isn't set as a vector");
+
+        // A colour: as a picker shows it, the shader gets it as linear light.
+        let colours = read_settings("struct Settings {\n a: f32,\n tint: vec4<f32>, // colour = 0.5, 1, 0, 0.5\n}").unwrap();
+        let bytes = colours.pack(&ScreenEffect::default());
+        assert!((at(&bytes, 16) - 0.214).abs() < 1e-3, "sRGB 0.5 is about 0.214 linear: {}", at(&bytes, 16));
+        assert_eq!((at(&bytes, 20), at(&bytes, 24), at(&bytes, 28)), (1.0, 0.0, 0.5), "alpha as it is");
     }
 
     #[test]
@@ -993,11 +1119,23 @@ mod tests {
         assert_eq!(effect_value(app.world(), camera, "Shaders/Test.wgsl", "noise"), 0.7, "as set");
         assert_eq!(effect_value(app.world(), camera, "Shaders/Test.wgsl", "speed"), 2.0, "the shader's default");
         assert!(!set_effect_value(app.world_mut(), camera, "Shaders/Test.wgsl", "nothing", 1.0), "not one of its settings");
+        assert!(!set_effect_vector(app.world_mut(), camera, "Shaders/Test.wgsl", "noise", Vec4::ONE), "one number, not a vector");
+        assert_eq!(effect_vector(app.world(), camera, "Shaders/Test.wgsl", "noise"), Vec4::ZERO);
 
         // The file changed (hot reload): compiled again, its new settings read.
-        let second = effect_source("grain: f32,", "return screen_colour(in.uv) + settings.grain;");
+        let second = effect_source(
+            "grain: f32,\n centre: vec2<f32>, // = 0.5, 0.5\n tint: vec3<f32>, // colour = 1, 1, 1",
+            "return screen_colour(in.uv) + settings.grain;",
+        );
         load(&mut app, &file, &second);
-        assert_eq!(names(&app).unwrap(), ["grain"]);
+        assert_eq!(names(&app).unwrap(), ["grain", "centre", "tint"]);
+        assert_eq!(effect_vector(app.world(), camera, "Shaders/Test.wgsl", "centre"), Vec4::new(0.5, 0.5, 0.0, 0.0), "its default");
+        assert!(set_effect_vector(app.world_mut(), camera, "Shaders/Test.wgsl", "centre", Vec4::new(0.2, 0.8, 3.0, 4.0)));
+        assert_eq!(effect_vector(app.world(), camera, "Shaders/Test.wgsl", "centre"), Vec4::new(0.2, 0.8, 0.0, 0.0), "a vec2 keeps two");
+        assert!(set_effect_vector(app.world_mut(), camera, "Shaders/Test.wgsl", "tint", Vec4::new(1.0, 0.0, 0.0, 1.0)));
+        assert_eq!(effect_vector(app.world(), camera, "Shaders/Test.wgsl", "tint"), Vec4::new(1.0, 0.0, 0.0, 0.0), "as set, a vec3");
+        assert!(!set_effect_vector(app.world_mut(), camera, "Shaders/Test.wgsl", "grain", Vec4::ONE));
+        assert_eq!(effect_value(app.world(), camera, "Shaders/Test.wgsl", "centre"), 0.0, "not one number");
         assert_eq!(drawn_source(&app).as_deref(), Some(second.as_str()));
 
         // Saved with a mistake: what's wrong is said, the last one that worked stays.
@@ -1005,7 +1143,7 @@ mod tests {
         load(&mut app, &file, &broken);
         let problem = app.world().resource::<EffectShaders>().problem("Shaders/Test.wgsl").map(str::to_owned);
         assert!(problem.as_deref().is_some_and(|p| p.starts_with("line 1")), "{problem:?}");
-        assert_eq!(names(&app).unwrap(), ["grain"], "the drawn one's settings");
+        assert_eq!(names(&app).unwrap(), ["grain", "centre", "tint"], "the drawn one's settings");
         assert_eq!(drawn_source(&app).as_deref(), Some(second.as_str()));
 
         // Another shader loaded: checked again, not compiled again when it's the same.
@@ -1112,7 +1250,7 @@ mod tests {
     fn an_effect_is_saved_with_only_what_is_set() {
         let new = ScreenEffect::default();
         assert_eq!((new.shader.as_str(), new.weight), ("", 1.0), "a new element: no shader, full weight");
-        let mut tape = ScreenEffect { shader: "Shaders/Tape.wgsl".into(), weight: 0.5, values: Vec::new() };
+        let mut tape = ScreenEffect { shader: "Shaders/Tape.wgsl".into(), weight: 0.5, ..default() };
         assert_eq!(ron::to_string(&tape).unwrap(), r#"(shader:"Shaders/Tape.wgsl",weight:0.5)"#);
         tape.set_value("noise", 0.2);
         tape.set_value("colour", 0.0);
@@ -1120,6 +1258,14 @@ mod tests {
         let saved = ron::to_string(&tape).unwrap();
         assert_eq!(saved, r#"(shader:"Shaders/Tape.wgsl",weight:0.5,values:[("noise",0.2)])"#);
         assert_eq!(ron::from_str::<ScreenEffect>(&saved).unwrap(), tape);
+        tape.set_vector("tint", [1.0, 0.5, 0.0, 0.0]);
+        tape.set_vector("centre", [0.0; 4]);
+        tape.reset_vector("centre");
+        let saved = ron::to_string(&tape).unwrap();
+        assert_eq!(saved, r#"(shader:"Shaders/Tape.wgsl",weight:0.5,values:[("noise",0.2)],vectors:[("tint",(1.0,0.5,0.0,0.0))])"#);
+        assert_eq!(ron::from_str::<ScreenEffect>(&saved).unwrap(), tape);
+        tape.clear_settings();
+        assert!(tape.values.is_empty() && tape.vectors.is_empty());
         let short: ScreenEffect = ron::from_str(r#"(shader: "Shaders/Tape.wgsl")"#).unwrap();
         assert_eq!(short.weight, 1.0, "what isn't written is the default");
     }
@@ -1164,6 +1310,10 @@ mod tests {
         assert_eq!(effect_value(&world, view, "a.wgsl", "noise"), 0.5);
         assert_eq!(effect_value(&world, view, "a.wgsl", "unknown"), 0.0, "not loaded: 0");
         assert_eq!(effect_value(&world, other, "a.wgsl", "noise"), 0.0);
+        assert!(set_effect_vector(&mut world, view, "a.wgsl", "tint", Vec4::new(1.0, 0.5, 0.0, 1.0)), "kept until it's loaded");
+        assert_eq!(effect_vector(&world, view, "a.wgsl", "tint"), Vec4::new(1.0, 0.5, 0.0, 1.0));
+        assert_eq!(effect_vector(&world, view, "a.wgsl", "unknown"), Vec4::ZERO);
+        assert!(!set_effect_vector(&mut world, view, "b.wgsl", "tint", Vec4::ONE), "not on it");
         assert!(remove_effect(&mut world, view, "a.wgsl"));
         assert!(!remove_effect(&mut world, view, "a.wgsl"));
         assert!(!remove_effect(&mut world, other, "a.wgsl"));

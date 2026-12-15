@@ -11,13 +11,15 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 28
+#define PS2_API_VERSION 29
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
 
 typedef struct Ps2Vec3 { float x, y, z; } Ps2Vec3;
 typedef struct Ps2Quat { float x, y, z, w; } Ps2Quat;
+/* Four numbers, such as a screen effect's vector or colour setting. */
+typedef struct Ps2Vec4 { float x, y, z, w; } Ps2Vec4;
 /* A size in pixels, such as a screen resolution. */
 typedef struct Ps2UVec2 { uint32_t x, y; } Ps2UVec2;
 typedef struct Ps2Transform {
@@ -472,6 +474,11 @@ struct Ps2Api {
     /* An f32 in the shader's Settings struct. */
     bool (*screen_set_effect_value)(void*, Ps2Entity camera, const char* shader, const char* name, float value);
     float (*screen_effect_value)(void*, Ps2Entity camera, const char* shader, const char* name);
+    /* A vec2<f32> to vec4<f32> in the shader's Settings struct (as many numbers
+       as it has); one marked // colour takes r, g, b, a as a colour picker
+       shows them (sRGB). */
+    bool (*screen_set_effect_vector)(void*, Ps2Entity camera, const char* shader, const char* name, Ps2Vec4 value);
+    Ps2Vec4 (*screen_effect_vector)(void*, Ps2Entity camera, const char* shader, const char* name);
 
     /* 0 info, 1 warning, 2 error; with the actor's name. */
     void (*log_write)(void*, uint32_t level, const char* message);
