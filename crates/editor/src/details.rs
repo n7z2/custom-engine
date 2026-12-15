@@ -22,6 +22,7 @@ use crate::{
     colour_picker,
     object_picker::{object_picker, Candidate, ObjectChoice, PickerScene},
     content::ContentKind,
+    details_view,
     history::rebuild_object,
     outliner,
     thumbs::Thumbnails,
@@ -134,6 +135,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     let alive: Vec<Entity> = selected.into_iter().filter(|e| world.get_entity(*e).is_ok()).collect();
     let mut state = world.resource_mut::<EditorState>();
     let mut find = std::mem::take(&mut state.details_search);
+    let mut only_modified = state.details_only_modified;
     let content = &mut state.content;
     let mut files = Files {
         sounds: content.sounds(),
@@ -191,8 +193,15 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             return;
         };
         header(ui, object, entity, alive.len());
-        theme::search_field(ui, &mut find, "Search settings", f32::INFINITY);
+        // As Unreal's: the search box, and at its right the settings button.
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                details_view::settings_button(ui, &mut only_modified);
+                theme::search_field(ui, &mut find, "Search settings", f32::INFINITY);
+            });
+        });
         ui.add_space(2.0);
+        details_view::begin(ui.ctx(), only_modified);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             let mut panel = Panel { ui, find: find.trim().to_lowercase(), files: &files, shown: 0 };
             in_proportion = panel.transform(object);
@@ -214,10 +223,14 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             panel.tags(object, entity);
             panel.class(object, entity, world.resource::<ActorRegistry>(), &mut commands);
             panel.animation(object, world, entity, &mut commands);
-            if panel.shown == 0 {
-                ui.weak("No setting with that name");
+            match (panel.shown, find.trim().is_empty(), only_modified) {
+                (0, false, false) => drop(ui.weak("No setting with that name")),
+                (0, false, true) => drop(ui.weak("No modified setting with that name (Show Only Modified Properties is on)")),
+                (0, true, _) => drop(ui.weak("No setting differs from its default")),
+                _ => {}
             }
         });
+        details_view::end(ui.ctx());
     };
     draw(ui);
     drop(files);
@@ -233,7 +246,9 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         });
     }
     queue.apply(world);
-    world.resource_mut::<EditorState>().details_search = find;
+    let mut state = world.resource_mut::<EditorState>();
+    state.details_search = find;
+    state.details_only_modified = only_modified;
     if let Some(failed) = property_menu::end_frame(ui.ctx()) {
         world.resource_mut::<EditorState>().toasts.fail(failed);
     }
@@ -370,6 +385,11 @@ pub(crate) fn field_row<T: Clone + PartialEq + Serialize + DeserializeOwned>(
     default: Option<&T>,
     widget: impl FnOnce(&mut egui::Ui, &mut T),
 ) -> bool {
+    // Show Only Modified Properties (`details_view`): one without a default
+    // (a shape's kind, a model's file) is always set.
+    if !details_view::shows_row(ui, label, default.is_none_or(|d| value != d)) {
+        return false;
+    }
     let name = ui.horizontal(name).response;
     let before = value.clone();
     // Its name drags its number, if it has one (`number_field`).
@@ -609,7 +629,7 @@ fn set_mobility(object: &mut LevelObjectData, mobility: Mobility) {
 /// The Mobility row, as Unreal's: a button for each, the chosen one lit. Not
 /// greyed out by the Outliner's lock, which only keeps it from moving.
 fn mobility_row(ui: &mut egui::Ui, object: &mut LevelObjectData) {
-    if !has_surface(&object.kind) {
+    if !has_surface(&object.kind) || !details_view::shows_row(ui, "Mobility", mobility_of(object) != Mobility::Movable) {
         return;
     }
     let name = ui.label("Mobility").on_hover_text("Whether it can move while playing, and so how it's lit");
@@ -681,9 +701,15 @@ struct Panel<'a, 'w> {
 }
 
 impl Panel<'_, '_> {
-    /// `words`: what else the section can be found by.
-    fn section(&mut self, title: &str, words: &str, add: impl FnOnce(&mut egui::Ui, &Files<'_>)) {
+    /// `words`: what else the section can be found by. With Show Only Modified
+    /// Properties on, `add` is first run unseen to find whether a row of it
+    /// shows (`details_view::section_shows`), so it may run twice in a frame.
+    fn section(&mut self, title: &str, words: &str, mut add: impl FnMut(&mut egui::Ui, &Files<'_>)) {
         if !self.find.is_empty() && !title.to_lowercase().contains(&self.find) && !words.contains(&self.find) {
+            return;
+        }
+        let files = self.files;
+        if !details_view::section_shows(self.ui, title, |ui| add(ui, files)) {
             return;
         }
         self.shown += 1;
@@ -713,6 +739,8 @@ impl Panel<'_, '_> {
     fn shape(&mut self, object: &mut LevelObjectData) {
         let ObjectKind::Primitive { shape, .. } = &mut object.kind else { return };
         self.section("Shape", "size radius height steps door window hole", |ui, _| {
+            // Borrowed again: the section may be run twice (`section`).
+            let shape = &mut *shape;
             let size = 0.01..=500.0;
             grid(ui, "shape", |ui| {
                 // Its kind by name ("Sphere"), so a pasted name changes it.
@@ -1348,6 +1376,9 @@ impl Panel<'_, '_> {
             grid(ui, "tags", |ui| {
                 let hint = "What game code finds it by (tags.has, world.all_with_tag). \
                             Item.Key matches Item.Key.Red too";
+                if !details_view::shows_row(ui, "Tags", !object.tags.is_empty()) {
+                    return;
+                }
                 let of = egui::Id::new(entity);
                 let tags = Array { id: "tags", of, label: "Tags", hint, enabled: true, default: &[], new: String::new(), within: None };
                 array_field::array(ui, tags, &mut object.tags, |ui, id, tag| {
@@ -1766,6 +1797,9 @@ fn actor_settings(
             // As Unreal shows a property's name (`signed_by` is "Signed By"), or
             // as the class says (`DisplayName`).
             let shown_name = class.display_name(name);
+            if !details_view::shows_row(ui, &shown_name, value != *default) {
+                continue;
+            }
             let label = ClassLabel { of, name, text: &shown_name, info, enabled };
             if let Some(kind) = class.arrays.get(name) {
                 let object_class = class.objects.get(name).map_or("", String::as_str);
@@ -2926,6 +2960,80 @@ mod tests {
         assert_eq!(whole_range(&reversed), 5..=5);
         assert_eq!(whole_range(&nan), i64::MIN..=i64::MAX);
         assert_eq!(whole_within_limits(0, &nan), 0);
+    }
+
+    /// The texts of two frames of Details' sections drawn by `draw` (the
+    /// first measures its grids), with Show Only Modified Properties on.
+    fn only_modified_texts(ctx: &egui::Context, draw: impl Fn(&mut Panel, &mut Commands)) -> Vec<String> {
+        let (world, mut queue) = (World::new(), CommandQueue::default());
+        let mut commands = Commands::new(&mut queue, &world);
+        let files = Files::default();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                property_menu::start_frame(ctx, || None);
+                details_view::begin(ctx, true);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    draw(&mut Panel { ui, find: String::new(), files: &files, shown: 0 }, &mut commands);
+                });
+                details_view::end(ctx);
+                property_menu::end_frame(ctx);
+            });
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        texts
+    }
+
+    #[test]
+    fn show_only_modified_shows_only_what_differs_and_the_titles_over_it() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_actor::<Lamp>();
+        let classes = app.world().resource::<ActorRegistry>();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut actor = ActorData::new("Lamp");
+        actor.set("note", "\"hello\"").unwrap();
+        let mut object = lamp("Lamp", 3.0, 6.0).with_actor(actor);
+        object.tags = vec!["Light".to_owned()];
+        let object = std::cell::RefCell::new(object);
+        let draw = |panel: &mut Panel, commands: &mut Commands| {
+            let object = &mut *object.borrow_mut();
+            panel.transform(object);
+            panel.light(object);
+            panel.rendering(object);
+            panel.tags(object, Entity::PLACEHOLDER);
+            panel.class(object, Entity::PLACEHOLDER, classes, commands);
+        };
+        let texts = only_modified_texts(&ctx, draw);
+        let has = |text: &str| texts.iter().any(|t| t == text);
+        // Location (1, 0, 0) differs; Rotation and Scale don't.
+        assert!(has("Transform") && has("Location") && !has("Rotation") && !has("Scale"), "{texts:?}");
+        // Brightness 3 differs (1.5), Reach 6 m doesn't; Colour white differs.
+        assert!(has("Brightness") && !has("Reach") && has("Colour") && !has("Flickers"), "{texts:?}");
+        // Nothing of Rendering differs: no title either.
+        assert!(!has("Rendering") && !has("Hidden in game"), "{texts:?}");
+        // Arrays and class fields alike.
+        assert!(has("Tags") && has("1 Array elements"), "{texts:?}");
+        assert!(has("Actor class") && has("Class") && has("Note") && !has("Range") && !has("Hum Sound"), "{texts:?}");
+        // Off, all of them again.
+        let all = panel_frame_with(&ctx, "", vec![], draw).2;
+        let all = panel_frame_with(&ctx, "", vec![], draw).2.into_iter().chain(all).map(|(t, _)| t).collect::<Vec<_>>();
+        assert!(["Rotation", "Reach", "Rendering", "Hidden in game", "Range"].iter().all(|t| all.iter().any(|a| a == t)), "{all:?}");
+
+        // Reset to Default on a shown row: it goes.
+        property_menu::open_menu_of(&ctx, "Brightness");
+        only_modified_texts(&ctx, draw);
+        property_menu::choose_in_open_menu(&ctx, property_menu::Action::Reset);
+        let texts = only_modified_texts(&ctx, draw);
+        assert!(!texts.iter().any(|t| t == "Brightness"), "{texts:?}");
+        assert!(matches!(object.borrow().kind, ObjectKind::PointLight { intensity: 1.5, .. }));
     }
 
     #[test]

@@ -385,9 +385,8 @@ fn with<R>(ctx: &egui::Context, change: impl FnOnce(&mut Option<ColourPick>) -> 
     ctx.data_mut(|d| change(d.get_temp_mut_or_default::<Option<ColourPick>>(key())))
 }
 
-/// Whether a colour is being picked (the editor reads it through
-/// `EditorState::colour_picker`).
-#[cfg(test)]
+/// Whether a colour is being picked (Details keeps its rows shown meanwhile:
+/// `details_view`).
 pub fn is_open(ctx: &egui::Context) -> bool {
     with(ctx, |pick| pick.is_some())
 }

@@ -5,6 +5,54 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 78, Details: Show Only Modified Properties (item 19 part 9a)
+
+**Done** (editor only)
+- The user asked for the two Details extras now (overriding rule 15's "extras
+  later" for them): item 19 reopened in ROADMAP.md, part 9 split in
+  [Editor](roadmap/EDITOR.md) 4 into 9a (Show Only Modified Properties, done)
+  and 9b (favourites, to do); the two "Later" lines gone, one new one for the
+  dropdown's other Unreal entries (Show All Advanced, Collapse / Expand All
+  Categories...).
+- `crates/editor/src/details_view.rs`: a gear at the right of Details' search
+  box (Unreal's settings button) opens a dropdown with the check box **Show
+  Only Modified Properties**. On, a row is drawn only where it differs from its
+  default (where its reset arrow shows; rows without a default, a shape's kind
+  or a model's file, count as set), and a section's title only where a row of
+  it shows: the section is first run unseen in an invisible child `Ui`, its
+  rows only counted (`Panel::section` now takes `FnMut`); a section without
+  rows (Animation) always shows. Every kind of row asks: `field_row`,
+  Mobility, Tags, class fields (plain, objects, arrays). A row dragged, typed
+  or colour-picked through its default stays until that ends (an open Colour
+  Picker counts, so its swatch stays drawn and the pick isn't cancelled).
+  Kept in
+  `EditorState` while the editor runs. Screenshot flags
+  `--details-only-modified`, `--details-settings`.
+- Tests (editor): `details_view` (rows and sections with the option off / on,
+  counting, a row kept while typed into and gone after);
+  `details::show_only_modified_shows_only_what_differs_and_the_titles_over_it`
+  (Transform, Light, Rendering hidden with its title, Tags, a class's fields,
+  all back when off, a row reset to default goes); after review, a colour
+  row kept while its picker is open. Built and tested with the Windows
+  `cargo.exe` (rule 12).
+
+**Checked by eye**: `screenshots/item19p9a-only-modified.png` (Bedroom Door,
+Outliner closed for room: Location and Rotation without Scale or Mobility,
+Shape, Material's Colour and Texture only, no Physics section, Tags, the
+Door's changed fields), `item19p9a-all.png` (the same with it off: Scale,
+Mobility, See-through, Tiling, Physics...), `item19p9a-settings.png` (the
+dropdown open under the gear, its check box on). Next to Unreal 5.8 from
+memory: the gear and check-box dropdown in the same place.
+
+**Unverified**: clicking the gear and the check box by hand (the dropdown was
+opened by the screenshot flag); a drag through a default by hand (tested in
+code with focus only); the option isn't saved between runs (9b).
+
+**Next**: item 19 part 9b (favourites, kept per user in `.editor/` with this
+option), then item 20 part 2.
+
+---
+
 ## 2026-12-15: Session 77, screen effects from code (item 20 part 1)
 
 **Done** (engine render + C API, the Apartment)

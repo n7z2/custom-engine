@@ -21,7 +21,9 @@
 //!   `--details-menu "Mass"` shows the right-click menu of the first row of
 //!   Details with that name, `--details-section-menu "Transform"` that of a
 //!   section's title, until a click;
-//!   `--details-search "actor"` types that into Details' Search settings, and
+//!   `--details-search "actor"` types that into Details' Search settings,
+//!   `--details-only-modified` turns on its Show Only Modified Properties and
+//!   `--details-settings` opens its settings dropdown (until a click), and
 //!   `--details-picker "texture"` opens the dropdown of that asset picker
 //!   (`texture`, `model`, `video`, `sky_picture`, `particle_picture`, `sound
 //!   placed`, `sound hit`, `sound footsteps`; an object picker's: `tv_camera`)
@@ -179,6 +181,8 @@ struct AutoScreenshot {
     details_menu: Option<String>,
     details_section_menu: Option<String>,
     details_search: Option<String>,
+    details_only_modified: bool,
+    details_settings: bool,
     details_picker: Option<String>,
     details_eyedropper: Option<String>,
     details_colour: Option<String>,
@@ -211,6 +215,8 @@ impl AutoScreenshot {
             details_menu: value_after("--details-menu"),
             details_section_menu: value_after("--details-section-menu"),
             details_search: value_after("--details-search"),
+            details_only_modified: args.iter().any(|a| a == "--details-only-modified"),
+            details_settings: args.iter().any(|a| a == "--details-settings"),
             details_picker: value_after("--details-picker"),
             details_eyedropper: value_after("--details-eyedropper"),
             details_colour: value_after("--details-colour"),
@@ -294,6 +300,9 @@ fn auto_screenshot(
         if let (Some(ctx), Some(title)) = (contexts.try_ctx_mut(), &auto.details_section_menu) {
             crate::property_menu::open_section_menu_of(ctx, title);
         }
+        if let Some(ctx) = contexts.try_ctx_mut().filter(|_| auto.details_settings) {
+            crate::details_view::open_settings(ctx);
+        }
         if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.details_picker) {
             crate::asset_picker::open_picker_of(ctx, id);
         }
@@ -342,6 +351,9 @@ fn auto_screenshot(
         }
         if let Some(find) = &auto.details_search {
             state.details_search = find.clone();
+        }
+        if auto.details_only_modified {
+            state.details_only_modified = true;
         }
         if let Some(folder) = &auto.folder {
             state.content.show(folder);

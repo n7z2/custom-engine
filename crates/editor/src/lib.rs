@@ -23,6 +23,7 @@ mod colour_picker;
 mod content;
 mod add;
 mod details;
+mod details_view;
 mod gizmo;
 mod history;
 mod layout;

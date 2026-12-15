@@ -951,10 +951,34 @@ it, as far as we know it (where unsure, it says so):
      from a macro or inside `#if` isn't seen; a base class's field gets no
      comment; `fields` written in a `.cpp` only finds fields named as their
      members). No `DisplayName` from the derive (it's in `fields`).
-9. [x] **"Show only modified"** filter and **favourites** (a star; favourites on top).
-   Skipped by rule 15 (session 76): both are extras the rule names, and a part
-   that is only extras is skipped; each is a line under "Later" at the end of
-   this file, built when a game needs it.
+9. [ ] **"Show only modified"** filter and **favourites**. First skipped by rule
+   15 as extras (session 76); built now because the user asked for them
+   (2026-12-15), which overrides rule 15's "extras later" for these two. In two
+   parts:
+   - 9a. [x] **Show Only Modified Properties.** Unreal: a settings button (a gear,
+     `Icons.Settings`) at the right of the Details search box opens a dropdown of
+     check boxes (View Options); with Show Only Modified Properties on ("Displays
+     only properties which have been changed from their default") only rows that
+     differ from their default show, and a category only where one of its rows
+     does. Here: the same gear and check box (the dropdown's other entries are a
+     line under "Later"), a row shown where its reset arrow is (rows without a
+     default, a shape's kind or a model's file, count as set), a section run
+     unseen first to know whether a row of it shows, rows of class fields and
+     arrays (Tags, class arrays) too; a section without rows (Animation's Play
+     and Bake buttons) always shows; a row being dragged, typed or colour-picked
+     through its default stays until that ends (or the Colour Picker is closed);
+     a panel with nothing shown says "No setting differs from its default". Where we differ or weren't sure: kept while the
+     editor runs, not saved per user (Unreal keeps it in its editor settings: 9b
+     saves it with the favourites); hints and buttons that aren't rows (a
+     section's notes, presets) stay under a shown title; Copy All / Paste All
+     only take the rows shown (what Unreal does there wasn't checked); the
+     button's tooltip "View Options" is the name Unreal's code gives it, not
+     checked in 5.8 itself. `details_view.rs`; `--details-only-modified`,
+     `--details-settings` for screenshots.
+   - 9b. [ ] **Favourites.** Right-click a row: Add to Favorites / Remove from
+     Favorites; a Favorites section at the top with those rows (still in their
+     own sections too); kept per user in `.editor/`, never in the level, with
+     Show Only Modified Properties.
 - [x] Sections, name, sound picker, fields of game classes
 - [x] Material: texture, tint, tiling, glow
 - [x] Reset any value to its default
@@ -981,6 +1005,9 @@ it, as far as we know it (where unsure, it says so):
       code: tooltips, units, limits, edit conditions, asset kinds; 8b, tooltips
       read from the `///` comments by the header tool and `#[derive(ClassFields)]`,
       Rust field kinds by that derive, names shown as Unreal's)
+- [ ] Show Only Modified Properties and favourites (roadmap item 19 part 9, at
+      the user's request: 9a, Show Only Modified Properties, done; 9b,
+      favourites, to do)
 - [ ] Remember which sections are folded
 - [ ] A component list at the top, as Unreal's, once objects have components
       ([Object settings](OBJECTS.md) 6)
@@ -1140,9 +1167,6 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 ## Later
 Extras left out by rule 15 (Unreal-like, core first), one line each, built when
 a game needs them:
-- [ ] Details: **Show Only Modified Properties** (Unreal's Details settings
-      dropdown: only fields that differ from their default, a section's title
-      only where something shows) (was roadmap item 19 part 9)
-- [ ] Details: **favourites** (right-click a row, Add to Favorites / Remove from
-      Favorites; a Favorites section at the top; kept per user in `.editor/`, not
-      in the level) (was roadmap item 19 part 9)
+- [ ] Details' settings dropdown, its other entries: Show All Advanced, Show
+      Hidden Properties while Playing, Collapse All Categories, Expand All
+      Categories (left out of roadmap item 19 part 9a)
