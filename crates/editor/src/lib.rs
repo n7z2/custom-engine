@@ -76,6 +76,8 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_plugins(game)
         .init_resource::<EditorState>()
         .insert_resource(colour_picker::SavedColours::load())
+        // The user's own, as Unreal's per-user editor settings.
+        .insert_resource(details_view::DetailsViewOptions::load())
         .init_resource::<colour_picker::ColourSample>()
         .init_resource::<colour_picker::PickedNow>()
         // The user's own layout (Unreal's EditorLayout.ini), not the project's.
@@ -88,7 +90,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .init_gizmo_group::<viewport::GridLines>()
         .add_systems(Startup, (setup_editor, (viewport::setup_grid, gizmo::setup_light_shapes).chain(), viewport::load_settings))
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
-        .add_systems(Update, (toast::report_work, status_bar::update_window_title, colour_picker::save_colours))
+        .add_systems(Update, (toast::report_work, status_bar::update_window_title, colour_picker::save_colours, details_view::save_options))
         .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture, layout::save_layout))
         .add_systems(
             EguiContextPass,

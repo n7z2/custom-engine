@@ -417,7 +417,8 @@ pub fn claim(ctx: &egui::Context, owner: Owner, restore: impl FnOnce() -> Restor
 /// While its picker is open it shows, and sets, the colour being picked. `id`
 /// tells swatches apart (`"light_colour"`); `value` is sRGB (and alpha).
 pub fn swatch(ui: &mut egui::Ui, id: &str, value: &mut [f32], alpha: bool) -> egui::Response {
-    let row = egui::Id::new(("colour swatch", id));
+    // The same row in Details' Favorites section has its own (`details_view`).
+    let row = crate::details_view::scoped(ui.ctx(), egui::Id::new(("colour swatch", id)));
     let count = if alpha { 4 } else { 3 }.min(value.len());
     let live = with(ui.ctx(), |pick| {
         pick.as_mut().filter(|p| p.row == row).map(|p| {

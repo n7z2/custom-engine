@@ -4,6 +4,9 @@
 //! clipboard as text, as in Unreal: here as the level file writes them (RON:
 //! `1.5`, `(1.0,2.0,0.0)`, `"Door"`), a section as a `Name=value` line per row.
 //! Pasted text that isn't RON is taken as words where the value is words.
+//! In Details, a row's menu also has **Add to Favorites** / **Remove from
+//! Favourites**, and the row a star left of its name that does the same
+//! (`details_view`).
 //!
 //! A row calls [`row`] after drawing itself; a section calls [`begin_section`] and
 //! [`end_section`] around its rows. What's chosen in a menu is done in the next
@@ -14,6 +17,7 @@
 use bevy_egui::egui;
 use serde::{de::DeserializeOwned, Serialize};
 
+use crate::details_view;
 use crate::theme::{self, icons};
 
 /// What can be chosen in the menu.
@@ -25,6 +29,8 @@ pub enum Action {
     Reset,
     CopyAll,
     PasteAll,
+    /// Add to Favorites, or Remove from Favorites (`details_view`).
+    Favourite,
 }
 
 /// Kept in egui's memory between frames.
@@ -193,6 +199,11 @@ pub fn row_with_id<T: Serialize + DeserializeOwned + Clone + PartialEq>(
 ) -> Option<T> {
     let ctx = ui.ctx().clone();
     let text = value_text(value);
+    // Drawn unseen to be counted (`details_view::section_shows`): not a row
+    // of its section, nor one a right-click opens. A grid's first, measuring
+    // pass is unseen too but is the row (a Paste All fills it).
+    let unseen = !ui.is_visible() && !ui.is_sizing_pass();
+    let in_section = in_section && !unseen;
     let (doing, clipboard, line, check) = with(&ctx, |s| {
         if let Some(action) = s.for_this_row.take() {
             s.chosen = Some((id, action));
@@ -244,12 +255,19 @@ pub fn row_with_id<T: Serialize + DeserializeOwned + Clone + PartialEq>(
             }
         }
         Some(Action::Reset) if editable => new = default.cloned(),
+        Some(Action::Favourite) => details_view::toggle_favourite(&ctx, name),
         _ => {}
     }
+    // In Details, as Unreal's: a star to make it a favourite (an array's
+    // element can't be one on its own).
+    let favourite = details_view::favourite_of(&ctx, name).filter(|_| in_section);
+    if let Some(favourite) = favourite {
+        favourite_star(ui, id, rect, favourite, name);
+    }
     let at = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten());
-    let at = at.filter(|_| ui.rect_contains_pointer(rect));
+    let at = at.filter(|_| !unseen && ui.rect_contains_pointer(rect));
     let differs = default.is_some_and(|d| d != value);
-    let entries = [
+    let mut entries = vec![
         Entry { icon: icons::COPY, label: "Copy", action: Action::Copy, enabled: true, hint: "Copy this value to the clipboard", why_not: "" },
         Entry { icon: icons::CLIPBOARD_TEXT, label: "Paste", action: Action::Paste, enabled: editable, hint: "Paste the clipboard's value here", why_not: "Can't be changed now" },
         Entry { icon: icons::TEXT_AA, label: "Copy Display Name", action: Action::CopyName, enabled: true, hint: "Copy this setting's name", why_not: "" },
@@ -262,9 +280,51 @@ pub fn row_with_id<T: Serialize + DeserializeOwned + Clone + PartialEq>(
             why_not: if editable { "It has its default value" } else { "Can't be changed now" },
         },
     ];
+    if let Some(favourite) = favourite {
+        let (label, hint) = favourite_words(favourite);
+        entries.push(Entry { icon: icons::STAR, label, action: Action::Favourite, enabled: true, hint, why_not: "" });
+    }
     menu(ui, id, (name, false), at, rect.left_bottom(), &entries);
     new
 }
+
+/// Unreal's words for making a row a favourite or no longer one: the menu
+/// entry and its tooltip.
+fn favourite_words(favourite: bool) -> (&'static str, &'static str) {
+    if favourite {
+        ("Remove from Favorites", "Remove this property from your favorites")
+    } else {
+        ("Add to Favorites", "Add this property to your favorites")
+    }
+}
+
+/// The star of a row in Details, left of its name, as Unreal's: lit on a
+/// favourite, shown dim while the row is hovered, clicked to add or remove it.
+fn favourite_star(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, favourite: bool, name: &str) {
+    // In the indent left of the row's name.
+    let star = egui::Rect::from_center_size(egui::pos2(rect.left() - STAR_LEFT, rect.center().y), egui::vec2(12.0, 13.0));
+    let response = ui.interact(star, id.with("favourite star"), egui::Sense::click());
+    let colour = if response.hovered() {
+        theme::TEXT
+    } else if favourite {
+        FAVORITE
+    } else {
+        theme::TEXT_DIM
+    };
+    if favourite || response.hovered() || ui.rect_contains_pointer(rect.union(star)) {
+        let font = egui::FontId::proportional(10.0);
+        ui.painter().text(star.center(), egui::Align2::CENTER_CENTER, icons::STAR, font, colour);
+    }
+    if response.on_hover_text(favourite_words(favourite).1).clicked() {
+        details_view::toggle_favourite(ui.ctx(), name);
+    }
+}
+
+/// How far left of a row's name its star's middle is, in the section's indent.
+pub(crate) const STAR_LEFT: f32 = 8.0;
+
+/// A favourite's star, gold as Unreal's.
+const FAVORITE: egui::Color32 = egui::Color32::from_rgb(240, 190, 60);
 
 /// Before a section's rows: gives its id for [`end_section`], and starts its
 /// Paste All if that was chosen.
@@ -592,6 +652,39 @@ mod tests {
         let refused = click(&ctx, &mut v, at(&menu, "Paste All"), Primary, "Colour=red");
         assert_eq!(refused.failed.as_deref(), Some("Can't paste \"Colour=red\" into Physics"));
         assert_eq!(v.mass, 2.0);
+    }
+
+    #[test]
+    fn a_row_drawn_unseen_to_be_counted_is_not_copied_with_its_section() {
+        let ctx = egui::Context::default();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 20.0));
+        let mut copied = Vec::new();
+        for _ in 0..2 {
+            // Copy All chosen on the section, done in the next frame.
+            with(&ctx, |s| s.chosen = Some((egui::Id::new(("details section", "Physics")), Action::CopyAll)));
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                start_frame(ctx, || None);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let id = begin_section(ui, "Physics");
+                    let header = ui.label("Physics");
+                    let unseen = ui.new_child(egui::UiBuilder::new().invisible());
+                    row(&unseen, "Mass", rect, &2.0f32, Some(&1.0), true);
+                    row(ui, "Name", rect, &"Crate".to_owned(), Some(&String::new()), true);
+                    end_section(ui, id, "Physics", &header);
+                });
+                end_frame(ctx);
+            });
+            copied = output
+                .platform_output
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                    _ => None,
+                })
+                .collect();
+        }
+        assert_eq!(copied, vec!["Name=\"Crate\"".to_owned()]);
     }
 
     #[test]

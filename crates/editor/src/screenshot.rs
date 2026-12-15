@@ -22,8 +22,10 @@
 //!   Details with that name, `--details-section-menu "Transform"` that of a
 //!   section's title, until a click;
 //!   `--details-search "actor"` types that into Details' Search settings,
-//!   `--details-only-modified` turns on its Show Only Modified Properties and
-//!   `--details-settings` opens its settings dropdown (until a click), and
+//!   `--details-only-modified` turns on its Show Only Modified Properties,
+//!   `--details-settings` opens its settings dropdown (until a click),
+//!   `--details-favourite "Transform/Location,Actor class > Lamp/Range"`
+//!   makes those rows (section/name) favourites for the run, and
 //!   `--details-picker "texture"` opens the dropdown of that asset picker
 //!   (`texture`, `model`, `video`, `sky_picture`, `particle_picture`, `sound
 //!   placed`, `sound hit`, `sound footsteps`; an object picker's: `tv_camera`)
@@ -183,6 +185,7 @@ struct AutoScreenshot {
     details_search: Option<String>,
     details_only_modified: bool,
     details_settings: bool,
+    details_favourites: Option<String>,
     details_picker: Option<String>,
     details_eyedropper: Option<String>,
     details_colour: Option<String>,
@@ -217,6 +220,7 @@ impl AutoScreenshot {
             details_search: value_after("--details-search"),
             details_only_modified: args.iter().any(|a| a == "--details-only-modified"),
             details_settings: args.iter().any(|a| a == "--details-settings"),
+            details_favourites: value_after("--details-favourite"),
             details_picker: value_after("--details-picker"),
             details_eyedropper: value_after("--details-eyedropper"),
             details_colour: value_after("--details-colour"),
@@ -284,7 +288,11 @@ fn auto_screenshot(
     mut mode: ResMut<NextState<ps2_engine::EngineMode>>,
     mut layout: ResMut<crate::layout::EditorLayout>,
     mut contexts: EguiContexts,
-    (window, mut cursor): (Query<Entity, With<PrimaryWindow>>, EventWriter<bevy::window::CursorMoved>),
+    (window, mut cursor, mut details): (
+        Query<Entity, With<PrimaryWindow>>,
+        EventWriter<bevy::window::CursorMoved>,
+        ResMut<crate::details_view::DetailsViewOptions>,
+    ),
 ) {
     if let (Some(position), Ok(window), 60..=63) = (auto.hover, window.single(), auto.elapsed) {
         cursor.write(bevy::window::CursorMoved { window, position, delta: None });
@@ -353,7 +361,12 @@ fn auto_screenshot(
             state.details_search = find.clone();
         }
         if auto.details_only_modified {
-            state.details_only_modified = true;
+            details.only_modified = true;
+        }
+        for row in auto.details_favourites.iter().flat_map(|f| f.split(',')) {
+            if let Some((section, name)) = row.split_once('/') {
+                details.favourites.insert(crate::details_view::Favourite::new(section.trim(), name.trim()));
+            }
         }
         if let Some(folder) = &auto.folder {
             state.content.show(folder);

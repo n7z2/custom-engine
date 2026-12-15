@@ -130,12 +130,13 @@ pub(crate) fn put_back_world_colours(now: &mut Ps2Environment, was: &Ps2Environm
 pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     // A paste chosen in the right-click menu last frame reads the clipboard now.
     property_menu::start_frame(ui.ctx(), || world.get_resource_mut::<bevy_egui::EguiClipboard>()?.get_text());
+    // Show Only Modified Properties and the favourites, the user's own.
+    let mut options = world.get_resource_or_init::<details_view::DetailsViewOptions>().clone();
     // Only what still exists, whatever ran before.
     let selected = world.resource::<EditorState>().selected.all().to_vec();
     let alive: Vec<Entity> = selected.into_iter().filter(|e| world.get_entity(*e).is_ok()).collect();
     let mut state = world.resource_mut::<EditorState>();
     let mut find = std::mem::take(&mut state.details_search);
-    let mut only_modified = state.details_only_modified;
     let content = &mut state.content;
     let mut files = Files {
         sounds: content.sounds(),
@@ -196,41 +197,31 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         // As Unreal's: the search box, and at its right the settings button.
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                details_view::settings_button(ui, &mut only_modified);
+                details_view::settings_button(ui, &mut options.only_modified);
                 theme::search_field(ui, &mut find, "Search settings", f32::INFINITY);
             });
         });
         ui.add_space(2.0);
-        details_view::begin(ui.ctx(), only_modified);
+        details_view::begin(ui.ctx(), &options);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            let mut panel = Panel { ui, find: find.trim().to_lowercase(), files: &files, shown: 0 };
-            in_proportion = panel.transform(object);
-            panel.shape(object);
-            panel.model(object, &mut commands);
-            panel.material(object, &mut commands);
-            panel.light(object);
-            panel.sound(object, entity, &mut commands);
-            panel.sound_zone(object);
-            panel.tv(object, &mut commands);
-            panel.camera(object);
-            panel.placed_widget(object);
-            panel.sky(object, &mut commands);
-            panel.clouds(object);
-            panel.particles(object, &mut commands);
-            panel.physics(object, &mut commands);
-            panel.collision_volume(object);
-            panel.rendering(object);
-            panel.tags(object, entity);
-            panel.class(object, entity, world.resource::<ActorRegistry>(), &mut commands);
-            panel.animation(object, world, entity, &mut commands);
-            match (panel.shown, find.trim().is_empty(), only_modified) {
+            let find = find.trim().to_lowercase();
+            let classes = world.resource::<ActorRegistry>();
+            let mut all = |panel: &mut Panel| all_sections(panel, object, entity, world, classes, &mut commands);
+            // Unreal's Favorites, at the top: the favourite rows, still in their
+            // own sections too.
+            if details_view::has_favourites(ui.ctx()) {
+                in_proportion |= favourites(ui, &find, &files, &mut all);
+            }
+            let mut panel = Panel { ui, find: find.clone(), files: &files, shown: 0, pass: Pass::Sections };
+            in_proportion |= all(&mut panel);
+            match (panel.shown, find.is_empty(), options.only_modified) {
                 (0, false, false) => drop(ui.weak("No setting with that name")),
                 (0, false, true) => drop(ui.weak("No modified setting with that name (Show Only Modified Properties is on)")),
                 (0, true, _) => drop(ui.weak("No setting differs from its default")),
                 _ => {}
             }
         });
-        details_view::end(ui.ctx());
+        details_view::end(ui.ctx(), &mut options);
     };
     draw(ui);
     drop(files);
@@ -248,10 +239,11 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     queue.apply(world);
     let mut state = world.resource_mut::<EditorState>();
     state.details_search = find;
-    state.details_only_modified = only_modified;
     if let Some(failed) = property_menu::end_frame(ui.ctx()) {
         world.resource_mut::<EditorState>().toasts.fail(failed);
     }
+    // Kept per user (`details_view::save_options`) when they change.
+    world.get_resource_or_init::<details_view::DetailsViewOptions>().set_if_neq(options);
     let (Some(entity), Some(before), Some(after)) = (main, before, after) else { return };
     if before == after {
         return;
@@ -510,6 +502,10 @@ fn vhs_settings(ui: &mut egui::Ui, id: &str, look: &mut VhsLook) {
 
 /// Buttons that fill in everything at once.
 fn presets<T>(ui: &mut egui::Ui, value: &mut T, presets: &[(&str, fn() -> T)]) {
+    // Not among the favourites (`details_view`): they're not a row.
+    if !details_view::shows_extras(ui) {
+        return;
+    }
     ui.horizontal_wrapped(|ui| {
         for (name, preset) in presets {
             if ui.button(*name).on_hover_text("Fills in all settings below").clicked() {
@@ -517,6 +513,13 @@ fn presets<T>(ui: &mut egui::Ui, value: &mut T, presets: &[(&str, fn() -> T)]) {
             }
         }
     });
+}
+
+/// A section's note under its rows (not among the favourites: `details_view`).
+fn note(ui: &mut egui::Ui, text: &str) {
+    if details_view::shows_extras(ui) {
+        ui.small(text);
+    }
 }
 
 fn grid(ui: &mut egui::Ui, name: &str, rows: impl FnOnce(&mut egui::Ui)) {
@@ -697,13 +700,74 @@ struct Panel<'a, 'w> {
     /// Only sections with this in their name or words, lowercase.
     find: String,
     files: &'a Files<'w>,
+    /// The sections shown (in the Favorites section: with a favourite row).
     shown: usize,
+    pass: Pass,
+}
+
+/// What [`Panel`]'s sections are drawn for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Each with its title and rows.
+    Sections,
+    /// In Details' Favorites section: only their favourite rows, without
+    /// their titles (`details_view::favourites_pass`).
+    Favourites,
+    /// Only counted: whether any favourite row shows, for the Favorites title.
+    CountFavourites,
+}
+
+/// Every section of Details for `object`, in Unreal's order. Gives true if
+/// Scale's padlock scaled it in proportion.
+fn all_sections(panel: &mut Panel, object: &mut LevelObjectData, entity: Entity, world: &World, classes: &ActorRegistry, commands: &mut Commands) -> bool {
+    let in_proportion = panel.transform(object);
+    panel.shape(object);
+    panel.model(object, commands);
+    panel.material(object, commands);
+    panel.light(object);
+    panel.sound(object, entity, commands);
+    panel.sound_zone(object);
+    panel.tv(object, commands);
+    panel.camera(object);
+    panel.placed_widget(object);
+    panel.sky(object, commands);
+    panel.clouds(object);
+    panel.particles(object, commands);
+    panel.physics(object, commands);
+    panel.collision_volume(object);
+    panel.rendering(object);
+    panel.tags(object, entity);
+    panel.class(object, entity, classes, commands);
+    panel.animation(object, world, entity, commands);
+    in_proportion
+}
+
+/// Unreal's Favorites section at the top of Details: the favourite rows of
+/// every section `all` draws (`all_sections`), shown only if one is there
+/// (the search and Show Only Modified Properties apply to it too). Its title's
+/// Copy All and Paste All take its rows. Gives what `all` gives.
+fn favourites(ui: &mut egui::Ui, find: &str, files: &Files, all: &mut impl FnMut(&mut Panel) -> bool) -> bool {
+    details_view::favourites_pass(ui.ctx(), true);
+    let mut count = Panel { ui: &mut *ui, find: find.to_owned(), files, shown: 0, pass: Pass::CountFavourites };
+    all(&mut count);
+    let mut in_proportion = false;
+    if count.shown > 0 {
+        const TITLE: &str = "Favorites";
+        let id = property_menu::begin_section(ui, TITLE);
+        let header = theme::section(ui, TITLE, |ui| {
+            in_proportion = all(&mut Panel { ui, find: find.to_owned(), files, shown: 0, pass: Pass::Favourites });
+        });
+        property_menu::end_section(ui, id, TITLE, &header);
+    }
+    details_view::favourites_pass(ui.ctx(), false);
+    in_proportion
 }
 
 impl Panel<'_, '_> {
     /// `words`: what else the section can be found by. With Show Only Modified
-    /// Properties on, `add` is first run unseen to find whether a row of it
-    /// shows (`details_view::section_shows`), so it may run twice in a frame.
+    /// Properties on, or for the Favorites section, `add` is first run unseen
+    /// to find whether a row of it shows (`details_view::section_shows`), so it
+    /// may run several times in a frame.
     fn section(&mut self, title: &str, words: &str, mut add: impl FnMut(&mut egui::Ui, &Files<'_>)) {
         if !self.find.is_empty() && !title.to_lowercase().contains(&self.find) && !words.contains(&self.find) {
             return;
@@ -713,6 +777,13 @@ impl Panel<'_, '_> {
             return;
         }
         self.shown += 1;
+        match self.pass {
+            Pass::CountFavourites => return,
+            // Its favourite rows, under the Favorites title; its grids and
+            // dropdowns told apart from another section's there.
+            Pass::Favourites => return drop(self.ui.push_id(title, |ui| add(ui, files))),
+            Pass::Sections => {}
+        }
         let id = property_menu::begin_section(self.ui, title);
         let header = theme::section(self.ui, title, |ui| add(ui, self.files));
         property_menu::end_section(self.ui, id, title, &header);
@@ -723,7 +794,7 @@ impl Panel<'_, '_> {
         let mut in_proportion = false;
         self.section("Transform", "location position rotation scale size ratio mobility static movable baked", |ui, _| {
             let locked = object.locked;
-            if locked {
+            if locked && details_view::shows_extras(ui) {
                 ui.weak(format!("{}  Locked. Unlock it in the Outliner.", icons::LOCK_SIMPLE));
             }
             let old = Transform::from(&object.transform);
@@ -925,7 +996,7 @@ impl Panel<'_, '_> {
                     _ => {}
                 }
             });
-            ui.small("After changing a baked light: Bake lighting in the toolbar.");
+            note(ui, "After changing a baked light: Bake lighting in the toolbar.");
         });
     }
 
@@ -974,7 +1045,7 @@ impl Panel<'_, '_> {
                 }
             });
             if files.cameras.is_empty() {
-                ui.small("Add > Things > Security Camera, then choose it here.");
+                note(ui, "Add > Things > Security Camera, then choose it here.");
             }
         });
     }
@@ -994,8 +1065,10 @@ impl Panel<'_, '_> {
                     ui.add(number(ui, v, 0.2, 1.0..=500.0, " m"));
                 });
             });
-            ui.small("It looks along the blue arrow. Show it on a TV: TV > Camera.");
-            ui.add_space(4.0);
+            if details_view::shows_extras(ui) {
+                ui.small("It looks along the blue arrow. Show it on a TV: TV > Camera.");
+                ui.add_space(4.0);
+            }
             grid(ui, "camera_taped", |ui| {
                 let mut taped = camera.vhs.is_some();
                 field(ui, "VHS look", "Grain, wobbling lines, REC and a clock", &mut taped, &false, |ui, v| drop(ui.checkbox(v, "")));
@@ -1025,7 +1098,7 @@ impl Panel<'_, '_> {
                     ui.checkbox(v, "");
                 });
             });
-            ui.small("Game code draws on it while playing: widgets.create_on_panel.");
+            note(ui, "Game code draws on it while playing: widgets.create_on_panel.");
         });
     }
 
@@ -1053,8 +1126,10 @@ impl Panel<'_, '_> {
                     ui.add(number(ui, v, 0.1, 0.0..=60.0, " /min"));
                 });
             });
-            ui.add_space(4.0);
-            ui.strong("Moon or sun");
+            if details_view::shows_extras(ui) {
+                ui.add_space(4.0);
+                ui.strong("Moon or sun");
+            }
             grid(ui, "disc", |ui| {
                 field(ui, "Colour", "", &mut sky.disc_color, &normal.disc_color, |ui, c| rgb(ui, "sky_disc", c));
                 field(ui, "Size", "The real moon has 0.5°. 0 for none", &mut sky.disc_size, &normal.disc_size, |ui, v| {
@@ -1068,7 +1143,7 @@ impl Panel<'_, '_> {
                     ui.add(number(ui, v, 0.5, -360.0..=360.0, "°"));
                 });
             });
-            ui.small("This is only the picture of it. The light it gives is the Sun in the world settings: deselect everything.");
+            note(ui, "This is only the picture of it. The light it gives is the Sun in the world settings: deselect everything.");
         });
     }
 
@@ -1774,6 +1849,8 @@ fn actor_settings(
         }
     }
     let Some(actor) = actor else { return };
+    // Its fields' favourites are the class's (`details_view`).
+    details_view::set_group(ui.ctx(), &details_view::class_group(&actor.class));
     let Some(class) = classes.0.get(&actor.class) else {
         ui.colored_label(
             egui::Color32::from_rgb(230, 120, 90),
@@ -2428,7 +2505,7 @@ mod tests {
         let output = ctx.run(input, |ctx| {
             property_menu::start_frame(ctx, || Some(clipboard.to_owned()));
             egui::CentralPanel::default().show(ctx, |ui| {
-                let mut panel = Panel { ui, find: String::new(), files: &files, shown: 0 };
+                let mut panel = Panel { ui, find: String::new(), files: &files, shown: 0, pass: Pass::Sections };
                 panel.transform(object);
             });
             failed = property_menu::end_frame(ctx);
@@ -2477,7 +2554,7 @@ mod tests {
         let output = ctx.run(input, |ctx| {
             property_menu::start_frame(ctx, || Some(clipboard.to_owned()));
             egui::CentralPanel::default().show(ctx, |ui| {
-                draw(&mut Panel { ui, find: String::new(), files, shown: 0 }, &mut commands);
+                draw(&mut Panel { ui, find: String::new(), files, shown: 0, pass: Pass::Sections }, &mut commands);
             });
             failed = property_menu::end_frame(ctx);
         });
@@ -2972,11 +3049,11 @@ mod tests {
         for _ in 0..2 {
             let output = ctx.run(egui::RawInput::default(), |ctx| {
                 property_menu::start_frame(ctx, || None);
-                details_view::begin(ctx, true);
+                details_view::begin(ctx, &details_view::DetailsViewOptions { only_modified: true, ..default() });
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    draw(&mut Panel { ui, find: String::new(), files: &files, shown: 0 }, &mut commands);
+                    draw(&mut Panel { ui, find: String::new(), files: &files, shown: 0, pass: Pass::Sections }, &mut commands);
                 });
-                details_view::end(ctx);
+                details_view::end(ctx, &mut default());
                 property_menu::end_frame(ctx);
             });
             texts = output
@@ -3034,6 +3111,161 @@ mod tests {
         let texts = only_modified_texts(&ctx, draw);
         assert!(!texts.iter().any(|t| t == "Brightness"), "{texts:?}");
         assert!(matches!(object.borrow().kind, ObjectKind::PointLight { intensity: 1.5, .. }));
+    }
+
+    /// One frame of Details as `details_tab` draws it: the Favorites section,
+    /// then the sections `draw` draws; gives each text and where it is.
+    fn favourites_frame(
+        ctx: &egui::Context,
+        options: &mut details_view::DetailsViewOptions,
+        events: Vec<egui::Event>,
+        draw: &dyn Fn(&mut Panel, &mut Commands),
+    ) -> Vec<(String, egui::Rect)> {
+        favourites_frame_copied(ctx, options, events, draw).0
+    }
+
+    /// [`favourites_frame`], with what the frame copied to the clipboard.
+    fn favourites_frame_copied(
+        ctx: &egui::Context,
+        options: &mut details_view::DetailsViewOptions,
+        events: Vec<egui::Event>,
+        draw: &dyn Fn(&mut Panel, &mut Commands),
+    ) -> (Vec<(String, egui::Rect)>, Vec<String>) {
+        let (world, mut queue) = (World::new(), CommandQueue::default());
+        let mut commands = Commands::new(&mut queue, &world);
+        let files = Files::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 1400.0));
+        let input = egui::RawInput { events, screen_rect: Some(screen), ..Default::default() };
+        let output = ctx.run(input, |ctx| {
+            property_menu::start_frame(ctx, || None);
+            details_view::begin(ctx, options);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut all = |panel: &mut Panel| {
+                    draw(panel, &mut commands);
+                    false
+                };
+                favourites(ui, "", &files, &mut all);
+                all(&mut Panel { ui, find: String::new(), files: &files, shown: 0, pass: Pass::Sections });
+            });
+            details_view::end(ctx, options);
+            property_menu::end_frame(ctx);
+        });
+        let copied = output
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        let texts = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), egui::Rect::from_min_size(t.pos, t.galley.size()))),
+                _ => None,
+            })
+            .collect();
+        (texts, copied)
+    }
+
+    #[test]
+    fn favourites_show_at_the_top_and_in_their_sections_and_are_added_and_removed() {
+        use egui::PointerButton::{Primary, Secondary};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_actor::<Lamp>();
+        let classes = app.world().resource::<ActorRegistry>();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut actor = ActorData::new("Lamp");
+        actor.set("note", "\"hello\"").unwrap();
+        let object = std::cell::RefCell::new(lamp("Lamp", 3.0, 6.0).with_actor(actor));
+        let draw = |panel: &mut Panel, commands: &mut Commands| {
+            let object = &mut *object.borrow_mut();
+            panel.transform(object);
+            panel.light(object);
+            panel.class(object, Entity::PLACEHOLDER, classes, commands);
+        };
+        // A point light's section.
+        const LIGHT: &str = "Point / tube light";
+        let mut options = details_view::DetailsViewOptions::default();
+        options.favourites.insert(details_view::Favourite::new(LIGHT, "Reach"));
+        options.favourites.insert(details_view::Favourite::new(&details_view::class_group("Lamp"), "Note"));
+        // Drawn twice (the first measures the grids), then after each click.
+        let frames = |options: &mut details_view::DetailsViewOptions, events: Vec<egui::Event>| {
+            favourites_frame(&ctx, options, events, &draw);
+            favourites_frame(&ctx, options, vec![], &draw)
+        };
+        let all = |texts: &[(String, egui::Rect)], text: &str| texts.iter().filter(|(t, _)| t == text).map(|(_, r)| *r).collect::<Vec<_>>();
+        let click = |options: &mut details_view::DetailsViewOptions, pos: egui::Pos2, button| {
+            let press = |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+            frames(options, vec![egui::Event::PointerMoved(pos), press(true)]);
+            frames(options, vec![press(false)]);
+            // What a menu chose is done in the frame after.
+            favourites_frame(&ctx, options, vec![], &draw)
+        };
+
+        let texts = frames(&mut options, vec![]);
+        let (favourites, transform) = (all(&texts, "Favorites"), all(&texts, "Transform"));
+        assert_eq!(favourites.len(), 1, "{texts:?}");
+        // At the top, the favourite rows; again in their own sections.
+        let reach = all(&texts, "Reach");
+        let note = all(&texts, "Note");
+        assert_eq!((reach.len(), note.len()), (2, 2), "{texts:?}");
+        assert!(favourites[0].top() < reach[0].top() && reach[0].top() < note[0].top() && note[0].top() < transform[0].top());
+        assert!(transform[0].top() < reach[1].top());
+        // Only those: no other row, nor a section's note, among them.
+        assert_eq!(all(&texts, "Brightness").len(), 1);
+        assert_eq!(all(&texts, "Class").len(), 1);
+        assert_eq!(texts.iter().filter(|(t, _)| t.starts_with("After changing a baked light")).count(), 1);
+
+        // Right-click Brightness in its section: Add to Favorites.
+        let brightness = all(&texts, "Brightness")[0];
+        let menu = click(&mut options, brightness.center(), Secondary);
+        let add = all(&menu, "Add to Favorites");
+        assert_eq!(add.len(), 1, "{menu:?}");
+        let texts = click(&mut options, add[0].center(), Primary);
+        assert!(options.favourites.contains(&details_view::Favourite::new(LIGHT, "Brightness")));
+        assert_eq!(all(&texts, "Brightness").len(), 2, "{texts:?}");
+
+        // Right-click Reach in Favorites: Remove from Favorites.
+        let menu = click(&mut options, all(&texts, "Reach")[0].center(), Secondary);
+        let remove = all(&menu, "Remove from Favorites");
+        assert_eq!(remove.len(), 1, "{menu:?}");
+        let texts = click(&mut options, remove[0].center(), Primary);
+        assert!(!options.favourites.contains(&details_view::Favourite::new(LIGHT, "Reach")));
+        assert_eq!(all(&texts, "Reach").len(), 1, "{texts:?}");
+
+        // The star left of a favourite's name takes it out too (Brightness in
+        // its own section, the second one drawn).
+        let brightness = all(&texts, "Brightness")[1];
+        let texts = click(&mut options, egui::pos2(brightness.left() - property_menu::STAR_LEFT, brightness.center().y), Primary);
+        assert!(!options.favourites.contains(&details_view::Favourite::new(LIGHT, "Brightness")));
+        assert_eq!(all(&texts, "Brightness").len(), 1, "{texts:?}");
+        // The star of a row that isn't one adds it.
+        let texts = click(&mut options, egui::pos2(brightness.left() - property_menu::STAR_LEFT, all(&texts, "Brightness")[0].center().y), Primary);
+        assert!(options.favourites.contains(&details_view::Favourite::new(LIGHT, "Brightness")), "{texts:?}");
+
+        // Copy All on the Favorites title: a line per favourite row, once each.
+        property_menu::open_section_menu_of(&ctx, "Favorites");
+        frames(&mut options, vec![]);
+        property_menu::choose_in_open_menu(&ctx, property_menu::Action::CopyAll);
+        let (_, copied) = favourites_frame_copied(&ctx, &mut options, vec![], &draw);
+        assert_eq!(copied, ["Brightness=3.0\nNote=\"hello\"".to_owned()], "with Show Only Modified off");
+        options.only_modified = true;
+        frames(&mut options, vec![]);
+        property_menu::open_section_menu_of(&ctx, "Favorites");
+        frames(&mut options, vec![]);
+        property_menu::choose_in_open_menu(&ctx, property_menu::Action::CopyAll);
+        let (_, copied) = favourites_frame_copied(&ctx, &mut options, vec![], &draw);
+        assert_eq!(copied, ["Brightness=3.0\nNote=\"hello\"".to_owned()], "with Show Only Modified on");
+        options.only_modified = false;
+
+        // Nothing a favourite: no Favorites section.
+        options.favourites.clear();
+        let texts = frames(&mut options, vec![]);
+        assert!(all(&texts, "Favorites").is_empty() && all(&texts, "Reach").len() == 1);
     }
 
     #[test]
@@ -3502,7 +3734,7 @@ mod tests {
             property_menu::start_frame(ctx, || None);
             egui::CentralPanel::default().show(ctx, |ui| {
                 let files = Files::default();
-                Panel { ui, find: String::new(), files: &files, shown: 0 }.transform(&mut first);
+                Panel { ui, find: String::new(), files: &files, shown: 0, pass: Pass::Sections }.transform(&mut first);
             });
             property_menu::end_frame(ctx);
         });

@@ -5,6 +5,51 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 79, Details: favourites (item 19 part 9b; item 19 done)
+
+**Done** (editor only)
+- `crates/editor/src/details_view.rs`: favourites as Unreal's. A star left of
+  each row's name (gold on a favourite, dim while the row is hovered) and
+  **Add to Favorites** / **Remove from Favorites** in the row's right-click
+  menu (`property_menu.rs`); a **Favorites** section at the top of Details
+  with those rows, still in their own sections too, only when one is there,
+  the search and Show Only Modified Properties applying to it. Built by
+  running every section again with only its favourite rows (`Pass` in
+  `details.rs`); notes, presets and the sound's Listen / Stop not in it; a
+  colour swatch or array there takes its own id (`details_view::scoped`).
+- Kept by section and row name, a class's fields by their class
+  (`Actor class > Door`), per user in `.editor/DetailsView.ron` with Show Only
+  Modified Properties (now saved too; `DetailsViewOptions` resource, out of
+  `EditorState`), never in the level. Screenshot flag `--details-favourite
+  "Section/Name,..."`.
+- Item 19 ticked (all 9 parts); part 9 ticked in [Editor](roadmap/EDITOR.md) 4,
+  with where we differ (Unreal's favourites are an experimental preference and
+  per class).
+- Tests (editor): `details_view` (favourites pass: rows and sections, by
+  class, with Show Only Modified; add / remove; the options as RON, old files
+  still read); `details::favourites_show_at_the_top_and_in_their_sections_and_are_added_and_removed`
+  (order, both copies, no notes, the menu's Add / Remove, the star). Built and
+  tested with the Windows `cargo.exe` (rule 12).
+
+**Checked by eye**: `screenshots/item19p9b-favourites.png` (Bedroom Door with
+Location, Colour, Tags, Hinge Offset and Locked as favourites: the Favorites
+section on top, the same rows starred in Transform and Material, no ID-clash
+warnings), `item19p9b-menu-remove.png` (Hinge Offset's menu in Favorites:
+Remove from Favorites), `item19p9b-menu-add.png` (Rotation: Add to Favorites),
+`item19p9b-hover.png` (Rotation hovered: its dim star). Next to Unreal 5.8
+from its Details page (the star, the Favorites section); the menu entries from
+memory.
+
+**Unverified**: clicking a star or the menu entries by hand (done in tests
+and by screenshot flags); that the file is written and read back across runs
+(screenshot runs keep nothing; the RON round trip is tested); editing a value
+in the Favorites copy (it edits the same value as its own section's row; not tested by code either).
+A small extra gap in Favorites above a class's fields (the empty Class grid).
+
+**Next**: item 20 part 2.
+
+---
+
 ## 2026-12-15: Session 78, Details: Show Only Modified Properties (item 19 part 9a)
 
 **Done** (editor only)

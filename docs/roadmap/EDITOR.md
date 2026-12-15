@@ -951,7 +951,7 @@ it, as far as we know it (where unsure, it says so):
      from a macro or inside `#if` isn't seen; a base class's field gets no
      comment; `fields` written in a `.cpp` only finds fields named as their
      members). No `DisplayName` from the derive (it's in `fields`).
-9. [ ] **"Show only modified"** filter and **favourites**. First skipped by rule
+9. [x] **"Show only modified"** filter and **favourites**. First skipped by rule
    15 as extras (session 76); built now because the user asked for them
    (2026-12-15), which overrides rule 15's "extras later" for these two. In two
    parts:
@@ -967,18 +967,39 @@ it, as far as we know it (where unsure, it says so):
      arrays (Tags, class arrays) too; a section without rows (Animation's Play
      and Bake buttons) always shows; a row being dragged, typed or colour-picked
      through its default stays until that ends (or the Colour Picker is closed);
-     a panel with nothing shown says "No setting differs from its default". Where we differ or weren't sure: kept while the
-     editor runs, not saved per user (Unreal keeps it in its editor settings: 9b
-     saves it with the favourites); hints and buttons that aren't rows (a
+     a panel with nothing shown says "No setting differs from its default". Where we differ or weren't sure: kept per
+     user with the favourites (9b); hints and buttons that aren't rows (a
      section's notes, presets) stay under a shown title; Copy All / Paste All
      only take the rows shown (what Unreal does there wasn't checked); the
      button's tooltip "View Options" is the name Unreal's code gives it, not
      checked in 5.8 itself. `details_view.rs`; `--details-only-modified`,
      `--details-settings` for screenshots.
-   - 9b. [ ] **Favourites.** Right-click a row: Add to Favorites / Remove from
-     Favorites; a Favorites section at the top with those rows (still in their
-     own sections too); kept per user in `.editor/`, never in the level, with
-     Show Only Modified Properties.
+   - 9b. [x] **Favourites.** Unreal (its Details page: "click the star icon
+     next to a property", "listed under the Favorites section of the panel";
+     its row menu's Add to Favorites / Remove from Favorites): here a star left
+     of each row's name (gold on a favourite, dim while the row is hovered)
+     and the two menu entries; a Favorites section at the top with those rows
+     (still in their own sections too), shown only when one of them is there,
+     the search and Show Only Modified Properties applying to it, its title's
+     Copy All / Paste All over its rows; no section notes, presets or buttons
+     in it. Kept per user with Show Only Modified Properties in
+     `.editor/DetailsView.ron`, never in the level, by section and row name
+     (a class's fields by their class: `Actor class > Door`), so a favourite
+     shows on every object with that row. Built by running every section again
+     with only its favourite rows (`details_view` favourites pass); a colour
+     swatch or array there takes its own id. Where we differ or weren't sure:
+     Unreal 5.8 has favourites behind Editor Preferences > Experimental > Enable
+     Details Panel Favorites, here always on; Unreal keeps them per class (a
+     StaticMeshActor's Location isn't a PointLight's), here a built-in
+     section's are shared by every object with that section; kept by the name
+     shown, so a renamed row (or a class field's new `display_name`) loses its
+     favourite; two rows of one name in one section (none now) would be one
+     favourite; two favourites of one name from different sections (a
+     light's Colour and a material's Colour) are two lines of that name in
+     the Favorites title's Copy All, filled in that order by Paste All; whether 5.8 still shows the star when not hovered, and where
+     its menu puts the entries, wasn't checked in 5.8 itself.
+     `details_view.rs`, `property_menu.rs`; `--details-favourite
+     "Transform/Location,Actor class > Door/Locked"` for screenshots.
 - [x] Sections, name, sound picker, fields of game classes
 - [x] Material: texture, tint, tiling, glow
 - [x] Reset any value to its default
@@ -1005,9 +1026,9 @@ it, as far as we know it (where unsure, it says so):
       code: tooltips, units, limits, edit conditions, asset kinds; 8b, tooltips
       read from the `///` comments by the header tool and `#[derive(ClassFields)]`,
       Rust field kinds by that derive, names shown as Unreal's)
-- [ ] Show Only Modified Properties and favourites (roadmap item 19 part 9, at
-      the user's request: 9a, Show Only Modified Properties, done; 9b,
-      favourites, to do)
+- [x] Show Only Modified Properties and favourites (roadmap item 19 part 9, at
+      the user's request: 9a, Show Only Modified Properties; 9b, favourites,
+      both kept per user)
 - [ ] Remember which sections are folded
 - [ ] A component list at the top, as Unreal's, once objects have components
       ([Object settings](OBJECTS.md) 6)

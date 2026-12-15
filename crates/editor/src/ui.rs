@@ -63,9 +63,6 @@ pub struct EditorState {
     pub clip_bake: Option<(ToastId, String, Entity)>,
     pub outliner: Outliner,
     pub details_search: String,
-    /// Details' Show Only Modified Properties (`details_view`), while the
-    /// editor runs.
-    pub details_only_modified: bool,
     /// An asset to put in the level next frame.
     pub placing: Option<Placing>,
     /// An asset held over the viewport, shown where it would go.

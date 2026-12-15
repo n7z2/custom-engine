@@ -6,6 +6,14 @@
 //! section's title only where one of its rows is; a section without rows
 //! (Animation's buttons) always shows.
 //!
+//! And **favourites**, as Unreal's: a row's star (left of its name) or its
+//! right-click menu (Add to Favorites / Remove from Favorites) makes it a
+//! favourite; a Favorites section at the top of Details shows the favourite
+//! rows, which stay in their own sections too. A favourite is kept by its
+//! section and name (a class's fields by their class), so it shows for every
+//! object with that row. Both options are the user's, kept in the editor's own
+//! folder (`.editor/DetailsView.ron`), never in the level.
+//!
 //! [`begin`] and [`end`] go around the drawing of Details' sections; each row
 //! asks [`shows_row`] before it draws itself, and each section asks
 //! [`section_shows`] before its title. A section is first run unseen, its rows
@@ -13,20 +21,88 @@
 //! while something is dragged or typed into, or a colour is being picked, so a
 //! value dragged, typed or picked through its default doesn't vanish under the
 //! mouse (a colour picker whose row isn't drawn would end as Cancel); it goes
-//! when that ends, as one reset to its default does at once.
+//! when that ends, as one reset to its default does at once. The Favorites
+//! section runs every section again between [`favourites_pass`] on and off,
+//! where only favourite rows show (no notes or presets: [`shows_extras`]), and
+//! a widget with an id of its own (a colour swatch, an array) takes it through
+//! [`scoped`], so the two copies of a row don't share one.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::path::PathBuf;
 
+use bevy::prelude::*;
 use bevy_egui::egui;
+use serde::{Deserialize, Serialize};
 
 use crate::theme::{self, icons};
+
+/// A favourite row of Details: the section it's in (for a class's fields, the
+/// class: [`class_group`]) and the row's name as shown.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Favourite {
+    pub section: String,
+    pub name: String,
+}
+
+impl Favourite {
+    pub fn new(section: &str, name: &str) -> Self {
+        Self { section: section.to_owned(), name: name.to_owned() }
+    }
+}
+
+/// Details' view options, the user's own (Unreal keeps them in its per-user
+/// editor settings): Show Only Modified Properties and the favourite rows.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DetailsViewOptions {
+    pub only_modified: bool,
+    pub favourites: BTreeSet<Favourite>,
+}
+
+impl DetailsViewOptions {
+    fn file() -> PathBuf {
+        crate::ui::editor_dir().join("DetailsView.ron")
+    }
+
+    /// The user's options (the defaults in a screenshot run, which keeps nothing).
+    pub fn load() -> Self {
+        if crate::layout::is_screenshot_run() {
+            return Self::default();
+        }
+        std::fs::read_to_string(Self::file()).ok().and_then(|text| ron::from_str(&text).ok()).unwrap_or_default()
+    }
+}
+
+/// Writes Details' view options when they change (not in screenshot runs).
+pub fn save_options(options: Res<DetailsViewOptions>) {
+    if !options.is_changed() || options.is_added() || crate::layout::is_screenshot_run() {
+        return;
+    }
+    let Ok(text) = ron::ser::to_string_pretty(&*options, default()) else { return };
+    let _ = std::fs::create_dir_all(crate::ui::editor_dir());
+    if let Err(e) = std::fs::write(DetailsViewOptions::file(), text) {
+        warn!("Can't keep Details' view options: {e}");
+    }
+}
+
+/// The section key of a class's fields: favourites of a class's fields are the
+/// class's, as Unreal keeps them per class.
+pub fn class_group(class: &str) -> String {
+    format!("Actor class > {class}")
+}
 
 /// Kept in egui's memory between frames.
 #[derive(Clone, Default)]
 struct Filter {
+    /// Between [`begin`] and [`end`]: Details' sections are being drawn.
+    active: bool,
     /// Show Only Modified Properties, while Details' sections are drawn.
     on: bool,
-    /// The section being drawn.
+    /// The favourite rows.
+    favourites: BTreeSet<Favourite>,
+    /// The Favorites section is being drawn: only favourite rows show.
+    favourites_pass: bool,
+    /// The section being drawn (or the class whose fields are: [`set_group`]).
     section: String,
     /// While a section is run unseen: how many of its rows would show, and how
     /// many it has.
@@ -43,10 +119,13 @@ fn with<R>(ctx: &egui::Context, f: impl FnOnce(&mut Filter) -> R) -> R {
 }
 
 /// Before Details' sections are drawn: whether only rows that differ from
-/// their default show.
-pub fn begin(ctx: &egui::Context, only_modified: bool) {
+/// their default show, and which rows are favourites.
+pub fn begin(ctx: &egui::Context, options: &DetailsViewOptions) {
     with(ctx, |f| {
-        f.on = only_modified;
+        f.active = true;
+        f.on = options.only_modified;
+        f.favourites.clone_from(&options.favourites);
+        f.favourites_pass = false;
         f.shown_before = std::mem::take(&mut f.shown);
         f.section.clear();
         f.counting = None;
@@ -54,30 +133,90 @@ pub fn begin(ctx: &egui::Context, only_modified: bool) {
 }
 
 /// After Details' sections: every row shows again (World Settings, a model's
-/// part).
-pub fn end(ctx: &egui::Context) {
+/// part), and favourites added or removed meanwhile go into `options`.
+pub fn end(ctx: &egui::Context, options: &mut DetailsViewOptions) {
     with(ctx, |f| {
+        f.active = false;
         f.on = false;
+        f.favourites_pass = false;
         f.counting = None;
+        options.favourites.clone_from(&f.favourites);
     });
+}
+
+/// Whether any row is a favourite.
+pub fn has_favourites(ctx: &egui::Context) -> bool {
+    with(ctx, |f| !f.favourites.is_empty())
+}
+
+/// While `on`, the Favorites section is drawn: only favourite rows show, and
+/// widgets with ids of their own take other ones ([`scoped`]).
+pub fn favourites_pass(ctx: &egui::Context, on: bool) {
+    with(ctx, |f| f.favourites_pass = on);
+}
+
+/// `id` for a widget of a row (a colour swatch, an array), told apart in the
+/// Favorites section from the same row in its own section.
+pub fn scoped(ctx: &egui::Context, id: egui::Id) -> egui::Id {
+    if with(ctx, |f| f.favourites_pass) {
+        id.with("details favorites")
+    } else {
+        id
+    }
+}
+
+/// Whether what isn't a row (a section's notes, presets, buttons) is drawn:
+/// not in the Favorites section, which only has rows.
+pub fn shows_extras(ui: &egui::Ui) -> bool {
+    !with(ui.ctx(), |f| f.favourites_pass)
+}
+
+/// The rows after this are a class's fields, kept as `group`
+/// ([`class_group`]) rather than by the section's title.
+pub fn set_group(ctx: &egui::Context, group: &str) {
+    with(ctx, |f| f.section = group.to_owned());
+}
+
+/// Whether the row `name` of the section being drawn is a favourite; `None`
+/// outside Details' sections (World Settings), where rows have no favourites.
+pub fn favourite_of(ctx: &egui::Context, name: &str) -> Option<bool> {
+    with(ctx, |f| f.active.then(|| f.favourites.contains(&Favourite::new(&f.section, name))))
+}
+
+/// Makes the row `name` of the section being drawn a favourite, or no longer
+/// one.
+pub fn toggle_favourite(ctx: &egui::Context, name: &str) {
+    with(ctx, |f| {
+        let favourite = Favourite::new(&f.section, name);
+        if !f.favourites.remove(&favourite) {
+            f.favourites.insert(favourite);
+        }
+    });
+    ctx.request_repaint();
 }
 
 /// Whether the section `title` is drawn: always, unless only modified rows
 /// show; then only if one of its rows would, or it has none (its buttons
 /// aren't settings), found by running `rows` unseen (nothing in it can be
-/// clicked; its rows are only counted).
+/// clicked; its rows are only counted). In the Favorites section, only if one
+/// of its favourite rows would.
 pub fn section_shows(ui: &mut egui::Ui, title: &str, rows: impl FnOnce(&mut egui::Ui)) -> bool {
-    let on = with(ui.ctx(), |f| {
+    let (on, favourites) = with(ui.ctx(), |f| {
         f.section = title.to_owned();
-        f.on
+        (f.on, f.favourites_pass)
     });
-    if !on {
+    if !on && !favourites {
         return true;
     }
     with(ui.ctx(), |f| f.counting = Some((0, 0)));
     let mut unseen = ui.new_child(egui::UiBuilder::new().id_salt(("details count", title)).invisible());
     rows(&mut unseen);
-    with(ui.ctx(), |f| f.counting.take()).is_some_and(|(shown, rows)| shown > 0 || rows == 0)
+    // Its class's fields counted as theirs: the section's own rows are next.
+    let counted = with(ui.ctx(), |f| {
+        f.section = title.to_owned();
+        f.counting.take()
+    });
+    counted.is_some_and(|(shown, rows)| shown > 0 || (rows == 0 && !favourites))
 }
 
 /// Whether the row `name` is drawn, `modified` saying if its value differs
@@ -88,11 +227,13 @@ pub fn shows_row(ui: &egui::Ui, name: &str, modified: bool) -> bool {
     // Dragged, typed into or a colour being picked: a row stays until that ends.
     let busy = ctx.dragged_id().is_some() || ctx.memory(|m| m.focused().is_some()) || crate::colour_picker::is_open(ctx);
     with(ctx, |f| {
-        if !f.on {
+        if !f.on && !f.favourites_pass {
             return true;
         }
         let key = (f.section.clone(), name.to_owned());
-        let shows = modified || (busy && f.shown_before.contains(&key));
+        let modified = !f.on || modified || (busy && f.shown_before.contains(&key));
+        let favourite = !f.favourites_pass || f.favourites.contains(&Favourite::new(&f.section, name));
+        let shows = modified && favourite;
         if let Some((count, rows)) = &mut f.counting {
             *count += shows as usize;
             *rows += 1;
@@ -156,11 +297,17 @@ mod tests {
     use super::*;
 
     /// One frame of `draw` inside [`begin`] and [`end`].
-    fn frame(ctx: &egui::Context, only_modified: bool, events: Vec<egui::Event>, mut draw: impl FnMut(&mut egui::Ui)) {
+    fn frame(ctx: &egui::Context, only_modified: bool, events: Vec<egui::Event>, draw: impl FnMut(&mut egui::Ui)) {
+        let mut options = DetailsViewOptions { only_modified, ..default() };
+        frame_with(ctx, &mut options, events, draw);
+    }
+
+    /// One frame of `draw` inside [`begin`] and [`end`], with `options`.
+    fn frame_with(ctx: &egui::Context, options: &mut DetailsViewOptions, events: Vec<egui::Event>, mut draw: impl FnMut(&mut egui::Ui)) {
         let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
-            begin(ctx, only_modified);
+            begin(ctx, options);
             egui::CentralPanel::default().show(ctx, |ui| draw(ui));
-            end(ctx);
+            end(ctx, options);
         });
     }
 
@@ -259,5 +406,99 @@ mod tests {
         colour_picker::store(&ctx, None);
         seen.push(row(false));
         assert_eq!(seen, [true, true, true, false]);
+    }
+
+    #[test]
+    fn the_favourites_pass_shows_only_favourite_rows_and_sections_with_one() {
+        let ctx = egui::Context::default();
+        let mut options = DetailsViewOptions::default();
+        options.favourites.insert(Favourite::new("Light", "Reach"));
+        options.favourites.insert(Favourite::new(&class_group("Door"), "Hinge Offset"));
+        let mut seen = Vec::new();
+        frame_with(&ctx, &mut options, vec![], |ui| {
+            assert!(has_favourites(ui.ctx()));
+            favourites_pass(ui.ctx(), true);
+            assert!(!shows_extras(ui), "no notes or presets among the favourites");
+            assert_ne!(scoped(ui.ctx(), egui::Id::new("swatch")), egui::Id::new("swatch"));
+            // Light has one, Rendering none.
+            assert!(section_shows(ui, "Light", |ui| {
+                shows_row(ui, "Brightness", true);
+                shows_row(ui, "Reach", false);
+            }));
+            seen.push(shows_row(ui, "Brightness", true));
+            seen.push(shows_row(ui, "Reach", false));
+            assert!(!section_shows(ui, "Rendering", |ui| {
+                shows_row(ui, "Hidden in game", true);
+            }));
+            assert!(!section_shows(ui, "Animation", |_| {}), "no rows: not among the favourites");
+            // A class's fields by their class: the Door's, not the Lamp's.
+            assert!(section_shows(ui, "Actor class", |ui| {
+                shows_row(ui, "Class", true);
+                set_group(ui.ctx(), &class_group("Door"));
+                shows_row(ui, "Hinge Offset", false);
+            }));
+            seen.push(shows_row(ui, "Class", true));
+            set_group(ui.ctx(), &class_group("Lamp"));
+            seen.push(shows_row(ui, "Hinge Offset", false));
+            set_group(ui.ctx(), &class_group("Door"));
+            seen.push(shows_row(ui, "Hinge Offset", false));
+            favourites_pass(ui.ctx(), false);
+            // Every row again in its own section.
+            assert!(shows_extras(ui) && scoped(ui.ctx(), egui::Id::new("swatch")) == egui::Id::new("swatch"));
+            section_shows(ui, "Light", |_| {});
+            seen.push(shows_row(ui, "Brightness", false));
+        });
+        assert_eq!(seen, [false, true, false, false, true, true]);
+
+        // With Show Only Modified Properties too: only favourites that differ.
+        options.only_modified = true;
+        let mut seen = Vec::new();
+        frame_with(&ctx, &mut options, vec![], |ui| {
+            favourites_pass(ui.ctx(), true);
+            assert!(!section_shows(ui, "Light", |ui| {
+                shows_row(ui, "Reach", false);
+            }), "Reach is at its default");
+            set_group(ui.ctx(), &class_group("Door"));
+            seen.push(shows_row(ui, "Hinge Offset", true));
+            seen.push(shows_row(ui, "Hinge Offset", false));
+            favourites_pass(ui.ctx(), false);
+        });
+        assert_eq!(seen, [true, false]);
+    }
+
+    #[test]
+    fn favourites_are_added_and_removed_by_section_and_name() {
+        let ctx = egui::Context::default();
+        let mut options = DetailsViewOptions::default();
+        let mut marks = Vec::new();
+        frame_with(&ctx, &mut options, vec![], |ui| {
+            section_shows(ui, "Light", |_| {});
+            marks.push(favourite_of(ui.ctx(), "Reach"));
+            toggle_favourite(ui.ctx(), "Reach");
+            marks.push(favourite_of(ui.ctx(), "Reach"));
+            section_shows(ui, "Physics", |_| {});
+            marks.push(favourite_of(ui.ctx(), "Reach"));
+        });
+        assert_eq!(marks, [Some(false), Some(true), Some(false)]);
+        assert_eq!(options.favourites.iter().collect::<Vec<_>>(), [&Favourite::new("Light", "Reach")]);
+        // Outside Details (World Settings): no favourites.
+        assert_eq!(favourite_of(&ctx, "Reach"), None);
+        // Taken out again.
+        frame_with(&ctx, &mut options, vec![], |ui| {
+            section_shows(ui, "Light", |_| {});
+            toggle_favourite(ui.ctx(), "Reach");
+        });
+        assert!(options.favourites.is_empty());
+    }
+
+    #[test]
+    fn the_options_are_kept_as_ron() {
+        let mut options = DetailsViewOptions { only_modified: true, ..default() };
+        options.favourites.insert(Favourite::new(&class_group("Door"), "Hinge Offset"));
+        let text = ron::ser::to_string_pretty(&options, default()).unwrap();
+        assert_eq!(ron::from_str::<DetailsViewOptions>(&text).unwrap(), options);
+        // A file from before favourites, or with nothing in it, still reads.
+        assert_eq!(ron::from_str::<DetailsViewOptions>("(only_modified: true)").unwrap().only_modified, true);
+        assert_eq!(ron::from_str::<DetailsViewOptions>("()").unwrap(), DetailsViewOptions::default());
     }
 }

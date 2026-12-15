@@ -61,14 +61,18 @@ pub fn sound_settings(
     entity: Entity,
     commands: &mut Commands,
 ) {
-    ui.horizontal(|ui| {
-        if ui.button("▶ Listen here").on_hover_text("From where the camera is").clicked() {
-            listen(commands, source.clone(), SoundPlace::On(entity));
-        }
-        if ui.button("⏹ Stop").clicked() {
-            commands.queue(hush);
-        }
-    });
+    // Not among Details' favourites, which only has rows (`details_view`).
+    let extras = crate::details_view::shows_extras(ui);
+    if extras {
+        ui.horizontal(|ui| {
+            if ui.button("▶ Listen here").on_hover_text("From where the camera is").clicked() {
+                listen(commands, source.clone(), SoundPlace::On(entity));
+            }
+            if ui.button("⏹ Stop").clicked() {
+                commands.queue(hush);
+            }
+        });
+    }
     let normal = SoundSource::default();
     egui::Grid::new("sound_grid").num_columns(2).show(ui, |ui| {
         field(ui, "Sound", "", &mut source.sound, &normal.sound, |ui, v| {
@@ -113,7 +117,9 @@ pub fn sound_settings(
     let Some(attenuation) = &mut source.attenuation else {
         return;
     };
-    ui.separator();
+    if extras {
+        ui.separator();
+    }
     let normal = Attenuation::default();
     egui::Grid::new("attenuation_grid").num_columns(2).show(ui, |ui| {
         let metres = |ui: &mut egui::Ui, v: &mut f32| drop(ui.add(number(ui, v, 0.05, 0.0..=1000.0, " m")));

@@ -115,7 +115,8 @@ where
     T: Clone + PartialEq + Serialize + DeserializeOwned,
 {
     let before = items.clone();
-    let id = array_id(array.id, array.of);
+    // The same array in Details' Favorites section has its own (`details_view`).
+    let id = crate::details_view::scoped(ui.ctx(), array_id(array.id, array.of));
     // Folded or not for every object, as a section.
     let open_id = egui::Id::new(("details array open", array.id));
     let mut open = ui.data(|d| d.get_temp(open_id)).unwrap_or(true);
