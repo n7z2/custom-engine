@@ -522,7 +522,7 @@ const CONTROLS: &str = "Viewport: hold RMB + WASD / Q E to fly, wheel while flyi
      G: Game View (hides the grid and the shapes of lights and sounds)   F12: screenshot\n\
      F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Content Browser on / off\n\
      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save   Ctrl+N: new level\n\
-     Alt+P: play   Play: the game's own keys (its input actions), Esc stop";
+     Alt+P: play   Play: the game's own keys (its input actions), Esc stop, Shift+F1 free the mouse (click the view to take it back)";
 
 // ---------------------------------------------------------------------------
 // What the commands do

@@ -1,7 +1,10 @@
 #include "ScreenOptions.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <sstream>
 #include <vector>
 
@@ -18,12 +21,29 @@ void ScreenOptions::on_begin() {
     input.add_context("ScreenOptions");
     open = false;
     make_menu();
-    if (start_open) open_menu();
+    if (start_open) {
+        open_menu();
+        // A CONTROLS line waiting for its key as play starts.
+        for (size_t i = 0; i < control_list.size(); i++) {
+            if (control_list[i].name == start_rebinding) listen(static_cast<int>(i));
+        }
+    }
 }
 
 void ScreenOptions::on_tick(float) {
-    // While the menu is open the game reads no keys: BACK closes it.
-    if (open) return;
+    // While the menu is open the game reads no keys: BACK closes it. Waiting
+    // for a key to rebind with, the menu reads it. The keys shown follow what's
+    // bound (a class binding its own after the menu opened).
+    if (open) {
+        if (listening >= 0) {
+            use_pressed_key();
+        } else if (!input.keys_just_pressed().empty()) {
+            // A new press: the click that cancelled has had its say.
+            cancelled_by_click = -1;
+        }
+        show_keys();
+        return;
+    }
     if (input.action_started("OpenMenu")) {
         open_menu();
         return;
@@ -57,11 +77,15 @@ ps2::Entity ScreenOptions::add_row(ps2::Entity column, const std::string& label)
 }
 
 void ScreenOptions::make_menu() {
-    // A dark panel at the left, over everything else on the screen.
+    // Dark panels at the left, over everything else on the screen: the
+    // options, and CONTROLS beside them, their tops in line.
     ps2::Entity root = widgets.create_on_screen(10);
-    menu = widgets.add(root, ps2::WidgetType::Box, "Options");
-    widgets.set_anchor(menu, ps2::Anchor::Left);
-    widgets.set_position(menu, 24.0f, 0.0f);
+    ps2::Entity panels = widgets.add(root, ps2::WidgetType::Row, "Panels");
+    widgets.set_anchor(panels, ps2::Anchor::Left);
+    widgets.set_position(panels, 24.0f, 0.0f);
+    widgets.set_gap(panels, 12.0f, 0.0f);
+    menu = widgets.add(panels, ps2::WidgetType::Box, "Options");
+    widgets.set_alignment(menu, ps2::Align::Start, ps2::Align::Start);
     widgets.set_size(menu, 292.0f, 0.0f);
     widgets.set_padding(menu, 12.0f, 12.0f, 12.0f, 12.0f);
     widgets.set_colour(menu, {0.05f, 0.05f, 0.07f, 0.9f});
@@ -129,12 +153,136 @@ void ScreenOptions::make_menu() {
     widgets.set_padding(back, 10.0f, 3.0f, 10.0f, 3.0f);
     add_text(back, "BACK");
     widgets.on_clicked(back, [this] { close_menu(); });
+
+    make_controls(panels);
+}
+
+void ScreenOptions::make_controls(ps2::Entity panels) {
+    // A panel like the menu's, just right of it.
+    controls_panel = widgets.add(panels, ps2::WidgetType::Box, "Controls");
+    widgets.set_alignment(controls_panel, ps2::Align::Start, ps2::Align::Start);
+    widgets.set_size(controls_panel, 292.0f, 0.0f);
+    widgets.set_padding(controls_panel, 12.0f, 12.0f, 12.0f, 12.0f);
+    widgets.set_colour(controls_panel, {0.05f, 0.05f, 0.07f, 0.9f});
+    widgets.set_edge(controls_panel, 1.0f, bone);
+    widgets.set_visible(controls_panel, false);
+    ps2::Entity column = widgets.add(controls_panel, ps2::WidgetType::Column, "Control Lines");
+    widgets.set_gap(column, 0.0f, 6.0f);
+    widgets.set_alignment(column, ps2::Align::Fill, ps2::Align::Start);
+    add_text(column, "CONTROLS", 20.0f);
+
+    // "NAME:Context:Action[:x y z]", separated by commas.
+    control_list.clear();
+    std::istringstream list(controls);
+    for (std::string line; std::getline(list, line, ',');) {
+        std::vector<std::string> parts;
+        std::istringstream fields(line);
+        for (std::string part; std::getline(fields, part, ':');) {
+            size_t first = part.find_first_not_of(' ');
+            size_t last = part.find_last_not_of(' ');
+            parts.push_back(first == std::string::npos ? "" : part.substr(first, last - first + 1));
+        }
+        if (parts.size() < 3 || parts[0].empty()) continue;
+        Control control{parts[0], parts[1], parts[2], ps2::Vec3(1.0f, 0.0f, 0.0f), ps2::Entity(), ps2::Entity(), ""};
+        if (parts.size() > 3) {
+            std::istringstream value(parts[3]);
+            value >> control.value.x >> control.value.y >> control.value.z;
+        }
+        control_list.push_back(control);
+    }
+    for (size_t i = 0; i < control_list.size(); i++) {
+        Control& control = control_list[i];
+        ps2::Entity row = add_row(column, control.name);
+        ps2::Entity button = widgets.add(row, ps2::WidgetType::Button, "Rebind " + control.name);
+        widgets.set_size(button, 132.0f, 0.0f);
+        widgets.set_padding(button, 6.0f, 1.0f, 6.0f, 1.0f);
+        widgets.set_alignment(button, ps2::Align::Start, ps2::Align::Centre);
+        control.key_text = widgets.add(button, ps2::WidgetType::Text, "Key " + control.name);
+        widgets.set_font(control.key_text, "", 16.0f);
+        widgets.set_colour(control.key_text, bone);
+        int index = static_cast<int>(i);
+        control.button = button;
+        widgets.on_clicked(button, [this, index] { listen(index); });
+    }
+    for (const char* line : {"CLICK ONE, THEN PRESS A KEY.", "MOUSE: CLICK OUTSIDE THE MENU.", "ESC OR A CLICK ON IT CANCELS."}) {
+        ps2::Entity hint = add_text(column, line, 12.0f);
+        widgets.set_colour(hint, {0.6f, 0.6f, 0.6f});
+    }
+}
+
+std::vector<std::string> ScreenOptions::keys_of(const Control& control) {
+    std::vector<std::string> keys;
+    for (const std::string& key : input.keys_for_action(control.action)) {
+        std::optional<ps2::Vec3> value = input.binding_value(control.context, control.action, key);
+        if (value && (*value - control.value).length() < 0.001f) keys.push_back(key);
+    }
+    return keys;
+}
+
+void ScreenOptions::show_keys() {
+    for (size_t i = 0; i < control_list.size(); i++) {
+        Control& control = control_list[i];
+        std::string shown;
+        if (static_cast<int>(i) == listening) {
+            shown = "PRESS A KEY";
+        } else {
+            for (const std::string& key : keys_of(control)) {
+                if (!shown.empty()) shown += " / ";
+                for (char c : key) shown += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            }
+            if (shown.empty()) shown = "-";
+        }
+        if (shown != control.shown) {
+            widgets.set_text(control.key_text, shown);
+            control.shown = shown;
+        }
+    }
+}
+
+void ScreenOptions::listen(int index) {
+    // The line whose wait the press of this click ended: clicking it again
+    // cancels rather than waiting once more.
+    bool again = index == cancelled_by_click;
+    cancelled_by_click = -1;
+    listening = again ? -1 : index;
+    show_keys();
+}
+
+void ScreenOptions::use_pressed_key() {
+    std::vector<std::string> pressed = input.keys_just_pressed();
+    if (pressed.empty()) return;
+    int index = listening;
+    const Control& control = control_list[index];
+    listening = -1;
+    bool escape = std::find(pressed.begin(), pressed.end(), "Escape") != pressed.end();
+    // A click on the menu itself (BACK, another line, this one again) isn't the
+    // key: it cancels and goes on to what it's on. A mouse button is chosen by
+    // clicking outside the menu (Unreal's key selector: a click elsewhere takes
+    // its focus, so it stops waiting).
+    bool on_menu = pressed.front() == "MouseLeft" && (widgets.is_hovered(menu) || widgets.is_hovered(controls_panel));
+    if (on_menu) cancelled_by_click = index;
+    if (!escape && !on_menu) {
+        // The old keys off, the new one on with the value they gave. The key
+        // pressed does nothing now: the game reads no keys while the menu is
+        // open, and the keys held as it closes count once pressed again.
+        const std::string& key = pressed.front();
+        std::vector<std::string> old = keys_of(control);
+        if (input.bind_key(control.context, control.action, key, control.value)) {
+            for (const std::string& was : old) {
+                if (was != key) input.unbind_key(control.context, control.action, was);
+            }
+            log.info(control.name + " is " + key);
+        }
+    }
 }
 
 void ScreenOptions::open_menu() {
     open = true;
+    listening = -1;
     show_settings();
+    show_keys();
     widgets.set_visible(menu, true);
+    widgets.set_visible(controls_panel, true);
     // The mouse for the menu, the keys for nothing else (Unreal: SetInputMode UI only).
     input.set_mode(ps2::InputMode::Widgets);
     input.set_mouse_cursor_visible(true);
@@ -142,7 +290,9 @@ void ScreenOptions::open_menu() {
 
 void ScreenOptions::close_menu() {
     open = false;
+    listening = -1;
     widgets.set_visible(menu, false);
+    widgets.set_visible(controls_panel, false);
     input.set_mouse_cursor_visible(false);
     input.set_mode(ps2::InputMode::Game);
 }

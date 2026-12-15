@@ -158,6 +158,59 @@ impl InputGroup<'_, '_> {
         crate::player::release_held_keys(self.ctx.ecs);
     }
 
+    /// Takes the mouse for the game (hidden, kept in the window, its movement
+    /// the game's [mouse axes](crate::input_actions::MouseAxis)) or frees it
+    /// (the cursor shows, the axes are still, the keys stay the game's), at once.
+    /// Only in [`InputMode::Game`], where it's taken as play starts: the other
+    /// modes always have it free, and asking does nothing there. The engine
+    /// frees and takes it for no key: a game binds its own (Esc and a click, say).
+    /// Unreal: `FViewport::CaptureMouse` (the game viewport client's mouse capture).
+    pub fn set_mouse_captured(self, captured: bool) {
+        crate::player::set_mouse_captured(self.ctx.ecs, captured);
+    }
+
+    /// Whether the mouse is the game's now: taken, in [`InputMode::Game`].
+    /// Unreal: `FViewport::HasMouseCapture`.
+    pub fn is_mouse_captured(self) -> bool {
+        crate::player::is_mouse_captured(self.ctx.ecs)
+    }
+
+    /// The keys and mouse buttons that went down this frame, keys first, to see
+    /// which one the player pressed (to rebind an action to it, or for "press
+    /// any key"). Unlike [`just_pressed`](Self::just_pressed) and the actions,
+    /// it works in [`InputMode::Widgets`] too: what a menu reads while the game
+    /// reads no keys. None while a text box has the keys, nor one let go of by
+    /// [`release_held_keys`](Self::release_held_keys) and still held. Unreal: a
+    /// focused widget's `NativeOnKeyDown` (`UInputKeySelector`), or
+    /// `UInputComponent::BindKey(EKeys::AnyKey, ...)` with the key it gives.
+    pub fn keys_just_pressed(self) -> Vec<InputKey> {
+        let world = &*self.ctx.ecs;
+        if crate::widget::input::typing(world) {
+            return Vec::new();
+        }
+        let mut keys: Vec<InputKey> = Vec::new();
+        if let Some(input) = world.get_resource::<ButtonInput<KeyCode>>() {
+            let mut pressed: Vec<KeyCode> = input.get_just_pressed().copied().collect();
+            pressed.sort();
+            keys.extend(pressed.into_iter().map(InputKey::Key));
+        }
+        if let Some(input) = world.get_resource::<ButtonInput<MouseButton>>() {
+            // Left, right, middle, back, forward, then the others.
+            let order = |b: &MouseButton| match b {
+                MouseButton::Left => 0,
+                MouseButton::Right => 1,
+                MouseButton::Middle => 2,
+                MouseButton::Back => 3,
+                MouseButton::Forward => 4,
+                MouseButton::Other(n) => 5 + u32::from(*n),
+            };
+            let mut pressed: Vec<MouseButton> = input.get_just_pressed().copied().collect();
+            pressed.sort_by_key(order);
+            keys.extend(pressed.into_iter().map(InputKey::Mouse));
+        }
+        keys
+    }
+
     fn actions(&mut self) -> Mut<'_, InputActions> {
         self.ctx.ecs.get_resource_or_init::<InputActions>()
     }
@@ -177,6 +230,16 @@ impl InputGroup<'_, '_> {
     /// Unreal: `UInputMappingContext::UnmapKey`.
     pub fn unbind_key(mut self, context: &str, action: &str, key: impl Into<InputKey>) -> bool {
         self.actions().unbind_key(context, action, key)
+    }
+
+    /// What `key` gives `action` in `context` while held: the `value` it was
+    /// bound with ([`bind_key`](Self::bind_key)), `None` if it isn't bound
+    /// there. To rebind one key of an action whose keys give different values
+    /// (the four of "Move"): find it by its value, then `unbind_key` it and
+    /// `bind_key` the new one with the same value. Unreal: the modifiers of a
+    /// key's `FEnhancedActionKeyMapping` (`UInputMappingContext::GetMappings`).
+    pub fn binding_value(mut self, context: &str, action: &str, key: impl Into<InputKey>) -> Option<Vec3> {
+        self.actions().binding_value(context, action, key)
     }
 
     /// Takes every key off `action` in `context`. Unreal:
@@ -542,6 +605,15 @@ impl WidgetsGroup<'_, '_> {
     /// `UCheckBox::IsChecked`.
     pub fn is_checked(self, check_box: Entity) -> bool {
         element::is_checked(self.ctx.ecs, check_box)
+    }
+
+    /// Whether the mouse is over the element now: over the box it's drawn in,
+    /// shown, on the picture its widget is on. Any element (a button, a box, a
+    /// text), also where another covers it; false while it isn't drawn or the
+    /// mouse is on no picture (taken by the game). To tell a click on a menu from
+    /// one outside it. Unreal: `UWidget::IsHovered`.
+    pub fn is_hovered(self, element: Entity) -> bool {
+        element::is_hovered(self.ctx.ecs, element)
     }
 
     /// A slider's value, kept in its range and on a step, without calling its

@@ -557,6 +557,39 @@ public:
         }
         return keys;
     }
+    /// What the key gives the action in the context while held (the value it
+    /// was bound with); none if it isn't bound there. To rebind one of an
+    /// action's keys keeping its value. Unreal: the key mapping's modifiers
+    /// (UInputMappingContext::GetMappings).
+    std::optional<Vec3> binding_value(const std::string& context, const std::string& action, const std::string& key) const {
+        Ps2Vec3 value{0.0f, 0.0f, 0.0f};
+        if (!api().input_binding_value(ctx(), context.c_str(), action.c_str(), key.c_str(), &value)) return std::nullopt;
+        return detail::cpp(value);
+    }
+    /// Takes the mouse for the game (hidden, its movement the mouse axes) or
+    /// frees it (the cursor shows, the keys stay the game's), at once. Only in
+    /// InputMode::Game; the engine frees it for no key itself. Unreal:
+    /// FViewport::CaptureMouse.
+    void set_mouse_captured(bool captured) { api().input_set_mouse_captured(ctx(), captured); }
+    /// Unreal: FViewport::HasMouseCapture.
+    bool is_mouse_captured() const { return api().input_is_mouse_captured(ctx()); }
+    /// The names of the keys and mouse buttons that went down this frame, keys
+    /// first; also in InputMode::Widgets, for a menu (none while a text box has
+    /// the keys). Unreal: a focused widget's NativeOnKeyDown, BindKey(EKeys::AnyKey).
+    std::vector<std::string> keys_just_pressed() const {
+        std::vector<std::string> keys;
+        for (uint32_t i = 0, n = api().input_key_count_just_pressed(ctx()); i < n; ++i) {
+            std::string key(16, '\0');
+            uint32_t length = api().input_key_just_pressed(ctx(), i, key.data(), static_cast<uint32_t>(key.size()));
+            if (length >= key.size()) {
+                key.assign(length + 1, '\0');
+                api().input_key_just_pressed(ctx(), i, key.data(), static_cast<uint32_t>(key.size()));
+            }
+            key.resize(length);
+            keys.push_back(key);
+        }
+        return keys;
+    }
 };
 
 /// `events`: calling other actors' on_event.
@@ -735,6 +768,10 @@ public:
     void set_checked(Entity check_box, bool checked) { api().widgets_set_checked(ctx(), check_box.bits(), checked); }
     /// Unreal: UCheckBox::IsChecked.
     bool is_checked(Entity check_box) const { return api().widgets_is_checked(ctx(), check_box.bits()); }
+    /// Whether the mouse is over the element now (its box, shown, on its
+    /// widget's picture; any element, also where another covers it). Unreal:
+    /// UWidget::IsHovered.
+    bool is_hovered(Entity element) const { return api().widgets_is_hovered(ctx(), element.bits()); }
     /// A slider's value, kept in its range and on a step, without calling
     /// on_value_changed. Unreal: USlider::SetValue.
     void set_value(Entity slider, float value) { api().widgets_set_value(ctx(), slider.bits(), value); }

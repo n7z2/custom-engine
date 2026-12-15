@@ -991,3 +991,145 @@ fn the_light_examples_work() {
     stop(&mut app);
     assert!(app.world().get::<Ps2SpotLight>(torch).is_none(), "gone after Stop");
 }
+
+/// ActorContext.md: input.set_mouse_captured (Esc and a click as the game's
+/// own actions), input.keys_just_pressed and input.binding_value (rebinding the
+/// key of "Move" that walks ahead to the next key pressed; Escape cancels).
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+#[require(Character)]
+struct Rebinder {
+    /// Waiting for the key to walk ahead with.
+    listening: bool,
+}
+
+impl Actor for Rebinder {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        ctx.input().bind_key("Game", "Move", KeyCode::KeyW, Vec3::NEG_Z);
+        ctx.input().bind_key("Game", "Move", KeyCode::KeyS, Vec3::Z);
+        // input.set_mouse_captured: Esc frees the mouse, a click takes it back.
+        ctx.input().bind_key("Game", "FreeMouse", KeyCode::Escape, Vec3::X);
+        ctx.input().bind_key("Game", "TakeMouse", MouseButton::Left, Vec3::X);
+        ctx.input().add_context("Game", 0, true);
+    }
+
+    fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        if self.listening {
+            // input.keys_just_pressed: the next key pressed walks ahead.
+            let pressed = ctx.input().keys_just_pressed();
+            if let Some(&new) = pressed.first() {
+                self.listening = false;
+                if new != KeyCode::Escape.into() {
+                    // input.binding_value: the key of Move that gives "ahead".
+                    let keys = ctx.input().keys_for_action("Move");
+                    for old in keys {
+                        if ctx.input().binding_value("Game", "Move", old) == Some(Vec3::NEG_Z) {
+                            ctx.input().unbind_key("Game", "Move", old);
+                        }
+                    }
+                    ctx.input().bind_key("Game", "Move", new, Vec3::NEG_Z);
+                }
+            }
+            return;
+        }
+        if ctx.input().action_started("FreeMouse") {
+            ctx.input().set_mouse_captured(false);
+        }
+        if ctx.input().action_started("TakeMouse") {
+            ctx.input().set_mouse_captured(true);
+        }
+        let walk = ctx.input().action_value("Move");
+        if walk != Vec3::ZERO {
+            ctx.motion().add_input(walk, 1.0);
+        }
+    }
+}
+
+#[test]
+fn the_mouse_and_rebinding_examples_work() {
+    use bevy::{input::ButtonState, window::PrimaryWindow};
+    use bevy::input::mouse::MouseButtonInput;
+    use ps2_engine::testing::key;
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<Rebinder>();
+    });
+    let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+    spawn_object(app.world_mut(), &floor());
+    let mut data = ActorData::new("Rebinder");
+    data.set("listening", "true").unwrap();
+    let me = spawn_object(app.world_mut(), &LevelObjectData::new("Me", Transform::IDENTITY, ObjectKind::Mannequin).with_actor(data));
+    run(&mut app, 0.1);
+    let z = |app: &App| app.world().get::<Transform>(me).unwrap().translation.z;
+
+    // Up arrow, pressed while listening, walks ahead instead of W.
+    key(&mut app, KeyCode::ArrowUp, ButtonState::Pressed);
+    run(&mut app, 0.05);
+    assert!(!app.world().get::<Rebinder>(me).unwrap().listening);
+    key(&mut app, KeyCode::ArrowUp, ButtonState::Released);
+    run(&mut app, 0.05);
+    key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+    run(&mut app, 0.3);
+    key(&mut app, KeyCode::KeyW, ButtonState::Released);
+    run(&mut app, 0.05);
+    assert!(z(&app).abs() < 0.01, "W does nothing now: {}", z(&app));
+    key(&mut app, KeyCode::ArrowUp, ButtonState::Pressed);
+    run(&mut app, 0.5);
+    key(&mut app, KeyCode::ArrowUp, ButtonState::Released);
+    assert!(z(&app) < -0.5, "Up walks ahead: {}", z(&app));
+
+    // Esc frees the mouse, a click takes it back.
+    let grabbed = |app: &App| app.world().get::<Window>(window).unwrap().cursor_options.grab_mode != bevy::window::CursorGrabMode::None;
+    assert!(grabbed(&app));
+    key(&mut app, KeyCode::Escape, ButtonState::Pressed);
+    run(&mut app, 0.05);
+    key(&mut app, KeyCode::Escape, ButtonState::Released);
+    assert!(!grabbed(&app), "freed");
+    app.world_mut().send_event(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window });
+    run(&mut app, 0.05);
+    assert!(grabbed(&app), "taken back");
+}
+
+/// ActorContext.md: widgets.is_hovered (a click outside the menu closes it).
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ClickAway {
+    #[serde(skip)]
+    menu: Option<Entity>,
+}
+
+impl Actor for ClickAway {
+    fn on_begin(&mut self, ctx: &mut ActorContext) {
+        let root = ctx.widgets().create_on_screen(0);
+        self.menu = ctx.widgets().add(root, WidgetType::Box, "Menu");
+        ctx.input().set_mode(InputMode::Widgets);
+    }
+
+    fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+        let Some(menu) = self.menu else { return };
+        // widgets.is_hovered
+        if ctx.input().keys_just_pressed().first() == Some(&MouseButton::Left.into())
+            && !ctx.widgets().is_hovered(menu)
+        {
+            ctx.widgets().set_visible(menu, false);
+        }
+    }
+}
+
+#[test]
+fn the_is_hovered_example_works() {
+    use bevy::input::{mouse::MouseButtonInput, ButtonState};
+    use ps2_engine::widget::WidgetElement;
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<ClickAway>();
+    });
+    let window = app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow)).id();
+    let me = spawn_object(app.world_mut(), &LevelObjectData::new("Me", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("ClickAway")));
+    run(&mut app, 0.1);
+    let menu = app.world().get::<ClickAway>(me).unwrap().menu.unwrap();
+    let shown = |app: &App| app.world().get::<WidgetElement>(menu).unwrap().0.visible;
+    assert!(shown(&app));
+    // The mouse on no picture: not over the menu, so the click closes it.
+    app.world_mut().send_event(MouseButtonInput { button: MouseButton::Left, state: ButtonState::Pressed, window });
+    run(&mut app, 0.05);
+    assert!(!shown(&app));
+}

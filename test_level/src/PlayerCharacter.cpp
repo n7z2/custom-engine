@@ -14,6 +14,8 @@ void PlayerCharacter::on_begin() {
     input.bind_key("Player", "Run", run_key);
     input.bind_key("Player", "Jump", jump_key);
     input.bind_key("Player", "SwitchView", view_key);
+    input.bind_key("Player", "FreeMouse", free_mouse_key);
+    input.bind_key("Player", "TakeMouse", take_mouse_key);
     input.add_context("Player");
     movement.set_max_walk_speed(walk_speed);
     use_view();
@@ -41,6 +43,9 @@ void PlayerCharacter::on_tick(float) {
     if (input.action_started("Run")) movement.set_max_walk_speed(run_speed);
     if (input.action_completed("Run")) movement.set_max_walk_speed(walk_speed);
     if (input.action_started("Jump")) movement.jump();
+    // The mouse is taken as play starts; the engine frees it for no key itself.
+    if (input.action_started("FreeMouse")) input.set_mouse_captured(false);
+    if (input.action_started("TakeMouse")) input.set_mouse_captured(true);
     if (input.action_started("SwitchView")) {
         third_person = !third_person;
         use_view();

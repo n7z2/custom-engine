@@ -11,6 +11,18 @@
 /// monitor's sizes, and BACK. While it's open the mouse works the menu and the
 /// game reads no keys (input mode Widgets); BACK gives them back.
 ///
+/// Beside it, CONTROLS: the actions in `controls` with the keys bound to them
+/// now (`input.keys_for_action`). Click one and press a key: it's bound instead
+/// (`input.unbind_key`, `input.bind_key`, with the value the old key gave:
+/// `input.binding_value`), read with `input.keys_just_pressed`, which a menu
+/// gets in the Widgets mode while the game reads no keys; so the key pressed
+/// doesn't also do its action. Escape cancels, and so does a click on the menu
+/// (`widgets.is_hovered`), which then does what it does (BACK, another line, or
+/// the waiting line again); a mouse button is chosen by clicking outside the
+/// menu. (In the editor's Play, Esc stops Play, as in Unreal: click to cancel.)
+/// The keys aren't saved between runs yet (no general saved-settings block for
+/// them in the engine): each run starts with the classes' own key fields.
+///
 /// The keys are input actions in the mapping context "ScreenOptions"
 /// ("OpenMenu", "NextRenderScale", "NextWindowSize"), except Alt+Enter.
 /// The keys, while the menu is closed:
@@ -25,11 +37,23 @@ public:
     std::string menu_key = "Tab";
     /// The menu is open as play starts.
     bool start_open = false;
+    /// What CONTROLS lists, separated by commas: the name shown, the mapping
+    /// context and the action, and, for one key of an action whose keys give
+    /// different values ("Move"), the value it gives ("0 1 0"; else 1 0 0).
+    std::string controls =
+        "FORWARD:Player:Move:0 1 0, BACK:Player:Move:0 -1 0, LEFT:Player:Move:-1 0 0, "
+        "RIGHT:Player:Move:1 0 0, RUN:Player:Run, JUMP:Player:Jump, VIEW:Player:SwitchView, "
+        "USE:Hands:Use, FLASHLIGHT:Flashlight:Flashlight, OPTIONS:ScreenOptions:OpenMenu";
+    /// With `start_open`: the CONTROLS line (its name shown, "JUMP") waiting for
+    /// a key as play starts; empty for none.
+    std::string start_rebinding;
 
     static void fields(ps2::Fields<ScreenOptions>& f) {
         f.add("scales", &ScreenOptions::scales);
         f.add("menu_key", &ScreenOptions::menu_key);
         f.add("start_open", &ScreenOptions::start_open);
+        f.add("controls", &ScreenOptions::controls);
+        f.add("start_rebinding", &ScreenOptions::start_rebinding);
     }
 
     void on_begin() override;
@@ -43,6 +67,26 @@ private:
     ps2::Entity render_scale;
     ps2::Entity fps_limit;
     bool open = false;
+
+    /// A line of CONTROLS: an action's key (or the one of its keys that gives
+    /// `value`), and the text on its button.
+    struct Control {
+        std::string name;
+        std::string context;
+        std::string action;
+        ps2::Vec3 value;
+        ps2::Entity button;
+        ps2::Entity key_text;
+        /// What its text says now.
+        std::string shown;
+    };
+    ps2::Entity controls_panel;
+    std::vector<Control> control_list;
+    /// The line waiting for a key, or -1.
+    int listening = -1;
+    /// The line whose wait a click on the menu ended, until its button's click
+    /// comes (so clicking the waiting line again cancels), or -1.
+    int cancelled_by_click = -1;
 
     void make_menu();
     /// A row of the menu: its name, then what's added to it.
@@ -58,4 +102,15 @@ private:
     void use_window_size(ps2::UVec2 size);
     void next_render_scale();
     void next_window_size();
+    /// CONTROLS, from `controls`.
+    void make_controls(ps2::Entity panels);
+    /// The keys of a line, bound now.
+    std::vector<std::string> keys_of(const Control& control);
+    /// Each line shows its keys, or that it waits for one (its text set only
+    /// when that changes).
+    void show_keys();
+    /// Waits for a key for line `index`.
+    void listen(int index);
+    /// The key pressed while waiting: bound to the line's action, or Escape cancels.
+    void use_pressed_key();
 };

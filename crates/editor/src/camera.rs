@@ -7,8 +7,9 @@ use bevy::{
     window::{CursorGrabMode, PrimaryWindow},
 };
 use bevy_egui::EguiContexts;
+use bevy::input::InputSystem;
 use ps2_engine::{
-    player::LookDelta,
+    player::{is_mouse_captured, release_held_keys, set_mouse_captured, LookDelta, PlayerKeysSet},
     prelude::*,
     widget::{text_box_has_keys, WidgetSet},
 };
@@ -155,28 +156,66 @@ pub fn editor_shortcuts(
     }
 }
 
-/// Esc in Play goes back to editing, as in Unreal's Play In Editor; not the Esc
-/// that ends typing in a text box (the box's alone, as Slate gives it the key).
-/// The key is the toolbar's Stop's ([`MenuCommand::Stop`]), and runs it, by the
-/// menus' rules: not while a menu or popup is open (Esc closes it only, as in
-/// Unreal), nor while an editor text field has the keys (Esc ends the typing).
-pub fn stop_play_on_escape(app: &mut App) {
-    let stop = |keys: Res<ButtonInput<KeyCode>>, state: Res<EditorState>, mut commands: Commands| {
-        if state.typing {
-            return;
-        }
-        let now = MenuContext { playing: true, menu_open: state.menu_open, ..default() };
-        if menu::shortcut_command(&keys, &now) == Some(MenuCommand::Stop) {
-            commands.queue(|world: &mut World| menu::run(world, MenuCommand::Stop));
-        }
-    };
+/// The editor's own keys while playing, read before the game's, as in Unreal's
+/// Play In Editor:
+/// - Esc stops Play, and the game never sees it (Unreal's PIE keeps Esc for
+///   Stop too; a game that binds Esc gets it in the game built on its own). Not
+///   the Esc that ends typing in a text box (the box's alone, as Slate gives it
+///   the key), nor one that closes a menu or ends typing in an editor field: the
+///   key is the toolbar's Stop's ([`MenuCommand::Stop`]), by the menus' rules.
+/// - Shift+F1 frees the mouse to use the editor's panels, the game's input
+///   mode left as it is; a click in the viewport takes it back (Unreal: Shift+F1,
+///   "show mouse cursor", during Play In Editor).
+/// - While the mouse is free, a click on the editor's panels is the editor's,
+///   not the game's (Slate gives it to the panel, never to the game's viewport).
+pub fn play_in_editor_keys(app: &mut App) {
     app.add_systems(
-        Update,
-        stop.run_if(in_state(EngineMode::Playing))
+        PreUpdate,
+        editor_keys_in_play
+            .run_if(in_state(EngineMode::Playing))
             .run_if(not(text_box_has_keys))
-            // After the controls, so the Esc that ended the typing is seen as the box's.
-            .after(WidgetSet::Controls),
+            // After the text box focus is right for this frame, before the game
+            // reads its keys (its input actions).
+            .after(InputSystem)
+            .after(WidgetSet::Focus)
+            .before(PlayerKeysSet),
     );
+}
+
+fn editor_keys_in_play(world: &mut World, mut freed_by_editor: Local<bool>) {
+    let Some(state) = world.get_resource::<EditorState>() else { return };
+    let (typing, menu_open, over_viewport) = (state.typing, state.menu_open, state.viewport_hovered);
+    let Some(keys) = world.get_resource::<ButtonInput<KeyCode>>() else { return };
+    let now = MenuContext { playing: true, menu_open, ..default() };
+    if !typing && menu::shortcut_command(keys, &now) == Some(MenuCommand::Stop) {
+        // Let go of for the game, so it's never seen; Play stops before the
+        // game's next frame.
+        release_held_keys(world);
+        menu::run(world, MenuCommand::Stop);
+        return;
+    }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    if shift && keys.just_pressed(KeyCode::F1) && is_mouse_captured(world) {
+        if let Some(mut keys) = world.get_resource_mut::<ButtonInput<KeyCode>>() {
+            keys.reset(KeyCode::F1);
+        }
+        set_mouse_captured(world, false);
+        *freed_by_editor = true;
+    }
+    if is_mouse_captured(world) {
+        *freed_by_editor = false;
+        return;
+    }
+    let Some(mut buttons) = world.get_resource_mut::<ButtonInput<MouseButton>>() else { return };
+    if !over_viewport {
+        let pressed: Vec<MouseButton> = buttons.get_just_pressed().copied().collect();
+        for button in pressed {
+            buttons.reset(button);
+        }
+    } else if *freed_by_editor && buttons.just_pressed(MouseButton::Left) {
+        set_mouse_captured(world, true);
+        *freed_by_editor = false;
+    }
 }
 
 pub fn save_editor_camera(
@@ -232,7 +271,7 @@ mod tests {
 
     #[test]
     fn esc_ending_typing_in_play_doesnt_stop_play() {
-        let mut app = test_app_with(60.0, (WidgetPlugin, stop_play_on_escape));
+        let mut app = test_app_with(60.0, (WidgetPlugin, play_in_editor_keys));
         app.init_resource::<EditorState>();
         let size = Extent3d { width: 640, height: 480, depth_or_array_layers: 1 };
         let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
@@ -260,7 +299,7 @@ mod tests {
 
     #[test]
     fn esc_closing_a_menu_or_ending_typing_in_the_editor_doesnt_stop_play() {
-        let mut app = test_app_with(60.0, (WidgetPlugin, stop_play_on_escape));
+        let mut app = test_app_with(60.0, (WidgetPlugin, play_in_editor_keys));
         app.init_resource::<EditorState>();
         app.update();
         let mode = |app: &App| *app.world().resource::<State<EngineMode>>().get();
@@ -285,5 +324,65 @@ mod tests {
         // Neither: Esc stops Play.
         press(&mut app);
         assert_eq!(mode(&app), EngineMode::Editing);
+    }
+
+    #[test]
+    fn the_editors_esc_and_shift_f1_in_play_arent_the_games() {
+        use bevy::{
+            input::mouse::MouseButtonInput,
+            window::{CursorGrabMode, PrimaryWindow},
+        };
+        use ps2_engine::input_actions::InputActions;
+        let mut app = test_app_with(60.0, (WidgetPlugin, play_in_editor_keys));
+        app.init_resource::<EditorState>();
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        // The game binds Esc, F1 and the left button, as a game would.
+        let mut actions = app.world_mut().resource_mut::<InputActions>();
+        actions.bind_key("Game", "Pause", KeyCode::Escape, Vec3::X);
+        actions.bind_key("Game", "Help", KeyCode::F1, Vec3::X);
+        actions.bind_key("Game", "Fire", MouseButton::Left, Vec3::X);
+        actions.add_context("Game", 0, true);
+        app.update();
+        let seen = |app: &App, action: &str| {
+            let state = app.world().resource::<InputActions>().state(action);
+            state.down || state.started
+        };
+        let grabbed = |app: &App| app.world().get::<Window>(window).unwrap().cursor_options.grab_mode != CursorGrabMode::None;
+        let send_key = |app: &mut App, key_code, state| {
+            let logical_key = Key::Dead(None);
+            app.world_mut().send_event(KeyboardInput { key_code, logical_key, state, text: None, repeat: false, window });
+        };
+        let click = |app: &mut App, state| {
+            app.world_mut().send_event(MouseButtonInput { button: MouseButton::Left, state, window });
+            app.update();
+        };
+        assert!(grabbed(&app));
+
+        // Shift+F1 frees the mouse; the game sees no F1 and keeps its mode.
+        send_key(&mut app, KeyCode::ShiftLeft, ButtonState::Pressed);
+        send_key(&mut app, KeyCode::F1, ButtonState::Pressed);
+        app.update();
+        assert!(!grabbed(&app), "freed");
+        assert!(!seen(&app, "Help"));
+        assert_eq!(app.world().resource::<ps2_engine::player::PlayerInput>().mode, ps2_engine::player::InputMode::Game);
+        send_key(&mut app, KeyCode::F1, ButtonState::Released);
+        send_key(&mut app, KeyCode::ShiftLeft, ButtonState::Released);
+        app.update();
+
+        // A click on a panel is the editor's: the game doesn't fire, the mouse stays free.
+        click(&mut app, ButtonState::Pressed);
+        assert!(!seen(&app, "Fire") && !grabbed(&app));
+        click(&mut app, ButtonState::Released);
+        // One in the viewport takes it back (and is the game's).
+        app.world_mut().resource_mut::<EditorState>().viewport_hovered = true;
+        click(&mut app, ButtonState::Pressed);
+        assert!(grabbed(&app), "taken back");
+        click(&mut app, ButtonState::Released);
+
+        // Esc stops Play, and the game never sees it.
+        send_key(&mut app, KeyCode::Escape, ButtonState::Pressed);
+        app.update();
+        assert_eq!(*app.world().resource::<State<EngineMode>>().get(), EngineMode::Editing);
+        assert!(!app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Escape), "not Unselect All either");
     }
 }

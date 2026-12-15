@@ -21,7 +21,7 @@ because a struct can't hold the world while the world is being changed.
 | [`input`](#input) | `is_down`, `just_pressed` | `APlayerController` input |
 | [`events`](#events) | `send` | custom events, interfaces |
 | [`sound`](#sound) | `play`, `play_with`, `start`, `fade_out` | `UGameplayStatics` sound, `UAudioComponent` |
-| [`widgets`](#widgets) | `create_on_screen`, `create_on_panel`, `create_on_camera`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `set_outline`, `set_edge`, `set_corners`, `set_button_colours`, `on_clicked`, `set_checked`, `is_checked`, `set_value`, `value`, `set_range`, `set_hint`, `set_max_length`, `text`, `on_check_changed`, `on_value_changed`, `on_text_changed`, `on_text_committed`, `set_opacity`, `set_translation`, `play_blink`, `play_fade`, `play_move`, `stop_animations`, `is_animating`, `aim_pointer`, `press_pointer`, `release_pointer` | `CreateWidget`, widget components, `UWidgetInteractionComponent`, building UMG widgets in C++ |
+| [`widgets`](#widgets) | `create_on_screen`, `create_on_panel`, `create_on_camera`, `add`, `remove`, `find`, `set_text`, `set_font`, `set_shadow`, `set_visible`, `set_colour`, `set_image`, `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`, `set_padding`, `set_gap`, `set_columns`, `set_outline`, `set_edge`, `set_corners`, `set_button_colours`, `on_clicked`, `set_checked`, `is_checked`, `is_hovered`, `set_value`, `value`, `set_range`, `set_hint`, `set_max_length`, `text`, `on_check_changed`, `on_value_changed`, `on_text_changed`, `on_text_committed`, `set_opacity`, `set_translation`, `play_blink`, `play_fade`, `play_move`, `stop_animations`, `is_animating`, `aim_pointer`, `press_pointer`, `release_pointer` | `CreateWidget`, widget components, `UWidgetInteractionComponent`, building UMG widgets in C++ |
 | [`transform`](#transform) | `get`, `set`, `location`, `get_of`, `set_of`, `location_of`, `distance_to`, `bounds_of`, `attach`, `detach`, `set_attach_lag` | `AActor` transform and attachment, `USpringArmComponent` lag |
 | [`world`](#world) | `delta_seconds`, `time_seconds`, `find`, `player_pawn`, `spawn`, `despawn`, `first_with_tag`, `all_with_tag` | `UWorld`, `UGameplayStatics` |
 | [`tags`](#tags) | `has`, `all`, `add`, `remove` | `AActor::Tags` |
@@ -104,7 +104,7 @@ Who gets the player's mouse and keys, the game or widgets:
 
 | `InputMode` | The mouse | The keys | Unreal |
 |---|---|---|---|
-| `Game` (as play starts) | taken to turn the view, hidden. Esc frees it and a click takes it back, to get out of the window | the game's | `FInputModeGameOnly` |
+| `Game` (as play starts) | taken to turn the view, hidden. The game can free it and take it back ([set_mouse_captured](#inputset_mouse_captured), from keys of its own: the Apartment's Esc and a click); the engine reads no key for it | the game's | `FInputModeGameOnly` |
 | `GameAndWidgets` | free, works screen widgets; doesn't turn the view; a click doesn't take it | the game's | `FInputModeGameAndUI` |
 | `Widgets` | free, works screen widgets | nobody's: `is_down` and `just_pressed` say no, no input action is down, so the player doesn't walk, look or jump (a text box still takes what's typed) | `FInputModeUIOnly` |
 
@@ -112,7 +112,8 @@ The mouse is freed or taken from the next frame. Changing the mode lets go of th
 keys held then ([release_held_keys](#inputrelease_held_keys)), so the Tab that opened
 a menu or the W held while it closes doesn't go on. Play starts and stops in `Game`
 with the cursor hidden. In the editor, Esc still stops Play in every mode, as Unreal's
-does. `mode` gives the mode now (Unreal keeps it in the game viewport client, with no
+does, and the game never sees that Esc (bind it all the same: the game built on its own
+gets it); Shift+F1 frees the mouse there and a click in the view takes it back. `mode` gives the mode now (Unreal keeps it in the game viewport client, with no
 getter). In C++ `input.set_mode(ps2::InputMode::Widgets)`, `input.mode()`.
 
 **Example**: a pause menu opened with Tab and closed with its BACK button (in the
@@ -145,7 +146,8 @@ ctx.input().is_mouse_cursor_visible() -> bool
 ```
 Whether the mouse cursor shows while the mouse is free in `GameAndWidgets` or
 `Widgets`; hidden, the mouse still works widgets. Off as play starts. In `Game` the
-taken mouse is always hidden, and one freed with Esc always shows. In C++
+taken mouse is always hidden, and one freed with
+[set_mouse_captured](#inputset_mouse_captured) always shows. In C++
 `input.set_mouse_cursor_visible(true)`, `input.is_mouse_cursor_visible()`.
 
 **Unity:** `Cursor.visible` · **Unreal:** `APlayerController::bShowMouseCursor`
@@ -164,6 +166,69 @@ changes and when typing in a text box ends (the W of a name doesn't walk the pla
 In C++ `input.release_held_keys()`.
 
 **Unity:** `Input.ResetInputAxes` · **Unreal:** `APlayerController::FlushPressedKeys`
+
+### input.set_mouse_captured
+
+**Syntax**
+```rust
+ctx.input().set_mouse_captured(captured: bool)
+ctx.input().is_mouse_captured() -> bool
+```
+Takes the mouse for the game (hidden, kept in the window, its movement the game's
+[mouse axes](#input-actions-and-mapping-contexts)) or frees it (the cursor shows, the
+axes are still, the keys stay the game's), at once. Only in the input mode `Game`,
+where it's taken as play starts and each time the mode comes back: `GameAndWidgets`
+and `Widgets` always have the mouse free, and asking does nothing there.
+`is_mouse_captured` is true while the mouse is the game's. The engine frees and takes
+the mouse for no key of its own: a game binds its own, so the player can get out of
+the window (the Apartment's `PlayerCharacter`: Esc frees it, a click takes it back).
+Asked to take it when it already has it, it takes it again (the window may have lost
+it to another program). In the editor's Play, Esc is the editor's Stop and Shift+F1
+frees the mouse, as in Unreal. In C++ `input.set_mouse_captured(false)`,
+`input.is_mouse_captured()`.
+
+**Example**: Esc frees the mouse, a click takes it back.
+```rust
+fn on_begin(&mut self, ctx: &mut ActorContext) {
+    ctx.input().bind_key("Game", "FreeMouse", KeyCode::Escape, Vec3::X);
+    ctx.input().bind_key("Game", "TakeMouse", MouseButton::Left, Vec3::X);
+    ctx.input().add_context("Game", 0, true);
+}
+
+fn on_tick(&mut self, ctx: &mut ActorContext, _dt: f32) {
+    if ctx.input().action_started("FreeMouse") {
+        ctx.input().set_mouse_captured(false);
+    }
+    if ctx.input().action_started("TakeMouse") {
+        ctx.input().set_mouse_captured(true);
+    }
+}
+```
+
+**Unity:** `Cursor.lockState` (`CursorLockMode.Locked` / `None`) · **Unreal:**
+`FViewport::CaptureMouse`, `HasMouseCapture` (the game viewport client's mouse
+capture mode)
+
+### input.keys_just_pressed
+
+**Syntax**
+```rust
+ctx.input().keys_just_pressed() -> Vec<InputKey>
+```
+The keys and mouse buttons that went down this frame, keys first: which one the
+player pressed, to rebind an action to it or for "press any key". Unlike
+[just_pressed](#inputjust_pressed) and the input actions, it works in the input mode
+`Widgets` too: it's what a menu reads while the game reads no keys, so the key pressed
+there doesn't also do its action. Empty while a text box has the keys, and a key let
+go of by [release_held_keys](#inputrelease_held_keys) doesn't come back while held.
+In C++ `input.keys_just_pressed()`, their names (`"Up"`, `"MouseLeft"`).
+
+**Example**: see [binding_value](#inputbinding_value).
+
+**Unity:** `InputSystem.onAnyButtonPress`, `InputActionRebindingExtensions.PerformInteractiveRebinding`
+· **Unreal:** a focused widget's `UUserWidget::NativeOnKeyDown` (`UInputKeySelector`),
+or `UInputComponent::BindKey(EKeys::AnyKey, ...)` with the key it gives
+
 
 The engine doesn't do anything with E by itself: what E does is the game's, made
 from [`physics.cast_ray`](#physicscast_ray) along the
@@ -187,9 +252,11 @@ A key is an `InputKey`: a `KeyCode`, a `MouseButton` or a `MouseAxis`
 (`KeyCode::KeyE.into()`; the functions take any). In C++ a key is its name, as for
 [is_down](#inputis_down), plus `"MouseLeft"`, `"MouseRight"`, `"MouseMiddle"`,
 `"MouseBack"`, `"MouseForward"`, `"MouseX"`, `"MouseY"`, `"MouseXY"`, and
-`"RightShift"`, `"RightCtrl"`, `"RightAlt"`; `InputKey::from_name` and `name()` go
-between the two in Rust (`name()` of a key without such a name, on the number pad
-say, is Bevy's, which `from_name` doesn't read).
+`"RightShift"`, `"RightCtrl"`, `"RightAlt"`, and any other key by Bevy's `KeyCode`
+name (`"Comma"`, `"Delete"`, `"PageUp"`, `"Numpad1"`, `"F13"`), mouse buttons past
+the five as `"MouseOther6"`; `InputKey::from_name` and `name()` go between the two in
+Rust, and every name `name()` gives is read back (only a key Bevy doesn't know,
+`KeyCode::Unidentified`, has none).
 
 A **mouse axis** is how far the mouse moved this frame, in pixels, **up and right
 +** (as Unreal's; the screen's y goes the other way): `MouseAxis::X` (`"MouseX"`)
@@ -199,7 +266,8 @@ that much (times the binding's `value`, see [bind_key](#inputbind_key)), and
 nothing while it's still. The engine doesn't turn the view with the mouse itself:
 a game binds an action such as `"Look"` to `MouseXY` and turns the view with
 [`motion.add_yaw_input` / `add_pitch_input`](#motionadd_yaw_input-add_pitch_input).
-The axes are zero while the mouse isn't the game's: freed with Esc, in the input
+The axes are zero while the mouse isn't the game's: freed
+([set_mouse_captured](#inputset_mouse_captured)), in the input
 modes `GameAndWidgets` and `Widgets` (the cursor works widgets), and while a text
 box has the keys. Unreal: the keys `Mouse X`, `Mouse Y` and `Mouse XY 2D-Axis`
 (`EKeys::MouseX`, `MouseY`, `Mouse2D`).
@@ -343,6 +411,43 @@ let prompt = match ctx.input().keys_for_action("Use").first() {
 
 **Unity:** `InputAction.GetBindingDisplayString` · **Unreal:**
 `UEnhancedInputLocalPlayerSubsystem::QueryKeysMappedToAction`
+
+### input.binding_value
+
+**Syntax**
+```rust
+ctx.input().binding_value(context: &str, action: &str, key: impl Into<InputKey>) -> Option<Vec3>
+```
+What `key` gives `action` in `context` while held: the `value` it was bound with
+([bind_key](#inputbind_key)); `None` if it isn't bound there. Rebinding one key of an
+action whose keys give different values (the four of `"Move"`) is finding it by its
+value, then `unbind_key` and `bind_key` the new one with the same value. In C++
+`input.binding_value(context, action, key)`, a `std::optional<ps2::Vec3>`.
+
+**Example**: the next key pressed walks ahead instead of the one that did; Escape
+cancels.
+```rust
+if self.listening {
+    let pressed = ctx.input().keys_just_pressed();
+    if let Some(&new) = pressed.first() {
+        self.listening = false;
+        if new != KeyCode::Escape.into() {
+            let keys = ctx.input().keys_for_action("Move");
+            for old in keys {
+                if ctx.input().binding_value("Game", "Move", old) == Some(Vec3::NEG_Z) {
+                    ctx.input().unbind_key("Game", "Move", old);
+                }
+            }
+            ctx.input().bind_key("Game", "Move", new, Vec3::NEG_Z);
+        }
+    }
+}
+```
+Keys rebound this way last until play stops: saving them for the player between runs
+waits for saved settings (roadmap, Game state and saving).
+
+**Unity:** `InputAction.bindings` (an `InputBinding`'s path and processors) · **Unreal:**
+the modifiers of a key's `FEnhancedActionKeyMapping` (`UInputMappingContext::GetMappings`)
 
 ---
 
@@ -986,6 +1091,37 @@ Setting it from code doesn't call its
 function. Changed where it's drawn.
 
 **Unity:** `Toggle.value` · **Unreal:** `UCheckBox::SetIsChecked`, `IsChecked`
+
+### widgets.is_hovered
+
+**Syntax**
+```rust
+ctx.widgets().is_hovered(element: Entity) -> bool
+```
+Whether the mouse is over the element now: over the box it's drawn in, shown, on the
+picture its widget is on. Any element (a button, a box, a text), so a panel is
+hovered while the mouse is on a button in it. Unlike Unreal, an element covered by
+another one drawn over it still counts as hovered (only its box is looked at). False
+while it isn't drawn, while the mouse is on no picture, and while the game has the
+mouse (`InputMode::Game` with the mouse captured, see
+[set_mouse_captured](#inputset_mouse_captured)): nothing hovers then, as in Unreal
+while the viewport captures the mouse. The world pointer aimed at a panel
+([aim_pointer](#widgetsaim_pointer)) makes that
+panel's elements hovered where it points, also while the game has the mouse, as Unreal's
+`UWidgetInteractionComponent` does. To tell a click on a menu from one outside it.
+In C++ `widgets.is_hovered(e)`.
+
+**Example**: a click outside the menu closes it.
+```rust
+if ctx.input().keys_just_pressed().first() == Some(&MouseButton::Left.into())
+    && !ctx.widgets().is_hovered(self.menu)
+{
+    ctx.widgets().set_visible(self.menu, false);
+}
+```
+
+**Unity:** `VisualElement` `PointerEnterEvent` / `PointerLeaveEvent`, `EventSystem.IsPointerOverGameObject`
+· **Unreal:** `UWidget::IsHovered`
 
 ### widgets.set_value, value, set_range
 

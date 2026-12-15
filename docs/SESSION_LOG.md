@@ -5,6 +5,89 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-14: Session 63, Esc and the click for the mouse as the game's, rebinding keys, part 5 of 5 (roadmap item 18 done)
+
+**Done** (begun by a developer stopped partway, finished and checked here)
+- The engine reads no key or click for the mouse: the player module's own Esc
+  (free) and left click (take) in `InputMode::Game` are gone; the mouse is taken as
+  play starts and when `Game` comes back, as before.
+- New general functions, Rust, C API 22 (same order in `engine.h`, `cpp.rs`,
+  `actor.hpp`): `input.set_mouse_captured` / `is_mouse_captured`
+  (`FViewport::CaptureMouse` / `HasMouseCapture`; Unity `Cursor.lockState`; only
+  in `Game`), `input.keys_just_pressed` (keys then mouse buttons that went down
+  this frame, also in `Widgets`, none while typing; Unreal a focused widget's
+  `NativeOnKeyDown` / `UInputKeySelector`, `BindKey(EKeys::AnyKey)`; Unity
+  `PerformInteractiveRebinding`) and `input.binding_value(context, action, key)`
+  (the value a key was bound with; the modifiers of a key mapping). Manual:
+  ActorContext.md (three entries, the input modes table), Cpp.md rows, Widget.md;
+  example `the_mouse_and_rebinding_examples_work`.
+- Editor (rule 15, as Unreal's PIE): the editor's keys in Play come before the
+  game's (`play_in_editor_keys`, PreUpdate, before the game's actions): Esc stops
+  Play and the game never sees it; Shift+F1 frees the mouse leaving the game's
+  input mode alone, a click in the viewport takes it back; while it's free a click
+  on the editor's panels isn't the game's. Help, controls and EDITOR.md say so.
+- The Apartment (C++): `PlayerCharacter` binds "FreeMouse" (Escape) and
+  "TakeMouse" (MouseLeft), both fields. `ScreenOptions` has CONTROLS beside the
+  options: the lines from a field `controls` ("NAME:Context:Action[:value]"),
+  each showing its keys now (`keys_for_action`, filtered by `binding_value`);
+  click one, press a key or mouse button, and it's bound with the old key's
+  value and the old key unbound; Escape cancels. Read with `keys_just_pressed` in
+  `Widgets`, so the key doesn't do its action, and held as the menu closes it
+  waits to be pressed again. This session: the stopped developer's `start_open`
+  also started a rebind of line 1 (for a picture); that's now its own field
+  `start_rebinding` (a line's name), and the lines' keys refresh while one waits
+  (they showed "-" for keys bound after the menu was made).
+- After review (this session): every key's name goes both ways. `InputKey::name`
+  gave Bevy's name for keys without a short one of ours (Delete, Comma, Numpad1,
+  F13), which `from_name` / `key_code` didn't read back, so in C++ such a key
+  pressed on a waiting CONTROLS line quietly cancelled; `key_code` now also takes
+  any `KeyCode` by Bevy's name (`ALL_KEYS`, every one but `Unidentified`), also
+  for C++'s `is_down` / `just_pressed`, and extra mouse buttons are
+  `"MouseOther6"`. New general `widgets.is_hovered(element)` (Unreal
+  `UWidget::IsHovered`, C API 22, Rust / C / C++, manual), so a left click on
+  the menu (BACK, another line, the waiting line again) cancels the wait instead
+  of binding MouseLeft; a mouse button is chosen by clicking outside the menu,
+  which also gives a cancel in the editor's Play, where Esc is Stop. EDITOR.md
+  notes the click that takes the mouse back in Play goes on to the game, and that
+  UE 5.8's default viewport mouse capture mode wasn't checked. Second review:
+  `is_hovered` is false while the game has the mouse (the screen's pointer is then
+  held at the middle; Unreal hovers nothing while the viewport captures it),
+  except on a panel the world pointer is aimed at (`UWidgetInteractionComponent`);
+  the manual says a covered element still counts, unlike Unreal. Bevy's key names
+  are looked up in a map made once, not formatted each call.
+- Not saved between runs: the engine's only saved settings (`UserSettings`) are
+  the screen's, not a general block; noted under "Settings for players" in
+  GAME_CODE.md 8.
+- Tests (Windows `cargo.exe`): engine (no Esc / click by the engine, game code
+  frees and takes the mouse, only in `Game`, `keys_just_pressed` in `Widgets` and
+  not while typing, `binding_value`), editor (Esc and Shift+F1 in Play aren't the
+  game's, a panel click isn't, a viewport click takes the mouse back), manual,
+  test_level (`the_players_esc_frees_the_mouse_and_a_click_takes_it_back`,
+  `apartment_options_menu_rebinds_keys` with `start_rebinding`,
+  `apartment_options_menu_rebinds_any_key_and_the_mouse`, InputProbe's
+  captured / freed); engine `every_keys_name_goes_both_ways`,
+  `the_mouse_over_an_element_hovers_it`. Temporary level `ZzOptionsShot.level.ron` deleted.
+
+**Checked by eye**: `screenshots/item18p5-controls.png` (the options menu open
+with CONTROLS beside it, every line's key: W S A D, SHIFT, SPACE, V, E, F, TAB) and
+`item18p5-rebinding.png` (JUMP showing PRESS A KEY, the others their keys), from
+temporary copies of the Apartment with `start_open` / `start_rebinding`, deleted
+after. Next to Unreal: like a game's key-binding menu made with
+`UInputKeySelector` (Unreal's own shows "..." while waiting); nothing of the
+editor's to compare on screen (Shift+F1 changes no picture).
+
+**Unverified**
+- By hand: Esc and a click in the standalone game, Esc and Shift+F1 in the
+  editor's Play with a real mouse, clicking a CONTROLS line and pressing a key,
+  a click on the menu cancelling with real layout (tested with sent events,
+  widget clicks and a laid-out box set by hand only). Not committed; `.claude/`
+  left alone.
+
+**Next**
+- Item 18 is done; the next unticked item in ROADMAP.md.
+
+---
+
 ## 2026-12-14: Session 62, the flashlight as the game's class, part 4 of 5 (roadmap item 18)
 
 **Done**

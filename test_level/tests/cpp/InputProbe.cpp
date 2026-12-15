@@ -1,7 +1,8 @@
 // A class only for tests/classes.rs, not one of the Apartment's: goes through
 // the input group's modes and tags itself with what it saw:
-// - "StartsInGame" and "CursorHidden" as play starts; "Widgets" and
-//   "CursorShown" once it has set the widgets' mode and the cursor;
+// - "StartsInGame", "CursorHidden" and "Captured" (the mouse is the game's) as
+//   play starts; "Widgets", "CursorShown" and "Freed" once it has set the
+//   widgets' mode and the cursor (asking for the mouse there does nothing);
 // - "SawW" if W is down (never in the widgets' mode);
 // - after 0.5 s it gives the game its mode back ("Game"): a W held since
 //   doesn't count until it's pressed again;
@@ -14,10 +15,13 @@ public:
     void on_begin() override {
         if (input.mode() == ps2::InputMode::Game) tags.add(self, "StartsInGame");
         if (!input.is_mouse_cursor_visible()) tags.add(self, "CursorHidden");
+        if (input.is_mouse_captured()) tags.add(self, "Captured");
         input.set_mode(ps2::InputMode::Widgets);
         input.set_mouse_cursor_visible(true);
+        input.set_mouse_captured(true);
         if (input.mode() == ps2::InputMode::Widgets) tags.add(self, "Widgets");
         if (input.is_mouse_cursor_visible()) tags.add(self, "CursorShown");
+        if (!input.is_mouse_captured()) tags.add(self, "Freed");
         timers.after(0.5f, [this] {
             input.set_mode(ps2::InputMode::Game);
             input.set_mouse_cursor_visible(false);

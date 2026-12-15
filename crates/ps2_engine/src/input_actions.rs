@@ -98,9 +98,15 @@ impl From<MouseButton> for InputKey {
 }
 
 impl InputKey {
-    /// The key or button with this name, any case; `None` for one it doesn't know.
+    /// The key or button with this name, any case: every name [`name`](Self::name)
+    /// gives, and Bevy's `KeyCode` names too ("KeyE", "ArrowUp", "Numpad1");
+    /// `None` for one it doesn't know.
     pub fn from_name(name: &str) -> Option<Self> {
-        match name.to_ascii_uppercase().as_str() {
+        let upper = name.to_ascii_uppercase();
+        if let Some(n) = upper.strip_prefix("MOUSEOTHER").and_then(|n| n.parse::<u16>().ok()) {
+            return Some(MouseButton::Other(n).into());
+        }
+        match upper.as_str() {
             "MOUSELEFT" => Some(MouseButton::Left.into()),
             "MOUSERIGHT" => Some(MouseButton::Right.into()),
             "MOUSEMIDDLE" => Some(MouseButton::Middle.into()),
@@ -114,8 +120,10 @@ impl InputKey {
     }
 
     /// Its name as [`InputKey::from_name`] takes it ("E", "Space", "MouseLeft"),
-    /// to show the player which key does what. A key without such a name (the
-    /// number pad's) gets Bevy's, which `from_name` doesn't read back.
+    /// to show the player which key does what. A key without a short name of
+    /// ours gets Bevy's `KeyCode` name ("Numpad1", "Comma", "PageUp", "F13"),
+    /// which `from_name` reads back too; only a key Bevy doesn't know
+    /// (`KeyCode::Unidentified`) has a name nothing reads.
     pub fn name(self) -> String {
         use KeyCode::*;
         let key = match self {
@@ -124,7 +132,7 @@ impl InputKey {
             InputKey::Mouse(MouseButton::Middle) => return "MouseMiddle".into(),
             InputKey::Mouse(MouseButton::Back) => return "MouseBack".into(),
             InputKey::Mouse(MouseButton::Forward) => return "MouseForward".into(),
-            InputKey::Mouse(other) => return format!("Mouse{other:?}"),
+            InputKey::Mouse(MouseButton::Other(n)) => return format!("MouseOther{n}"),
             InputKey::MouseAxis(axis) => return format!("Mouse{axis:?}"),
             InputKey::Key(key) => key,
         };
@@ -150,7 +158,9 @@ impl InputKey {
 }
 
 /// A key by the name printed on it: `"E"`, `"7"`, `"F1"`, `"Space"`, `"Shift"`,
-/// `"Up"` (any case); `None` for one it doesn't know.
+/// `"Up"` (any case), or any other key by Bevy's `KeyCode` name (`"Comma"`,
+/// `"Numpad1"`, `"PageUp"`, `"F13"`, also `"KeyE"`, `"ArrowUp"`): every name
+/// [`InputKey::name`] gives. `None` for one it doesn't know.
 pub fn key_code(name: &str) -> Option<KeyCode> {
     use KeyCode::*;
     const LETTERS: [KeyCode; 26] = [
@@ -159,7 +169,6 @@ pub fn key_code(name: &str) -> Option<KeyCode> {
     ];
     const DIGITS: [KeyCode; 10] =
         [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
-    const FS: [KeyCode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
     let upper = name.to_ascii_uppercase();
     let mut chars = upper.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -168,9 +177,6 @@ pub fn key_code(name: &str) -> Option<KeyCode> {
             '0'..='9' => Some(DIGITS[c as usize - '0' as usize]),
             _ => None,
         };
-    }
-    if let Some(n) = upper.strip_prefix('F').and_then(|n| n.parse::<usize>().ok()) {
-        return FS.get(n.wrapping_sub(1)).copied();
     }
     Some(match upper.as_str() {
         "SPACE" => Space,
@@ -188,9 +194,41 @@ pub fn key_code(name: &str) -> Option<KeyCode> {
         "DOWN" => ArrowDown,
         "LEFT" => ArrowLeft,
         "RIGHT" => ArrowRight,
-        _ => return None,
+        // Bevy's own name for any other key.
+        _ => return KEYS_BY_BEVY_NAME.get(&upper).copied(),
     })
 }
+
+/// [`ALL_KEYS`] by Bevy's name in capitals, made once (C++ asks by name every frame).
+static KEYS_BY_BEVY_NAME: std::sync::LazyLock<std::collections::HashMap<String, KeyCode>> =
+    std::sync::LazyLock::new(|| ALL_KEYS.iter().map(|&k| (format!("{k:?}").to_ascii_uppercase(), k)).collect());
+
+/// Every `KeyCode` Bevy names (all but `Unidentified`), for [`key_code`].
+pub const ALL_KEYS: &[KeyCode] = {
+    use KeyCode::*;
+    &[
+        Backquote, Backslash, BracketLeft, BracketRight, Comma, Digit0, Digit1, Digit2, Digit3, Digit4,
+        Digit5, Digit6, Digit7, Digit8, Digit9, Equal, IntlBackslash, IntlRo, IntlYen, KeyA, KeyB, KeyC,
+        KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS,
+        KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ, Minus, Period, Quote, Semicolon, Slash, AltLeft,
+        AltRight, Backspace, CapsLock, ContextMenu, ControlLeft, ControlRight, Enter, SuperLeft,
+        SuperRight, ShiftLeft, ShiftRight, Space, Tab, Convert, KanaMode, Lang1, Lang2, Lang3, Lang4,
+        Lang5, NonConvert, Delete, End, Help, Home, Insert, PageDown, PageUp, ArrowDown, ArrowLeft,
+        ArrowRight, ArrowUp, NumLock, Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6,
+        Numpad7, Numpad8, Numpad9, NumpadAdd, NumpadBackspace, NumpadClear, NumpadClearEntry,
+        NumpadComma, NumpadDecimal, NumpadDivide, NumpadEnter, NumpadEqual, NumpadHash,
+        NumpadMemoryAdd, NumpadMemoryClear, NumpadMemoryRecall, NumpadMemoryStore,
+        NumpadMemorySubtract, NumpadMultiply, NumpadParenLeft, NumpadParenRight, NumpadStar,
+        NumpadSubtract, Escape, Fn, FnLock, PrintScreen, ScrollLock, Pause, BrowserBack,
+        BrowserFavorites, BrowserForward, BrowserHome, BrowserRefresh, BrowserSearch, BrowserStop,
+        Eject, LaunchApp1, LaunchApp2, LaunchMail, MediaPlayPause, MediaSelect, MediaStop,
+        MediaTrackNext, MediaTrackPrevious, Power, Sleep, AudioVolumeDown, AudioVolumeMute,
+        AudioVolumeUp, WakeUp, Meta, Hyper, Turbo, Abort, Resume, Suspend, Again, Copy, Cut, Find,
+        Open, Paste, Props, Select, Undo, Hiragana, Katakana, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10,
+        F11, F12, F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24, F25, F26, F27, F28,
+        F29, F30, F31, F32, F33, F34, F35,
+    ]
+};
 
 /// Whether the game reads the player's keys now: not while a text box has them,
 /// nor in [`InputMode::Widgets`].
@@ -299,6 +337,15 @@ impl InputActions {
         let before = c.bindings.len();
         c.bindings.retain(|b| !(b.action == action && b.key == key));
         c.bindings.len() != before
+    }
+
+    /// What `key` gives `action` in `context` while held (the `value` it was
+    /// bound with); `None` if it isn't bound there. Unreal: the modifiers of
+    /// the key's `FEnhancedActionKeyMapping` in `UInputMappingContext::GetMappings`.
+    pub fn binding_value(&self, context: &str, action: &str, key: impl Into<InputKey>) -> Option<Vec3> {
+        let key = key.into();
+        let c = self.contexts.iter().find(|c| c.name == context)?;
+        c.bindings.iter().find(|b| b.action == action && b.key == key).map(|b| b.value)
     }
 
     /// Takes every key off `action` in `context`. Unreal:
@@ -476,6 +523,29 @@ mod tests {
         assert_eq!(InputKey::from(KeyCode::Numpad1).name(), "Numpad1");
     }
 
+    #[test]
+    fn every_keys_name_goes_both_ways() {
+        // Every key Bevy names, by the name it shows (what keys_just_pressed
+        // gives C++), in any case, and by Bevy's own name.
+        for &code in ALL_KEYS {
+            let name = InputKey::from(code).name();
+            assert_eq!(InputKey::from_name(&name), Some(code.into()), "{name}");
+            assert_eq!(key_code(&name.to_ascii_lowercase()), Some(code), "{name} in small letters");
+            assert_eq!(key_code(&format!("{code:?}")), Some(code), "{code:?}");
+        }
+        assert_eq!(ALL_KEYS.len(), 194, "every KeyCode but Unidentified");
+        for name in ["Comma", "Delete", "Home", "PageUp", "Numpad1", "F13", "F35", "CapsLock"] {
+            assert_eq!(InputKey::from_name(name).map(InputKey::name).as_deref(), Some(name));
+        }
+        assert_eq!(key_code("ArrowUp"), Some(KeyCode::ArrowUp));
+        assert_eq!(InputKey::from(KeyCode::ArrowUp).name(), "Up", "ours first");
+        assert_eq!(key_code("F36"), None);
+        // Mouse buttons past the five, too.
+        let other = InputKey::from(MouseButton::Other(7));
+        assert_eq!(other.name(), "MouseOther7");
+        assert_eq!(InputKey::from_name("mouseother7"), Some(other));
+    }
+
     fn keys(list: &[InputKey]) -> HeldInput {
         HeldInput::keys(list.iter().copied())
     }
@@ -512,6 +582,25 @@ mod tests {
         actions.update(&keys(&[]));
         assert_eq!(actions.state("Move"), ActionState::default());
         assert_eq!(actions.state("Nothing"), ActionState::default());
+    }
+
+    #[test]
+    fn a_binding_gives_back_its_value() {
+        let mut actions = InputActions::default();
+        actions.bind_key("Walk", "Move", W, Vec3::NEG_Z);
+        actions.bind_key("Walk", "Move", S, Vec3::Z);
+        actions.bind_key("Drive", "Move", W, Vec3::X);
+        assert_eq!(actions.binding_value("Walk", "Move", W), Some(Vec3::NEG_Z));
+        assert_eq!(actions.binding_value("Walk", "Move", S), Some(Vec3::Z));
+        assert_eq!(actions.binding_value("Drive", "Move", W), Some(Vec3::X), "each context its own");
+        assert_eq!(actions.binding_value("Walk", "Move", D), None, "not bound");
+        assert_eq!(actions.binding_value("Walk", "Use", W), None, "not to that action");
+        assert_eq!(actions.binding_value("Swim", "Move", W), None, "no such context");
+        // Rebinding one key keeping its value: off context, on too.
+        actions.unbind_key("Walk", "Move", W);
+        actions.bind_key("Walk", "Move", KeyCode::ArrowUp, Vec3::NEG_Z);
+        assert_eq!(actions.binding_value("Walk", "Move", W), None);
+        assert_eq!(actions.binding_value("Walk", "Move", KeyCode::ArrowUp), Some(Vec3::NEG_Z));
     }
 
     #[test]

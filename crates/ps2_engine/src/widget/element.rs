@@ -502,6 +502,39 @@ pub(crate) fn is_checked(world: &World, element: Entity) -> bool {
     world.get::<WidgetElement>(element).is_some_and(|e| matches!(e.0.kind, ElementKind::CheckBox(CheckBoxLook { checked: true, .. })))
 }
 
+/// Whether the mouse is over the element: over the box it's drawn in, shown,
+/// on the picture its widget is on (any element, a box or a text too; also where
+/// another element covers it). False while it isn't drawn, and while the game
+/// has the mouse (the screen's pointer is then held at the middle, over
+/// nothing); the world pointer aimed at a panel still hovers that panel's.
+pub(crate) fn is_hovered(world: &mut World, element: Entity) -> bool {
+    let Some(pointer) = world.get_resource::<super::WidgetPointer>() else { return false };
+    let (Some(camera), Some(at)) = (pointer.camera, pointer.position) else { return false };
+    let from_world_pointer = world.get_resource::<super::WorldPointer>().is_some_and(|w| w.on == Some(camera));
+    if crate::player::is_mouse_captured(world) && !from_world_pointer {
+        return false;
+    }
+    let mut parts = world.query::<(Entity, &WidgetPart, &ComputedNode, &GlobalTransform, Option<&InheritedVisibility>)>();
+    let under: Vec<Entity> = parts
+        .iter(world)
+        .filter(|(_, part, node, place, shown)| {
+            part.element == Some(element) && shown.is_none_or(|v| v.get()) && super::input::covers(node, place, at)
+        })
+        .map(|(node, ..)| node)
+        .collect();
+    under.into_iter().any(|node| {
+        // The camera of the widget it's in.
+        let mut now = Some(node);
+        while let Some(e) = now {
+            if let Some(shown) = world.get::<ShownWidget>(e) {
+                return shown.camera == camera;
+            }
+            now = world.get::<ChildOf>(e).map(|c| c.parent());
+        }
+        false
+    })
+}
+
 pub(crate) fn set_value(world: &mut World, element: Entity, value: f32) {
     let Some(ElementKind::Slider(look)) = world.get::<WidgetElement>(element).map(|e| &e.0.kind) else {
         if world.get::<WidgetElement>(element).is_some() {
@@ -1000,6 +1033,57 @@ mod tests {
 
     fn words(app: &App, node: Entity) -> String {
         app.world().get::<Text>(node).map(|t| t.0.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_mouse_over_an_element_hovers_it() {
+        let mut app = test_app_with(60.0, WidgetPlugin);
+        let camera = screen(&mut app);
+        let world = app.world_mut();
+        let root = create_on_screen(world, 0);
+        let menu = add(world, root, WidgetType::Box, "Menu").unwrap();
+        let ok = add(world, menu, WidgetType::Button, "Ok").unwrap();
+        let hint = add(world, root, WidgetType::Text, "Hint").unwrap();
+        app.update();
+        assert!(!is_hovered(app.world_mut(), ok), "the mouse on no picture");
+        // Where layout would have put them (it isn't run here), shown.
+        for (element, centre, size) in [(menu, Vec2::new(200.0, 200.0), Vec2::splat(200.0)), (ok, Vec2::new(200.0, 250.0), Vec2::new(80.0, 20.0))] {
+            let node = node(&mut app, element).expect("drawn");
+            let at = GlobalTransform::from_translation(centre.extend(0.0));
+            app.world_mut().entity_mut(node).insert((ComputedNode { size, ..ComputedNode::DEFAULT }, at, InheritedVisibility::VISIBLE));
+        }
+        let point = |app: &mut App, camera: Entity, at: Vec2| {
+            let mut pointer = app.world_mut().resource_mut::<crate::widget::WidgetPointer>();
+            (pointer.camera, pointer.position) = (Some(camera), Some(at));
+        };
+        // The mouse free (taken as play starts), as for a menu.
+        app.world_mut().insert_resource(crate::player::MouseCaptured(false));
+        point(&mut app, camera, Vec2::new(200.0, 250.0));
+        assert!(is_hovered(app.world_mut(), ok) && is_hovered(app.world_mut(), menu), "the button, and the box it's in");
+        point(&mut app, camera, Vec2::new(150.0, 150.0));
+        assert!(!is_hovered(app.world_mut(), ok) && is_hovered(app.world_mut(), menu), "the box only");
+        point(&mut app, camera, Vec2::new(400.0, 400.0));
+        assert!(!is_hovered(app.world_mut(), menu), "outside");
+        assert!(!is_hovered(app.world_mut(), hint), "not laid out");
+        // On another picture, or hidden: no.
+        point(&mut app, Entity::PLACEHOLDER, Vec2::new(200.0, 250.0));
+        assert!(!is_hovered(app.world_mut(), ok));
+        point(&mut app, camera, Vec2::new(200.0, 250.0));
+        // The game has the mouse: the screen's pointer is held at the middle,
+        // over nothing (as Unreal hovers nothing while the viewport captures it).
+        app.world_mut().insert_resource(crate::player::MouseCaptured(true));
+        assert!(crate::player::is_mouse_captured(app.world()));
+        assert!(!is_hovered(app.world_mut(), ok) && !is_hovered(app.world_mut(), menu));
+        // The world pointer aimed at its picture (a panel's, aim_pointer) still hovers it.
+        app.world_mut().resource_mut::<crate::widget::WorldPointer>().on = Some(camera);
+        assert!(is_hovered(app.world_mut(), ok));
+        app.world_mut().resource_mut::<crate::widget::WorldPointer>().on = None;
+        app.world_mut().insert_resource(crate::player::MouseCaptured(false));
+        assert!(is_hovered(app.world_mut(), ok), "freed: the mouse's again");
+        let ok_node = node(&mut app, ok).unwrap();
+        app.world_mut().entity_mut(ok_node).insert(InheritedVisibility::HIDDEN);
+        assert!(!is_hovered(app.world_mut(), ok));
+        assert!(!is_hovered(app.world_mut(), Entity::PLACEHOLDER));
     }
 
     #[test]

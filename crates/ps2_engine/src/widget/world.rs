@@ -173,7 +173,7 @@ pub struct WorldPointer {
     pressed: bool,
     released: bool,
     /// The panel camera it was on when the controls last looked.
-    on: Option<Entity>,
+    pub(crate) on: Option<Entity>,
 }
 
 /// Where the line from `start` to `end` first meets a panel's picture, if

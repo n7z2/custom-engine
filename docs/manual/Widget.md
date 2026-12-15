@@ -216,6 +216,6 @@ fn keypad(mut events: EventReader<WidgetEvent>) {
   seen as the box's too (`KeysTaken`); in `PreUpdate`, `.after(WidgetSet::Focus)`,
   where the focus is kept right for the frame. A system that needs it inside takes
   `keys: TextBoxKeys` and asks `keys.taken()`. As Slate gives a focused editable
-  text the keys before the game's input. The engine's own Esc (frees the
-  mouse) and the editor's Esc (stops Play) do this; input actions already do. C++ classes don't
+  text the keys before the game's input. The editor's Esc (stops Play) does this;
+  input actions and `input.keys_just_pressed` already do. C++ classes don't
   need it: their `input` is already guarded.

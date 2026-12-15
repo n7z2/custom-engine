@@ -136,7 +136,7 @@ does, notes) are written by the game from these, never added to the engine.
       as an object has one class. Where it differs from Unreal: the player's
       `PlayerController` is a component on the pawn, not an actor of its own;
       the spring arm is the player's view's, not a component the game adds
-- [ ] Next up 18, the rest, in parts:
+- [x] Next up 18, the rest, in parts:
       - [x] Part 3: mouse look as the game's: the mouse's movement as keys of
         `bind_key` (`MouseAxis` `X`, `Y`, `XY`, by name `"MouseX"`, `"MouseY"`,
         `"MouseXY"`; Unreal's `Mouse X`, `Mouse Y`, `Mouse XY 2D-Axis`): pixels this
@@ -184,9 +184,42 @@ does, notes) are written by the game from these, never added to the engine.
         (`starts_on`); in third person it shines from the eyes whether or not a
         wall pulls the view in. Where it differs from Unreal: the light is on the
         object, not a component of its own (an object has one of each)
-      - [ ] Part 5: the engine's own Esc / click for the mouse in `InputMode::Game`
+      - [x] Part 5: the engine's own Esc / click for the mouse in `InputMode::Game`
         moved to the game's bindings; rebinding keys in the Apartment's options
-        menu (`keys_for_action`, `unbind_key`, `bind_key`)
+        menu (`keys_for_action`, `unbind_key`, `bind_key`). The engine reads no
+        key or click for the mouse any more. New general functions in Rust, the C
+        API (`PS2_API_VERSION` 22) and C++: `input.set_mouse_captured` /
+        `is_mouse_captured` (Unreal `FViewport::CaptureMouse` / `HasMouseCapture`,
+        Unity `Cursor.lockState`; only in `InputMode::Game`, the other modes
+        always free it), `input.keys_just_pressed` (the keys and mouse buttons
+        that went down this frame, also in `Widgets`, none while typing; Unreal
+        a focused widget's `NativeOnKeyDown` / `UInputKeySelector`,
+        `BindKey(EKeys::AnyKey)`) and `input.binding_value(context, action, key)`
+        (the value a key was bound with, to rebind one of "Move"'s four keys
+        keeping its value; the modifiers of Unreal's
+        `FEnhancedActionKeyMapping`). In the editor's Play, as Unreal's PIE, the
+        editor's keys come first: Esc stops Play and the game never sees it,
+        Shift+F1 frees the mouse (the game's input mode left alone) and a click
+        in the viewport takes it back, a click on the editor's panels while it's
+        free isn't the game's ([EDITOR.md](EDITOR.md)). The Apartment's
+        `PlayerCharacter` binds "FreeMouse" (Escape) and "TakeMouse" (the left
+        button) as fields; `ScreenOptions` has CONTROLS beside its options, the
+        lines in a field `controls` ("FORWARD:Player:Move:0 1 0, ..."): click one,
+        press a key, and it's bound instead with the old key's value; any key,
+        by its name (keys without a short name of ours, Delete, Comma,
+        Numpad1, F13, by Bevy's `KeyCode` name, which `InputKey::from_name`,
+        `key_code` and so C++'s `bind_key` / `is_down` now read back); a mouse
+        button by clicking outside the menu. Escape cancels, and so does a
+        left click on the menu (BACK, another line, the waiting line again),
+        told by a new general `widgets.is_hovered(element)` (Unreal
+        `UWidget::IsHovered`, C API 22); in the editor's Play Esc is the
+        editor's Stop, so there a click cancels. The key pressed doesn't also do its
+        action (read in `Widgets`, and held as the menu closes it waits to be
+        pressed again); `start_rebinding` opens it waiting for one line's key.
+        Not saved between runs: the engine's saved settings
+        (`UserSettings`) are the screen's only, so keeping keys waits for
+        "Settings for players" (8). Where it differs from Unreal: no conflict
+        check (a key can end up on two actions, as Enhanced Input allows)
 - [ ] Chorded actions and other triggers (hold, tap, a key with Alt held; Unreal's
       Chorded Action, Hold, Tap triggers); the actions and their keys edited in
       Project Settings ([EDITOR.md](EDITOR.md) 10)
@@ -236,6 +269,9 @@ roadmap item 16).
 - [ ] Saving: fields marked `#[save]` are written to the save file (`SaveGame`, `PlayerPrefs`)
 - [ ] `ctx.load_level("Basement")`, keeping flags and inventory (`LoadScene`, `OpenLevel`)
 - [ ] Settings for players: volume, brightness, keys, stored apart from saves
+      (the keys rebound in the Apartment's CONTROLS, item 18 part 5, are kept
+      only until the game quits: save them here, through
+      `input.keys_for_action` / `binding_value`, and bind them again as play starts)
 ## 9. Tools for writing code
 - [ ] `ctx.draw_line`, `draw_sphere`, `log` shown in the editor while playing
       (`Debug.DrawLine`, `DrawDebugSphere`)

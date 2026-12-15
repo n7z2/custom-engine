@@ -511,6 +511,20 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 - [ ] Keep a change made while playing (Unreal's "Keep Simulation Changes", K)
 - [x] Esc stops, Alt+P plays, as Unreal's (item 17 part 4: the toolbar's Play and
       Stop, from the command table)
+- [x] The editor's keys in Play come before the game's, as Unreal's PIE (item 18
+      part 5): Esc stops Play and the game never sees it (Unreal keeps Esc for
+      Stop in PIE; a game's own Esc works in the game built on its own); Shift+F1
+      frees the mouse without changing the game's input mode, and a click in the
+      viewport takes it back (Unreal: "Shift+F1 for Mouse Cursor"); while the
+      mouse is free, a click on the editor's panels is the editor's, not the
+      game's. Where it differs: Unreal shows "Click for Mouse Control" and
+      "Shift+F1 for Mouse Cursor" in the viewport as Play starts; ours is in
+      Help, controls only. The click in the viewport that takes the mouse back
+      is passed on to the game too (a game binding the left button sees it).
+      Unverified: what UE 5.8 does with that click by default (Project Settings,
+      Input, Default Viewport Mouse Capture Mode: "Capture Permanently
+      Including Initial Mouse Down" passes it on, "Capture Permanently" doesn't;
+      which one a new 5.8 project has wasn't checked)
 - [ ] A cursor game code hides (`input.set_mouse_cursor_visible(false)`, or
       `InputMode::Game`) hides only over the viewport, as Unreal's PIE does; now it
       hides over the whole editor window while playing

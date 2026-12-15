@@ -13,12 +13,16 @@
 /// - "Jump" (Space): jumps when standing.
 /// - "SwitchView" (V): first person, or the view `arm_length` behind the eyes,
 ///   turning to face the way it walks.
+/// - "FreeMouse" (Escape): frees the mouse, to get out of the window; "TakeMouse"
+///   (the left button): takes it back. (In the editor's Play, Esc is the
+///   editor's Stop and Shift+F1 frees the mouse, as in Unreal.)
 ///
 /// Written from general engine functions (input actions, motion.add_yaw_input,
 /// motion.add_pitch_input, camera.set_view_pitch_limits, motion.add_input,
 /// motion.control_rotation, movement.set_max_walk_speed, movement.jump,
-/// movement.set_orient_to_movement, camera.set_arm_length): the engine reads
-/// none of these keys, nor the mouse, itself.
+/// movement.set_orient_to_movement, camera.set_arm_length,
+/// input.set_mouse_captured): the engine reads none of these keys, nor the
+/// mouse, itself.
 class PlayerCharacter : public ps2::Character {
 public:
     /// Metres per second, walking and running.
@@ -44,6 +48,8 @@ public:
     std::string run_key = "Shift";
     std::string jump_key = "Space";
     std::string view_key = "V";
+    std::string free_mouse_key = "Escape";
+    std::string take_mouse_key = "MouseLeft";
 
     static void fields(ps2::Fields<PlayerCharacter>& f) {
         f.add("walk_speed", &PlayerCharacter::walk_speed);
@@ -62,6 +68,8 @@ public:
         f.add("run_key", &PlayerCharacter::run_key);
         f.add("jump_key", &PlayerCharacter::jump_key);
         f.add("view_key", &PlayerCharacter::view_key);
+        f.add("free_mouse_key", &PlayerCharacter::free_mouse_key);
+        f.add("take_mouse_key", &PlayerCharacter::take_mouse_key);
     }
 
     void on_begin() override;

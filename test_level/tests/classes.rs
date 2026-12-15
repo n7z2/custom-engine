@@ -1486,7 +1486,7 @@ fn cpp_input_modes_share_the_mouse_and_keys() {
         tags
     };
     run(&mut app, 0.1);
-    assert_eq!(tags(&app), ["CursorHidden", "CursorShown", "StartsInGame", "Widgets"]);
+    assert_eq!(tags(&app), ["Captured", "CursorHidden", "CursorShown", "Freed", "StartsInGame", "Widgets"]);
     assert_eq!(mouse(&mut app), (false, true), "the mouse free for widgets, its cursor showing");
 
     // Only widgets get the keys: the game reads none, the player doesn't walk,
@@ -1610,4 +1610,216 @@ fn apartment_options_menu_changes_the_players_settings() {
     let saved = UserSettings::new(ScreenSettings::default(), Some(file.clone()));
     assert_eq!(saved.applied(), &applied(&app), "each change is saved for the player");
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+/// The Apartment's PlayerCharacter frees the mouse with Esc and takes it back
+/// with a click, as its own actions: the engine does neither by itself.
+#[test]
+fn the_players_esc_frees_the_mouse_and_a_click_takes_it_back() {
+    use bevy::{input::mouse::MouseButtonInput, window::PrimaryWindow};
+    let mut app = test_app_with(60.0, GamePlugin);
+    let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+    app.world_mut().spawn(player_camera());
+    spawn_object(app.world_mut(), &floor());
+    spawn_object(app.world_mut(), &player(Vec3::ZERO));
+    run(&mut app, 0.1);
+    assert_eq!(mouse(&mut app), (true, false), "taken as play starts");
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(mouse(&mut app), (false, true), "Esc frees it, the cursor showing");
+    walk(&mut app, 0.3);
+    assert!(position(&mut app, "Player").z < -0.1, "the keys are still the game's");
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        app.world_mut().send_event(MouseButtonInput { button: MouseButton::Left, state, window });
+        run(&mut app, 0.05);
+    }
+    assert_eq!(mouse(&mut app), (true, false), "a click takes it back");
+
+    // Without the class, nothing frees it.
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    spawn_object(app.world_mut(), &floor());
+    spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+    run(&mut app, 0.1);
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(mouse(&mut app), (true, false), "the engine reads no Esc");
+}
+
+/// The options menu's CONTROLS: an action's key changed by clicking it and
+/// pressing the new one, Escape cancelling; the key pressed doesn't do its action.
+#[test]
+fn apartment_options_menu_rebinds_keys() {
+    use bevy::window::PrimaryWindow;
+    use ps2_engine::widget::{WidgetEvent, WidgetPlugin, WidgetSays};
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    app.world_mut().spawn(monitor());
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app.world_mut().spawn(player_camera());
+    spawn_object(app.world_mut(), &floor());
+    spawn_object(app.world_mut(), &player(Vec3::ZERO));
+    spawn_object(app.world_mut(), &hands());
+    let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
+        .with_actor(actor("ScreenOptions", &[]));
+    spawn_object(app.world_mut(), &options);
+    run(&mut app, 0.1);
+    let click = |app: &mut App, name: &str| {
+        let (button, _) = element(app, name).unwrap();
+        let says = WidgetSays::Clicked;
+        app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(button) });
+        run(app, 0.05);
+    };
+    let arm = |app: &mut App| app.world_mut().query::<&PlayerController>().single(app.world()).unwrap().arm_length;
+
+    tap(&mut app, KeyCode::Tab);
+    assert!(element(&mut app, "Controls").unwrap().1.visible, "beside the options");
+    assert_eq!(text_of(&mut app, "Key FORWARD"), "W");
+    assert_eq!(text_of(&mut app, "Key RIGHT"), "D");
+    assert_eq!(text_of(&mut app, "Key RUN"), "SHIFT");
+    assert_eq!(text_of(&mut app, "Key USE"), "E");
+    assert_eq!(text_of(&mut app, "Key OPTIONS"), "TAB");
+
+    // FORWARD to Up: W walks no more, the other Move keys stay.
+    click(&mut app, "Rebind FORWARD");
+    assert_eq!(text_of(&mut app, "Key FORWARD"), "PRESS A KEY");
+    tap(&mut app, KeyCode::ArrowUp);
+    assert_eq!(text_of(&mut app, "Key FORWARD"), "UP");
+    assert_eq!(text_of(&mut app, "Key BACK"), "S");
+    // Escape cancels: RUN is still Shift.
+    click(&mut app, "Rebind RUN");
+    tap(&mut app, KeyCode::Escape);
+    assert_eq!(text_of(&mut app, "Key RUN"), "SHIFT");
+    // VIEW to Q, still held as the menu closes: it doesn't switch the view.
+    click(&mut app, "Rebind VIEW");
+    key(&mut app, KeyCode::KeyQ, ButtonState::Pressed);
+    run(&mut app, 0.05);
+    assert_eq!(text_of(&mut app, "Key VIEW"), "Q");
+    assert_eq!(arm(&mut app), 0.0, "the key chosen doesn't do its action");
+    click(&mut app, "Back");
+    run(&mut app, 0.1);
+    assert_eq!(arm(&mut app), 0.0, "nor once the menu is closed, while it's held");
+    key(&mut app, KeyCode::KeyQ, ButtonState::Released);
+    run(&mut app, 0.05);
+    tap(&mut app, KeyCode::KeyQ);
+    assert_eq!(arm(&mut app), 4.5, "pressed again, Q switches the view");
+    tap(&mut app, KeyCode::KeyV);
+    assert_eq!(arm(&mut app), 4.5, "V no more");
+    tap(&mut app, KeyCode::KeyQ);
+
+    walk(&mut app, 0.3);
+    assert!(position(&mut app, "Player").z.abs() < 0.01, "W no more");
+    key(&mut app, KeyCode::ArrowUp, ButtonState::Pressed);
+    run(&mut app, 0.3);
+    key(&mut app, KeyCode::ArrowUp, ButtonState::Released);
+    run(&mut app, 0.05);
+    assert!(position(&mut app, "Player").z < -0.1, "Up walks ahead");
+
+    // Open as play starts with a line waiting for its key (for a picture): the
+    // other lines show the keys the player's class binds after the menu is made.
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    app.world_mut().spawn(monitor());
+    app.world_mut().spawn((Window::default(), PrimaryWindow));
+    app.world_mut().spawn(player_camera());
+    spawn_object(app.world_mut(), &floor());
+    let fields = [("start_open", "true"), ("start_rebinding", "\"JUMP\"")];
+    let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
+        .with_actor(actor("ScreenOptions", &fields));
+    spawn_object(app.world_mut(), &options);
+    spawn_object(app.world_mut(), &player(Vec3::ZERO));
+    run(&mut app, 0.1);
+    assert_eq!(text_of(&mut app, "Key JUMP"), "PRESS A KEY");
+    assert_eq!(text_of(&mut app, "Key FORWARD"), "W");
+    tap(&mut app, KeyCode::KeyJ);
+    assert_eq!(text_of(&mut app, "Key JUMP"), "J");
+}
+
+/// The options menu's CONTROLS with any key and the mouse: a key with no short
+/// name (Delete, the number pad's, punctuation) is bound by its name; a click on
+/// the menu cancels (the waiting line clicked again too) and isn't bound; a
+/// click outside the menu binds the mouse button.
+#[test]
+fn apartment_options_menu_rebinds_any_key_and_the_mouse() {
+    use bevy::{
+        asset::RenderAssetUsages,
+        input::mouse::MouseButtonInput,
+        render::{
+            camera::RenderTarget,
+            render_resource::{Extent3d, TextureDimension, TextureFormat},
+        },
+        ui::ComputedNode,
+        window::PrimaryWindow,
+    };
+    use ps2_engine::{
+        render::Ps2ScreenCamera,
+        widget::{PictureCursor, WidgetEvent, WidgetPart, WidgetPlugin, WidgetPointer, WidgetSays},
+    };
+    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    app.world_mut().spawn(monitor());
+    let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+    app.world_mut().spawn(player_camera());
+    let size = Extent3d { width: 1280, height: 720, depth_or_array_layers: 1 };
+    let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
+    let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
+    let screen = app.world_mut().spawn((Ps2ScreenCamera, Camera { target: RenderTarget::Image(picture.into()), order: 5, ..default() })).id();
+    spawn_object(app.world_mut(), &floor());
+    spawn_object(app.world_mut(), &player(Vec3::ZERO));
+    let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
+        .with_actor(actor("ScreenOptions", &[]));
+    spawn_object(app.world_mut(), &options);
+    run(&mut app, 0.1);
+    let clicked = |app: &mut App, name: &str| {
+        let (button, _) = element(app, name).unwrap();
+        let says = WidgetSays::Clicked;
+        app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(button) });
+        run(app, 0.05);
+    };
+    // The mouse at a point of the screen, a button going down or up there.
+    let mouse = |app: &mut App, at: Vec2, button: MouseButton, state: ButtonState| {
+        app.world_mut().insert_resource(PictureCursor::At(Some(at)));
+        let mut pointer = app.world_mut().resource_mut::<WidgetPointer>();
+        (pointer.camera, pointer.position) = (Some(screen), Some(at));
+        app.world_mut().send_event(MouseButtonInput { button, state, window });
+        run(app, 0.05);
+    };
+
+    tap(&mut app, KeyCode::Tab);
+    // CONTROLS drawn where layout would put it (it isn't run here): 400 to 800 across.
+    let (panel, _) = element(&mut app, "Controls").unwrap();
+    let mut parts = app.world_mut().query::<(Entity, &WidgetPart)>();
+    let node = parts.iter(app.world()).find(|(_, p)| p.element == Some(panel)).map(|(e, _)| e).expect("drawn");
+    let at = GlobalTransform::from_translation(Vec3::new(600.0, 360.0, 0.0));
+    let laid_out = ComputedNode { size: Vec2::new(400.0, 600.0), ..ComputedNode::DEFAULT };
+    app.world_mut().entity_mut(node).insert((laid_out, at, InheritedVisibility::VISIBLE));
+
+    // Keys with no short name, by Bevy's.
+    clicked(&mut app, "Rebind JUMP");
+    tap(&mut app, KeyCode::Delete);
+    assert_eq!(text_of(&mut app, "Key JUMP"), "DELETE");
+    clicked(&mut app, "Rebind RUN");
+    tap(&mut app, KeyCode::Numpad1);
+    assert_eq!(text_of(&mut app, "Key RUN"), "NUMPAD1");
+    clicked(&mut app, "Rebind VIEW");
+    tap(&mut app, KeyCode::Comma);
+    assert_eq!(text_of(&mut app, "Key VIEW"), "COMMA");
+
+    // A click on the menu cancels: the line keeps its key, and its press isn't bound.
+    clicked(&mut app, "Rebind JUMP");
+    mouse(&mut app, Vec2::new(600.0, 200.0), MouseButton::Left, ButtonState::Pressed);
+    assert_eq!(text_of(&mut app, "Key JUMP"), "DELETE", "cancelled");
+    // Let go of on the waiting line itself: it doesn't wait again.
+    mouse(&mut app, Vec2::new(600.0, 200.0), MouseButton::Left, ButtonState::Released);
+    clicked(&mut app, "Rebind JUMP");
+    assert_eq!(text_of(&mut app, "Key JUMP"), "DELETE", "clicked again: cancelled");
+    // The next click on it waits again.
+    mouse(&mut app, Vec2::new(600.0, 200.0), MouseButton::Left, ButtonState::Pressed);
+    mouse(&mut app, Vec2::new(600.0, 200.0), MouseButton::Left, ButtonState::Released);
+    clicked(&mut app, "Rebind JUMP");
+    assert_eq!(text_of(&mut app, "Key JUMP"), "PRESS A KEY");
+    // A click outside the menu is the mouse button chosen.
+    mouse(&mut app, Vec2::new(1100.0, 600.0), MouseButton::Left, ButtonState::Pressed);
+    assert_eq!(text_of(&mut app, "Key JUMP"), "MOUSELEFT");
+    mouse(&mut app, Vec2::new(1100.0, 600.0), MouseButton::Left, ButtonState::Released);
+    // Any other button, on the menu too (it doesn't work the menu).
+    clicked(&mut app, "Rebind FORWARD");
+    mouse(&mut app, Vec2::new(600.0, 200.0), MouseButton::Right, ButtonState::Pressed);
+    assert_eq!(text_of(&mut app, "Key FORWARD"), "MOUSERIGHT");
+    assert_eq!(text_of(&mut app, "Key BACK"), "S");
 }

@@ -12,7 +12,6 @@ use std::collections::HashSet;
 
 use bevy::{
     input::{
-        common_conditions::input_just_pressed,
         keyboard::KeyboardInput,
         mouse::{AccumulatedMouseMotion, MouseButtonInput},
         ButtonState, InputSystem,
@@ -26,7 +25,7 @@ use crate::{
     actor::PlaySet,
     character::{Character, Pawn},
     shadows::Effect,
-    widget::{text_box_has_keys, WidgetSet},
+    widget::WidgetSet,
     EngineMode,
 };
 
@@ -47,17 +46,8 @@ impl Plugin for PlayerPlugin {
                     // Keys held when typing ends or the mode changed stay up.
                     release_keys_when_typing_ends.run_if(in_state(EngineMode::Playing)),
                     keep_released_keys_up,
-                    // Esc is the text box's while one has the keys (it ends the typing).
-                    // Only the game's mode frees and takes the mouse by itself.
-                    release_mouse.run_if(
-                        in_state(EngineMode::Playing)
-                            .and(game_only)
-                            .and(input_just_pressed(KeyCode::Escape))
-                            .and(not(text_box_has_keys)),
-                    ),
-                    capture_mouse.run_if(
-                        in_state(EngineMode::Playing).and(game_only).and(input_just_pressed(MouseButton::Left)),
-                    ),
+                    // No key or click frees or takes the mouse here: that's the
+                    // game's (`input.set_mouse_captured`, from its own bindings).
                     use_input_mode.run_if(in_state(EngineMode::Playing)),
                     update_look_delta,
                 )
@@ -150,8 +140,9 @@ pub fn sanitize_mouse_delta(delta: Vec2) -> Vec2 {
 pub struct LookDelta(pub Vec2);
 
 /// Whether the mouse's movement is the game's while playing (its mouse axes,
-/// that turn the view). In [`InputMode::Game`] Esc frees it and a click takes it
-/// back; the other modes free it.
+/// that turn the view). Taken as play starts and when [`InputMode::Game`] comes
+/// back; freed and taken again in that mode by [`set_mouse_captured`] (the
+/// game's own keys, `input.set_mouse_captured`); the other modes free it.
 #[derive(Resource, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MouseCaptured(pub bool);
 
@@ -160,9 +151,10 @@ pub struct MouseCaptured(pub bool);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
 pub enum InputMode {
     /// The game: the mouse is taken (hidden, kept in the window), its movement
-    /// is the game's mouse axes, to turn the view with, and the keys are the game's. Esc frees the mouse and a click
-    /// takes it back, so you can get out of the window. The mode play starts in.
-    /// Unreal: `FInputModeGameOnly`.
+    /// is the game's mouse axes, to turn the view with, and the keys are the
+    /// game's. The game can free it and take it back ([`set_mouse_captured`],
+    /// from keys of its own); the engine reads no key for it. The mode play
+    /// starts in. Unreal: `FInputModeGameOnly`.
     #[default]
     Game,
     /// Both: the mouse is free to work widgets (its axes are still) and the
@@ -195,8 +187,8 @@ impl InputMode {
 pub struct PlayerInput {
     pub mode: InputMode,
     /// While the mouse is free in [`InputMode::GameAndWidgets`] or
-    /// [`InputMode::Widgets`]. (Freed with Esc in [`InputMode::Game`] it always
-    /// shows; taken, never.)
+    /// [`InputMode::Widgets`]. (Freed in [`InputMode::Game`] it always shows;
+    /// taken, never.)
     pub show_mouse_cursor: bool,
 }
 
@@ -320,7 +312,7 @@ fn use_input_mode(
     *last = Some(*input);
     match input.mode {
         // Taken again when the game gets its mode back; a change of the cursor
-        // alone leaves a mouse freed with Esc free.
+        // alone leaves a mouse the game freed (`set_mouse_captured`) free.
         InputMode::Game if mode_changed => {
             captured.0 = true;
             set_cursor(&mut windows, true, false);
@@ -367,9 +359,12 @@ pub struct PlayerCamera;
 pub struct PlayerViewArm;
 
 fn set_cursor(windows: &mut Query<&mut Window, With<PrimaryWindow>>, grab: bool, visible: bool) {
-    let Ok(mut window) = windows.single_mut() else {
-        return;
-    };
+    if let Ok(mut window) = windows.single_mut() {
+        set_window_cursor(&mut window, grab, visible);
+    }
+}
+
+fn set_window_cursor(window: &mut Window, grab: bool, visible: bool) {
     window.cursor_options.grab_mode = match (grab, cfg!(target_os = "linux")) {
         (false, _) => CursorGrabMode::None,
         // X11 can't lock the cursor; confine it instead.
@@ -393,6 +388,36 @@ fn release_mouse(
 ) {
     captured.0 = false;
     set_cursor(&mut windows, false, true);
+}
+
+/// Takes the mouse for the game (hidden, kept in the window, its movement the
+/// game's mouse axes) or frees it (the cursor shows, the axes are still, the keys
+/// stay the game's), at once. Only while playing in [`InputMode::Game`]: the
+/// other modes always free it, and asking does nothing there. Taken again each
+/// time it's asked, also when it already is (the window may have lost it to
+/// another program). Unreal: `FViewport::CaptureMouse` (`UGameViewportClient`'s
+/// mouse capture mode); Unity: `Cursor.lockState`; Godot: `Input.mouse_mode`.
+pub fn set_mouse_captured(world: &mut World, captured: bool) {
+    let playing = world.get_resource::<State<EngineMode>>().is_some_and(|s| *s.get() == EngineMode::Playing);
+    if !playing || !game_only_mode(world) {
+        return;
+    }
+    world.get_resource_or_init::<MouseCaptured>().0 = captured;
+    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+    if let Ok(mut window) = windows.single_mut(world) {
+        set_window_cursor(&mut window, captured, true);
+    }
+}
+
+/// Whether the mouse is the game's now: taken in [`InputMode::Game`] while
+/// playing. Unreal: `FViewport::HasMouseCapture`.
+pub fn is_mouse_captured(world: &World) -> bool {
+    let playing = world.get_resource::<State<EngineMode>>().is_some_and(|s| *s.get() == EngineMode::Playing);
+    playing && game_only_mode(world) && world.get_resource::<MouseCaptured>().is_some_and(|c| c.0)
+}
+
+fn game_only_mode(world: &World) -> bool {
+    world.get_resource::<PlayerInput>().is_none_or(|i| i.mode == InputMode::Game)
 }
 
 /// Where the player's eyes are and the way they look: in first person, the
@@ -482,26 +507,21 @@ mod tests {
     }
 
     #[test]
-    fn esc_is_the_text_boxs_while_one_has_the_keys() {
-        use crate::widget::{input::ControlKind, WidgetControl, WidgetFocus};
+    fn the_engine_reads_no_esc_or_click_for_the_mouse() {
         let (mut app, window, _) = app();
-        let kind = ControlKind::TextBox { look: default(), typed: Entity::PLACEHOLDER, hint: Entity::PLACEHOLDER };
-        let control = WidgetControl { widget: Entity::PLACEHOLDER, hovered: false, held: false, kind };
-        let text_box = app.world_mut().spawn(control).id();
-        app.world_mut().insert_resource(WidgetFocus(Some(text_box)));
+        assert_ne!(grab(&app, window), CursorGrabMode::None, "taken as play starts");
         key(&mut app, KeyCode::Escape, ButtonState::Pressed);
         app.update();
-        assert_ne!(grab(&app, window), CursorGrabMode::None);
+        assert_ne!(grab(&app, window), CursorGrabMode::None, "Esc is the game's to bind");
         key(&mut app, KeyCode::Escape, ButtonState::Released);
-        app.update();
-        app.world_mut().resource_mut::<WidgetFocus>().0 = None;
-        key(&mut app, KeyCode::Escape, ButtonState::Pressed);
-        app.update();
-        assert_eq!(grab(&app, window), CursorGrabMode::None);
+        set_mouse_captured(app.world_mut(), false);
+        assert_eq!(cursor(&app, window), (CursorGrabMode::None, true));
+        click(&mut app, window);
+        assert_eq!(grab(&app, window), CursorGrabMode::None, "a click is the game's too");
     }
 
     #[test]
-    fn esc_ending_typing_in_a_box_just_drawn_again_keeps_the_mouse() {
+    fn esc_ending_typing_in_a_box_just_drawn_again_isnt_the_games() {
         use crate::{
             render::Ps2ScreenCamera,
             testing::test_app_with,
@@ -521,6 +541,10 @@ mod tests {
         let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
         let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
         app.world_mut().spawn((Ps2ScreenCamera, Camera { target: RenderTarget::Image(picture.into()), ..default() }));
+        // The game frees the mouse on Esc, as a game would.
+        let mut actions = app.world_mut().resource_mut::<crate::input_actions::InputActions>();
+        actions.bind_key("Game", "FreeMouse", KeyCode::Escape, Vec3::X);
+        actions.add_context("Game", 0, true);
         spawn_object(app.world_mut(), &floor());
         spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
         let root = element::create_on_screen(app.world_mut(), 0);
@@ -549,35 +573,89 @@ mod tests {
         });
         app.update();
         assert_eq!(app.world().resource::<WidgetFocus>().0, None, "the typing ended");
-        assert_ne!(grab(&app, window), CursorGrabMode::None, "the mouse kept");
+        let free = app.world().resource::<crate::input_actions::InputActions>().state("FreeMouse");
+        assert!(!free.started && !free.down, "the box's Esc, not the game's");
     }
 
     #[test]
-    fn esc_frees_the_mouse_and_a_click_takes_it_back() {
+    fn game_code_frees_the_mouse_and_takes_it_back() {
         let (mut app, window, _) = app();
         bind_look(&mut app);
-        assert_ne!(grab(&app, window), CursorGrabMode::None);
-        key(&mut app, KeyCode::Escape, ButtonState::Pressed);
-        app.update();
-        assert_eq!(grab(&app, window), CursorGrabMode::None);
+        assert!(is_mouse_captured(app.world()));
+        set_mouse_captured(app.world_mut(), false);
+        assert_eq!(cursor(&app, window), (CursorGrabMode::None, true), "at once, the cursor showing");
+        assert!(!is_mouse_captured(app.world()));
         app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
         app.update();
-        assert_eq!(look(&app), Vec3::ZERO);
+        assert_eq!(look(&app), Vec3::ZERO, "the mouse's movement isn't the game's");
+        assert_eq!(app.world().resource::<PlayerInput>().mode, InputMode::Game, "the mode stays");
 
-        let click = bevy::input::mouse::MouseButtonInput {
-            button: MouseButton::Left,
-            state: ButtonState::Pressed,
-            window,
-        };
-        app.world_mut().send_event(click);
-        app.update();
+        set_mouse_captured(app.world_mut(), true);
+        assert_eq!(cursor(&app, window).1, false);
         assert_ne!(grab(&app, window), CursorGrabMode::None);
         app.world_mut().send_event(MouseMotion { delta: Vec2::X * 50.0 });
         app.update();
         assert_eq!(look(&app), Vec3::X * 50.0, "the mouse's movement is the game's again");
 
+        // The widgets' modes always have the mouse free: asking does nothing.
+        set_input_mode(app.world_mut(), InputMode::GameAndWidgets);
+        app.update();
+        set_mouse_captured(app.world_mut(), true);
+        assert_eq!(grab(&app, window), CursorGrabMode::None);
+        assert!(!is_mouse_captured(app.world()));
+        // The game's mode back takes it, also after it was freed.
+        set_input_mode(app.world_mut(), InputMode::Game);
+        app.update();
+        set_mouse_captured(app.world_mut(), false);
+        set_input_mode(app.world_mut(), InputMode::Widgets);
+        app.update();
+        set_input_mode(app.world_mut(), InputMode::Game);
+        app.update();
+        assert!(is_mouse_captured(app.world()));
+
         stop(&mut app);
         assert!(app.world().get::<Window>(window).unwrap().cursor_options.visible);
+        assert!(!is_mouse_captured(app.world()));
+        set_mouse_captured(app.world_mut(), true);
+        assert_eq!(grab(&app, window), CursorGrabMode::None, "only while playing");
+    }
+
+    #[test]
+    fn keys_just_pressed_are_seen_in_the_widgets_mode_but_not_while_typing() {
+        use crate::{
+            actor::ActorContext,
+            input_actions::InputKey,
+            widget::{input::ControlKind, WidgetControl, WidgetFocus},
+        };
+        let (mut app, window, player) = app();
+        let pressed = |app: &mut App| ActorContext { ecs: app.world_mut(), entity: player }.input().keys_just_pressed();
+        set_input_mode(app.world_mut(), InputMode::Widgets);
+        app.update();
+        key(&mut app, KeyCode::KeyQ, ButtonState::Pressed);
+        key(&mut app, KeyCode::KeyA, ButtonState::Pressed);
+        app.world_mut().send_event(MouseButtonInput { button: MouseButton::Right, state: ButtonState::Pressed, window });
+        app.update();
+        let q_a_right: Vec<InputKey> = vec![KeyCode::KeyA.into(), KeyCode::KeyQ.into(), MouseButton::Right.into()];
+        assert_eq!(pressed(&mut app), q_a_right, "keys first, in the widgets' mode too");
+        app.update();
+        assert_eq!(pressed(&mut app), [], "only the frame they went down");
+
+        // Let go of by code: not pressed any more, nor again by being held.
+        key(&mut app, KeyCode::KeyE, ButtonState::Pressed);
+        app.update();
+        release_held_keys(app.world_mut());
+        assert_eq!(pressed(&mut app), []);
+        app.update();
+        assert_eq!(pressed(&mut app), []);
+
+        // A text box's keys aren't for anyone else.
+        let kind = ControlKind::TextBox { look: default(), typed: Entity::PLACEHOLDER, hint: Entity::PLACEHOLDER };
+        let control = WidgetControl { widget: Entity::PLACEHOLDER, hovered: false, held: false, kind };
+        let text_box = app.world_mut().spawn(control).id();
+        app.world_mut().insert_resource(WidgetFocus(Some(text_box)));
+        key(&mut app, KeyCode::KeyZ, ButtonState::Pressed);
+        app.update();
+        assert_eq!(pressed(&mut app), []);
     }
 
     fn cursor(app: &App, window: Entity) -> (CursorGrabMode, bool) {

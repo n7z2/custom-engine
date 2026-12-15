@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 21
+#define PS2_API_VERSION 22
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -207,6 +207,20 @@ struct Ps2Api {
        Unreal: QueryKeysMappedToAction. */
     uint32_t (*input_key_count_for_action)(void*, const char* action);
     uint32_t (*input_key_for_action)(void*, const char* action, uint32_t index, char* out, uint32_t size);
+    /* What the key gives the action in the context while held (the value it
+       was bound with) into `out`; false if it isn't bound there. Unreal: the
+       key mapping's modifiers (UInputMappingContext::GetMappings). */
+    bool (*input_binding_value)(void*, const char* context, const char* action, const char* key, Ps2Vec3* out);
+    /* Takes the mouse for the game or frees it (the cursor shows), at once; only
+       in PS2_INPUT_MODE_GAME. Unreal: FViewport::CaptureMouse, HasMouseCapture. */
+    void (*input_set_mouse_captured)(void*, bool captured);
+    bool (*input_is_mouse_captured)(void*);
+    /* The keys and mouse buttons that went down this frame, keys first, also in
+       PS2_INPUT_MODE_WIDGETS (none while a text box has the keys): how many, and
+       key number `index`'s name into `out` (as tags_at). Unreal: a focused
+       widget's NativeOnKeyDown, BindKey(EKeys::AnyKey). */
+    uint32_t (*input_key_count_just_pressed)(void*);
+    uint32_t (*input_key_just_pressed)(void*, uint32_t index, char* out, uint32_t size);
 
     void (*events_send)(void*, Ps2Entity to, const char* name);
 
@@ -264,6 +278,9 @@ struct Ps2Api {
                                        Ps2Colour pressed);
     void (*widgets_set_checked)(void*, Ps2Entity check_box, bool checked);
     bool (*widgets_is_checked)(void*, Ps2Entity check_box);
+    /* Whether the mouse is over the element (its box, shown, on its widget's
+       picture). Unreal: UWidget::IsHovered. */
+    bool (*widgets_is_hovered)(void*, Ps2Entity element);
     void (*widgets_set_value)(void*, Ps2Entity slider, float value);
     /* A slider's value or a progress bar's; 0 for anything else. */
     float (*widgets_value)(void*, Ps2Entity element);

@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 21;
+pub const PS2_API_VERSION: u32 = 22;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -326,6 +326,13 @@ pub struct Ps2Api {
     pub input_key_count_for_action: extern "C" fn(Ctx, Text) -> u32,
     /// Action, index, out, size: the key's name (as `tags_at`).
     pub input_key_for_action: extern "C" fn(Ctx, Text, u32, *mut c_char, u32) -> u32,
+    /// Context, action, key name, out; false if it isn't bound there.
+    pub input_binding_value: extern "C" fn(Ctx, Text, Text, Text, *mut Ps2Vec3) -> bool,
+    pub input_set_mouse_captured: extern "C" fn(Ctx, bool),
+    pub input_is_mouse_captured: extern "C" fn(Ctx) -> bool,
+    pub input_key_count_just_pressed: extern "C" fn(Ctx) -> u32,
+    /// Index, out, size: the key's name (as `tags_at`).
+    pub input_key_just_pressed: extern "C" fn(Ctx, u32, *mut c_char, u32) -> u32,
     pub events_send: extern "C" fn(Ctx, u64, Text),
     pub sound_play: extern "C" fn(Ctx, Text) -> u64,
     pub sound_start: extern "C" fn(Ctx, u64),
@@ -376,6 +383,7 @@ pub struct Ps2Api {
     pub widgets_set_button_colours: extern "C" fn(Ctx, u64, Ps2Colour, Ps2Colour, Ps2Colour),
     pub widgets_set_checked: extern "C" fn(Ctx, u64, bool),
     pub widgets_is_checked: extern "C" fn(Ctx, u64) -> bool,
+    pub widgets_is_hovered: extern "C" fn(Ctx, u64) -> bool,
     pub widgets_set_value: extern "C" fn(Ctx, u64, f32),
     pub widgets_value: extern "C" fn(Ctx, u64) -> f32,
     /// Min, max, step.
@@ -678,6 +686,28 @@ extern "C" fn api_input_key_for_action(ctx: Ctx, action: Text, index: u32, out: 
     let key = with(ctx, |ctx| ctx.input().keys_for_action(text(action)).get(index as usize).map(|k| k.name()));
     put_text(&key.unwrap_or_default(), out, size)
 }
+extern "C" fn api_input_binding_value(ctx: Ctx, context: Text, action: Text, key: Text, out: *mut Ps2Vec3) -> bool {
+    let Some(key) = InputKey::from_name(text(key)) else { return false };
+    let Some(value) = with(ctx, |ctx| ctx.input().binding_value(text(context), text(action), key)) else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ gives a writable Ps2Vec3.
+        unsafe { *out = value.into() };
+    }
+    true
+}
+extern "C" fn api_input_set_mouse_captured(ctx: Ctx, captured: bool) {
+    with(ctx, |ctx| ctx.input().set_mouse_captured(captured))
+}
+extern "C" fn api_input_is_mouse_captured(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.input().is_mouse_captured())
+}
+extern "C" fn api_input_key_count_just_pressed(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.input().keys_just_pressed().len() as u32)
+}
+extern "C" fn api_input_key_just_pressed(ctx: Ctx, index: u32, out: *mut c_char, size: u32) -> u32 {
+    let key = with(ctx, |ctx| ctx.input().keys_just_pressed().get(index as usize).map(|k| k.name()));
+    put_text(&key.unwrap_or_default(), out, size)
+}
 
 // events
 extern "C" fn api_events_send(ctx: Ctx, to: u64, name: Text) {
@@ -795,6 +825,9 @@ extern "C" fn api_widgets_set_checked(ctx: Ctx, check_box: u64, checked: bool) {
 }
 extern "C" fn api_widgets_is_checked(ctx: Ctx, check_box: u64) -> bool {
     with(ctx, |ctx| entity(check_box).is_some_and(|e| ctx.widgets().is_checked(e)))
+}
+extern "C" fn api_widgets_is_hovered(ctx: Ctx, element: u64) -> bool {
+    with(ctx, |ctx| entity(element).is_some_and(|e| ctx.widgets().is_hovered(e)))
 }
 extern "C" fn api_widgets_set_value(ctx: Ctx, slider: u64, value: f32) {
     with(ctx, |ctx| entity(slider).map(|e| ctx.widgets().set_value(e, value)));
@@ -1212,6 +1245,11 @@ static API: Ps2Api = Ps2Api {
     input_action_completed: api_input_action_completed,
     input_key_count_for_action: api_input_key_count_for_action,
     input_key_for_action: api_input_key_for_action,
+    input_binding_value: api_input_binding_value,
+    input_set_mouse_captured: api_input_set_mouse_captured,
+    input_is_mouse_captured: api_input_is_mouse_captured,
+    input_key_count_just_pressed: api_input_key_count_just_pressed,
+    input_key_just_pressed: api_input_key_just_pressed,
     events_send: api_events_send,
     sound_play: api_sound_play,
     sound_start: api_sound_start,
@@ -1246,6 +1284,7 @@ static API: Ps2Api = Ps2Api {
     widgets_set_button_colours: api_widgets_set_button_colours,
     widgets_set_checked: api_widgets_set_checked,
     widgets_is_checked: api_widgets_is_checked,
+    widgets_is_hovered: api_widgets_is_hovered,
     widgets_set_value: api_widgets_set_value,
     widgets_value: api_widgets_value,
     widgets_set_range: api_widgets_set_range,
@@ -2122,7 +2161,8 @@ mod tests {
         assert_eq!(key_code("7"), Some(KeyCode::Digit7));
         assert_eq!(key_code("F12"), Some(KeyCode::F12));
         assert_eq!(key_code("Space"), Some(KeyCode::Space));
-        assert_eq!(key_code("F13"), None);
+        assert_eq!(key_code("F13"), Some(KeyCode::F13), "any key by Bevy's name");
+        assert_eq!(key_code("comma"), Some(KeyCode::Comma));
         assert_eq!(key_code("nothing"), None);
     }
 
