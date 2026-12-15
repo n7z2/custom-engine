@@ -5,6 +5,74 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 71, Details: class fields that are arrays, part 7b of 9 (roadmap item 19)
+
+**Done** (engine, C++ API, editor, the Apartment's Notice)
+- Engine: a class field may be an array of numbers, whole numbers, true / false or
+  texts, as Unreal's `UPROPERTY` `TArray<T>`: `Vec<f32>` / `Vec<i32>` /
+  `Vec<bool>` / `Vec<String>` in Rust, `std::vector<float>` / `<int>` / `<bool>`
+  / `<std::string>` in C++ (`f.add("lines", &Notice::lines)`). New
+  `actor::FieldKind` and `ActorClass::arrays` (field name to element kind, as
+  `FArrayProperty::Inner`), known even where the default is empty: from the C++
+  field's kind, or for a Rust class by trying which element it takes (`[true]`,
+  `["x"]`, `[0.5]`, `[1]`). `ActorData::texts_mut` now also gives the texts in a
+  list, so an asset rename corrects a list of sounds.
+- C API: `PS2_ARRAY` (16) added to an element's kind; `Ps2Value` gains `items` /
+  `count` (an array's elements, each a `Ps2Value`); `actor.hpp`'s `Fields::add`
+  takes the four vectors and hands them over through a per-thread list valid
+  until the next call. `PS2_API_VERSION` 22 -> 23 in both files.
+- Editor: `details::class_array` shows such a field with part 7a's rows
+  (`array_field::array`): number boxes (three decimals, as a class's number), whole
+  numbers, check boxes, text boxes (Enter / leaving counts, Esc keeps; no "None"
+  hint: `array_field::text` takes the empty text), sound pickers in a field with
+  `sound` in its name. Element widgets get the element's id (object, field,
+  index); the array's id is `class.<field>`, apart from Tags. Paste is read as the
+  field's kind. Stored only where it differs from the default; with several
+  selected each object of the class gets the array, keeping its other fields.
+- After review: a class array's text boxes are 130 wide (as a class's text field,
+  `CLASS_TEXT_WIDTH`; `array_field::text` takes a width, Tags still fills to the
+  edge), so the grid's third column (the other fields' ↺) stays on the panel; the
+  rows share the class's grid, so names line up. Undo of a class-array edit
+  tested (`history::a_class_array_edit_undoes_and_redoes`). EDITOR.md notes that
+  the "sound in the name" rule and finding a Rust array's kind by trial
+  (edge cases: `Vec<ron::Value>`, `Vec<char>`, sets) should give way to a field
+  kind / metadata (5b, part 8).
+- Apartment: `Notice`'s `text` (with `\n` in it) became `lines`, an array of
+  texts, a row per line; the Storage Notice in `Apartment.level.ron` changed to
+  match.
+- Tests (Windows `cargo.exe`): engine `array_fields_are_known_by_their_elements_and_loaded`,
+  `cpp_array_fields_cross_both_ways` (a fake C++ table, wrong kinds refused);
+  manual `the_array_field_example_works`; test_level
+  `cpp_array_fields_are_shown_saved_and_given_to_the_class` (new
+  `tests/cpp/ArrayProbe.cpp`, real C++), `notice_writes_itself_on_its_panel` (now
+  with `lines`); editor `class_arrays_are_edited_in_details_on_every_selected_object`
+  (Duplicate from the dropdown, + on an empty array, Reset, two selected),
+  `class_array_elements_keep_their_kind`, `history`
+  `a_class_array_edit_undoes_and_redoes`.
+- Docs: manual Actor.md (new Fields and Arrays sections), Cpp.md (Fields with
+  vectors, `PS2_ARRAY`, `Ps2Value`), README, EDITOR.md 4 part 7 ticked (7b),
+  ROADMAP item 19 line, UI.md note, `screenshot.rs` (`"class.lines,3"`).
+
+**Checked by eye**: `screenshots/item19p7b-notice.png` (Storage Notice's Actor
+class: lines, 5 Array elements, +, bin, reset arrow, Index [ 0 ]..[ 4 ] with the
+empty line 3, handles and dropdowns; signed by and title with their ↺),
+`item19p7b-element-menu.png` (Index [ 3 ]'s Insert / Delete / Duplicate),
+`item19p7b-door-class.png` (Door's fields as in part 4, every ↺ on the panel).
+Next to Unreal 5.8's TArray rows from memory.
+
+**Unverified**
+- The Notice's text on its panel while playing wasn't photographed (the test checks
+  the text is the same lines as before). By hand: typing into a number element,
+  dragging an element with a real mouse, Ctrl+Z of a class-array edit in the
+  running editor (tested on the history only), a list of sounds (no class in
+  the Apartment has one). Not committed; `.claude/` left alone.
+
+**Next**
+- Item 19 part 8 (greyed-out fields and tooltips from C++ comments), or 5b
+  (parked for the user's choice on how references are stored).
+
+---
+
 ## 2026-12-15: Session 70, Details: arrays, part 7a of 9 (roadmap item 19)
 
 **Done** (editor, and one small engine change; no new game-code function, no C++

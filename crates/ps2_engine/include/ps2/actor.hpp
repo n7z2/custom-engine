@@ -1436,24 +1436,36 @@ protected:
 template <class T>
 class Fields {
 public:
-    void add(const char* name, float T::*m) { list_.push_back({name, PS2_FLOAT, m, nullptr, nullptr, nullptr}); }
-    void add(const char* name, int T::*m) { list_.push_back({name, PS2_INT, nullptr, m, nullptr, nullptr}); }
-    void add(const char* name, bool T::*m) { list_.push_back({name, PS2_BOOL, nullptr, nullptr, m, nullptr}); }
-    void add(const char* name, std::string T::*m) {
-        list_.push_back({name, PS2_TEXT, nullptr, nullptr, nullptr, m});
-    }
+    void add(const char* name, float T::*m) { push(name, PS2_FLOAT).f = m; }
+    void add(const char* name, int T::*m) { push(name, PS2_INT).i = m; }
+    void add(const char* name, bool T::*m) { push(name, PS2_BOOL).b = m; }
+    void add(const char* name, std::string T::*m) { push(name, PS2_TEXT).s = m; }
+    /// Arrays, shown in Details with a row per element. Unreal: a
+    /// UPROPERTY TArray<float>, TArray<int32>, TArray<bool>, TArray<FString>.
+    void add(const char* name, std::vector<float> T::*m) { push(name, PS2_ARRAY | PS2_FLOAT).fs = m; }
+    void add(const char* name, std::vector<int> T::*m) { push(name, PS2_ARRAY | PS2_INT).is = m; }
+    void add(const char* name, std::vector<bool> T::*m) { push(name, PS2_ARRAY | PS2_BOOL).bs = m; }
+    void add(const char* name, std::vector<std::string> T::*m) { push(name, PS2_ARRAY | PS2_TEXT).ss = m; }
 
     struct Member {
         const char* name;
         uint32_t kind;
-        float T::*f;
-        int T::*i;
-        bool T::*b;
-        std::string T::*s;
+        float T::*f = nullptr;
+        int T::*i = nullptr;
+        bool T::*b = nullptr;
+        std::string T::*s = nullptr;
+        std::vector<float> T::*fs = nullptr;
+        std::vector<int> T::*is = nullptr;
+        std::vector<bool> T::*bs = nullptr;
+        std::vector<std::string> T::*ss = nullptr;
     };
     const std::vector<Member>& list() const { return list_; }
 
 private:
+    Member& push(const char* name, uint32_t kind) {
+        list_.push_back(Member{name, kind});
+        return list_.back();
+    }
     std::vector<Member> list_;
 };
 
@@ -1503,22 +1515,60 @@ struct Class {
 
     static void* create() { return new T(); }
     static void destroy(void* o) { delete static_cast<T*>(o); }
+    /// An array's elements as get_field hands them over, until its next call.
+    static std::vector<Ps2Value>& items() {
+        static thread_local std::vector<Ps2Value> list;
+        return list;
+    }
+    /// Copies `vector` into items(), each element put in a value by `put`.
+    template <class V, class Put>
+    static void give(const V& vector, Ps2Value* out, Put put) {
+        auto& list = items();
+        list.assign(vector.size(), Ps2Value{});
+        for (size_t n = 0; n < vector.size(); ++n) put(list[n], vector[n]);
+        out->items = list.data();
+        out->count = static_cast<uint32_t>(list.size());
+    }
+    /// The array in `v` into `vector`, each element read by `read`.
+    template <class V, class Read>
+    static void take(V& vector, const Ps2Value* v, Read read) {
+        vector.clear();
+        for (uint32_t n = 0; v->items && n < v->count; ++n) vector.push_back(read(v->items[n]));
+    }
     static void get_field(void* o, uint32_t i, Ps2Value* out) {
         auto& m = fields().list().at(i);
+        T& t = self(o);
         switch (m.kind) {
-            case PS2_FLOAT: out->number = self(o).*m.f; break;
-            case PS2_INT: out->number = self(o).*m.i; break;
-            case PS2_BOOL: out->boolean = self(o).*m.b; break;
-            default: out->text = (self(o).*m.s).c_str(); break;
+            case PS2_FLOAT: out->number = t.*m.f; break;
+            case PS2_INT: out->number = t.*m.i; break;
+            case PS2_BOOL: out->boolean = t.*m.b; break;
+            case PS2_TEXT: out->text = (t.*m.s).c_str(); break;
+            case PS2_ARRAY | PS2_FLOAT: give(t.*m.fs, out, [](Ps2Value& v, float x) { v.number = x; }); break;
+            case PS2_ARRAY | PS2_INT: give(t.*m.is, out, [](Ps2Value& v, int x) { v.number = x; }); break;
+            case PS2_ARRAY | PS2_BOOL: give(t.*m.bs, out, [](Ps2Value& v, bool x) { v.boolean = x; }); break;
+            case PS2_ARRAY | PS2_TEXT:
+                give(t.*m.ss, out, [](Ps2Value& v, const std::string& x) { v.text = x.c_str(); });
+                break;
+            default: break;
         }
     }
     static void set_field(void* o, uint32_t i, const Ps2Value* v) {
         auto& m = fields().list().at(i);
+        T& t = self(o);
+        auto number = [](const Ps2Value& x) { return static_cast<float>(x.number); };
+        auto whole = [](const Ps2Value& x) { return static_cast<int>(std::lround(x.number)); };
+        auto boolean = [](const Ps2Value& x) { return x.boolean; };
+        auto text = [](const Ps2Value& x) { return std::string(x.text ? x.text : ""); };
         switch (m.kind) {
-            case PS2_FLOAT: self(o).*m.f = static_cast<float>(v->number); break;
-            case PS2_INT: self(o).*m.i = static_cast<int>(std::lround(v->number)); break;
-            case PS2_BOOL: self(o).*m.b = v->boolean; break;
-            default: self(o).*m.s = v->text ? v->text : ""; break;
+            case PS2_FLOAT: t.*m.f = number(*v); break;
+            case PS2_INT: t.*m.i = whole(*v); break;
+            case PS2_BOOL: t.*m.b = boolean(*v); break;
+            case PS2_TEXT: t.*m.s = text(*v); break;
+            case PS2_ARRAY | PS2_FLOAT: take(t.*m.fs, v, number); break;
+            case PS2_ARRAY | PS2_INT: take(t.*m.is, v, whole); break;
+            case PS2_ARRAY | PS2_BOOL: take(t.*m.bs, v, boolean); break;
+            case PS2_ARRAY | PS2_TEXT: take(t.*m.ss, v, text); break;
+            default: break;
         }
     }
     /// Runs one of the actor's events with its link to the engine set, and puts

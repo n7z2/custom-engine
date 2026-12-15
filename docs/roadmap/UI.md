@@ -100,7 +100,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
           and the battery over the view (`create_on_screen`; fields `label`, `start`,
           `date`); a new `CctvOverlay` on the Storage Camera blinks "MOTION" over its
           picture (`create_on_camera`; sizes times 2.4, as the file's were for 200
-          lines); a new `Notice` on the Storage Notice panel writes `title`, `text` and
+          lines); a new `Notice` on the Storage Notice panel writes `title`, `text` (now `lines`, an array: item 19 part 7b) and
           `signed_by` (fields set in the level). Panels and cameras no longer show
           them in the editor without Play (as a widget made in C++ at begin play in
           Unreal).

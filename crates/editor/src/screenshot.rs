@@ -30,7 +30,8 @@
 //!   "light_colour"` opens the colour picker of that colour row (`material_colour`,
 //!   `sky_above`, `particles_first`, `world_fog`..., the ids in `details`);
 //!   `--details-element-menu "tags,1"` opens the dropdown (Insert, Delete,
-//!   Duplicate) of that array's element (`array_field`).
+//!   Duplicate) of that array's element (`array_field`; a class field's array
+//!   is `class.<field>`: `"class.lines,3"`).
 //!   `--hover X,Y`
 //!   puts the mouse there in the window (logical pixels, from frame 60), to see
 //!   what hovering shows (a tooltip: take the picture at `--frames 150`).

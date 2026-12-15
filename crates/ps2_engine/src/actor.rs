@@ -199,11 +199,18 @@ impl ActorData {
         Ok(())
     }
 
-    /// Its fields that are text, such as the paths of sounds.
+    /// Its fields that are text, such as the paths of sounds, and the texts in
+    /// its fields that are arrays (a list of sounds).
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
-        self.fields.values_mut().filter_map(|value| match value {
-            Value::String(text) => Some(text),
-            _ => None,
+        self.fields.values_mut().flat_map(|value| -> Box<dyn Iterator<Item = &mut String>> {
+            match value {
+                Value::String(text) => Box::new(std::iter::once(text)),
+                Value::Seq(items) => Box::new(items.iter_mut().filter_map(|item| match item {
+                    Value::String(text) => Some(text),
+                    _ => None,
+                })),
+                _ => Box::new(std::iter::empty()),
+            }
         })
     }
 
@@ -218,9 +225,28 @@ impl ActorData {
     }
 }
 
+/// What kind of value a class field (or each element of an array field) holds:
+/// what Details shows for it. Unreal: the field's `FProperty` class
+/// (`FFloatProperty`, `FIntProperty`, `FBoolProperty`, `FStrProperty`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    /// `f32` in Rust, `float` in C++.
+    Float,
+    /// A whole number: `i32` in Rust, `int` in C++.
+    Int,
+    Bool,
+    /// `String` in Rust, `std::string` in C++.
+    Text,
+}
+
 pub struct ActorClass {
     /// Every field with its default value, for editing.
     pub defaults: Vec<(String, Value)>,
+    /// Its fields that are arrays (`Vec<T>` in Rust, `std::vector<T>` in C++),
+    /// by name, with the kind of their elements, known even where the default
+    /// is empty. Unreal: a `TArray<T>` property (`FArrayProperty` and its
+    /// `Inner`). An array of anything else isn't here ("set in code").
+    pub arrays: BTreeMap<String, FieldKind>,
     insert: Inserter,
     end: fn(&mut World, Entity),
     /// Runs one of its events on an object of the class.
@@ -253,8 +279,10 @@ impl ActorAppExt for App {
                 .collect(),
             _ => Vec::new(), // a class without fields
         };
+        let arrays = array_kinds::<T>(&defaults);
         let class = ActorClass {
             defaults,
+            arrays,
             insert: Arc::new(|entity, data| {
                 entity.insert(data.create::<T>()?);
                 Ok(())
@@ -270,6 +298,35 @@ impl ActorAppExt for App {
                 end_all_actors::<T>.in_set(StopSet::EndPlay),
             )
     }
+}
+
+/// The kind of elements of each of a Rust class's fields that are arrays, found
+/// by trying which kind of element the class takes there (`[true]`, `["x"]`,
+/// `[0.5]`, `[1]`), so an empty `Vec<f32>` is known as one of numbers.
+fn array_kinds<T: DeserializeOwned>(defaults: &[(String, Value)]) -> BTreeMap<String, FieldKind> {
+    let takes = |field: &str, element: Value| {
+        let fields = defaults.iter().map(|(name, default)| {
+            let value = if name == field { Value::Seq(vec![element.clone()]) } else { default.clone() };
+            (Value::String(name.clone()), value)
+        });
+        Value::Map(fields.collect()).into_rust::<T>().is_ok()
+    };
+    let probes = [
+        (FieldKind::Bool, Value::Bool(true)),
+        (FieldKind::Text, Value::String("x".into())),
+        // A float before a whole number: a float field takes 1 too, a whole one
+        // doesn't take 0.5.
+        (FieldKind::Float, Value::Number(ron::Number::new(0.5))),
+        (FieldKind::Int, Value::Number(ron::Number::Integer(1))),
+    ];
+    defaults
+        .iter()
+        .filter(|(_, default)| matches!(default, Value::Seq(_)))
+        .filter_map(|(name, _)| {
+            let kind = probes.iter().find(|(_, element)| takes(name, element.clone()))?.0;
+            Some((name.clone(), kind))
+        })
+        .collect()
 }
 
 fn class_name<T>() -> String {
@@ -814,6 +871,49 @@ mod tests {
         assert_eq!(ctx.world().first_with_tag("Candle"), None);
         ctx.world().despawn(red);
         assert_eq!(ctx.world().all_with_tag("Item.Key"), [blue], "removed ones aren't found");
+    }
+
+    /// A class with arrays (Unreal's `TArray` properties), most empty by default.
+    #[derive(Component, Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Lists {
+        delays: Vec<f32>,
+        codes: Vec<i32>,
+        switches: Vec<bool>,
+        names: Vec<String>,
+        /// Not an array of a kind Details knows: "set in code".
+        pairs: Vec<(f32, f32)>,
+        /// Not an array at all (saved as a list too).
+        pair: (f32, f32),
+    }
+
+    impl Actor for Lists {
+        fn on_begin(&mut self, ctx: &mut ActorContext) {
+            log(ctx, format!("{:?} {:?} {:?} {:?}", self.delays, self.codes, self.switches, self.names));
+        }
+    }
+
+    #[test]
+    fn array_fields_are_known_by_their_elements_and_loaded() {
+        let mut app = app();
+        app.add_actor::<Lists>();
+        let registry = app.world().resource::<ActorRegistry>();
+        let kinds: Vec<_> = registry.0["Lists"].arrays.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+        let (float, int, bool, text) = (FieldKind::Float, FieldKind::Int, FieldKind::Bool, FieldKind::Text);
+        assert_eq!(kinds, [("codes", int), ("delays", float), ("names", text), ("switches", bool)], "known while empty");
+        assert!(registry.0["Probe"].arrays.is_empty());
+
+        let mut actor = ActorData::new("Lists");
+        for (field, value) in [("delays", "[1, 0.5]"), ("codes", "[7, 3]"), ("switches", "[true, false]"), ("names", r#"["Hall", ""]"#)] {
+            actor.set(field, value).unwrap();
+        }
+        let mut texts: Vec<_> = actor.texts_mut().map(|t| t.clone()).collect();
+        texts.sort();
+        assert_eq!(texts, ["", "Hall"], "a list's texts are among the paths a rename corrects");
+        let data = LevelObjectData::new("l", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor);
+        spawn_object(app.world_mut(), &data);
+        run(&mut app, 0.1);
+        assert_eq!(app.world().resource::<Log>().0, [r#"[1.0, 0.5] [7, 3] [true, false] ["Hall", ""]"#]);
     }
 
     #[test]

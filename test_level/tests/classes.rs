@@ -430,7 +430,7 @@ fn camcorder_shows_its_widget_and_runs_the_clock() {
 fn notice_writes_itself_on_its_panel() {
     use ps2_engine::widget::{Align, ElementKind, PanelRoot, WidgetPlugin};
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
-    let fields = [("title", "\"NOTE\""), ("text", "\"Keep out.\\nPlease.\""), ("signed_by", "\"- Me\"")];
+    let fields = [("title", "\"NOTE\""), ("lines", r#"["Keep out.", "", "Please."]"#), ("signed_by", "\"- Me\"")];
     let settings = PlacedWidget { glow: false, ..default() };
     let notice = LevelObjectData::new("Notice", Transform::IDENTITY, ObjectKind::Panel(settings)).with_actor(actor("Notice", &fields));
     let notice = spawn_object(app.world_mut(), &notice);
@@ -438,7 +438,7 @@ fn notice_writes_itself_on_its_panel() {
     let (title, _) = element(&mut app, "Title").expect("the notice writes itself");
     assert_eq!(app.world().get::<PanelRoot>(root_of(&app, title)), Some(&PanelRoot(notice)));
     assert_eq!(text_of(&mut app, "Title"), "NOTE");
-    assert_eq!(text_of(&mut app, "Body"), "Keep out.\nPlease.");
+    assert_eq!(text_of(&mut app, "Body"), "Keep out.\n\nPlease.", "its lines, an empty one a gap");
     assert_eq!(text_of(&mut app, "Signed"), "- Me");
     let (_, signed) = element(&mut app, "Signed").unwrap();
     assert_eq!(signed.layout.align_h, Align::End, "at the right");
@@ -552,6 +552,8 @@ extern "C" {
     fn jumper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
     /// And in tests/cpp/LightProbe.cpp.
     fn light_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/ArrayProbe.cpp.
+    fn array_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -1268,6 +1270,38 @@ fn cpp_lights_are_added_set_and_read_back() {
     run(&mut app, 0.1);
     let tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
     assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight"]);
+}
+
+#[test]
+fn cpp_array_fields_are_shown_saved_and_given_to_the_class() {
+    use ps2_engine::actor::FieldKind;
+    // A value as the level file writes it.
+    let value = |text: &str| {
+        let mut data = ActorData::new("");
+        data.set("v", text).unwrap();
+        data.fields.remove("v").unwrap()
+    };
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(array_probe_test_classes);
+    // The editor knows each array's elements, also where the default is empty.
+    let class = &app.world().resource::<ActorRegistry>().0["ArrayProbe"];
+    let kinds: Vec<_> = class.arrays.iter().map(|(name, kind)| (name.as_str(), *kind)).collect();
+    let expected = [("codes", FieldKind::Int), ("delays", FieldKind::Float), ("names", FieldKind::Text), ("switches", FieldKind::Bool)];
+    assert_eq!(kinds, expected);
+    let defaults: Vec<_> = class.defaults.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+    assert_eq!(defaults[0], ("codes", value("[]")));
+    assert_eq!(defaults[1], ("delays", value("[0.1, 2.5]")), "as Rust saves f32s");
+    assert_eq!(defaults[3], ("switches", value("[true]")));
+
+    // As the level gives them: the class gets each element, in order.
+    let tags_of = |app: &App, e: Entity| app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+    let fields = [("delays", "[1, 0.5, 0.25]"), ("codes", "[7, 3]"), ("switches", "[false, true]"), ("names", r#"["Hall", ""]"#)];
+    let given = LevelObjectData::new("Given", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ArrayProbe", &fields));
+    let plain = LevelObjectData::new("Plain", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ArrayProbe", &[]));
+    let (given, plain) = (spawn_object(app.world_mut(), &given), spawn_object(app.world_mut(), &plain));
+    run(&mut app, 0.1);
+    assert_eq!(tags_of(&app, given), ["Delays.3.18", "Code.7", "Code.3", "Off", "On", "Name=Hall", "Name="]);
+    assert_eq!(tags_of(&app, plain), ["Delays.2.26", "On"], "its defaults");
 }
 
 #[test]

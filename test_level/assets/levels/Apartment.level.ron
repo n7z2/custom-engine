@@ -2353,7 +2353,7 @@
                 class: "Notice",
                 fields: {
                     "title": "NOTICE",
-                    "text": "Tenants must not\nenter the storage\nroom after 11 PM.\n\nWhatever you hear.",
+                    "lines": ["Tenants must not", "enter the storage", "room after 11 PM.", "", "Whatever you hear."],
                     "signed_by": "- The Management",
                 },
             )),

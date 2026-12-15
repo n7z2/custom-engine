@@ -600,7 +600,10 @@ it, as far as we know it (where unsure, it says so):
      field with the picker above, taking any object or a class's). The Apartment's
      EventZone `target` and Keypad `door` are typed names (`std::string`) until
      then. Question for then: keep references by name, or give objects a lasting
-     id so a rename doesn't break them (Unreal's way).
+     id so a rename doesn't break them (Unreal's way). With it (or with part 8's
+     metadata), a field that names an asset gets a kind of its own, as Unreal's
+     `TSoftObjectPtr<USoundBase>`, and the rule that a text field (or array of
+     texts) with `sound` in its name is a sound picker goes away.
 6. [x] **Colour picker** as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent
    colours; a real popup as in part 5. Unreal (`SColorPicker`, opened by a colour
    property's swatch, `FColorStructCustomization`): a **Color Picker** window with
@@ -656,7 +659,7 @@ it, as far as we know it (where unsure, it says so):
    colour (as OK) and the window being modal are from memory of Unreal's
    `SColorPicker`, not checked in 5.8; the title says "Colour" as every name in
    this editor does.
-7. [ ] **Arrays** in classes: add, remove, reorder entries (engine: class fields as
+7. [x] **Arrays** in classes: add, remove, reorder entries (engine: class fields as
    lists, as a `UPROPERTY` `TArray`). Unreal (`SPropertyEditorArray` and the rows
    of its elements): an array's row has an arrow to fold it, its name, **N Array
    elements** (always "elements", also for 1), **+** (add an element at the end)
@@ -705,17 +708,62 @@ it, as far as we know it (where unsure, it says so):
      starts folded in 5.8 wasn't checked (open here); elements have no reset arrow
      of their own (Reset to Default is in their right-click menu); with several
      selected Unreal shows "Multiple Values" where the arrays differ, ours shows
-     the main one's (as every row of Details). No other list in Details yet: Tags
-     is the only one.
-   - [ ] **7b, class fields that are arrays** (engine: a field kind for a list of
-     numbers, whole numbers, true / false or words, as a `UPROPERTY` `TArray<T>`:
-     `std::vector<float>`... in C++ through `Ps2Field` and `Ps2Value`, `Vec<T>` in
-     Rust with the element's kind known even when the default is empty; in the
-     manual, `PS2_API_VERSION` up; Details shows them with `array_field::array`;
-     the Apartment uses one only if a class needs it).
+     the main one's (as every row of Details). Class fields that are arrays use
+     the same rows since 7b.
+   - [x] **7b, class fields that are arrays** (engine, C++ API, editor): a class
+     field may be a list of numbers, whole numbers, true / false or texts, as a
+     `UPROPERTY` `TArray<float>` / `TArray<int32>` / `TArray<bool>` /
+     `TArray<FString>`: `std::vector<float>`, `<int>`, `<bool>`,
+     `<std::string>` in C++ (`f.add("lines", &Notice::lines)`; the field's kind
+     is `PS2_ARRAY | PS2_TEXT`..., and `Ps2Value` carries an array as `count`
+     values at `items`, `PS2_API_VERSION` 23), `Vec<f32>`, `Vec<i32>`,
+     `Vec<bool>`, `Vec<String>` in Rust. The engine knows each array's element
+     kind even where the default is empty (`ActorClass::arrays`, a new
+     `FieldKind`, as Unreal's `FArrayProperty::Inner`: from the C++ field's kind,
+     or for a Rust class by trying which element it takes, `[true]`, `["x"]`,
+     `[0.5]`, `[1]` in turn). Finding a Rust array's kind by trial has known
+     edge cases: a `Vec<ron::Value>` takes anything, so it's seen as true /
+     false; a `Vec<char>` takes `"x"`, so it's seen as texts (a longer text in
+     it then fails to load); a `HashSet<T>` or `BTreeSet<T>` is saved as a list,
+     so it's shown as an array (its order and duplicates aren't kept). To be
+     replaced by the field's kind said in the class (a derive or attribute,
+     with part 8's metadata). It saves it in the
+     level as a list (`"lines": ["Tenants must not", ""]`), empty and repeated
+     elements kept, and gives a C++ class each element in order (a value of the
+     wrong kind is refused, as for any field). A list's texts are among the
+     paths an asset rename corrects (`ActorData::texts_mut`). Details shows it
+     with 7a's rows (`details::class_array`): **N Array elements**, **+**, bin,
+     reset arrow, **Index [ i ]** with its handle and Insert / Delete / Duplicate,
+     right-click Copy / Paste (`[0.5, 2.0]`, read as the field's kind: `[1.5]`
+     into whole numbers is the "Can't paste" toast) / Reset to Default (the
+     class's default) on the array and each element; each element a box of its
+     kind: a number box (sums and drags as part 3, three decimals as a class's
+     number), a whole number's, a check box, a text box (Enter or leaving it
+     counts, Esc keeps) or, in a field with `sound` in its name, a sound picker.
+     Each element's widgets have the element's id (the object shown, the field,
+     the index). The array's rows share the class's grid, so the names line
+     up; its text boxes are as wide as a class's text field (130), not out to
+     the panel's edge, so the other fields' reset arrows (the grid's third
+     column) stay on the panel. Stored only where it differs from the class's
+     default; an edit is undone with Ctrl+Z (`history`
+     `a_class_array_edit_undoes_and_redoes`) and goes to every selected object
+     of the class (the
+     whole array, the others' other fields untouched). The array's id is
+     `class.<field>`, apart from Details > Tags. The Apartment's `Notice` has
+     its `lines` as an array (was `text` with `\n` in it): a row per line, an
+     empty one for a gap. Screenshot flag `--details-element-menu
+     "class.lines,3"`. Where we differ: names are shown as the field's
+     (`lines`, `signed by`), not Unreal's "Lines"; no arrays of vectors,
+     colours, structs or object references (those field kinds don't exist yet;
+     references are part 5b), and no fixed-size C arrays (Unreal's `int32
+     X[4]`); with several selected Unreal shows "Multiple Values" where the
+     arrays differ, ours the main one's.
 8. [ ] **Greyed-out fields and tooltips:** edit conditions and tooltips from the C++
    comments (engine: per-field metadata, as `UPROPERTY` `meta=(ToolTip, ClampMin,
-   Units, EditCondition)`).
+   Units, EditCondition)`). The metadata should also say a field's kind where the
+   engine now guesses it: a sound (or other asset) instead of `sound` in the
+   name (see 5b), and a Rust array's element kind instead of finding it by
+   trial (see 7b).
 9. [ ] **"Show only modified"** filter and **favourites** (a star; favourites on top).
 - [x] Sections, name, sound picker, fields of game classes
 - [x] Material: texture, tint, tiling, glow
@@ -736,7 +784,8 @@ it, as far as we know it (where unsure, it says so):
       (roadmap item 19 part 5: 5a done, TV > Camera; 5b left, class fields)
 - [x] Colour picker as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent colours
       (roadmap item 19 part 6)
-- [ ] Lists in classes (arrays): add, remove, reorder entries
+- [x] Lists in classes (arrays): add, remove, reorder entries (roadmap item 19
+      part 7: 7a Tags, 7b class fields)
 - [ ] Fields greyed out when they don't apply (Unreal's edit conditions), tooltips
       from the C++ comments
 - [ ] "Show only modified" filter, favourite settings on top (star)

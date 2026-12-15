@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 22;
+pub const PS2_API_VERSION: u32 = 23;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -220,6 +220,9 @@ pub const PS2_FLOAT: u32 = 0;
 pub const PS2_INT: u32 = 1;
 pub const PS2_BOOL: u32 = 2;
 pub const PS2_TEXT: u32 = 3;
+/// Added to one of the kinds above, an array of it: `PS2_ARRAY | PS2_FLOAT` is a
+/// `std::vector<float>`. Unreal: a `TArray<T>` property.
+pub const PS2_ARRAY: u32 = 16;
 
 /// A field of a class that the editor shows and levels save.
 #[repr(C)]
@@ -228,12 +231,20 @@ pub struct Ps2Field {
     pub kind: u32,
 }
 
-/// A field's value: `number` for floats and ints, `boolean`, or `text`.
+/// A field's value: `number` for floats and ints, `boolean`, or `text`; for an
+/// array, its `count` elements at `items`, each a value of the element's kind.
 #[repr(C)]
 pub struct Ps2Value {
     pub number: f64,
     pub boolean: bool,
     pub text: *const c_char,
+    pub items: *const Ps2Value,
+    pub count: u32,
+}
+
+impl Ps2Value {
+    const NONE: Ps2Value =
+        Ps2Value { number: 0.0, boolean: false, text: std::ptr::null(), items: std::ptr::null(), count: 0 };
 }
 
 /// Everything the engine needs to know about one C++ class.
@@ -1497,9 +1508,24 @@ fn fields(class: &Ps2Class) -> &[Ps2Field] {
 }
 
 fn get_field(class: &Ps2Class, object: *mut c_void, index: usize) -> Value {
-    let mut value = Ps2Value { number: 0.0, boolean: false, text: std::ptr::null() };
+    let mut value = Ps2Value::NONE;
     (class.get_field)(object, index as u32, &mut value);
-    match fields(class)[index].kind {
+    let kind = fields(class)[index].kind;
+    if kind & PS2_ARRAY == 0 {
+        return value_of(kind, &value);
+    }
+    let items = if value.items.is_null() || value.count == 0 {
+        &[][..]
+    } else {
+        // SAFETY: C++ gives `count` values at `items`, kept until its next call.
+        unsafe { std::slice::from_raw_parts(value.items, value.count as usize) }
+    };
+    Value::Seq(items.iter().map(|item| value_of(kind & !PS2_ARRAY, item)).collect())
+}
+
+/// One value of `kind` (not an array) as levels save it.
+fn value_of(kind: u32, value: &Ps2Value) -> Value {
+    match kind {
         // As Rust saves an f32: 0.1, not 0.10000000149.
         PS2_FLOAT => Value::Number(Number::new(
             format!("{:?}", value.number as f32).parse::<f64>().unwrap_or(0.0),
@@ -1510,23 +1536,56 @@ fn get_field(class: &Ps2Class, object: *mut c_void, index: usize) -> Value {
     }
 }
 
+/// The kind of a field's elements, if it's an array of a kind the engine knows.
+fn array_kind(kind: u32) -> Option<super::FieldKind> {
+    use super::FieldKind;
+    match kind {
+        k if k == PS2_ARRAY | PS2_FLOAT => Some(FieldKind::Float),
+        k if k == PS2_ARRAY | PS2_INT => Some(FieldKind::Int),
+        k if k == PS2_ARRAY | PS2_BOOL => Some(FieldKind::Bool),
+        k if k == PS2_ARRAY | PS2_TEXT => Some(FieldKind::Text),
+        _ => None,
+    }
+}
+
 fn set_field(class: &Ps2Class, object: *mut c_void, index: usize, value: &Value) -> Result<(), String> {
     let field = &fields(class)[index];
     let name = text(field.name);
     let wrong = || format!("{name}: {value:?} is the wrong kind of value");
-    let mut out = Ps2Value { number: 0.0, boolean: false, text: std::ptr::null() };
-    let held;
-    match (field.kind, value) {
-        (PS2_FLOAT | PS2_INT, Value::Number(n)) => out.number = n.into_f64(),
-        (PS2_BOOL, Value::Bool(b)) => out.boolean = *b,
-        (PS2_TEXT, Value::String(s)) => {
-            held = CString::new(s.as_str()).map_err(|_| wrong())?;
-            out.text = held.as_ptr();
-        }
-        _ => return Err(wrong()),
+    // The texts handed over, alive until C++ has copied them.
+    let mut held = Vec::new();
+    let mut out = Ps2Value::NONE;
+    let items;
+    if field.kind & PS2_ARRAY != 0 {
+        let Value::Seq(values) = value else { return Err(wrong()) };
+        let kind = field.kind & !PS2_ARRAY;
+        items = values
+            .iter()
+            .map(|item| value_for(kind, item, &mut held).ok_or_else(wrong))
+            .collect::<Result<Vec<_>, _>>()?;
+        (out.items, out.count) = (items.as_ptr(), items.len() as u32);
+    } else {
+        out = value_for(field.kind, value, &mut held).ok_or_else(wrong)?;
     }
     (class.set_field)(object, index as u32, &out);
     Ok(())
+}
+
+/// `value` as one value of `kind` (not an array) for C++, a text kept in `held`;
+/// nothing if it's the wrong kind.
+fn value_for(kind: u32, value: &Value, held: &mut Vec<CString>) -> Option<Ps2Value> {
+    let mut out = Ps2Value::NONE;
+    match (kind, value) {
+        (PS2_FLOAT | PS2_INT, Value::Number(n)) => out.number = n.into_f64(),
+        (PS2_BOOL, Value::Bool(b)) => out.boolean = *b,
+        (PS2_TEXT, Value::String(s)) => {
+            // Moving a CString keeps its bytes where they are.
+            held.push(CString::new(s.as_str()).ok()?);
+            out.text = held.last()?.as_ptr();
+        }
+        _ => return None,
+    }
+    Some(out)
 }
 
 // --- Registering ---
@@ -1584,6 +1643,10 @@ fn add_class(app: &mut App, class: &'static Ps2Class) {
         .collect();
     defaults.sort_by(|a, b| a.0.cmp(&b.0));
     drop(sample);
+    let arrays = fields(class.0)
+        .iter()
+        .filter_map(|field| Some((text(field.name).to_owned(), array_kind(field.kind)?)))
+        .collect();
 
     let insert = Arc::new(move |entity: &mut EntityWorldMut, data: &super::ActorData| {
         match text(class.0.base) {
@@ -1613,7 +1676,7 @@ fn add_class(app: &mut App, class: &'static Ps2Class) {
         entity.insert(CppActor(Arc::new(object)));
         Ok(())
     });
-    let actor = ActorClass { defaults, insert, end: end_cpp_actor, call: call_cpp };
+    let actor = ActorClass { defaults, arrays, insert, end: end_cpp_actor, call: call_cpp };
     app.world_mut().resource_mut::<ActorRegistry>().0.insert(name, actor);
 }
 
@@ -1814,6 +1877,101 @@ mod tests {
         assert!(entity.contains::<Pawn>() && !entity.contains::<Character>(), "a pawn, not a character");
         let e = app.world_mut().spawn_empty().id();
         assert!(odd(&mut app.world_mut().entity_mut(e), &ActorData::new("FakeOdd")).is_err());
+    }
+
+    /// A class with arrays, as `actor.hpp` hands them over: its elements in a
+    /// list of values it keeps until the next call.
+    #[derive(Default)]
+    struct Lists {
+        delays: Vec<f32>,
+        names: Vec<CString>,
+        given: Vec<Ps2Value>,
+    }
+
+    static LIST_NAMES: [&CStr; 3] = [c"delays", c"names", c"odd"];
+    static LIST_FIELDS: [Ps2Field; 3] = [
+        Ps2Field { name: LIST_NAMES[0].as_ptr(), kind: PS2_ARRAY | PS2_FLOAT },
+        Ps2Field { name: LIST_NAMES[1].as_ptr(), kind: PS2_ARRAY | PS2_TEXT },
+        // An array of a kind there's none of: saved, not shown as an array.
+        Ps2Field { name: LIST_NAMES[2].as_ptr(), kind: PS2_ARRAY | 9 },
+    ];
+    /// What the last Lists made had, after its fields were set.
+    static LISTS_SET: Mutex<Option<(Vec<f32>, Vec<String>)>> = Mutex::new(None);
+
+    extern "C" fn lists_create() -> *mut c_void {
+        let lists = Lists { delays: vec![0.1, 2.5], ..default() };
+        Box::into_raw(Box::new(lists)) as *mut c_void
+    }
+    extern "C" fn lists_destroy(o: *mut c_void) {
+        drop(unsafe { Box::from_raw(o as *mut Lists) });
+    }
+    extern "C" fn lists_get(o: *mut c_void, i: u32, out: *mut Ps2Value) {
+        let (l, out) = (unsafe { &mut *(o as *mut Lists) }, unsafe { &mut *out });
+        l.given = match i {
+            0 => l.delays.iter().map(|d| Ps2Value { number: *d as f64, ..Ps2Value::NONE }).collect(),
+            1 => l.names.iter().map(|n| Ps2Value { text: n.as_ptr(), ..Ps2Value::NONE }).collect(),
+            _ => Vec::new(),
+        };
+        (out.items, out.count) = (l.given.as_ptr(), l.given.len() as u32);
+    }
+    extern "C" fn lists_set(o: *mut c_void, i: u32, v: *const Ps2Value) {
+        let (l, v) = (unsafe { &mut *(o as *mut Lists) }, unsafe { &*v });
+        let items = unsafe { std::slice::from_raw_parts(v.items, v.count as usize) };
+        match i {
+            0 => l.delays = items.iter().map(|x| x.number as f32).collect(),
+            1 => l.names = items.iter().map(|x| CString::from(unsafe { CStr::from_ptr(x.text) })).collect(),
+            _ => {}
+        }
+        let names = l.names.iter().map(|n| n.to_str().unwrap().to_owned()).collect();
+        *LISTS_SET.lock().unwrap() = Some((l.delays.clone(), names));
+    }
+
+    static LISTS_CLASS: Ps2Class = Ps2Class {
+        name: c"FakeLists".as_ptr(),
+        fields: LIST_FIELDS.as_ptr(),
+        field_count: 3,
+        ticks: false,
+        base: std::ptr::null(),
+        create: lists_create,
+        destroy: lists_destroy,
+        get_field: lists_get,
+        set_field: lists_set,
+        ..CLASS
+    };
+    static LISTS_LIST: List = List([&LISTS_CLASS, &LISTS_CLASS, &LISTS_CLASS]);
+    unsafe extern "C" fn lists_game(count: *mut u32) -> *const *const Ps2Class {
+        unsafe { *count = 1 };
+        LISTS_LIST.0.as_ptr()
+    }
+
+    #[test]
+    fn cpp_array_fields_cross_both_ways() {
+        let mut app = test_app(60.0);
+        app.add_cpp_game(lists_game);
+        let registry = app.world().resource::<ActorRegistry>();
+        let class = &registry.0["FakeLists"];
+        let float = |x: f64| Value::Number(Number::new(x));
+        let defaults: Vec<_> = class.defaults.iter().map(|(n, v)| (n.as_str(), v.clone())).collect();
+        assert_eq!(defaults[0], ("delays", Value::Seq(vec![float(0.1), float(2.5)])), "as Rust saves f32s");
+        assert_eq!(defaults[1], ("names", Value::Seq(vec![])), "an empty default");
+        let kinds: Vec<_> = class.arrays.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+        assert_eq!(kinds, [("delays", super::super::FieldKind::Float), ("names", super::super::FieldKind::Text)]);
+
+        let mut actor = ActorData::new("FakeLists");
+        actor.set("delays", "[1, 0.5]").unwrap(); // whole numbers too
+        actor.set("names", r#"["Hall", "", "Hall"]"#).unwrap(); // empty and repeated kept
+        let insert = class.insert.clone();
+        let e = app.world_mut().spawn_empty().id();
+        insert(&mut app.world_mut().entity_mut(e), &actor).unwrap();
+        let set = LISTS_SET.lock().unwrap().clone().unwrap();
+        assert_eq!(set, (vec![1.0, 0.5], vec!["Hall".into(), "".into(), "Hall".into()]));
+
+        // Not a list, or a list of the wrong kind: refused, as for Rust classes.
+        for (field, value) in [("delays", "2.0"), ("names", "[1]"), ("delays", r#"["x"]"#)] {
+            let mut wrong = ActorData::new("FakeLists");
+            wrong.set(field, value).unwrap();
+            assert!(insert(&mut app.world_mut().entity_mut(e), &wrong).is_err(), "{field} = {value}");
+        }
     }
 
     /// How the moves of the goer below ended. Its own log: tests run at once.

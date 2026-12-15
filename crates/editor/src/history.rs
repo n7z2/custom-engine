@@ -752,6 +752,26 @@ mod tests {
     }
 
     #[test]
+    fn a_class_array_edit_undoes_and_redoes() {
+        let mut world = test_world();
+        let mut notice = ActorData::new("Notice");
+        notice.set("lines", r#"["Keep out."]"#).unwrap();
+        let e = spawn_object(&mut world, &cube().with_actor(notice.clone()));
+        update_history(&mut world);
+        // As Details' Duplicate, then an empty one added with +.
+        let edited = r#"["Keep out.", "Keep out.", ""]"#;
+        world.get_mut::<ActorData>(e).unwrap().set("lines", edited).unwrap();
+        update_history(&mut world);
+        assert_eq!(steps(&world), (1, 0));
+        undo(&mut world);
+        assert_eq!(world.get::<ActorData>(e), Some(&notice), "the array as it was");
+        redo(&mut world);
+        let mut again = notice.clone();
+        again.set("lines", edited).unwrap();
+        assert_eq!(world.get::<ActorData>(e), Some(&again));
+    }
+
+    #[test]
     fn physics_setting_undoes_in_place() {
         let mut world = test_world();
         let e = spawn_object(&mut world, &cube());

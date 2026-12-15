@@ -1133,3 +1133,33 @@ fn the_is_hovered_example_works() {
     run(&mut app, 0.05);
     assert!(!shown(&app));
 }
+
+/// Actor.md: Fields, Arrays.
+#[derive(Component, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Siren {
+    /// Seconds between wails, one after the other.
+    delays: Vec<f32>,
+    wail_sounds: Vec<String>,
+}
+
+impl Actor for Siren {}
+
+#[test]
+fn the_array_field_example_works() {
+    use ps2_engine::actor::FieldKind;
+    let mut app = test_app_with(60.0, |app: &mut App| {
+        app.add_actor::<Siren>();
+    });
+    let siren = &app.world().resource::<ActorRegistry>().0["Siren"];
+    let kinds: Vec<_> = siren.arrays.iter().map(|(name, kind)| (name.as_str(), *kind)).collect();
+    assert_eq!(kinds, [("delays", FieldKind::Float), ("wail_sounds", FieldKind::Text)], "known while empty");
+    let mut actor = ActorData::new("Siren");
+    actor.set("delays", "[0.5, 2.0]").unwrap();
+    actor.set("wail_sounds", r#"["Sounds/a.ogg", ""]"#).unwrap();
+    let object = LevelObjectData::new("Siren", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor);
+    let siren = spawn_object(app.world_mut(), &object);
+    run(&mut app, 0.1);
+    let siren = app.world().get::<Siren>(siren).expect("the class runs");
+    assert_eq!((siren.delays.as_slice(), siren.wail_sounds.len()), ([0.5, 2.0].as_slice(), 2), "empty ones kept");
+}

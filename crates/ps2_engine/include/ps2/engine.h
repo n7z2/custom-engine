@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 22
+#define PS2_API_VERSION 23
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -128,17 +128,24 @@ typedef struct Ps2Colour {
     float r, g, b, a;
 } Ps2Colour;
 
-enum { PS2_FLOAT = 0, PS2_INT = 1, PS2_BOOL = 2, PS2_TEXT = 3 };
+/* A field's kind. PS2_ARRAY added to one of the others is an array of it:
+   PS2_ARRAY | PS2_FLOAT is a std::vector<float> (Unreal: a TArray<T> property). */
+enum { PS2_FLOAT = 0, PS2_INT = 1, PS2_BOOL = 2, PS2_TEXT = 3, PS2_ARRAY = 16 };
 
 typedef struct Ps2Field {
     const char* name;
     uint32_t kind;
 } Ps2Field;
 
+/* A field's value: `number` for floats and ints, `boolean`, or `text`; for an
+   array, its `count` elements at `items`, each a value of the element's kind
+   (what get_field gives stays valid until the class's next call). */
 typedef struct Ps2Value {
     double number;
     bool boolean;
     const char* text;
+    const struct Ps2Value* items;
+    uint32_t count;
 } Ps2Value;
 
 typedef struct Ps2Api Ps2Api;

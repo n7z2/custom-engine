@@ -8,6 +8,7 @@
 use bevy::{ecs::world::CommandQueue, prelude::*};
 use bevy_egui::egui;
 use ps2_engine::{
+    actor::FieldKind,
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
     prelude::*,
@@ -170,7 +171,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             panel.collision_volume(object);
             panel.rendering(object);
             panel.tags(object, entity);
-            panel.class(object, world.resource::<ActorRegistry>(), &mut commands);
+            panel.class(object, entity, world.resource::<ActorRegistry>(), &mut commands);
             panel.animation(object, world, entity, &mut commands);
             if panel.shown == 0 {
                 ui.weak("No setting with that name");
@@ -1270,15 +1271,15 @@ impl Panel<'_, '_> {
                 let of = egui::Id::new(entity);
                 let tags = Array { id: "tags", of, label: "Tags", hint, default: &[], new: String::new() };
                 array_field::array(ui, tags, &mut object.tags, |ui, id, tag| {
-                    array_field::text(ui, id, tag, |typed| clean_tag(typed).to_owned());
+                    array_field::text(ui, id, tag, "None", None, |typed| clean_tag(typed).to_owned());
                 });
             });
         });
     }
 
-    fn class(&mut self, object: &mut LevelObjectData, classes: &ActorRegistry, commands: &mut Commands) {
-        self.section("Actor class", "game code behaviour door zone event", |ui, files| {
-            actor_settings(ui, classes, &mut object.actor, files, commands);
+    fn class(&mut self, object: &mut LevelObjectData, entity: Entity, classes: &ActorRegistry, commands: &mut Commands) {
+        self.section("Actor class", "game code behaviour door zone event array", |ui, files| {
+            actor_settings(ui, classes, &mut object.actor, egui::Id::new(entity), files, commands);
         });
     }
 
@@ -1628,10 +1629,13 @@ fn actor_changes(
 /// defaults are stored; the arrow resets one.
 ///
 /// Text fields with "sound" in their name get a list of the sounds in `assets/`.
+/// Fields that are arrays get `array_field`'s rows, their ids made with `of`
+/// (the object shown).
 fn actor_settings(
     ui: &mut egui::Ui,
     classes: &ActorRegistry,
     actor: &mut Option<ActorData>,
+    of: egui::Id,
     files: &Files,
     commands: &mut Commands,
 ) {
@@ -1664,10 +1668,23 @@ fn actor_settings(
         );
         return;
     };
+    // One grid, so the names line up: name, value, reset arrow. An array's rows
+    // fill the first two columns, its boxes as wide as a text field's, so the
+    // reset arrows of the other fields stay on the panel.
     egui::Grid::new("actor_fields").num_columns(3).show(ui, |ui| {
         for (name, default) in &class.defaults {
             let mut value = actor.fields.get(name).unwrap_or(default).clone();
             let shown_name = name.replace('_', " ");
+            if let Some(kind) = class.arrays.get(name) {
+                let field = ClassArray { of, name, label: &shown_name, kind: *kind };
+                match class_array(ui, field, &value, default, files, commands) {
+                    // Only what differs from the default is stored.
+                    Some(value) if value == *default => drop(actor.fields.remove(name)),
+                    Some(value) => drop(actor.fields.insert(name.clone(), value)),
+                    None => {}
+                }
+                continue;
+            }
             let label = ui.label(&shown_name);
             // Its name drags a number, as on every row (`number_field`).
             // No tooltip until fields have their C++ comments (item 19 part 8).
@@ -1677,7 +1694,7 @@ fn actor_settings(
                     files.sound_picker(ui, name, text, commands)
                 }
                 Value::String(text) => {
-                    ui.add(egui::TextEdit::singleline(text).desired_width(130.0)).changed()
+                    ui.add(egui::TextEdit::singleline(text).desired_width(CLASS_TEXT_WIDTH)).changed()
                 }
                 Value::Number(number) => {
                     // Keep whole numbers whole: the field may be an integer.
@@ -1718,6 +1735,144 @@ fn actor_settings(
             }
         }
     });
+}
+
+/// How wide a class's text field is, and each text of its arrays.
+const CLASS_TEXT_WIDTH: f32 = 130.0;
+
+/// A class field that's an array, for [`class_array`].
+struct ClassArray<'a> {
+    /// The object shown.
+    of: egui::Id,
+    /// The field's name, as saved.
+    name: &'a str,
+    /// As shown.
+    label: &'a str,
+    /// Its elements' kind.
+    kind: FieldKind,
+}
+
+/// The id of a class field's array (`--details-element-menu "class.lines,0"`),
+/// apart from Tags' even where a class has a field called `tags`.
+fn class_array_id(name: &str) -> String {
+    format!("class.{name}")
+}
+
+/// A class field that's an array (`Vec<T>` in Rust, `std::vector<T>` in C++;
+/// Unreal's `TArray`), as Details > Tags: `array_field`'s rows, each element a
+/// box of the field's kind (a number box, a whole number's, a check box, a text
+/// box or, in a field with "sound" in its name, a sound picker). Gives the new
+/// array if it changed.
+fn class_array(ui: &mut egui::Ui, field: ClassArray, value: &Value, default: &Value, files: &Files, commands: &mut Commands) -> Option<Value> {
+    let id = class_array_id(field.name);
+    fn row<'a, T>(id: &'a str, field: &ClassArray<'a>, new: T) -> Array<'a, T> {
+        Array { id, of: field.of, label: field.label, hint: "", default: &[], new }
+    }
+    let any = f64::NEG_INFINITY..=f64::INFINITY;
+    match field.kind {
+        FieldKind::Float => typed_array(ui, row(&id, &field, 0.0), value, default, |ui, _, n: &mut f64| {
+            let old = *n;
+            ui.add(number_field::number(ui, n, 0.05, any.clone(), ""));
+            if *n != old {
+                // As a class's number field keeps it.
+                *n = (*n * 1000.0).round() / 1000.0;
+            }
+        }),
+        FieldKind::Int => typed_array(ui, row(&id, &field, 0_i64), value, default, |ui, _, n: &mut i64| {
+            ui.add(number_field::number(ui, n, 1.0, i64::MIN..=i64::MAX, "").fixed_decimals(0));
+        }),
+        FieldKind::Bool => typed_array(ui, row(&id, &field, false), value, default, |ui, _, on: &mut bool| drop(ui.checkbox(on, ""))),
+        FieldKind::Text if field.name.contains("sound") => typed_array(ui, row(&id, &field, String::new()), value, default, |ui, id, sound: &mut String| {
+            files.sound_picker(ui, &format!("{} {:?}", field.name, id), sound, commands);
+        }),
+        FieldKind::Text => typed_array(ui, row(&id, &field, String::new()), value, default, |ui, id, text: &mut String| {
+            // As wide as a class's text field: the grid's third column (the
+            // other fields' reset arrows) stays on the panel.
+            array_field::text(ui, id, text, "", Some(CLASS_TEXT_WIDTH), str::to_owned);
+        }),
+    }
+}
+
+/// [`class_array`] for one kind of element, `T` (what `value` and `default`
+/// hold, read with [`ElementValue`]). Each element's widgets get the element's
+/// own id, so their ids are the object's and the field's.
+fn typed_array<T: ElementValue>(
+    ui: &mut egui::Ui,
+    row: Array<T>,
+    value: &Value,
+    default: &Value,
+    mut element: impl FnMut(&mut egui::Ui, egui::Id, &mut T),
+) -> Option<Value> {
+    let mut items = T::list(value);
+    let default = T::list(default);
+    let row = Array { default: &default, ..row };
+    let changed = array_field::array(ui, row, &mut items, |ui, id, item| {
+        ui.push_id(id, |ui| element(ui, id, item));
+    });
+    changed.then(|| Value::Seq(items.into_iter().map(T::value).collect()))
+}
+
+/// An element of a class's array as Details edits it, and as the level saves it.
+trait ElementValue: Clone + PartialEq + Serialize + DeserializeOwned {
+    /// Nothing for a value of another kind.
+    fn from_value(value: &Value) -> Option<Self>;
+    fn value(self) -> Value;
+    /// The elements of an array (none if it isn't one).
+    fn list(value: &Value) -> Vec<Self> {
+        match value {
+            Value::Seq(items) => items.iter().filter_map(Self::from_value).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl ElementValue for f64 {
+    fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::Number(n) => Some(n.into_f64()),
+            _ => None,
+        }
+    }
+    fn value(self) -> Value {
+        Value::Number(Number::new(self))
+    }
+}
+
+impl ElementValue for i64 {
+    fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::Number(Number::Integer(n)) => Some(*n),
+            Value::Number(n) => Some(n.into_f64().round() as i64),
+            _ => None,
+        }
+    }
+    fn value(self) -> Value {
+        Value::Number(Number::Integer(self))
+    }
+}
+
+impl ElementValue for bool {
+    fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+    fn value(self) -> Value {
+        Value::Bool(self)
+    }
+}
+
+impl ElementValue for String {
+    fn from_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::String(text) => Some(text.clone()),
+            _ => None,
+        }
+    }
+    fn value(self) -> Value {
+        Value::String(self)
+    }
 }
 
 /// The right-click menu of a class field, with the field's own kind of value:
@@ -2389,6 +2544,106 @@ mod tests {
         let tags = |world: &World, e: Entity| object_data(world.entity(e)).unwrap().tags;
         assert!(tags(world, main).is_empty() && tags(world, same).is_empty());
         assert_eq!(tags(world, own), ["Pickup"], "its own stays");
+    }
+
+    /// A class with arrays (Unreal's `TArray` properties), empty by default.
+    #[derive(Component, Default, serde::Deserialize, Serialize)]
+    #[serde(default)]
+    struct Lists {
+        delays: Vec<f32>,
+        codes: Vec<i32>,
+        names: Vec<String>,
+    }
+    impl Actor for Lists {}
+
+    #[test]
+    fn class_arrays_are_edited_in_details_on_every_selected_object() {
+        use property_menu::Action::Reset;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_resource::<EditorState>()
+            .add_actor::<Lists>();
+        let world = app.world_mut();
+        let lists = |fields: &[(&str, &str)]| {
+            let mut actor = ActorData::new("Lists");
+            fields.iter().for_each(|(name, value)| actor.set(name, value).unwrap());
+            cube().with_actor(actor)
+        };
+        let other = spawn_object(world, &lists(&[("codes", "[5]")]));
+        let main = spawn_object(world, &lists(&[("names", r#"["Hall"]"#)]));
+        world.resource_mut::<EditorState>().selected.set([other, main]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let draw = |world: &mut World, events: Vec<egui::Event>| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 1400.0)));
+            let input = egui::RawInput { events, screen_rect, ..default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| details_tab(ui, world));
+            });
+        };
+        let click = |world: &mut World, at: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: default() };
+            draw(world, vec![egui::Event::PointerMoved(at), button(true)]);
+            draw(world, vec![button(false)]);
+            draw(world, vec![]);
+        };
+        let fields = |world: &World, e: Entity| object_data(world.entity(e)).unwrap().actor.unwrap().fields;
+        let seq = |text: &str| ron::from_str::<Value>(text).unwrap();
+        draw(world, vec![]);
+        draw(world, vec![]);
+
+        // Index [ 0 ]'s dropdown, Duplicate: on both, the other keeping its own codes.
+        array_field::open_element_menu_of(&ctx, "class.names", 0);
+        // The first frame measures the dropdown.
+        draw(world, vec![]);
+        draw(world, vec![]);
+        let array = array_field::array_id("class.names", egui::Id::new(main));
+        let popup = array.with(("element", 0usize)).with("element dropdown");
+        let menu = ctx.memory(|m| m.area_rect(popup)).expect("the element's dropdown");
+        click(world, egui::pos2(menu.center().x, menu.top() + 6.0 + 24.0 * 2.5));
+        assert_eq!(fields(world, main)["names"], seq(r#"["Hall", "Hall"]"#));
+        assert_eq!(fields(world, other)["names"], seq(r#"["Hall", "Hall"]"#), "to every selected object");
+        assert_eq!(fields(world, other)["codes"], seq("[5]"), "its own other fields stay");
+        // Its text boxes as wide as a text field's, not out to the panel's edge,
+        // which would push the other fields' reset arrows (third column) off it.
+        let text = ctx.read_response(array.with(("element", 1usize)).with("text")).expect("the element's box");
+        // (and its margins: 130 typed, 138 drawn, as a class's text field)
+        assert!(text.rect.width() < CLASS_TEXT_WIDTH + 10.0, "{}", text.rect.width());
+
+        // + on an empty array of numbers: a 0.0 at the end, saved as a number.
+        let add = ctx.read_response(array_field::array_id("class.delays", egui::Id::new(main)).with("add")).unwrap();
+        click(world, add.rect.center());
+        assert_eq!(fields(world, main)["delays"], Value::Seq(vec![Value::Number(Number::new(0.0))]));
+        assert_eq!(fields(world, other)["delays"], fields(world, main)["delays"]);
+
+        // Reset to Default (none): no longer stored, as any field at its default.
+        property_menu::open_menu_of(&ctx, "names");
+        draw(world, vec![]);
+        property_menu::choose_in_open_menu(&ctx, Reset);
+        draw(world, vec![]);
+        assert!(!fields(world, main).contains_key("names") && !fields(world, other).contains_key("names"));
+    }
+
+    #[test]
+    fn class_array_elements_keep_their_kind() {
+        let float = |x: f64| Value::Number(Number::new(x));
+        let whole = |x: i64| Value::Number(Number::Integer(x));
+        // Whole numbers stay whole; a decimal in a level is rounded.
+        assert_eq!(i64::list(&Value::Seq(vec![whole(3), float(2.6)])), [3, 3]);
+        assert_eq!(7_i64.value(), whole(7));
+        assert_eq!(f64::list(&Value::Seq(vec![whole(1), float(0.5)])), [1.0, 0.5]);
+        assert_eq!(0.5_f64.value(), float(0.5));
+        // Not an array, or elements of another kind: none of them.
+        assert!(String::list(&float(1.0)).is_empty());
+        assert_eq!(String::list(&Value::Seq(vec![Value::String("a".into()), Value::Bool(true)])), ["a"]);
+        // A paste on the array's row is read as the field's kind (`property_menu`).
+        assert_eq!(property_menu::value_from_text::<Vec<f64>>("[1, 2.5]"), Some(vec![1.0, 2.5]));
+        assert_eq!(property_menu::value_from_text::<Vec<i64>>("[1.5]"), None, "a whole number stays whole");
+        assert_eq!(property_menu::value_from_text::<Vec<bool>>(r#"["yes"]"#), None);
+        assert_eq!(class_array_id("tags"), "class.tags", "apart from Details > Tags");
     }
 
     #[test]

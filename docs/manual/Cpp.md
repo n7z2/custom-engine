@@ -92,10 +92,32 @@ Override what the class needs; all are optional.
 
 `static void fields(ps2::Fields<T>& f)` lists what Details shows and the level
 saves: `f.add("name", &T::member)`. A field is a `float`, `int`, `bool` or
-`std::string`. A text field with `sound` in its name gets a sound picker. Use the
-same name as the member, in `snake_case`, so levels made with Rust classes still fit.
+`std::string`, or an array of one of them: `std::vector<float>`,
+`std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>`, shown in
+Details as Unreal shows a `TArray` (**N Array elements**, **+**, a bin, a row per
+element with Insert / Delete / Duplicate and a handle to drag it; see
+[Arrays](Actor.md#arrays)). A text field (or array of texts) with `sound` in its
+name gets sound pickers. Use the same name as the member, in `snake_case`, so
+levels made with Rust classes still fit.
 
-**Unreal:** `UPROPERTY(EditAnywhere)`
+```cpp
+class Notice : public ps2::Actor {
+public:
+    std::string title = "NOTICE";
+    std::vector<std::string> lines;  // a row each in Details
+    static void fields(ps2::Fields<Notice>& f) {
+        f.add("title", &Notice::title);
+        f.add("lines", &Notice::lines);
+    }
+};
+```
+
+**Unreal:** `UPROPERTY(EditAnywhere)`, `UPROPERTY(EditAnywhere) TArray<FString>`
+
+Underneath (only for writing the class tables by hand): a field's `Ps2Field::kind`
+is `PS2_FLOAT`, `PS2_INT`, `PS2_BOOL`, `PS2_TEXT`, or `PS2_ARRAY` added to one of
+them (`PS2_ARRAY | PS2_FLOAT`); an array's `Ps2Value` has its `count` elements at
+`items`, each a `Ps2Value` of the element's kind (`PS2_API_VERSION` 23).
 
 ## The members
 

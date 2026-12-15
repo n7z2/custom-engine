@@ -92,7 +92,7 @@ pub fn is_dragging(ctx: &egui::Context) -> bool {
 }
 
 /// The id of the array called `name` of `of`.
-fn array_id(name: &str, of: egui::Id) -> egui::Id {
+pub(crate) fn array_id(name: &str, of: egui::Id) -> egui::Id {
     egui::Id::new(("details array", name, of))
 }
 
@@ -347,17 +347,20 @@ pub(crate) fn end_if_not_drawn(ctx: &egui::Context) {
     }
 }
 
-/// A text element (a tag) as Unreal's text boxes: what's typed counts on Enter
-/// or when the box is left, Esc keeps the old text. Empty shows "None".
-pub(crate) fn text(ui: &mut egui::Ui, id: egui::Id, value: &mut String, clean: impl Fn(&str) -> String) {
+/// A text element (a tag, a class's text) as Unreal's text boxes: what's typed
+/// counts on Enter or when the box is left, Esc keeps the old text. Empty shows
+/// `empty` greyed ("None" for a tag). `width` is the box's, or none for out to
+/// the panel's edge (in a grid of two columns: in one with a third, the box
+/// would push it off the panel).
+pub(crate) fn text(ui: &mut egui::Ui, id: egui::Id, value: &mut String, empty: &str, width: Option<f32>, clean: impl Fn(&str) -> String) {
     let edit = id.with("text");
     let focused = ui.memory(|m| m.has_focus(edit));
     let mut text: String = if focused { ui.data(|d| d.get_temp(edit)).unwrap_or_else(|| value.clone()) } else { value.clone() };
     // Out to the panel's edge, but for the dropdown after it (a grid's cell
     // doesn't know its width until it's drawn).
     let after = ELEMENT_MENU_WIDTH + ui.spacing().item_spacing.x + 22.0;
-    let width = (ui.clip_rect().right() - ui.cursor().min.x - after).max(60.0);
-    let field = egui::TextEdit::singleline(&mut text).id(edit).hint_text("None").desired_width(width);
+    let width = width.unwrap_or_else(|| (ui.clip_rect().right() - ui.cursor().min.x - after).max(60.0));
+    let field = egui::TextEdit::singleline(&mut text).id(edit).hint_text(empty).desired_width(width);
     let field = ui.add(field);
     if field.lost_focus() {
         if !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -440,7 +443,7 @@ mod tests {
                 property_menu::start_frame(ctx, || clipboard.map(str::to_owned));
                 egui::Grid::new("tags").num_columns(2).show(ui, |ui| {
                     let row = Array { id: "tags", of: egui::Id::NULL, label: "Tags", hint: "", default: &[], new: String::new() };
-                    array(ui, row, tags, |ui, id, tag| text(ui, id, tag, |t| t.trim().to_owned()));
+                    array(ui, row, tags, |ui, id, tag| text(ui, id, tag, "None", None, |t| t.trim().to_owned()));
                 });
                 property_menu::end_frame(ctx);
             });
