@@ -9,15 +9,18 @@ use bevy::{ecs::world::CommandQueue, prelude::*};
 use bevy_egui::egui;
 use ps2_engine::{
     anim::SkeletonBakeJob,
-    level::{apply_object, clean_tags, object_data, BlobShadowData, EnvironmentData, BUILTIN_CHECKER},
+    level::{apply_object, clean_tags, object_data, BlobShadowData, EnvironmentData},
     prelude::*,
 };
 use ron::{Number, Value};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
+    asset_picker::{asset_picker, Choice, Library},
     content::ContentKind,
+    history::rebuild_object,
     outliner,
+    thumbs::Thumbnails,
     sound_ui::{sound_picker, sound_settings},
     theme::{self, icons},
     layout::EditorTab,
@@ -27,12 +30,35 @@ use crate::{
 };
 
 /// Files to choose from.
-struct Files {
+#[derive(Default)]
+struct Files<'w> {
     sounds: Vec<String>,
     textures: Vec<String>,
     videos: Vec<String>,
+    models: Vec<String>,
     /// Names of the level's security cameras.
     cameras: Vec<String>,
+    /// The Content Browser's selection and thumbnails, for asset pickers.
+    library: Library<'w>,
+}
+
+impl Files<'_> {
+    /// An asset picker (`asset_picker`) choosing out of `files`.
+    fn picker(&self, ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, kind: ContentKind, none: &str, commands: &mut Commands) {
+        let files = match kind {
+            ContentKind::Image => &self.textures,
+            ContentKind::Video => &self.videos,
+            ContentKind::Model => &self.models,
+            _ => &self.sounds,
+        };
+        // A model always has a file.
+        let required = kind == ContentKind::Model;
+        asset_picker(ui, id, chosen, Choice { kind, none, files, required }, &self.library, commands);
+    }
+
+    fn sound_picker(&self, ui: &mut egui::Ui, id: &str, sound: &mut String, commands: &mut Commands) -> bool {
+        sound_picker(ui, id, sound, &self.sounds, &self.library, commands)
+    }
 }
 
 /// The World Settings tab: the level-wide settings, as Unreal's.
@@ -60,8 +86,10 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         sounds: content.sounds(),
         textures: content.files_of(ContentKind::Image),
         videos: content.files_of(ContentKind::Video),
-        cameras: Vec::new(),
+        models: content.files_of(ContentKind::Model),
+        ..default()
     };
+    let in_browser = content.selected().map(str::to_owned);
     let mut cameras = world.query::<(&Name, &LevelObject)>();
     files.cameras = cameras
         .iter(world)
@@ -70,6 +98,10 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         .collect();
     files.cameras.sort();
     files.cameras.dedup();
+    // Thumbnails are drawn while the world is only read.
+    let mut thumbs = world.remove_resource::<Thumbnails>();
+    let pictures = thumbs.as_mut().zip(world.get_resource::<Assets<Image>>());
+    files.library = Library::new(in_browser, pictures);
 
     let main = alive.last().copied();
     let before = main.and_then(|e| world.get_entity(e).ok()).and_then(object_data);
@@ -106,16 +138,17 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             let mut panel = Panel { ui, find: find.trim().to_lowercase(), files: &files, shown: 0 };
             in_proportion = panel.transform(object);
             panel.shape(object);
-            panel.material(object);
+            panel.model(object, &mut commands);
+            panel.material(object, &mut commands);
             panel.light(object);
             panel.sound(object, entity, &mut commands);
             panel.sound_zone(object);
-            panel.tv(object);
+            panel.tv(object, &mut commands);
             panel.camera(object);
             panel.placed_widget(object);
-            panel.sky(object);
+            panel.sky(object, &mut commands);
             panel.clouds(object);
-            panel.particles(object);
+            panel.particles(object, &mut commands);
             panel.physics(object, &mut commands);
             panel.collision_volume(object);
             panel.rendering(object);
@@ -128,6 +161,10 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         });
     };
     draw(ui);
+    drop(files);
+    if let Some(thumbs) = thumbs {
+        world.insert_resource(thumbs);
+    }
 
     queue.apply(world);
     world.resource_mut::<EditorState>().details_search = find;
@@ -149,10 +186,22 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     set_object(world, entity, &after);
 }
 
+/// Sets an object to `data`; a model given another file is built again (its
+/// undo steps and place in the Outliner kept) and stays selected.
 fn set_object(world: &mut World, entity: Entity, data: &LevelObjectData) {
-    if !apply_object(world, entity, data) {
-        world.resource_mut::<EditorState>().toasts.fail(format!("{} can't change that way", data.name));
+    if apply_object(world, entity, data) {
+        return;
     }
+    let models = matches!(
+        (world.get::<LevelObject>(entity).map(|o| &o.0), &data.kind),
+        (Some(ObjectKind::Model { .. }), ObjectKind::Model { .. })
+    );
+    if !models {
+        world.resource_mut::<EditorState>().toasts.fail(format!("{} can't change that way", data.name));
+        return;
+    }
+    let new = rebuild_object(world, entity, data);
+    world.resource_mut::<EditorState>().selected.add([new]);
 }
 
 fn header(ui: &mut egui::Ui, object: &mut LevelObjectData, count: usize) {
@@ -202,7 +251,7 @@ pub(crate) fn field<T: Clone + PartialEq + Serialize + DeserializeOwned>(
             label.on_hover_text(hint);
         }
     };
-    field_row(ui, label, name, value, Some(default), widget);
+    field_row(ui, label, hint, name, value, Some(default), widget);
 }
 
 /// [`field`] with its own name cell (Scale's lock); `label` is its name in the
@@ -217,14 +266,16 @@ fn field_with<T: Clone + PartialEq + Serialize + DeserializeOwned>(
     default: &T,
     widget: impl FnOnce(&mut egui::Ui, &mut T),
 ) -> bool {
-    field_row(ui, label, name, value, Some(default), widget)
+    field_row(ui, label, "", name, value, Some(default), widget)
 }
 
 /// [`field_with`], where a value may have no default (a shape's kind): then no
-/// reset arrow, and Reset to Default greyed out in the menu.
+/// reset arrow, and Reset to Default greyed out in the menu. `hint` is the
+/// name's tooltip, also where the name drags its number (`number_field`).
 pub(crate) fn field_row<T: Clone + PartialEq + Serialize + DeserializeOwned>(
     ui: &mut egui::Ui,
     label: &str,
+    hint: &str,
     name: impl FnOnce(&mut egui::Ui),
     value: &mut T,
     default: Option<&T>,
@@ -233,7 +284,7 @@ pub(crate) fn field_row<T: Clone + PartialEq + Serialize + DeserializeOwned>(
     let name = ui.horizontal(name).response;
     let before = value.clone();
     // Its name drags its number, if it has one (`number_field`).
-    let shown = number_field::with_name_drag(ui, &name, label, |ui| ui.horizontal(|ui| {
+    let shown = number_field::with_name_drag(ui, &name, label, hint, |ui| ui.horizontal(|ui| {
         widget(ui, value);
         // The widget greys itself out where it can't be changed. A grid shown for
         // the first time is drawn greyed and unseen once, to be measured: a Paste All
@@ -495,19 +546,19 @@ fn mobility_row(ui: &mut egui::Ui, object: &mut LevelObjectData) {
     }
 }
 
-/// Chooses a file; `None` is nothing or the object's own.
-fn file_picker(ui: &mut egui::Ui, id: &str, none: &str, chosen: &mut Option<String>, files: &[String]) {
-    let short = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
+/// Chooses one of `names` (other objects; `None` is none). Object pickers with
+/// an eyedropper are roadmap item 19 part 5.
+fn name_picker(ui: &mut egui::Ui, id: &str, none: &str, chosen: &mut Option<String>, names: &[String]) {
     let text = match chosen.as_deref() {
         None => egui::RichText::new(none),
-        Some(BUILTIN_CHECKER) => egui::RichText::new("Checker"),
-        Some(path) if files.iter().any(|f| f == path) => egui::RichText::new(short(path)),
-        Some(path) => egui::RichText::new(short(path)).color(egui::Color32::from_rgb(230, 120, 90)),
+        Some(name) if names.iter().any(|n| n == name) => egui::RichText::new(name),
+        Some(name) => egui::RichText::new(name).color(egui::Color32::from_rgb(230, 120, 90)),
     };
-    egui::ComboBox::from_id_salt(id).selected_text(text).width(150.0).height(340.0).show_ui(ui, |ui| {
+    let width = (ui.available_width() - 22.0).clamp(80.0, 220.0);
+    egui::ComboBox::from_id_salt(id).selected_text(text).width(width).truncate().height(340.0).show_ui(ui, |ui| {
         ui.selectable_value(chosen, None, none);
-        for path in files {
-            ui.selectable_value(chosen, Some(path.clone()), short(path)).on_hover_text(path);
+        for name in names {
+            ui.selectable_value(chosen, Some(name.clone()), name);
         }
     });
 }
@@ -523,17 +574,17 @@ const STUFF: [(&str, f32, f32, f32); 6] = [
     ("Ice", 0.03, 0.05, 900.0),
 ];
 
-struct Panel<'a> {
+struct Panel<'a, 'w> {
     ui: &'a mut egui::Ui,
     /// Only sections with this in their name or words, lowercase.
     find: String,
-    files: &'a Files,
+    files: &'a Files<'w>,
     shown: usize,
 }
 
-impl Panel<'_> {
+impl Panel<'_, '_> {
     /// `words`: what else the section can be found by.
-    fn section(&mut self, title: &str, words: &str, add: impl FnOnce(&mut egui::Ui, &Files)) {
+    fn section(&mut self, title: &str, words: &str, add: impl FnOnce(&mut egui::Ui, &Files<'_>)) {
         if !self.find.is_empty() && !title.to_lowercase().contains(&self.find) && !words.contains(&self.find) {
             return;
         }
@@ -568,7 +619,7 @@ impl Panel<'_> {
             grid(ui, "shape", |ui| {
                 // Its kind by name ("Sphere"), so a pasted name changes it.
                 let mut kind = shape_name(shape).to_owned();
-                field_row(ui, "Shape", |ui| drop(ui.label("Shape")), &mut kind, None, |ui, kind| {
+                field_row(ui, "Shape", "", |ui| drop(ui.label("Shape")), &mut kind, None, |ui, kind| {
                     egui::ComboBox::from_id_salt("shape_kind").selected_text(kind.as_str()).show_ui(ui, |ui| {
                         for new in shapes() {
                             ui.selectable_value(kind, shape_name(&new).to_owned(), shape_name(&new));
@@ -640,7 +691,29 @@ impl Panel<'_> {
         });
     }
 
-    fn material(&mut self, object: &mut LevelObjectData) {
+    /// A placed model's file, as Unreal's Static Mesh section of a Static Mesh
+    /// Actor; another file rebuilds the object ([`set_object`]).
+    fn model(&mut self, object: &mut LevelObjectData, commands: &mut Commands) {
+        let ObjectKind::Model { path, autoplay, .. } = &mut object.kind else { return };
+        self.section("Model", "mesh static mesh file glb gltf", |ui, files| {
+            grid(ui, "model", |ui| {
+                let mut chosen = Some(path.clone());
+                // No default: a model always has a file.
+                let hint = "The .glb file it shows";
+                field_row(ui, "Model", hint, |ui| drop(ui.label("Model").on_hover_text(hint)), &mut chosen, None, |ui, v| {
+                    files.picker(ui, "model", v, ContentKind::Model, "None", commands);
+                });
+                // A model is never of none (its picker has no Clear).
+                if let Some(new) = chosen.filter(|new| new != path) {
+                    *path = new;
+                    // The clips are the old file's.
+                    *autoplay = None;
+                }
+            });
+        });
+    }
+
+    fn material(&mut self, object: &mut LevelObjectData, commands: &mut Commands) {
         let look = &mut object.look;
         let normal = Look::default();
         // A shape has its own colour and texture; a model gets another one.
@@ -662,7 +735,7 @@ impl Panel<'_> {
                     color[3] = 1.0 - see_through.clamp(0.0, 100.0) / 100.0;
                 }
                 field(ui, "Texture", "Images in assets/. You can also drag one from the Content Browser onto the object", texture, &None, |ui, t| {
-                    file_picker(ui, "texture", none, t, &files.textures);
+                    files.picker(ui, "texture", t, ContentKind::Image, none, commands);
                 });
                 field(ui, "Tiling", "How often the texture repeats", &mut look.tiling, &normal.tiling, |ui, t| {
                     xyz(ui, t, 0.02, 0.01..=200.0, "");
@@ -733,7 +806,7 @@ impl Panel<'_> {
     fn sound(&mut self, object: &mut LevelObjectData, entity: Entity, commands: &mut Commands) {
         let ObjectKind::Sound(source) = &mut object.kind else { return };
         self.section("Sound", "volume pitch loop attenuation fade group", |ui, files| {
-            sound_settings(ui, source, &files.sounds, entity, commands);
+            sound_settings(ui, source, &files.sounds, &files.library, entity, commands);
         });
     }
 
@@ -761,16 +834,16 @@ impl Panel<'_> {
         });
     }
 
-    fn tv(&mut self, object: &mut LevelObjectData) {
+    fn tv(&mut self, object: &mut LevelObjectData, commands: &mut Commands) {
         let ObjectKind::Tv { video, camera } = &mut object.kind else { return };
         self.section("TV", "video screen monitor security camera feed", |ui, files| {
             grid(ui, "tv", |ui| {
                 field(ui, "Camera", "Shows what this Camera object sees, instead of a video", camera, &None, |ui, v| {
-                    file_picker(ui, "tv_camera", "None, play the video", v, &files.cameras);
+                    name_picker(ui, "tv_camera", "None, play the video", v, &files.cameras);
                 });
                 if camera.is_none() {
                     field(ui, "Video", "Files in assets/", video, &None, |ui, v| {
-                        file_picker(ui, "video", "Test pattern", v, &files.videos);
+                        files.picker(ui, "video", v, ContentKind::Video, "Test pattern", commands);
                     });
                 }
             });
@@ -830,7 +903,7 @@ impl Panel<'_> {
         });
     }
 
-    fn sky(&mut self, object: &mut LevelObjectData) {
+    fn sky(&mut self, object: &mut LevelObjectData, commands: &mut Commands) {
         let ObjectKind::Sky(sky) = &mut object.kind else { return };
         let words = "colour color horizon stars moon sun lightning haze fog picture texture skybox";
         self.section("Sky", words, |ui, files| {
@@ -843,7 +916,7 @@ impl Panel<'_> {
                 field(ui, "Horizon", "", &mut sky.horizon, &normal.horizon, |ui, c| rgb(ui, c));
                 field(ui, "Below", "", &mut sky.ground, &normal.ground, |ui, c| rgb(ui, c));
                 field(ui, "Picture", "A panorama, twice as wide as high, instead of the colours", &mut sky.texture, &None, |ui, t| {
-                    file_picker(ui, "sky_picture", "None", t, &files.textures);
+                    files.picker(ui, "sky_picture", t, ContentKind::Image, "None", commands);
                 });
                 field(ui, "Turns", "The picture, in degrees per second", &mut sky.turn_speed, &0.0, |ui, v| {
                     ui.add(number(ui, v, 0.02, -90.0..=90.0, "°/s"));
@@ -907,7 +980,7 @@ impl Panel<'_> {
         });
     }
 
-    fn particles(&mut self, object: &mut LevelObjectData) {
+    fn particles(&mut self, object: &mut LevelObjectData, commands: &mut Commands) {
         let ObjectKind::Particles(p) = &mut object.kind else { return };
         let words = "rate life area speed spread gravity wind size colour color texture glow smoke fire rain dust sparks snow mist";
         self.section("Particles", words, |ui, files| {
@@ -945,7 +1018,7 @@ impl Panel<'_> {
                 field(ui, "First colour", "", &mut p.color, &normal.color, rgba);
                 field(ui, "Last colour", "", &mut p.end_color, &normal.end_color, rgba);
                 field(ui, "Picture", "", &mut p.texture, &None, |ui, t| {
-                    file_picker(ui, "particle_picture", "Soft dot", t, &files.textures);
+                    files.picker(ui, "particle_picture", t, ContentKind::Image, "Soft dot", commands);
                 });
                 field(ui, "Streaks", "Stretched along their way, for rain", &mut p.streak, &normal.streak, |ui, v| {
                     ui.add(number(ui, v, 0.002, 0.0..=1.0, " s"));
@@ -1000,7 +1073,7 @@ impl Panel<'_> {
                 let hint = "Fills in friction, bounciness and weight";
                 // Chosen again, it fills in the weight again.
                 let mut picked = false;
-                field_row(ui, "Made of", |ui| drop(ui.label("Made of").on_hover_text(hint)), &mut stuff, None, |ui, stuff| {
+                field_row(ui, "Made of", hint, |ui| drop(ui.label("Made of").on_hover_text(hint)), &mut stuff, None, |ui, stuff| {
                     let shown = if stuff.is_empty() { "Choose…" } else { stuff.as_str() };
                     egui::ComboBox::from_id_salt("stuff").selected_text(shown.to_owned()).show_ui(ui, |ui| {
                         for (name, ..) in STUFF {
@@ -1060,7 +1133,7 @@ impl Panel<'_> {
                     ui.checkbox(v, "for fast things");
                 });
                 field(ui, "Hit sound", "Louder the harder it hits", &mut prop.hit_sound, &String::new(), |ui, v| {
-                    sound_picker(ui, "hit", v, &files.sounds, commands);
+                    files.sound_picker(ui, "hit", v, commands);
                 });
             });
             footsteps(ui, object, files, commands);
@@ -1208,7 +1281,7 @@ impl Panel<'_> {
 
     fn class(&mut self, object: &mut LevelObjectData, classes: &ActorRegistry, commands: &mut Commands) {
         self.section("Actor class", "game code behaviour door zone event", |ui, files| {
-            actor_settings(ui, classes, &mut object.actor, &files.sounds, commands);
+            actor_settings(ui, classes, &mut object.actor, files, commands);
         });
     }
 
@@ -1257,7 +1330,7 @@ impl Panel<'_> {
 fn footsteps(ui: &mut egui::Ui, object: &mut LevelObjectData, files: &Files, commands: &mut Commands) {
     grid(ui, "footsteps", |ui| {
         field(ui, "Footsteps", "The sound of walking on it", &mut object.footsteps, &String::new(), |ui, v| {
-            sound_picker(ui, "footsteps", v, &files.sounds, commands);
+            files.sound_picker(ui, "footsteps", v, commands);
         });
     });
 }
@@ -1493,6 +1566,12 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
             copy!(v v0 v1, c c0 c1)
         }
         (Camera(to), Camera(before), Camera(after)) => copy_changes!(to, before, after, fov width far vhs),
+        (Model { path: p, autoplay: a, .. }, Model { path: p0, .. }, Model { path: p1, autoplay: a1, .. }) => {
+            if p0 != p1 {
+                p.clone_from(p1);
+                a.clone_from(a1);
+            }
+        }
         _ => {}
     }
 }
@@ -1552,7 +1631,7 @@ fn actor_settings(
     ui: &mut egui::Ui,
     classes: &ActorRegistry,
     actor: &mut Option<ActorData>,
-    sounds: &[String],
+    files: &Files,
     commands: &mut Commands,
 ) {
     // The class by name, so a pasted name changes it.
@@ -1590,10 +1669,11 @@ fn actor_settings(
             let shown_name = name.replace('_', " ");
             let label = ui.label(&shown_name);
             // Its name drags a number, as on every row (`number_field`).
-            let changed = number_field::with_name_drag(ui, &label, &shown_name, |ui| match &mut value {
+            // No tooltip until fields have their C++ comments (item 19 part 8).
+            let changed = number_field::with_name_drag(ui, &label, &shown_name, "", |ui| match &mut value {
                 Value::Bool(b) => ui.checkbox(b, "").changed(),
                 Value::String(text) if name.contains("sound") => {
-                    sound_picker(ui, name, text, sounds, commands)
+                    files.sound_picker(ui, name, text, commands)
                 }
                 Value::String(text) => {
                     ui.add(egui::TextEdit::singleline(text).desired_width(130.0)).changed()
@@ -1683,7 +1763,7 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color) {
 /// A row of World Settings whose name drags its number, as in Details.
 fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui)) {
     let name = ui.label(label);
-    number_field::with_name_drag(ui, &name, label, widget);
+    number_field::with_name_drag(ui, &name, label, "", widget);
     ui.end_row();
 }
 
@@ -1888,7 +1968,7 @@ mod tests {
         clipboard: &str,
         events: Vec<egui::Event>,
     ) -> (Option<String>, Vec<(String, egui::Pos2)>) {
-        let files = Files { sounds: vec![], textures: vec![], videos: vec![], cameras: vec![] };
+        let files = Files::default();
         let mut failed = None;
         let input = egui::RawInput { events, ..Default::default() };
         let output = ctx.run(input, |ctx| {
@@ -1923,15 +2003,27 @@ mod tests {
         events: Vec<egui::Event>,
         draw: impl Fn(&mut Panel, &mut Commands),
     ) -> (Vec<String>, Option<String>, Vec<(String, egui::Pos2)>) {
-        let files = Files { sounds: vec![], textures: vec![], videos: vec![], cameras: vec![] };
+        let input = egui::RawInput { events, ..Default::default() };
+        let (copied, failed, texts) = panel_frame_input(ctx, clipboard, input, &Files::default(), draw);
+        (copied, failed, texts.into_iter().map(|(text, rect)| (text, rect.center())).collect())
+    }
+
+    /// [`panel_frame_with`] with this input and these files; gives where each
+    /// text was drawn as its whole rectangle.
+    fn panel_frame_input(
+        ctx: &egui::Context,
+        clipboard: &str,
+        input: egui::RawInput,
+        files: &Files,
+        draw: impl Fn(&mut Panel, &mut Commands),
+    ) -> (Vec<String>, Option<String>, Vec<(String, egui::Rect)>) {
         let (world, mut queue) = (World::new(), CommandQueue::default());
         let mut commands = Commands::new(&mut queue, &world);
         let mut failed = None;
-        let input = egui::RawInput { events, ..Default::default() };
         let output = ctx.run(input, |ctx| {
             property_menu::start_frame(ctx, || Some(clipboard.to_owned()));
             egui::CentralPanel::default().show(ctx, |ui| {
-                draw(&mut Panel { ui, find: String::new(), files: &files, shown: 0 }, &mut commands);
+                draw(&mut Panel { ui, find: String::new(), files, shown: 0 }, &mut commands);
             });
             failed = property_menu::end_frame(ctx);
         });
@@ -1943,7 +2035,7 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0)),
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), egui::Rect::from_min_size(t.pos, t.galley.size()))),
                 _ => None,
             })
             .collect();
@@ -1956,6 +2048,213 @@ mod tests {
         panel_frame(ctx, "", &draw);
         property_menu::choose_in_open_menu(ctx, action);
         panel_frame(ctx, clipboard, &draw)
+    }
+
+    /// Clicks at `at` over three frames of `draw` (moved, pressed, released),
+    /// `clipboard` being what a paste reads; gives what was copied and the
+    /// toast of what couldn't be pasted, if any.
+    fn click_in_panel(ctx: &egui::Context, files: &Files, clipboard: &str, at: egui::Pos2, draw: impl Fn(&mut Panel, &mut Commands)) -> (Vec<String>, Option<String>) {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: default() };
+        let (mut copied, mut failed) = (Vec::new(), None);
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            let (copy, fail, _) = panel_frame_input(ctx, clipboard, egui::RawInput { events, ..default() }, files, &draw);
+            copied.extend(copy);
+            failed = failed.or(fail);
+        }
+        (copied, failed)
+    }
+
+    #[test]
+    fn an_asset_pickers_copy_and_paste_are_its_rows() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let files = Files { textures: vec!["Textures/wood.png".into(), "Textures/sky.png".into()], ..default() };
+        let mut crate_ = cube();
+        if let ObjectKind::Primitive { texture, .. } = &mut crate_.kind {
+            *texture = Some("Textures/wood.png".into());
+        }
+        let object = RefCell::new(crate_);
+        let material = |panel: &mut Panel, commands: &mut Commands| panel.material(&mut object.borrow_mut(), commands);
+        let texture = |object: &LevelObjectData| match &object.kind {
+            ObjectKind::Primitive { texture, .. } => texture.clone(),
+            _ => None,
+        };
+        let open = |clipboard: &str| {
+            crate::asset_picker::open_picker_of(&ctx, "texture");
+            panel_frame_input(&ctx, clipboard, default(), &files, material);
+            panel_frame_input(&ctx, clipboard, default(), &files, material).2
+        };
+        let find = |texts: &[(String, egui::Rect)], text: &str| {
+            texts.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text} in {texts:?}")).1.center()
+        };
+        // Copy in its dropdown copies the row's value, as the row's right-click menu.
+        let texts = open("");
+        let (copied, _) = click_in_panel(&ctx, &files, "", find(&texts, "Copy"), material);
+        assert_eq!(copied, ["Some(\"Textures/wood.png\")"]);
+        // Paste takes a path from the clipboard, as the row's Paste.
+        let texts = open("");
+        click_in_panel(&ctx, &files, "Textures/sky.png", find(&texts, "Paste"), material);
+        assert_eq!(texture(&object.borrow()).as_deref(), Some("Textures/sky.png"));
+    }
+
+    #[test]
+    fn a_model_takes_only_a_model_and_has_no_clear() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let files = Files { models: vec!["Meshes/sofa.glb".into(), "Meshes/chair.glb".into()], ..default() };
+        let kind = |path: &str| ObjectKind::Model { path: path.into(), animated: false, autoplay: None };
+        let object = RefCell::new(LevelObjectData::new("Sofa", Transform::default(), kind("Meshes/sofa.glb")));
+        let model = |panel: &mut Panel, commands: &mut Commands| panel.model(&mut object.borrow_mut(), commands);
+        let open = || {
+            crate::asset_picker::open_picker_of(&ctx, "model");
+            panel_frame_input(&ctx, "", default(), &files, model);
+            panel_frame_input(&ctx, "", default(), &files, model).2
+        };
+        let find = |texts: &[(String, egui::Rect)], text: &str| {
+            texts.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text} in {texts:?}")).1.center()
+        };
+        // A texture isn't a model: the usual toast, nothing changes.
+        let texts = open();
+        let (_, failed) = click_in_panel(&ctx, &files, "Textures/wood.png", find(&texts, "Paste"), model);
+        assert_eq!(failed.as_deref(), Some("Can't paste \"Textures/wood.png\" into Model"));
+        assert_eq!(object.borrow().kind, kind("Meshes/sofa.glb"));
+        // Nor nothing: a model always has a file.
+        let texts = open();
+        let (_, failed) = click_in_panel(&ctx, &files, "None", find(&texts, "Paste"), model);
+        assert!(failed.is_some());
+        assert_eq!(object.borrow().kind, kind("Meshes/sofa.glb"));
+        // Clear is greyed out.
+        let texts = open();
+        click_in_panel(&ctx, &files, "", find(&texts, "Clear"), model);
+        assert_eq!(object.borrow().kind, kind("Meshes/sofa.glb"));
+        // Another model is taken.
+        let texts = open();
+        let (_, failed) = click_in_panel(&ctx, &files, "Meshes/chair.glb", find(&texts, "Paste"), model);
+        assert_eq!(failed, None);
+        assert_eq!(object.borrow().kind, kind("Meshes/chair.glb"));
+    }
+
+    /// Chooses `action` in the right-click menu of the row (or the section,
+    /// `section`) called `name` with these files, then draws the frame that does
+    /// it; gives what was copied and the "Can't paste" toast, if any.
+    fn on_menu(
+        ctx: &egui::Context,
+        files: &Files,
+        (name, section): (&str, bool),
+        action: property_menu::Action,
+        clipboard: &str,
+        draw: impl Fn(&mut Panel, &mut Commands),
+    ) -> (Vec<String>, Option<String>) {
+        if section {
+            property_menu::open_section_menu_of(ctx, name);
+        } else {
+            property_menu::open_menu_of(ctx, name);
+        }
+        panel_frame_input(ctx, "", default(), files, &draw);
+        property_menu::choose_in_open_menu(ctx, action);
+        let (copied, failed, _) = panel_frame_input(ctx, clipboard, default(), files, &draw);
+        (copied, failed)
+    }
+
+    #[test]
+    fn sound_rows_paste_into_each_other() {
+        use property_menu::Action::{Copy, CopyAll, Paste, PasteAll};
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let files = Files { sounds: vec!["Sounds/a.ogg".into(), "Sounds/b.ogg".into()], ..default() };
+        let mut barrel = cube();
+        barrel.physics = Some(PhysicsProp { hit_sound: "Sounds/a.ogg".into(), ..default() });
+        let object = RefCell::new(barrel);
+        let physics = |panel: &mut Panel, commands: &mut Commands| panel.physics(&mut object.borrow_mut(), commands);
+        // A sound row copied ("Sounds/a.ogg", quoted) and pasted into another.
+        let (copied, _) = on_menu(&ctx, &files, ("Hit sound", false), Copy, "", physics);
+        assert_eq!(copied, ["\"Sounds/a.ogg\""]);
+        let (_, failed) = on_menu(&ctx, &files, ("Footsteps", false), Paste, &copied[0], physics);
+        assert_eq!((failed, object.borrow().footsteps.as_str()), (None, "Sounds/a.ogg"));
+        // A sound row of none ("") clears one.
+        let (_, failed) = on_menu(&ctx, &files, ("Hit sound", false), Paste, "\"\"", physics);
+        assert_eq!((failed, object.borrow().physics.as_ref().unwrap().hit_sound.as_str()), (None, ""));
+        // Copy All of a section with no footsteps, pasted into one with some.
+        let source = RefCell::new(cube());
+        let source_physics = |panel: &mut Panel, commands: &mut Commands| panel.physics(&mut source.borrow_mut(), commands);
+        let (copied, _) = on_menu(&ctx, &files, ("Physics", true), CopyAll, "", source_physics);
+        assert!(copied[0].contains("Footsteps=\"\""), "{copied:?}");
+        object.borrow_mut().footsteps = "Sounds/b.ogg".into();
+        let (_, failed) = on_menu(&ctx, &files, ("Physics", true), PasteAll, &copied[0], physics);
+        assert_eq!(failed, None);
+        assert_eq!(object.borrow().footsteps, "");
+        assert!(object.borrow().physics.is_none(), "Simulate physics=false");
+        // A sound that isn't in assets/ is refused.
+        let (_, failed) = on_menu(&ctx, &files, ("Footsteps", false), Paste, "\"Sounds/gone.ogg\"", physics);
+        assert!(failed.is_some());
+        assert_eq!(object.borrow().footsteps, "");
+    }
+
+    #[test]
+    fn a_checker_texture_pastes_into_another_texture() {
+        use property_menu::Action::{Copy, Paste};
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let files = Files { textures: vec!["Textures/wood.png".into()], ..default() };
+        let texture_of = |object: &mut LevelObjectData| match &mut object.kind {
+            ObjectKind::Primitive { texture, .. } => texture.clone(),
+            _ => None,
+        };
+        let mut checked = cube();
+        if let ObjectKind::Primitive { texture, .. } = &mut checked.kind {
+            *texture = Some(ps2_engine::level::BUILTIN_CHECKER.into());
+        }
+        let from = RefCell::new(checked);
+        let to = RefCell::new(cube());
+        let from_material = |panel: &mut Panel, commands: &mut Commands| panel.material(&mut from.borrow_mut(), commands);
+        let to_material = |panel: &mut Panel, commands: &mut Commands| panel.material(&mut to.borrow_mut(), commands);
+        let (copied, _) = on_menu(&ctx, &files, ("Texture", false), Copy, "", from_material);
+        let (_, failed) = on_menu(&ctx, &files, ("Texture", false), Paste, &copied[0], to_material);
+        assert_eq!(failed, None);
+        assert_eq!(texture_of(&mut to.borrow_mut()).as_deref(), Some(ps2_engine::level::BUILTIN_CHECKER));
+    }
+
+    #[test]
+    fn the_sound_rows_picker_fits_the_panel() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let long = "Sounds/Ambience/Some/Deep/Folder/a_long_recording_of_footsteps_walking_about_upstairs.ogg";
+        let files = Files { sounds: vec![long.into()], ..default() };
+        let source = SoundSource { sound: long.into(), ..default() };
+        let hum = RefCell::new(LevelObjectData::new("Hum", Transform::default(), ObjectKind::Sound(source)));
+        let sound = |panel: &mut Panel, commands: &mut Commands| panel.sound(&mut hum.borrow_mut(), Entity::PLACEHOLDER, commands);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 900.0));
+        let input = || egui::RawInput { screen_rect: Some(screen), ..default() };
+        panel_frame_input(&ctx, "", input(), &files, sound);
+        let (_, _, texts) = panel_frame_input(&ctx, "", input(), &files, sound);
+        let name = texts.iter().find(|(t, _)| t.starts_with("a_long_recording")).unwrap_or_else(|| panic!("{texts:?}")).1;
+        assert!(name.right() < 360.0 - 20.0, "{name:?}");
+    }
+
+    #[test]
+    fn a_model_given_another_file_is_rebuilt_and_stays_selected() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Scene>();
+        let world = app.world_mut();
+        world.init_resource::<EditorState>();
+        let model = |path: &str| ObjectKind::Model { path: path.into(), animated: false, autoplay: None };
+        let sofa = spawn_object(world, &LevelObjectData::new("Sofa", Transform::default(), model("Meshes/sofa.glb")));
+        let order = *world.get::<ListOrder>(sofa).unwrap();
+        world.resource_mut::<EditorState>().selected.set([sofa]);
+        let mut data = object_data(world.entity(sofa)).unwrap();
+        data.kind = model("Meshes/chair.glb");
+        set_object(world, sofa, &data);
+        assert!(world.get_entity(sofa).is_err(), "built again");
+        let main = world.resource::<EditorState>().selected.main().unwrap();
+        assert_eq!(object_data(world.entity(main)).map(|d| d.kind), Some(model("Meshes/chair.glb")));
+        assert_eq!(world.get::<ListOrder>(main), Some(&order), "its place in the Outliner kept");
+        assert!(world.resource::<EditorState>().toasts.is_empty(), "no \"can't change that way\"");
     }
 
     #[test]
@@ -2117,7 +2416,7 @@ mod tests {
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             property_menu::start_frame(ctx, || None);
             egui::CentralPanel::default().show(ctx, |ui| {
-                let files = Files { sounds: vec![], textures: vec![], videos: vec![], cameras: vec![] };
+                let files = Files::default();
                 Panel { ui, find: String::new(), files: &files, shown: 0 }.transform(&mut first);
             });
             property_menu::end_frame(ctx);
@@ -2221,6 +2520,23 @@ mod tests {
         copy_changes_to(&mut other, &before, &after, false);
         assert_eq!(other.transform.translation, [5.0, 4.0, 0.0]);
         assert_eq!(other.kind, cube().kind);
+    }
+
+    #[test]
+    fn models_of_others_take_the_new_file() {
+        let model = |path: &str, autoplay: Option<&str>| ObjectKind::Model { path: path.into(), animated: true, autoplay: autoplay.map(Into::into) };
+        let before = LevelObjectData::new("A", Transform::default(), model("a.glb", Some("Walk")));
+        let mut after = before.clone();
+        after.kind = model("b.glb", None);
+        let mut other = LevelObjectData::new("C", Transform::default(), model("c.glb", Some("Run")));
+        copy_changes_to(&mut other, &before, &after, false);
+        assert_eq!(other.kind, model("b.glb", None), "the file, and no clip of the old one");
+        // Another setting edited: its own file stays.
+        let mut other = LevelObjectData::new("C", Transform::default(), model("c.glb", Some("Run")));
+        let mut moved = before.clone();
+        moved.transform.translation[0] = 1.0;
+        copy_changes_to(&mut other, &before, &moved, false);
+        assert_eq!(other.kind, model("c.glb", Some("Run")));
     }
 
     #[test]

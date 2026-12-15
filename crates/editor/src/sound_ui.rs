@@ -9,7 +9,14 @@ use ps2_engine::{
     sound::{self, Voice},
 };
 
-use crate::{details::field, gizmo::LightShapes, number_field::{number, slider}, theme::icons, ui::EditorState};
+use crate::{
+    asset_picker::{asset_picker_text, Choice, Library},
+    content::ContentKind,
+    details::field,
+    gizmo::LightShapes,
+    number_field::{number, slider},
+    ui::EditorState,
+};
 
 /// Plays a sound in the editor, instead of the one playing now.
 pub fn listen(commands: &mut Commands, sound: SoundSource, place: SoundPlace) {
@@ -31,45 +38,18 @@ pub fn listen_to_file(commands: &mut Commands, path: &str) {
     listen(commands, sound, SoundPlace::Everywhere);
 }
 
-/// Chooses a sound file or folder out of `sounds`, with a button to hear it.
-/// Returns true if it changed.
+/// Chooses a sound file or folder out of `sounds` with an asset picker
+/// (`asset_picker`), whose thumbnail plays it. Returns true if it changed.
 pub fn sound_picker(
     ui: &mut egui::Ui,
     id: &str,
     sound: &mut String,
     sounds: &[String],
+    library: &Library,
     commands: &mut Commands,
 ) -> bool {
-    let before = sound.clone();
-    ui.horizontal(|ui| {
-        let show = |path: &str| {
-            let short = path.strip_prefix("Sounds/").unwrap_or(path).to_owned();
-            if sound::is_sound_file(path) { short } else { format!("{}  {short}", icons::FOLDER) }
-        };
-        let text = if sound.is_empty() { "None".to_owned() } else { show(sound) };
-        let missing = !sound.is_empty() && !sounds.contains(sound);
-        let text = egui::RichText::new(text);
-        let text = if missing { text.color(egui::Color32::from_rgb(230, 120, 90)) } else { text };
-        egui::ComboBox::from_id_salt(("sound", id))
-            .selected_text(text)
-            .width(150.0)
-            .height(320.0)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(sound, String::new(), "None");
-                for path in sounds {
-                    let entry = ui.selectable_value(sound, path.clone(), show(path));
-                    if !sound::is_sound_file(path) {
-                        entry.on_hover_text("A random sound from this folder each time");
-                    }
-                }
-            })
-            .response
-            .on_hover_text("Files and folders in assets/. Add your own, then Refresh in the Content Browser");
-        if ui.add_enabled(!sound.is_empty(), egui::Button::new("▶")).on_hover_text("Listen").clicked() {
-            listen_to_file(commands, sound);
-        }
-    });
-    *sound != before
+    let choice = Choice { kind: ContentKind::Sound, none: "None", files: sounds, required: false };
+    asset_picker_text(ui, &format!("sound {id}"), sound, choice, library, commands)
 }
 
 /// The settings of a placed sound.
@@ -77,6 +57,7 @@ pub fn sound_settings(
     ui: &mut egui::Ui,
     source: &mut SoundSource,
     sounds: &[String],
+    library: &Library,
     entity: Entity,
     commands: &mut Commands,
 ) {
@@ -91,7 +72,7 @@ pub fn sound_settings(
     let normal = SoundSource::default();
     egui::Grid::new("sound_grid").num_columns(2).show(ui, |ui| {
         field(ui, "Sound", "", &mut source.sound, &normal.sound, |ui, v| {
-            sound_picker(ui, "placed", v, sounds, commands);
+            sound_picker(ui, "placed", v, sounds, library, commands);
         });
         percent_field(ui, "Volume", "", &mut source.volume, normal.volume, 2.0);
         field(ui, "Pitch", "And speed", &mut source.pitch, &normal.pitch, |ui, v| {

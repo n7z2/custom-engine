@@ -105,6 +105,41 @@ impl Thumbnails {
     }
 }
 
+/// Draws `picture` into `rect` (the dark square of a thumbnail): an image fitted
+/// in it, a sound's wave (with its seconds where there's room) or an icon of
+/// `icon_size`. The Content Browser's tiles and Details' asset pickers use it.
+pub fn paint(painter: &egui::Painter, rect: egui::Rect, picture: &Picture, icon_size: f32) {
+    match picture {
+        Picture::Image(texture, aspect) => {
+            let fit = egui::vec2(aspect.min(1.0), (1.0 / aspect).min(1.0)) * (rect.width() - 2.0);
+            let at = egui::Rect::from_center_size(rect.center() - egui::vec2(0.0, 1.0), fit);
+            let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+            painter.image(*texture, at, all, egui::Color32::WHITE);
+        }
+        Picture::Wave(peaks, seconds) => {
+            let margin = (rect.width() * 0.07).min(6.0);
+            let step = (rect.width() - margin * 2.0) / peaks.len().max(1) as f32;
+            let loudest = peaks.iter().copied().fold(0.01, f32::max);
+            for (i, peak) in peaks.iter().enumerate() {
+                let half = (peak / loudest * rect.height() * 0.3).max(0.5);
+                let x = rect.left() + margin + (i as f32 + 0.5) * step;
+                let y = egui::Rangef::new(rect.center().y - half, rect.center().y + half);
+                painter.vline(x, y, egui::Stroke::new((step * 0.6).max(1.0), theme::kind::SOUND));
+            }
+            if rect.width() >= 64.0 {
+                let text = if *seconds < 10.0 { format!("{seconds:.1} s") } else { format!("{seconds:.0} s") };
+                let at = rect.right_top() + egui::vec2(-5.0, 4.0);
+                let font = egui::FontId::proportional(10.5);
+                painter.text(at, egui::Align2::RIGHT_TOP, text, font, theme::TEXT_DIM);
+            }
+        }
+        Picture::Icon(icon, color) => {
+            let font = egui::FontId::proportional(icon_size);
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, icon, font, *color);
+        }
+    }
+}
+
 /// Only what can be seen, without doing anything.
 fn visible_parts(objects: &[LevelObjectData]) -> Vec<LevelObjectData> {
     objects

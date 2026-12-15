@@ -67,7 +67,7 @@ impl ContentKind {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Image => "Texture",
             Self::Level => "Level",
@@ -248,6 +248,12 @@ impl Content {
         self.selected = Some(path.to_owned());
         self.scroll_to_selected = true;
         self.scanned = false;
+    }
+
+    /// The file or folder chosen in it last, as Unreal's selected asset (Details'
+    /// "Use Selected Asset from Content Browser").
+    pub fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
     }
 
     /// A window of its own is open (Rename, New folder, Delete Assets).
@@ -845,32 +851,7 @@ fn tile(
         let line = egui::Rect::from_min_max(top.left_bottom() - egui::vec2(0.0, 2.0), top.right_bottom());
         painter.rect_filled(line, 1.0, color);
     }
-    match picture {
-        Picture::Image(texture, aspect) => {
-            let fit = egui::vec2(aspect.min(1.0), (1.0 / aspect).min(1.0)) * (top.width() - 2.0);
-            let at = egui::Rect::from_center_size(top.center() - egui::vec2(0.0, 1.0), fit);
-            let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-            painter.image(texture, at, all, egui::Color32::WHITE);
-        }
-        Picture::Wave(peaks, seconds) => {
-            let step = (top.width() - 12.0) / peaks.len().max(1) as f32;
-            let loudest = peaks.iter().copied().fold(0.01, f32::max);
-            for (i, peak) in peaks.iter().enumerate() {
-                let half = (peak / loudest * top.height() * 0.3).max(0.5);
-                let x = top.left() + 6.0 + (i as f32 + 0.5) * step;
-                let y = egui::Rangef::new(top.center().y - half, top.center().y + half);
-                painter.vline(x, y, egui::Stroke::new((step * 0.6).max(1.0), theme::kind::SOUND));
-            }
-            let text = if seconds < 10.0 { format!("{seconds:.1} s") } else { format!("{seconds:.0} s") };
-            let at = top.right_top() + egui::vec2(-5.0, 4.0);
-            let font = egui::FontId::proportional(10.5);
-            painter.text(at, egui::Align2::RIGHT_TOP, text, font, theme::TEXT_DIM);
-        }
-        Picture::Icon(icon, color) => {
-            let font = egui::FontId::proportional(size * if kind.is_some() { 0.42 } else { 0.72 });
-            painter.text(top.center(), egui::Align2::CENTER_CENTER, icon, font, color);
-        }
-    }
+    crate::thumbs::paint(painter, top, &picture, size * if kind.is_some() { 0.42 } else { 0.72 });
     let font = egui::FontId::proportional(12.0);
     let galley = theme::fitted(ui, &name, font, theme::TEXT, size - 10.0, 2);
     let at = rect.left_top() + egui::vec2(6.0, size + 2.0);

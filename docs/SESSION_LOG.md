@@ -5,6 +5,78 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 67, Details: asset pickers, part 4 of 9 (roadmap item 19)
+
+**Done** (editor only; no engine, game-code, C++ or Apartment change)
+- New `crates/editor/src/asset_picker.rs`, Unreal's asset picker
+  (`SObjectPropertyEntryBox`): the asset's thumbnail (the Content Browser's;
+  a sound's plays when clicked), a dropdown cut short to fit its row with
+  **Current Asset** Copy / Paste / Clear and **Browse**: a search box (focused,
+  every word anywhere in the path), the assets of its kind with small thumbnails,
+  the current one in view, "N items"; under it **Use Selected Asset from Content
+  Browser** and **Browse to Asset in Content Browser**. Opens above when there's
+  no room below. Copy / Paste are the row's own (`property_menu::choose_for_this_row`).
+- `details.rs`: Material > Texture, Sky / Particles > Picture, TV > Video, Sound,
+  Hit sound, Footsteps and class sound fields through it (`Files::picker`,
+  `sound_ui::sound_picker`); new **Model** section (a placed model's file):
+  another file rebuilds the object (`history::rebuild_object`, undo steps and
+  Outliner place kept, stays selected), others selected take it too. TV > Camera
+  stays a plain list (object pickers: part 5), now cut short to fit.
+- After review: each thumbnail's id is its picker's own (a class's sound fields,
+  drawn in one grid, shared one: only the last reacted, a click fired all, and
+  debug builds painted id-clash warnings); Model's Clear is greyed out; a paste
+  into a picker's row takes only an asset of its kind ("Can't paste" otherwise,
+  `property_menu::only_paste_for_this_row`). Tests
+  `pickers_in_one_grid_each_answer_for_themselves`,
+  `a_model_takes_only_a_model_and_has_no_clear`. Second review: that check had
+  read a sound row's quoted text (`"Sounds/x.ogg"`, `""`) wrongly, refusing
+  sound-to-sound pastes and a Physics Paste All's `Footsteps=""`, and refused the
+  checker texture; now read as the row it came from (`pasted_path`). Tests
+  `sound_rows_paste_into_each_other`, `a_checker_texture_pastes_into_another_texture`,
+  `a_pasted_asset_is_read_whichever_row_it_came_from`. A picker's dropdown is at
+  least 140 px (a class's sound fields, in a three-column grid, were cut to
+  "Cl…"); `screenshots/item19p4-door-class.png`: the Door's three sound fields,
+  no id-clash warnings.
+- `thumbs::paint` shared by the Content Browser's tiles and the pickers;
+  `Content::selected`; screenshot flags `--details-picker` and `--hover X,Y`.
+- Review leftovers: the Sound row no longer runs past the panel; Shift drags
+  numbers ten times faster and Ctrl ten times slower (box and name), as Unreal's;
+  a draggable name had lost its tooltip (the drag area covered it): it shows it
+  again; EDITOR.md part 3 says plainly that name drag is a deliberate difference.
+- Tests (Windows `cargo.exe`): `asset_picker` (search, long name cut short, Use
+  Selected only of its kind, Browse to, dropdown list / search / choose / Clear),
+  `details` (`an_asset_pickers_copy_and_paste_are_its_rows`,
+  `the_sound_rows_picker_fits_the_panel`,
+  `a_model_given_another_file_is_rebuilt_and_stays_selected`,
+  `models_of_others_take_the_new_file`), `number_field`
+  (`shift_drags_ten_times_faster_and_ctrl_ten_times_slower`,
+  `a_draggable_names_tooltip_still_shows`).
+- Docs: EDITOR.md 4 (part 4 ticked, how Unreal does it, where we differ; part 3
+  wording), README (Details → assets, numbers), ROADMAP item 19 line.
+
+**Checked by eye**: `screenshots/item19p4-sofa.png` (Model section: sofa
+thumbnail, dropdown, the two buttons), `item19p4-model-dropdown.png` (opened
+above, search focused, sofa.glb highlighted in view, thumbnails, 56 items),
+`item19p4-wall-texture.png` and `item19p4-texture-dropdown.png` (Texture:
+wallpaper thumbnail, name cut with `…`), `item19p4-sound-rows.png` (Sound:
+Creaks, a folder, fits the panel), `item19p4-name-tooltip.png` (`--hover` on
+Friction's name: its tooltip shows). Next to Unreal 5.8's Details from memory.
+
+**Unverified**
+- By hand: clicking through the dropdown, typing in its search, Use Selected
+  and Browse to with the real mouse, a sound's thumbnail playing (no sound
+  checked), Shift / Ctrl drags with a real keyboard (egui events in the tests);
+  swapping a model's file and undoing it in the running editor (tested in code
+  only); TV > Video, Sky and Particles pickers not screenshotted (same code).
+  Unreal 5.8's exact picker layout (thumbnail size, button icons, menu
+  entries) from memory, not checked against 5.8. Not committed; `.claude/` left
+  alone.
+
+**Next**
+- Item 19 part 5: object pickers with an eyedropper (TV > Camera, class fields).
+
+---
+
 ## 2026-12-15: Session 66, Details: number fields as Unreal's spin boxes, part 3 of 9 (roadmap item 19)
 
 **Done** (editor only; no engine, game-code, C++ or Apartment change)

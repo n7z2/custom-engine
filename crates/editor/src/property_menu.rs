@@ -48,7 +48,17 @@ struct MenuState {
     pasted: usize,
     /// What couldn't be pasted, for a toast.
     failed: Option<String>,
+    /// Chosen by a widget of the row being drawn (an asset picker's Copy or
+    /// Paste), for [`row`] to take as its own.
+    for_this_row: Option<Action>,
+    /// What the row being drawn takes from a paste, by the pasted value's text
+    /// (an asset picker: assets of its kind only), for [`row`].
+    paste_check: Option<PasteCheck>,
 }
+
+/// Whether a value pasted into a row, as text, fits it.
+#[derive(Clone)]
+struct PasteCheck(std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>);
 
 const STATE: &str = "details property menu";
 
@@ -88,6 +98,25 @@ pub fn open_menu_of(ctx: &egui::Context, name: &str) {
 /// would (screenshots, `--details-section-menu`).
 pub fn open_section_menu_of(ctx: &egui::Context, title: &str) {
     with(ctx, |s| s.open_named = Some((title.to_owned(), true)));
+}
+
+/// Chooses `action` for the row being drawn, as its right-click menu would:
+/// for a widget inside a row (an asset picker's own Copy and Paste), done in the
+/// next frame by the row.
+pub fn choose_for_this_row(ctx: &egui::Context, action: Action) {
+    with(ctx, |s| s.for_this_row = Some(action));
+}
+
+/// Something is being pasted this frame (Paste on a row, or Paste All).
+pub fn is_pasting(ctx: &egui::Context) -> bool {
+    with(ctx, |s| matches!(s.doing, Some((_, Action::Paste | Action::PasteAll))))
+}
+
+/// The row being drawn only takes pasted values for which `fits` (given the
+/// value as text) is true; others are a "Can't paste" toast. For a widget
+/// inside a row (an asset picker), while [`is_pasting`].
+pub fn only_paste_for_this_row(ctx: &egui::Context, fits: impl Fn(&str) -> bool + Send + Sync + 'static) {
+    with(ctx, |s| s.paste_check = Some(PasteCheck(std::sync::Arc::new(fits))));
 }
 
 /// Says that `text` can't be pasted into `name` (a toast after the frame).
@@ -145,19 +174,34 @@ pub fn row<T: Serialize + DeserializeOwned + Clone + PartialEq>(
     let id = ui.id().with(("details row", name));
     let ctx = ui.ctx().clone();
     let text = value_text(value);
-    let (doing, clipboard, line) = with(&ctx, |s| {
+    let (doing, clipboard, line, check) = with(&ctx, |s| {
+        if let Some(action) = s.for_this_row.take() {
+            s.chosen = Some((id, action));
+        }
+        let check = s.paste_check.take();
         s.rows.push((name.to_owned(), text.clone()));
         let line = s.pasting.as_mut().filter(|_| editable).and_then(|lines| {
             let at = lines.iter().position(|(n, _)| n == name)?;
             Some(lines.remove(at).1)
         });
         let doing = s.doing.filter(|(on, _)| *on == id).map(|(_, action)| action);
-        (doing, s.clipboard.clone(), line)
+        (doing, s.clipboard.clone(), line, check)
     });
+    let fits = |text: &str| check.as_ref().is_none_or(|c| (c.0)(text));
     let mut new = None;
-    if let Some(pasted) = line.as_deref().and_then(value_from_text) {
-        with(&ctx, |s| s.pasted += 1);
-        new = Some(pasted);
+    if let Some(line) = line {
+        match value_from_text(&line) {
+            Some(pasted) if fits(&line) => {
+                with(&ctx, |s| s.pasted += 1);
+                new = Some(pasted);
+            }
+            // Counted as taken, so the section doesn't also say nothing fitted.
+            Some(_) => {
+                with(&ctx, |s| s.pasted += 1);
+                cannot_paste(&ctx, name, &line);
+            }
+            None => {}
+        }
     }
     match doing {
         Some(Action::Copy) => ctx.copy_text(text),
@@ -165,8 +209,8 @@ pub fn row<T: Serialize + DeserializeOwned + Clone + PartialEq>(
         Some(Action::Paste) if editable => {
             let clipboard = clipboard.unwrap_or_default();
             match value_from_text(&clipboard) {
-                Some(pasted) => new = Some(pasted),
-                None => cannot_paste(&ctx, name, &clipboard),
+                Some(pasted) if fits(&clipboard) => new = Some(pasted),
+                _ => cannot_paste(&ctx, name, &clipboard),
             }
         }
         Some(Action::Reset) if editable => new = default.cloned(),

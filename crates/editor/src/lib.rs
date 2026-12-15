@@ -15,6 +15,7 @@
 //! bar along the bottom (`status_bar`) and toasts above its right end (`toast`). A game's widgets are made by its code
 //! (`widgets.create_on_screen`...), as UMG widgets built in C++.
 
+mod asset_picker;
 mod autosave;
 mod camera;
 mod content;

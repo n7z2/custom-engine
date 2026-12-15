@@ -477,8 +477,9 @@ it, as far as we know it (where unsure, it says so):
    trailing zeros but with one decimal (`1.0`, `0.25`). Here (`number_field.rs`):
    every number box of Details, World Settings and the Sound section is one such
    box (`number_field::number`, sliders `number_field::slider`): dragged on it, or
-   on its row's name (the left-right cursor shows there; Shift slows it; a row
-   greyed out doesn't change), typed sums with `+ - * / ^` and brackets, units of
+   on its row's name (the left-right cursor shows there; Shift ten times faster,
+   Ctrl ten times slower, as Unreal's spin boxes, for the box too since part 4;
+   a row greyed out doesn't change), typed sums with `+ - * / ^` and brackets, units of
    the same kind converted (`50 cm` or `50cm` into metres, `1 rad` into degrees,
    `500 g` into kilograms, `250 ms` and `1 min` into seconds; a box in m/s takes
    `2 m/s`), counted on Enter or when the box is left, Esc keeping the old value;
@@ -489,10 +490,11 @@ it, as far as we know it (where unsure, it says so):
    speeds in m/s (Particles' Speed and Spread, Clouds' Wind, Physics' Starts
    with), rates in /s and /min (New ones, Moves, Lightning); values that are a
    multiplier or a part (Scale, Gravity, Friction, Brightness, Pitch, Tiling,
-   Echo...) have none, as in Unreal. Where we differ or weren't sure: dragging on
-   a row's *name* is what this plan asked for (Unity and Blender drag on labels);
-   whether Unreal 5.8 drags on a property's name wasn't checked, its own drag
-   is on the box, which ours has too. A row of several numbers (a vector: Location,
+   Echo...) have none, as in Unreal. Where we differ: dragging on a row's *name*
+   is a deliberate difference from Unreal, whose spin box is dragged only on the
+   box (dragging a label is Unity's and Blender's way); it's kept because the
+   roadmap asks for it, and the box drags as Unreal's too. A name that drags
+   keeps its tooltip (fixed in part 4). A row of several numbers (a vector: Location,
    Size; Live for's two) is dragged on each box, not on its name, as there's no
    one number to change. Class fields of C++ classes take sums and name drags
    but show no unit until part 8 gives fields their `Units`. Unreal's units also include feet and inches; ours are
@@ -500,8 +502,50 @@ it, as far as we know it (where unsure, it says so):
    Also fixed: Paste All of a Physics section copied from something made of
    none of the materials (`Made of=""`) leaves Made of as it is instead of a
    false "Can't paste" toast.
-4. [ ] **Asset pickers:** a thumbnail, a dropdown with search, "Use selected asset
+4. [x] **Asset pickers:** a thumbnail, a dropdown with search, "Use selected asset
    from Content Browser" and "Browse to" buttons (textures, sounds, videos, models).
+   Unreal (`SObjectPropertyEntryBox`): the asset's thumbnail on the left with its
+   kind's colour along the bottom (hovering shows its name and path; a sound's
+   shows a play button), beside it a dropdown with the asset's name, and under
+   that two small buttons, **Use Selected Asset from Content Browser** (an arrow)
+   and **Browse to Asset in Content Browser** (a magnifying glass); the dropdown
+   opens a menu, **Current Asset** (Edit, Copy, Paste, Clear) then **Browse**: a
+   search box over the assets of the property's class, each with a small
+   thumbnail, and the number of items. Here (`asset_picker.rs`): every file of
+   Details is such a picker: Material > Texture, Sky > Picture, Particles >
+   Picture (textures), TV > Video, the Sound section's Sound, Physics > Hit
+   sound, Footsteps and a C++ class's sound fields (a sound may be a folder: a
+   random one from it, shown with a folder icon), and a new **Model** section
+   with **Model**, a placed model's file (Unreal's Static Mesh section): another
+   file builds the object again, keeping its undo steps, its place in the
+   Outliner and the selection; with several selected each takes the new file. The
+   thumbnails are the Content Browser's (models and prefabs photographed,
+   textures as themselves, sounds as their wave); a missing file shows a warning
+   and its name in orange. The dropdown opens below, or above where there's no
+   room, with the search box focused and the current asset in view; the search
+   finds every word typed anywhere in the path. Copy and Paste in it are the
+   row's own (the right-click menu's, part 2); Clear goes back to the value's
+   "none" ("None", "Its own", "Test pattern", "Soft dot"; a model always has a
+   file, so its Clear is greyed out). A paste into a picker's row (its own Paste,
+   the right-click menu's or a section's Paste All) only takes an asset of its
+   kind, or nothing where it may be none, as Unreal checks a pasted asset's
+   class: a `.png` into Model is the usual "Can't paste" toast. The pasted text
+   is read as whichever row it came from (`Some("…")` from a texture's row,
+   `"…"` from a sound's, `""` for none, or a plain path); the engine's checker
+   texture pastes into any texture row. Use Selected takes the Content Browser's selection
+   when it's of the right kind (otherwise the arrow is greyed out and says why);
+   Browse to selects the asset there and shows the Content Browser (or its
+   drawer). A picker fits its row: a long name ends in `…` (the Sound row ran
+   past the panel, part 2's review). Screenshot flags `--details-picker texture`
+   (or `model`, `video`, `sky_picture`, `particle_picture`, `sound placed`...)
+   opens a dropdown and `--hover X,Y` puts the mouse somewhere (tooltips). Where
+   we differ or weren't sure: no **Edit** in the menu, and a double-click on the
+   thumbnail opens nothing (we have no asset editors); our thumbnails are 48 px,
+   not Unreal's 64, so the dropdown and the buttons beside it fill their height;
+   Unreal's list can also be tiles and filtered by more than a search, ours is a
+   list; Unreal's Copy puts the asset's path on the clipboard, ours the value as
+   Details copies it (`Some("Textures/wall.png")`), though a plain path pastes
+   in. TV > Camera names another object: an object picker, part 5.
 5. [ ] **Object pickers:** a dropdown of the level's objects and an eyedropper to
    click one in the viewport, for fields that name another object (TV > Camera, class
    fields), no typed names. Popups as real egui popups, open only while shown (item
@@ -526,8 +570,8 @@ it, as far as we know it (where unsure, it says so):
       (roadmap item 19 part 2)
 - [x] Drag on a field's name to change it (as Unreal's sliders); sums typed into
       number fields (`2*1.5`); units shown (m, °, kg, s) (roadmap item 19 part 3)
-- [ ] Asset pickers as Unreal's: a thumbnail, a dropdown with search, "Use selected
-      asset from Content Browser" and "Browse to" buttons
+- [x] Asset pickers as Unreal's: a thumbnail, a dropdown with search, "Use selected
+      asset from Content Browser" and "Browse to" buttons (roadmap item 19 part 4)
 - [ ] Object pickers for fields that name another object: a dropdown of the level's
       objects and an eyedropper to click one in the viewport (no typed names)
 - [ ] Colour picker as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent colours

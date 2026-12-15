@@ -21,7 +21,12 @@
 //!   `--details-menu "Mass"` shows the right-click menu of the first row of
 //!   Details with that name, `--details-section-menu "Transform"` that of a
 //!   section's title, until a click;
-//!   `--details-search "actor"` types that into Details' Search settings.
+//!   `--details-search "actor"` types that into Details' Search settings, and
+//!   `--details-picker "texture"` opens the dropdown of that asset picker
+//!   (`texture`, `model`, `video`, `sky_picture`, `particle_picture`, `sound
+//!   placed`, `sound hit`, `sound footsteps`) until a click. `--hover X,Y`
+//!   puts the mouse there in the window (logical pixels, from frame 60), to see
+//!   what hovering shows (a tooltip: take the picture at `--frames 150`).
 //!
 //! * `--play` presses Play (at frame 60), to see the game's own classes at work:
 //!   its widgets over the view, what they say.
@@ -166,6 +171,8 @@ struct AutoScreenshot {
     details_menu: Option<String>,
     details_section_menu: Option<String>,
     details_search: Option<String>,
+    details_picker: Option<String>,
+    hover: Option<Vec2>,
 }
 
 impl AutoScreenshot {
@@ -193,6 +200,11 @@ impl AutoScreenshot {
             details_menu: value_after("--details-menu"),
             details_section_menu: value_after("--details-section-menu"),
             details_search: value_after("--details-search"),
+            details_picker: value_after("--details-picker"),
+            hover: value_after("--hover").and_then(|v| {
+                let (x, y) = v.split_once(',')?;
+                Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
+            }),
             content_drawer: args.iter().any(|a| a == "--content-drawer"),
             drawer_size: value_after("--drawer-size"),
             drawer_auto_hide: args.iter().any(|a| a == "--drawer-auto-hide"),
@@ -252,7 +264,11 @@ fn auto_screenshot(
     mut mode: ResMut<NextState<ps2_engine::EngineMode>>,
     mut layout: ResMut<crate::layout::EditorLayout>,
     mut contexts: EguiContexts,
+    (window, mut cursor): (Query<Entity, With<PrimaryWindow>>, EventWriter<bevy::window::CursorMoved>),
 ) {
+    if let (Some(position), Ok(window), 60..=63) = (auto.hover, window.single(), auto.elapsed) {
+        cursor.write(bevy::window::CursorMoved { window, position, delta: None });
+    }
     if auto.elapsed == 60 {
         if let Some(ctx) = contexts.try_ctx_mut().filter(|_| auto.scale_lock) {
             let id = bevy_egui::egui::Id::new(crate::details::PRESERVE_SCALE_RATIO);
@@ -263,6 +279,9 @@ fn auto_screenshot(
         }
         if let (Some(ctx), Some(title)) = (contexts.try_ctx_mut(), &auto.details_section_menu) {
             crate::property_menu::open_section_menu_of(ctx, title);
+        }
+        if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.details_picker) {
+            crate::asset_picker::open_picker_of(ctx, id);
         }
         let tabs = |names: &Option<String>| {
             let names: Vec<String> = names.iter().flat_map(|n| n.split(',')).map(str::to_owned).collect();

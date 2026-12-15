@@ -3,7 +3,8 @@
 //! value, a sum (`2*1.5`, `(1+2)/4`) or a value in another unit of the same kind
 //! (`50 cm` in metres, `1 rad` in degrees), counted on Enter or when the box is
 //! left (Esc keeps the old value); the unit shown after the number (`1.50 m`,
-//! `90.0°`, `10.0 kg`).
+//! `90.0°`, `10.0 kg`). Shift drags ten times faster, Ctrl ten times slower, as
+//! Unreal's.
 //!
 //! A row's name drags its number while the row is drawn inside [`with_name_drag`]
 //! and its number made with [`number`] or [`slider`]: a row with several numbers
@@ -18,7 +19,7 @@ use bevy_egui::egui::{self, emath::Numeric};
 #[derive(Clone, Copy, Default)]
 struct Row {
     id: Option<egui::Id>,
-    /// Points dragged on the name this frame, slowed with Shift.
+    /// Points dragged on the name this frame, times [`drag_factor`].
     dragged: f32,
     numbers: u32,
     /// A number of it is greyed out.
@@ -32,8 +33,10 @@ fn row_key() -> egui::Id {
 /// Draws a row's value with `widget`, so that dragging on `name` (the row's name
 /// cell) changes its number, as dragging its box does. Only a row with one number
 /// in it can be dragged so (it's known after its first frame); the name shows the
-/// left-right cursor then. Greyed-out rows don't change.
-pub(crate) fn with_name_drag<R>(ui: &mut egui::Ui, name: &egui::Response, label: &str, widget: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// left-right cursor then. Greyed-out rows don't change. `hint` is the name's
+/// tooltip: the part of the name that drags covers the name's own, so it shows
+/// it instead.
+pub(crate) fn with_name_drag<R>(ui: &mut egui::Ui, name: &egui::Response, label: &str, hint: &str, widget: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let id = name.id.with(("number field name", label));
     let draggable: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false) && ui.is_enabled();
     let sense = if draggable { egui::Sense::drag() } else { egui::Sense::hover() };
@@ -47,8 +50,10 @@ pub(crate) fn with_name_drag<R>(ui: &mut egui::Ui, name: &egui::Response, label:
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
         if handle.dragged() {
-            let slow = if ui.input(|i| i.modifiers.shift_only()) { 0.1 } else { 1.0 };
-            dragged = handle.drag_delta().x * slow;
+            dragged = handle.drag_delta().x * drag_factor(ui) as f32;
+        }
+        if !hint.is_empty() {
+            handle.on_hover_text(hint);
         }
     }
     let outer: Row = ui.data_mut(|d| d.get_temp(row_key())).unwrap_or_default();
@@ -60,6 +65,17 @@ pub(crate) fn with_name_drag<R>(ui: &mut egui::Ui, name: &egui::Response, label:
         d.insert_temp(row_key(), outer);
     });
     shown
+}
+
+/// How much faster a drag goes with the keys held, as Unreal's spin boxes:
+/// Shift ten times faster, Ctrl ten times slower (both, or neither: as fast as
+/// without).
+fn drag_factor(ui: &egui::Ui) -> f64 {
+    ui.input(|i| match (i.modifiers.shift, i.modifiers.ctrl) {
+        (true, false) => 10.0,
+        (false, true) => 0.1,
+        _ => 1.0,
+    })
 }
 
 /// Counts a number of the row being drawn; gives the points its name was
@@ -93,8 +109,18 @@ fn drag_by_name<N: Numeric>(ui: &egui::Ui, value: &mut N, speed: f64, range: &Ra
 /// shown after the number (`" m"`, `"°"`, `""` for none).
 pub(crate) fn number<'a, N: Numeric>(ui: &egui::Ui, value: &'a mut N, speed: f64, range: RangeInclusive<N>, unit: &'static str) -> egui::DragValue<'a> {
     drag_by_name(ui, value, speed, &range);
+    // Shift and Ctrl as Unreal's (`drag_factor`), only for the box being dragged
+    // (no other box uses its speed). egui slows a drag with Shift alone to a
+    // tenth itself: that's made up for.
+    let dragging = ui.ctx().dragged_id().is_some();
+    let egui_slows = dragging && ui.input(|i| i.modifiers.shift_only());
+    let factor = if dragging { drag_factor(ui) } else { 1.0 } * if egui_slows { 10.0 } else { 1.0 };
+    // The decimals shown stay those of `speed`, whatever is held.
+    let aim = ui.input(|i| i.aim_radius() as f64);
+    let decimals = (aim / speed.abs()).log10().ceil().clamp(0.0, 15.0) as usize + 2;
     egui::DragValue::new(value)
-        .speed(speed)
+        .speed(speed * factor)
+        .max_decimals(decimals)
         .range(range)
         .suffix(unit)
         .custom_formatter(shown)
@@ -357,14 +383,18 @@ mod tests {
     /// One frame of a row named "Mass" with `numbers` boxes of 0..=100 at 0.5 a
     /// point; gives the name's centre and the first box's.
     fn row(ctx: &egui::Context, values: &mut [f32], enabled: bool, events: Vec<egui::Event>) -> (egui::Pos2, egui::Pos2) {
+        row_with(ctx, values, enabled, egui::RawInput { events, ..Default::default() })
+    }
+
+    /// [`row`] with this input.
+    fn row_with(ctx: &egui::Context, values: &mut [f32], enabled: bool, input: egui::RawInput) -> (egui::Pos2, egui::Pos2) {
         let mut at = (egui::Pos2::ZERO, egui::Pos2::ZERO);
-        let input = egui::RawInput { events, ..Default::default() };
         let _ = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let name = ui.label("Mass");
                     at.0 = name.rect.center();
-                    with_name_drag(ui, &name, "Mass", |ui| {
+                    with_name_drag(ui, &name, "Mass", "", |ui| {
                         if !enabled {
                             ui.disable();
                         }
@@ -382,14 +412,46 @@ mod tests {
     }
 
     fn drag(ctx: &egui::Context, values: &mut [f32], enabled: bool, from: egui::Pos2, by: f32) {
-        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        row(ctx, values, enabled, vec![egui::Event::PointerMoved(from)]);
-        row(ctx, values, enabled, vec![button(from, true)]);
+        drag_holding(ctx, values, enabled, from, by, egui::Modifiers::NONE);
+    }
+
+    /// [`drag`] with `keys` held.
+    fn drag_holding(ctx: &egui::Context, values: &mut [f32], enabled: bool, from: egui::Pos2, by: f32, keys: egui::Modifiers) {
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: keys };
+        let frame = |values: &mut [f32], events: Vec<egui::Event>| {
+            row_with(ctx, values, enabled, egui::RawInput { events, modifiers: keys, ..Default::default() })
+        };
+        frame(values, vec![egui::Event::PointerMoved(from)]);
+        frame(values, vec![button(from, true)]);
         for step in 1..=4 {
-            row(ctx, values, enabled, vec![egui::Event::PointerMoved(from + egui::vec2(by * step as f32 / 4.0, 0.0))]);
+            frame(values, vec![egui::Event::PointerMoved(from + egui::vec2(by * step as f32 / 4.0, 0.0))]);
         }
         let to = from + egui::vec2(by, 0.0);
-        row(ctx, values, enabled, vec![button(to, false)]);
+        frame(values, vec![button(to, false)]);
+    }
+
+    #[test]
+    fn shift_drags_ten_times_faster_and_ctrl_ten_times_slower() {
+        let ctx = egui::Context::default();
+        let mut mass = [10.0];
+        let (name, field) = row(&ctx, &mut mass, true, vec![]);
+        // 0.5 a point; with Shift 5, with Ctrl 0.05.
+        drag_holding(&ctx, &mut mass, true, name, 8.0, egui::Modifiers::SHIFT);
+        assert_eq!(mass, [50.0], "the name, with Shift");
+        drag_holding(&ctx, &mut mass, true, name, 40.0, egui::Modifiers::CTRL);
+        assert!((mass[0] - 52.0).abs() < 1e-4, "the name, with Ctrl: {mass:?}");
+        // The box: egui starts a drag on it only after a few points, so the
+        // same drag is compared with and without the keys.
+        let moved = |keys| {
+            let mut mass = [0.0];
+            drag_holding(&ctx, &mut mass, true, field, 16.0, keys);
+            mass[0]
+        };
+        let plain = moved(egui::Modifiers::NONE);
+        assert!(plain > 0.0);
+        assert!((moved(egui::Modifiers::SHIFT) - plain * 10.0).abs() < 1e-3, "the box, with Shift");
+        assert!((moved(egui::Modifiers::CTRL) - plain / 10.0).abs() < 1e-3, "the box, with Ctrl");
+        assert_eq!(moved(egui::Modifiers::SHIFT | egui::Modifiers::CTRL), plain, "both: as without");
     }
 
     #[test]
@@ -415,6 +477,36 @@ mod tests {
         let (name, _) = row(&ctx, &mut xyz, true, vec![]);
         drag(&ctx, &mut xyz, true, name, 40.0);
         assert_eq!(xyz, [1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn a_draggable_names_tooltip_still_shows() {
+        let ctx = egui::Context::default();
+        let mut mass = 10.0;
+        let mut frame = |events: Vec<egui::Event>, time: f64| {
+            let input = egui::RawInput { events, time: Some(time), ..Default::default() };
+            let mut name_at = egui::Pos2::ZERO;
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        let name = ui.label("Mass");
+                        name_at = name.rect.center();
+                        name.clone().on_hover_text("How heavy it is");
+                        with_name_drag(ui, &name, "Mass", "How heavy it is", |ui| drop(ui.add(number(ui, &mut mass, 0.5, 0.0..=100.0, " kg"))));
+                    });
+                });
+            });
+            let shown = output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "How heavy it is"));
+            (name_at, shown)
+        };
+        // The first frame finds out that the name drags a number.
+        let (name, _) = frame(vec![], 0.0);
+        frame(vec![], 0.1);
+        let mut shown = false;
+        for step in 0..30 {
+            shown |= frame(vec![egui::Event::PointerMoved(name)], 0.2 + step as f64 * 0.1).1;
+        }
+        assert!(shown, "the name's tooltip, though it drags");
     }
 
     #[test]
