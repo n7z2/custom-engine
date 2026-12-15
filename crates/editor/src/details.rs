@@ -17,6 +17,7 @@ use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     asset_picker::{asset_picker, Choice, Library},
+    colour_picker,
     object_picker::{object_picker, Candidate, ObjectChoice, PickerScene},
     content::ContentKind,
     history::rebuild_object,
@@ -74,6 +75,8 @@ pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
     let environment = world.resource::<Ps2Environment>().clone();
     let mut edited = environment.clone();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| world_settings(ui, &mut edited));
+    // A colour picker opened here puts these settings back on Cancel.
+    colour_picker::claim(ui.ctx(), colour_picker::Owner::World, || colour_picker::Restore::World(Box::new(environment.clone())));
     if EnvironmentData::from(&environment) != EnvironmentData::from(&edited) {
         *world.resource_mut::<Ps2Environment>() = edited;
     }
@@ -179,6 +182,13 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         world.insert_resource(thumbs);
     }
 
+    // A colour picker opened here puts the selected objects back on Cancel.
+    if let Some(entity) = main {
+        colour_picker::claim(ui.ctx(), colour_picker::Owner::Object(entity), || {
+            let data = |e: &Entity| Some((*e, world.get_entity(*e).ok().and_then(object_data)?));
+            colour_picker::Restore::Objects(alive.iter().filter_map(data).collect())
+        });
+    }
     queue.apply(world);
     world.resource_mut::<EditorState>().details_search = find;
     if let Some(failed) = property_menu::end_frame(ui.ctx()) {
@@ -201,7 +211,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
 
 /// Sets an object to `data`; a model given another file is built again (its
 /// undo steps and place in the Outliner kept) and stays selected.
-fn set_object(world: &mut World, entity: Entity, data: &LevelObjectData) {
+pub(crate) fn set_object(world: &mut World, entity: Entity, data: &LevelObjectData) {
     if apply_object(world, entity, data) {
         return;
     }
@@ -362,21 +372,15 @@ fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclu
     }
 }
 
-fn rgb(ui: &mut egui::Ui, color: &mut [f32]) {
-    if let Some(first) = color.first_chunk_mut::<3>() {
-        // It rounds the colour even if nobody touches it.
-        let mut new = *first;
-        if ui.color_edit_button_rgb(&mut new).changed() {
-            *first = new;
-        }
-    }
+/// A colour (sRGB, as the level keeps it) as Unreal's: a swatch opening the
+/// colour picker (`colour_picker`). `id` tells the rows apart.
+fn rgb(ui: &mut egui::Ui, id: &str, color: &mut [f32]) {
+    colour_picker::swatch(ui, id, color, false);
 }
 
-fn rgba(ui: &mut egui::Ui, color: &mut [f32; 4]) {
-    let mut new = *color;
-    if ui.color_edit_button_rgba_unmultiplied(&mut new).changed() {
-        *color = new;
-    }
+/// [`rgb`] with an alpha.
+fn rgba(ui: &mut egui::Ui, id: &str, color: &mut [f32; 4]) {
+    colour_picker::swatch(ui, id, color, true);
 }
 
 /// A slider from nothing to everything.
@@ -736,7 +740,7 @@ impl Panel<'_, '_> {
         };
         self.section("Material", "colour color texture tint tiling glow transparent see-through scroll", |ui, files| {
             grid(ui, "material", |ui| {
-                field(ui, "Colour", "Multiplied with the texture", color, &normal.tint, |ui, c| rgb(ui, c));
+                field(ui, "Colour", "Multiplied with the texture", color, &normal.tint, |ui, c| rgb(ui, "material_colour", c));
                 // As shown, in per cent (copied and pasted so too).
                 let mut see_through = (1.0 - color[3]) * 100.0;
                 let old = see_through;
@@ -777,7 +781,7 @@ impl Panel<'_, '_> {
                 else {
                     return;
                 };
-                field(ui, "Colour", "", color, &[1.0, 0.85, 0.6], |ui, c| rgb(ui, c));
+                field(ui, "Colour", "", color, &[1.0, 0.85, 0.6], |ui, c| rgb(ui, "light_colour", c));
                 field(ui, "Brightness", "", intensity, &1.5, |ui, v| {
                     ui.add(number(ui, v, 0.02, 0.0..=50.0, ""));
                 });
@@ -924,9 +928,9 @@ impl Panel<'_, '_> {
             ]);
             let normal = Sky::default();
             grid(ui, "sky", |ui| {
-                field(ui, "Above", "Multiplied with the picture, if there is one", &mut sky.top, &normal.top, |ui, c| rgb(ui, c));
-                field(ui, "Horizon", "", &mut sky.horizon, &normal.horizon, |ui, c| rgb(ui, c));
-                field(ui, "Below", "", &mut sky.ground, &normal.ground, |ui, c| rgb(ui, c));
+                field(ui, "Above", "Multiplied with the picture, if there is one", &mut sky.top, &normal.top, |ui, c| rgb(ui, "sky_above", c));
+                field(ui, "Horizon", "", &mut sky.horizon, &normal.horizon, |ui, c| rgb(ui, "sky_horizon", c));
+                field(ui, "Below", "", &mut sky.ground, &normal.ground, |ui, c| rgb(ui, "sky_below", c));
                 field(ui, "Picture", "A panorama, twice as wide as high, instead of the colours", &mut sky.texture, &None, |ui, t| {
                     files.picker(ui, "sky_picture", t, ContentKind::Image, "None", commands);
                 });
@@ -942,7 +946,7 @@ impl Panel<'_, '_> {
             ui.add_space(4.0);
             ui.strong("Moon or sun");
             grid(ui, "disc", |ui| {
-                field(ui, "Colour", "", &mut sky.disc_color, &normal.disc_color, |ui, c| rgb(ui, c));
+                field(ui, "Colour", "", &mut sky.disc_color, &normal.disc_color, |ui, c| rgb(ui, "sky_disc", c));
                 field(ui, "Size", "The real moon has 0.5°. 0 for none", &mut sky.disc_size, &normal.disc_size, |ui, v| {
                     ui.add(number(ui, v, 0.05, 0.0..=90.0, "°"));
                 });
@@ -983,8 +987,8 @@ impl Panel<'_, '_> {
                     ui.add(number(ui, &mut v[0], 0.1, -200.0..=200.0, " m/s").prefix("X "));
                     ui.add(number(ui, &mut v[1], 0.1, -200.0..=200.0, " m/s").prefix("Z "));
                 });
-                field(ui, "Lit side", "Where the moon or sun reaches them", &mut clouds.color, &normal.color, |ui, c| rgb(ui, c));
-                field(ui, "Dark side", "", &mut clouds.dark_color, &normal.dark_color, |ui, c| rgb(ui, c));
+                field(ui, "Lit side", "Where the moon or sun reaches them", &mut clouds.color, &normal.color, |ui, c| rgb(ui, "clouds_lit", c));
+                field(ui, "Dark side", "", &mut clouds.dark_color, &normal.dark_color, |ui, c| rgb(ui, "clouds_dark", c));
                 field(ui, "Quality", "More is smoother and slower", &mut clouds.steps, &normal.steps, |ui, v| {
                     ui.add(number_field::slider(ui, v, 4..=48, ""));
                 });
@@ -1027,8 +1031,8 @@ impl Panel<'_, '_> {
                     ui.add(number(ui, v, 0.01, 0.0..=20.0, ""));
                 });
                 field(ui, "Size", "From the start to the end of its life", &mut p.size, &normal.size, |ui, v| range(ui, v, 0.0, " m"));
-                field(ui, "First colour", "", &mut p.color, &normal.color, rgba);
-                field(ui, "Last colour", "", &mut p.end_color, &normal.end_color, rgba);
+                field(ui, "First colour", "", &mut p.color, &normal.color, |ui, c| rgba(ui, "particles_first", c));
+                field(ui, "Last colour", "", &mut p.end_color, &normal.end_color, |ui, c| rgba(ui, "particles_last", c));
                 field(ui, "Picture", "", &mut p.texture, &None, |ui, t| {
                     files.picker(ui, "particle_picture", t, ContentKind::Image, "Soft dot", commands);
                 });
@@ -1762,11 +1766,14 @@ fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64) -> bool {
     *v != before
 }
 
-fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color) {
+/// A colour of World Settings, as in Details (`id` tells them apart).
+fn color_row(ui: &mut egui::Ui, label: &str, id: &str, color: &mut Color) {
     let s = color.to_srgba();
     let mut value = [s.red, s.green, s.blue];
     ui.label(label);
-    if ui.color_edit_button_rgb(&mut value).changed() {
+    let before = value;
+    rgb(ui, id, &mut value);
+    if value != before {
         *color = Color::srgb(value[0], value[1], value[2]);
     }
     ui.end_row();
@@ -1781,10 +1788,10 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
 
 fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
     egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
-        color_row(ui, "Ambient", &mut env.ambient_color);
+        color_row(ui, "Ambient", "world_ambient", &mut env.ambient_color);
         world_row(ui, "Ambient intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.ambient_intensity, 0.0..=2.0, ""))));
 
-        color_row(ui, "Sun", &mut env.sun_color);
+        color_row(ui, "Sun", "world_sun", &mut env.sun_color);
         world_row(ui, "Sun intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.sun_intensity, 0.0..=3.0, ""))));
         let mut dir = env.sun_direction;
         if vec3_row(ui, "Sun direction", &mut dir, 0.01) {
@@ -1794,7 +1801,7 @@ fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
         ui.label("Fog");
         ui.checkbox(&mut env.fog_enabled, "enabled");
         ui.end_row();
-        color_row(ui, "Fog colour", &mut env.fog_color);
+        color_row(ui, "Fog colour", "world_fog", &mut env.fog_color);
         world_row(ui, "Fog start / end", |ui| {
             ui.horizontal(|ui| {
                 let any = f32::NEG_INFINITY..=f32::INFINITY;
@@ -2315,6 +2322,55 @@ mod tests {
         assert!(world.resource::<EditorState>().object_pick.is_none(), "ended");
         let kind = &world.get::<LevelObject>(monitor).unwrap().0;
         assert!(matches!(kind, ObjectKind::Tv { camera: Some(c), .. } if c == "Storage Camera"), "{kind:?}");
+    }
+
+    #[test]
+    fn a_colour_picked_shows_on_every_selected_light_and_cancel_puts_back_each_ones_own() {
+        use colour_picker::{Owner, Restore};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_resource::<EditorState>()
+            .init_resource::<ActorRegistry>();
+        let world = app.world_mut();
+        let lamp = |name: &str, color| {
+            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true };
+            LevelObjectData::new(name, Transform::default(), kind)
+        };
+        let red = spawn_object(world, &lamp("Red", [1.0, 0.0, 0.0]));
+        let blue = spawn_object(world, &lamp("Blue", [0.0, 0.0, 1.0]));
+        world.resource_mut::<EditorState>().selected.set([blue, red]);
+        let main = world.resource::<EditorState>().selected.main().unwrap();
+        let colour = |world: &World, e: Entity| match object_data(world.entity(e)).unwrap().kind {
+            ObjectKind::PointLight { color, .. } => color,
+            other => panic!("{other:?}"),
+        };
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let draw = |world: &mut World| {
+            let _ = ctx.run(default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| details_tab(ui, world));
+            });
+        };
+
+        colour_picker::open_of(&ctx, "light_colour");
+        draw(world);
+        draw(world);
+        let mut pick = colour_picker::current(&ctx).expect("the Light section's Colour opened it");
+        assert_eq!(pick.owner, Some(Owner::Object(main)));
+        assert!(matches!(&pick.restore, Some(Restore::Objects(o)) if o.len() == 2), "both selected kept");
+        pick.set_rgb([0.0, 1.0, 0.0]);
+        colour_picker::store(&ctx, Some(pick));
+        draw(world);
+        assert_eq!((colour(world, red), colour(world, blue)), ([0.0, 1.0, 0.0], [0.0, 1.0, 0.0]), "shown live on both");
+
+        let mut pick = colour_picker::current(&ctx);
+        pick.as_mut().unwrap().end = Some(colour_picker::End::Cancel);
+        colour_picker::end_if_done(&mut pick, Some(main), [false, false]).expect("something to put back").apply(world);
+        assert!(pick.is_none());
+        assert_eq!((colour(world, red), colour(world, blue)), ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), "each its own again");
     }
 
     #[test]

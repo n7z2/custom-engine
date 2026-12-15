@@ -18,6 +18,7 @@
 mod asset_picker;
 mod autosave;
 mod camera;
+mod colour_picker;
 mod content;
 mod add;
 mod details;
@@ -72,6 +73,8 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
         .add_plugins(game)
         .init_resource::<EditorState>()
+        .insert_resource(colour_picker::SavedColours::load())
+        .init_resource::<colour_picker::ColourSample>()
         // The user's own layout (Unreal's EditorLayout.ini), not the project's.
         .insert_resource(layout::startup_layout())
         .init_resource::<theme::ThemeReady>()
@@ -82,7 +85,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .init_gizmo_group::<viewport::GridLines>()
         .add_systems(Startup, (setup_editor, (viewport::setup_grid, gizmo::setup_light_shapes).chain(), viewport::load_settings))
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
-        .add_systems(Update, (toast::report_work, status_bar::update_window_title))
+        .add_systems(Update, (toast::report_work, status_bar::update_window_title, colour_picker::save_colours))
         .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture, layout::save_layout))
         .add_systems(
             EguiContextPass,
@@ -90,11 +93,14 @@ pub fn run<M>(game: impl Plugins<M>) {
                 theme::apply_theme,
                 (
                     ui::ui_menu_bar,
+                    // Before the panels, so a colour picked shows in its row at once.
+                    colour_picker::ui_colour_picker,
                     layout::ui_dock,
                     toast::ui_toasts,
                     ui::ui_unsaved,
                     autosave::ui_recover,
                     object_picker::end_eyedropper,
+                    colour_picker::end_colour_picker,
                     menu::note_open_menus,
                 )
                     .chain()

@@ -127,7 +127,7 @@ pub fn editor_shortcuts(
     mut cameras: Query<(&mut Transform, &mut EditorCamera)>,
     mut settings: ResMut<ViewportSettings>,
 ) {
-    if contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input()) {
+    if contexts.try_ctx_mut().is_none_or(|c| crate::colour_picker::holds_keys(c)) {
         return;
     }
     if state.leaving.is_some() || state.content.has_keys() {

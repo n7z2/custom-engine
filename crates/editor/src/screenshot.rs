@@ -26,7 +26,10 @@
 //!   (`texture`, `model`, `video`, `sky_picture`, `particle_picture`, `sound
 //!   placed`, `sound hit`, `sound footsteps`; an object picker's: `tv_camera`)
 //!   until a click, and `--details-eyedropper "tv_camera"` turns on that object
-//!   picker's eyedropper (Pick Actor from scene). `--hover X,Y`
+//!   picker's eyedropper (Pick Actor from scene); `--details-colour
+//!   "light_colour"` opens the colour picker of that colour row (`material_colour`,
+//!   `sky_above`, `particles_first`, `world_fog`..., the ids in `details`).
+//!   `--hover X,Y`
 //!   puts the mouse there in the window (logical pixels, from frame 60), to see
 //!   what hovering shows (a tooltip: take the picture at `--frames 150`).
 //!
@@ -175,6 +178,7 @@ struct AutoScreenshot {
     details_search: Option<String>,
     details_picker: Option<String>,
     details_eyedropper: Option<String>,
+    details_colour: Option<String>,
     hover: Option<Vec2>,
 }
 
@@ -205,6 +209,7 @@ impl AutoScreenshot {
             details_search: value_after("--details-search"),
             details_picker: value_after("--details-picker"),
             details_eyedropper: value_after("--details-eyedropper"),
+            details_colour: value_after("--details-colour"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -289,6 +294,9 @@ fn auto_screenshot(
         }
         if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.details_eyedropper) {
             crate::object_picker::start_eyedropper_of(ctx, id);
+        }
+        if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.details_colour) {
+            crate::colour_picker::open_of(ctx, id);
         }
         let tabs = |names: &Option<String>| {
             let names: Vec<String> = names.iter().flat_map(|n| n.split(',')).map(str::to_owned).collect();

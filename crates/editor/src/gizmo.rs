@@ -505,7 +505,7 @@ pub fn gizmo_hotkeys(
     mut state: ResMut<EditorState>,
 ) {
     if mouse.pressed(MouseButton::Right)
-        || contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input())
+        || contexts.try_ctx_mut().is_none_or(|c| crate::colour_picker::holds_keys(c))
     {
         return;
     }

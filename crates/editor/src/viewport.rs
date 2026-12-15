@@ -490,7 +490,7 @@ pub fn viewport_shortcuts(
     mouse: Res<ButtonInput<MouseButton>>,
     mut settings: ResMut<ViewportSettings>,
 ) {
-    if mouse.pressed(MouseButton::Right) || contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input()) {
+    if mouse.pressed(MouseButton::Right) || contexts.try_ctx_mut().is_none_or(|c| crate::colour_picker::holds_keys(c)) {
         return;
     }
     if !keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) {

@@ -601,8 +601,61 @@ it, as far as we know it (where unsure, it says so):
      EventZone `target` and Keypad `door` are typed names (`std::string`) until
      then. Question for then: keep references by name, or give objects a lasting
      id so a rename doesn't break them (Unreal's way).
-6. [ ] **Colour picker** as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent
-   colours; a real popup as in part 5.
+6. [x] **Colour picker** as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent
+   colours; a real popup as in part 5. Unreal (`SColorPicker`, opened by a colour
+   property's swatch, `FColorStructCustomization`): a **Color Picker** window with
+   the Themes bar on top (saved colours: drag the Old or New swatch onto it,
+   double-click one to use it, drag one onto the bin to delete it; a menu of themes),
+   a colour wheel (or spectrum) with two vertical bars beside it (saturation and
+   value), the **Old** and **New** colours, the eyedropper (a pixel from anywhere on
+   the screen), the channels as gradient spin boxes, **R G B A** and **H S V**,
+   **Hex Linear** and **Hex sRGB** (`RRGGBBAA`), an **sRGB Preview** check box, and
+   **OK** / **Cancel**; what's chosen shows at once, Cancel puts back the old colour,
+   the whole pick is one transaction. Here (`colour_picker.rs`): every colour row of
+   Details and World Settings is a swatch (the colour; an alpha on its right half
+   over a checkerboard) that opens the **Colour Picker**: Material > Colour, Light >
+   Colour, Sky > Above / Horizon / Below and its moon or sun's Colour, Clouds > Lit
+   side / Dark side, Particles > First / Last colour (with A), World Settings >
+   Ambient / Sun / Fog colour. Class fields have no colour kind yet and widgets have
+   no colour setting, so there's no other colour row. The window: the bar of saved
+   colours as Unreal's (kept per project in `.editor/ColourThemes.ron`, up to 32;
+   not in screenshot runs), the wheel (hue round it, red on the right, saturation
+   from the middle), Saturation and Value bars, Old and New (alpha over a
+   checkerboard), the eyedropper button, R G B (A) left and H S V right as a
+   gradient (clicked or dragged) and a number box (dragged, or typed with sums as
+   in part 3; hue 0 to 360), Hex Linear and Hex sRGB (`RRGGBBAA`, a `#` and six
+   digits also taken, on Enter or when left; Esc or anything else goes back), OK and
+   Cancel. The row shows the colour being picked live, on every selected object.
+   It's modal, as an egui `Modal` without a darkened backdrop: the editor and its
+   shortcuts wait (the menus' through `menu::menus_open`; W / E / R, F and the
+   viewport's Alt keys through `colour_picker::holds_keys`), its title bar drags it. It ends in one
+   place after the panels (`colour_picker::end_colour_picker`): OK and the
+   window's X keep the colour; Cancel and Esc (Esc in a hex or number box only
+   leaves the box; with the eyedropper on, it only turns it off) put back every
+   selected object (or World Settings) as it was when the picker opened; and as
+   Cancel when its row wasn't drawn (Details closed or behind World Settings, the
+   section folded or searched away), when Details shows another object, and when
+   Play starts or stops (or is about to), so it's never left open unseen nor
+   applied later. Opened while playing, it edits what's playing (as Details does)
+   and stays until Stop.
+   The history waits while it's open (`history::is_busy`), so OK is one undo step
+   and Cancel none. The eyedropper: a click in the viewport takes that pixel of its
+   picture (the game's screen, read with a screenshot of it); a click elsewhere, or
+   Esc, turns it off. Rows are told apart by their own ids (`light_colour`,
+   `world_fog`...), not by where they're drawn. Screenshot flag `--details-colour
+   light_colour` opens a row's picker. Where we differ or weren't sure: values are
+   kept as sRGB (as the level always has), so R G B and H S V are sRGB numbers where
+   Unreal's `FLinearColor` shows linear ones (Hex Linear gives the linear colour),
+   and no value goes past 1 (Unreal's HDR colours do); no **sRGB Preview** check box
+   (our swatches already show sRGB) and no wheel / spectrum switch; one bar of saved
+   colours, without Unreal's theme menu (New, Duplicate, Rename) or colour labels;
+   our eyedropper reads only the viewport's picture (not the panels, nor other
+   windows as Unreal's), and the colour comes on the click, not live as the mouse
+   moves; the cursor is a crosshair (egui has no eyedropper cursor); the window is
+   drawn inside the editor's window, not as a window of its own; the X keeping the
+   colour (as OK) and the window being modal are from memory of Unreal's
+   `SColorPicker`, not checked in 5.8; the title says "Colour" as every name in
+   this editor does.
 7. [ ] **Arrays** in classes: add, remove, reorder entries (engine: class fields as
    lists, as a `UPROPERTY` `TArray`).
 8. [ ] **Greyed-out fields and tooltips:** edit conditions and tooltips from the C++
@@ -626,7 +679,8 @@ it, as far as we know it (where unsure, it says so):
 - [ ] Object pickers for fields that name another object: a dropdown of the level's
       objects and an eyedropper to click one in the viewport (no typed names)
       (roadmap item 19 part 5: 5a done, TV > Camera; 5b left, class fields)
-- [ ] Colour picker as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent colours
+- [x] Colour picker as Unreal's: wheel, HSV and RGB, hex, eyedropper, recent colours
+      (roadmap item 19 part 6)
 - [ ] Lists in classes (arrays): add, remove, reorder entries
 - [ ] Fields greyed out when they don't apply (Unreal's edit conditions), tooltips
       from the C++ comments

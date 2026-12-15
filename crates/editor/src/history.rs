@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use bevy::{input::InputSystem, prelude::*};
-use bevy_egui::EguiContexts;
+use bevy_egui::{egui, EguiContexts};
 use ps2_engine::{
     bake::BakeCountdown,
     level::{apply_object, object_data, EnvironmentData},
@@ -194,9 +194,16 @@ fn read_input(
     mut contexts: EguiContexts,
     mut history: ResMut<EditorHistory>,
 ) {
-    let typing = contexts.try_ctx_mut().is_some_and(|c| c.wants_keyboard_input());
-    history.busy = typing || mouse.get_pressed().next().is_some();
+    let ctx = contexts.try_ctx_mut();
+    history.busy = ctx.is_some_and(|c| is_busy(c)) || mouse.get_pressed().next().is_some();
     // Ctrl+Z and Ctrl+Y are Edit > Undo and Redo (`menu::menu_shortcuts`).
+}
+
+/// Whether the user is in the middle of an edit as egui sees it: typing in a
+/// field, or picking a colour (the whole pick is one step, or none if it's
+/// cancelled: `colour_picker`).
+fn is_busy(ctx: &egui::Context) -> bool {
+    ctx.wants_keyboard_input() || crate::colour_picker::is_open(ctx)
 }
 
 fn update_history(world: &mut World) {
@@ -661,6 +668,71 @@ mod tests {
         undo(&mut world);
         assert_eq!(objects(&mut world), vec![data]);
         assert_eq!(steps(&world), (0, 3));
+    }
+
+    #[test]
+    fn a_colour_picked_is_one_step_and_a_cancelled_one_none() {
+        use crate::colour_picker::{self, ColourPick, End, Owner, Restore};
+        let mut world = test_world();
+        let light = ObjectKind::PointLight {
+            color: [1.0, 0.5, 0.2],
+            intensity: 1.5,
+            range: 8.0,
+            mode: LightMobility::Dynamic,
+            length: 0.0,
+            shadows: true,
+        };
+        let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
+        let e = spawn_object(&mut world, &data);
+        update_history(&mut world);
+        let ctx = egui::Context::default();
+        let open = |world: &mut World| {
+            let mut pick = ColourPick::new(egui::Id::new("light_colour"), &[1.0, 0.5, 0.2], false, egui::Pos2::ZERO);
+            pick.owner = Some(Owner::Object(e));
+            pick.restore = Some(Restore::Objects(vec![(e, object_data(world.entity(e)).unwrap())]));
+            colour_picker::store(&ctx, Some(pick));
+        };
+        // A frame: the row shows the colour being picked, the history looks.
+        let frame = |world: &mut World, colour: Option<[f32; 3]>| {
+            if let Some(colour) = colour {
+                let mut now = object_data(world.entity(e)).unwrap();
+                if let ObjectKind::PointLight { color, .. } = &mut now.kind {
+                    *color = colour;
+                }
+                apply_object(world, e, &now);
+            }
+            world.resource_mut::<EditorHistory>().busy = is_busy(&ctx);
+            update_history(world);
+        };
+        let end = |world: &mut World, how: End| {
+            let mut pick = colour_picker::current(&ctx);
+            pick.as_mut().unwrap().end = Some(how);
+            if let Some(restore) = colour_picker::end_if_done(&mut pick, Some(e), [false, false]) {
+                restore.apply(world);
+            }
+            colour_picker::store(&ctx, pick);
+        };
+
+        // Cancel: the colours tried leave nothing to undo.
+        open(&mut world);
+        frame(&mut world, Some([0.0, 1.0, 0.0]));
+        frame(&mut world, Some([0.0, 0.0, 1.0]));
+        assert_eq!(steps(&world), (0, 0), "nothing while it's open");
+        end(&mut world, End::Cancel);
+        frame(&mut world, None);
+        assert_eq!(steps(&world), (0, 0));
+        assert_eq!(objects(&mut world), vec![data.clone()]);
+
+        // OK: one step, whatever was tried on the way.
+        open(&mut world);
+        frame(&mut world, Some([0.0, 1.0, 0.0]));
+        frame(&mut world, Some([0.2, 0.2, 0.9]));
+        assert_eq!(steps(&world), (0, 0));
+        end(&mut world, End::Ok);
+        frame(&mut world, None);
+        assert_eq!(steps(&world), (1, 0));
+        undo(&mut world);
+        assert_eq!(objects(&mut world), vec![data]);
     }
 
     #[test]

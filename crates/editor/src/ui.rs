@@ -678,6 +678,8 @@ pub fn ui_viewport(
                 rect.min + egui::vec2(offset.x, offset.y) / ppp,
                 egui::vec2(size.x, size.y) / ppp,
             );
+            // For the colour picker's eyedropper.
+            ui.ctx().data_mut(|d| d.insert_temp(crate::colour_picker::viewport_key(), image_rect));
             let wanted = size.as_uvec2();
             if state.viewport_pixels != wanted {
                 state.viewport_pixels = wanted;

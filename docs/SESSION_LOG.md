@@ -5,6 +5,66 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 69, Details: colour picker, part 6 of 9 (roadmap item 19)
+
+**Done** (editor only; no engine, game-code, C++ or Apartment change)
+- New `crates/editor/src/colour_picker.rs`, Unreal's Color Picker: every colour
+  row of Details and World Settings (Material, Light, Sky Above / Horizon /
+  Below / disc, Clouds Lit / Dark side, Particles First / Last colour with alpha,
+  World Settings Ambient / Sun / Fog colour) is a swatch (`colour_picker::swatch`,
+  its own id per row) opening the **Colour Picker** window: saved-colours bar
+  (drag Old / New onto it, double-click to use, drag to the bin;
+  `.editor/ColourThemes.ron`), colour wheel, Saturation and Value bars, Old /
+  New, eyedropper, R G B (A) and H S V gradient sliders with number boxes, Hex
+  Linear / Hex sRGB, OK / Cancel. Replaces egui's own colour buttons (which
+  also showed the level's sRGB values as if linear).
+- Live preview on every selected object; the history waits while it's open
+  (`history::is_busy`): OK is one undo step, Cancel none. Cancel puts back each
+  selected object (or World Settings) as it was (`Restore`, taken by the tab
+  that drew the row, `colour_picker::claim`).
+- Ends in one place after the panels (`end_colour_picker`): OK / X keep, Cancel
+  / Esc put back, and as Cancel when its row isn't drawn, another object is
+  shown, or Play starts or stops (or is pending). Modal (egui `Modal`, no darkened
+  backdrop), so the editor's shortcuts wait (`menu::menus_open`); Esc in a hex or
+  number box only leaves the box, and with the eyedropper on only stops it.
+- After review: the picker works while playing too (it notes the mode it opened
+  in and ends only when Play starts or stops, `ColourPick::playing`); Esc in a
+  hex box keeps the colour (Enter takes what's typed), and isn't Cancel; W / E /
+  R, F and the viewport's Alt keys wait while it's open (`holds_keys`). Tests
+  `opened_while_playing_it_stays_until_play_stops`, Esc / Enter in Hex sRGB.
+- Eyedropper: a click in the viewport's picture reads that pixel (a screenshot
+  of the screen image); anywhere else, or Esc, turns it off.
+- Screenshot flag `--details-colour <row id>`.
+- Tests (Windows `cargo.exe`): `colour_picker` (hex sRGB / linear and parsing,
+  HSV both ways, grey keeps hue, alpha only where the value has one, saved
+  colours, a click opens the row's picker and it shows live there, the end
+  rules, Esc and eyedropper clicks), `history`
+  (`a_colour_picked_is_one_step_and_a_cancelled_one_none`), `details`
+  (`a_colour_picked_shows_on_every_selected_light_and_cancel_puts_back_each_ones_own`).
+- Docs: EDITOR.md 4 part 6 (how Unreal does it, ours, where we differ), README
+  (Details → colours), ROADMAP item 19 line.
+
+**Checked by eye**: `screenshots/item19p6-picker.png` (Ceiling Tube Light's
+Colour: window, wheel and marker, bars, Old / New, sliders, hex values that
+match, OK / Cancel; the row outlined), `item19p6-particles.png` (Rain's First
+colour: A slider and alpha swatches over a checkerboard), `item19p6-world.png`
+(World Settings > Fog colour), `item19p6-swatches.png` (swatches in Details).
+Next to Unreal 5.8's Color Picker from memory and its documentation page.
+
+**Unverified**
+- By hand: dragging on the wheel, bars and sliders, typing hex, OK / Cancel /
+  X / Esc with a real mouse and keyboard, dragging colours to and from the saved
+  bar, moving the window by its title, and the eyedropper's real click and
+  screenshot read-back (tested in code only up to asking for the pixel). Whether
+  5.8's picker from Details is modal and whether its X keeps the colour: from
+  memory, not checked. Not committed; `.claude/` left alone.
+
+**Next**
+- Item 19 part 5b (parked for the user: references by name or lasting ids), or
+  part 7, arrays in classes.
+
+---
+
 ## 2026-12-15: Session 68, Details: object pickers, part 5a of 9 (roadmap item 19)
 
 **Done** (editor only; no engine, game-code, C++ or Apartment change)

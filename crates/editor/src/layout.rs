@@ -903,7 +903,7 @@ fn dock_style(egui_style: &egui::Style) -> egui_dock::Style {
 /// Screenshot runs (`--ui-screenshot`, `--screenshot`) start from the default
 /// layout and keep nothing, so pictures don't depend on the user's layout or
 /// change it.
-fn is_screenshot_run() -> bool {
+pub(crate) fn is_screenshot_run() -> bool {
     std::env::args().any(|a| a == "--ui-screenshot" || a == "--screenshot")
 }
 
