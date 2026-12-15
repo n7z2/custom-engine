@@ -205,6 +205,7 @@ BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_se
 | Details → Actor class | attach a class from the game's code (`test_level/src`) and set its fields |
 | Details → Transform | Location (m), Rotation (°), Scale with its lock (Preserve Scale Ratio: one axis changes the others in proportion); **Mobility**: Static (baked light and shadows, never moves) or Movable (lit live, can move and simulate physics) |
 | Details → right-click | on a setting: **Copy**, **Paste**, **Copy Display Name**, **Reset to Default** (the value as text on the clipboard, `1.5`, `(1.0,2.0,0.0)`, `"Door"`); on a section's title: **Copy All**, **Paste All** (a `Name=value` line per setting, pasted by name). Scale's lock doesn't apply to a paste or reset |
+| Details → numbers | drag a number's box, or its setting's name (one number only; Shift: slower), left and right; click it to type a value or a sum (`2*1.5`, `(1+2)/4`, `2^3`) or another unit of the same kind (`50 cm` in metres, `1 rad` in degrees, `500 g`, `250 ms`): it counts on Enter or when you click away, Esc keeps the old value. Each value shows its unit (m, °, kg, s, m/s, %) |
 | Details → Physics | **Simulate physics**: it falls and can be pushed while playing; Stop puts it back. Mass, gravity, friction, bounciness, locks, hit sound. **Solid** off: you walk through it |
 | Details → Material | colour, see-through, texture, tiling, glow. Or drag a texture from the Content Browser onto the object |
 | Details → Shape | size and kind of a shape |

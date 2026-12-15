@@ -467,8 +467,39 @@ it, as far as we know it (where unsure, it says so):
    clipboard text is its own (`(X=1.0,Y=2.0,Z=3.0)`), ours is RON, so values don't
    paste between the two; no Ctrl+C / Ctrl+V on a hovered row (Ctrl+C copies
    objects in the editor).
-3. [ ] **Number fields:** drag on a field's name to change it, sums typed into
-   number fields (`2*1.5`), units on every field (m, °, kg, s).
+3. [x] **Number fields:** drag on a field's name to change it, sums typed into
+   number fields (`2*1.5`), units on every field (m, °, kg, s). Unreal: a number
+   is a spin box (`SSpinBox` / `SNumericEntryBox`): dragged left and right on the
+   box, clicked to type; what's typed counts on Enter or when the box is left (Esc
+   goes back), and may be a sum (`+ - * / ^`, brackets: Unreal's math expression
+   evaluator) or a value in another unit of the property's kind (`10cm`, `1ft`,
+   with its `Units` metadata); the unit after the number, the number without
+   trailing zeros but with one decimal (`1.0`, `0.25`). Here (`number_field.rs`):
+   every number box of Details, World Settings and the Sound section is one such
+   box (`number_field::number`, sliders `number_field::slider`): dragged on it, or
+   on its row's name (the left-right cursor shows there; Shift slows it; a row
+   greyed out doesn't change), typed sums with `+ - * / ^` and brackets, units of
+   the same kind converted (`50 cm` or `50cm` into metres, `1 rad` into degrees,
+   `500 g` into kilograms, `250 ms` and `1 min` into seconds; a box in m/s takes
+   `2 m/s`), counted on Enter or when the box is left, Esc keeping the old value;
+   anything else (`3 kg` in metres, `1/0`, words) changes nothing. Numbers shown
+   as Unreal's (`10.7 m`, `1.0`). Units on every value that has one: lengths in
+   m (now also Shape's Size and Opening, Sound zone and Collision Volume sizes,
+   Area, Location of a volume, Fog start / end), angles in °, kg, s, px, %,
+   speeds in m/s (Particles' Speed and Spread, Clouds' Wind, Physics' Starts
+   with), rates in /s and /min (New ones, Moves, Lightning); values that are a
+   multiplier or a part (Scale, Gravity, Friction, Brightness, Pitch, Tiling,
+   Echo...) have none, as in Unreal. Where we differ or weren't sure: dragging on
+   a row's *name* is what this plan asked for (Unity and Blender drag on labels);
+   whether Unreal 5.8 drags on a property's name wasn't checked, its own drag
+   is on the box, which ours has too. A row of several numbers (a vector: Location,
+   Size; Live for's two) is dragged on each box, not on its name, as there's no
+   one number to change. Class fields of C++ classes take sums and name drags
+   but show no unit until part 8 gives fields their `Units`. Unreal's units also include feet and inches; ours are
+   metric only. The Sound menu's volume sliders (not Details) are unchanged.
+   Also fixed: Paste All of a Physics section copied from something made of
+   none of the materials (`Made of=""`) leaves Made of as it is instead of a
+   false "Can't paste" toast.
 4. [ ] **Asset pickers:** a thumbnail, a dropdown with search, "Use selected asset
    from Content Browser" and "Browse to" buttons (textures, sounds, videos, models).
 5. [ ] **Object pickers:** a dropdown of the level's objects and an eyedropper to
@@ -493,8 +524,8 @@ it, as far as we know it (where unsure, it says so):
       (roadmap item 19 part 1)
 - [x] Right-click on any value: Copy, Paste, Reset; on a section: copy all of it
       (roadmap item 19 part 2)
-- [ ] Drag on a field's name to change it (as Unreal's sliders); sums typed into
-      number fields (`2*1.5`); units shown (m, °, kg, s)
+- [x] Drag on a field's name to change it (as Unreal's sliders); sums typed into
+      number fields (`2*1.5`); units shown (m, °, kg, s) (roadmap item 19 part 3)
 - [ ] Asset pickers as Unreal's: a thumbnail, a dropdown with search, "Use selected
       asset from Content Browser" and "Browse to" buttons
 - [ ] Object pickers for fields that name another object: a dropdown of the level's

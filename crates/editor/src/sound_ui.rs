@@ -9,7 +9,7 @@ use ps2_engine::{
     sound::{self, Voice},
 };
 
-use crate::{details::field, gizmo::LightShapes, theme::icons, ui::EditorState};
+use crate::{details::field, gizmo::LightShapes, number_field::{number, slider}, theme::icons, ui::EditorState};
 
 /// Plays a sound in the editor, instead of the one playing now.
 pub fn listen(commands: &mut Commands, sound: SoundSource, place: SoundPlace) {
@@ -95,7 +95,7 @@ pub fn sound_settings(
         });
         percent_field(ui, "Volume", "", &mut source.volume, normal.volume, 2.0);
         field(ui, "Pitch", "And speed", &mut source.pitch, &normal.pitch, |ui, v| {
-            ui.add(egui::Slider::new(v, 0.25..=3.0));
+            ui.add(slider(ui, v, 0.25..=3.0, ""));
         });
         let hint = "Random difference each time it plays";
         percent_field(ui, "Vary volume", hint, &mut source.vary_volume, normal.vary_volume, 1.0);
@@ -106,15 +106,14 @@ pub fn sound_settings(
         if source.looping {
             let hint = "Random silence between repeats: creaks, thunder";
             field(ui, "Pause", hint, &mut source.pause, &normal.pause, |ui, [min, max]| {
-                let field = |v| egui::DragValue::new(v).speed(0.1).range(0.0..=600.0).suffix(" s");
-                ui.add(field(min));
+                ui.add(number(ui, min, 0.1, 0.0..=600.0, " s"));
                 ui.label("to");
-                ui.add(field(max));
+                ui.add(number(ui, max, 0.1, 0.0..=600.0, " s"));
             });
             source.pause[1] = source.pause[1].max(source.pause[0]);
         }
         field(ui, "Fade", "In and out", &mut source.fade, &normal.fade, |ui, v| {
-            ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=60.0).suffix(" s"));
+            ui.add(number(ui, v, 0.05, 0.0..=60.0, " s"));
         });
         field(ui, "Group", "Has its own volume in the Sound menu", &mut source.bus, &normal.bus, |ui, bus| {
             egui::ComboBox::from_id_salt("sound_bus").selected_text(format!("{bus:?}")).show_ui(ui, |ui| {
@@ -136,7 +135,7 @@ pub fn sound_settings(
     ui.separator();
     let normal = Attenuation::default();
     egui::Grid::new("attenuation_grid").num_columns(2).show(ui, |ui| {
-        let metres = |ui: &mut egui::Ui, v: &mut f32| drop(ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=1000.0).suffix(" m")));
+        let metres = |ui: &mut egui::Ui, v: &mut f32| drop(ui.add(number(ui, v, 0.05, 0.0..=1000.0, " m")));
         // By name, so a pasted name changes it.
         let shape_name = |shape: &SoundShape| if matches!(shape, SoundShape::Box { .. }) { "Box" } else { "Sphere" };
         let mut kind = shape_name(&attenuation.shape).to_owned();
@@ -182,7 +181,7 @@ fn percent_field(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut f32, de
     let mut shown = *value * 100.0;
     let old = shown;
     field(ui, label, hint, &mut shown, &(default * 100.0), |ui, v| {
-        ui.add(egui::Slider::new(v, 0.0..=max * 100.0).fixed_decimals(0).suffix("%"));
+        ui.add(slider(ui, v, 0.0..=max * 100.0, "%").fixed_decimals(0));
     });
     if shown != old {
         *value = shown.clamp(0.0, max * 100.0) / 100.0;

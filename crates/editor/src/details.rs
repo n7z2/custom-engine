@@ -21,6 +21,7 @@ use crate::{
     sound_ui::{sound_picker, sound_settings},
     theme::{self, icons},
     layout::EditorTab,
+    number_field,
     property_menu,
     ui::EditorState,
 };
@@ -231,7 +232,8 @@ pub(crate) fn field_row<T: Clone + PartialEq + Serialize + DeserializeOwned>(
 ) -> bool {
     let name = ui.horizontal(name).response;
     let before = value.clone();
-    let shown = ui.horizontal(|ui| {
+    // Its name drags its number, if it has one (`number_field`).
+    let shown = number_field::with_name_drag(ui, &name, label, |ui| ui.horizontal(|ui| {
         widget(ui, value);
         // The widget greys itself out where it can't be changed. A grid shown for
         // the first time is drawn greyed and unseen once, to be measured: a Paste All
@@ -246,7 +248,7 @@ pub(crate) fn field_row<T: Clone + PartialEq + Serialize + DeserializeOwned>(
             }
         }
         (editable, edited)
-    });
+    }));
     ui.end_row();
     let (editable, edited) = shown.inner;
     let rect = row_rect(ui, name.rect.union(shown.response.rect));
@@ -264,8 +266,10 @@ fn row_rect(ui: &egui::Ui, cells: egui::Rect) -> egui::Rect {
     egui::Rect::from_x_y_ranges(cells.left()..=ui.clip_rect().right().max(cells.right()), cells.y_range()).expand2(egui::vec2(0.0, tall))
 }
 
-fn number(value: &mut f32, speed: f64, range: std::ops::RangeInclusive<f32>) -> egui::DragValue<'_> {
-    egui::DragValue::new(value).speed(speed).range(range).max_decimals(3)
+/// A number box as Unreal's: dragged on it or on its row's name, sums and other
+/// units typed into it, `unit` after the number (`number_field`).
+fn number<'a>(ui: &egui::Ui, value: &'a mut f32, speed: f64, range: std::ops::RangeInclusive<f32>, unit: &'static str) -> egui::DragValue<'a> {
+    number_field::number(ui, value, speed, range, unit).max_decimals(3)
 }
 
 /// Unreal's colours of X, Y and Z, on the left edge of each box of a vector.
@@ -278,20 +282,17 @@ const AXIS_COLOURS: [egui::Color32; 3] = [
 /// Width of one box of a vector, the same in every row so they line up.
 const AXIS_BOX_WIDTH: f32 = 70.0;
 
-fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>) {
-    xyz_in(ui, v, speed, range, "", false);
-}
-
 /// X, Y and Z as Unreal's vector fields: a box each, its axis's colour on its
-/// left edge, the unit after the number (`" m"`, `"°"`, or none). `on_enter`:
-/// what's typed counts once Enter is pressed or the box is left, not at each key
-/// (Unreal's, needed where a value changes others, as Scale's padlock).
-fn xyz_in(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>, unit: &str, on_enter: bool) {
+/// left edge, the unit after the number (`" m"`, `"°"`, or none). As every number
+/// box, what's typed counts once Enter is pressed or the box is left, not at each
+/// key (Unreal's; Scale's padlock needs it, so "0.5" doesn't pass through "0").
+fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>, unit: &'static str) {
     ui.spacing_mut().item_spacing.x = 3.0;
+    // Room for "-9.0 m/s" in a box.
+    ui.spacing_mut().button_padding.x = 4.0;
     let height = ui.spacing().interact_size.y;
     for (value, colour) in v.iter_mut().zip(AXIS_COLOURS) {
-        let number = number(value, speed, range.clone()).suffix(unit).max_decimals(2).update_while_editing(!on_enter);
-        let field = ui.add_sized([AXIS_BOX_WIDTH, height], number);
+        let field = ui.add_sized([AXIS_BOX_WIDTH, height], number(ui, value, speed, range.clone(), unit).max_decimals(2));
         let edge = egui::Rect::from_min_max(field.rect.left_top(), egui::pos2(field.rect.left() + 3.0, field.rect.bottom()));
         ui.painter().rect_filled(edge, egui::CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, colour);
     }
@@ -316,7 +317,12 @@ fn rgba(ui: &mut egui::Ui, color: &mut [f32; 4]) {
 
 /// A slider from nothing to everything.
 fn part(ui: &mut egui::Ui, value: &mut f32) {
-    ui.add(egui::Slider::new(value, 0.0..=1.0).max_decimals(2));
+    ui.add(slider(ui, value, 0.0..=1.0).max_decimals(2));
+}
+
+/// A slider with no unit (`number_field::slider`).
+fn slider<'a>(ui: &egui::Ui, value: &'a mut f32, range: std::ops::RangeInclusive<f32>) -> egui::Slider<'a> {
+    number_field::slider(ui, value, range, "")
 }
 
 /// Settings of a VHS look, wherever there is one.
@@ -373,21 +379,21 @@ fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform, locked: bool, mobility:
     let mut in_proportion = false;
     grid(ui, "transform", |ui| {
         let any = f32::NEG_INFINITY..=f32::INFINITY;
-        let values = |ui: &mut egui::Ui, v: &mut [f32; 3], speed: f64, unit: &str, on_enter: bool| {
+        let values = |ui: &mut egui::Ui, v: &mut [f32; 3], speed: f64, unit: &'static str| {
             if locked {
                 ui.disable();
             }
-            xyz_in(ui, v, speed, any.clone(), unit, on_enter);
+            xyz(ui, v, speed, any.clone(), unit);
         };
         let mut place = tf.translation.to_array();
-        field(ui, "Location", "", &mut place, &[0.0; 3], |ui, v| values(ui, v, 0.05, " m", false));
+        field(ui, "Location", "", &mut place, &[0.0; 3], |ui, v| values(ui, v, 0.05, " m"));
         tf.translation = place.into();
 
         let (y, x, z) = tf.rotation.to_euler(EulerRot::YXZ);
         // Without -0.0 and 89.99999.
         let mut turn = [x, y, z].map(|a| (a.to_degrees() * 1000.0).round() / 1000.0 + 0.0);
         let old = turn;
-        field(ui, "Rotation", "", &mut turn, &[0.0; 3], |ui, v| values(ui, v, 0.5, "°", false));
+        field(ui, "Rotation", "", &mut turn, &[0.0; 3], |ui, v| values(ui, v, 0.5, "°"));
         if turn != old {
             let [x, y, z] = turn.map(f32::to_radians);
             tf.rotation = Quat::from_euler(EulerRot::YXZ, y, x, z);
@@ -395,8 +401,6 @@ fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform, locked: bool, mobility:
 
         let id = egui::Id::new(PRESERVE_SCALE_RATIO);
         let mut ratio: bool = ui.data(|d| d.get_temp(id)).unwrap_or(false);
-        // While the padlock is on, typing "0.5" mustn't go through "0" first.
-        let on_enter = ratio;
         let name = |ui: &mut egui::Ui| {
             ui.label("Scale");
             let (icon, hint) = if ratio {
@@ -412,7 +416,7 @@ fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform, locked: bool, mobility:
         };
         let old = tf.scale.to_array();
         let mut scale = old;
-        let typed = field_with(ui, "Scale", name, &mut scale, &[1.0; 3], |ui, v| values(ui, v, 0.01, "", on_enter));
+        let typed = field_with(ui, "Scale", name, &mut scale, &[1.0; 3], |ui, v| values(ui, v, 0.01, ""));
         ui.data_mut(|d| d.insert_temp(id, ratio));
         // Only an edit in a box; the reset arrow and the menu set the value as it is.
         if let Some(scaled) = (ratio && typed).then(|| keep_scale_ratio(old, scale)).flatten() {
@@ -582,20 +586,20 @@ impl Panel<'_> {
                 let normal = shapes().into_iter().find(same).unwrap_or_else(|| shape.clone());
                 let length = |ui: &mut egui::Ui, label: &str, value: &mut f32, default: f32| {
                     field(ui, label, "", value, &default, |ui, v| {
-                        ui.add(number(v, 0.02, 0.01..=500.0).suffix(" m"));
+                        ui.add(number(ui, v, 0.02, 0.01..=500.0, " m"));
                     });
                 };
                 let sized = |ui: &mut egui::Ui, value: &mut [f32; 3], default: [f32; 3]| {
-                    field(ui, "Size", "", value, &default, |ui, v| xyz(ui, v, 0.02, size.clone()));
+                    field(ui, "Size", "", value, &default, |ui, v| xyz(ui, v, 0.02, size.clone(), " m"));
                 };
                 match (shape, normal) {
                     (Shape::Cuboid { size: s }, Shape::Cuboid { size: d }) | (Shape::Ramp { size: s }, Shape::Ramp { size: d }) => {
                         sized(ui, s, d);
                     }
                     (Shape::Plane { size: s, subdivisions }, Shape::Plane { size: d, subdivisions: normal }) => {
-                        field(ui, "Size", "", s, &d, |ui, v| xyz(ui, v, 0.05, size.clone()));
+                        field(ui, "Size", "", s, &d, |ui, v| xyz(ui, v, 0.05, size.clone(), " m"));
                         field(ui, "Detail", "More points: smoother light and shadows", subdivisions, &normal, |ui, v| {
-                            ui.add(egui::DragValue::new(v).range(0..=200));
+                            ui.add(number_field::number(ui, v, 1.0, 0..=200, ""));
                         });
                     }
                     (Shape::Sphere { radius }, Shape::Sphere { radius: d }) => length(ui, "Radius", radius, d),
@@ -611,7 +615,7 @@ impl Panel<'_> {
                     (Shape::Stairs { size: s, steps }, Shape::Stairs { size: d, steps: normal }) => {
                         sized(ui, s, d);
                         field(ui, "Steps", "", steps, &normal, |ui, v| {
-                            ui.add(egui::DragValue::new(v).speed(0.1).range(1..=64));
+                            ui.add(number_field::number(ui, v, 0.1, 1..=64, ""));
                         });
                     }
                     (Shape::Torus { radius, thickness }, Shape::Torus { radius: r, thickness: t }) => {
@@ -625,9 +629,9 @@ impl Panel<'_> {
                     }
                     (Shape::WallWithHole { size: s, hole, sill }, Shape::WallWithHole { size: d, hole: o, sill: f }) => {
                         sized(ui, s, d);
-                        field(ui, "Opening", "", hole, &o, |ui, v| xyz(ui, v, 0.02, 0.0..=500.0));
+                        field(ui, "Opening", "", hole, &o, |ui, v| xyz(ui, v, 0.02, 0.0..=500.0, " m"));
                         field(ui, "Starts at", "0 is a door, 0.9 a window", sill, &f, |ui, v| {
-                            ui.add(number(v, 0.02, 0.0..=500.0).suffix(" m"));
+                            ui.add(number(ui, v, 0.02, 0.0..=500.0, " m"));
                         });
                     }
                     _ => {}
@@ -652,7 +656,7 @@ impl Panel<'_> {
                 let mut see_through = (1.0 - color[3]) * 100.0;
                 let old = see_through;
                 field(ui, "See-through", "Needs no baked light: set Mobility (Transform) to Movable for glass", &mut see_through, &0.0, |ui, v| {
-                    ui.add(egui::Slider::new(v, 0.0..=100.0).fixed_decimals(0).suffix("%"));
+                    ui.add(number_field::slider(ui, v, 0.0..=100.0, "%").fixed_decimals(0));
                 });
                 if see_through != old {
                     color[3] = 1.0 - see_through.clamp(0.0, 100.0) / 100.0;
@@ -661,10 +665,10 @@ impl Panel<'_> {
                     file_picker(ui, "texture", none, t, &files.textures);
                 });
                 field(ui, "Tiling", "How often the texture repeats", &mut look.tiling, &normal.tiling, |ui, t| {
-                    xyz(ui, t, 0.02, 0.01..=200.0);
+                    xyz(ui, t, 0.02, 0.01..=200.0, "");
                 });
                 field(ui, "Moves", "Textures per second: water, a conveyor belt", &mut look.scroll, &normal.scroll, |ui, s| {
-                    xyz(ui, s, 0.01, -20.0..=20.0);
+                    xyz(ui, s, 0.01, -20.0..=20.0, " /s");
                 });
                 field(ui, "Glows", "Full brightness in the dark. Place a light next to it to light the room", glow, &false, |ui, g| {
                     ui.checkbox(g, "");
@@ -690,10 +694,10 @@ impl Panel<'_> {
                 };
                 field(ui, "Colour", "", color, &[1.0, 0.85, 0.6], |ui, c| rgb(ui, c));
                 field(ui, "Brightness", "", intensity, &1.5, |ui, v| {
-                    ui.add(number(v, 0.02, 0.0..=50.0));
+                    ui.add(number(ui, v, 0.02, 0.0..=50.0, ""));
                 });
                 field(ui, "Reach", "", range, &6.0, |ui, v| {
-                    ui.add(number(v, 0.05, 0.1..=500.0).suffix(" m"));
+                    ui.add(number(ui, v, 0.05, 0.1..=500.0, " m"));
                 });
                 field(ui, "Flickers", "Only dynamic light can: choose Dynamic or Both", flicker, &false, |ui, v| {
                     ui.checkbox(v, "");
@@ -712,11 +716,11 @@ impl Panel<'_> {
                 // A light is a bulb, a tube or a cone.
                 match kind {
                     ObjectKind::SpotLight { angle, .. } => field(ui, "Cone", "", angle, &35.0, |ui, v| {
-                        ui.add(number(v, 0.5, 1.0..=89.0).suffix("°"));
+                        ui.add(number(ui, v, 0.5, 1.0..=89.0, "°"));
                     }),
                     ObjectKind::PointLight { length, .. } => {
                         field(ui, "Tube length", "0 is a bulb. Along the X axis", length, &0.0, |ui, v| {
-                            ui.add(number(v, 0.02, 0.0..=50.0).suffix(" m"));
+                            ui.add(number(ui, v, 0.02, 0.0..=50.0, " m"));
                         });
                     }
                     _ => {}
@@ -745,9 +749,9 @@ impl Panel<'_> {
             zone.size = size;
             let normal = SoundZone::default();
             grid(ui, "sound_zone", |ui| {
-                field(ui, "Size", "The box; make it as big as the room", &mut zone.size, &normal.size, |ui, v| xyz(ui, v, 0.02, 0.1..=500.0));
+                field(ui, "Size", "The box; make it as big as the room", &mut zone.size, &normal.size, |ui, v| xyz(ui, v, 0.02, 0.1..=500.0, " m"));
                 field(ui, "Edge", "Fades in over this distance outside the box", &mut zone.edge, &normal.edge, |ui, v| {
-                    ui.add(number(v, 0.02, 0.01..=50.0).suffix(" m"));
+                    ui.add(number(ui, v, 0.02, 0.01..=50.0, " m"));
                 });
                 field(ui, "Echo", "How loud it is", &mut zone.reverb, &normal.reverb, part);
                 field(ui, "Length", "How long it lasts: a cupboard or a church", &mut zone.room, &normal.room, part);
@@ -782,13 +786,13 @@ impl Panel<'_> {
             let normal = SecurityCamera::default();
             grid(ui, "camera", |ui| {
                 field(ui, "Field of view", "Degrees from top to bottom; more sees more of the room", &mut camera.fov, &normal.fov, |ui, v| {
-                    ui.add(number(v, 0.2, 10.0..=150.0).suffix("°"));
+                    ui.add(number(ui, v, 0.2, 10.0..=150.0, "°"));
                 });
                 field(ui, "Sharpness", "Pixels across. Old cameras are blurry", &mut camera.width, &normal.width, |ui, v| {
-                    ui.add(egui::DragValue::new(v).speed(1.0).range(32..=640).suffix(" px"));
+                    ui.add(number_field::number(ui, v, 1.0, 32..=640, " px"));
                 });
                 field(ui, "Distance", "How far it sees", &mut camera.far, &normal.far, |ui, v| {
-                    ui.add(number(v, 0.2, 1.0..=500.0).suffix(" m"));
+                    ui.add(number(ui, v, 0.2, 1.0..=500.0, " m"));
                 });
             });
             ui.small("It looks along the blue arrow. Show it on a TV: TV > Camera.");
@@ -812,11 +816,11 @@ impl Panel<'_> {
             let normal = PlacedWidget::default();
             grid(ui, "placed_widget", |ui| {
                 field(ui, "Size", "Metres across and high. It stands on the object's origin, facing forward", &mut widget.size, &normal.size, |ui, v| {
-                    ui.add(number(&mut v[0], 0.01, 0.05..=50.0).suffix(" m"));
-                    ui.add(number(&mut v[1], 0.01, 0.05..=50.0).suffix(" m"));
+                    ui.add(number(ui, &mut v[0], 0.01, 0.05..=50.0, " m"));
+                    ui.add(number(ui, &mut v[1], 0.01, 0.05..=50.0, " m"));
                 });
                 field(ui, "Sharpness", "Pixels from top to bottom", &mut widget.lines, &normal.lines, |ui, v| {
-                    ui.add(egui::DragValue::new(v).speed(1.0).range(16..=1024).suffix(" px"));
+                    ui.add(number_field::number(ui, v, 1.0, 16..=1024, " px"));
                 });
                 field(ui, "Glows", "Full colour in the dark, like a screen. Off: lit by the room, like a poster", &mut widget.glow, &normal.glow, |ui, v| {
                     ui.checkbox(v, "");
@@ -842,12 +846,12 @@ impl Panel<'_> {
                     file_picker(ui, "sky_picture", "None", t, &files.textures);
                 });
                 field(ui, "Turns", "The picture, in degrees per second", &mut sky.turn_speed, &0.0, |ui, v| {
-                    ui.add(number(v, 0.02, -90.0..=90.0).suffix("°/s"));
+                    ui.add(number(ui, v, 0.02, -90.0..=90.0, "°/s"));
                 });
                 field(ui, "Stars", "", &mut sky.stars, &normal.stars, part);
                 field(ui, "Haze", "How much of the level's fog covers the horizon", &mut sky.haze, &normal.haze, part);
                 field(ui, "Lightning", "Flashes per minute", &mut sky.lightning, &normal.lightning, |ui, v| {
-                    ui.add(number(v, 0.1, 0.0..=60.0));
+                    ui.add(number(ui, v, 0.1, 0.0..=60.0, " /min"));
                 });
             });
             ui.add_space(4.0);
@@ -855,14 +859,14 @@ impl Panel<'_> {
             grid(ui, "disc", |ui| {
                 field(ui, "Colour", "", &mut sky.disc_color, &normal.disc_color, |ui, c| rgb(ui, c));
                 field(ui, "Size", "The real moon has 0.5°. 0 for none", &mut sky.disc_size, &normal.disc_size, |ui, v| {
-                    ui.add(number(v, 0.05, 0.0..=90.0).suffix("°"));
+                    ui.add(number(ui, v, 0.05, 0.0..=90.0, "°"));
                 });
                 field(ui, "Glow", "", &mut sky.disc_glow, &normal.disc_glow, part);
                 field(ui, "Height", "Above the horizon", &mut sky.disc_height, &normal.disc_height, |ui, v| {
-                    ui.add(number(v, 0.3, -90.0..=90.0).suffix("°"));
+                    ui.add(number(ui, v, 0.3, -90.0..=90.0, "°"));
                 });
                 field(ui, "Direction", "", &mut sky.disc_direction, &normal.disc_direction, |ui, v| {
-                    ui.add(number(v, 0.5, -360.0..=360.0).suffix("°"));
+                    ui.add(number(ui, v, 0.5, -360.0..=360.0, "°"));
                 });
             });
             ui.small("This is only the picture of it. The light it gives is the Sun in the world settings: deselect everything.");
@@ -879,25 +883,25 @@ impl Panel<'_> {
             grid(ui, "clouds", |ui| {
                 field(ui, "Cover", "How much of the sky", &mut clouds.cover, &normal.cover, part);
                 field(ui, "Density", "Low is mist", &mut clouds.density, &normal.density, |ui, v| {
-                    ui.add(egui::Slider::new(v, 0.0..=3.0).max_decimals(2));
+                    ui.add(slider(ui, v, 0.0..=3.0).max_decimals(2));
                 });
                 field(ui, "Height", "Where they start", &mut clouds.height, &normal.height, |ui, v| {
-                    ui.add(number(v, 1.0, 1.0..=5000.0).suffix(" m"));
+                    ui.add(number(ui, v, 1.0, 1.0..=5000.0, " m"));
                 });
                 field(ui, "Thickness", "", &mut clouds.thickness, &normal.thickness, |ui, v| {
-                    ui.add(number(v, 1.0, 1.0..=2000.0).suffix(" m"));
+                    ui.add(number(ui, v, 1.0, 1.0..=2000.0, " m"));
                 });
                 field(ui, "Size", "Of one cloud, about", &mut clouds.size, &normal.size, |ui, v| {
-                    ui.add(number(v, 1.0, 1.0..=5000.0).suffix(" m"));
+                    ui.add(number(ui, v, 1.0, 1.0..=5000.0, " m"));
                 });
                 field(ui, "Wind", "Metres per second along X and Z", &mut clouds.wind, &normal.wind, |ui, v| {
-                    ui.add(number(&mut v[0], 0.1, -200.0..=200.0).prefix("X "));
-                    ui.add(number(&mut v[1], 0.1, -200.0..=200.0).prefix("Z "));
+                    ui.add(number(ui, &mut v[0], 0.1, -200.0..=200.0, " m/s").prefix("X "));
+                    ui.add(number(ui, &mut v[1], 0.1, -200.0..=200.0, " m/s").prefix("Z "));
                 });
                 field(ui, "Lit side", "Where the moon or sun reaches them", &mut clouds.color, &normal.color, |ui, c| rgb(ui, c));
                 field(ui, "Dark side", "", &mut clouds.dark_color, &normal.dark_color, |ui, c| rgb(ui, c));
                 field(ui, "Quality", "More is smoother and slower", &mut clouds.steps, &normal.steps, |ui, v| {
-                    ui.add(egui::Slider::new(v, 4..=48));
+                    ui.add(number_field::slider(ui, v, 4..=48, ""));
                 });
             });
         });
@@ -913,29 +917,29 @@ impl Panel<'_> {
                 ("Snow", Particles::snow),
             ]);
             let normal = Particles::default();
-            let range = |ui: &mut egui::Ui, v: &mut [f32; 2], least: f32, unit: &str| {
-                ui.add(number(&mut v[0], 0.01, least..=600.0).suffix(unit));
+            let range = |ui: &mut egui::Ui, v: &mut [f32; 2], least: f32, unit: &'static str| {
+                ui.add(number(ui, &mut v[0], 0.01, least..=600.0, unit));
                 ui.label("to");
-                ui.add(number(&mut v[1], 0.01, least..=600.0).suffix(unit));
+                ui.add(number(ui, &mut v[1], 0.01, least..=600.0, unit));
             };
             grid(ui, "particles", |ui| {
                 field(ui, "New ones", "Per second", &mut p.rate, &normal.rate, |ui, v| {
-                    ui.add(number(v, 0.5, 0.0..=3000.0).suffix(" /s"));
+                    ui.add(number(ui, v, 0.5, 0.0..=3000.0, " /s"));
                 });
                 field(ui, "Live for", "Random between these", &mut p.life, &normal.life, |ui, v| range(ui, v, 0.02, " s"));
-                field(ui, "Area", "The box they appear in", &mut p.area, &normal.area, |ui, v| xyz(ui, v, 0.02, 0.0..=500.0));
-                field(ui, "Speed", "Metres per second", &mut p.speed, &normal.speed, |ui, v| xyz(ui, v, 0.02, -100.0..=100.0));
+                field(ui, "Area", "The box they appear in", &mut p.area, &normal.area, |ui, v| xyz(ui, v, 0.02, 0.0..=500.0, " m"));
+                field(ui, "Speed", "Metres per second", &mut p.speed, &normal.speed, |ui, v| xyz(ui, v, 0.02, -100.0..=100.0, " m/s"));
                 field(ui, "Spread", "Random extra speed", &mut p.spread, &normal.spread, |ui, v| {
-                    ui.add(number(v, 0.01, 0.0..=100.0));
+                    ui.add(number(ui, v, 0.01, 0.0..=100.0, " m/s"));
                 });
                 field(ui, "Gravity", "1 falls like a stone, below 0 rises", &mut p.gravity, &normal.gravity, |ui, v| {
-                    ui.add(number(v, 0.01, -5.0..=5.0));
+                    ui.add(number(ui, v, 0.01, -5.0..=5.0, ""));
                 });
                 field(ui, "Drag", "Slows down by itself", &mut p.drag, &normal.drag, |ui, v| {
-                    ui.add(number(v, 0.01, 0.0..=20.0));
+                    ui.add(number(ui, v, 0.01, 0.0..=20.0, ""));
                 });
                 field(ui, "Wander", "Drifts around", &mut p.wander, &normal.wander, |ui, v| {
-                    ui.add(number(v, 0.01, 0.0..=20.0));
+                    ui.add(number(ui, v, 0.01, 0.0..=20.0, ""));
                 });
                 field(ui, "Size", "From the start to the end of its life", &mut p.size, &normal.size, |ui, v| range(ui, v, 0.0, " m"));
                 field(ui, "First colour", "", &mut p.color, &normal.color, rgba);
@@ -944,7 +948,7 @@ impl Panel<'_> {
                     file_picker(ui, "particle_picture", "Soft dot", t, &files.textures);
                 });
                 field(ui, "Streaks", "Stretched along their way, for rain", &mut p.streak, &normal.streak, |ui, v| {
-                    ui.add(number(v, 0.002, 0.0..=1.0).suffix(" s"));
+                    ui.add(number(ui, v, 0.002, 0.0..=1.0, " s"));
                 });
                 field(ui, "Glows", "Off: the level's light falls on them", &mut p.glow, &normal.glow, |ui, v| {
                     ui.checkbox(v, "");
@@ -1014,28 +1018,30 @@ impl Panel<'_> {
                                 prop.mass = (size * weight).clamp(0.1, 10_000.0);
                             }
                         }
+                        // Copied from one made of none of them: left as it is.
+                        None if stuff.is_empty() => {}
                         None => property_menu::cannot_paste(ui.ctx(), "Made of", &stuff),
                     }
                 }
             });
             grid(ui, "physics", |ui| {
                 field(ui, "Mass", "", &mut prop.mass, &normal.mass, |ui, v| {
-                    ui.add(number(v, 0.5, 0.1..=10_000.0).max_decimals(1).suffix(" kg"));
+                    ui.add(number(ui, v, 0.5, 0.1..=10_000.0, " kg").max_decimals(1));
                 });
                 field(ui, "Gravity", "1 is normal, 0 floats, below 0 rises", &mut prop.gravity, &normal.gravity, |ui, v| {
-                    ui.add(number(v, 0.02, -10.0..=10.0));
+                    ui.add(number(ui, v, 0.02, -10.0..=10.0, ""));
                 });
                 field(ui, "Friction", "0 slides like ice, 1 grips like rubber", &mut prop.friction, &normal.friction, |ui, v| {
-                    ui.add(egui::Slider::new(v, 0.0..=1.5).max_decimals(2));
+                    ui.add(slider(ui, v, 0.0..=1.5).max_decimals(2));
                 });
                 field(ui, "Bounciness", "1 bounces back as high as it fell", &mut prop.bounciness, &normal.bounciness, |ui, v| {
-                    ui.add(egui::Slider::new(v, 0.0..=1.0).max_decimals(2));
+                    ui.add(slider(ui, v, 0.0..=1.0).max_decimals(2));
                 });
                 field(ui, "Drag", "Slows down by itself, as in water", &mut prop.drag, &normal.drag, |ui, v| {
-                    ui.add(number(v, 0.02, 0.0..=50.0));
+                    ui.add(number(ui, v, 0.02, 0.0..=50.0, ""));
                 });
                 field(ui, "Spin drag", "Stops turning by itself", &mut prop.spin_drag, &normal.spin_drag, |ui, v| {
-                    ui.add(number(v, 0.02, 0.0..=50.0));
+                    ui.add(number(ui, v, 0.02, 0.0..=50.0, ""));
                 });
                 let axes = |ui: &mut egui::Ui, v: &mut [bool; 3]| {
                     for (on, axis) in v.iter_mut().zip(["X", "Y", "Z"]) {
@@ -1045,7 +1051,7 @@ impl Panel<'_> {
                 field(ui, "Can't move", "Along these directions of the world", &mut prop.lock_move, &normal.lock_move, axes);
                 field(ui, "Can't turn", "Around these directions of the world", &mut prop.lock_turn, &normal.lock_turn, axes);
                 field(ui, "Starts with", "Metres per second when play starts", &mut prop.start_speed, &normal.start_speed, |ui, v| {
-                    xyz(ui, v, 0.05, -100.0..=100.0);
+                    xyz(ui, v, 0.05, -100.0..=100.0, " m/s");
                 });
                 field(ui, "Waits", "Hangs still until something touches it", &mut prop.waits, &false, |ui, v| {
                     ui.checkbox(v, "until touched");
@@ -1095,12 +1101,12 @@ impl Panel<'_> {
                 }
                 let Some(volume) = &mut object.volume else { return };
                 let metres = |ui: &mut egui::Ui, v: &mut f32| {
-                    ui.add(number(v, 0.01, 0.0..=1000.0).suffix(" m"));
+                    ui.add(number(ui, v, 0.01, 0.0..=1000.0, " m"));
                 };
                 match &mut volume.shape {
                     VolumeShape::Box { half_size } => {
                         field(ui, "Box Extent", "From the middle to each side: half the size", half_size, &[1.0; 3], |ui, v| {
-                            xyz(ui, v, 0.01, 0.0..=1000.0);
+                            xyz(ui, v, 0.01, 0.0..=1000.0, " m");
                         });
                     }
                     VolumeShape::Sphere { radius } => {
@@ -1114,7 +1120,7 @@ impl Panel<'_> {
                 }
                 let any = f32::NEG_INFINITY..=f32::INFINITY;
                 field(ui, "Location", "Its middle, from the object in its own directions", &mut volume.offset, &[0.0; 3], |ui, v| {
-                    xyz(ui, v, 0.01, any);
+                    xyz(ui, v, 0.01, any, " m");
                 });
                 let presets = ["OverlapAll", "OverlapOnlyPawn"];
                 let hint = "What counts: anything solid but Static walls and floors, or only characters (the player and others)";
@@ -1152,10 +1158,10 @@ impl Panel<'_> {
                     }
                     if let Some(blob) = &mut object.blob_shadow {
                         field(ui, "Radius", "", &mut blob.radius, &normal.radius, |ui, v| {
-                            ui.add(number(v, 0.01, 0.05..=20.0).suffix(" m"));
+                            ui.add(number(ui, v, 0.01, 0.05..=20.0, " m"));
                         });
                         field(ui, "Darkness", "", &mut blob.opacity, &normal.opacity, |ui, v| {
-                            ui.add(egui::Slider::new(v, 0.0..=1.0).max_decimals(2));
+                            ui.add(slider(ui, v, 0.0..=1.0).max_decimals(2));
                         });
                     }
                 }
@@ -1583,7 +1589,8 @@ fn actor_settings(
             let mut value = actor.fields.get(name).unwrap_or(default).clone();
             let shown_name = name.replace('_', " ");
             let label = ui.label(&shown_name);
-            let changed = match &mut value {
+            // Its name drags a number, as on every row (`number_field`).
+            let changed = number_field::with_name_drag(ui, &label, &shown_name, |ui| match &mut value {
                 Value::Bool(b) => ui.checkbox(b, "").changed(),
                 Value::String(text) if name.contains("sound") => {
                     sound_picker(ui, name, text, sounds, commands)
@@ -1593,23 +1600,27 @@ fn actor_settings(
                 }
                 Value::Number(number) => {
                     // Keep whole numbers whole: the field may be an integer.
+                    // No unit yet: that's the field's metadata (item 19 part 8).
                     let is_whole = matches!(default, Value::Number(Number::Integer(_)));
-                    let mut n = number.into_f64();
-                    let field = egui::DragValue::new(&mut n);
-                    let field = if is_whole { field.fixed_decimals(0) } else { field.speed(0.05) };
-                    let changed = ui.add(field).changed();
+                    let old = number.into_f64();
+                    let mut n = old;
+                    let any = f64::NEG_INFINITY..=f64::INFINITY;
+                    let field = number_field::number(ui, &mut n, if is_whole { 1.0 } else { 0.05 }, any, "");
+                    let field = if is_whole { field.fixed_decimals(0) } else { field };
+                    ui.add(field);
                     *number = if is_whole {
                         Number::Integer(n.round() as i64)
                     } else {
                         Number::new((n * 1000.0).round() / 1000.0)
                     };
-                    changed
+                    // Dragged by its name too, so not the box's `changed`.
+                    n != old
                 }
                 _ => {
                     ui.weak("set in code");
                     false
                 }
-            };
+            });
             if changed {
                 actor.fields.insert(name.clone(), value);
             }
@@ -1652,7 +1663,7 @@ fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64) -> bool {
     ui.label(label);
     ui.horizontal(|ui| {
         let mut axes = v.to_array();
-        xyz(ui, &mut axes, speed, f32::NEG_INFINITY..=f32::INFINITY);
+        xyz(ui, &mut axes, speed, f32::NEG_INFINITY..=f32::INFINITY, "");
         *v = axes.into();
     });
     ui.end_row();
@@ -1669,17 +1680,20 @@ fn color_row(ui: &mut egui::Ui, label: &str, color: &mut Color) {
     ui.end_row();
 }
 
+/// A row of World Settings whose name drags its number, as in Details.
+fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui)) {
+    let name = ui.label(label);
+    number_field::with_name_drag(ui, &name, label, widget);
+    ui.end_row();
+}
+
 fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
     egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
         color_row(ui, "Ambient", &mut env.ambient_color);
-        ui.label("Ambient intensity");
-        ui.add(egui::Slider::new(&mut env.ambient_intensity, 0.0..=2.0));
-        ui.end_row();
+        world_row(ui, "Ambient intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.ambient_intensity, 0.0..=2.0, ""))));
 
         color_row(ui, "Sun", &mut env.sun_color);
-        ui.label("Sun intensity");
-        ui.add(egui::Slider::new(&mut env.sun_intensity, 0.0..=3.0));
-        ui.end_row();
+        world_row(ui, "Sun intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.sun_intensity, 0.0..=3.0, ""))));
         let mut dir = env.sun_direction;
         if vec3_row(ui, "Sun direction", &mut dir, 0.01) {
             env.sun_direction = dir;
@@ -1689,17 +1703,18 @@ fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
         ui.checkbox(&mut env.fog_enabled, "enabled");
         ui.end_row();
         color_row(ui, "Fog colour", &mut env.fog_color);
-        ui.label("Fog start / end");
-        ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut env.fog_start).speed(0.2));
-            ui.add(egui::DragValue::new(&mut env.fog_end).speed(0.2));
+        world_row(ui, "Fog start / end", |ui| {
+            ui.horizontal(|ui| {
+                let any = f32::NEG_INFINITY..=f32::INFINITY;
+                ui.add(number(ui, &mut env.fog_start, 0.2, any.clone(), " m"));
+                ui.add(number(ui, &mut env.fog_end, 0.2, any, " m"));
+            });
         });
-        ui.end_row();
 
-        ui.label("Colour levels");
-        ui.add(egui::Slider::new(&mut env.color_levels, 0.0..=255.0))
-            .on_hover_text("31 = 16-bit RGB555 like the PS2 framebuffer, 0 = off");
-        ui.end_row();
+        world_row(ui, "Colour levels", |ui| {
+            ui.add(number_field::slider(ui, &mut env.color_levels, 0.0..=255.0, ""))
+                .on_hover_text("31 = 16-bit RGB555 like the PS2 framebuffer, 0 = off");
+        });
         ui.label("Dither");
         ui.checkbox(&mut env.dither, "4x4 ordered");
         ui.end_row();
@@ -1897,21 +1912,42 @@ mod tests {
 
     /// One frame of Details drawn by `draw`; gives what it copied.
     fn panel_frame(ctx: &egui::Context, clipboard: &str, draw: impl Fn(&mut Panel, &mut Commands)) -> Vec<String> {
+        panel_frame_with(ctx, clipboard, vec![], draw).0
+    }
+
+    /// [`panel_frame`] with these events; also gives the toast it would show and
+    /// where each text was drawn.
+    fn panel_frame_with(
+        ctx: &egui::Context,
+        clipboard: &str,
+        events: Vec<egui::Event>,
+        draw: impl Fn(&mut Panel, &mut Commands),
+    ) -> (Vec<String>, Option<String>, Vec<(String, egui::Pos2)>) {
         let files = Files { sounds: vec![], textures: vec![], videos: vec![], cameras: vec![] };
         let (world, mut queue) = (World::new(), CommandQueue::default());
         let mut commands = Commands::new(&mut queue, &world);
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
+        let mut failed = None;
+        let input = egui::RawInput { events, ..Default::default() };
+        let output = ctx.run(input, |ctx| {
             property_menu::start_frame(ctx, || Some(clipboard.to_owned()));
             egui::CentralPanel::default().show(ctx, |ui| {
                 draw(&mut Panel { ui, find: String::new(), files: &files, shown: 0 }, &mut commands);
             });
-            property_menu::end_frame(ctx);
+            failed = property_menu::end_frame(ctx);
         });
         let copy = |c: &egui::OutputCommand| match c {
             egui::OutputCommand::CopyText(text) => Some(text.clone()),
             _ => None,
         };
-        output.platform_output.commands.iter().filter_map(copy).collect()
+        let texts = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0)),
+                _ => None,
+            })
+            .collect();
+        (output.platform_output.commands.iter().filter_map(copy).collect(), failed, texts)
     }
 
     /// Chooses `action` on the title of `section`, then draws the frame that does it.
@@ -1960,6 +1996,71 @@ mod tests {
         let volume = |panel: &mut Panel, _: &mut Commands| panel.collision_volume(&mut object.borrow_mut());
         on_section(&ctx, "Collision Volume", PasteAll, "Shape=Sphere\nSphere Radius=3.0", volume);
         assert_eq!(object.borrow().volume.as_ref().map(|v| v.shape.clone()), Some(VolumeShape::Sphere { radius: 3.0 }));
+    }
+
+    #[test]
+    fn a_rows_name_drags_its_number_and_units_are_shown() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut barrel = cube();
+        barrel.physics = Some(PhysicsProp { mass: 10.0, ..default() });
+        let object = RefCell::new(barrel);
+        let physics = |panel: &mut Panel, commands: &mut Commands| panel.physics(&mut object.borrow_mut(), commands);
+        // The first frame finds out which rows have one number.
+        let (_, _, texts) = panel_frame_with(&ctx, "", vec![], physics);
+        let find = |text: &str| texts.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text} in {texts:?}")).1;
+        // Units after the numbers.
+        find("10.0 kg");
+        assert_eq!(texts.iter().filter(|(t, _)| t == "0.0 m/s").count(), 3, "Starts with, in m/s");
+        let drag = |from: egui::Pos2, by: f32| {
+            let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: default() };
+            panel_frame_with(&ctx, "", vec![egui::Event::PointerMoved(from)], physics);
+            panel_frame_with(&ctx, "", vec![button(from, true)], physics);
+            for step in 1..=4 {
+                let at = from + egui::vec2(by * step as f32 / 4.0, 0.0);
+                panel_frame_with(&ctx, "", vec![egui::Event::PointerMoved(at)], physics);
+            }
+            panel_frame_with(&ctx, "", vec![button(from + egui::vec2(by, 0.0), false)], physics);
+        };
+        // Mass: 0.5 kg a point, as its box.
+        drag(find("Mass"), 20.0);
+        assert_eq!(object.borrow().physics.as_ref().map(|p| p.mass), Some(20.0));
+        // Friction's slider: its whole range (1.5) in 200 points.
+        let friction = object.borrow().physics.as_ref().unwrap().friction;
+        drag(find("Friction"), 40.0);
+        let now = object.borrow().physics.as_ref().unwrap().friction;
+        assert!((now - (friction + 0.3)).abs() < 0.001, "{friction} to {now}");
+        // A vector's name: each box is dragged on its own.
+        drag(find("Starts with"), 40.0);
+        assert_eq!(object.borrow().physics.as_ref().map(|p| p.start_speed), Some([0.0; 3]));
+    }
+
+    #[test]
+    fn made_of_none_of_them_is_pasted_as_leave_it() {
+        use property_menu::Action::{CopyAll, PasteAll};
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        // Friction and bounciness of no material: Made of is copied empty.
+        let mut odd = cube();
+        odd.physics = Some(PhysicsProp { friction: 0.2, bounciness: 0.4, ..default() });
+        let odd = RefCell::new(odd);
+        let physics = |panel: &mut Panel, commands: &mut Commands| panel.physics(&mut odd.borrow_mut(), commands);
+        let copied = on_section(&ctx, "Physics", CopyAll, "", physics).concat();
+        assert!(copied.contains("Made of=\"\"\n"), "{copied}");
+        // Pasted into wood: no toast, still wood, the rest pasted.
+        let mut wood = cube();
+        wood.physics = Some(PhysicsProp { friction: 0.5, bounciness: 0.15, ..default() });
+        let wood = RefCell::new(wood);
+        let physics = |panel: &mut Panel, commands: &mut Commands| panel.physics(&mut wood.borrow_mut(), commands);
+        property_menu::open_section_menu_of(&ctx, "Physics");
+        panel_frame(&ctx, "", physics);
+        property_menu::choose_in_open_menu(&ctx, PasteAll);
+        let (_, failed, _) = panel_frame_with(&ctx, "Made of=\"\"\nMass=5.0", vec![], physics);
+        assert_eq!(failed, None);
+        let prop = wood.borrow().physics.clone().unwrap();
+        assert_eq!((prop.friction, prop.bounciness, prop.mass), (0.5, 0.15, 5.0));
     }
 
     #[test]

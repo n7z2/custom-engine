@@ -5,6 +5,57 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 66, Details: number fields as Unreal's spin boxes, part 3 of 9 (roadmap item 19)
+
+**Done** (editor only; no engine, game-code, C++ or Apartment change)
+- New `crates/editor/src/number_field.rs`: `number` (a DragValue) and `slider`,
+  as Unreal's `SSpinBox`: dragged on the box or on its row's name
+  (`with_name_drag`, around every Details row in `field_row`, the class fields'
+  rows and World Settings' rows; only a row with one number; Shift slower; a
+  greyed-out row doesn't change); click to type a value, a sum (`+ - * / ^`,
+  brackets) or another unit of the same kind (`50 cm` into metres, `1 rad` into
+  degrees, `500 g`, `250 ms`, `1 min`; `2 m/s` in an m/s box), counted on Enter or
+  when the box is left, Esc keeps the old value, anything else changes nothing;
+  numbers shown as Unreal's (`10.7 m`, `1.0`: no trailing zeros, one decimal).
+- `details.rs`, `sound_ui.rs`: every number box of Details, World Settings and
+  the Sound section through it; units added where missing (Shape Size / Opening,
+  Sound zone Size, Collision Volume Box Extent and Location, Particles' Area in
+  m; Particles' Speed and Spread, Clouds' Wind, Physics' Starts with in m/s;
+  Moves in /s, Lightning in /min, Fog start / end in m). Vector boxes got a bit
+  less padding so "-9.0 m/s" fits their width.
+- Part 2 leftover fixed: Paste All of `Made of=""` (copied from something made
+  of no material) leaves Made of alone instead of the false "Can't paste" toast.
+- Tests (Windows `cargo.exe`): `number_field` `sums_are_worked_out`,
+  `units_of_the_same_kind_are_converted`, `numbers_are_shown_as_unreals`,
+  `dragging_on_a_name_changes_its_one_number` (range, greyed out, a vector's
+  name does nothing), `a_typed_sum_counts_on_enter_and_esc_keeps_the_old_value`
+  (real clicks and keys into egui); `details` `a_rows_name_drags_its_number_and_units_are_shown`
+  (Mass by its name, Friction's slider, Starts with untouched, "10.0 kg" and
+  "0.0 m/s" drawn) and `made_of_none_of_them_is_pasted_as_leave_it`.
+- Docs: EDITOR.md 4 (part 3 ticked with how Unreal does it, where we differ),
+  README (Details → numbers), ROADMAP item 19 line.
+
+**Checked by eye**: `screenshots/item19p3-rain.png` (Particles: New ones /s,
+Live for s, Area m, Speed m/s, Spread m/s; after the padding fix the three boxes
+line up, `item19p3-rain2.png`), `item19p3-barrel.png` (Transform `1.6 m`, `0.0°`,
+Scale `1.0`; Shape Radius / Height in m), `item19p3-physics.png` (Mass `30.0 kg`,
+Friction / Bounciness sliders, Starts with in m/s), `item19p3-sound.png` (Volume
+%, Pause / Fade in s), `item19p3-world-settings.png` (Fog start / end in m).
+Next to Unreal 5.8's Details from memory: units after the number, `1.0`-style.
+
+**Unverified**
+- By hand: dragging with the real mouse (on a name and on a box), the cursor on a
+  name, typing a sum and Enter / Esc with a real keyboard (only egui events in the
+  tests), how fast a name drag feels. Whether Unreal 5.8 drags on a property's
+  name at all (its own drag is on the box) and its exact number formatting weren't
+  checked. Class fields show no unit (part 8). Not committed; `.claude/` left alone.
+
+**Next**
+- Item 19 part 4: asset pickers (thumbnail, dropdown with search, "Use selected
+  asset from Content Browser", "Browse to").
+
+---
+
 ## 2026-12-15: Session 65, Details: right-click Copy / Paste / Reset, part 2 of 9 (roadmap item 19)
 
 **Done** (editor only; no engine, game-code, C++ or Apartment change)

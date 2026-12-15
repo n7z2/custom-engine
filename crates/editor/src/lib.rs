@@ -24,6 +24,7 @@ mod gizmo;
 mod history;
 mod layout;
 mod menu;
+mod number_field;
 mod outliner;
 mod property_menu;
 mod references;
