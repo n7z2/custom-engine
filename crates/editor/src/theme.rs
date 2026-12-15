@@ -162,13 +162,14 @@ pub fn panel_bar(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(2.0);
 }
 
-/// A section of a panel that can be folded away.
-pub fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) {
+/// A section of a panel that can be folded away; gives its title (for a right-click menu).
+pub fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::Response {
     let text = egui::RichText::new(title).font(bold(12.5));
     ui.add_space(2.0);
-    egui::CollapsingHeader::new(text).id_salt(title).default_open(true).show(ui, add);
+    let shown = egui::CollapsingHeader::new(text).id_salt(title).default_open(true).show(ui, add);
     ui.add_space(2.0);
     ui.separator();
+    shown.header_response
 }
 
 /// A button that is only an icon.

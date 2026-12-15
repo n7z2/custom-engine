@@ -432,9 +432,41 @@ it, as far as we know it (where unsure, it says so):
    (Unreal's arrow next to the name), nothing is attached to anything yet; the
    padlock is kept while the editor runs, not saved per user as Unreal does; the
    Outliner's lock greys out the values but not Mobility.
-2. [ ] **Right-click on a value:** Copy, Paste, Reset to Default (Unreal also has
+2. [x] **Right-click on a value:** Copy, Paste, Reset to Default (Unreal also has
    Copy Display Name / Copy Property Path); on a section's title: copy and paste all
    of it. Values as text on the system clipboard, as Unreal's.
+   Here (`property_menu.rs`): a right-click anywhere on a row of Details (its name,
+   its boxes, out to the panel's edge) opens **Copy**, **Paste**, **Copy Display
+   Name**, **Reset to Default** (greyed out at the default); a greyed-out row (the
+   Outliner's lock) can be copied but not pasted into or reset. On a section's
+   title, **Copy All** and **Paste All**: every row of the section as a
+   `Name=value` line, pasted back by name (rows not in the text, or greyed out,
+   are left alone; duplicates in order). Values are written as the level file
+   writes them (RON: `1.5`, `(1.0,2.0,0.0)`, `"Door"`, `Static`); pasted text that
+   isn't RON is taken as words where the value is words; what doesn't fit is a
+   toast ("Can't paste "Door" into Mass") and changes nothing. Pasting is an edit
+   like any other: undone with Ctrl+Z, and with several selected it goes to all of
+   them. Every row of every section has it: rows built with Details' `field`;
+   Mobility; the Shape, Sound and Physics sections' rows (Shape's kind and sizes,
+   each size with the default of a new shape of its kind; the Sound section's
+   rows and its attenuation; Simulate physics, Solid, Made of, Footsteps), the
+   check boxes now as rows (Blob shadow, Hidden in game, a camera's VHS look),
+   Collision Volume's Shape and the Actor class's Class; class fields with the
+   field's own kind (a whole number stays whole). A choice from a list (a shape's
+   kind, Made of, Class) is copied and pasted by its name. Percentages are copied
+   as shown (See-through `40.0`, Volume `90.0`). A plain path pastes into a
+   texture or picture. Scale's padlock is only for an edit of one axis in its
+   boxes: Paste, Reset to Default and the reset arrow set the value as it is, as
+   Unreal's. Paste All is greyed out on a folded section, like Copy All. World
+   Settings (its own tab) and Tags (a list: part 7) have no menu. Screenshot flags
+   `--details-menu "Mass"` (a row's menu), `--details-section-menu "Transform"`
+   (a section title's) and `--details-search`. Where we differ or weren't sure: no **Copy Property Path**
+   (our settings have no property paths yet; with part 8's per-field metadata);
+   Unreal's exact names of a category's entries ("Copy All" / "Paste All" here)
+   and whether its row menu has Reset to Default weren't checked in 5.8; Unreal's
+   clipboard text is its own (`(X=1.0,Y=2.0,Z=3.0)`), ours is RON, so values don't
+   paste between the two; no Ctrl+C / Ctrl+V on a hovered row (Ctrl+C copies
+   objects in the editor).
 3. [ ] **Number fields:** drag on a field's name to change it, sums typed into
    number fields (`2*1.5`), units on every field (m, °, kg, s).
 4. [ ] **Asset pickers:** a thumbnail, a dropdown with search, "Use selected asset
@@ -459,7 +491,8 @@ it, as far as we know it (where unsure, it says so):
 - [x] Unreal's Transform section: Location, Rotation, Scale with a lock for keeping
       the scale's proportions, each with a reset arrow; Mobility (Static, Movable)
       (roadmap item 19 part 1)
-- [ ] Right-click on any value: Copy, Paste, Reset; on a section: copy all of it
+- [x] Right-click on any value: Copy, Paste, Reset; on a section: copy all of it
+      (roadmap item 19 part 2)
 - [ ] Drag on a field's name to change it (as Unreal's sliders); sums typed into
       number fields (`2*1.5`); units shown (m, °, kg, s)
 - [ ] Asset pickers as Unreal's: a thumbnail, a dropdown with search, "Use selected

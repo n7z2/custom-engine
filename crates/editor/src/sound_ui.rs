@@ -9,7 +9,7 @@ use ps2_engine::{
     sound::{self, Voice},
 };
 
-use crate::{gizmo::LightShapes, theme::icons, ui::EditorState};
+use crate::{details::field, gizmo::LightShapes, theme::icons, ui::EditorState};
 
 /// Plays a sound in the editor, instead of the one playing now.
 pub fn listen(commands: &mut Commands, sound: SoundSource, place: SoundPlace) {
@@ -72,17 +72,6 @@ pub fn sound_picker(
     *sound != before
 }
 
-fn percent(value: &mut f32, max: f32) -> egui::Slider<'_> {
-    egui::Slider::from_get_set(0.0..=f64::from(max * 100.0), |new| {
-        if let Some(new) = new {
-            *value = (new / 100.0) as f32;
-        }
-        f64::from(*value * 100.0)
-    })
-    .fixed_decimals(0)
-    .suffix("%")
-}
-
 /// The settings of a placed sound.
 pub fn sound_settings(
     ui: &mut egui::Ui,
@@ -99,111 +88,105 @@ pub fn sound_settings(
             commands.queue(hush);
         }
     });
+    let normal = SoundSource::default();
     egui::Grid::new("sound_grid").num_columns(2).show(ui, |ui| {
-        ui.label("Sound");
-        sound_picker(ui, "placed", &mut source.sound, sounds, commands);
-        ui.end_row();
-        ui.label("Volume");
-        ui.add(percent(&mut source.volume, 2.0));
-        ui.end_row();
-        ui.label("Pitch").on_hover_text("And speed");
-        ui.add(egui::Slider::new(&mut source.pitch, 0.25..=3.0));
-        ui.end_row();
-        ui.label("Vary volume").on_hover_text("Random difference each time it plays");
-        ui.add(percent(&mut source.vary_volume, 1.0));
-        ui.end_row();
-        ui.label("Vary pitch").on_hover_text("Random difference each time it plays");
-        ui.add(percent(&mut source.vary_pitch, 0.5));
-        ui.end_row();
-        ui.label("Starts with the game");
-        ui.checkbox(&mut source.auto_play, "")
-            .on_hover_text("Off: wait for the event \"play\", for example from a trigger zone in game code");
-        ui.end_row();
-        ui.label("Loop");
-        ui.checkbox(&mut source.looping, "");
-        ui.end_row();
+        field(ui, "Sound", "", &mut source.sound, &normal.sound, |ui, v| {
+            sound_picker(ui, "placed", v, sounds, commands);
+        });
+        percent_field(ui, "Volume", "", &mut source.volume, normal.volume, 2.0);
+        field(ui, "Pitch", "And speed", &mut source.pitch, &normal.pitch, |ui, v| {
+            ui.add(egui::Slider::new(v, 0.25..=3.0));
+        });
+        let hint = "Random difference each time it plays";
+        percent_field(ui, "Vary volume", hint, &mut source.vary_volume, normal.vary_volume, 1.0);
+        percent_field(ui, "Vary pitch", hint, &mut source.vary_pitch, normal.vary_pitch, 0.5);
+        let hint = "Off: wait for the event \"play\", for example from a trigger zone in game code";
+        field(ui, "Starts with the game", hint, &mut source.auto_play, &normal.auto_play, |ui, v| drop(ui.checkbox(v, "")));
+        field(ui, "Loop", "", &mut source.looping, &normal.looping, |ui, v| drop(ui.checkbox(v, "")));
         if source.looping {
-            ui.label("Pause").on_hover_text("Random silence between repeats: creaks, thunder");
-            ui.horizontal(|ui| {
-                let [min, max] = &mut source.pause;
+            let hint = "Random silence between repeats: creaks, thunder";
+            field(ui, "Pause", hint, &mut source.pause, &normal.pause, |ui, [min, max]| {
                 let field = |v| egui::DragValue::new(v).speed(0.1).range(0.0..=600.0).suffix(" s");
                 ui.add(field(min));
                 ui.label("to");
                 ui.add(field(max));
-                *max = max.max(*min);
             });
-            ui.end_row();
+            source.pause[1] = source.pause[1].max(source.pause[0]);
         }
-        ui.label("Fade").on_hover_text("In and out");
-        ui.add(egui::DragValue::new(&mut source.fade).speed(0.05).range(0.0..=60.0).suffix(" s"));
-        ui.end_row();
-        ui.label("Group").on_hover_text("Has its own volume in the Sound menu");
-        egui::ComboBox::from_id_salt("sound_bus")
-            .selected_text(format!("{:?}", source.bus))
-            .show_ui(ui, |ui| {
-                for bus in SoundBus::ALL {
-                    ui.selectable_value(&mut source.bus, bus, format!("{bus:?}"));
+        field(ui, "Fade", "In and out", &mut source.fade, &normal.fade, |ui, v| {
+            ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=60.0).suffix(" s"));
+        });
+        field(ui, "Group", "Has its own volume in the Sound menu", &mut source.bus, &normal.bus, |ui, bus| {
+            egui::ComboBox::from_id_salt("sound_bus").selected_text(format!("{bus:?}")).show_ui(ui, |ui| {
+                for each in SoundBus::ALL {
+                    ui.selectable_value(bus, each, format!("{each:?}"));
                 }
             });
-        ui.end_row();
+        });
+        let mut everywhere = source.attenuation.is_none();
+        let hint = "Equally loud in the whole level: music, wind";
+        field(ui, "Everywhere", hint, &mut everywhere, &normal.attenuation.is_none(), |ui, v| drop(ui.checkbox(v, "")));
+        if everywhere != source.attenuation.is_none() {
+            source.attenuation = (!everywhere).then(Attenuation::default);
+        }
     });
-
-    ui.separator();
-    let mut everywhere = source.attenuation.is_none();
-    if ui
-        .checkbox(&mut everywhere, "Everywhere")
-        .on_hover_text("Equally loud in the whole level: music, wind")
-        .changed()
-    {
-        source.attenuation = (!everywhere).then(Attenuation::default);
-    }
     let Some(attenuation) = &mut source.attenuation else {
         return;
     };
+    ui.separator();
+    let normal = Attenuation::default();
     egui::Grid::new("attenuation_grid").num_columns(2).show(ui, |ui| {
-        let metres = |v| egui::DragValue::new(v).speed(0.05).range(0.0..=1000.0).suffix(" m");
-        ui.label("Shape").on_hover_text("Full volume inside it");
-        ui.horizontal(|ui| {
-            let is_box = matches!(attenuation.shape, SoundShape::Box { .. });
-            if ui.selectable_label(!is_box, "Sphere").clicked() && is_box {
-                attenuation.shape = SoundShape::Sphere { radius: 1.0 };
-            }
-            if ui.selectable_label(is_box, "Box").clicked() && !is_box {
-                attenuation.shape = SoundShape::Box { size: [4.0, 2.7, 4.0] };
-            }
-        });
-        ui.end_row();
-        match &mut attenuation.shape {
-            SoundShape::Sphere { radius } => {
-                ui.label("Radius");
-                ui.add(metres(radius));
-            }
-            SoundShape::Box { size } => {
-                ui.label("Size");
-                ui.horizontal(|ui| {
-                    for side in size {
-                        ui.add(metres(side));
+        let metres = |ui: &mut egui::Ui, v: &mut f32| drop(ui.add(egui::DragValue::new(v).speed(0.05).range(0.0..=1000.0).suffix(" m")));
+        // By name, so a pasted name changes it.
+        let shape_name = |shape: &SoundShape| if matches!(shape, SoundShape::Box { .. }) { "Box" } else { "Sphere" };
+        let mut kind = shape_name(&attenuation.shape).to_owned();
+        field(ui, "Shape", "Full volume inside it", &mut kind, &shape_name(&normal.shape).to_owned(), |ui, kind| {
+            ui.horizontal(|ui| {
+                for name in ["Sphere", "Box"] {
+                    if ui.selectable_label(*kind == name, name).clicked() {
+                        *kind = name.to_owned();
                     }
-                });
-            }
-        }
-        ui.end_row();
-        ui.label("Falloff").on_hover_text("From the edge of the shape to silence");
-        ui.add(metres(&mut attenuation.falloff));
-        ui.end_row();
-        ui.label("Curve").on_hover_text("Steep: only clear up close");
-        egui::ComboBox::from_id_salt("sound_curve")
-            .selected_text(format!("{:?}", attenuation.curve))
-            .show_ui(ui, |ui| {
-                for curve in [FalloffCurve::Linear, FalloffCurve::Natural, FalloffCurve::Steep] {
-                    ui.selectable_value(&mut attenuation.curve, curve, format!("{curve:?}"));
                 }
             });
-        ui.end_row();
-        ui.label("Through walls").on_hover_text("Walls and closed doors, while playing");
-        ui.add(percent(&mut attenuation.through_walls, 1.0));
-        ui.end_row();
+        });
+        if kind != shape_name(&attenuation.shape) {
+            match kind.as_str() {
+                "Sphere" => attenuation.shape = SoundShape::Sphere { radius: 1.0 },
+                "Box" => attenuation.shape = SoundShape::Box { size: [4.0, 2.7, 4.0] },
+                _ => crate::property_menu::cannot_paste(ui.ctx(), "Shape", &kind),
+            }
+        }
+        match &mut attenuation.shape {
+            SoundShape::Sphere { radius } => field(ui, "Radius", "", radius, &1.0, metres),
+            SoundShape::Box { size } => field(ui, "Size", "", size, &[4.0, 2.7, 4.0], |ui, size| {
+                for side in size {
+                    metres(ui, side);
+                }
+            }),
+        }
+        field(ui, "Falloff", "From the edge of the shape to silence", &mut attenuation.falloff, &normal.falloff, metres);
+        field(ui, "Curve", "Steep: only clear up close", &mut attenuation.curve, &normal.curve, |ui, chosen| {
+            egui::ComboBox::from_id_salt("sound_curve").selected_text(format!("{chosen:?}")).show_ui(ui, |ui| {
+                for curve in [FalloffCurve::Linear, FalloffCurve::Natural, FalloffCurve::Steep] {
+                    ui.selectable_value(chosen, curve, format!("{curve:?}"));
+                }
+            });
+        });
+        let hint = "Walls and closed doors, while playing";
+        percent_field(ui, "Through walls", hint, &mut attenuation.through_walls, normal.through_walls, 1.0);
     });
+}
+
+/// A row of a part shown, copied and pasted in per cent (1 is `100%`), up to `max`.
+fn percent_field(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut f32, default: f32, max: f32) {
+    let mut shown = *value * 100.0;
+    let old = shown;
+    field(ui, label, hint, &mut shown, &(default * 100.0), |ui, v| {
+        ui.add(egui::Slider::new(v, 0.0..=max * 100.0).fixed_decimals(0).suffix("%"));
+    });
+    if shown != old {
+        *value = shown.clamp(0.0, max * 100.0) / 100.0;
+    }
 }
 
 /// The Sound menu: volumes while working. Not saved with the level.

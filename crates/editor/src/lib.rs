@@ -25,6 +25,7 @@ mod history;
 mod layout;
 mod menu;
 mod outliner;
+mod property_menu;
 mod references;
 mod screenshot;
 mod selection;

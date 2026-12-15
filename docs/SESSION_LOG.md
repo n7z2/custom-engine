@@ -5,6 +5,68 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 65, Details: right-click Copy / Paste / Reset, part 2 of 9 (roadmap item 19)
+
+**Done** (editor only; no engine, game-code, C++ or Apartment change)
+- New `crates/editor/src/property_menu.rs`, Unreal's right-click menu in Details:
+  on a row (its name, its boxes, out to the panel's edge) **Copy**, **Paste**,
+  **Copy Display Name**, **Reset to Default** (greyed out at the default; a row
+  greyed out by the Outliner's lock can only be copied); on a section's title
+  **Copy All** / **Paste All**: a `Name=value` line per row, pasted back by name.
+  Values on the system clipboard as RON text (`1.5`, `(1.0,2.0,0.0)`, `"Door"`;
+  plain words where the value is words); what doesn't fit is a toast and changes
+  nothing. Pasting is an ordinary Details edit: undoable, and goes to every
+  selected object. Every row of every section has it (World Settings and Tags
+  aside): after review, Shape's kind and sizes, the whole Sound section,
+  Simulate physics, Solid, Made of, Footsteps, Blob shadow, Hidden in game, VHS
+  look, Collision Volume's Shape and the Class picker became rows too (lists by
+  name; percentages as shown); class fields keep their own kind.
+- `details.rs`: `field` / `field_with` take part (`T: Serialize + DeserializeOwned`),
+  `row_rect`, `class_field_menu`; `theme::section` gives its title's response.
+  The reset arrows' hover text is now Unreal's "Reset to Default".
+- Screenshot flags `--details-menu "Mass"` (a row's menu, until a click),
+  `--details-section-menu "Transform"` and `--details-search "actor"`.
+- After review: Scale's padlock no longer applies to Paste, Reset to Default or
+  the reset arrow (it gave (0.5,1,0.5) for a reset of (1,2,1)): `field_row` says
+  whether its widget made the change. Paste All greyed out on a folded section; a
+  plain path pastes into a texture; a grid shown for the first time (measured
+  unseen) still takes its rows of a Paste All.
+- Tests (Windows `cargo.exe`): `property_menu` `values_go_to_the_clipboard_as_text_and_back`,
+  `a_section_is_copied_as_name_value_lines`, `right_click_on_a_row_copies_pastes_and_resets_it`
+  and `right_click_on_a_section_copies_and_pastes_all_of_it` (real right- and
+  left-clicks into egui: open, choose, click away), `a_menu_can_be_opened_by_name_for_screenshots`;
+  `details` `transform_rows_take_part_in_its_copy_all_and_paste_all` (Location,
+  Rotation in °, Scale, Mobility; locked), `class_fields_are_pasted_as_their_own_kind`,
+  `scale_padlock_leaves_paste_and_reset_as_they_are` (menu and the reset arrow
+  clicked) and `shape_physics_rendering_and_volume_rows_have_the_menu_too` (Shape,
+  Physics, Sound, Rendering, Collision Volume).
+- Docs: EDITOR.md 4 (part 2 ticked, how it works, where we differ, what's left),
+  README (Details → right-click), ROADMAP item 19 line.
+
+**Checked by eye**: `screenshots/item19p2-row-menu.png` (Breakfast Bar, Rotation's
+menu: Copy, Paste, Copy Display Name, Reset to Default greyed out at 0°),
+`item19p2-section-menu.png` (Transform's title: Copy All, Paste All),
+`item19p2-class-field-menu.png` (Bedroom Door's class field hinge, Reset to Default
+lit); after review `item19p2-physics-rows.png` (Barrel: Simulate physics and Made
+of as rows, Made of's menu), `item19p2-rendering-rows.png` (Blob shadow, Hidden in
+game as rows), `item19p2-sound-rows.png` (Sound: Rain, Volume's menu, every row
+with its reset arrow). Next to Unreal 5.8's row and category menus from memory: same entries and
+icons in a plain menu at the mouse.
+
+**Unverified**
+- By hand: a real right-click with the mouse, the system clipboard on Windows
+  (copy to Notepad and back; only egui's copy command and a given clipboard text
+  are tested), the toast. Unreal 5.8's exact category entry names (Copy All /
+  Paste All) and whether its row menu lists Reset to Default weren't checked.
+- No menu on World Settings (its own tab) or Tags (a list, part 7). No Copy
+  Property Path. The Sound row's file picker runs past the panel's edge when the
+  panel is narrow (seen in the picture; not changed here). Not committed; `.claude/` left alone.
+
+**Next**
+- Item 19 part 3: number fields (drag on names, sums, units everywhere).
+
+---
+
 ## 2026-12-14: Session 64, Details: the Transform section as Unreal's, part 1 of 9 (roadmap item 19)
 
 **Done**

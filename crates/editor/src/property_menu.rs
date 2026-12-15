@@ -1,0 +1,533 @@
+//! The right-click menu of Details, as Unreal 5.8's: on a value's row **Copy**,
+//! **Paste**, **Copy Display Name** and **Reset to Default**; on a section's title
+//! **Copy All** and **Paste All** (every value in it). Values go to the system
+//! clipboard as text, as in Unreal: here as the level file writes them (RON:
+//! `1.5`, `(1.0,2.0,0.0)`, `"Door"`), a section as a `Name=value` line per row.
+//! Pasted text that isn't RON is taken as words where the value is words.
+//!
+//! A row calls [`row`] after drawing itself; a section calls [`begin_section`] and
+//! [`end_section`] around its rows. What's chosen in a menu is done in the next
+//! frame by the row or section itself, which knows its value and default; for a
+//! paste, `details_tab` reads the clipboard first ([`start_frame`]) and toasts what
+//! couldn't be pasted ([`end_frame`]).
+
+use bevy_egui::egui;
+use serde::{de::DeserializeOwned, Serialize};
+
+use crate::theme::{self, icons};
+
+/// What can be chosen in the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Copy,
+    Paste,
+    CopyName,
+    Reset,
+    CopyAll,
+    PasteAll,
+}
+
+/// Kept in egui's memory between frames.
+#[derive(Clone, Default)]
+struct MenuState {
+    /// The row or section whose menu is open, and where.
+    open: Option<(egui::Id, egui::Pos2)>,
+    /// Open the menu of the first row (false) or section (true) of this name
+    /// (screenshots).
+    open_named: Option<(String, bool)>,
+    /// Chosen this frame, done in the next.
+    chosen: Option<(egui::Id, Action)>,
+    /// To do this frame.
+    doing: Option<(egui::Id, Action)>,
+    /// The clipboard's text, read this frame for a paste.
+    clipboard: Option<String>,
+    /// The section being drawn: its rows as `(name, value as text)`.
+    rows: Vec<(String, String)>,
+    /// The lines of a Paste All not yet taken by a row of the section.
+    pasting: Option<Vec<(String, String)>>,
+    pasted: usize,
+    /// What couldn't be pasted, for a toast.
+    failed: Option<String>,
+}
+
+const STATE: &str = "details property menu";
+
+fn with<R>(ctx: &egui::Context, f: impl FnOnce(&mut MenuState) -> R) -> R {
+    ctx.data_mut(|d| f(d.get_temp_mut_or_default::<MenuState>(egui::Id::new(STATE))))
+}
+
+/// Before Details is drawn: what was chosen last frame is done now; for a paste,
+/// `read_clipboard` gives the system clipboard's text (only called then).
+pub fn start_frame(ctx: &egui::Context, read_clipboard: impl FnOnce() -> Option<String>) {
+    let doing = with(ctx, |s| {
+        s.doing = s.chosen.take();
+        s.rows.clear();
+        s.doing
+    });
+    let text = matches!(doing, Some((_, Action::Paste | Action::PasteAll))).then(read_clipboard).flatten();
+    with(ctx, |s| s.clipboard = text);
+}
+
+/// After Details is drawn: what couldn't be pasted, if anything.
+pub fn end_frame(ctx: &egui::Context) -> Option<String> {
+    with(ctx, |s| {
+        s.doing = None;
+        s.clipboard = None;
+        s.pasting = None;
+        s.failed.take()
+    })
+}
+
+/// Opens the menu of the first row called `name` the next time it's drawn, as a
+/// right-click would (screenshots, `--details-menu`).
+pub fn open_menu_of(ctx: &egui::Context, name: &str) {
+    with(ctx, |s| s.open_named = Some((name.to_owned(), false)));
+}
+
+/// Opens the menu of the section called `title`, as a right-click on its title
+/// would (screenshots, `--details-section-menu`).
+pub fn open_section_menu_of(ctx: &egui::Context, title: &str) {
+    with(ctx, |s| s.open_named = Some((title.to_owned(), true)));
+}
+
+/// Says that `text` can't be pasted into `name` (a toast after the frame).
+pub fn cannot_paste(ctx: &egui::Context, name: &str, text: &str) {
+    let mut short: String = text.trim().chars().take(40).collect();
+    if short.len() < text.trim().len() {
+        short.push('…');
+    }
+    with(ctx, |s| s.failed = Some(format!("Can't paste \"{short}\" into {name}")));
+}
+
+/// A value as clipboard text.
+pub fn value_text<T: Serialize>(value: &T) -> String {
+    ron::to_string(value).unwrap_or_default()
+}
+
+/// A value from clipboard text; text that isn't RON is taken as words where
+/// the value is words (`Door` as `"Door"`), or may be words (a file's path as
+/// `Some("textures/wall.png")`).
+pub fn value_from_text<T: DeserializeOwned>(text: &str) -> Option<T> {
+    let text = text.trim();
+    let words = || ron::to_string(text).ok();
+    ron::from_str(text)
+        .ok()
+        .or_else(|| ron::from_str(&words()?).ok())
+        .or_else(|| ron::from_str(&format!("Some({})", words()?)).ok())
+}
+
+/// A section's rows as clipboard text: a `Name=value` line each.
+pub fn section_text(rows: &[(String, String)]) -> String {
+    rows.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("\n")
+}
+
+/// The `Name=value` lines of clipboard text; others are left out.
+pub fn section_lines(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+        .filter(|(name, _)| !name.is_empty())
+        .collect()
+}
+
+/// A row of Details, after it's drawn in `rect`: takes its part in its section's
+/// Copy All and Paste All, opens its menu on a right-click in `rect`, and does
+/// what was chosen there. Gives the value to set, if any (pasted or reset).
+/// `editable`: false where the row is greyed out (Paste and Reset too).
+pub fn row<T: Serialize + DeserializeOwned + Clone + PartialEq>(
+    ui: &egui::Ui,
+    name: &str,
+    rect: egui::Rect,
+    value: &T,
+    default: Option<&T>,
+    editable: bool,
+) -> Option<T> {
+    let id = ui.id().with(("details row", name));
+    let ctx = ui.ctx().clone();
+    let text = value_text(value);
+    let (doing, clipboard, line) = with(&ctx, |s| {
+        s.rows.push((name.to_owned(), text.clone()));
+        let line = s.pasting.as_mut().filter(|_| editable).and_then(|lines| {
+            let at = lines.iter().position(|(n, _)| n == name)?;
+            Some(lines.remove(at).1)
+        });
+        let doing = s.doing.filter(|(on, _)| *on == id).map(|(_, action)| action);
+        (doing, s.clipboard.clone(), line)
+    });
+    let mut new = None;
+    if let Some(pasted) = line.as_deref().and_then(value_from_text) {
+        with(&ctx, |s| s.pasted += 1);
+        new = Some(pasted);
+    }
+    match doing {
+        Some(Action::Copy) => ctx.copy_text(text),
+        Some(Action::CopyName) => ctx.copy_text(name.to_owned()),
+        Some(Action::Paste) if editable => {
+            let clipboard = clipboard.unwrap_or_default();
+            match value_from_text(&clipboard) {
+                Some(pasted) => new = Some(pasted),
+                None => cannot_paste(&ctx, name, &clipboard),
+            }
+        }
+        Some(Action::Reset) if editable => new = default.cloned(),
+        _ => {}
+    }
+    let at = ui.input(|i| i.pointer.secondary_clicked().then(|| i.pointer.interact_pos()).flatten());
+    let at = at.filter(|_| ui.rect_contains_pointer(rect));
+    let differs = default.is_some_and(|d| d != value);
+    let entries = [
+        Entry { icon: icons::COPY, label: "Copy", action: Action::Copy, enabled: true, hint: "Copy this value to the clipboard", why_not: "" },
+        Entry { icon: icons::CLIPBOARD_TEXT, label: "Paste", action: Action::Paste, enabled: editable, hint: "Paste the clipboard's value here", why_not: "Can't be changed now" },
+        Entry { icon: icons::TEXT_AA, label: "Copy Display Name", action: Action::CopyName, enabled: true, hint: "Copy this setting's name", why_not: "" },
+        Entry {
+            icon: icons::ARROW_COUNTER_CLOCKWISE,
+            label: "Reset to Default",
+            action: Action::Reset,
+            enabled: editable && differs,
+            hint: "Back to its default value",
+            why_not: if editable { "It has its default value" } else { "Can't be changed now" },
+        },
+    ];
+    menu(ui, id, (name, false), at, rect.left_bottom(), &entries);
+    new
+}
+
+/// Before a section's rows: gives its id for [`end_section`], and starts its
+/// Paste All if that was chosen.
+pub fn begin_section(ui: &egui::Ui, title: &str) -> egui::Id {
+    let id = egui::Id::new(("details section", title));
+    with(ui.ctx(), |s| {
+        s.rows.clear();
+        s.pasted = 0;
+        s.pasting = match (s.doing, &s.clipboard) {
+            (Some((on, Action::PasteAll)), clipboard) if on == id => Some(section_lines(clipboard.as_deref().unwrap_or(""))),
+            _ => None,
+        };
+    });
+    id
+}
+
+/// After a section's rows, `header` being its title: does Copy All, says if
+/// nothing could be pasted, and opens its menu on a right-click on the title.
+pub fn end_section(ui: &egui::Ui, id: egui::Id, title: &str, header: &egui::Response) {
+    let ctx = ui.ctx().clone();
+    let (rows, pasting, pasted, doing) = with(&ctx, |s| {
+        let doing = s.doing.filter(|(on, _)| *on == id).map(|(_, action)| action);
+        (std::mem::take(&mut s.rows), s.pasting.take(), s.pasted, doing)
+    });
+    if pasting.is_some() && pasted == 0 {
+        let clipboard = with(&ctx, |s| s.clipboard.clone()).unwrap_or_default();
+        cannot_paste(&ctx, title, &clipboard);
+    }
+    if doing == Some(Action::CopyAll) {
+        ctx.copy_text(section_text(&rows));
+    }
+    let at = header.secondary_clicked().then(|| ctx.input(|i| i.pointer.interact_pos())).flatten();
+    let entries = [
+        Entry {
+            icon: icons::COPY,
+            label: "Copy All",
+            action: Action::CopyAll,
+            enabled: !rows.is_empty(),
+            hint: "Copy every value in this section to the clipboard",
+            why_not: "Open the section to copy its values",
+        },
+        Entry {
+            icon: icons::CLIPBOARD_TEXT,
+            label: "Paste All",
+            action: Action::PasteAll,
+            enabled: !rows.is_empty(),
+            hint: "Paste the clipboard's values into this section, by name",
+            why_not: "Open the section to paste into it",
+        },
+    ];
+    menu(ui, id, (title, true), at, header.rect.left_bottom(), &entries);
+}
+
+/// A line of the menu.
+struct Entry<'a> {
+    icon: &'a str,
+    label: &'a str,
+    action: Action,
+    enabled: bool,
+    hint: &'a str,
+    why_not: &'a str,
+}
+
+/// Opens the menu of `id` at `at` (a right-click), or at `fallback` when it's
+/// asked for by `name` (and whether it's a section's); draws it while it's open, as egui draws a right-click menu,
+/// until something is chosen, a click lands elsewhere or Esc is pressed.
+fn menu(ui: &egui::Ui, id: egui::Id, name: (&str, bool), at: Option<egui::Pos2>, fallback: egui::Pos2, entries: &[Entry]) {
+    let ctx = ui.ctx().clone();
+    let open = with(&ctx, |s| {
+        if let Some(pos) = at {
+            s.open = Some((id, pos));
+        } else if s.open_named.as_ref().is_some_and(|(n, section)| (n.as_str(), *section) == name) {
+            s.open_named = None;
+            s.open = Some((id, fallback));
+        }
+        s.open.filter(|(on, _)| *on == id).map(|(_, pos)| pos)
+    });
+    let Some(pos) = open else { return };
+    let shown = egui::Area::new(id.with("menu"))
+        .kind(egui::UiKind::Menu)
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .constrain(true)
+        .show(&ctx, |ui| {
+            theme::menu_style(ui.style_mut());
+            egui::Frame::menu(ui.style())
+                .show(ui, |ui| {
+                    ui.set_min_width(200.0);
+                    let layout = egui::Layout::top_down_justified(egui::Align::LEFT);
+                    ui.with_layout(layout, |ui| {
+                        let mut chosen = None;
+                        for entry in entries {
+                            let line = theme::menu_line(ui, entry.icon, entry.label, "", entry.enabled, entry.why_not);
+                            let line = if entry.enabled { line.on_hover_text(entry.hint) } else { line };
+                            if line.clicked() {
+                                chosen = Some(entry.action);
+                            }
+                        }
+                        chosen
+                    })
+                    .inner
+                })
+                .inner
+        });
+    let inside = ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| shown.response.rect.contains(p));
+    let away = at.is_none() && ctx.input(|i| i.pointer.any_pressed()) && !inside;
+    let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    if let Some(action) = shown.inner {
+        with(&ctx, |s| (s.chosen, s.open) = (Some((id, action)), None));
+        ctx.request_repaint();
+    } else if away || escape {
+        with(&ctx, |s| s.open = None);
+    }
+}
+
+/// Chooses `action` in the menu that's open, as a click on it would (tests).
+#[cfg(test)]
+pub(crate) fn choose_in_open_menu(ctx: &egui::Context, action: Action) {
+    with(ctx, |s| s.chosen = s.open.take().map(|(id, _)| (id, action)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_go_to_the_clipboard_as_text_and_back() {
+        assert_eq!(value_text(&1.5f32), "1.5");
+        assert_eq!(value_text(&[1.0f32, 2.0, 0.5]), "(1.0,2.0,0.5)");
+        assert_eq!(value_text(&"Door".to_owned()), "\"Door\"");
+        assert_eq!(value_from_text::<[f32; 3]>(" (1.0,2.0,0.5)\n"), Some([1.0, 2.0, 0.5]));
+        assert_eq!(value_from_text::<f32>("2"), Some(2.0));
+        assert_eq!(value_from_text::<bool>("true"), Some(true));
+        assert_eq!(value_from_text::<String>("\"Door\""), Some("Door".to_owned()));
+        assert_eq!(value_from_text::<String>("Front door"), Some("Front door".to_owned()), "words as words");
+        let picture = Some("textures/wall.png".to_owned());
+        assert_eq!(value_from_text::<Option<String>>(&value_text(&picture)), Some(picture.clone()));
+        assert_eq!(value_from_text::<Option<String>>("textures/wall.png"), Some(picture), "a plain path");
+        assert_eq!(value_from_text::<Option<String>>("None"), Some(None));
+        assert_eq!(value_from_text::<f32>("Door"), None);
+        assert_eq!(value_from_text::<[f32; 3]>("1.0"), None);
+    }
+
+    #[test]
+    fn a_section_is_copied_as_name_value_lines() {
+        let rows = vec![("Mass".to_owned(), "2.0".to_owned()), ("Hit sound".to_owned(), "\"a=b\"".to_owned())];
+        let text = section_text(&rows);
+        assert_eq!(text, "Mass=2.0\nHit sound=\"a=b\"");
+        assert_eq!(section_lines(&text), rows);
+        assert_eq!(section_lines("junk\n=3\n Mass = 4.0 \r\n"), vec![("Mass".to_owned(), "4.0".to_owned())]);
+    }
+
+    /// What a test section holds: a value of each kind, Location greyed out.
+    struct Values {
+        mass: f32,
+        place: [f32; 3],
+        name: String,
+    }
+
+    #[derive(Default)]
+    struct Out {
+        texts: Vec<(String, egui::Pos2)>,
+        copied: Vec<String>,
+        failed: Option<String>,
+    }
+
+    /// One frame of a section called Physics with three rows, as Details draws
+    /// them; `clipboard` is what a paste would read.
+    fn frame(ctx: &egui::Context, v: &mut Values, events: Vec<egui::Event>, clipboard: &str) -> Out {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut failed = None;
+        let output = ctx.run(input, |ctx| {
+            start_frame(ctx, || Some(clipboard.to_owned()));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let id = begin_section(ui, "Physics");
+                let header = theme::section(ui, "Physics", |ui| {
+                    egui::Grid::new("rows").num_columns(2).show(ui, |ui| {
+                        let wide = |r: egui::Rect| r.expand2(egui::vec2(0.0, 2.0)).union(egui::Rect::from_min_size(r.min, egui::vec2(400.0, 1.0)));
+                        let label = ui.label("Mass");
+                        ui.add(egui::DragValue::new(&mut v.mass));
+                        ui.end_row();
+                        if let Some(new) = row(ui, "Mass", wide(label.rect), &v.mass, Some(&1.0), true) {
+                            v.mass = new;
+                        }
+                        let label = ui.label("Location");
+                        ui.add_enabled(false, egui::DragValue::new(&mut v.place[0]));
+                        ui.end_row();
+                        if let Some(new) = row(ui, "Location", wide(label.rect), &v.place, Some(&[0.0; 3]), false) {
+                            v.place = new;
+                        }
+                        let label = ui.label("Name");
+                        ui.text_edit_singleline(&mut v.name);
+                        ui.end_row();
+                        if let Some(new) = row(ui, "Name", wide(label.rect), &v.name, Some(&String::new()), true) {
+                            v.name = new;
+                        }
+                    });
+                });
+                end_section(ui, id, "Physics", &header);
+            });
+            failed = end_frame(ctx);
+        });
+        let texts = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0)),
+                _ => None,
+            })
+            .collect();
+        let copied = output
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        Out { texts, copied, failed }
+    }
+
+    fn at(out: &Out, text: &str) -> egui::Pos2 {
+        out.texts.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text} not shown: {:?}", out.texts)).1
+    }
+
+    fn shown(out: &Out, text: &str) -> bool {
+        out.texts.iter().any(|(t, _)| t == text)
+    }
+
+    /// Moves to `pos` and clicks `button` there, then draws one more frame (where
+    /// what was chosen is done); gives what those frames copied and said.
+    fn click(ctx: &egui::Context, v: &mut Values, pos: egui::Pos2, button: egui::PointerButton, clipboard: &str) -> Out {
+        let press = |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        let mut all = Out::default();
+        for events in [vec![egui::Event::PointerMoved(pos)], vec![press(true)], vec![press(false)], vec![]] {
+            let out = frame(ctx, v, events, clipboard);
+            all.copied.extend(out.copied);
+            all.failed = all.failed.or(out.failed);
+            all.texts = out.texts;
+        }
+        all
+    }
+
+    fn context() -> (egui::Context, Values) {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        (ctx, Values { mass: 2.0, place: [0.0, 1.0, 0.0], name: "Crate".to_owned() })
+    }
+
+    #[test]
+    fn right_click_on_a_row_copies_pastes_and_resets_it() {
+        use egui::PointerButton::{Primary, Secondary};
+        let (ctx, mut v) = context();
+        let first = (0..2).map(|_| frame(&ctx, &mut v, vec![], "")).last().unwrap();
+        assert!(!shown(&first, "Copy Display Name"), "closed until a right-click");
+
+        // A right-click on the row's name opens its menu, as Unreal's.
+        let menu = click(&ctx, &mut v, at(&first, "Mass"), Secondary, "");
+        for entry in ["Copy", "Paste", "Copy Display Name", "Reset to Default"] {
+            assert!(shown(&menu, entry), "{entry} in the menu: {:?}", menu.texts);
+        }
+        let copied = click(&ctx, &mut v, at(&menu, "Copy"), Primary, "");
+        assert_eq!(copied.copied, vec!["2.0".to_owned()]);
+        assert!(!shown(&copied, "Copy Display Name"), "closed after choosing");
+
+        // Paste: the clipboard's text, as the value.
+        let menu = click(&ctx, &mut v, at(&first, "Mass"), Secondary, "");
+        let pasted = click(&ctx, &mut v, at(&menu, "Paste"), Primary, "5.5");
+        assert_eq!((v.mass, pasted.failed), (5.5, None));
+        // Text that isn't a number: a toast, and the value stays.
+        let menu = click(&ctx, &mut v, at(&first, "Mass"), Secondary, "");
+        let refused = click(&ctx, &mut v, at(&menu, "Paste"), Primary, "Door");
+        assert_eq!((v.mass, refused.failed.as_deref()), (5.5, Some("Can't paste \"Door\" into Mass")));
+        // Reset to Default.
+        let menu = click(&ctx, &mut v, at(&first, "Mass"), Secondary, "");
+        click(&ctx, &mut v, at(&menu, "Reset to Default"), Primary, "");
+        assert_eq!(v.mass, 1.0);
+        // Words are pasted as words, and the name copied.
+        let menu = click(&ctx, &mut v, at(&first, "Name"), Secondary, "");
+        click(&ctx, &mut v, at(&menu, "Paste"), Primary, "Front door");
+        assert_eq!(v.name, "Front door");
+        let menu = click(&ctx, &mut v, at(&first, "Name"), Secondary, "");
+        let name = click(&ctx, &mut v, at(&menu, "Copy Display Name"), Primary, "");
+        assert_eq!(name.copied, vec!["Name".to_owned()]);
+
+        // A greyed-out row can be copied, but not pasted into or reset.
+        let menu = click(&ctx, &mut v, at(&first, "Location"), Secondary, "");
+        let still = click(&ctx, &mut v, at(&menu, "Paste"), Primary, "(5.0,5.0,5.0)");
+        assert_eq!(v.place, [0.0, 1.0, 0.0]);
+        assert!(shown(&still, "Copy Display Name"), "a greyed-out entry doesn't close the menu");
+        let copied = click(&ctx, &mut v, at(&still, "Copy"), Primary, "");
+        assert_eq!(copied.copied, vec!["(0.0,1.0,0.0)".to_owned()]);
+
+        // A click elsewhere closes it.
+        let menu = click(&ctx, &mut v, at(&first, "Mass"), Secondary, "");
+        assert!(shown(&menu, "Copy Display Name"));
+        let away = click(&ctx, &mut v, egui::pos2(700.0, 500.0), Primary, "");
+        assert!(!shown(&away, "Copy Display Name"));
+    }
+
+    #[test]
+    fn right_click_on_a_section_copies_and_pastes_all_of_it() {
+        use egui::PointerButton::{Primary, Secondary};
+        let (ctx, mut v) = context();
+        let first = (0..2).map(|_| frame(&ctx, &mut v, vec![], "")).last().unwrap();
+        let menu = click(&ctx, &mut v, at(&first, "Physics"), Secondary, "");
+        assert!(shown(&menu, "Copy All") && shown(&menu, "Paste All"), "{:?}", menu.texts);
+        assert!(!shown(&menu, "Reset to Default"), "the section's own menu, not a row's");
+        let copied = click(&ctx, &mut v, at(&menu, "Copy All"), Primary, "");
+        let all = "Mass=2.0\nLocation=(0.0,1.0,0.0)\nName=\"Crate\"";
+        assert_eq!(copied.copied, vec![all.to_owned()]);
+
+        // Into another object's: by name, the greyed-out row left alone.
+        v = Values { mass: 9.0, place: [3.0; 3], name: "Box".to_owned() };
+        let menu = click(&ctx, &mut v, at(&first, "Physics"), Secondary, "");
+        let pasted = click(&ctx, &mut v, at(&menu, "Paste All"), Primary, "Location=(7.0,7.0,7.0)\nName=Lid\nMass=2.0");
+        assert_eq!((v.mass, v.place, v.name.as_str(), pasted.failed), (2.0, [3.0; 3], "Lid", None));
+        // Nothing that fits: a toast.
+        let menu = click(&ctx, &mut v, at(&first, "Physics"), Secondary, "");
+        let refused = click(&ctx, &mut v, at(&menu, "Paste All"), Primary, "Colour=red");
+        assert_eq!(refused.failed.as_deref(), Some("Can't paste \"Colour=red\" into Physics"));
+        assert_eq!(v.mass, 2.0);
+    }
+
+    #[test]
+    fn a_menu_can_be_opened_by_name_for_screenshots() {
+        let (ctx, mut v) = context();
+        open_menu_of(&ctx, "Mass");
+        let out = (0..2).map(|_| frame(&ctx, &mut v, vec![], "")).last().unwrap();
+        assert!(shown(&out, "Reset to Default"), "{:?}", out.texts);
+        choose_in_open_menu(&ctx, Action::Copy);
+        let out = frame(&ctx, &mut v, vec![], "");
+        assert_eq!(out.copied, vec!["2.0".to_owned()]);
+    }
+}

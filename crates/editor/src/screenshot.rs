@@ -17,7 +17,11 @@
 //! * `--folder "Meshes/Props"` opens a folder in the Content Browser, and
 //!   `--select "Lamp"` selects an object by name, `--open "Lights,Props"`
 //!   opens folders in the Outliner (all at frame 60). `--scale-lock` turns on
-//!   the padlock of Details > Transform > Scale (Preserve Scale Ratio).
+//!   the padlock of Details > Transform > Scale (Preserve Scale Ratio), and
+//!   `--details-menu "Mass"` shows the right-click menu of the first row of
+//!   Details with that name, `--details-section-menu "Transform"` that of a
+//!   section's title, until a click;
+//!   `--details-search "actor"` types that into Details' Search settings.
 //!
 //! * `--play` presses Play (at frame 60), to see the game's own classes at work:
 //!   its widgets over the view, what they say.
@@ -159,6 +163,9 @@ struct AutoScreenshot {
     build_lighting: bool,
     toasts: bool,
     scale_lock: bool,
+    details_menu: Option<String>,
+    details_section_menu: Option<String>,
+    details_search: Option<String>,
 }
 
 impl AutoScreenshot {
@@ -183,6 +190,9 @@ impl AutoScreenshot {
             build_lighting: args.iter().any(|a| a == "--build-lighting"),
             toasts: args.iter().any(|a| a == "--toasts"),
             scale_lock: args.iter().any(|a| a == "--scale-lock"),
+            details_menu: value_after("--details-menu"),
+            details_section_menu: value_after("--details-section-menu"),
+            details_search: value_after("--details-search"),
             content_drawer: args.iter().any(|a| a == "--content-drawer"),
             drawer_size: value_after("--drawer-size"),
             drawer_auto_hide: args.iter().any(|a| a == "--drawer-auto-hide"),
@@ -248,6 +258,12 @@ fn auto_screenshot(
             let id = bevy_egui::egui::Id::new(crate::details::PRESERVE_SCALE_RATIO);
             ctx.data_mut(|d| d.insert_temp(id, true));
         }
+        if let (Some(ctx), Some(name)) = (contexts.try_ctx_mut(), &auto.details_menu) {
+            crate::property_menu::open_menu_of(ctx, name);
+        }
+        if let (Some(ctx), Some(title)) = (contexts.try_ctx_mut(), &auto.details_section_menu) {
+            crate::property_menu::open_section_menu_of(ctx, title);
+        }
         let tabs = |names: &Option<String>| {
             let names: Vec<String> = names.iter().flat_map(|n| n.split(',')).map(str::to_owned).collect();
             names.into_iter().filter_map(|n| {
@@ -277,6 +293,9 @@ fn auto_screenshot(
         }
         if auto.play {
             mode.set(ps2_engine::EngineMode::Playing);
+        }
+        if let Some(find) = &auto.details_search {
+            state.details_search = find.clone();
         }
         if let Some(folder) = &auto.folder {
             state.content.show(folder);

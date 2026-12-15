@@ -13,6 +13,7 @@ use ps2_engine::{
     prelude::*,
 };
 use ron::{Number, Value};
+use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     content::ContentKind,
@@ -20,6 +21,7 @@ use crate::{
     sound_ui::{sound_picker, sound_settings},
     theme::{self, icons},
     layout::EditorTab,
+    property_menu,
     ui::EditorState,
 };
 
@@ -45,6 +47,8 @@ pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
 /// The Details tab: the settings of what's selected (what was despawned is
 /// left out; `layout::ui_dock` also drops it from the selection).
 pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
+    // A paste chosen in the right-click menu last frame reads the clipboard now.
+    property_menu::start_frame(ui.ctx(), || world.get_resource_mut::<bevy_egui::EguiClipboard>()?.get_text());
     // Only what still exists, whatever ran before.
     let selected = world.resource::<EditorState>().selected.all().to_vec();
     let alive: Vec<Entity> = selected.into_iter().filter(|e| world.get_entity(*e).is_ok()).collect();
@@ -126,6 +130,9 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
 
     queue.apply(world);
     world.resource_mut::<EditorState>().details_search = find;
+    if let Some(failed) = property_menu::end_frame(ui.ctx()) {
+        world.resource_mut::<EditorState>().toasts.fail(failed);
+    }
     let (Some(entity), Some(before), Some(after)) = (main, before, after) else { return };
     if before == after {
         return;
@@ -178,8 +185,9 @@ fn part_of_model(ui: &mut egui::Ui, world: &World, entity: Entity, commands: &mu
     }
 }
 
-/// A line of settings: label, widget, and an arrow to go back to the default.
-fn field<T: Clone + PartialEq>(
+/// A line of settings: label, widget, and an arrow to go back to the default;
+/// a right-click on it opens its menu (Copy, Paste, Reset to Default; `property_menu`).
+pub(crate) fn field<T: Clone + PartialEq + Serialize + DeserializeOwned>(
     ui: &mut egui::Ui,
     label: &str,
     hint: &str,
@@ -193,28 +201,67 @@ fn field<T: Clone + PartialEq>(
             label.on_hover_text(hint);
         }
     };
-    field_with(ui, name, value, default, widget);
+    field_row(ui, label, name, value, Some(default), widget);
 }
 
-/// [`field`] with its own name cell (Scale's lock).
-fn field_with<T: Clone + PartialEq>(
+/// [`field`] with its own name cell (Scale's lock); `label` is its name in the
+/// right-click menu and in its section's Copy All. Gives true if the widget
+/// itself changed the value, not the reset arrow or the menu (Scale's padlock
+/// only applies to an edit of one axis).
+fn field_with<T: Clone + PartialEq + Serialize + DeserializeOwned>(
     ui: &mut egui::Ui,
+    label: &str,
     name: impl FnOnce(&mut egui::Ui),
     value: &mut T,
     default: &T,
     widget: impl FnOnce(&mut egui::Ui, &mut T),
-) {
-    ui.horizontal(name);
-    ui.horizontal(|ui| {
+) -> bool {
+    field_row(ui, label, name, value, Some(default), widget)
+}
+
+/// [`field_with`], where a value may have no default (a shape's kind): then no
+/// reset arrow, and Reset to Default greyed out in the menu.
+pub(crate) fn field_row<T: Clone + PartialEq + Serialize + DeserializeOwned>(
+    ui: &mut egui::Ui,
+    label: &str,
+    name: impl FnOnce(&mut egui::Ui),
+    value: &mut T,
+    default: Option<&T>,
+    widget: impl FnOnce(&mut egui::Ui, &mut T),
+) -> bool {
+    let name = ui.horizontal(name).response;
+    let before = value.clone();
+    let shown = ui.horizontal(|ui| {
         widget(ui, value);
-        if value != default {
+        // The widget greys itself out where it can't be changed. A grid shown for
+        // the first time is drawn greyed and unseen once, to be measured: a Paste All
+        // that makes rows appear (Simulate physics, then Made of) still fills them.
+        let editable = ui.is_enabled() || ui.is_sizing_pass();
+        let mut edited = *value != before;
+        if let Some(default) = default.filter(|d| value != *d) {
             let arrow = egui::RichText::new(icons::ARROW_COUNTER_CLOCKWISE).size(12.0).color(theme::TEXT_DIM);
-            if ui.add(egui::Button::new(arrow).frame(false)).on_hover_text("Back to normal").clicked() {
+            if ui.add(egui::Button::new(arrow).frame(false)).on_hover_text("Reset to Default").clicked() {
                 *value = default.clone();
+                edited = false;
             }
         }
+        (editable, edited)
     });
     ui.end_row();
+    let (editable, edited) = shown.inner;
+    let rect = row_rect(ui, name.rect.union(shown.response.rect));
+    if let Some(new) = property_menu::row(ui, label, rect, value, default, editable) {
+        *value = new;
+        return false;
+    }
+    edited
+}
+
+/// Where a right-click opens a row's menu: its cells, out to the panel's right
+/// edge, as tall as a widget.
+fn row_rect(ui: &egui::Ui, cells: egui::Rect) -> egui::Rect {
+    let tall = (ui.spacing().interact_size.y - cells.height()).max(0.0) / 2.0;
+    egui::Rect::from_x_y_ranges(cells.left()..=ui.clip_rect().right().max(cells.right()), cells.y_range()).expand2(egui::vec2(0.0, tall))
 }
 
 fn number(value: &mut f32, speed: f64, range: std::ops::RangeInclusive<f32>) -> egui::DragValue<'_> {
@@ -365,9 +412,10 @@ fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform, locked: bool, mobility:
         };
         let old = tf.scale.to_array();
         let mut scale = old;
-        field_with(ui, name, &mut scale, &[1.0; 3], |ui, v| values(ui, v, 0.01, "", on_enter));
+        let typed = field_with(ui, "Scale", name, &mut scale, &[1.0; 3], |ui, v| values(ui, v, 0.01, "", on_enter));
         ui.data_mut(|d| d.insert_temp(id, ratio));
-        if let Some(scaled) = ratio.then(|| keep_scale_ratio(old, scale)).flatten() {
+        // Only an edit in a box; the reset arrow and the menu set the value as it is.
+        if let Some(scaled) = (ratio && typed).then(|| keep_scale_ratio(old, scale)).flatten() {
             (scale, in_proportion) = (scaled, true);
         }
         tf.scale = scale.into();
@@ -402,7 +450,7 @@ fn keep_scale_ratio(old: [f32; 3], new: [f32; 3]) -> Option<[f32; 3]> {
 /// never moves while playing, gets baked light and casts baked shadows (our
 /// `static_geometry`). Movable: lit live, can move and simulate physics.
 /// Unreal's Stationary is only for lights; ours keep their own (Light section).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 enum Mobility {
     Static,
     Movable,
@@ -426,13 +474,18 @@ fn mobility_row(ui: &mut egui::Ui, object: &mut LevelObjectData) {
     if !has_surface(&object.kind) {
         return;
     }
-    ui.label("Mobility").on_hover_text("Whether it can move while playing, and so how it's lit");
+    let name = ui.label("Mobility").on_hover_text("Whether it can move while playing, and so how it's lit");
     let mut chosen = mobility_of(object);
     theme::segmented(ui, &mut chosen, &[
         (Mobility::Static, "Static", "Never moves while playing: baked light and shadows (Build Lighting). Turns off Simulate physics"),
         (Mobility::Movable, "Movable", "Can move while playing and simulate physics: lit live, per vertex, no baked shadows"),
     ]);
     ui.end_row();
+    let rect = row_rect(ui, name.rect);
+    // A new object is Movable (`static_geometry` off).
+    if let Some(pasted) = property_menu::row(ui, "Mobility", rect, &chosen, Some(&Mobility::Movable), true) {
+        chosen = pasted;
+    }
     if chosen != mobility_of(object) {
         set_mobility(object, chosen);
     }
@@ -481,7 +534,9 @@ impl Panel<'_> {
             return;
         }
         self.shown += 1;
-        theme::section(self.ui, title, |ui| add(ui, self.files));
+        let id = property_menu::begin_section(self.ui, title);
+        let header = theme::section(self.ui, title, |ui| add(ui, self.files));
+        property_menu::end_section(self.ui, id, title, &header);
     }
 
     /// True if Scale's padlock scaled it in proportion.
@@ -507,69 +562,75 @@ impl Panel<'_> {
         self.section("Shape", "size radius height steps door window hole", |ui, _| {
             let size = 0.01..=500.0;
             grid(ui, "shape", |ui| {
-                ui.label("Shape");
-                egui::ComboBox::from_id_salt("shape_kind").selected_text(shape_name(shape)).show_ui(ui, |ui| {
-                    for new in shapes() {
-                        let same = std::mem::discriminant(shape) == std::mem::discriminant(&new);
-                        if ui.selectable_label(same, shape_name(&new)).clicked() && !same {
-                            *shape = new;
+                // Its kind by name ("Sphere"), so a pasted name changes it.
+                let mut kind = shape_name(shape).to_owned();
+                field_row(ui, "Shape", |ui| drop(ui.label("Shape")), &mut kind, None, |ui, kind| {
+                    egui::ComboBox::from_id_salt("shape_kind").selected_text(kind.as_str()).show_ui(ui, |ui| {
+                        for new in shapes() {
+                            ui.selectable_value(kind, shape_name(&new).to_owned(), shape_name(&new));
                         }
-                    }
+                    });
                 });
-                ui.end_row();
-                let mut row = |label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
-                    ui.label(label);
-                    ui.horizontal(|ui| add(ui));
-                    ui.end_row();
-                };
-                let mut length = |label: &str, value: &mut f32| {
-                    row(label, &mut |ui| {
-                        ui.add(number(value, 0.02, 0.01..=500.0).suffix(" m"));
+                if kind != shape_name(shape) {
+                    match shapes().into_iter().find(|new| shape_name(new) == kind) {
+                        Some(new) => *shape = new,
+                        None => property_menu::cannot_paste(ui.ctx(), "Shape", &kind),
+                    }
+                }
+                // The sizes, each with the default of a new shape of its kind.
+                let same = |new: &Shape| std::mem::discriminant(new) == std::mem::discriminant(shape);
+                let normal = shapes().into_iter().find(same).unwrap_or_else(|| shape.clone());
+                let length = |ui: &mut egui::Ui, label: &str, value: &mut f32, default: f32| {
+                    field(ui, label, "", value, &default, |ui, v| {
+                        ui.add(number(v, 0.02, 0.01..=500.0).suffix(" m"));
                     });
                 };
-                match shape {
-                    Shape::Cuboid { size: s } | Shape::Ramp { size: s } => {
-                        row("Size", &mut |ui| xyz(ui, s, 0.02, size.clone()));
+                let sized = |ui: &mut egui::Ui, value: &mut [f32; 3], default: [f32; 3]| {
+                    field(ui, "Size", "", value, &default, |ui, v| xyz(ui, v, 0.02, size.clone()));
+                };
+                match (shape, normal) {
+                    (Shape::Cuboid { size: s }, Shape::Cuboid { size: d }) | (Shape::Ramp { size: s }, Shape::Ramp { size: d }) => {
+                        sized(ui, s, d);
                     }
-                    Shape::Plane { size: s, subdivisions } => {
-                        row("Size", &mut |ui| xyz(ui, s, 0.05, size.clone()));
-                        row("Detail", &mut |ui| {
-                            ui.add(egui::DragValue::new(subdivisions).range(0..=200))
-                                .on_hover_text("More points: smoother light and shadows");
+                    (Shape::Plane { size: s, subdivisions }, Shape::Plane { size: d, subdivisions: normal }) => {
+                        field(ui, "Size", "", s, &d, |ui, v| xyz(ui, v, 0.05, size.clone()));
+                        field(ui, "Detail", "More points: smoother light and shadows", subdivisions, &normal, |ui, v| {
+                            ui.add(egui::DragValue::new(v).range(0..=200));
                         });
                     }
-                    Shape::Sphere { radius } => length("Radius", radius),
-                    Shape::Capsule { radius, length: long } => {
-                        length("Radius", radius);
-                        length("Length", long);
+                    (Shape::Sphere { radius }, Shape::Sphere { radius: d }) => length(ui, "Radius", radius, d),
+                    (Shape::Capsule { radius, length: long }, Shape::Capsule { radius: r, length: l }) => {
+                        length(ui, "Radius", radius, r);
+                        length(ui, "Length", long, l);
                     }
-                    Shape::Cylinder { radius, height } | Shape::Cone { radius, height } => {
-                        length("Radius", radius);
-                        length("Height", height);
+                    (Shape::Cylinder { radius, height }, Shape::Cylinder { radius: r, height: h })
+                    | (Shape::Cone { radius, height }, Shape::Cone { radius: r, height: h }) => {
+                        length(ui, "Radius", radius, r);
+                        length(ui, "Height", height, h);
                     }
-                    Shape::Stairs { size: s, steps } => {
-                        row("Size", &mut |ui| xyz(ui, s, 0.02, size.clone()));
-                        row("Steps", &mut |ui| {
-                            ui.add(egui::DragValue::new(steps).speed(0.1).range(1..=64));
+                    (Shape::Stairs { size: s, steps }, Shape::Stairs { size: d, steps: normal }) => {
+                        sized(ui, s, d);
+                        field(ui, "Steps", "", steps, &normal, |ui, v| {
+                            ui.add(egui::DragValue::new(v).speed(0.1).range(1..=64));
                         });
                     }
-                    Shape::Torus { radius, thickness } => {
-                        length("Radius", radius);
-                        length("Thickness", thickness);
+                    (Shape::Torus { radius, thickness }, Shape::Torus { radius: r, thickness: t }) => {
+                        length(ui, "Radius", radius, r);
+                        length(ui, "Thickness", thickness, t);
                     }
-                    Shape::Pipe { radius, thickness, height } => {
-                        length("Radius", radius);
-                        length("Thickness", thickness);
-                        length("Height", height);
+                    (Shape::Pipe { radius, thickness, height }, Shape::Pipe { radius: r, thickness: t, height: h }) => {
+                        length(ui, "Radius", radius, r);
+                        length(ui, "Thickness", thickness, t);
+                        length(ui, "Height", height, h);
                     }
-                    Shape::WallWithHole { size: s, hole, sill } => {
-                        row("Size", &mut |ui| xyz(ui, s, 0.02, size.clone()));
-                        row("Opening", &mut |ui| xyz(ui, hole, 0.02, 0.0..=500.0));
-                        row("Starts at", &mut |ui| {
-                            ui.add(number(sill, 0.02, 0.0..=500.0).suffix(" m"))
-                                .on_hover_text("0 is a door, 0.9 a window");
+                    (Shape::WallWithHole { size: s, hole, sill }, Shape::WallWithHole { size: d, hole: o, sill: f }) => {
+                        sized(ui, s, d);
+                        field(ui, "Opening", "", hole, &o, |ui, v| xyz(ui, v, 0.02, 0.0..=500.0));
+                        field(ui, "Starts at", "0 is a door, 0.9 a window", sill, &f, |ui, v| {
+                            ui.add(number(v, 0.02, 0.0..=500.0).suffix(" m"));
                         });
                     }
+                    _ => {}
                 }
             });
         });
@@ -587,14 +648,15 @@ impl Panel<'_> {
         self.section("Material", "colour color texture tint tiling glow transparent see-through scroll", |ui, files| {
             grid(ui, "material", |ui| {
                 field(ui, "Colour", "Multiplied with the texture", color, &normal.tint, |ui, c| rgb(ui, c));
-                field(ui, "See-through", "Needs no baked light: set Mobility (Transform) to Movable for glass", &mut color[3], &1.0, |ui, a| {
-                    ui.add(egui::Slider::from_get_set(0.0..=100.0, |new| {
-                        if let Some(new) = new {
-                            *a = 1.0 - (new / 100.0) as f32;
-                        }
-                        f64::from((1.0 - *a) * 100.0)
-                    }).fixed_decimals(0).suffix("%"));
+                // As shown, in per cent (copied and pasted so too).
+                let mut see_through = (1.0 - color[3]) * 100.0;
+                let old = see_through;
+                field(ui, "See-through", "Needs no baked light: set Mobility (Transform) to Movable for glass", &mut see_through, &0.0, |ui, v| {
+                    ui.add(egui::Slider::new(v, 0.0..=100.0).fixed_decimals(0).suffix("%"));
                 });
+                if see_through != old {
+                    color[3] = 1.0 - see_through.clamp(0.0, 100.0) / 100.0;
+                }
                 field(ui, "Texture", "Images in assets/. You can also drag one from the Content Browser onto the object", texture, &None, |ui, t| {
                     file_picker(ui, "texture", none, t, &files.textures);
                 });
@@ -731,10 +793,13 @@ impl Panel<'_> {
             });
             ui.small("It looks along the blue arrow. Show it on a TV: TV > Camera.");
             ui.add_space(4.0);
-            let mut taped = camera.vhs.is_some();
-            if ui.checkbox(&mut taped, "VHS look").on_hover_text("Grain, wobbling lines, REC and a clock").changed() {
-                camera.vhs = taped.then(VhsLook::security);
-            }
+            grid(ui, "camera_taped", |ui| {
+                let mut taped = camera.vhs.is_some();
+                field(ui, "VHS look", "Grain, wobbling lines, REC and a clock", &mut taped, &false, |ui, v| drop(ui.checkbox(v, "")));
+                if taped != camera.vhs.is_some() {
+                    camera.vhs = taped.then(VhsLook::security);
+                }
+            });
             if let Some(look) = &mut camera.vhs {
                 vhs_settings(ui, "camera_vhs", look);
             }
@@ -901,33 +966,57 @@ impl Panel<'_> {
         };
         let words = "simulate mass gravity friction bounce drag lock collision footsteps hit sound falls push";
         self.section("Physics", words, |ui, files| {
-            let mut on = object.physics.is_some();
-            let hint = "Press Play and it falls, tumbles and can be pushed. Stop puts it back. Sets Mobility to Movable";
-            if ui.checkbox(&mut on, "Simulate physics").on_hover_text(hint).changed() {
-                object.physics = on.then(PhysicsProp::default);
-                // Baked light would stay behind when it moves.
-                object.static_geometry &= !on;
-            }
+            grid(ui, "simulate", |ui| {
+                let mut on = object.physics.is_some();
+                let hint = "Press Play and it falls, tumbles and can be pushed. Stop puts it back. Sets Mobility to Movable";
+                field(ui, "Simulate physics", hint, &mut on, &false, |ui, v| drop(ui.checkbox(v, "")));
+                if on != object.physics.is_some() {
+                    object.physics = on.then(PhysicsProp::default);
+                    // Baked light would stay behind when it moves.
+                    object.static_geometry &= !on;
+                }
+                if object.physics.is_none() {
+                    let mut solid = !object.no_collision;
+                    field(ui, "Solid", "Off: you walk through it", &mut solid, &true, |ui, v| drop(ui.checkbox(v, "")));
+                    object.no_collision = !solid;
+                }
+            });
             let Some(prop) = &mut object.physics else {
-                let mut solid = !object.no_collision;
-                ui.checkbox(&mut solid, "Solid").on_hover_text("Off: you walk through it");
-                object.no_collision = !solid;
                 footsteps(ui, object, files, commands);
                 return;
             };
             let normal = PhysicsProp::default();
-            ui.horizontal(|ui| {
-                ui.label("Made of").on_hover_text("Fills in friction, bounciness and weight");
-                egui::ComboBox::from_id_salt("stuff").selected_text("Choose…").show_ui(ui, |ui| {
-                    for (name, friction, bounciness, weight) in STUFF {
-                        if ui.selectable_label(false, name).clicked() {
-                            (prop.friction, prop.bounciness) = (friction, bounciness);
+            grid(ui, "made of", |ui| {
+                // What it's made of, if its friction and bounciness are one's, by
+                // name: choosing or pasting one fills them in, and the weight.
+                let made_of = |prop: &PhysicsProp| {
+                    STUFF.iter().find(|(_, f, b, _)| (*f, *b) == (prop.friction, prop.bounciness)).map_or("", |s| s.0)
+                };
+                let mut stuff = made_of(prop).to_owned();
+                let hint = "Fills in friction, bounciness and weight";
+                // Chosen again, it fills in the weight again.
+                let mut picked = false;
+                field_row(ui, "Made of", |ui| drop(ui.label("Made of").on_hover_text(hint)), &mut stuff, None, |ui, stuff| {
+                    let shown = if stuff.is_empty() { "Choose…" } else { stuff.as_str() };
+                    egui::ComboBox::from_id_salt("stuff").selected_text(shown.to_owned()).show_ui(ui, |ui| {
+                        for (name, ..) in STUFF {
+                            if ui.selectable_label(*stuff == name, name).clicked() {
+                                (*stuff, picked) = (name.to_owned(), true);
+                            }
+                        }
+                    });
+                });
+                if picked || stuff != made_of(prop) {
+                    match STUFF.iter().find(|(name, ..)| *name == stuff) {
+                        Some((_, friction, bounciness, weight)) => {
+                            (prop.friction, prop.bounciness) = (*friction, *bounciness);
                             if let Some(size) = size {
                                 prop.mass = (size * weight).clamp(0.1, 10_000.0);
                             }
                         }
+                        None => property_menu::cannot_paste(ui.ctx(), "Made of", &stuff),
                     }
-                });
+                }
             });
             grid(ui, "physics", |ui| {
                 field(ui, "Mass", "", &mut prop.mass, &normal.mass, |ui, v| {
@@ -985,21 +1074,25 @@ impl Panel<'_> {
             ];
             let chosen = object.volume.as_ref().map_or("None", |v| v.shape.name());
             grid(ui, "volume", |ui| {
-                ui.label("Shape").on_hover_text(
-                    "Blocks nothing; the class hears what comes in and goes out (on_overlap_begin, on_overlap_end)",
-                );
-                egui::ComboBox::from_id_salt("volume shape").selected_text(chosen).show_ui(ui, |ui| {
-                    if ui.radio(object.volume.is_none(), "None").clicked() {
-                        object.volume = None;
-                    }
-                    for shape in shapes {
-                        if ui.radio(chosen == shape.name(), shape.name()).clicked() && chosen != shape.name() {
-                            let volume = object.volume.get_or_insert_with(CollisionVolume::default);
-                            volume.shape = shape;
+                // By name ("Sphere", "None"), so a pasted name changes it.
+                let mut kind = chosen.to_owned();
+                let hint = "Blocks nothing; the class hears what comes in and goes out (on_overlap_begin, on_overlap_end)";
+                field(ui, "Shape", hint, &mut kind, &"None".to_owned(), |ui, kind| {
+                    egui::ComboBox::from_id_salt("volume shape").selected_text(kind.as_str()).show_ui(ui, |ui| {
+                        for name in std::iter::once("None").chain(shapes.iter().map(VolumeShape::name)) {
+                            if ui.radio(*kind == name, name).clicked() {
+                                *kind = name.to_owned();
+                            }
                         }
-                    }
+                    });
                 });
-                ui.end_row();
+                if kind != chosen {
+                    match shapes.into_iter().find(|shape| shape.name() == kind) {
+                        Some(shape) => object.volume.get_or_insert_with(CollisionVolume::default).shape = shape,
+                        None if kind == "None" => object.volume = None,
+                        None => property_menu::cannot_paste(ui.ctx(), "Shape", &kind),
+                    }
+                }
                 let Some(volume) = &mut object.volume else { return };
                 let metres = |ui: &mut egui::Ui, v: &mut f32| {
                     ui.add(number(v, 0.01, 0.0..=1000.0).suffix(" m"));
@@ -1046,28 +1139,29 @@ impl Panel<'_> {
         let solid = has_surface(&object.kind);
         self.section("Rendering", "blob shadow hidden in game visible", |ui, _| {
             // Static is Transform's Mobility, as in Unreal.
-            if solid {
-                let normal = BlobShadow::default();
-                let (radius, opacity, max_distance) = (normal.radius, normal.opacity, normal.max_distance);
-                let normal = BlobShadowData { radius, opacity, max_distance };
-                let mut on = object.blob_shadow.is_some();
-                let hint = "A round shadow on the floor below it, for things that move";
-                if ui.checkbox(&mut on, "Blob shadow").on_hover_text(hint).changed() {
-                    object.blob_shadow = on.then_some(normal);
-                }
-                if let Some(blob) = &mut object.blob_shadow {
-                    grid(ui, "blob", |ui| {
+            grid(ui, "rendering", |ui| {
+                if solid {
+                    let normal = BlobShadow::default();
+                    let (radius, opacity, max_distance) = (normal.radius, normal.opacity, normal.max_distance);
+                    let normal = BlobShadowData { radius, opacity, max_distance };
+                    let mut on = object.blob_shadow.is_some();
+                    let hint = "A round shadow on the floor below it, for things that move";
+                    field(ui, "Blob shadow", hint, &mut on, &false, |ui, v| drop(ui.checkbox(v, "")));
+                    if on != object.blob_shadow.is_some() {
+                        object.blob_shadow = on.then_some(normal);
+                    }
+                    if let Some(blob) = &mut object.blob_shadow {
                         field(ui, "Radius", "", &mut blob.radius, &normal.radius, |ui, v| {
                             ui.add(number(v, 0.01, 0.05..=20.0).suffix(" m"));
                         });
                         field(ui, "Darkness", "", &mut blob.opacity, &normal.opacity, |ui, v| {
                             ui.add(egui::Slider::new(v, 0.0..=1.0).max_decimals(2));
                         });
-                    });
+                    }
                 }
-            }
-            ui.checkbox(&mut object.hidden_in_game, "Hidden in game")
-                .on_hover_text("Only shows while editing. Still solid: an invisible wall");
+                let hint = "Only shows while editing. Still solid: an invisible wall";
+                field(ui, "Hidden in game", hint, &mut object.hidden_in_game, &false, |ui, v| drop(ui.checkbox(v, "")));
+            });
         });
     }
 
@@ -1155,9 +1249,10 @@ impl Panel<'_> {
 }
 
 fn footsteps(ui: &mut egui::Ui, object: &mut LevelObjectData, files: &Files, commands: &mut Commands) {
-    ui.horizontal(|ui| {
-        ui.label("Footsteps").on_hover_text("The sound of walking on it");
-        sound_picker(ui, "footsteps", &mut object.footsteps, &files.sounds, commands);
+    grid(ui, "footsteps", |ui| {
+        field(ui, "Footsteps", "The sound of walking on it", &mut object.footsteps, &String::new(), |ui, v| {
+            sound_picker(ui, "footsteps", v, &files.sounds, commands);
+        });
     });
 }
 
@@ -1454,19 +1549,27 @@ fn actor_settings(
     sounds: &[String],
     commands: &mut Commands,
 ) {
+    // The class by name, so a pasted name changes it.
     let current = actor.as_ref().map_or("None", |a| a.class.as_str()).to_owned();
-    egui::ComboBox::from_id_salt("actor_class")
-        .selected_text(&current)
-        .show_ui(ui, |ui| {
-            if ui.selectable_label(actor.is_none(), "None").clicked() {
-                *actor = None;
-            }
-            for name in classes.0.keys() {
-                if ui.selectable_label(*name == current, name).clicked() && *name != current {
-                    *actor = Some(ActorData::new(name));
+    let mut chosen = current.clone();
+    grid(ui, "actor_class_row", |ui| {
+        field(ui, "Class", "The game's class this object is", &mut chosen, &"None".to_owned(), |ui, chosen| {
+            egui::ComboBox::from_id_salt("actor_class").selected_text(chosen.as_str()).show_ui(ui, |ui| {
+                for name in std::iter::once("None").chain(classes.0.keys().map(String::as_str)) {
+                    if ui.selectable_label(*chosen == name, name).clicked() {
+                        *chosen = name.to_owned();
+                    }
                 }
-            }
+            });
         });
+    });
+    if chosen != current {
+        match chosen.as_str() {
+            "None" => *actor = None,
+            name if classes.0.contains_key(name) => *actor = Some(ActorData::new(name)),
+            name => property_menu::cannot_paste(ui.ctx(), "Class", name),
+        }
+    }
     let Some(actor) = actor else { return };
     let Some(class) = classes.0.get(&actor.class) else {
         ui.colored_label(
@@ -1478,7 +1581,8 @@ fn actor_settings(
     egui::Grid::new("actor_fields").num_columns(3).show(ui, |ui| {
         for (name, default) in &class.defaults {
             let mut value = actor.fields.get(name).unwrap_or(default).clone();
-            ui.label(name.replace('_', " "));
+            let shown_name = name.replace('_', " ");
+            let label = ui.label(&shown_name);
             let changed = match &mut value {
                 Value::Bool(b) => ui.checkbox(b, "").changed(),
                 Value::String(text) if name.contains("sound") => {
@@ -1509,12 +1613,38 @@ fn actor_settings(
             if changed {
                 actor.fields.insert(name.clone(), value);
             }
-            if actor.fields.contains_key(name) && ui.small_button("↺").clicked() {
+            if actor.fields.contains_key(name) && ui.small_button("↺").on_hover_text("Reset to Default").clicked() {
                 actor.fields.remove(name);
             }
             ui.end_row();
+            let current = actor.fields.get(name).unwrap_or(default).clone();
+            match class_field_menu(ui, &shown_name, row_rect(ui, label.rect), &current, default) {
+                // Only what differs from the default is stored.
+                Some(value) if value == *default => drop(actor.fields.remove(name)),
+                Some(value) => drop(actor.fields.insert(name.clone(), value)),
+                None => {}
+            }
         }
     });
+}
+
+/// The right-click menu of a class field, with the field's own kind of value:
+/// words, a check box, a whole number (as the field may be an integer) or a
+/// number. Other kinds ("set in code") can only be copied.
+fn class_field_menu(ui: &egui::Ui, label: &str, rect: egui::Rect, current: &Value, default: &Value) -> Option<Value> {
+    match (current, default) {
+        (Value::Bool(v), Value::Bool(d)) => property_menu::row(ui, label, rect, v, Some(d), true).map(Value::Bool),
+        (Value::String(v), Value::String(d)) => property_menu::row(ui, label, rect, v, Some(d), true).map(Value::String),
+        (Value::Number(v), Value::Number(Number::Integer(d))) => {
+            let v = v.into_f64().round() as i64;
+            property_menu::row(ui, label, rect, &v, Some(d), true).map(|v| Value::Number(Number::Integer(v)))
+        }
+        (Value::Number(v), Value::Number(d)) => {
+            let (v, d) = (v.into_f64(), d.into_f64());
+            property_menu::row(ui, label, rect, &v, Some(&d), true).map(|v| Value::Number(Number::new(v)))
+        }
+        _ => property_menu::row(ui, label, rect, current, Some(default), false),
+    }
 }
 
 fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64) -> bool {
@@ -1728,6 +1858,235 @@ mod tests {
         tagged.tags.push("Door".into());
         copy_changes_to(&mut other, &after, &tagged, false);
         assert!(other.physics.is_some() && !other.static_geometry);
+    }
+
+    /// One frame of Details' Transform section for `object`; `clipboard` is
+    /// what a paste reads.
+    fn transform_frame(ctx: &egui::Context, object: &mut LevelObjectData, clipboard: &str) -> Option<String> {
+        transform_frame_with(ctx, object, clipboard, vec![]).0
+    }
+
+    /// [`transform_frame`] with input `events`; also gives where each text is.
+    fn transform_frame_with(
+        ctx: &egui::Context,
+        object: &mut LevelObjectData,
+        clipboard: &str,
+        events: Vec<egui::Event>,
+    ) -> (Option<String>, Vec<(String, egui::Pos2)>) {
+        let files = Files { sounds: vec![], textures: vec![], videos: vec![], cameras: vec![] };
+        let mut failed = None;
+        let input = egui::RawInput { events, ..Default::default() };
+        let output = ctx.run(input, |ctx| {
+            property_menu::start_frame(ctx, || Some(clipboard.to_owned()));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut panel = Panel { ui, find: String::new(), files: &files, shown: 0 };
+                panel.transform(object);
+            });
+            failed = property_menu::end_frame(ctx);
+        });
+        let texts = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0)),
+                _ => None,
+            })
+            .collect();
+        (failed, texts)
+    }
+
+    /// One frame of Details drawn by `draw`; gives what it copied.
+    fn panel_frame(ctx: &egui::Context, clipboard: &str, draw: impl Fn(&mut Panel, &mut Commands)) -> Vec<String> {
+        let files = Files { sounds: vec![], textures: vec![], videos: vec![], cameras: vec![] };
+        let (world, mut queue) = (World::new(), CommandQueue::default());
+        let mut commands = Commands::new(&mut queue, &world);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            property_menu::start_frame(ctx, || Some(clipboard.to_owned()));
+            egui::CentralPanel::default().show(ctx, |ui| {
+                draw(&mut Panel { ui, find: String::new(), files: &files, shown: 0 }, &mut commands);
+            });
+            property_menu::end_frame(ctx);
+        });
+        let copy = |c: &egui::OutputCommand| match c {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        };
+        output.platform_output.commands.iter().filter_map(copy).collect()
+    }
+
+    /// Chooses `action` on the title of `section`, then draws the frame that does it.
+    fn on_section(ctx: &egui::Context, section: &str, action: property_menu::Action, clipboard: &str, draw: impl Fn(&mut Panel, &mut Commands)) -> Vec<String> {
+        property_menu::open_section_menu_of(ctx, section);
+        panel_frame(ctx, "", &draw);
+        property_menu::choose_in_open_menu(ctx, action);
+        panel_frame(ctx, clipboard, &draw)
+    }
+
+    #[test]
+    fn shape_physics_rendering_and_volume_rows_have_the_menu_too() {
+        use property_menu::Action::{CopyAll, PasteAll};
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let object = RefCell::new(cube());
+        let shape = |panel: &mut Panel, _: &mut Commands| panel.shape(&mut object.borrow_mut());
+        assert_eq!(on_section(&ctx, "Shape", CopyAll, "", shape), vec!["Shape=\"Cube\"\nSize=(1.0,1.0,1.0)".to_owned()]);
+        on_section(&ctx, "Shape", PasteAll, "Shape=Sphere\nRadius=2.0", shape);
+        let kind = object.borrow().kind.clone();
+        let ObjectKind::Primitive { shape: sphere, .. } = kind else { panic!() };
+        assert_eq!(sphere, Shape::Sphere { radius: 2.0 }, "the kind by name, then its size");
+
+        let physics = |panel: &mut Panel, commands: &mut Commands| panel.physics(&mut object.borrow_mut(), commands);
+        let copied = on_section(&ctx, "Physics", CopyAll, "", physics);
+        assert_eq!(copied, vec!["Simulate physics=false\nSolid=true\nFootsteps=\"\"".to_owned()]);
+        on_section(&ctx, "Physics", PasteAll, "Simulate physics=true\nMade of=Metal", physics);
+        let prop = object.borrow().physics.clone().expect("simulates");
+        assert_eq!((prop.friction, prop.bounciness), (0.35, 0.1));
+
+        let rendering = |panel: &mut Panel, _: &mut Commands| panel.rendering(&mut object.borrow_mut());
+        on_section(&ctx, "Rendering", PasteAll, "Blob shadow=true\nHidden in game=true", rendering);
+        assert!(object.borrow().blob_shadow.is_some() && object.borrow().hidden_in_game);
+
+        // The Sound section, its parts in per cent as shown.
+        let hum = RefCell::new(LevelObjectData::new("Hum", Transform::default(), ObjectKind::Sound(SoundSource::default())));
+        let sound = |panel: &mut Panel, commands: &mut Commands| panel.sound(&mut hum.borrow_mut(), Entity::PLACEHOLDER, commands);
+        let copied = on_section(&ctx, "Sound", CopyAll, "", sound).concat();
+        assert!(copied.starts_with("Sound=\"\"\nVolume=100.0\nPitch=1.0\n"), "{copied}");
+        assert!(copied.contains("Everywhere=false\nShape=\"Sphere\"\nRadius=1.0\nFalloff=12.0\nCurve=Natural\nThrough walls=35.0"), "{copied}");
+        on_section(&ctx, "Sound", PasteAll, "Volume=50\nEverywhere=true\nGroup=Music", sound);
+        let ObjectKind::Sound(source) = hum.borrow().kind.clone() else { panic!() };
+        assert_eq!((source.volume, source.attenuation, source.bus), (0.5, None, SoundBus::Music));
+
+        let volume = |panel: &mut Panel, _: &mut Commands| panel.collision_volume(&mut object.borrow_mut());
+        on_section(&ctx, "Collision Volume", PasteAll, "Shape=Sphere\nSphere Radius=3.0", volume);
+        assert_eq!(object.borrow().volume.as_ref().map(|v| v.shape.clone()), Some(VolumeShape::Sphere { radius: 3.0 }));
+    }
+
+    #[test]
+    fn scale_padlock_leaves_paste_and_reset_as_they_are() {
+        use property_menu::Action;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(PRESERVE_SCALE_RATIO), true));
+        let mut object = cube();
+        object.transform.translation = [0.0; 3];
+        let with = |object: &mut LevelObjectData, scale: [f32; 3], action: Action, clipboard: &str| {
+            object.transform.scale = scale;
+            property_menu::open_menu_of(&ctx, "Scale");
+            transform_frame(&ctx, object, "");
+            property_menu::choose_in_open_menu(&ctx, action);
+            transform_frame(&ctx, object, clipboard);
+            object.transform.scale
+        };
+        // Unreal sets the value as it is; the padlock is for an edit of one axis.
+        assert_eq!(with(&mut object, [1.0, 2.0, 1.0], Action::Reset, ""), [1.0; 3]);
+        assert_eq!(with(&mut object, [1.0; 3], Action::Paste, "(1.0,2.0,1.0)"), [1.0, 2.0, 1.0]);
+        object.transform.scale = [1.0; 3];
+        property_menu::open_section_menu_of(&ctx, "Transform");
+        transform_frame(&ctx, &mut object, "");
+        property_menu::choose_in_open_menu(&ctx, Action::PasteAll);
+        transform_frame(&ctx, &mut object, "Scale=(1.0,3.0,1.0)");
+        assert_eq!(object.transform.scale, [1.0, 3.0, 1.0]);
+
+        // The reset arrow too, with one axis off its default (the only arrow shown).
+        let arrow = icons::ARROW_COUNTER_CLOCKWISE;
+        let (_, texts) = transform_frame_with(&ctx, &mut object, "", vec![]);
+        let at = texts.iter().find(|(t, _)| t == arrow).expect("Scale's reset arrow").1;
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: default() };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![press(true)], vec![press(false)]] {
+            transform_frame_with(&ctx, &mut object, "", events);
+        }
+        assert_eq!(object.transform.scale, [1.0; 3]);
+        assert!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(PRESERVE_SCALE_RATIO))) == Some(true), "still locked");
+    }
+
+    #[test]
+    fn transform_rows_take_part_in_its_copy_all_and_paste_all() {
+        use property_menu::Action;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut first = cube();
+        first.transform.scale = [1.0, 2.0, 1.0];
+        first.static_geometry = true;
+        // Copy All on the title: every row, Mobility included.
+        property_menu::open_section_menu_of(&ctx, "Transform");
+        transform_frame(&ctx, &mut first, "");
+        property_menu::choose_in_open_menu(&ctx, Action::CopyAll);
+        let mut copied = Vec::new();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            property_menu::start_frame(ctx, || None);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let files = Files { sounds: vec![], textures: vec![], videos: vec![], cameras: vec![] };
+                Panel { ui, find: String::new(), files: &files, shown: 0 }.transform(&mut first);
+            });
+            property_menu::end_frame(ctx);
+        });
+        for command in output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                copied.push(text);
+            }
+        }
+        let all = "Location=(5.0,1.0,0.0)\nRotation=(0.0,0.0,0.0)\nScale=(1.0,2.0,1.0)\nMobility=Static";
+        assert_eq!(copied, vec![all.to_owned()]);
+
+        // Paste All into another: Location in metres, Rotation in degrees, Mobility.
+        let mut other = cube();
+        other.physics = Some(PhysicsProp::default());
+        property_menu::open_section_menu_of(&ctx, "Transform");
+        transform_frame(&ctx, &mut other, "");
+        property_menu::choose_in_open_menu(&ctx, Action::PasteAll);
+        let pasted = "Location=(1.0,2.0,3.0)\nRotation=(0.0,90.0,0.0)\nScale=(2.0,2.0,2.0)\nMobility=Static";
+        assert_eq!(transform_frame(&ctx, &mut other, pasted), None);
+        assert_eq!((other.transform.translation, other.transform.scale), ([1.0, 2.0, 3.0], [2.0; 3]));
+        let (yaw, _, _) = Transform::from(&other.transform).rotation.to_euler(EulerRot::YXZ);
+        assert!((yaw.to_degrees() - 90.0).abs() < 0.01, "{yaw}");
+        assert_eq!((other.static_geometry, other.physics), (true, None), "Static turns physics off, as clicking it");
+
+        // Locked in the Outliner: its values stay, Mobility doesn't.
+        let mut locked = cube();
+        locked.locked = true;
+        property_menu::open_section_menu_of(&ctx, "Transform");
+        transform_frame(&ctx, &mut locked, "");
+        property_menu::choose_in_open_menu(&ctx, Action::PasteAll);
+        assert_eq!(transform_frame(&ctx, &mut locked, pasted), None);
+        assert_eq!((locked.transform.translation, locked.static_geometry), ([5.0, 1.0, 0.0], true));
+    }
+
+    #[test]
+    fn class_fields_are_pasted_as_their_own_kind() {
+        use property_menu::Action;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        // The field's row with its menu open, then the frame after `action` is
+        // chosen there: what it gives to set.
+        let paste = |current: Value, default: Value, action: Action, clipboard: &str| {
+            let frame = || {
+                let mut result = None;
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    property_menu::start_frame(ctx, || Some(clipboard.to_owned()));
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(300.0, 20.0));
+                        result = class_field_menu(ui, "hinge", rect, &current, &default);
+                    });
+                    property_menu::end_frame(ctx);
+                });
+                result
+            };
+            property_menu::open_menu_of(&ctx, "hinge");
+            frame();
+            property_menu::choose_in_open_menu(&ctx, action);
+            frame()
+        };
+        let float = |n: f64| Value::Number(Number::new(n));
+        assert_eq!(paste(float(0.49), float(0.5), Action::Paste, "0.25"), Some(float(0.25)));
+        assert_eq!(paste(float(0.49), float(0.5), Action::Reset, ""), Some(float(0.5)));
+        let whole = Value::Number(Number::Integer(3));
+        assert_eq!(paste(whole.clone(), whole.clone(), Action::Paste, "5"), Some(Value::Number(Number::Integer(5))));
+        assert_eq!(paste(whole.clone(), whole, Action::Paste, "2.5"), None, "a whole number stays whole");
+        let words = Value::String("Sounds/Doors/Open".into());
+        assert_eq!(paste(words.clone(), words, Action::Paste, "Sounds/Doors/Creak"), Some(Value::String("Sounds/Doors/Creak".into())));
+        assert_eq!(paste(Value::Bool(true), Value::Bool(false), Action::Paste, "false"), Some(Value::Bool(false)));
+        assert_eq!(paste(Value::Bool(true), Value::Bool(false), Action::Paste, "0.3"), None);
     }
 
     #[test]
