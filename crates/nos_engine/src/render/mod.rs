@@ -334,7 +334,8 @@ mod uniform {
     #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
     pub struct NosMaterialUniform {
         pub base_color: Vec4,
-        /// Per-pixel lighting's surface: roughness, metalness.
+        /// Per-pixel lighting's surface: roughness, metalness, and the share of
+        /// each light that comes back from the room ([`super::lighting::BOUNCED_LIGHT`]).
         pub surface: Vec4,
         pub ambient: Vec4,
         pub sun_dir: Vec4,
@@ -385,8 +386,9 @@ pub struct NosMaterial {
     /// The texture moves this far per second.
     pub scroll: Vec2,
     /// How rough the surface is when lit per pixel, 0 (a mirror's sharp
-    /// highlights) to 1 (none): a model's own from Blender. Per-vertex lighting
-    /// has no highlights.
+    /// highlights) to 1 (none): a model's own from Blender, else 1 (matte, as
+    /// glTF's and Godot's default), so a shape with only a texture (a wall, a
+    /// floor) doesn't shine like plastic. Per-vertex lighting has no highlights.
     pub roughness: f32,
     /// How much like metal it is when lit per pixel, 0 to 1: a model's own.
     pub metallic: f32,
@@ -433,8 +435,8 @@ impl Default for NosMaterial {
             alpha_mode: AlphaMode::Opaque,
             tiling: Vec2::ONE,
             scroll: Vec2::ZERO,
-            // As Bevy's and Blender's own default.
-            roughness: 0.5,
+            // Matte, as glTF's own default (a model's comes from Blender).
+            roughness: 1.0,
             metallic: 0.0,
             normal_map: None,
             metallic_roughness_map: None,
@@ -522,7 +524,7 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
     }
     NosMaterialUniform {
         base_color: linear_vec4(mat.base_color),
-        surface: Vec4::new(mat.roughness.clamp(0.0, 1.0), mat.metallic.clamp(0.0, 1.0), 0.0, 0.0),
+        surface: Vec4::new(mat.roughness.clamp(0.0, 1.0), mat.metallic.clamp(0.0, 1.0), lighting::BOUNCED_LIGHT, 0.0),
         ambient: frame.ambient,
         sun_dir: frame.sun_dir,
         sun_color: frame.sun_color,

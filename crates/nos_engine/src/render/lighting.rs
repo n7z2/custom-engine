@@ -142,8 +142,33 @@ fn exposure() -> f32 {
     Exposure::default().exposure()
 }
 
-/// How much of the surface's colour Bevy's ambient light gives back, about.
-const AMBIENT_SHARE: f32 = 0.5;
+/// How much of the surface's colour Bevy's ambient light gives back: its
+/// `EnvBRDFApprox` for a fully rough surface (0.452, whichever way it's seen).
+const AMBIENT_SHARE: f32 = 0.452;
+
+/// Lit per pixel, the share of each placed light that comes back from the room
+/// around it, whichever way a surface faces: a stand-in for the light bounced
+/// off walls and floors that per-vertex lighting's bake works out (one bounce,
+/// [`crate::bake`]) and real-time lights don't. Without it, whatever faces away
+/// from a lamp is black (the front of a sofa under a sign on the wall). Unreal
+/// gives such light from Lumen or baked indirect light; Bevy has neither
+/// without a bake, so the shader adds it ([`bounced_light`]). Point lights only:
+/// a spot's bounce is where its beam lands, not around it. Fades with distance
+/// as ours do, so the same in both methods.
+pub const BOUNCED_LIGHT: f32 = 0.2;
+
+/// How much light a surface gets back from the room at `distance` from one of
+/// Bevy's point lights of `lumens` and `range`, as the per-pixel shader works it
+/// out from the light's own numbers (colour × lumens / 4π, and 1 / range²):
+/// [`BOUNCED_LIGHT`] of ours (intensity × (1 - distance / range)²), the light a
+/// white surface facing ours gets.
+pub fn bounced_light(lumens: f32, range: f32, distance: f32) -> f32 {
+    let (candela, inverse_square_range) = (lumens / (4.0 * PI), 1.0 / (range * range));
+    let fade = (1.0 - distance * inverse_square_range.sqrt()).max(0.0);
+    // Ours a third of the way out is 4/9 of its intensity; Bevy's there is
+    // candela / (π (range / 3)²) through the exposure ([`lumens`]): 81/4.
+    BOUNCED_LIGHT * candela / PI * fade * fade * inverse_square_range * (81.0 / 4.0) * exposure()
+}
 
 /// Lumens of a Bevy light that lights a surface about as one of ours of
 /// `intensity` and `range` does. Ours fade as (1 - distance / range)², Bevy's as
@@ -459,6 +484,32 @@ mod tests {
         // The sun: colour × (1 / π) × lux × exposure, facing it.
         assert!((sun_lux(0.8) / PI * exposure() - 0.8).abs() < 1e-4);
         assert!((ambient_brightness(0.3) * AMBIENT_SHARE * exposure() - 0.3).abs() < 1e-4);
+    }
+
+    /// Bevy's ambient light on a fully rough surface: its `F_AB` and
+    /// `EnvBRDFApprox` (`pbr_lighting.wgsl`), which [`AMBIENT_SHARE`] is.
+    #[test]
+    fn ambient_share_is_what_bevy_gives_back() {
+        for n_dot_v in [0.1_f32, 0.5, 1.0] {
+            let (c0, c1) = (Vec4::new(-1.0, -0.0275, -0.572, 0.022), Vec4::new(1.0, 0.0425, 1.04, -0.04));
+            let r = c0 * 1.0 + c1;
+            let a004 = (r.x * r.x).min((-9.28 * n_dot_v).exp2()) * r.x + r.y;
+            let (scale, bias) = (-1.04 * a004 + r.z, 1.04 * a004 + r.w);
+            let white = scale + bias;
+            assert!((white - AMBIENT_SHARE).abs() < 0.005, "{white} at {n_dot_v}");
+        }
+    }
+
+    #[test]
+    fn bounced_light_is_a_share_of_ours_from_all_around() {
+        let (intensity, range) = (2.0, 6.0);
+        let bevy = lumens(intensity, range);
+        for distance in [0.0, 1.0, 2.0, 4.5] {
+            let ours = intensity * (1.0 - distance / range).powi(2);
+            assert!((bounced_light(bevy, range, distance) - BOUNCED_LIGHT * ours).abs() < 1e-4, "at {distance} m");
+        }
+        assert_eq!(bounced_light(bevy, range, range + 1.0), 0.0, "none past its range");
+        assert!(BOUNCED_LIGHT > 0.0 && BOUNCED_LIGHT < 1.0, "less than the light itself");
     }
 
     fn app(method: LightingMethod) -> App {

@@ -115,13 +115,13 @@ a quick comparison without changing the setting. Built on Bevy's own renderer
 (`StandardMaterial`, shadows, volumetric fog, bloom, SSAO, tone mapping). Only
 the chosen method runs: no cost for the one not used. Outdoors (terrain,
 foliage) is left for later.
-- [ ] **Per-pixel lighting and the switch** (roadmap item 27): materials lit per
+- [x] **Per-pixel lighting and the switch** (roadmap item 27): materials lit per
       pixel with the same textures (sharp filtering kept, PBR maps used when given);
       placed lights and the flashlight as real-time lights; the setting, the Level
       Settings override and the viewport toggle; the Apartment checked both ways,
       with side-by-side README pictures of the same rooms from the same spots
       (small, per-vertex left, per-pixel right), retaken after items 28 and 29
-- [ ] Roadmap item 27 in parts (each builds, passes the tests and leaves the
+- [x] Roadmap item 27 in parts (each builds, passes the tests and leaves the
       Apartment and the editor working both ways):
       - [x] Part 1, the setting and per-pixel lighting: `LightingMethod`
         (`PerVertex`, the default, or `PerPixel`) in Project Settings >
@@ -148,7 +148,13 @@ foliage) is left for later.
         Length). None of the Apartment's models has maps: checked on
         `test_level/tools/make_maps_test.py`'s level (made in Blender, not in
         git)
-      - [ ] Part 3, the Apartment checked both ways (lights tuned where per
+      - [x] Part 3 (done: shapes without a roughness matte, `AMBIENT_SHARE`
+        Bevy's own 0.452, each point light bounces `BOUNCED_LIGHT` 0.2 of its
+        light back from all around per pixel; the sofa with cloth normal /
+        roughness maps and brushed metal feet from Blender; the neon's spots
+        were each light's highlight on a wall as glossy as plastic, matte it's
+        as smooth as with 26 lights, so 0.25 m kept; README pictures), the
+        Apartment checked both ways (lights tuned where per
         pixel is far off), and the README's **Per-vertex vs per-pixel**
         section: the living room, kitchen, bedroom and neon sign from the same
         camera spots, small pictures side by side, per-vertex left
@@ -167,11 +173,21 @@ foliage) is left for later.
         Length; it would miss Bevy's shadows in item 28)
 - [ ] **Shadows, sun and sky** (item 28): real-time shadows from the sun, lamps and
       flashlight with quality settings; a sun light and sky with time of day set
-      from code; the per-vertex method keeps its baked shadows. Decide which
+      from code; the per-vertex method keeps its baked shadows. The bounce
+      stand-in (`BOUNCED_LIGHT`) isn't stopped by walls: once lights are, it
+      lights the next room on its own (weigh it by the light's shadow, or
+      leave it to item 29's ambient occlusion). Decide which
       parts of a tube light cast shadows per pixel (one or none: a cube shadow
       map for each of its up to 12 lights won't do), and whether tube lights
       get a cap across tubes (none today: four long tubes are about 48 lights
       per pixel)
 - [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
       occlusion and tone mapping, set in post-process volumes and Level Settings,
-      each with an on / off and quality setting for players
+      each with an on / off and quality setting for players. Look then at the
+      bedroom neon's glowing tube (an unlit glow mesh): per pixel it reads much
+      fainter than per vertex, with the wall around it so much brighter
+- Later: a `StandardMaterial` converted to `NosMaterial` without glTF data
+      (one made in code, not from a model) still gets Bevy's roughness 0.5
+      (`convert_gltf_materials`, `render/mod.rs`), not `NosMaterial`'s matte
+      default of 1; and shapes placed in the level can't be given a roughness
+      (always matte per pixel), wanted with "Material settings in the editor"

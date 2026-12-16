@@ -653,9 +653,10 @@ const DROPDOWN_WIDTH: f32 = 210.0;
 fn view_mode_menu(ui: &mut egui::Ui, edited: &mut ViewportSettings, set: LightingMethod) {
     ui.set_max_width(VIEW_MODE_WIDTH);
     heading(ui, "VIEW MODE");
+    let in_use = edited.lighting.unwrap_or(set);
     for mode in DrawMode::ALL {
         let keys = shortcuts::text(ui.ctx(), Command::DrawMode(mode));
-        if radio_row(ui, edited.draw_mode == mode, mode.name(), &keys) {
+        if radio_row(ui, edited.draw_mode == mode, &view_mode_name(mode, in_use), &keys) {
             edited.draw_mode = mode;
         }
     }
@@ -672,6 +673,19 @@ fn view_mode_menu(ui: &mut egui::Ui, edited: &mut ViewportSettings, set: Lightin
 
 /// The View Mode dropdown's width at most.
 const VIEW_MODE_WIDTH: f32 = 250.0;
+
+/// A view mode's name in the View Mode dropdown. Lit per pixel (`method`, the
+/// one in use), Vertex Colors and Baked Lighting say they show per-vertex
+/// lighting's data, not what lights the picture. (The button keeps the short
+/// name: it says "Per-pixel" after it when that's shown over the level's.)
+fn view_mode_name(mode: DrawMode, method: LightingMethod) -> String {
+    match (mode, method) {
+        (DrawMode::VertexColors | DrawMode::BakedLighting, LightingMethod::PerPixel) => {
+            format!("{} (per-vertex data)", mode.name())
+        }
+        _ => mode.name().to_owned(),
+    }
+}
 
 /// What the View Mode button says: the view mode, and the Lighting Method when
 /// one is shown over the level's.
@@ -1184,6 +1198,18 @@ mod tests {
         assert!(!view_mode_text(app.world().resource::<ViewportSettings>()).contains('·'));
     }
 
+    #[test]
+    fn per_vertex_view_modes_say_so_when_lit_per_pixel() {
+        use LightingMethod::*;
+        for method in LightingMethod::ALL {
+            assert_eq!(view_mode_name(DrawMode::Lit, method), "Lit");
+            assert_eq!(view_mode_name(DrawMode::LightingOnly, method), "Lighting Only", "per pixel's own light");
+        }
+        assert_eq!(view_mode_name(DrawMode::BakedLighting, PerVertex), "Baked Lighting");
+        assert_eq!(view_mode_name(DrawMode::BakedLighting, PerPixel), "Baked Lighting (per-vertex data)");
+        assert_eq!(view_mode_name(DrawMode::VertexColors, PerPixel), "Vertex Colors (per-vertex data)");
+    }
+
     /// The View Mode dropdown's texts, drawn once in a headless egui.
     #[test]
     fn the_view_mode_dropdown_offers_the_lighting_methods() {
@@ -1204,10 +1230,20 @@ mod tests {
                 })
                 .collect();
         }
-        for text in ["VIEW MODE", "Lit", "LIGHTING METHOD", "Level Setting (Per-vertex lighting)", "Per-vertex lighting", "Per-pixel lighting"] {
+        for text in ["VIEW MODE", "Lit", "LIGHTING METHOD", "Level Setting (Per-vertex lighting)", "Per-vertex lighting", "Per-pixel lighting", "Baked Lighting"] {
             assert!(texts.iter().any(|t| t == text), "{text} in {texts:?}");
         }
         assert_eq!(settings, ViewportSettings::default(), "drawing changes nothing");
+
+        // Lit per pixel, the per-vertex data's view modes say so.
+        settings.lighting = Some(LightingMethod::PerPixel);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| view_mode_menu(ui, &mut settings, LightingMethod::PerVertex));
+        });
+        let shown = |text: &str| {
+            output.shapes.iter().any(|clipped| matches!(&clipped.shape, egui::Shape::Text(t) if t.galley.text() == text))
+        };
+        assert!(shown("Baked Lighting (per-vertex data)") && shown("Vertex Colors (per-vertex data)"));
     }
 
     #[test]

@@ -2,9 +2,11 @@
 Also an example of exporting props from Blender for the engine.
 
     blender --background --python test_level/tools/make_furniture.py
+    blender --background --python test_level/tools/make_furniture.py -- --only sofa
 
-Origins are on the floor, in the middle of the piece, which faces -Y in
-Blender (+Z in the engine).
+`--only` exports just the pieces named (commas between), leaving the others'
+files as they are. Origins are on the floor, in the middle of the piece, which
+faces -Y in Blender (+Z in the engine).
 """
 import math
 import pathlib
@@ -12,12 +14,16 @@ import sys
 
 import bmesh
 import bpy
+import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from assets import asset  # noqa: E402
 
+ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+# `--only sofa,bed`: just those pieces.
+ONLY = ARGS[ARGS.index("--only") + 1].split(",") if "--only" in ARGS else None
 # make_texture_test.py passes a folder with other textures, to export there.
-TEST = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else None
+TEST = next((a for i, a in enumerate(ARGS) if not a.startswith("--") and (i == 0 or ARGS[i - 1] != "--only")), None)
 
 
 def file(name):
@@ -30,23 +36,90 @@ MAX_EDGE = 0.2
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def material(name, texture=None, colour=None, glow=None):
+def material(name, texture=None, colour=None, glow=None, maps=None):
+    """`maps`: normal (or None), roughness and metallic images, seen only when
+    lit per pixel. Without, Blender's own roughness (0.5) and no metal."""
     if name in bpy.data.materials:
         return bpy.data.materials[name]
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     shader = nodes["Principled BSDF"]
+
+    def plug(img, into):
+        node = nodes.new("ShaderNodeTexImage")
+        node.image = img
+        links.new(node.outputs["Color"], into)
+        return node
+
     if texture:
-        image = nodes.new("ShaderNodeTexImage")
-        image.image = bpy.data.images.load(file(f"{texture}.png"), check_existing=True)
-        links.new(image.outputs["Color"], shader.inputs["Base Color"])
+        plug(bpy.data.images.load(file(f"{texture}.png"), check_existing=True), shader.inputs["Base Color"])
     if colour:
         shader.inputs["Base Color"].default_value = (*colour, 1)
     if glow:
         shader.inputs["Emission Color"].default_value = (*glow, 1)
         shader.inputs["Emission Strength"].default_value = 1
+    if maps:
+        normal, roughness, metallic = maps
+        if normal:
+            normal_map = nodes.new("ShaderNodeNormalMap")
+            plug(normal, normal_map.inputs["Color"]).interpolation = "Closest"
+            links.new(normal_map.outputs["Normal"], shader.inputs["Normal"])
+        plug(roughness, shader.inputs["Roughness"]).interpolation = "Closest"
+        plug(metallic, shader.inputs["Metallic"]).interpolation = "Closest"
     return mat
+
+
+def data_image(name, values):
+    """A Non-Color image (normal, roughness or metal map) from `values`, rows x
+    columns x 3, rows from the bottom; kept in the .blend and the .glb only."""
+    rows, columns = values.shape[:2]
+    img = bpy.data.images.new(name, columns, rows, alpha=False)
+    img.colorspace_settings.name = "Non-Color"
+    pixels = np.ones((rows, columns, 4), dtype=np.float32)
+    pixels[..., :3] = np.clip(values, 0.0, 1.0)
+    img.pixels.foreach_set(pixels.ravel())
+    img.pack()
+    return img
+
+
+def grey(values):
+    return np.dstack([values] * 3)
+
+
+def cloth_maps(texture, bumps, rough, rougher):
+    """Normal and roughness maps for cloth, made from its colour texture as an
+    artist would from a photo: darker threads lie deeper and are rougher. Half
+    the texture's size (a map texel over 2 x 2 colour texels), to keep the
+    file small. Not metal."""
+    img = bpy.data.images.load(file(f"{texture}.png"), check_existing=True)
+    columns, rows = img.size
+    colour = np.array(img.pixels[:], dtype=np.float32).reshape(rows, columns, 4)[..., :3]
+    light = colour @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    light = light[: rows // 2 * 2, : columns // 2 * 2].reshape(rows // 2, 2, columns // 2, 2).mean(axis=(1, 3))
+    height = (light - light.mean()) / max(float(light.std()), 1e-6)
+    # Slopes across the texture's edges too: it repeats.
+    du = (np.roll(height, -1, axis=1) - np.roll(height, 1, axis=1)) / 2
+    dv = (np.roll(height, -1, axis=0) - np.roll(height, 1, axis=0)) / 2
+    # Tangent space, OpenGL / glTF's way: green is up.
+    n = np.dstack((-du * bumps, -dv * bumps, np.ones_like(height)))
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    dark = 1.0 - (light - light.min()) / max(float(np.ptp(light)), 1e-6)
+    return (
+        data_image(f"{texture}_normal", n * 0.5 + 0.5),
+        data_image(f"{texture}_roughness", grey(rough + (rougher - rough) * dark)),
+        data_image(f"{texture}_metallic", grey(np.zeros_like(height))),
+    )
+
+
+def brushed_metal_maps(name, size=16):
+    """Brushed metal: streaks a little rougher than others; all metal."""
+    streaks = np.random.default_rng(5).random((size, 1)) * np.ones((1, size))
+    return (
+        None,
+        data_image(f"{name}_roughness", grey(0.22 + 0.2 * streaks)),
+        data_image(f"{name}_metallic", grey(np.ones((size, size)))),
+    )
 
 
 def finish(obj, mat, bevel):
@@ -115,7 +188,9 @@ def export(name, build):
 
 wood = material("Wood", "wood_dark")
 floor_wood = material("Light wood", "floor_wood")
-sofa_cloth = material("Sofa cloth", "fabric_sofa")
+# Its normal, roughness and metal maps show only when lit per pixel.
+sofa_cloth = material("Sofa cloth", "fabric_sofa", maps=cloth_maps("fabric_sofa", 0.6, 0.85, 1.0))
+sofa_feet = material("Sofa feet", colour=(0.62, 0.62, 0.64), maps=brushed_metal_maps("sofa_feet"))
 bed_cloth = material("Bed cloth", "fabric_bed")
 plaster = material("Plaster", "plaster")
 metal = material("Metal", "metal")
@@ -133,6 +208,8 @@ def sofa():
         box((0.9, 0.2, 0.46), (x, 0.27, 0.42), sofa_cloth, 0.07)
     for x in (-1.0, 1.0):
         box((0.2, 0.9, 0.58), (x, 0, 0.06), sofa_cloth, 0.05)
+        for y in (-0.36, 0.36):
+            box((0.06, 0.06, 0.06), (x, y, 0), sofa_feet, 0.005)
 
 
 def coffee_table():
@@ -278,4 +355,5 @@ def vhs_tape():
 
 
 for piece in (sofa, coffee_table, tv_stand, counter, cabinets, fridge, stove, bed, wardrobe, nightstand, stool, plant, neon_vhs, vhs_tape):
-    export(piece.__name__, piece)
+    if ONLY is None or piece.__name__ in ONLY:
+        export(piece.__name__, piece)

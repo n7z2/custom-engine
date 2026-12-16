@@ -34,6 +34,29 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | ![Bedroom](docs/images/apartment-bedroom-2026-12b.png) | ![Rain outside the window](docs/images/apartment-window-2026-12b.png) |
 | Bedroom by the bedside lamp | Night sky, clouds and rain outside the window |
 
+### Per-vertex vs per-pixel
+
+The same level and the same placed lights, lit both ways (Project Settings >
+Rendering > Lighting Method, or the viewport's View Mode to compare):
+**per-vertex** on the left, the PS2 way and the default, with light and
+shadows baked into the vertices; **per-pixel** on the right, real-time lights
+with highlights, the sofa's normal and roughness maps, and a share of each
+lamp's light bounced back from the room. No shadows or effects per pixel yet
+(roadmap items 28 and 29: until then light goes through walls, as on the
+ceilings here). Straight from the editor's viewport, scaled down to 480 px wide.
+
+| Per-vertex | Per-pixel |
+|---|---|
+| ![Living room, per-vertex](docs/images/lighting-living-per-vertex-2026-12.png) | ![Living room, per-pixel](docs/images/lighting-living-per-pixel-2026-12.png) |
+| ![Kitchen, per-vertex](docs/images/lighting-kitchen-per-vertex-2026-12.png) | ![Kitchen, per-pixel](docs/images/lighting-kitchen-per-pixel-2026-12.png) |
+| ![Bedroom, per-vertex](docs/images/lighting-bedroom-per-vertex-2026-12.png) | ![Bedroom, per-pixel](docs/images/lighting-bedroom-per-pixel-2026-12.png) |
+| ![Neon sign, per-vertex](docs/images/lighting-neon-per-vertex-2026-12.png) | ![Neon sign, per-pixel](docs/images/lighting-neon-per-pixel-2026-12.png) |
+
+Camera spots (`--camera x,y,z,turn,tilt`, with `--lighting per-vertex` or
+`per-pixel` and `--screenshot`): living room `-3.2,1.7,1.6,-90,-10`, kitchen
+`-2.0,1.65,-0.6,0,-12`, bedroom `3.0,1.7,3.6,0,-12`, neon sign
+`-1.1,1.55,1.6,-90,2`.
+
 ## What's in it
 
 | Feature | Where | Notes |

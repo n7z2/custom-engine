@@ -9,8 +9,10 @@
 //   framebuffer) with a 4x4 ordered (Bayer) dither.
 // * With PER_PIXEL (the Lighting Method set to per-pixel), surfaces are lit at
 //   each pixel by Bevy's real-time lights instead, with Bevy's physically
-//   based lighting; baked light and the per-vertex lights aren't used. Fog is
-//   worked out per pixel too; textures, colour levels and dither stay. A
+//   based lighting and a share of each point light bounced back from the room;
+//   baked light, ambient + sun and the per-vertex lights aren't worked out
+//   (only Baked Lighting and Vertex Colors still show the per-vertex data).
+//   Fog is worked out per pixel too; textures, colour levels and dither stay. A
 //   model's normal map (NOS_NORMAL_MAP) and roughness / metal map are read
 //   only then.
 
@@ -30,6 +32,7 @@
     pbr_functions,
     pbr_types,
     clustered_forward,
+    mesh_view_bindings::clusterable_objects,
 }
 #endif
 
@@ -72,7 +75,8 @@ fn complexity_color(count: u32) -> vec3<f32> {
 
 struct NosMaterial {
     base_color: vec4<f32>,
-    // Lit per pixel: x roughness, y metalness.
+    // Lit per pixel: x roughness, y metalness, z the share of each point light
+    // bounced back from the room.
     surface: vec4<f32>,
     ambient: vec4<f32>,
     // xyz: unit vector pointing TOWARDS the sun
@@ -151,6 +155,26 @@ fn object_light(bits: u32, n: vec3<f32>) -> vec3<f32> {
     return color * mix(1.0, facing * facing, share);
 }
 
+// Static / "sky" light: ambient + sun (or what a moving object picks up where
+// it stands), unless the vertex colour is baked light, which replaces it.
+fn sky_or_baked_light(vcol: vec4<f32>, n: vec3<f32>, instance_index: u32) -> vec3<f32> {
+    var light = material.ambient.rgb
+        + material.sun_color.rgb * max(dot(n, material.sun_dir.xyz), 0.0);
+    let object_bits = mesh_functions::get_tag(instance_index);
+    if object_bits != 0u {
+        light = object_light(object_bits, n);
+    }
+#ifdef VERTEX_COLORS
+    if (material.flags & FLAG_VCOL_IS_LIGHTING) != 0u {
+        // Baked lighting replaces ambient + sun.
+        light = vcol.rgb;
+    } else {
+        light = light * vcol.rgb;
+    }
+#endif
+    return light;
+}
+
 @vertex
 fn vertex(vertex: Vertex) -> NosVertexOutput {
     var out: NosVertexOutput;
@@ -213,21 +237,14 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
         light = tint * facing;
         vcol.a = shown;
     } else if (material.flags & FLAG_UNLIT) == 0u {
-        // Static / "sky" light: ambient + sun.
-        var static_light = material.ambient.rgb
-            + material.sun_color.rgb * max(dot(n, material.sun_dir.xyz), 0.0);
-        let object_bits = mesh_functions::get_tag(vertex.instance_index);
-        if object_bits != 0u {
-            static_light = object_light(object_bits, n);
+#ifdef PER_PIXEL
+        // Lit in the fragment stage. Only Baked Lighting shows the per-vertex
+        // data: the baked light, or ambient + sun where there is none.
+        if mode == DRAW_BAKED_LIGHTING {
+            light = min(sky_or_baked_light(vcol, n, vertex.instance_index), vec3<f32>(2.0));
         }
-#ifdef VERTEX_COLORS
-        if (material.flags & FLAG_VCOL_IS_LIGHTING) != 0u {
-            // Baked lighting replaces ambient + sun.
-            static_light = vcol.rgb;
-        } else {
-            static_light = static_light * vcol.rgb;
-        }
-#endif
+#else
+        let static_light = sky_or_baked_light(vcol, n, vertex.instance_index);
         // Dynamic point lights.
         var dynamic_light = vec3<f32>(0.0, 0.0, 0.0);
         for (var i = 0u; i < material.light_count; i = i + 1u) {
@@ -259,6 +276,7 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
         if mode == DRAW_LIGHT_COMPLEXITY {
             light = complexity_color(reaching);
         }
+#endif
     } else if mode == DRAW_LIGHT_COMPLEXITY {
         light = vec3<f32>(0.0); // lights don't reach it
     }
@@ -347,12 +365,13 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
 #endif
     pbr.is_orthographic = view.clip_from_view[3].w == 1.0;
     pbr.V = pbr_functions::calculate_view(pbr.world_position, pbr.is_orthographic);
-    return pbr_functions::apply_pbr_lighting(pbr).rgb;
+    let diffuse = surface * (1.0 - pbr.material.metallic);
+    return pbr_functions::apply_pbr_lighting(pbr).rgb + bounced_light(in, diffuse);
 }
 
-// How many real-time lights reach this part of the screen: what each of its
+// The real-time lights reaching this part of the screen: what each of its
 // pixels works out.
-fn lights_here(in: NosVertexOutput) -> u32 {
+fn lights_near(in: NosVertexOutput) -> clustered_forward::ClusterableObjectIndexRanges {
     let is_orthographic = view.clip_from_view[3].w == 1.0;
     let view_z = dot(vec4<f32>(
         view.view_from_world[0].z,
@@ -361,8 +380,37 @@ fn lights_here(in: NosVertexOutput) -> u32 {
         view.view_from_world[3].z,
     ), vec4<f32>(in.world_position, 1.0));
     let cluster = clustered_forward::fragment_cluster_index(in.clip_position.xy, view_z, is_orthographic);
-    let ranges = clustered_forward::unpack_clusterable_object_index_ranges(cluster);
+    return clustered_forward::unpack_clusterable_object_index_ranges(cluster);
+}
+
+// How many real-time lights reach this part of the screen.
+fn lights_here(in: NosVertexOutput) -> u32 {
+    let ranges = lights_near(in);
     return ranges.first_reflection_probe_index_offset - ranges.first_point_light_index_offset;
+}
+
+// Light bounced back from the room by each point light, whichever way the
+// surface (of diffuse colour `diffuse`) faces: a share (material.surface.z) of
+// what a surface facing one of ours gets, fading as ours do, (1 - d / range)².
+// Stands in for the bounce per-vertex lighting bakes. Mirrors
+// `lighting::bounced_light`.
+fn bounced_light(in: NosVertexOutput, diffuse: vec3<f32>) -> vec3<f32> {
+    let share = material.surface.z;
+    if share <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let ranges = lights_near(in);
+    var sum = vec3<f32>(0.0);
+    for (var i = ranges.first_point_light_index_offset; i < ranges.first_spot_light_index_offset; i = i + 1u) {
+        let light = &clusterable_objects.data[clustered_forward::get_clusterable_object_id(i)];
+        let inverse_square_range = (*light).color_inverse_square_range.w;
+        let distance = length((*light).position_radius.xyz - in.world_position);
+        let fade = max(1.0 - distance * sqrt(inverse_square_range), 0.0);
+        sum = sum + (*light).color_inverse_square_range.rgb * fade * fade * inverse_square_range;
+    }
+    // Ours a third of the way out is 4/9 of its intensity; Bevy's there is
+    // colour / (π (range / 3)²) through the exposure: 81/4.
+    return diffuse * sum * (share * 81.0 / 4.0 / 3.14159265) * view.exposure;
 }
 #endif
 

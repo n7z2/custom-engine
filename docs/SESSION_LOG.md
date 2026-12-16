@@ -5,6 +5,71 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 107, Lighting Method: the Apartment both ways (item 27 part 3, item 27 done)
+
+**Done** (engine, editor, the Apartment's sofa; no game-code function)
+- Per pixel, the sofa was dark and shiny and the walls shone like plastic.
+  In general engine terms: `NosMaterial`'s default roughness is now 1
+  (matte, glTF's and Godot's default), so shapes placed in the level (walls,
+  floors) have no highlights; a model keeps its own. `AMBIENT_SHARE` is
+  Bevy's own number (0.452, its `EnvBRDFApprox` for a rough surface), not a
+  guess. New: each point light per pixel also gives `BOUNCED_LIGHT` (0.2) of
+  its light from all around, fading as ours do (`bounced_light`, the shader's
+  mirror), standing in for the bounce the per-vertex bake works out (Unreal:
+  Lumen / baked indirect light). Per-vertex shading is untouched.
+- The bedroom neon's 11 spots: each light's own highlight on a wall as glossy
+  as plastic (0.5). Matte, the row at 0.25 m is as smooth as 26 lights at
+  0.1 m (measured: the same ripple, the wallpaper's stripes). Spacing kept: no
+  more lights (nor shadow maps in item 28), and Bevy's shadows kept, which a
+  segment light of our own would lose.
+- The vertex stage per pixel no longer works out ambient + sun and the
+  per-vertex lights (`#ifdef PER_PIXEL`), only the baked light for Baked
+  Lighting. View Mode's Vertex Colors and Baked Lighting read "(per-vertex
+  data)" in the dropdown when lit per pixel (the button keeps the short name).
+- The sofa (`test_level/tools/make_furniture.py`, run with Blender 5.0,
+  `-- --only sofa`, nothing else re-exported): cloth normal and roughness
+  maps made from its own texture (`cloth_maps`), four brushed metal feet
+  under its arms with a roughness / metal map (`brushed_metal_maps`); drawn
+  here, nothing downloaded. Its geometry otherwise the same triangles.
+- README: "Per-vertex vs per-pixel", living room, kitchen, bedroom and neon
+  sign side by side (`docs/images/lighting-*-2026-12.png`, 480 px wide), with
+  the camera spots for retaking them after items 28 and 29.
+- Tests: `AMBIENT_SHARE` is Bevy's, bounced light a share of ours from all
+  around, the view-mode labels (dropdown drawn headless too).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 274 + 2
+  (own_look) + 6 (own_names), nos_engine 251, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 66, all
+  passing.
+
+**Checked by eye** (`screenshots/p3-*.png`, not committed): the four rooms
+both ways; the sofa per pixel (bumpy cloth, no leather shine, metal feet),
+the neon row smooth on the bedroom wall; Play per pixel with the flashlight
+on (`p3-flashlight-per-pixel.png`, a soft warm beam on the kitchen cabinets;
+per vertex beside it); View Mode dropdown lit per pixel
+(`p3-view-mode-menu-per-pixel.png`). Per vertex against the last commit
+(the last commit built in a worktree, shot from the same spots): with the last
+commit's `sofa.glb` swapped in, the new code's bedroom and neon pictures are
+identical, no differing pixel (and identical run to run), so the per-vertex
+shading is unchanged. With the new sofa, 106 bedroom and 5 neon pixels
+differ (by up to 18 of 765): the sofa mesh is the cause, confirmed. The bake
+puts every static triangle into one ray-cast mesh (`bake.rs`), so new
+triangles (the feet) and their order rebuild its tree, which can change
+which triangle a ray grazing an edge hits anywhere in the level, the bedroom
+too. (An earlier comparison said 109 bedroom pixels; the repeatable one is
+106.) The kitchen picture also differs on the TV, whose noise differs
+between any two runs.
+
+**Unverified**: by hand; the bounce on other cards; per pixel, light (direct
+and bounced) still goes through walls (the bedroom's left wall is pink from
+the living room's sign, the ceilings purple): item 28's shadows, and the
+bounce stand-in will need weighing by them (noted there). Baked Lighting per
+pixel is black in the Apartment: the bake waits per pixel and its ambient is
+0. The kitchen's lower cabinet fronts stay darker per pixel than per vertex.
+Shapes placed in the level can't be given a roughness yet (always matte).
+
+**Next**: item 28 (shadows, sun and sky, per pixel).
+
 ## 2026-12-16: Session 106, Lighting Method: maps and tube lights per pixel (item 27 part 2)
 
 **Done** (engine only; no game-code function, nothing in the editor or the Apartment's level changed)
