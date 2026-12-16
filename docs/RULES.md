@@ -72,6 +72,13 @@ The engine is for AA games with a PS2 core look (the user's choice, 2026-12-12).
 - PBR-style textures (normal and roughness maps on the same per-vertex light) are
   wanted as such an option, to compare a more modern surface with the plain PS2
   one: the look is still being decided, so both must stay easy to switch.
+- **Lighting Method** (decided 2026-12-16), a Project Settings choice like
+  Unreal's lighting methods, overridable per level: **Per-vertex lighting** (the
+  PS2 way, the default) or **Per-pixel lighting** (real-time lights and shadows,
+  volumetric fog, bloom, ambient occlusion, as Unreal 4's dynamic lighting). The
+  same level and the same placed lights work in both; every lighting feature from
+  then on works in both. Called by these technical names, never an engine's brand
+  name (rule 15). Textures keep their sharp filtering in both.
 
 ## 7. Only free-to-use assets, credited
 

@@ -102,3 +102,22 @@ each build, pass the tests and leave the Apartment and the editor working:
       (`NosRenderTarget::screen`) is the window's or viewport's size, the 3D picture
       stretched over it and the widgets on top. The VHS writing stays with the 3D
       picture (a post-process of the camera)
+
+## 7. Lighting Method: per-vertex or per-pixel (rule 6)
+Interiors lit like Unreal 4's dynamic lighting, as an option beside the PS2 way,
+chosen in Project Settings > Rendering > **Lighting Method** (Unreal's lighting
+method settings), overridable in Level Settings, and flipped in the viewport for
+a quick comparison without changing the setting. Built on Bevy's own renderer
+(`StandardMaterial`, shadows, volumetric fog, bloom, SSAO, tone mapping). Only
+the chosen method runs: no cost for the one not used. Outdoors (terrain,
+foliage) is left for later.
+- [ ] **Per-pixel lighting and the switch** (roadmap item 27): materials lit per
+      pixel with the same textures (sharp filtering kept, PBR maps used when given);
+      placed lights and the flashlight as real-time lights; the setting, the Level
+      Settings override and the viewport toggle; the Apartment checked both ways
+- [ ] **Shadows, sun and sky** (item 28): real-time shadows from the sun, lamps and
+      flashlight with quality settings; a sun light and sky with time of day set
+      from code; the per-vertex method keeps its baked shadows
+- [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
+      occlusion and tone mapping, set in post-process volumes and Level Settings,
+      each with an on / off and quality setting for players
