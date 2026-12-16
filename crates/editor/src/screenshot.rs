@@ -53,12 +53,13 @@
 //!   `--viewport-menu options` (or `screen-percentage`, with its submenu) shows
 //!   the viewport's Options menu open, until a click.
 //!
-//! * `--float-tab "Properties"` floats tabs in windows of their own and
-//!   `--close-tab "Scene"` closes them (several: "Properties,Timeline"; at frame
-//!   60); `--menu file` (edit, window, tools, build, select, object, help) opens
-//!   that menu of the menu bar as a click would (`--window-menu`: Window);
-//!   `--toolbar-menu mode` (create, play-options) opens that dropdown of the main
-//!   toolbar the same way;
+//! * `--float-tab "Properties"` floats tabs in windows of their own,
+//!   `--close-tab "Scene"` closes them and `--open-tab "Assets"` opens them as
+//!   the Window menu does (several: "Properties,Timeline"; at frame 60);
+//!   `--menu file` (edit, window, tools, build, select, object, help) opens
+//!   that menu of the top bar as a click would (`--window-menu`: Window);
+//!   `--toolbar-menu mode` (create, play-options) opens that dropdown of the top
+//!   bar the same way;
 //!   `--content-drawer` opens the Content Drawer (so do `--folder`,
 //!   `--asset-menu` and `--delete-asset` when the Content Browser isn't docked,
 //!   until a click elsewhere); `--drawer-size 900x320` gives it that size and
@@ -173,6 +174,7 @@ struct AutoScreenshot {
     delete_asset: Option<String>,
     float_tab: Option<String>,
     close_tab: Option<String>,
+    open_tab: Option<String>,
     content_drawer: bool,
     drawer_size: Option<String>,
     drawer_auto_hide: bool,
@@ -211,6 +213,7 @@ impl AutoScreenshot {
             delete_asset: value_after("--delete-asset"),
             float_tab: value_after("--float-tab"),
             close_tab: value_after("--close-tab"),
+            open_tab: value_after("--open-tab"),
             play: args.iter().any(|a| a == "--play"),
             build_lighting: args.iter().any(|a| a == "--build-lighting"),
             toasts: args.iter().any(|a| a == "--toasts"),
@@ -342,6 +345,9 @@ fn auto_screenshot(
         }
         for tab in tabs(&auto.close_tab) {
             layout.close(tab);
+        }
+        for tab in tabs(&auto.open_tab) {
+            layout.open(tab);
         }
         let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
         if auto.content_drawer || browsing {

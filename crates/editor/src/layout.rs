@@ -1,11 +1,15 @@
-//! The editor's layout, as Unreal's: every panel is a tab that can be dragged
-//! into another tab stack, docked beside one, floated in its own window and
-//! closed, and **Window** opens it again where it was. **Window > Load Layout >
-//! Default Editor Layout** puts everything back.
+//! The editor's layout, working as Unreal's: every panel is a tab that can be
+//! dragged into another tab stack, docked beside one, floated in its own window
+//! and closed, and **Window** opens it again where it was. **Window > Load Layout >
+//! Default Layout** puts everything back. Where the panels are by default is our
+//! own (rule 15): Scene on the left, the viewport in the middle, Properties on the
+//! right with Level Settings beside it, the Asset Tray along the bottom.
 //!
 //! The layout is the user's own editor setting, kept like Unreal's
 //! `EditorLayout.ini` in the project's `.editor/` folder (never in the level or
-//! `project.ron`): read at start, written when it changes.
+//! `project.ron`): read at start, written when it changes. As Unreal's, it
+//! carries a version ([`LAYOUT_VERSION`]): a file from before the default layout
+//! changed opens in the new default once, and is the user's again from then on.
 //!
 //! The tabs are drawn by [`egui_dock`]; each tab's contents are the panel's own
 //! system, run with the tab's `Ui` ([`ui_dock`]).
@@ -127,9 +131,20 @@ enum Home {
 const FLOAT_AT: egui::Pos2 = egui::pos2(480.0, 140.0);
 const FLOAT_SIZE: egui::Vec2 = egui::vec2(380.0, 520.0);
 
+/// The default layout's version, saved in the user's layout file (Unreal: the
+/// version in a layout's name, `LevelEditor_Layout_v1.x`, in `EditorLayout.ini`).
+/// Raised when the default layout changes, so a file saved before opens in the
+/// new default once.
+/// 0: files from before it was saved (Unreal's places: Outliner top right).
+/// 1: our own (Scene left, Properties right, Level Settings beside it).
+pub const LAYOUT_VERSION: u32 = 1;
+
 /// The editor's tabs and where they are.
 #[derive(Resource, Clone, Serialize, Deserialize)]
 pub struct EditorLayout {
+    /// The default layout it was made from ([`LAYOUT_VERSION`]).
+    #[serde(default)]
+    version: u32,
     dock: DockState<EditorTab>,
     /// For each tab, where it was last: where the Window menu opens it again.
     #[serde(default)]
@@ -163,18 +178,25 @@ pub struct DrawerSettings {
     pub width: Option<f32>,
 }
 
+/// The default layout's shares of the window's width: Scene's, and the
+/// viewport's of what's right of Scene.
+const SCENE_SHARE: f32 = 0.16;
+const VIEWPORT_SHARE: f32 = 0.77;
+
 impl Default for EditorLayout {
-    /// Unreal 5's default layout: the viewport filling the left, the Outliner
-    /// top right, Details below it with World Settings as a tab beside it. The
-    /// Content Browser is the Content Drawer (Ctrl+Space) until docked; the
-    /// Sequencer opens under the viewport when a sequence is opened.
+    /// Our default layout (rule 15): Scene on the left, full height beside the
+    /// viewport; Properties on the right, full height, with Level Settings as a
+    /// tab beside it. Assets is the Asset Tray along the bottom (Ctrl+Space)
+    /// until docked; the Timeline opens under the viewport when a sequence is
+    /// opened.
     fn default() -> Self {
         let mut dock = DockState::new(vec![EditorTab::Viewport]);
         let tree = dock.main_surface_mut();
-        let [_, right] = tree.split_right(NodeIndex::root(), 0.78, vec![EditorTab::Scene]);
-        tree.split_below(right, 0.38, vec![EditorTab::Properties, EditorTab::LevelSettings]);
+        tree.split_right(NodeIndex::root(), VIEWPORT_SHARE, vec![EditorTab::Properties, EditorTab::LevelSettings]);
+        tree.split_left(NodeIndex::root(), SCENE_SHARE, vec![EditorTab::Scene]);
         // Nothing is focused until clicked.
         let mut layout = Self {
+            version: LAYOUT_VERSION,
             dock,
             homes: BTreeMap::new(),
             drawer: false,
@@ -189,8 +211,8 @@ impl Default for EditorLayout {
 }
 
 /// Where a tab goes that has never been open and isn't in the default layout:
-/// the Content Browser and Sequencer in one stack under the viewport, as
-/// Unreal docks them.
+/// Assets and the Timeline in one stack under the viewport (between Scene and
+/// Properties, which stay full height), as Unreal docks them.
 fn first_homes(tab: EditorTab) -> Vec<Home> {
     let under_viewport = Home::Beside { tabs: vec![EditorTab::Viewport], side: Side::Below, fraction: 0.7 };
     match tab {
@@ -211,6 +233,9 @@ impl EditorLayout {
         Self::from_ron(&std::fs::read_to_string(path).ok()?)
     }
 
+    /// The layout saved as `text`; one saved before the default layout last
+    /// changed gives the new default (keeping the user's Asset Tray settings),
+    /// which is saved with the new version, so this happens once.
     pub fn from_ron(text: &str) -> Option<Self> {
         let mut layout: Self = ron::from_str(text).ok()?;
         // Each tab at most once, else it isn't ours.
@@ -220,6 +245,11 @@ impl EditorLayout {
                 return None;
             }
             seen.push(*tab);
+        }
+        if layout.version < LAYOUT_VERSION {
+            let settings = layout.drawer_settings;
+            layout = Self::default();
+            layout.drawer_settings = settings;
         }
         layout.remember_homes();
         Some(layout)
@@ -326,8 +356,8 @@ impl EditorLayout {
         }
     }
 
-    /// Window > Load Layout > Default Editor Layout: the tabs as Unreal's
-    /// default; the user's drawer settings stay.
+    /// Window > Load Layout > Default Layout: the tabs as in [`Self::default`];
+    /// the user's Asset Tray settings stay.
     pub fn reset(&mut self) {
         let settings = self.drawer_settings;
         *self = Self::default();
@@ -917,7 +947,7 @@ pub(crate) fn is_screenshot_run() -> bool {
     std::env::args().any(|a| a == "--ui-screenshot" || a == "--screenshot")
 }
 
-/// The user's layout, or Unreal's default.
+/// The user's layout, or the default one.
 pub fn startup_layout() -> EditorLayout {
     if is_screenshot_run() {
         return EditorLayout::default();
@@ -954,8 +984,27 @@ mod tests {
         layout.dock.find_tab(&tab).map(|(s, n, _)| (s, n))
     }
 
+    /// The left-to-right columns of the main surface, each with its share of
+    /// the window's width, when it is only columns side by side (no tab under
+    /// another).
+    fn columns(layout: &EditorLayout) -> Vec<(Vec<EditorTab>, f32)> {
+        fn walk(tree: &Tree<EditorTab>, node: NodeIndex, width: f32, out: &mut Vec<(Vec<EditorTab>, f32)>) {
+            match &tree[node] {
+                Node::Leaf { tabs, .. } => out.push((tabs.clone(), width)),
+                Node::Horizontal { fraction, .. } => {
+                    walk(tree, node.left(), width * fraction, out);
+                    walk(tree, node.right(), width * (1.0 - fraction), out);
+                }
+                other => panic!("only columns side by side, found {other:?}"),
+            }
+        }
+        let mut out = Vec::new();
+        walk(layout.dock.main_surface(), NodeIndex::root(), 1.0, &mut out);
+        out
+    }
+
     #[test]
-    fn default_layout_is_unreals() {
+    fn the_default_layout_is_our_own() {
         let layout = EditorLayout::default();
         let docked = [EditorTab::Viewport, EditorTab::Scene, EditorTab::Properties, EditorTab::LevelSettings];
         for tab in docked {
@@ -963,23 +1012,25 @@ mod tests {
             assert!(!layout.is_floating(tab), "{tab:?} docked");
         }
         assert_eq!(layout.open_tabs().len(), docked.len(), "each tab once");
-        // The Content Browser is the drawer, down; the Sequencer opens with a sequence.
+        // Assets is the Asset Tray, down; the Timeline opens with a sequence.
         assert!(!layout.is_open(EditorTab::Assets) && !layout.is_drawer_open());
         assert!(!layout.is_open(EditorTab::Timeline));
-        // World Settings is a tab beside Details, Details in front.
+        // Level Settings is a tab beside Properties, Properties in front.
         assert_eq!(layout.stack_of(EditorTab::Properties), vec![EditorTab::Properties, EditorTab::LevelSettings]);
         assert!(layout.is_in_front(EditorTab::Properties));
         assert!(!layout.is_in_front(EditorTab::LevelSettings));
-        // The Outliner is above Details, on the right of the viewport.
-        let tree = layout.dock.main_surface();
-        let (_, outliner) = where_is(&layout, EditorTab::Scene).unwrap();
-        let (_, details) = where_is(&layout, EditorTab::Properties).unwrap();
-        let (_, viewport) = where_is(&layout, EditorTab::Viewport).unwrap();
-        assert_eq!(outliner.parent(), details.parent());
-        assert!(outliner.is_left() && matches!(tree[outliner.parent().unwrap()], Node::Vertical { .. }));
-        let right = outliner.parent().unwrap();
-        assert!(right.is_right() && matches!(tree[right.parent().unwrap()], Node::Horizontal { .. }));
-        assert!(viewport.is_left() && viewport.parent() == Some(NodeIndex::root()), "the viewport fills the left");
+        // Three columns, each full height: Scene, the viewport, Properties.
+        let columns = columns(&layout);
+        let tabs: Vec<_> = columns.iter().map(|(tabs, _)| tabs.clone()).collect();
+        assert_eq!(
+            tabs,
+            [vec![EditorTab::Scene], vec![EditorTab::Viewport], vec![EditorTab::Properties, EditorTab::LevelSettings]]
+        );
+        // The viewport the widest; Scene and Properties narrower side columns.
+        let widths: Vec<f32> = columns.iter().map(|(_, w)| *w).collect();
+        assert!(widths[1] > 0.5, "{widths:?}");
+        assert!(widths[0] > 0.1 && widths[0] < 0.25 && widths[2] > 0.15 && widths[2] < 0.25, "{widths:?}");
+        assert_eq!(layout.version, LAYOUT_VERSION);
     }
 
     #[test]
@@ -997,21 +1048,25 @@ mod tests {
     #[test]
     fn a_tab_alone_in_its_stack_goes_back_beside_its_neighbours() {
         let mut layout = EditorLayout::default();
-        let before = where_is(&layout, EditorTab::Scene);
+        let before = columns(&layout);
         layout.close(EditorTab::Scene);
         assert!(!layout.is_open(EditorTab::Scene));
-        // Properties takes the whole right column meanwhile.
-        let (_, properties) = where_is(&layout, EditorTab::Properties).unwrap();
-        assert!(properties.is_right());
+        // The viewport and Properties take the whole width meanwhile.
+        assert_eq!(columns(&layout).len(), 2);
         layout.open(EditorTab::Scene);
-        assert_eq!(where_is(&layout, EditorTab::Scene), before, "top right again");
-        let (_, properties) = where_is(&layout, EditorTab::Properties).unwrap();
-        let (_, scene) = where_is(&layout, EditorTab::Scene).unwrap();
-        assert_eq!(scene.parent(), properties.parent());
-        match layout.dock.main_surface()[scene.parent().unwrap()] {
-            Node::Vertical { fraction, .. } => assert!((fraction - 0.38).abs() < 1e-4, "same size: {fraction}"),
-            _ => panic!("Scene above Properties"),
+        let after = columns(&layout);
+        assert_eq!(after.len(), 3, "the left column again");
+        for ((tabs, width), (tabs_before, width_before)) in after.iter().zip(&before) {
+            assert_eq!(tabs, tabs_before);
+            assert!((width - width_before).abs() < 1e-4, "same size: {width} {width_before}");
         }
+        // Properties too: back on the right, Level Settings with it.
+        layout.close(EditorTab::LevelSettings);
+        layout.close(EditorTab::Properties);
+        layout.open(EditorTab::Properties);
+        layout.open(EditorTab::LevelSettings);
+        let tabs: Vec<_> = columns(&layout).into_iter().map(|(tabs, _)| tabs).collect();
+        assert_eq!(tabs[2], [EditorTab::Properties, EditorTab::LevelSettings], "{tabs:?}");
     }
 
     #[test]
@@ -1089,11 +1144,14 @@ mod tests {
         assert!(!layout.is_drawer_open());
         assert!(layout.is_in_front(EditorTab::Assets));
         assert!(!layout.is_floating(EditorTab::Assets));
-        // Under the viewport, as Unreal docks it.
+        // Under the viewport, as Unreal docks it: Scene and Properties stay full height.
         let (_, browser) = where_is(&layout, EditorTab::Assets).unwrap();
         let (_, viewport) = where_is(&layout, EditorTab::Viewport).unwrap();
         assert_eq!(browser.parent(), viewport.parent());
         assert!(browser.is_right() && viewport.is_left());
+        assert!(matches!(layout.dock.main_surface()[viewport.parent().unwrap()], Node::Vertical { .. }));
+        let (_, scene) = where_is(&layout, EditorTab::Scene).unwrap();
+        assert_eq!(scene.parent(), Some(NodeIndex::root()), "Scene still the whole left");
         // Docked, Ctrl+Space hides the tab and shows it again in its place
         // (the user's choice), with no drawer.
         layout.open(EditorTab::Timeline);
@@ -1378,26 +1436,37 @@ mod tests {
     const UNREAL_NAMES_LAYOUT: &str = include_str!("../testdata/EditorLayout-unreal-names.ron");
 
     #[test]
-    fn a_layout_saved_with_the_old_tab_names_still_opens() {
+    fn an_old_layout_file_opens_in_the_new_default_once() {
+        // Saved before the layout had a version: Unreal's places and names.
         assert!(UNREAL_NAMES_LAYOUT.contains("tabs:[Outliner]") && UNREAL_NAMES_LAYOUT.contains("tabs:[Details,WorldSettings]"));
-        let layout = EditorLayout::from_ron(UNREAL_NAMES_LAYOUT).expect("opens");
-        let mut open = layout.open_tabs();
-        open.sort();
-        assert_eq!(open, [EditorTab::Viewport, EditorTab::Properties, EditorTab::Scene, EditorTab::LevelSettings]);
-        assert_eq!(layout.stack_of(EditorTab::Properties), vec![EditorTab::Properties, EditorTab::LevelSettings]);
-        // Where a closed tab goes back to was saved by the old names too.
-        let mut layout = layout;
-        let before = where_is(&layout, EditorTab::Scene);
-        layout.close(EditorTab::Scene);
-        layout.open(EditorTab::Scene);
-        assert_eq!(where_is(&layout, EditorTab::Scene), before, "above Properties again");
-        // Saved again, it has the new names only.
+        assert!(!UNREAL_NAMES_LAYOUT.contains("version"));
+        // With the user's Asset Tray settings (auto-hide, its height).
+        let old = format!("{},drawer_settings:(auto_hide:true,height:Some(300.0),width:None))", UNREAL_NAMES_LAYOUT.trim_end().strip_suffix(')').unwrap());
+        let layout = EditorLayout::from_ron(&old).expect("opens");
+        let mut fresh = EditorLayout::default();
+        fresh.drawer_settings = DrawerSettings { auto_hide: true, height: Some(300.0), width: None };
+        assert_eq!(layout.to_ron(), fresh.to_ron(), "the new default, the tray settings kept");
         let saved = layout.to_ron();
-        for old in ["Outliner", "Details", "WorldSettings"] {
-            assert!(!saved.contains(old), "{old} in {saved}");
+        assert!(saved.starts_with(&format!("(version:{LAYOUT_VERSION},")), "{saved}");
+        for old_name in ["Outliner", "Details", "WorldSettings"] {
+            assert!(!saved.contains(old_name), "{old_name} in {saved}");
         }
-        assert!(saved.contains("Scene") && saved.contains("Properties") && saved.contains("LevelSettings"));
-        assert!(EditorLayout::from_ron(&saved).is_some());
+        // From then on it's the user's: their changes are kept.
+        let mut layout = layout;
+        layout.float(EditorTab::Properties);
+        layout.close(EditorTab::Scene);
+        let back = EditorLayout::from_ron(&layout.to_ron()).expect("opens");
+        assert!(back.is_floating(EditorTab::Properties));
+        assert!(!back.is_open(EditorTab::Scene));
+        // A version from the future is read as it is.
+        let newer = layout.to_ron().replacen(&format!("(version:{LAYOUT_VERSION},"), &format!("(version:{},", LAYOUT_VERSION + 1), 1);
+        assert!(EditorLayout::from_ron(&newer).unwrap().is_floating(EditorTab::Properties));
+        // On disk, as at start: the same.
+        let file = std::env::temp_dir().join(format!("ps2-old-layout-{}.ron", std::process::id()));
+        std::fs::write(&file, UNREAL_NAMES_LAYOUT).unwrap();
+        let loaded = EditorLayout::load(&file).unwrap_or_default();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(loaded.to_ron(), EditorLayout::default().to_ron());
     }
 
     #[test]

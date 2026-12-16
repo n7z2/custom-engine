@@ -5,6 +5,48 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 87, the editor's own layout (item 21 part 3)
+
+**Done** (editor)
+- One top bar (`toolbar.rs`, drawn with the menus from `ui.rs`): File ... Help
+  on the left, Play (Stop while playing) and Play's options in the middle, Save,
+  + Create and Select on the right; Unreal's two rows gone.
+- Default layout (`layout.rs`): three full-height columns, Scene (16%), Viewport,
+  Properties with Level Settings beside it; Assets docked and the Timeline go
+  under the viewport; the Asset Tray still slides up along the bottom
+  (Ctrl+Space). Window menu, docking, floating and closing unchanged.
+- The layout file carries a version (`LAYOUT_VERSION` = 1, as Unreal's
+  versioned layout names): a file without one opens in the new default once,
+  keeping its Asset Tray settings; then the user's changes are kept.
+- Simulate and Export left out (only what the editor can do is on the bar):
+  noted in EDITOR.md 9 (Simulate, item 26) and SHIPPING.md 3 (Export > Export
+  Game, item 37). New screenshot flag `--open-tab`.
+- Tests: the default layout's columns, closing / reopening Scene and
+  Properties in their columns, Assets docked under the viewport, the old file
+  migrated once (from text and from disk) then kept, a newer version read as
+  it is; the top bar drawn with egui (menus left in order, Play centred, Save <
+  Create < Select at the right edge, one bar high, Stop while playing; a narrow
+  window keeps Play after the menus).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 201 + 4
+  (own_names), ps2_engine 200, manual 14, test_level classes 55, ps2_derive 2,
+  ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item21p3-*.png`): whole window,
+Asset Tray up, Window menu, Assets + Timeline docked (`--open-tab`), the Create
+and Select dropdowns, playing with Play's options (Stop in the middle). Still
+the known `--ui-screenshot` scale bug (picture in the top-left of a bigger
+black image).
+
+**Unverified**: dragging tabs and the column edges by hand in the new layout;
+hovering between menus with one open (same egui menu bar state as before);
+a real user's `.editor/EditorLayout.ron` replaced on first launch (tested
+from a copy of an old file, not by starting the editor on one).
+
+**Next**: item 21 part 4 (the look).
+
+---
+
 ## 2026-12-15: Session 86, the rest of Unreal's wording (item 21 part 2)
 
 **Done** (editor, one engine name, test level comment)

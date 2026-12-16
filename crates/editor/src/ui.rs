@@ -309,7 +309,7 @@ pub fn editor_dir() -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
-// Menu + toolbar
+// The top bar (menus and buttons), Save Level As, the status bar
 // ---------------------------------------------------------------------------
 
 pub fn ui_menu_bar(
@@ -334,28 +334,38 @@ pub fn ui_menu_bar(
     };
     let playing = *mode.get() == EngineMode::Playing;
 
-    // The menu bar, as Unreal's level editor (`menu`).
+    // The top bar (`toolbar`): the menus (`menu`) on its left, the buttons in
+    // the middle and on the right. `--toolbar-menu <name>` opens one of its
+    // dropdowns, for screenshots.
     let now = MenuContext::new(playing, &state, &history);
     let mut clicked = None;
     let mut buttons = Vec::new();
     let mut bar_id = None;
-    let mut parts = MenuParts { layout: &mut layout, volumes: &mut volumes, commands: &mut commands, open: None };
-    egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-        egui::menu::bar(ui, |ui| {
-            bar_id = Some(ui.id());
-            for menu in Menu::ALL {
-                let shown = ui.menu_button(menu.name(), |ui| menu::draw(ui, &menu::entries(menu), &now, &mut parts));
-                if let Some(Some(command)) = shown.inner {
-                    clicked = Some(command);
-                }
-                buttons.push((menu, shown.response));
-            }
-        });
+    let forced_tool = forced_tool.get_or_insert_with(|| {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter().position(|a| a == "--toolbar-menu").and_then(|i| args.get(i + 1)).and_then(|n| Tool::named(n))
     });
-    if let Some(file) = parts.open.take() {
+    let mut choices = state.toolbar;
+    // The menus and Create both put commands in: one at a time, never both at once.
+    let parts = std::cell::RefCell::new(MenuParts { layout: &mut layout, volumes: &mut volumes, commands: &mut commands, open: None });
+    let mut menus = |ui: &mut egui::Ui| {
+        bar_id = Some(ui.id());
+        for menu in Menu::ALL {
+            let shown = ui.menu_button(menu.name(), |ui| menu::draw(ui, &menu::entries(menu), &now, &mut parts.borrow_mut()));
+            if let Some(Some(command)) = shown.inner {
+                clicked = Some(command);
+            }
+            buttons.push((menu, shown.response));
+        }
+    };
+    let mut quick_add = |ui: &mut egui::Ui| add_menu(ui, &pose, &classes, &mut *parts.borrow_mut().commands);
+    let pressed = toolbar::draw(ctx, &now, &mut choices, &mut menus, &mut quick_add, forced_tool.take());
+    state.toolbar = choices;
+    let opened = parts.into_inner().open;
+    if let Some(file) = opened {
         state.leaving = Some(Leaving::new(Leave::Open(file)));
     }
-    if let Some(command) = clicked {
+    for command in clicked.into_iter().chain(pressed) {
         commands.queue(move |world: &mut World| menu::run(world, command));
     }
 
@@ -372,20 +382,6 @@ pub fn ui_menu_bar(
             menu::force_open(ctx, bar, button);
         }
         *wanted = None;
-    }
-
-    // The main toolbar, as Unreal's (`toolbar`). `--toolbar-menu <name>` opens
-    // one of its dropdowns, for screenshots.
-    let forced_tool = forced_tool.get_or_insert_with(|| {
-        let args: Vec<String> = std::env::args().collect();
-        args.iter().position(|a| a == "--toolbar-menu").and_then(|i| args.get(i + 1)).and_then(|n| Tool::named(n))
-    });
-    let mut choices = state.toolbar;
-    let mut quick_add = |ui: &mut egui::Ui| add_menu(ui, &pose, &classes, &mut commands);
-    let clicked = toolbar::draw(ctx, &now, &mut choices, &mut quick_add, forced_tool.take());
-    state.toolbar = choices;
-    if let Some(command) = clicked {
-        commands.queue(move |world: &mut World| menu::run(world, command));
     }
 
     if state.show_save_as {

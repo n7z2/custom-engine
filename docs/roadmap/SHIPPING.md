@@ -15,8 +15,10 @@ the build; the menus, what is saved and when are written in the game.
 - [ ] What's saved: level, position, doors, inventory, flags
 ## 3. Handing it out
 - [ ] One command makes a folder with the game and its assets, without the editor
-- [ ] **Platforms > Package Project** in the editor's toolbar, as Unreal's; packaging
-      settings (which levels, the start level) in Project Settings
+- [ ] **Export > Export Game** (Unreal's Platforms > Package Project, rule 15's
+      name) on the right of the editor's top bar, after Select (left out of
+      roadmap item 21 part 3 until it exists); packaging settings (which levels,
+      the start level) in Project Settings
 - [ ] Only the assets the game's levels use go in, packed into a few files
 - [ ] Name, icon, crash log
 - [ ] Tested on a computer without Rust

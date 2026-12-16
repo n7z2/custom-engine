@@ -313,11 +313,19 @@ saves changes.
       Light Count, Keep Proportions, a collision volume's rows and the status
       bar's "1 to save"; `own_names.rs` now reads lowercase texts too (ids and
       search words left out by use) and knows these phrases.
-- [ ] **Part 3: the layout.** One top bar (the menus left, Play / Simulate /
+- [x] **Part 3: the layout.** One top bar (the menus left, Play / Simulate /
       Stop in the middle, Save, Create, Select and Export right); Scene left,
       full height beside the viewport; Properties right with Level Settings as
       a tab beside it; the Asset Tray along the bottom (Ctrl+Space); an old
-      layout file opens in the new default once
+      layout file opens in the new default once. Done: one bar for menus and
+      buttons (Play / Stop and Play's options in the middle; Save, + Create,
+      Select on the right); three full-height columns, Scene, Viewport,
+      Properties + Level Settings; Assets and the Timeline dock under the
+      viewport; the layout file carries a version (as Unreal's layout names),
+      an older one opens in the new default once (its Asset Tray settings
+      kept). Simulate and Export are left out until they exist (items 26 and
+      37; noted in 9 and SHIPPING.md): only what the editor can do is on the bar.
+      Screenshot flag `--open-tab`.
 - [ ] **Part 4: the look.** Dark charcoal with a muted amber accent, our own
       spacing and rounded panels, the open icon font's icons
 - [ ] **Part 5: flags and pictures.** The editor's command-line flags and
@@ -1181,7 +1189,9 @@ prefab is the objects with all their settings and classes.
 ## 9. Play In Editor
 What there is: Play and Stop; the level goes back as it was on Stop.
 - [ ] Play options dropdown as Unreal's: Selected Viewport, New Editor Window,
-      Standalone Game, Simulate (physics and classes run, no player)
+      Standalone Game, Simulate (physics and classes run, no player); Simulate
+      also a button in the top bar's middle, beside Play (rule 15's layout; left
+      out of item 21 part 3 until it exists)
 - [ ] Pause and step one frame; Eject (F8) to fly around freely while playing and
       select things, F8 again to go back to the player
 - [ ] Play From Here (right-click in the viewport): the player starts where you clicked

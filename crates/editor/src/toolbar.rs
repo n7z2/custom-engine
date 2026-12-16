@@ -1,9 +1,12 @@
-//! The main toolbar, as Unreal 5.8's level editor's: on the left Save, the mode
-//! selector and Quick Add; in the middle the Play group (Play and its options
-//! while editing, Stop and the options while playing). Only what this editor can
-//! do is on it (what Unreal has and we don't yet: [EDITOR.md](../../../docs/roadmap/EDITOR.md) 1).
+//! The editor's top bar, our own layout (rule 15): one bar where Unreal 5.8 has
+//! a menu row and a toolbar row. The menus on the left; in the middle the Play
+//! group (Play and its options while editing, Stop and the options while
+//! playing); on the right Save, Create (Unreal's Quick Add) and Select (the mode
+//! selector). Only what this editor can do is on it: Simulate and Export come
+//! with their roadmap items (what Unreal has and we don't yet:
+//! [EDITOR.md](../../../docs/roadmap/EDITOR.md) 1).
 //!
-//! The buttons run the menu bar's commands ([`MenuCommand`]), so a button, its
+//! The buttons run the menus' commands ([`MenuCommand`]), so a button, its
 //! menu line and its shortcut can't drift apart; their tooltips give the
 //! command's name and shortcut, as Unreal's.
 
@@ -14,7 +17,7 @@ use crate::{
     theme::{self, icons},
 };
 
-/// A button or dropdown of the main toolbar.
+/// A button or dropdown of the top bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     /// Save Level.
@@ -52,11 +55,20 @@ impl Tool {
     }
 }
 
-/// The toolbar from left to right, in Unreal's order: the left group, then the
-/// Play group (drawn in the middle).
+/// The middle of the top bar: Play (Stop while playing, in its place) and its
+/// options.
+pub fn play_group(playing: bool) -> [Tool; 2] {
+    [if playing { Tool::Stop } else { Tool::Play }, Tool::PlayOptions]
+}
+
+/// The right of the top bar, from left to right.
+pub const RIGHT_GROUP: [Tool; 3] = [Tool::Save, Tool::Create, Tool::Mode];
+
+/// Every button and dropdown of the top bar from left to right (after the
+/// menus): the Play group, then the right group.
+#[cfg(test)]
 pub fn tools(playing: bool) -> Vec<Tool> {
-    let play = if playing { Tool::Stop } else { Tool::Play };
-    vec![Tool::Save, Tool::Mode, Tool::Create, play, Tool::PlayOptions]
+    play_group(playing).into_iter().chain(RIGHT_GROUP).collect()
 }
 
 /// The editor's modes (Unreal's Selection, Landscape, Foliage...): only
@@ -160,42 +172,52 @@ impl ToolbarChoices {
 const BUTTON: egui::Vec2 = egui::vec2(34.0, 30.0);
 const GAP: f32 = 2.0;
 
-/// Draws the toolbar under the menu bar; gives the command of a button clicked.
-/// `quick_add` draws the Create menu. `forced` opens a dropdown once, for
-/// `--toolbar-menu`.
+/// Draws the top bar at the top of the window; gives the command of a button
+/// clicked. `menus` draws the menus (File, Edit...) on its left, in a `Ui` of
+/// their own (the menus' bar: one open at a time). `quick_add` draws the Create
+/// menu. `forced` opens a dropdown once, for `--toolbar-menu`.
 pub fn draw(
     ctx: &egui::Context,
     now: &MenuContext,
     choices: &mut ToolbarChoices,
+    menus: &mut dyn FnMut(&mut egui::Ui),
     quick_add: &mut dyn FnMut(&mut egui::Ui),
     forced: Option<Tool>,
 ) -> Option<MenuCommand> {
     let mut clicked = None;
     let mut dropdowns = Vec::new();
-    egui::TopBottomPanel::top("toolbar")
-        .frame(egui::Frame::default().fill(theme::BG_BAR).inner_margin(egui::Margin::symmetric(8, 4)))
+    egui::TopBottomPanel::top("top_bar")
+        .frame(egui::Frame::default().fill(theme::BG_BAR).inner_margin(egui::Margin::symmetric(8, 3)))
         .show(ctx, |ui| {
             let whole = ui.max_rect();
-            ui.horizontal(|ui| {
+            let row = egui::vec2(ui.available_width(), BUTTON.y);
+            ui.allocate_ui_with_layout(row, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // The menus, as egui's menu bar draws them (flat buttons).
+                ui.scope(|ui| {
+                    ui.spacing_mut().button_padding = egui::vec2(2.0, 0.0);
+                    flat(ui);
+                    menus(ui);
+                });
                 flat(ui);
                 ui.spacing_mut().item_spacing.x = GAP;
-                let tools = tools(now.playing);
-                let middle = tools.iter().position(|t| matches!(t, Tool::Play | Tool::Stop)).unwrap_or(tools.len());
-                for tool in &tools[..middle] {
-                    draw_tool(ui, *tool, now, choices, quick_add, &mut clicked, &mut dropdowns);
-                    if *tool == Tool::Save {
-                        ui.add_space(6.0);
-                    }
-                }
-                // The Play group in the middle of the bar, or after the left one
+                // The Play group in the middle of the bar, or after the menus
                 // if the window is too narrow.
-                let group = &tools[middle..];
+                let group = play_group(now.playing);
                 let width = group.iter().map(|t| size(*t).x).sum::<f32>() + (group.len() as f32 - 1.0) * GAP;
                 let start = (whole.center().x - width / 2.0).max(ui.cursor().left() + 16.0);
                 ui.add_space(start - ui.cursor().left());
                 for tool in group {
-                    draw_tool(ui, *tool, now, choices, quick_add, &mut clicked, &mut dropdowns);
+                    draw_tool(ui, tool, now, choices, quick_add, &mut clicked, &mut dropdowns);
                 }
+                // The right group against the right edge, drawn from the right.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    for tool in RIGHT_GROUP.into_iter().rev() {
+                        if tool == Tool::Save {
+                            ui.add_space(6.0);
+                        }
+                        draw_tool(ui, tool, now, choices, quick_add, &mut clicked, &mut dropdowns);
+                    }
+                });
             });
         });
     if let Some((parent, button)) = forced.and_then(|f| dropdowns.into_iter().find(|(t, _, _)| *t == f).map(|(_, p, b)| (p, b))) {
@@ -319,11 +341,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_buttons_are_unreals_in_its_order() {
+    fn play_in_the_middle_and_save_create_select_on_the_right() {
         use Tool::*;
-        assert_eq!(tools(false), [Save, Mode, Create, Play, PlayOptions]);
+        assert_eq!(play_group(false), [Play, PlayOptions]);
+        assert_eq!(RIGHT_GROUP, [Save, Create, Mode]);
+        assert_eq!(tools(false), [Play, PlayOptions, Save, Create, Mode]);
         // While playing, Stop stands where Play was; Play isn't there.
-        assert_eq!(tools(true), [Save, Mode, Create, Stop, PlayOptions]);
+        assert_eq!(tools(true), [Stop, PlayOptions, Save, Create, Mode]);
         assert_eq!(Tool::named("create"), Some(Create));
         assert_eq!(Tool::named("play-options"), Some(PlayOptions));
         assert_eq!(Tool::named("mode"), Some(Mode));
@@ -389,5 +413,91 @@ mod tests {
 
     fn default<T: Default>() -> T {
         T::default()
+    }
+
+    /// What the top bar draws in a window `width` wide: each text with its
+    /// middle, Play's triangle's middle, and the bar's height.
+    fn top_bar(width: f32, playing: bool) -> (Vec<(String, egui::Pos2)>, Option<egui::Pos2>, f32) {
+        let ctx = egui::Context::default();
+        let mut bar = 0.0;
+        let mut frame = |time: f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let now = MenuContext { playing, ..default() };
+            let mut choices = ToolbarChoices::default();
+            let mut menus = |ui: &mut egui::Ui| {
+                for menu in menu::Menu::ALL {
+                    ui.menu_button(menu.name(), |_| {});
+                }
+            };
+            ctx.run(input, |ctx| {
+                draw(ctx, &now, &mut choices, &mut menus, &mut |_| {}, None);
+                bar = ctx.available_rect().top();
+            })
+        };
+        frame(0.0);
+        let output = frame(0.1);
+        let mut texts = Vec::new();
+        let mut play = None;
+        for shape in &output.shapes {
+            match &shape.shape {
+                egui::Shape::Text(t) => texts.push((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0)),
+                egui::Shape::Path(path) if path.fill == theme::PLAY && path.closed => {
+                    let sum = path.points.iter().fold(egui::Vec2::ZERO, |sum, p| sum + p.to_vec2());
+                    play = Some((sum / path.points.len() as f32).to_pos2());
+                }
+                _ => {}
+            }
+        }
+        (texts, play, bar)
+    }
+
+    /// Where the rightmost text holding `text` is across (the Select menu and
+    /// the Select mode both say Select).
+    fn x_of(texts: &[(String, egui::Pos2)], text: &str) -> f32 {
+        let found = texts.iter().filter(|(t, _)| t.contains(text)).map(|(_, at)| at.x);
+        found.max_by(f32::total_cmp).unwrap_or_else(|| panic!("{text} in {texts:?}"))
+    }
+
+    /// Where the menu called `name` is across.
+    fn menu_x(texts: &[(String, egui::Pos2)], name: &str) -> f32 {
+        texts.iter().find(|(t, _)| t == name).unwrap_or_else(|| panic!("{name} in {texts:?}")).1.x
+    }
+
+    #[test]
+    fn one_top_bar_menus_left_play_in_the_middle_save_create_select_right() {
+        let (texts, play, bar) = top_bar(1600.0, false);
+        // One bar: the menus and the buttons in it, no second row.
+        assert!(bar > 30.0 && bar < 44.0, "one bar {bar} high");
+        for (text, at) in &texts {
+            assert!(at.y > 0.0 && at.y < bar, "{text} in the bar ({at:?})");
+        }
+        // The menus on the left, in their order.
+        let menus: Vec<f32> = menu::Menu::ALL.iter().map(|m| menu_x(&texts, m.name())).collect();
+        assert!(menus.windows(2).all(|w| w[0] < w[1]), "{menus:?}");
+        assert!(menus[0] < 60.0);
+        // Play in the middle.
+        let play = play.expect("Play's triangle");
+        assert!((play.x - 800.0).abs() < 30.0, "Play at {play:?}");
+        assert!(*menus.last().unwrap() < play.x);
+        // Save, Create and Select on the right, in that order.
+        let save = x_of(&texts, MenuCommand::SaveLevel.icon());
+        let create = x_of(&texts, "Create");
+        let select = x_of(&texts, "Select");
+        assert!(play.x < save && save < create && create < select, "{save} {create} {select}");
+        assert!(select > 1500.0, "against the right edge: {select}");
+        // While playing, Stop in Play's place and no Play.
+        let (_, play, _) = top_bar(1600.0, true);
+        assert!(play.is_none(), "Stop, not Play");
+    }
+
+    #[test]
+    fn a_narrow_window_keeps_play_after_the_menus() {
+        let (texts, play, _) = top_bar(700.0, false);
+        let last_menu = menu_x(&texts, menu::Menu::ALL.last().unwrap().name());
+        assert!(play.expect("Play").x > last_menu, "not over the menus");
     }
 }
