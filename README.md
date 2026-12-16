@@ -217,7 +217,8 @@ opens the options menu (full screen, vsync, render scale, frame limit, window si
 BACK closes it); the game keeps your choice in `%LOCALAPPDATA%\Apartment\user_settings.ron`.
 `--window 1280x720` opens the game or editor at a size in pixels; the game's
 `--user-settings file.ron` uses another settings file, and `--screenshot out.png
-[--frames N]` saves its window and quits.
+[--frames N]` saves its window and quits. Runs that take a picture stay hidden and
+silent and leave the mouse alone; `--unattended` does the same for any other run.
 
 ## Editor controls
 

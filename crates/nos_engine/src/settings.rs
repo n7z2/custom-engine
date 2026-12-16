@@ -348,6 +348,30 @@ fn arg_after(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
 }
 
+/// Whether this run works by itself, with nobody at it: `--unattended`, or one
+/// that takes a picture and quits (`--screenshot`, the editor's
+/// `--ui-screenshot`). Its window stays hidden and never has the keyboard or the
+/// mouse, and it makes no sound, so it doesn't disturb whoever is using the
+/// computer. Unreal: `FApp::IsUnattended` (`-unattended`), with `-nosound` and
+/// `-RenderOffscreen`.
+pub fn is_unattended() -> bool {
+    unattended_arg(&std::env::args().collect::<Vec<_>>())
+}
+
+fn unattended_arg(args: &[String]) -> bool {
+    args.iter().any(|a| matches!(a.as_str(), "--unattended" | "--screenshot" | "--ui-screenshot"))
+}
+
+/// What an unattended run's window is given: never full screen, which would
+/// take the focus (and change the monitor's mode), but as big.
+fn without_full_screen(settings: &ScreenSettings, monitor: Option<&Monitor>) -> ScreenSettings {
+    let resolution = match (settings.window_mode, monitor) {
+        (WindowMode::Borderless, Some(monitor)) => monitor.physical_size(),
+        _ => settings.resolution,
+    };
+    ScreenSettings { window_mode: WindowMode::Windowed, resolution, ..settings.clone() }
+}
+
 /// The size after `--window`, like `1280x720`, in pixels.
 pub fn window_size_arg(args: &[String]) -> Option<UVec2> {
     let value = arg_after(args, "--window")?;
@@ -492,14 +516,23 @@ pub(crate) fn apply_to_window(
     if !*ready || on_window.as_ref() == Some(settings.applied()) {
         return;
     }
-    put_on_window(&mut window, settings.applied(), on_window.as_ref(), monitors.iter().next());
+    let monitor = monitors.iter().next();
+    if is_unattended() {
+        let before = on_window.as_ref().map(|b| without_full_screen(b, monitor));
+        put_on_window(&mut window, &without_full_screen(settings.applied(), monitor), before.as_ref(), monitor);
+    } else {
+        put_on_window(&mut window, settings.applied(), on_window.as_ref(), monitor);
+    }
     *on_window = Some(settings.applied().clone());
 }
 
 /// Before the window is made: its mode, so a full screen game doesn't open as a
 /// window first.
 pub(crate) fn set_up_window(world: &mut World) {
-    let Some(settings) = world.get_resource::<UserSettings>().map(|s| s.applied().clone()) else { return };
+    let Some(mut settings) = world.get_resource::<UserSettings>().map(|s| s.applied().clone()) else { return };
+    if is_unattended() {
+        settings = without_full_screen(&settings, None);
+    }
     let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
     if let Ok(mut window) = windows.single_mut(world) {
         use bevy::window::WindowMode as Mode;
@@ -635,6 +668,27 @@ mod tests {
         assert!(!settings.save(), "no file: nothing written");
         settings.reset_to_defaults();
         assert_eq!(settings.chosen(), &ScreenSettings::default());
+    }
+
+    #[test]
+    fn runs_that_take_a_picture_are_unattended() {
+        let unattended = |list: &[&str]| unattended_arg(&list.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert!(!unattended(&["game", "--window", "1280x720"]));
+        assert!(unattended(&["game", "--screenshot", "out.png"]));
+        assert!(unattended(&["editor", "--ui-screenshot", "out.png"]));
+        assert!(unattended(&["game", "--unattended"]));
+    }
+
+    #[test]
+    fn an_unattended_window_is_never_full_screen() {
+        for window_mode in [WindowMode::Windowed, WindowMode::Borderless, WindowMode::Fullscreen] {
+            let chosen = ScreenSettings { window_mode, resolution: UVec2::new(1280, 720), ..default() };
+            let monitor = monitor();
+            let given = without_full_screen(&chosen, Some(&monitor));
+            assert_eq!(given.window_mode, WindowMode::Windowed);
+            let size = if window_mode == WindowMode::Borderless { monitor.physical_size() } else { chosen.resolution };
+            assert_eq!(given.resolution, size);
+        }
     }
 
     #[test]

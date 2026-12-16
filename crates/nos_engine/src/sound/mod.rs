@@ -41,7 +41,7 @@ pub const SOUND_EXTENSIONS: [&str; 4] = ["wav", "ogg", "mp3", "flac"];
 
 #[derive(Default)]
 pub struct SoundPlugin {
-    /// Don't open a sound device (tests).
+    /// Don't open a sound device (tests). An unattended run doesn't either.
     pub silent: bool,
 }
 
@@ -68,7 +68,7 @@ impl Plugin for SoundPlugin {
                 OnExit(EngineMode::Playing),
                 (stop_everything, forget_started).in_set(StopSet::Cleanup),
             );
-        if !self.silent {
+        if !self.silent && !crate::settings::is_unattended() {
             app.add_plugins(mixer::MixerPlugin);
         }
     }

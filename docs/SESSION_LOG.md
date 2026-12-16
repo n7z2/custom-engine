@@ -5,6 +5,15 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Screenshot runs stay out of the way (asked for by the user)
+
+**Done**: `--unattended`, on by itself with `--screenshot` / `--ui-screenshot`:
+hidden window, no sound, mouse never taken, full speed. 2 tests; full build and
+tests pass.
+**Checked**: windows, mouse and audio watched from outside while the game and
+editor took pictures; 12 of 12 editor runs finished in about 3.5 s.
+**Unverified**: nothing known. **Next**: as Session 112.
+
 ## 2026-12-16: Session 111, Time of day (item 28 part 3b, so part 3 is done)
 
 **Done** (engine, editor, C++ API; the Apartment's level and classes unchanged)

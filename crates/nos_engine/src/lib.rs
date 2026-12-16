@@ -78,6 +78,11 @@ impl Plugin for NosEnginePlugin {
         if !app.world().contains_resource::<project::ProjectSettings>() {
             app.insert_resource(project::ProjectSettings::load(&project::ProjectSettings::file()));
         }
+        if settings::is_unattended() {
+            // At full speed though its window never has the focus.
+            use bevy::winit::{UpdateMode, WinitSettings};
+            app.insert_resource(WinitSettings { focused_mode: UpdateMode::Continuous, unfocused_mode: UpdateMode::Continuous });
+        }
         app.insert_state(self.start_mode).add_plugins((
             (settings::SettingsPlugin, render::NosRenderPlugin),
             bake::BakePlugin,
@@ -157,13 +162,20 @@ pub fn asset_plugin() -> AssetPlugin {
 /// points, or `--window`'s size. [`settings::SettingsPlugin`] then sets it to
 /// `--window`'s size in real pixels (Unreal's `-ResX -ResY`), and a standalone
 /// game's to the player's settings.
+///
+/// Hidden, without the focus, when the run is
+/// [unattended](settings::is_unattended): a window without the focus can't take
+/// the mouse either.
 pub fn window_plugin(title: &str) -> WindowPlugin {
+    let shown = !settings::is_unattended();
     let args: Vec<String> = std::env::args().collect();
     let size = settings::window_size_arg(&args).map_or(Vec2::new(1600.0, 900.0), |size| size.as_vec2());
     WindowPlugin {
         primary_window: Some(Window {
             title: title.to_string(),
             resolution: size.into(),
+            visible: shown,
+            focused: shown,
             ..default()
         }),
         ..default()
