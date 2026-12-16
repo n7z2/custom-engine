@@ -181,7 +181,7 @@ pub struct DrawerSettings {
 /// The default layout's shares of the window's width: Scene's, and the
 /// viewport's of what's right of Scene.
 const SCENE_SHARE: f32 = 0.16;
-const VIEWPORT_SHARE: f32 = 0.77;
+const VIEWPORT_SHARE: f32 = 0.72;
 
 impl Default for EditorLayout {
     /// Our default layout (rule 15): Scene on the left, full height beside the
@@ -572,6 +572,8 @@ pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
         set_tab_menu_words(&mut layout.bypass_change_detection().dock);
         // Between the toolbar and the status bar: where the drawer slides up.
         let area = ctx.available_rect();
+        // The dark gaps between and around the rounded panels.
+        ctx.layer_painter(egui::LayerId::background()).rect_filled(area, 0.0, theme::BG_DARKEST);
         let mut tabs = Tabs { world, shown: Vec::new() };
         DockArea::new(&mut layout.bypass_change_detection().dock)
             .id(egui::Id::new("editor_dock"))
@@ -895,14 +897,18 @@ fn content_drawer(ctx: &egui::Context, world: &mut World, layout: &mut EditorLay
     true
 }
 
-/// The tabs' look: dark gaps between panels, the tab in front the colour of
-/// its panel, the others darker, as Unreal's.
+/// The panels' look: rounded panels with dark gaps between them, the tab in
+/// front the colour of its panel, the others darker; the panel being worked in
+/// has its tab outlined in amber.
 fn dock_style(egui_style: &egui::Style) -> egui_dock::Style {
     let mut style = egui_dock::Style::from_egui(egui_style);
     let panel = egui_style.visuals.panel_fill;
-    style.dock_area_padding = None;
+    let round = theme::PANEL_RADIUS;
+    let gap = theme::PANEL_GAP as i8;
+    style.dock_area_padding = Some(egui::Margin { left: gap, right: gap, top: 0, bottom: gap });
     style.main_surface_border_stroke = egui::Stroke::NONE;
-    style.separator.width = 3.0;
+    style.main_surface_border_rounding = egui::CornerRadius::ZERO;
+    style.separator.width = theme::PANEL_GAP;
     style.separator.color_idle = theme::BG_DARKEST;
     style.separator.color_hovered = theme::BG_HOVER;
     style.separator.color_dragged = theme::ACCENT;
@@ -910,24 +916,25 @@ fn dock_style(egui_style: &egui::Style) -> egui_dock::Style {
     style.tab_bar.height = 26.0;
     style.tab_bar.hline_color = egui::Color32::TRANSPARENT;
     style.tab_bar.corner_radius = egui::CornerRadius::ZERO;
-    let tab = |bg: egui::Color32, text: egui::Color32| egui_dock::TabInteractionStyle {
-        outline_color: egui::Color32::TRANSPARENT,
-        corner_radius: egui::CornerRadius { nw: 4, ne: 4, sw: 0, se: 0 },
+    let tab = |bg: egui::Color32, text: egui::Color32, outline: egui::Color32| egui_dock::TabInteractionStyle {
+        outline_color: outline,
+        corner_radius: egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 },
         bg_fill: bg,
         text_color: text,
     };
-    style.tab.active = tab(panel, theme::TEXT);
-    style.tab.focused = tab(panel, egui::Color32::WHITE);
-    style.tab.hovered = tab(theme::BG_BAR, egui::Color32::WHITE);
-    style.tab.inactive = tab(theme::BG_BAR, theme::TEXT_DIM);
+    let none = egui::Color32::TRANSPARENT;
+    style.tab.active = tab(panel, theme::TEXT, none);
+    style.tab.focused = tab(panel, egui::Color32::WHITE, theme::ACCENT);
+    style.tab.hovered = tab(theme::BG_BAR, egui::Color32::WHITE, none);
+    style.tab.inactive = tab(theme::BG_BAR, theme::TEXT_DIM, none);
     style.tab.active_with_kb_focus = style.tab.active.clone();
     style.tab.focused_with_kb_focus = style.tab.focused.clone();
     style.tab.inactive_with_kb_focus = style.tab.inactive.clone();
     style.tab.hline_below_active_tab_name = false;
     style.tab.tab_body.bg_fill = panel;
     style.tab.tab_body.stroke = egui::Stroke::NONE;
-    style.tab.tab_body.corner_radius = egui::CornerRadius::ZERO;
-    style.tab.tab_body.inner_margin = egui::Margin::symmetric(6, 4);
+    style.tab.tab_body.corner_radius = egui::CornerRadius { nw: 0, ne: round, sw: round, se: round };
+    style.tab.tab_body.inner_margin = egui::Margin::symmetric(theme::PANEL_MARGIN, 6);
     style.buttons.close_tab_bg_fill = theme::BG_HOVER;
     style.buttons.close_tab_color = theme::TEXT_DIM;
     style.buttons.close_tab_active_color = egui::Color32::WHITE;
@@ -1031,6 +1038,16 @@ mod tests {
         assert!(widths[1] > 0.5, "{widths:?}");
         assert!(widths[0] > 0.1 && widths[0] < 0.25 && widths[2] > 0.15 && widths[2] < 0.25, "{widths:?}");
         assert_eq!(layout.version, LAYOUT_VERSION);
+    }
+
+    #[test]
+    fn the_default_properties_column_fits_three_full_vector_boxes_at_1600_px() {
+        let columns = columns(&EditorLayout::default());
+        // The dock is the window less a gap at each side; half a gap between columns.
+        let dock = 1600.0 - 2.0 * theme::PANEL_GAP;
+        let panel = columns[2].1 * dock - theme::PANEL_GAP / 2.0;
+        let inside = panel - 2.0 * f32::from(theme::PANEL_MARGIN) - theme::INDENT;
+        assert!(inside >= crate::details::VECTOR_ROW, "{inside} < {}", crate::details::VECTOR_ROW);
     }
 
     #[test]

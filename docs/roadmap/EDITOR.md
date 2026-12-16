@@ -326,8 +326,16 @@ saves changes.
       kept). Simulate and Export are left out until they exist (items 26 and
       37; noted in 9 and SHIPPING.md): only what the editor can do is on the bar.
       Screenshot flag `--open-tab`.
-- [ ] **Part 4: the look.** Dark charcoal with a muted amber accent, our own
-      spacing and rounded panels, the open icon font's icons
+- [x] **Part 4: the look.** Dark charcoal with a muted amber accent, our own
+      spacing and rounded panels, the open icon font's icons. Done: every colour
+      in `theme.rs` (neutral charcoal greys, amber accent / selection / pin, the
+      axis, warning and Timeline colours moved in), rounded panels with dark
+      gaps, the panel in use outlined in amber, Phosphor icons in place of the
+      last text symbols; the viewport's helper shapes and the thumbnails'
+      background in the theme too; vector boxes and colour swatches give way
+      in a narrow Properties, which is wider in the default layout; tests for
+      contrast and amber, and `tests/own_look.rs` keeps colours out of the
+      other files.
 - [ ] **Part 5: flags and pictures.** The editor's command-line flags and
       screenshot names follow the names (`--content-drawer`, `--details-*`,
       `--details-favourite`...); the README's editor picture retaken

@@ -1,4 +1,6 @@
-//! Editor look & feel: a dark, Unreal-like egui theme.
+//! Editor look & feel: the editor's own dark charcoal theme with a muted amber
+//! accent (rule 15), rounded panels with dark gaps between them, and the icons
+//! of the open Phosphor font. Every colour the editor's chrome uses is here.
 
 use bevy::prelude::*;
 use bevy_egui::{
@@ -7,20 +9,95 @@ use bevy_egui::{
 };
 pub use egui_phosphor::regular as icons;
 
-pub const ACCENT: Color32 = Color32::from_rgb(56, 132, 255);
-pub const PLAY: Color32 = Color32::from_rgb(46, 150, 84);
-pub const STOP: Color32 = Color32::from_rgb(196, 64, 58);
-pub const TEXT: Color32 = Color32::from_rgb(208, 210, 216);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(132, 135, 144);
+/// The accent: muted amber. Lines, outlines and lit icons.
+pub const ACCENT: Color32 = Color32::from_rgb(214, 154, 72);
+/// Pale amber: text on a selected row and the outline of a box being typed in.
+pub const ACCENT_LIGHT: Color32 = Color32::from_rgb(242, 208, 156);
+/// Darker amber, filling a button with white text on it (Save, Recover).
+pub const ACCENT_FILL: Color32 = Color32::from_rgb(150, 100, 40);
+/// What's selected: a row, a tile, a lit toggle.
+pub const SELECTED: Color32 = Color32::from_rgb(92, 66, 34);
+/// A pinned row's pin and a key on the Timeline.
+pub const PINNED: Color32 = ACCENT;
 
-/// Between panels.
-pub const BG_DARKEST: Color32 = Color32::from_rgb(15, 15, 18);
-pub const BG_BAR: Color32 = Color32::from_rgb(21, 21, 25);
-pub const BG_PANEL: Color32 = Color32::from_rgb(28, 28, 33);
-pub const BG_WIDGET: Color32 = Color32::from_rgb(43, 44, 51);
-pub const BG_HOVER: Color32 = Color32::from_rgb(54, 55, 64);
-const BG_ACTIVE: Color32 = Color32::from_rgb(66, 68, 79);
-const BORDER: Color32 = Color32::from_rgb(12, 12, 14);
+pub const PLAY: Color32 = Color32::from_rgb(52, 158, 90);
+pub const STOP: Color32 = Color32::from_rgb(222, 88, 76);
+/// Something missing or wrong that isn't an error yet (a missing file or class).
+pub const WARNING: Color32 = Color32::from_rgb(232, 128, 92);
+/// Something that fits (the object picker's tick, the FPS counter).
+pub const GOOD: Color32 = Color32::from_rgb(132, 206, 112);
+/// The Timeline's time line.
+pub const PLAYHEAD: Color32 = Color32::from_rgb(240, 92, 56);
+
+pub const TEXT: Color32 = Color32::from_rgb(216, 212, 204);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(152, 148, 140);
+
+/// Between panels. The greys are neutral charcoal, a touch warm, never blue.
+pub const BG_DARKEST: Color32 = Color32::from_rgb(13, 13, 12);
+pub const BG_BAR: Color32 = Color32::from_rgb(20, 20, 19);
+pub const BG_PANEL: Color32 = Color32::from_rgb(28, 27, 26);
+/// Behind a picture of an asset (a tile, a picker's thumbnail).
+pub const BG_THUMB: Color32 = Color32::from_rgb(37, 36, 34);
+pub const BG_WIDGET: Color32 = Color32::from_rgb(44, 43, 41);
+pub const BG_HOVER: Color32 = Color32::from_rgb(57, 55, 52);
+const BG_ACTIVE: Color32 = Color32::from_rgb(70, 67, 62);
+const BG_FAINT: Color32 = Color32::from_rgb(34, 33, 31);
+const BG_RAIL: Color32 = Color32::from_rgb(66, 64, 60);
+const LINE: Color32 = Color32::from_rgb(46, 45, 42);
+const BORDER: Color32 = Color32::from_rgb(9, 9, 8);
+
+/// X, Y and Z (and a grey for W), the colours every 3D tool gives them.
+pub const AXIS: [Color32; 4] = [
+    Color32::from_rgb(206, 68, 58),
+    Color32::from_rgb(106, 176, 62),
+    Color32::from_rgb(62, 122, 228),
+    Color32::from_rgb(150, 150, 150),
+];
+
+/// The squares behind a see-through colour.
+pub const CHECKER: [Color32; 2] = [Color32::from_gray(200), Color32::from_gray(120)];
+
+/// Shapes the editor draws in the viewport over the level (helpers, bounds,
+/// the grid), in Bevy's colours.
+pub mod shape {
+    use bevy::color::Color;
+    pub const PARTICLES: Color = Color::srgb(0.93, 0.67, 0.86);
+    pub const SOUND_ZONE: Color = Color::srgb(0.3, 0.78, 0.67);
+    pub const EFFECT_VOLUME: Color = PARTICLES;
+    pub const EMPTY: Color = Color::srgb(0.77, 0.53, 0.94);
+    pub const CAMERA: Color = Color::srgb(0.85, 0.85, 0.9);
+    pub const SOUND: Color = Color::srgb(0.3, 0.9, 1.0);
+    /// Every object's box (Show > Bounds).
+    pub const BOUNDS: Color = Color::srgba(0.6, 0.65, 0.75, 0.35);
+    /// The box of the selected object last chosen, and of the others selected: amber.
+    pub const SELECTED_MAIN: Color = Color::srgb(1.0, 0.8, 0.1);
+    pub const SELECTED_OTHER: Color = Color::srgb(0.85, 0.5, 0.1);
+    pub const GRID_FAINT: Color = Color::srgba(0.7, 0.72, 0.8, 0.12);
+    pub const GRID_STRONG: Color = Color::srgba(0.7, 0.72, 0.8, 0.3);
+}
+
+/// One of the theme's colours as Bevy's (for a camera's clear colour).
+pub fn bevy_colour(c: Color32) -> Color {
+    Color::srgba_u8(c.r(), c.g(), c.b(), c.a())
+}
+
+/// The width left in a row out to the panel's visible right edge: a row that
+/// gives way to a narrow panel (vector boxes, a colour swatch) measures this.
+pub fn width_left(ui: &egui::Ui) -> f32 {
+    ui.available_width().min(ui.clip_rect().right() - ui.cursor().min.x)
+}
+
+/// How far a section's rows are indented.
+pub const INDENT: f32 = 14.0;
+/// Room inside a panel, left and right.
+pub const PANEL_MARGIN: i8 = 8;
+
+/// The gap between two panels, dark.
+pub const PANEL_GAP: f32 = 4.0;
+/// How round a panel's corners are.
+pub const PANEL_RADIUS: u8 = 6;
+/// How round a button's or a box's corners are.
+pub const WIDGET_RADIUS: u8 = 4;
 
 /// Colour per kind of thing, the same in every panel.
 pub mod kind {
@@ -28,7 +105,7 @@ pub mod kind {
     pub const FOLDER: Color32 = Color32::from_rgb(214, 170, 92);
     pub const MODEL: Color32 = Color32::from_rgb(96, 176, 232);
     pub const SHAPE: Color32 = Color32::from_rgb(150, 158, 176);
-    pub const PREFAB: Color32 = Color32::from_rgb(112, 136, 255);
+    pub const PREFAB: Color32 = Color32::from_rgb(120, 142, 255);
     pub const LIGHT: Color32 = Color32::from_rgb(246, 208, 96);
     pub const SOUND: Color32 = Color32::from_rgb(78, 200, 172);
     pub const CHARACTER: Color32 = Color32::from_rgb(232, 128, 112);
@@ -37,8 +114,13 @@ pub mod kind {
     pub const EFFECT: Color32 = Color32::from_rgb(236, 170, 220);
     pub const IMAGE: Color32 = Color32::from_rgb(214, 110, 140);
     pub const LEVEL: Color32 = Color32::from_rgb(240, 150, 80);
-    /// A shader, green as Unreal's materials.
+    /// A shader, green.
     pub const SHADER: Color32 = Color32::from_rgb(110, 190, 90);
+
+    /// Every kind's colour, for the tests.
+    #[cfg(test)]
+    pub const ALL: [Color32; 13] =
+        [FOLDER, MODEL, SHAPE, PREFAB, LIGHT, SOUND, CHARACTER, EVENT, SKY, EFFECT, IMAGE, LEVEL, SHADER];
 }
 
 pub fn fonts() -> egui::FontDefinitions {
@@ -91,30 +173,42 @@ pub fn apply_theme(
     }
 
     ctx.set_fonts(fonts());
+    ctx.set_visuals(visuals());
+    ctx.style_mut(spacing);
+
+    *done = true;
+}
+
+/// The editor's colours on egui's widgets: charcoal, lit amber when selected,
+/// pressed or typed in.
+pub fn visuals() -> egui::Visuals {
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG_PANEL;
     v.window_fill = BG_PANEL;
     v.extreme_bg_color = BG_DARKEST;
-    v.faint_bg_color = Color32::from_rgb(33, 33, 39);
+    v.faint_bg_color = BG_FAINT;
     v.code_bg_color = BG_DARKEST;
     v.window_stroke = Stroke::new(1.0_f32, BORDER);
-    v.window_corner_radius = CornerRadius::same(8);
-    v.menu_corner_radius = CornerRadius::same(6);
-    v.selection.bg_fill = ACCENT.gamma_multiply(0.45);
-    v.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    v.window_corner_radius = CornerRadius::same(PANEL_RADIUS + 2);
+    v.menu_corner_radius = CornerRadius::same(PANEL_RADIUS);
+    // Selected rows and lit toggles; a box being typed in gets the pale outline.
+    v.selection.bg_fill = SELECTED;
+    v.selection.stroke = Stroke::new(1.0_f32, ACCENT_LIGHT);
     v.hyperlink_color = ACCENT;
+    v.warn_fg_color = WARNING;
+    v.error_fg_color = STOP;
 
     v.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.5 };
     v.slider_trailing_fill = true;
 
-    let radius = CornerRadius::same(5);
+    let radius = CornerRadius::same(WIDGET_RADIUS);
     v.widgets.noninteractive.bg_fill = BG_PANEL;
     v.widgets.noninteractive.weak_bg_fill = BG_PANEL;
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(44, 45, 52));
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT);
     v.widgets.noninteractive.corner_radius = radius;
 
-    v.widgets.inactive.bg_fill = Color32::from_rgb(62, 64, 75);
+    v.widgets.inactive.bg_fill = BG_RAIL;
     v.widgets.inactive.weak_bg_fill = BG_WIDGET;
     v.widgets.inactive.bg_stroke = Stroke::NONE;
     v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT);
@@ -135,25 +229,25 @@ pub fn apply_theme(
     v.widgets.active.corner_radius = radius;
 
     v.widgets.open = v.widgets.active;
-    ctx.set_visuals(v);
+    v
+}
 
-    ctx.style_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(10.0, 4.0);
-        style.spacing.interact_size.y = 24.0;
-        style.spacing.indent = 14.0;
-        style.spacing.window_margin = egui::Margin::same(8);
-        style.text_styles = [
-            (TextStyle::Heading, bold(15.0)),
-            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
-            (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
-        ]
-        .into();
-    });
-
-    *done = true;
+/// The editor's spacing and type sizes.
+pub fn spacing(style: &mut egui::Style) {
+    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    style.spacing.button_padding = egui::vec2(10.0, 4.0);
+    style.spacing.interact_size.y = 24.0;
+    style.spacing.indent = INDENT;
+    style.spacing.window_margin = egui::Margin::same(10);
+    style.spacing.menu_margin = egui::Margin::same(6);
+    style.text_styles = [
+        (TextStyle::Heading, bold(15.0)),
+        (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(13.0, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
+    ]
+    .into();
 }
 
 /// A row of buttons at the top of a panel shown as a tab (the tab says its
@@ -207,7 +301,7 @@ pub fn toggle(
 ) -> egui::Response {
     let color = if on { Color32::WHITE } else { TEXT_DIM };
     let button = egui::Button::new(text.into().color(color))
-        .fill(if on { ACCENT.gamma_multiply(0.45) } else { Color32::TRANSPARENT });
+        .fill(if on { SELECTED } else { Color32::TRANSPARENT });
     let response = ui.add(button);
     if hint.is_empty() { response } else { response.on_hover_text(hint) }
 }
@@ -226,7 +320,7 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, choices:
             let corners = egui::CornerRadius { nw: round(i == 0), sw: round(i == 0), ne: round(i == last), se: round(i == last) };
             let label = egui::RichText::new(*text).size(12.5).color(if on { Color32::WHITE } else { TEXT_DIM });
             let button = egui::Button::new(label)
-                .fill(if on { ACCENT.gamma_multiply(0.45) } else { BG_WIDGET })
+                .fill(if on { SELECTED } else { BG_WIDGET })
                 .corner_radius(corners)
                 .min_size(egui::vec2(70.0, 22.0));
             let response = ui.add(button);
@@ -283,7 +377,7 @@ impl Row<'_> {
             return (response, arrow);
         }
         let fill = if self.selected {
-            ACCENT.gamma_multiply(0.45)
+            SELECTED
         } else if response.hovered() {
             BG_WIDGET
         } else {
@@ -490,4 +584,94 @@ pub fn menu_style(style: &mut egui::Style) {
     style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG's contrast ratio of two colours, 1 to 21.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let light = |c: Color32| {
+            let c = egui::Rgba::from(c);
+            0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    /// The hue in degrees, 0 to 360.
+    fn hue(c: Color32) -> f32 {
+        let [r, g, b] = [c.r(), c.g(), c.b()].map(f32::from);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        let h = if max == r { (g - b) / (max - min) } else if max == g { 2.0 + (b - r) / (max - min) } else { 4.0 + (r - g) / (max - min) };
+        (h * 60.0).rem_euclid(360.0)
+    }
+
+    fn distance(a: Color32, b: Color32) -> f32 {
+        let d = |x: u8, y: u8| (f32::from(x) - f32::from(y)).powi(2);
+        (d(a.r(), b.r()) + d(a.g(), b.g()) + d(a.b(), b.b())).sqrt()
+    }
+
+    const GREYS: [Color32; 10] =
+        [BG_DARKEST, BG_BAR, BG_PANEL, BG_THUMB, BG_WIDGET, BG_HOVER, BG_ACTIVE, BG_FAINT, BG_RAIL, BORDER];
+
+    #[test]
+    fn the_greys_are_charcoal_not_blue_grey() {
+        for c in GREYS {
+            // At most a touch warm: red over green over blue, close together.
+            let (r, g, b) = (i16::from(c.r()), i16::from(c.g()), i16::from(c.b()));
+            assert!(r - b <= 8 && b <= g && g <= r, "{c:?} is tinted");
+        }
+    }
+
+    #[test]
+    fn the_accent_and_selection_are_amber() {
+        for c in [ACCENT, ACCENT_LIGHT, ACCENT_FILL, SELECTED, PINNED] {
+            assert!((25.0..=45.0).contains(&hue(c)), "{c:?} isn't amber: {}", hue(c));
+        }
+        let v = visuals();
+        assert_eq!((v.selection.bg_fill, v.selection.stroke.color), (SELECTED, ACCENT_LIGHT));
+        assert_eq!((v.widgets.active.bg_stroke.color, v.hyperlink_color), (ACCENT, ACCENT));
+        // Selected and hovered rows told apart at a glance.
+        assert!(distance(SELECTED, BG_HOVER) > 30.0);
+    }
+
+    #[test]
+    fn text_is_readable_on_every_panel() {
+        for bg in [BG_DARKEST, BG_BAR, BG_PANEL, BG_WIDGET, BG_HOVER] {
+            assert!(contrast(TEXT, bg) >= 7.0, "text on {bg:?}");
+            assert!(contrast(TEXT_DIM, bg) >= 3.5, "dim text on {bg:?}");
+        }
+        for bg in [BG_DARKEST, BG_BAR, BG_PANEL, BG_WIDGET] {
+            assert!(contrast(TEXT_DIM, bg) >= 4.5, "dim text on {bg:?}");
+        }
+        // Warnings and errors are written on a panel or a bar, and lit on a button.
+        for c in [ACCENT, WARNING, STOP, GOOD] {
+            for bg in [BG_BAR, BG_PANEL] {
+                assert!(contrast(c, bg) >= 4.5, "{c:?} on {bg:?}");
+            }
+            assert!(contrast(c, BG_WIDGET) >= 3.5, "{c:?} on a button");
+        }
+        assert!(contrast(Color32::WHITE, SELECTED) >= 7.0);
+        assert!(contrast(ACCENT_LIGHT, SELECTED) >= 4.5);
+        assert!(contrast(TEXT, SELECTED) >= 4.5);
+        assert!(contrast(Color32::WHITE, ACCENT_FILL) >= 4.5);
+    }
+
+    #[test]
+    fn kinds_and_axes_stand_out_and_apart() {
+        // A kind's icon is also drawn on a selected row.
+        for c in kind::ALL {
+            assert!(contrast(c, SELECTED) >= 2.0, "{c:?} on a selected row");
+        }
+        for colours in [&kind::ALL[..], &AXIS[..]] {
+            for (i, &a) in colours.iter().enumerate() {
+                assert!(contrast(a, BG_PANEL) >= 3.0, "{a:?} on the panel");
+                for &b in &colours[i + 1..] {
+                    assert!(distance(a, b) >= 30.0, "{a:?} and {b:?} look alike");
+                }
+            }
+        }
+    }
 }

@@ -161,7 +161,7 @@ pub fn ui_recover(mut contexts: EguiContexts, autosave: Option<ResMut<Autosave>>
         ui.label(format!("There are unsaved changes to {name}, from {age}. Your saved file is still as it was."));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if theme::tool_button(ui, "Recover", theme::ACCENT, true).clicked() {
+            if theme::tool_button(ui, "Recover", theme::ACCENT_FILL, true).clicked() {
                 commands.queue(recover);
             }
             throw_away = ui.button("Throw away").clicked();

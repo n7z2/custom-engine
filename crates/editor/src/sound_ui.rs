@@ -15,6 +15,7 @@ use crate::{
     details::field,
     gizmo::LightShapes,
     number_field::{number, slider},
+    theme::{self, icons},
     ui::EditorState,
 };
 
@@ -65,10 +66,10 @@ pub fn sound_settings(
     let extras = crate::details_view::shows_extras(ui);
     if extras {
         ui.horizontal(|ui| {
-            if ui.button("▶ Listen here").on_hover_text("From where the camera is").clicked() {
+            if ui.button(format!("{}  Listen here", icons::PLAY)).on_hover_text("From where the camera is").clicked() {
                 listen(commands, source.clone(), SoundPlace::On(entity));
             }
-            if ui.button("⏹ Stop").clicked() {
+            if ui.button(format!("{}  Stop", icons::STOP)).clicked() {
                 commands.queue(hush);
             }
         });
@@ -187,7 +188,7 @@ pub fn volume_menu(ui: &mut egui::Ui, volumes: &mut SoundVolumes, commands: &mut
             ui.end_row();
         }
     });
-    if ui.button("⏹ Stop all sounds").clicked() {
+    if ui.button(format!("{}  Stop all sounds", icons::STOP)).clicked() {
         commands.queue(hush);
     }
 }
@@ -206,7 +207,7 @@ pub fn draw_sounds(
         let place = global.to_isometry();
         let alpha = if state.selected.contains(entity) { 1.0 } else { 0.6 };
         let selected = state.selected.main() == Some(entity);
-        let color = Color::srgba(0.3, 0.9, 1.0, alpha);
+        let color = theme::shape::SOUND.with_alpha(alpha);
         gizmos.cross(place, 0.12, color);
         gizmos.sphere(place, 0.05, color);
         let (true, Some(attenuation)) = (selected, source.attenuation) else {

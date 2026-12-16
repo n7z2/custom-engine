@@ -5,6 +5,60 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 88, the editor's own look (item 21 part 4)
+
+**Done** (editor only)
+- `theme.rs` holds every colour of the editor's chrome: neutral, slightly warm
+  charcoal greys (the old blue-grey tint gone), a muted amber `ACCENT`, an
+  amber `SELECTED` fill for selected rows, tiles, lit toggles and the chosen
+  segment (was a see-through blue), `ACCENT_LIGHT` for a box being typed in,
+  `ACCENT_FILL` behind white text (Save, Recover), `PINNED` (the pin's amber
+  from part 2, also the Timeline's keys), `WARNING` (missing files and
+  classes), `GOOD`, `PLAYHEAD`, `AXIS` (from Properties), `BG_THUMB`,
+  `CHECKER`. The theme's visuals and spacing are two functions
+  (`visuals()`, `spacing()`).
+- Rounded panels: 6 px corners, 4 px dark gaps between and around them
+  (`PANEL_GAP`, `PANEL_RADIUS`, `WIDGET_RADIUS`), a roomier panel margin; the
+  panel being worked in has its tab outlined in amber.
+- The last text symbols (Timeline's play / pause / back / key / delete,
+  Listen here, Stop, Reset to Default, Bake to Timeline, Render Scale's
+  arrow) are Phosphor icons.
+- After review: the viewport's helper shapes, bounds and grid (`theme::shape`)
+  and the thumbnails' background (`BG_THUMB`, was blue-grey) are in the theme
+  too. Properties' vector boxes share the row's visible width (70 px, down
+  to 48) and the colour swatch keeps to it; the default Properties column is
+  wider (`VIEWPORT_SHARE` 0.72), so Location's three boxes fit at 1600 px.
+- Tests: the greys are charcoal (never blue), the accent / selection / pin
+  are amber, text and warnings readable on every panel (contrast ratios),
+  kind and axis colours stand out on charcoal and from each other; vector
+  boxes give way in a narrow panel; the default Properties column fits a
+  name and three full boxes at 1600 px; `tests/own_look.rs` fails on any
+  colour written outside `theme.rs` (numbers, hex, egui's named colours but
+  black / white / see-through, Bevy's `Color::srgb`, palettes).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 207 + 2
+  (own_look) + 4 (own_names), ps2_engine 200, manual 14, test_level classes
+  55, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (all on the final build, `screenshots/item21p4-*.png`):
+whole window, Sofa selected (amber row, Static, Move tool; Location / Rotation
+/ Scale and the colour swatch fit, reset arrows inside), File menu, + Create,
+Asset Tray with model tiles (their background the theme's charcoal), the
+colour picker, Delete from Assets, toasts, Timeline (new icons; its tab, just
+opened so focused, outlined in amber), Sound: Fridge (Listen here / Stop
+icons), Bedroom Door, Stalker (Game Class rows' reset icons), Options >
+Render Scale's arrow. Rounded corners and gaps looked at zoomed in. Still the
+known `--ui-screenshot` scale bug.
+
+**Unverified**: a tab outlined after clicking into its panel, and a text
+box's amber outline while typing (need a click); the Save / Recover buttons'
+fill (their windows need a real close or a crash); Bake to Timeline's arrow
+and Stop all sounds' icon (no picture shows them).
+
+**Next**: item 21 part 5 (flags and pictures).
+
+---
+
 ## 2026-12-15: Session 87, the editor's own layout (item 21 part 3)
 
 **Done** (editor)

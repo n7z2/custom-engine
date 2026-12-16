@@ -351,7 +351,7 @@ fn list_row(ui: &mut egui::Ui, candidate: &Candidate, selected: bool, kind: &str
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if selected {
-            painter.rect_filled(rect, 3.0, theme::ACCENT.gamma_multiply(0.4));
+            painter.rect_filled(rect, 3.0, theme::SELECTED);
         } else if response.hovered() {
             painter.rect_filled(rect, 3.0, theme::BG_HOVER);
         }
@@ -376,7 +376,7 @@ fn list_row(ui: &mut egui::Ui, candidate: &Candidate, selected: bool, kind: &str
 pub fn viewport_hint(ui: &egui::Ui, pick: &ObjectPick, at: egui::Pos2) {
     let (text, colour) = match &pick.hovered {
         None => (format!("{}  Pick {} (Esc to cancel)", icons::EYEDROPPER, a(&pick.kind)), theme::TEXT),
-        Some((name, true)) => (format!("{}  {name}", icons::CHECK), egui::Color32::from_rgb(140, 210, 120)),
+        Some((name, true)) => (format!("{}  {name}", icons::CHECK), theme::GOOD),
         Some((name, false)) => (format!("{}  {name} isn't {}", icons::PROHIBIT, a(&pick.kind)), MISSING),
     };
     let font = egui::FontId::proportional(13.0);

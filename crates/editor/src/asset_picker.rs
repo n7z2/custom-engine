@@ -279,7 +279,7 @@ fn thumbnail(ui: &mut egui::Ui, id: &str, chosen: Option<&str>, choice: Choice, 
     let can_play = choice.kind == ContentKind::Sound && chosen.is_some() && !missing;
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(37, 38, 46));
+        painter.rect_filled(rect, 3.0, theme::BG_THUMB);
         let line = egui::Rect::from_min_max(rect.left_bottom() - egui::vec2(0.0, 2.0), rect.right_bottom());
         painter.rect_filled(line, 1.0, choice.kind.color());
         let inner = rect.shrink(2.0);
@@ -339,7 +339,7 @@ fn dropdown(ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, choice: Ch
 }
 
 /// The colour of a name that isn't there any more (a missing file or object).
-pub(crate) const MISSING: egui::Color32 = egui::Color32::from_rgb(230, 120, 90);
+pub(crate) const MISSING: egui::Color32 = theme::WARNING;
 
 /// Opens `popup` if [`open_picker_of`] asked for the picker called `id`.
 pub(crate) fn open_if_asked(ui: &egui::Ui, id: &str, popup: egui::Id) {
@@ -468,12 +468,12 @@ fn list_row(ui: &mut egui::Ui, path: &str, selected: bool, choice: Choice, libra
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if selected {
-            painter.rect_filled(rect, 3.0, theme::ACCENT.gamma_multiply(0.4));
+            painter.rect_filled(rect, 3.0, theme::SELECTED);
         } else if response.hovered() {
             painter.rect_filled(rect, 3.0, theme::BG_HOVER);
         }
         let thumb = egui::Rect::from_min_size(rect.left_top() + egui::vec2(3.0, 2.0), egui::vec2(24.0, 24.0));
-        painter.rect_filled(thumb, 2.0, egui::Color32::from_rgb(37, 38, 46));
+        painter.rect_filled(thumb, 2.0, theme::BG_THUMB);
         thumbs::paint(painter, thumb, &library.picture(path, choice.kind), 14.0);
         let font = egui::TextStyle::Button.resolve(ui.style());
         let left = thumb.right() + 6.0;

@@ -24,6 +24,7 @@ use crate::{
     camera::EditorCamera,
     object_picker::ObjectPick,
     selection::{adding, Selection},
+    theme,
     ui::{EditorHidden, EditorState},
     viewport::{Snapping, ViewportSettings},
 };
@@ -441,18 +442,18 @@ pub fn draw_markers(
         let selected = state.selected.contains(entity);
         let alpha = if selected { 1.0 } else { 0.5 };
         let (color, area) = match &object.0 {
-            ObjectKind::Particles(particles) if show.volumes => (Color::srgba(0.93, 0.67, 0.86, alpha), Some(particles.area)),
-            ObjectKind::SoundZone(zone) if show.volumes => (Color::srgba(0.3, 0.78, 0.67, alpha), Some(zone.size)),
+            ObjectKind::Particles(particles) if show.volumes => (theme::shape::PARTICLES.with_alpha(alpha), Some(particles.area)),
+            ObjectKind::SoundZone(zone) if show.volumes => (theme::shape::SOUND_ZONE.with_alpha(alpha), Some(zone.size)),
             // Its box always, as Unreal draws a volume's brush.
             ObjectKind::PostProcessVolume(volume) if show.volumes => {
-                let color = Color::srgba(0.93, 0.67, 0.86, alpha);
+                let color = theme::shape::EFFECT_VOLUME.with_alpha(alpha);
                 let size = Transform::from_scale(Vec3::from(volume.size).abs().max(Vec3::splat(0.01)));
                 gizmos.cuboid(global.mul_transform(size), color);
                 (color, None)
             }
-            ObjectKind::Empty if show.helpers => (Color::srgba(0.77, 0.53, 0.94, alpha), None),
+            ObjectKind::Empty if show.helpers => (theme::shape::EMPTY.with_alpha(alpha), None),
             ObjectKind::Camera(camera) if show.cameras => {
-                draw_view(&mut gizmos, global, camera, Color::srgba(0.85, 0.85, 0.9, alpha), selected);
+                draw_view(&mut gizmos, global, camera, theme::shape::CAMERA.with_alpha(alpha), selected);
                 continue;
             }
             _ => continue,
@@ -562,9 +563,9 @@ pub fn draw_selection_bounds(
     for (selected, chosen) in boxes {
         let main = state.selected.main() == Some(selected);
         let color = match (chosen, main) {
-            (false, _) => Color::srgba(0.6, 0.65, 0.75, 0.35),
-            (true, true) => Color::srgb(1.0, 0.8, 0.1),
-            (true, false) => Color::srgb(0.85, 0.5, 0.1),
+            (false, _) => theme::shape::BOUNDS,
+            (true, true) => theme::shape::SELECTED_MAIN,
+            (true, false) => theme::shape::SELECTED_OTHER,
         };
         for entity in std::iter::once(selected).chain(children.iter_descendants(selected)) {
             if let Ok((aabb, global)) = bounds.get(entity) {

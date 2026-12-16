@@ -19,7 +19,7 @@ use crate::{
     outliner::Outliner,
     selection::Selection,
     status_bar::{self, StatusBar},
-    theme,
+    theme::{self, icons},
     thumbs::Thumbnails,
     toast::{ToastId, ToastKind, Toasts},
     toolbar::{self, Tool, ToolbarChoices},
@@ -198,7 +198,7 @@ pub fn ui_unsaved(
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if theme::tool_button(ui, "Save", theme::ACCENT, true).clicked() {
+            if theme::tool_button(ui, "Save", theme::ACCENT_FILL, true).clicked() {
                 answer = Some(Answer::Save);
             }
             if ui.button("Don't save").clicked() {
@@ -463,10 +463,10 @@ fn sequencer(
     ui.horizontal(|ui| {
         ui.label("Name");
         ui.add(egui::TextEdit::singleline(&mut active.sequence.name).desired_width(140.0));
-        if ui.button(if active.playing { "⏸" } else { "▶" }).clicked() {
+        if ui.button(if active.playing { icons::PAUSE } else { icons::PLAY }).clicked() {
             active.playing = !active.playing;
         }
-        if ui.button("⏮").clicked() {
+        if ui.button(icons::SKIP_BACK).clicked() {
             active.time = 0.0;
             active.playing = false;
             active.scrubbed = true;
@@ -487,7 +487,7 @@ fn sequencer(
 
         let selected_named = selected.and_then(|e| named.get(e).ok());
         if ui
-            .add_enabled(selected_named.is_some(), egui::Button::new("◆ Key selected"))
+            .add_enabled(selected_named.is_some(), egui::Button::new(format!("{}  Key selected", icons::DIAMOND)))
             .on_hover_text("Record the selected object's / bone's transform at the playhead")
             .clicked()
         {
@@ -497,7 +497,7 @@ fn sequencer(
             }
         }
         if ui
-            .add_enabled(selected_named.is_some(), egui::Button::new("✖ Delete key"))
+            .add_enabled(selected_named.is_some(), egui::Button::new(format!("{}  Delete key", icons::X)))
             .clicked()
         {
             if let Some((name, _)) = selected_named {
@@ -539,11 +539,11 @@ fn sequencer(
         let length = active.sequence.length.max(0.01);
         let x_of = |t: f32| timeline.left() + t / length * timeline.width();
 
-        painter.rect_filled(rect, 0.0, egui::Color32::from_gray(26));
+        painter.rect_filled(rect, 0.0, theme::BG_BAR);
         painter.rect_filled(
             egui::Rect::from_min_max(rect.min, egui::pos2(timeline.left(), rect.bottom())),
             0.0,
-            egui::Color32::from_gray(34),
+            theme::BG_PANEL,
         );
 
         // Ruler: a tick per second, minor ticks per 0.25 s.
@@ -554,7 +554,7 @@ fn sequencer(
             let major = i % 4 == 0;
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(1.0_f32, egui::Color32::from_gray(if major { 60 } else { 38 })),
+                egui::Stroke::new(1.0_f32, if major { theme::BG_HOVER } else { theme::BG_WIDGET }),
             );
             if major {
                 painter.text(
@@ -562,7 +562,7 @@ fn sequencer(
                     egui::Align2::LEFT_TOP,
                     format!("{}s", i / 4),
                     egui::FontId::monospace(10.0),
-                    egui::Color32::GRAY,
+                    theme::TEXT_DIM,
                 );
             }
         }
@@ -571,10 +571,10 @@ fn sequencer(
             painter.text(
                 egui::pos2(rect.left() + 6.0, rect.top() + row_h * 1.5),
                 egui::Align2::LEFT_CENTER,
-                "No tracks: select an object, move it, and press ◆ Key selected. \
+                "No tracks: select an object, move it, and press Key selected. \
                  Or bake a clip from an animated model's Properties.",
                 egui::FontId::proportional(12.0),
-                egui::Color32::LIGHT_GRAY,
+                theme::TEXT,
             );
         }
 
@@ -585,7 +585,7 @@ fn sequencer(
                 egui::Align2::LEFT_CENTER,
                 track.label(),
                 egui::FontId::proportional(12.0),
-                egui::Color32::LIGHT_GRAY,
+                theme::TEXT,
             );
             for key in &track.keys {
                 let x = x_of(key.time);
@@ -596,7 +596,7 @@ fn sequencer(
                         egui::pos2(x, y + 5.0),
                         egui::pos2(x - 5.0, y),
                     ],
-                    egui::Color32::from_rgb(240, 190, 60),
+                    theme::PINNED,
                     egui::Stroke::NONE,
                 ));
             }
@@ -613,7 +613,7 @@ fn sequencer(
         let x = x_of(active.time);
         painter.line_segment(
             [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(255, 80, 40)),
+            egui::Stroke::new(2.0_f32, theme::PLAYHEAD),
         );
     });
 }
@@ -701,7 +701,7 @@ pub fn ui_viewport(
                     egui::Align2::RIGHT_TOP,
                     format!("{fps:.0} FPS  {:.1} ms", 1000.0 / fps),
                     egui::FontId::monospace(12.0),
-                    egui::Color32::from_rgb(120, 230, 120),
+                    theme::GOOD,
                 );
             }
             // Hover / click are read from raw pointer state rather than the

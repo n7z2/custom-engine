@@ -846,7 +846,7 @@ fn tile(
     let painter = ui.painter();
     let color = kind.map_or(theme::kind::FOLDER, ContentKind::color);
     let fill = if selected {
-        theme::ACCENT.gamma_multiply(0.4)
+        theme::SELECTED
     } else if response.hovered() {
         theme::BG_HOVER
     } else if kind.is_some() {
@@ -857,7 +857,7 @@ fn tile(
     painter.rect_filled(rect, 6.0, fill);
     let top = egui::Rect::from_min_size(rect.min, egui::vec2(size, size)).shrink(4.0);
     if kind.is_some() {
-        painter.rect_filled(top, 4.0, egui::Color32::from_rgb(37, 38, 46));
+        painter.rect_filled(top, 4.0, theme::BG_THUMB);
         let line = egui::Rect::from_min_max(top.left_bottom() - egui::vec2(0.0, 2.0), top.right_bottom());
         painter.rect_filled(line, 1.0, color);
     }

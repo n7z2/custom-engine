@@ -332,7 +332,7 @@ fn favourite_star(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, favourite: bool
 pub(crate) const STAR_LEFT: f32 = 8.0;
 
 /// A pinned row's pin, amber.
-const FAVORITE: egui::Color32 = egui::Color32::from_rgb(240, 190, 60);
+const FAVORITE: egui::Color32 = theme::PINNED;
 
 /// Before a section's rows: gives its id for [`end_section`], and starts its
 /// Paste All if that was chosen.

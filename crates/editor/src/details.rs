@@ -434,29 +434,40 @@ fn number<'a>(ui: &egui::Ui, value: &'a mut f32, speed: f64, range: std::ops::Ra
     number_field::number(ui, value, speed, range, unit).max_decimals(3)
 }
 
-/// Unreal's colours of X, Y and Z (and a grey for W), on the left edge of
-/// each box of a vector.
-const AXIS_COLOURS: [egui::Color32; 4] = [
-    egui::Color32::from_rgb(196, 58, 48),
-    egui::Color32::from_rgb(96, 168, 52),
-    egui::Color32::from_rgb(44, 108, 220),
-    egui::Color32::from_rgb(150, 150, 150),
-];
+/// Width of one box of a vector, the same in every row so they line up; boxes
+/// give way down to [`AXIS_BOX_LEAST`] in a narrow panel.
+pub(crate) const AXIS_BOX_WIDTH: f32 = 70.0;
+const AXIS_BOX_LEAST: f32 = 48.0;
+/// Between two boxes of a vector.
+const AXIS_GAP: f32 = 3.0;
+/// Room kept at a row's end for its reset arrow.
+const RESET_ROOM: f32 = 22.0;
+/// The least width of the names' column, and the gap after it.
+const NAME_COLUMN: f32 = 84.0;
+const COLUMN_GAP: f32 = 8.0;
+/// How wide a row with a name and three full-width boxes (Location) is.
+#[cfg(test)]
+pub(crate) const VECTOR_ROW: f32 = NAME_COLUMN + COLUMN_GAP + 3.0 * AXIS_BOX_WIDTH + 2.0 * AXIS_GAP + RESET_ROOM;
 
-/// Width of one box of a vector, the same in every row so they line up.
-const AXIS_BOX_WIDTH: f32 = 70.0;
+/// The width of each box of a vector of `count` in what's left of the row:
+/// rows of up to three boxes share one width, so they line up.
+fn axis_box_width(left: f32, count: usize) -> f32 {
+    let boxes = count.max(3) as f32;
+    ((left - RESET_ROOM - AXIS_GAP * (boxes - 1.0)) / boxes).clamp(AXIS_BOX_LEAST, AXIS_BOX_WIDTH)
+}
 
 /// X, Y and Z (and W) as Unreal's vector fields: a box each, its axis's colour on its
 /// left edge, the unit after the number (`" m"`, `"°"`, or none). As every number
 /// box, what's typed counts once Enter is pressed or the box is left, not at each
 /// key (Unreal's; Scale's padlock needs it, so "0.5" doesn't pass through "0").
 fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>, unit: &'static str) {
-    ui.spacing_mut().item_spacing.x = 3.0;
+    ui.spacing_mut().item_spacing.x = AXIS_GAP;
     // Room for "-9.0 m/s" in a box.
     ui.spacing_mut().button_padding.x = 4.0;
     let height = ui.spacing().interact_size.y;
-    for (value, colour) in v.iter_mut().zip(AXIS_COLOURS) {
-        let field = ui.add_sized([AXIS_BOX_WIDTH, height], number(ui, value, speed, range.clone(), unit).max_decimals(2));
+    let width = axis_box_width(theme::width_left(ui), v.len());
+    for (value, colour) in v.iter_mut().zip(theme::AXIS) {
+        let field = ui.add_sized([width, height], number(ui, value, speed, range.clone(), unit).max_decimals(2));
         let edge = egui::Rect::from_min_max(field.rect.left_top(), egui::pos2(field.rect.left() + 3.0, field.rect.bottom()));
         ui.painter().rect_filled(edge, egui::CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, colour);
     }
@@ -658,7 +669,7 @@ fn note(ui: &mut egui::Ui, text: &str) {
 }
 
 fn grid(ui: &mut egui::Ui, name: &str, rows: impl FnOnce(&mut egui::Ui)) {
-    egui::Grid::new(name).num_columns(2).min_col_width(84.0).spacing([8.0, 5.0]).show(ui, rows);
+    egui::Grid::new(name).num_columns(2).min_col_width(NAME_COLUMN).spacing([COLUMN_GAP, 5.0]).show(ui, rows);
 }
 
 /// Unreal's Transform rows: Location in metres, Rotation in degrees, Scale with
@@ -1679,7 +1690,7 @@ impl Panel<'_, '_> {
                     if ui.button("Play").clicked() {
                         commands.entity(entity).insert(PlayAnimation::looping(name.clone()));
                     }
-                    let bake = ui.add_enabled(!busy, egui::Button::new("Bake → Timeline"));
+                    let bake = ui.add_enabled(!busy, egui::Button::new(format!("Bake {} Timeline", icons::ARROW_RIGHT)));
                     if !bake.on_hover_text("Sample this clip into editable per-bone keyframes").clicked() {
                         return;
                     }
@@ -2050,7 +2061,7 @@ fn actor_settings(
     details_view::set_group(ui.ctx(), &details_view::class_group(&actor.class));
     let Some(class) = classes.0.get(&actor.class) else {
         ui.colored_label(
-            egui::Color32::from_rgb(230, 120, 90),
+            theme::WARNING,
             "This class doesn't exist. Was it renamed, or not registered with add_actor?",
         );
         return;
@@ -2128,7 +2139,7 @@ fn actor_settings(
             if changed {
                 actor.fields.insert(name.clone(), value);
             }
-            if enabled && actor.fields.contains_key(name) && ui.small_button("↺").on_hover_text("Reset to Default").clicked() {
+            if enabled && actor.fields.contains_key(name) && ui.small_button(icons::ARROW_COUNTER_CLOCKWISE).on_hover_text("Reset to Default").clicked() {
                 actor.fields.remove(name);
             }
             ui.end_row();
@@ -2264,7 +2275,7 @@ fn class_object(ui: &mut egui::Ui, field: ClassObject, actor: &mut ActorData, de
     if changed {
         store(actor, chosen);
     }
-    if enabled && actor.fields.contains_key(name) && ui.small_button("↺").on_hover_text("Reset to Default").clicked() {
+    if enabled && actor.fields.contains_key(name) && ui.small_button(icons::ARROW_COUNTER_CLOCKWISE).on_hover_text("Reset to Default").clicked() {
         actor.fields.remove(name);
     }
     ui.end_row();
@@ -2534,6 +2545,34 @@ fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vector_boxes_give_way_in_a_narrow_panel() {
+        // Room for three full boxes and the reset arrow: full width.
+        assert_eq!(axis_box_width(400.0, 3), AXIS_BOX_WIDTH);
+        // Less: they share what's left, but never get smaller than the least.
+        let narrow = axis_box_width(200.0, 3);
+        assert!(narrow < AXIS_BOX_WIDTH && narrow > AXIS_BOX_LEAST, "{narrow}");
+        assert_eq!(axis_box_width(100.0, 3), AXIS_BOX_LEAST);
+        // Two boxes (Tiling) line up with three (Location); four get smaller.
+        assert_eq!(axis_box_width(200.0, 2), narrow);
+        assert!(axis_box_width(200.0, 4) < narrow);
+
+        // Drawn in a 250 px panel: the boxes end before the reset arrow's room.
+        let ctx = egui::Context::default();
+        let mut v = [0.45, 0.0, 1.6];
+        let mut right = 0.0;
+        for _ in 0..2 {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(250.0, 100.0));
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    right = ui.horizontal(|ui| xyz(ui, &mut v, 0.1, -10.0..=10.0, " m")).response.rect.right();
+                });
+            });
+        }
+        assert!(right <= 250.0 - RESET_ROOM + 0.5, "drawn out to {right}");
+    }
 
     fn lamp(name: &str, intensity: f32, range: f32) -> LevelObjectData {
         let (color, mode) = ([1.0; 3], LightMobility::Baked);

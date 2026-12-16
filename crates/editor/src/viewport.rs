@@ -600,8 +600,8 @@ pub fn draw_grid(
     }
     let Ok(camera) = cameras.single() else { return };
     let at = camera.translation();
-    let faint = Color::srgba(0.7, 0.72, 0.8, 0.12);
-    let strong = Color::srgba(0.7, 0.72, 0.8, 0.3);
+    let faint = theme::shape::GRID_FAINT;
+    let strong = theme::shape::GRID_STRONG;
     match settings.view.looking() {
         None => {
             let flat = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
@@ -720,7 +720,7 @@ fn options_menu(
         // As egui draws a submenu's line: its arrow at the right.
         ui.horizontal(|ui| {
             ui.label("Render Scale");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label("⏵"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(icons::CARET_RIGHT));
         })
         .response
         .rect

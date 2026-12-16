@@ -261,7 +261,7 @@ fn set_up(world: &mut World, path: String, parts: &[LevelObjectData]) -> Shoot {
             Camera3d::default(),
             Camera {
                 target: RenderTarget::Image(image.clone().into()),
-                clear_color: ClearColorConfig::Custom(Color::srgb(0.145, 0.15, 0.18)),
+                clear_color: ClearColorConfig::Custom(theme::bevy_colour(theme::BG_THUMB)),
                 is_active: false,
                 order: -10,
                 ..default()

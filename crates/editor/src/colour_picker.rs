@@ -433,7 +433,7 @@ pub fn swatch(ui: &mut egui::Ui, id: &str, value: &mut [f32], alpha: bool) -> eg
     if let Some(new) = live {
         value[..count].copy_from_slice(&new[..count]);
     }
-    let width = (ui.available_width() - 24.0).clamp(48.0, 3.0 * 70.0 + 6.0);
+    let width = (theme::width_left(ui) - 24.0).clamp(48.0, 3.0 * 70.0 + 6.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ui.spacing().interact_size.y), egui::Sense::hover());
     let response = ui.interact(rect, row, egui::Sense::click());
     let mut colour = [1.0; 4];
@@ -489,13 +489,13 @@ fn paint_swatch(painter: &egui::Painter, rect: egui::Rect, colour: [f32; 4], alp
 
 fn checkerboard(painter: &egui::Painter, rect: egui::Rect) {
     const CELL: f32 = 5.0;
-    painter.rect_filled(rect, 0.0, egui::Color32::from_gray(200));
+    painter.rect_filled(rect, 0.0, theme::CHECKER[0]);
     let (columns, rows) = ((rect.width() / CELL).ceil() as i32, (rect.height() / CELL).ceil() as i32);
     for y in 0..rows {
         for x in (y % 2..columns).step_by(2) {
             let min = rect.min + egui::vec2(x as f32 * CELL, y as f32 * CELL);
             let cell = egui::Rect::from_min_size(min, egui::vec2(CELL, CELL)).intersect(rect);
-            painter.rect_filled(cell, 0.0, egui::Color32::from_gray(120));
+            painter.rect_filled(cell, 0.0, theme::CHECKER[1]);
         }
     }
 }
