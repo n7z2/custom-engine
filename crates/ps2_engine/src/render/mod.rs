@@ -20,7 +20,7 @@ pub mod sky;
 
 use std::collections::HashMap;
 
-use crate::settings::UserSettings;
+use crate::{project::{ProjectRendering, ProjectSettings}, settings::UserSettings};
 
 use bevy::{
     asset::{embedded_asset, RenderAssetUsages},
@@ -56,6 +56,8 @@ pub struct Ps2RenderPlugin;
 impl Plugin for Ps2RenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ps2_vertex_lit.wgsl");
+        let project = app.world().get_resource::<ProjectSettings>();
+        let switches = project.map_or_else(default, |p| Ps2RenderSettings::from_project(&p.rendering));
 
         app.add_plugins((sky::SkyPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin)).add_plugins(MaterialPlugin::<Ps2Material> {
             // We don't use Bevy's shadow maps or prepasses: shadows are
@@ -65,7 +67,7 @@ impl Plugin for Ps2RenderPlugin {
             ..default()
         })
         .init_resource::<Ps2Environment>()
-        .init_resource::<Ps2RenderSettings>()
+        .insert_resource(switches)
         .register_type::<Ps2PointLight>()
         .register_type::<Ps2SpotLight>()
         .add_systems(PreStartup, create_render_target)
@@ -73,6 +75,7 @@ impl Plugin for Ps2RenderPlugin {
         .add_systems(
             Update,
             (
+                follow_project_rendering.run_if(resource_exists_and_changed::<ProjectSettings>),
                 convert_gltf_materials,
                 mipmap::prepare_textures,
                 sync_clear_color,
@@ -91,9 +94,11 @@ impl Plugin for Ps2RenderPlugin {
 // Settings / environment
 // ---------------------------------------------------------------------------
 
-/// How materials and textures are set up. The render scale isn't here: it's the
+/// How materials and textures are set up: the project's (Project Settings >
+/// Rendering, [`ProjectRendering`]), followed when they change; textures and
+/// models loaded from then on get them. The render scale isn't here: it's the
 /// player's, in [`crate::settings::UserSettings`] (game code: `settings.set_render_scale`).
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Ps2RenderSettings {
     /// Replace `StandardMaterial`s spawned from glTF scenes with `Ps2Material`.
     pub convert_gltf_materials: bool,
@@ -112,6 +117,24 @@ impl Default for Ps2RenderSettings {
             mipmaps: true,
         }
     }
+}
+
+impl Ps2RenderSettings {
+    /// The project's switches (Unreal reads its renderer settings from
+    /// `DefaultEngine.ini` as it starts).
+    pub fn from_project(rendering: &ProjectRendering) -> Self {
+        Self {
+            convert_gltf_materials: rendering.convert_gltf_materials,
+            force_nearest_textures: rendering.force_nearest_textures,
+            mipmaps: rendering.mipmaps,
+        }
+    }
+}
+
+/// Project Settings > Rendering changed (in the editor): what's loaded next
+/// follows it.
+fn follow_project_rendering(project: Res<ProjectSettings>, mut settings: ResMut<Ps2RenderSettings>) {
+    settings.set_if_neq(Ps2RenderSettings::from_project(&project.rendering));
 }
 
 /// World lighting / fog / colour depth. Think "World Settings" in Unreal.
@@ -823,6 +846,21 @@ fn spawn_present_camera(mut commands: Commands, target: Res<Ps2RenderTarget>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texture_and_model_switches_follow_the_project() {
+        assert_eq!(Ps2RenderSettings::from_project(&ProjectRendering::default()), Ps2RenderSettings::default(), "the same defaults");
+        let mut app = App::new();
+        app.insert_resource(ProjectSettings::default()).insert_resource(Ps2RenderSettings::default());
+        app.add_systems(Update, follow_project_rendering.run_if(resource_exists_and_changed::<ProjectSettings>));
+        app.update();
+        let rendering = &mut app.world_mut().resource_mut::<ProjectSettings>().rendering;
+        rendering.mipmaps = false;
+        rendering.convert_gltf_materials = false;
+        app.update();
+        let settings = app.world().resource::<Ps2RenderSettings>();
+        assert!(!settings.mipmaps && !settings.convert_gltf_materials && settings.force_nearest_textures, "{settings:?}");
+    }
 
     #[test]
     fn the_picture_is_where_its_shown_times_the_render_scale() {

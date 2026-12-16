@@ -5,6 +5,60 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 93, Project Settings > Rendering (item 22 part 3a)
+
+**Done** (engine, editor)
+- Part 3 split in three in EDITOR.md: 3a Rendering (this), 3b collision
+  channels and presets, 3c sound groups and a search box over the sections.
+- Engine: `project.ron`'s `rendering` gets `force_nearest_textures`,
+  `mipmaps`, `convert_gltf_materials` (the engine's `Ps2RenderSettings`, so
+  far always their defaults, now read from the project as play starts:
+  `Ps2RenderSettings::from_project`, and followed when the project changes,
+  for textures and models loaded from then on), and `new_level_color_levels`
+  / `new_level_dither` (`ProjectRendering::new_level_look`: what a new level
+  starts with; clamped to whole 0 to 255 on reading).
+- Editor (`project_rendering.rs`, new): Project Settings gets a **Rendering**
+  section: Screen (Resolution in px, Window Mode as a dropdown with radio
+  buttons, Frame Rate Limit with "No limit" at 0, VSync, Render Scale),
+  Textures and Models (Sharp Textures, Mipmaps, PS2 Materials), New Levels
+  (Colour Levels, Dither). File > New Level (Empty and Demo) uses the
+  project's colour levels and dither. Saved at each change as the other
+  pages. While editing, the editor's screen settings follow the Screen rows
+  and Render Scale at once (`project_rendering::follow_project_screen`:
+  Preview Game Resolution, Play, the frame rate limit); a change made while
+  playing counts after Stop. The texture switches count for what's loaded
+  after the change (the hint says to restart the editor to see them on
+  everything). Flag `--project-settings-row <row>`: that row brought into view, its
+  dropdown open.
+- The Apartment's `project.ron` has the new lines (its defaults: the PS2
+  look).
+- Later lines: a colour depth for the whole game that levels follow, the
+  switches applied at once to what's loaded, Resolution from a list of
+  common sizes.
+- Review fix: the Screen rows did nothing in the editor until a restart
+  (its `UserSettings` were made once); now followed as above, with a test.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 226 + 2
+  (own_look) + 6 (own_names), ps2_engine 208, manual 14, test_level classes
+  57, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item22p3a-*.png`): the
+Rendering page (Screen rows, whole pixel sizes, "0 fps  No limit"), Window
+Mode's list open (Windowed's radio on, Borderless, Full Screen), the page
+scrolled to New Levels (Colour Levels 31, Dither on); checkboxes of the
+sections lined up. `project.ron` unchanged by the runs.
+
+**Unverified**: by hand: changing each row and the file changing (tests cover
+the page drawing and the engine following the project), a texture loaded
+after Sharp Textures / Mipmaps are switched off looking blurred or
+sparkling, a model loaded with PS2 Materials off, File > New Level with other
+colour levels in the viewport; the game started with another Resolution or
+Window Mode from the project (covered by the engine's settings tests).
+
+**Next**: item 22 part 3b, collision channels and presets.
+
+---
+
 ## 2026-12-15: Session 92, Project Settings > Input (item 22 part 2b; part 2 done)
 
 **Done** (editor, engine)

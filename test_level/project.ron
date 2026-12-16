@@ -150,6 +150,11 @@
     ),
     rendering: (
         render_scale: 1.0,
+        force_nearest_textures: true,
+        mipmaps: true,
+        convert_gltf_materials: true,
+        new_level_color_levels: 31.0,
+        new_level_dither: true,
     ),
     screen: (
         resolution: (1600, 900),

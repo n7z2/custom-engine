@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::settings::WindowMode;
+use crate::{level::EnvironmentData, settings::WindowMode};
 
 /// The project file's name, in the folder that holds `assets/`.
 pub const PROJECT_FILE: &str = "project.ron";
@@ -152,7 +152,11 @@ impl Default for ProjectScreen {
     }
 }
 
-/// Project Settings > Rendering.
+/// Project Settings > Rendering: the render scale a player starts with, how
+/// textures and models are made ready (the engine's
+/// [`Ps2RenderSettings`](crate::render::Ps2RenderSettings), Unreal: Project
+/// Settings > Rendering and the texture groups' filters), and the colour depth a
+/// new level starts with.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectRendering {
@@ -161,17 +165,64 @@ pub struct ProjectRendering {
     /// draws at the screen's own size; less gives the PS2's big pixels, sharp
     /// (0.4 at 1080p is about a PS2's 448 lines). Widgets keep their size.
     pub render_scale: f32,
+    /// Texture pixels shown as sharp blocks up close instead of blurred (Unreal:
+    /// a texture group's Nearest filter). On by default, the PS2 look.
+    pub force_nearest_textures: bool,
+    /// Smaller copies of textures for the distance, so fine detail doesn't
+    /// sparkle (Unreal: a texture's Mip Gen Settings). On by default.
+    pub mipmaps: bool,
+    /// Models' own materials (glTF from Blender) swapped for the engine's
+    /// per-vertex lit one as they're loaded. On by default; off keeps Bevy's
+    /// standard material, a modern surface to compare with.
+    pub convert_gltf_materials: bool,
+    /// Levels per colour channel a new level starts with (Level Settings'
+    /// Colour levels): 31 is the PS2's 16-bit colour, 0 none.
+    pub new_level_color_levels: f32,
+    /// Whether a new level starts with ordered dither (Level Settings' Dither).
+    pub new_level_dither: bool,
 }
 
 impl Default for ProjectRendering {
     fn default() -> Self {
-        Self { render_scale: 1.0 }
+        let level = crate::render::Ps2Environment::default();
+        Self {
+            render_scale: 1.0,
+            force_nearest_textures: true,
+            mipmaps: true,
+            convert_gltf_materials: true,
+            new_level_color_levels: level.color_levels,
+            new_level_dither: level.dither,
+        }
+    }
+}
+
+/// Largest [`ProjectRendering::new_level_color_levels`], as Level Settings'.
+pub const COLOR_LEVELS_MAX: f32 = 255.0;
+
+impl ProjectRendering {
+    /// Gives `environment` (a new level's, before it's first saved) the
+    /// project's colour levels and dither. The editor's New Level uses it; a
+    /// tool making levels may too. Unreal has no such setting: its new levels
+    /// start from a template level's World Settings.
+    pub fn new_level_look(&self, environment: &mut EnvironmentData) {
+        environment.color_levels = self.new_level_color_levels;
+        environment.dither = self.new_level_dither;
     }
 }
 
 /// `render_scale` kept between 0.1 and 1; nonsense becomes 1.
 pub fn clamp_render_scale(scale: f32) -> f32 {
     if scale.is_finite() { scale.clamp(RENDER_SCALE_RANGE.0, RENDER_SCALE_RANGE.1) } else { 1.0 }
+}
+
+/// Colour levels kept between 0 (none) and [`COLOR_LEVELS_MAX`], whole;
+/// nonsense becomes the default (the PS2's, `Ps2Environment`'s).
+pub fn clamp_color_levels(levels: f32) -> f32 {
+    if levels.is_finite() {
+        levels.round().clamp(0.0, COLOR_LEVELS_MAX)
+    } else {
+        ProjectRendering::default().new_level_color_levels
+    }
 }
 
 impl ProjectSettings {
@@ -204,7 +255,9 @@ impl ProjectSettings {
 
     pub fn from_ron(text: &str) -> Result<Self, String> {
         let mut settings: Self = ron::from_str(text).map_err(|e| e.to_string())?;
-        settings.rendering.render_scale = clamp_render_scale(settings.rendering.render_scale);
+        let rendering = &mut settings.rendering;
+        rendering.render_scale = clamp_render_scale(rendering.render_scale);
+        rendering.new_level_color_levels = clamp_color_levels(rendering.new_level_color_levels);
         Ok(settings)
     }
 
@@ -283,6 +336,31 @@ mod tests {
     }
 
     #[test]
+    fn rendering_switches_are_on_by_default_and_kept_in_range() {
+        let rendering = ProjectSettings::from_ron("()").unwrap().rendering;
+        assert!(rendering.force_nearest_textures && rendering.mipmaps && rendering.convert_gltf_materials, "the PS2 look");
+        let level = crate::render::Ps2Environment::default();
+        assert_eq!((rendering.new_level_color_levels, rendering.new_level_dither), (level.color_levels, level.dither));
+
+        let read = |text: &str| ProjectSettings::from_ron(&format!("(rendering: ({text}))")).unwrap().rendering;
+        assert!(!read("force_nearest_textures: false").force_nearest_textures);
+        assert_eq!(read("new_level_color_levels: 900.0").new_level_color_levels, COLOR_LEVELS_MAX);
+        assert_eq!(read("new_level_color_levels: -3.0").new_level_color_levels, 0.0);
+        assert_eq!(read("new_level_color_levels: 15.4").new_level_color_levels, 15.0, "whole levels");
+        assert_eq!(clamp_color_levels(f32::INFINITY), level.color_levels, "the default");
+    }
+
+    #[test]
+    fn a_new_level_gets_the_projects_colour_levels() {
+        let rendering = ProjectRendering { new_level_color_levels: 63.0, new_level_dither: false, ..default() };
+        let mut level = crate::level::Level::empty("Untitled");
+        let fog = level.environment.fog_end;
+        rendering.new_level_look(&mut level.environment);
+        assert_eq!((level.environment.color_levels, level.environment.dither), (63.0, false));
+        assert_eq!(level.environment.fog_end, fog, "nothing else");
+    }
+
+    #[test]
     fn start_levels_are_files_in_assets() {
         let none = ProjectSettings::default();
         assert_eq!((none.start_level(), none.editor_start_level()), (None, None));
@@ -318,7 +396,7 @@ mod tests {
                     ProjectInputContext { name: "Menu".into(), on_at_start: false, ..default() },
                 ],
             },
-            rendering: ProjectRendering { render_scale: 0.4 },
+            rendering: ProjectRendering { render_scale: 0.4, mipmaps: false, new_level_color_levels: 0.0, ..default() },
             screen: ProjectScreen { window_mode: WindowMode::Fullscreen, ..default() },
         };
         let text = settings.to_ron();

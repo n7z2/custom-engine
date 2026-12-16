@@ -1295,11 +1295,17 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
         with None, an empty key binds nothing; text rows (Name, context and
         action names) count on Enter or when left, Esc puts the old text back;
         `--project-settings-listen Context/Action`
-- [ ] **Part 3: collision channels, rendering and sound groups:** collision
-      channels and presets (a level object's Triggered By), Rendering (the
-      render scale and screen defaults already in `project.ron`, colour levels,
-      the PS2 switches), sound groups (the volumes of Tools > Sound Volumes); a
-      search box over the sections once there are many
+- [ ] **Part 3: collision channels, rendering and sound groups**, in three:
+  - [x] **3a: Rendering:** the screen a player starts with (Resolution, Window
+        Mode, Frame Rate Limit, VSync, Render Scale: `project.ron`'s `screen`
+        and render scale), Textures and Models (Sharp Textures, Mipmaps, PS2
+        Materials: the engine's `Ps2RenderSettings`, now read from
+        `project.ron` and followed when changed), New Levels (Colour Levels,
+        Dither, given to the editor's New Level); `--project-settings-row`
+  - [ ] **3b: collision channels and presets** (a level object's Triggered
+        By: what the engine has, Anything / Only Characters)
+  - [ ] **3c: sound groups** (the volumes of Tools > Sound Volumes); a search
+        box over the sections once there are many
 - [ ] **Part 4: Preferences** (Unreal: Editor Preferences), per person in
       `.editor/`: keyboard shortcuts (all changeable, searched), camera speed
       and mouse, autosave (how often, on or off), interface size, units shown,
@@ -1375,3 +1381,13 @@ a game needs them:
 - [ ] Project Settings > Input: a warning when an action is renamed to another
       action's name (their keys merge) or to nothing (left out of roadmap item
       22 part 2b)
+- [ ] Project Settings > Rendering: a colour depth for the whole game that
+      every level follows unless it sets its own (for now Colour Levels and
+      Dither are what a new level starts with; left out of roadmap item 22
+      part 3a)
+- [ ] Project Settings > Rendering: Sharp Textures, Mipmaps and PS2 Materials
+      applied at once to textures and models already loaded, without reopening
+      the level (left out of roadmap item 22 part 3a)
+- [ ] Project Settings > Rendering: Resolution chosen from a list of common
+      sizes (720p, 1080p, 1440p, 4K) beside its boxes (left out of roadmap
+      item 22 part 3a)

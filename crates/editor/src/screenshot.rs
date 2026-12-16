@@ -248,6 +248,7 @@ struct AutoScreenshot {
     properties_item_menu: Option<String>,
     project_settings: Option<String>,
     project_settings_listen: Option<String>,
+    project_settings_row: Option<String>,
     hover: Option<Vec2>,
 }
 
@@ -286,6 +287,7 @@ impl AutoScreenshot {
             properties_item_menu: value_after("--properties-item-menu"),
             project_settings: value_after("--project-settings"),
             project_settings_listen: value_after("--project-settings-listen"),
+            project_settings_row: value_after("--project-settings-row"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -418,6 +420,9 @@ fn auto_screenshot(
         }
         if let (Some(place), Some(ctx)) = (&auto.project_settings_listen, contexts.try_ctx_mut()) {
             crate::project_input::ask_to_wait(ctx, place);
+        }
+        if let (Some(row), Some(ctx)) = (&auto.project_settings_row, contexts.try_ctx_mut()) {
+            crate::project_settings::ask_for_row(ctx, row);
         }
         let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
         if auto.asset_tray || browsing {

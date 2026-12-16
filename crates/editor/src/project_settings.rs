@@ -6,8 +6,9 @@
 //! writes its `Config/Default*.ini`; the game reads that file when it starts.
 //!
 //! The game's own sections for now: Description (its name), Levels (the level
-//! the game opens first, and the editor) and Input (its keys: `project_input`).
-//! More come with roadmap item 22 (collision, rendering, sound:
+//! the game opens first, and the editor), Input (its keys: `project_input`) and
+//! Rendering (the screen's defaults, the PS2 switches: `project_rendering`).
+//! More come with roadmap item 22 (collision, sound:
 //! [EDITOR.md](../../../docs/roadmap/EDITOR.md) 10). A text row's text counts on
 //! Enter or when it's left, as Unreal's ([`text_box`]).
 
@@ -20,6 +21,7 @@ use crate::{
     asset_picker::{asset_picker_text, Choice, Library},
     content::ContentKind,
     project_input::{self, KeyCapture},
+    project_rendering,
     theme::{self, icons},
     thumbs::Thumbnails,
     ui::EditorState,
@@ -33,16 +35,18 @@ pub enum Section {
     Description,
     Levels,
     Input,
+    Rendering,
 }
 
 impl Section {
-    pub const ALL: [Self; 3] = [Self::Description, Self::Levels, Self::Input];
+    pub const ALL: [Self; 4] = [Self::Description, Self::Levels, Self::Input, Self::Rendering];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Description => "Description",
             Self::Levels => "Levels",
             Self::Input => "Input",
+            Self::Rendering => "Rendering",
         }
     }
 
@@ -51,6 +55,7 @@ impl Section {
             Self::Description => icons::INFO,
             Self::Levels => icons::MAP_TRIFOLD,
             Self::Input => icons::KEYBOARD,
+            Self::Rendering => icons::MONITOR,
         }
     }
 
@@ -63,6 +68,7 @@ impl Section {
                 "The keys the game ships with: sets of them (contexts) that game code turns on and off, each \
                  action's keys. Game code reads an action by its name; players can still change its keys."
             }
+            Self::Rendering => "The screen a player starts with, how textures and models are drawn, and a new level's colours.",
         }
     }
 
@@ -197,6 +203,7 @@ fn page(
         Section::Description => description(ui, &mut project.description),
         Section::Levels => start_levels(ui, &mut project.levels, levels, library, commands),
         Section::Input => project_input::input_page(ui, &mut project.input, capture),
+        Section::Rendering => project_rendering::rendering_page(ui, &mut project.rendering, &mut project.screen),
     }
 }
 
@@ -273,6 +280,21 @@ pub(crate) fn text_box(ui: &mut egui::Ui, id: egui::Id, value: &mut String, hint
     kept
 }
 
+fn asked_row_id() -> egui::Id {
+    egui::Id::new("project settings asked row")
+}
+
+/// `--project-settings-row "Window Mode"`: the row of that name is brought into
+/// view whenever it's drawn, its dropdown open if it has one (for screenshots).
+pub fn ask_for_row(ctx: &egui::Context, name: &str) {
+    ctx.data_mut(|d| d.insert_temp(asked_row_id(), name.trim().to_owned()));
+}
+
+/// Whether `--project-settings-row` asked for the row `name`.
+pub(crate) fn is_asked_row(ui: &egui::Ui, name: &str) -> bool {
+    ui.data(|d| d.get_temp::<String>(asked_row_id())).is_some_and(|asked| asked.eq_ignore_ascii_case(name))
+}
+
 /// A grid of settings, names in a column of their own.
 pub(crate) fn rows(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(id).num_columns(2).min_col_width(NAME_WIDTH).spacing(egui::vec2(12.0, 6.0)).show(ui, add);
@@ -288,7 +310,10 @@ pub(crate) fn setting<T: Clone + PartialEq>(
     default: &T,
     widget: impl FnOnce(&mut egui::Ui, &mut T),
 ) {
-    ui.label(name).on_hover_text(hint);
+    let label = ui.label(name).on_hover_text(hint);
+    if is_asked_row(ui, name) {
+        label.scroll_to_me(Some(egui::Align::Center));
+    }
     ui.horizontal(|ui| {
         widget(ui, value);
         if value != default {
@@ -319,8 +344,21 @@ mod tests {
         assert_eq!(Section::named("levels"), Some(Section::Levels));
         assert_eq!(Section::named(" Description "), Some(Section::Description));
         assert_eq!(Section::named("input"), Some(Section::Input));
+        assert_eq!(Section::named("Rendering"), Some(Section::Rendering));
         assert_eq!(Section::named("Maps"), None);
         assert_eq!(Section::default(), Section::Description, "the first one shows first");
+    }
+
+    #[test]
+    fn a_row_asked_for_is_known_by_its_name() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(!is_asked_row(ui, "Dither"), "none asked");
+                ask_for_row(ui.ctx(), " dither ");
+                assert!(is_asked_row(ui, "Dither") && !is_asked_row(ui, "Mipmaps"));
+            });
+        });
     }
 
     /// Draws the window's page once in a headless egui, with `project`.

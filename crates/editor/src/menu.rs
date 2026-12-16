@@ -555,6 +555,18 @@ const CONTROLS: &str = "Viewport: hold RMB + WASD / Q E to fly, wheel while flyi
 // What the commands do
 // ---------------------------------------------------------------------------
 
+/// A new level from `template`, with the project's colour levels and dither
+/// (Project Settings > Rendering > New Levels).
+fn new_level(world: &World, template: Template) -> Level {
+    let mut level = match template {
+        Template::Empty => Level::empty("Untitled"),
+        Template::Demo => demo_level(),
+    };
+    let rendering = world.get_resource::<ps2_engine::project::ProjectSettings>().map(|p| p.rendering.clone()).unwrap_or_default();
+    rendering.new_level_look(&mut level.environment);
+    level
+}
+
 /// Runs `command` (from a menu or its shortcut).
 pub fn run(world: &mut World, command: MenuCommand) {
     use MenuCommand::*;
@@ -570,8 +582,10 @@ pub fn run(world: &mut World, command: MenuCommand) {
     let selected = world.resource::<EditorState>().selected.all().to_vec();
     let leave = |world: &mut World, to: Leave| world.resource_mut::<EditorState>().leaving = Some(Leaving::new(to));
     match command {
-        NewLevel(Template::Empty) => leave(world, Leave::New(Level::empty("Untitled").into())),
-        NewLevel(Template::Demo) => leave(world, Leave::New(demo_level().into())),
+        NewLevel(template) => {
+            let level = new_level(world, template);
+            leave(world, Leave::New(level.into()));
+        }
         SaveLevel => {
             let current = world.resource::<CurrentLevel>().clone();
             if let Some(save) = save_level(&mut world.resource_mut::<EditorState>(), &current) {
@@ -1022,6 +1036,9 @@ mod tests {
         assert!(matches!(leaving(&world), Some(Leave::New(l)) if objects(&l) == objects(&Level::empty("x"))));
         run(&mut world, C::NewLevel(Template::Demo));
         assert!(matches!(leaving(&world), Some(Leave::New(l)) if objects(&l) == objects(&demo_level())));
+        world.insert_resource(ps2_engine::project::ProjectSettings::from_ron("(rendering: (new_level_color_levels: 0.0))").unwrap());
+        run(&mut world, C::NewLevel(Template::Empty));
+        assert!(matches!(leaving(&world), Some(Leave::New(l)) if l.environment.color_levels == 0.0), "the project's colour levels");
         run(&mut world, C::Exit);
         assert!(matches!(leaving(&world), Some(Leave::Exit)));
     }

@@ -32,6 +32,7 @@ mod number_field;
 mod object_picker;
 mod outliner;
 mod project_input;
+mod project_rendering;
 mod project_settings;
 mod property_menu;
 mod references;
@@ -101,6 +102,8 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
         .add_systems(Update, (toast::report_work, status_bar::update_window_title, colour_picker::save_colours, details_view::save_options))
         .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture, layout::save_layout))
+        // Project Settings' Screen rows and Render Scale used at once.
+        .add_systems(Update, project_rendering::follow_project_screen.before(viewport::fit_picture).run_if(in_state(EngineMode::Editing)))
         .add_systems(
             EguiContextPass,
             (

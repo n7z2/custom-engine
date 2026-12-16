@@ -1,0 +1,279 @@
+//! Project Settings > Rendering: what a player's screen starts with (`project.ron`'s
+//! `screen` and its render scale, until they choose otherwise in the game's
+//! options), how textures and models are made ready (the PS2 switches, the
+//! engine's `Ps2RenderSettings`), and the colour depth a new level starts with.
+//! As Unreal 5.8's Project Settings > Rendering, with the screen's defaults
+//! beside them (Unreal keeps those in `DefaultGameUserSettings.ini`).
+//!
+//! Each change goes to the window's copy of the settings, which saves it
+//! (`project_settings`).
+
+use bevy::prelude::*;
+use bevy_egui::egui;
+use ps2_engine::{
+    project::{ProjectRendering, ProjectScreen, ProjectSettings, COLOR_LEVELS_MAX, RENDER_SCALE_RANGE},
+    settings::{clamp_frame_rate_limit, ScreenSettings, UserSettings, WindowMode, FRAME_RATE_LIMIT_RANGE, RESOLUTION_RANGE},
+};
+
+use crate::{
+    asset_picker::{dropdown_button, dropdown_menu},
+    number_field,
+    project_settings::{is_asked_row, rows, setting},
+    theme,
+};
+
+/// The window modes in their list, with the words shown.
+pub const WINDOW_MODES: [(WindowMode, &str); 3] =
+    [(WindowMode::Windowed, "Windowed"), (WindowMode::Borderless, "Borderless"), (WindowMode::Fullscreen, "Full Screen")];
+
+fn window_mode_name(mode: WindowMode) -> &'static str {
+    WINDOW_MODES.iter().find(|(m, _)| *m == mode).map_or("Windowed", |(_, name)| name)
+}
+
+/// Width of the Window Mode dropdown.
+const DROPDOWN_WIDTH: f32 = 150.0;
+
+/// Where a texture or model switch counts from.
+const FROM_NOW_ON: &str =
+    "Counts for textures and models loaded after the change; restart the editor to see it on all of them.";
+
+/// While editing, the editor's screen settings follow the project's Screen
+/// rows and Render Scale: Preview Game Resolution, Play and the frame rate
+/// limit use them at once (the editor's are the project's, never a player's
+/// file). A change made while playing counts after Stop, which first puts the
+/// settings from before Play back.
+pub fn follow_project_screen(project: Res<ProjectSettings>, mut settings: ResMut<UserSettings>) {
+    if *settings.defaults() != ScreenSettings::from_project(&project) {
+        *settings = UserSettings::for_editor(&project);
+    }
+}
+
+/// The Rendering page: Screen, Textures and Models, New Levels.
+pub fn rendering_page(ui: &mut egui::Ui, rendering: &mut ProjectRendering, screen: &mut ProjectScreen) {
+    let (default_screen, default) = (ProjectScreen::default(), ProjectRendering::default());
+    theme::section(ui, "Screen", |ui| {
+        ui.label(egui::RichText::new("What a player starts with, until they choose otherwise in the game's options.").small().color(theme::TEXT_DIM));
+        ui.add_space(2.0);
+        rows(ui, "project screen", |ui| {
+            setting(
+                ui,
+                "Resolution",
+                "Width and height in pixels: a window's inside, or the monitor's mode in Full Screen. \
+                 Borderless uses the monitor's own.",
+                &mut screen.resolution,
+                &default_screen.resolution,
+                |ui, (width, height)| {
+                    let range = RESOLUTION_RANGE.0..=RESOLUTION_RANGE.1;
+                    ui.add(number_field::number(ui, width, 1.0, range.clone(), " px").max_decimals(0));
+                    ui.label(egui::RichText::new("x").color(theme::TEXT_DIM));
+                    ui.add(number_field::number(ui, height, 1.0, range, " px").max_decimals(0));
+                },
+            );
+            setting(
+                ui,
+                "Window Mode",
+                "Windowed: a window with a frame. Borderless: the whole monitor at its own resolution. Full \
+                 Screen: the monitor switched to the Resolution, the game alone on it.",
+                &mut screen.window_mode,
+                &default_screen.window_mode,
+                window_mode_list,
+            );
+            setting(
+                ui,
+                "Frame Rate Limit",
+                "Frames a second at most, 5 to 1000; 0 for no limit.",
+                &mut screen.frame_rate_limit,
+                &default_screen.frame_rate_limit,
+                |ui, fps| {
+                    ui.add(number_field::number(ui, fps, 1.0, 0.0..=FRAME_RATE_LIMIT_RANGE.1, " fps").max_decimals(0));
+                    *fps = clamp_frame_rate_limit(*fps);
+                    if *fps == 0.0 {
+                        ui.label(egui::RichText::new("No limit").color(theme::TEXT_DIM));
+                    }
+                },
+            );
+            setting(ui, "VSync", "Wait for the screen between frames, so the picture never tears.", &mut screen.vsync, &default_screen.vsync, |ui, on| {
+                ui.checkbox(on, "");
+            });
+            setting(
+                ui,
+                "Render Scale",
+                "The 3D picture's size as a share of the screen's, 0.1 to 1. 1 draws at the screen's own size; \
+                 less gives the PS2's big pixels, sharp (0.4 at 1080p is about a PS2's 448 lines). Widgets keep \
+                 their size. The editor's viewport draws at its own size: its Options > Preview Game Resolution shows this.",
+                &mut rendering.render_scale,
+                &default.render_scale,
+                |ui, scale| {
+                    ui.add(number_field::slider(ui, scale, RENDER_SCALE_RANGE.0..=RENDER_SCALE_RANGE.1, ""));
+                },
+            );
+        });
+    });
+    theme::section(ui, "Textures and Models", |ui| {
+        rows(ui, "project textures", |ui| {
+            let hint = |what: &str| format!("{what} {FROM_NOW_ON}");
+            setting(
+                ui,
+                "Sharp Textures",
+                &hint("Texture pixels shown as sharp blocks up close instead of blurred: the PS2 look."),
+                &mut rendering.force_nearest_textures,
+                &default.force_nearest_textures,
+                |ui, on| {
+                    ui.checkbox(on, "");
+                },
+            );
+            setting(
+                ui,
+                "Mipmaps",
+                &hint("Smaller copies of each texture for the distance, so fine detail doesn't sparkle."),
+                &mut rendering.mipmaps,
+                &default.mipmaps,
+                |ui, on| {
+                    ui.checkbox(on, "");
+                },
+            );
+            setting(
+                ui,
+                "PS2 Materials",
+                &hint(
+                    "Models' own materials (from Blender) swapped for the engine's, lit per vertex with fog and \
+                     colour levels. Off keeps their standard material, a modern surface to compare with.",
+                ),
+                &mut rendering.convert_gltf_materials,
+                &default.convert_gltf_materials,
+                |ui, on| {
+                    ui.checkbox(on, "");
+                },
+            );
+        });
+    });
+    theme::section(ui, "New Levels", |ui| {
+        ui.label(egui::RichText::new("What a new level starts with; each level then has its own in Level Settings.").small().color(theme::TEXT_DIM));
+        ui.add_space(2.0);
+        rows(ui, "project new levels", |ui| {
+            setting(
+                ui,
+                "Colour Levels",
+                "Levels per colour channel: 31 is the PS2's 16-bit colour, 0 none (full colour).",
+                &mut rendering.new_level_color_levels,
+                &default.new_level_color_levels,
+                |ui, levels| {
+                    ui.add(number_field::slider(ui, levels, 0.0..=COLOR_LEVELS_MAX, "").max_decimals(0));
+                    *levels = levels.round();
+                },
+            );
+            setting(ui, "Dither", "A 4x4 pattern that hides the steps between colour levels.", &mut rendering.new_level_dither, &default.new_level_dither, |ui, on| {
+                ui.checkbox(on, "");
+            });
+        });
+    });
+}
+
+/// Window Mode: a dropdown of the modes, the chosen one's radio button on.
+fn window_mode_list(ui: &mut egui::Ui, mode: &mut WindowMode) {
+    let popup = egui::Id::new("project window mode");
+    if is_asked_row(ui, "Window Mode") {
+        ui.memory_mut(|m| m.open_popup(popup));
+    }
+    let button = dropdown_button(ui, popup, window_mode_name(*mode), theme::TEXT, DROPDOWN_WIDTH);
+    dropdown_menu(ui, popup, &button, |ui| {
+        ui.set_min_width(DROPDOWN_WIDTH);
+        for (each, name) in WINDOW_MODES {
+            if ui.radio(*mode == each, name).clicked() {
+                *mode = each;
+                ui.memory_mut(|m| m.close_popup());
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_editors_screen_settings_follow_the_project_while_editing() {
+        use ps2_engine::EngineMode;
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin).insert_state(EngineMode::Editing);
+        let project = ProjectSettings::default();
+        app.insert_resource(UserSettings::for_editor(&project)).insert_resource(project);
+        app.add_systems(Update, follow_project_screen.run_if(in_state(EngineMode::Editing)));
+        let render_scale = |app: &App| app.world().resource::<UserSettings>().applied().render_scale;
+        app.update();
+        let before = app.world().resource::<UserSettings>().clone();
+
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.render_scale = 0.4;
+        app.update();
+        assert_eq!(render_scale(&app), 0.4, "used at once");
+
+        // Changed while playing: counts after Stop, once the copy from before
+        // Play is back.
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        app.update();
+        app.world_mut().resource_mut::<ProjectSettings>().screen.vsync = false;
+        app.update();
+        assert!(app.world().resource::<UserSettings>().applied().vsync, "not while playing");
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
+        app.insert_resource(before);
+        app.update();
+        let applied = app.world().resource::<UserSettings>().applied().clone();
+        assert!(!applied.vsync && applied.render_scale == 0.4, "{applied:?}");
+    }
+
+    #[test]
+    fn every_window_mode_has_its_line() {
+        for index in 0..3 {
+            let mode = WindowMode::from_index(index).unwrap();
+            assert!(WINDOW_MODES.iter().any(|(m, _)| *m == mode), "{mode:?}");
+        }
+        assert_eq!(window_mode_name(WindowMode::Fullscreen), "Full Screen");
+    }
+
+    /// The page's texts, drawn once in a headless egui.
+    fn page_texts(rendering: &mut ProjectRendering, screen: &mut ProjectScreen) -> Vec<String> {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| rendering_page(ui, rendering, screen));
+            });
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        texts
+    }
+
+    #[test]
+    fn the_page_shows_the_screen_textures_and_new_levels() {
+        let (mut rendering, mut screen) = (ProjectRendering::default(), ProjectScreen { window_mode: WindowMode::Borderless, ..Default::default() });
+        let texts = page_texts(&mut rendering, &mut screen);
+        for row in [
+            "Screen",
+            "Resolution",
+            "Window Mode",
+            "Borderless",
+            "Frame Rate Limit",
+            "No limit",
+            "VSync",
+            "Render Scale",
+            "Textures and Models",
+            "Sharp Textures",
+            "Mipmaps",
+            "PS2 Materials",
+            "New Levels",
+            "Colour Levels",
+            "Dither",
+        ] {
+            assert!(texts.iter().any(|t| t == row), "{row} in {texts:?}");
+        }
+        assert_eq!((rendering, screen.window_mode), (ProjectRendering::default(), WindowMode::Borderless), "drawing changes nothing");
+    }
+}
