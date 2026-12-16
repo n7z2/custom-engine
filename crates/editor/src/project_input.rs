@@ -42,39 +42,68 @@ pub enum Heard {
 }
 
 /// The key box waiting for a key, kept between frames in egui's memory
-/// ([`load`](Self::load), [`store`](Self::store)).
-#[derive(Clone, Debug, Default)]
+/// ([`load`](Self::load), [`store`](Self::store)). Each window has its own
+/// (its `scope`): Project Settings > Input's key boxes, Preferences >
+/// Shortcuts' (`shortcuts`).
+#[derive(Clone, Debug)]
 pub struct KeyCapture {
     /// The box waiting, if one is.
     pub waiting: Option<KeyBox>,
     /// What was pressed this frame, for the box waiting.
     pub heard: Option<Heard>,
     /// The box waiting was drawn this frame (one not drawn stops waiting).
-    drawn: bool,
+    pub(crate) drawn: bool,
     /// A box asked to wait once it's drawn, by its context's and action's names
-    /// (`--project-settings-listen Player/Jump`).
-    asked: Option<(String, String)>,
+    /// (`--project-settings-listen Player/Jump`; for a shortcut, its name).
+    pub(crate) asked: Option<(String, String)>,
     /// The box asked to wait is brought into view.
-    scroll: bool,
+    pub(crate) scroll: bool,
+    /// Whose boxes these are: the start of the ids it keeps in egui's memory.
+    scope: &'static str,
 }
 
-fn capture_id() -> egui::Id {
-    egui::Id::new("project input key capture")
+/// The scope of Project Settings > Input's key boxes.
+pub const PROJECT_INPUT: &str = "project input";
+
+impl Default for KeyCapture {
+    fn default() -> Self {
+        Self::new(PROJECT_INPUT)
+    }
 }
 
-fn asked_id() -> egui::Id {
-    egui::Id::new("project input asked to wait")
+fn asked_id(scope: &str) -> egui::Id {
+    egui::Id::new(format!("{scope} asked to wait"))
 }
 
 impl KeyCapture {
-    /// The box that was waiting, unless the window wasn't drawn for a while
-    /// (closed and opened again: nothing waits).
+    /// Nothing waiting, in `scope`.
+    pub fn new(scope: &'static str) -> Self {
+        Self { waiting: None, heard: None, drawn: false, asked: None, scroll: false, scope }
+    }
+
+    fn capture_id(&self) -> egui::Id {
+        egui::Id::new(format!("{} key capture", self.scope))
+    }
+
+    /// The id of a key box of this scope.
+    pub fn box_id(&self, at: KeyBox) -> egui::Id {
+        egui::Id::new((format!("{} key", self.scope), at.context, at.binding))
+    }
+
+    /// Project Settings > Input's box that was waiting: [`Self::load_in`].
     pub fn load(ctx: &egui::Context) -> Self {
+        Self::load_in(ctx, PROJECT_INPUT)
+    }
+
+    /// The box of `scope` that was waiting, unless the window wasn't drawn for
+    /// a while (closed and opened again: nothing waits).
+    pub fn load_in(ctx: &egui::Context, scope: &'static str) -> Self {
+        let mut capture = Self::new(scope);
         let now = ctx.cumulative_pass_nr();
-        let kept: Option<(KeyBox, u64)> = ctx.data(|d| d.get_temp(capture_id()));
-        let waiting = kept.filter(|(_, pass)| now <= pass + 2).map(|(at, _)| at);
-        let asked = ctx.data(|d| d.get_temp(asked_id()));
-        Self { waiting, heard: None, drawn: false, asked, scroll: false }
+        let kept: Option<(KeyBox, u64)> = ctx.data(|d| d.get_temp(capture.capture_id()));
+        capture.waiting = kept.filter(|(_, pass)| now <= pass + 2).map(|(at, _)| at);
+        capture.asked = ctx.data(|d| d.get_temp(asked_id(scope)));
+        capture
     }
 
     /// Stops the box waiting when the editor's window isn't focused, or when its
@@ -85,7 +114,7 @@ impl KeyCapture {
         let Some(at) = self.waiting else { return };
         if focus_changed || !ctx.input(|i| i.focused) {
             self.waiting = None;
-            ctx.memory_mut(|m| m.surrender_focus(key_box_id(at)));
+            ctx.memory_mut(|m| m.surrender_focus(self.box_id(at)));
         }
     }
 
@@ -94,17 +123,18 @@ impl KeyCapture {
     pub fn store(self, ctx: &egui::Context) {
         let waiting = self.waiting.filter(|_| self.drawn);
         let now = ctx.cumulative_pass_nr(); // not inside `data_mut`, which locks the context
+        let (capture_id, asked_id) = (self.capture_id(), asked_id(self.scope));
         ctx.data_mut(|d| match waiting {
-            Some(at) => d.insert_temp(capture_id(), (at, now)),
-            None => d.remove::<(KeyBox, u64)>(capture_id()),
+            Some(at) => d.insert_temp(capture_id, (at, now)),
+            None => d.remove::<(KeyBox, u64)>(capture_id),
         });
         ctx.data_mut(|d| match self.asked {
-            Some(asked) => d.insert_temp(asked_id(), asked),
-            None => d.remove::<(String, String)>(asked_id()),
+            Some(asked) => d.insert_temp(asked_id, asked),
+            None => d.remove::<(String, String)>(asked_id),
         });
         if waiting.is_some() {
             let screen = ctx.screen_rect();
-            egui::Area::new(egui::Id::new("project input click catcher"))
+            egui::Area::new(egui::Id::new(format!("{} click catcher", self.scope)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(screen.min)
                 .show(ctx, |ui| ui.allocate_rect(screen, egui::Sense::click_and_drag()));
@@ -116,8 +146,13 @@ impl KeyCapture {
 /// in the context Player waits for a key once it's drawn.
 pub fn ask_to_wait(ctx: &egui::Context, place: &str) {
     let (context, action) = place.split_once('/').unwrap_or((place, ""));
-    let asked = (context.trim().to_owned(), action.trim().to_owned());
-    ctx.data_mut(|d| d.insert_temp(asked_id(), asked));
+    ask_to_wait_in(ctx, PROJECT_INPUT, context, action);
+}
+
+/// A box of `scope` named by `first` and `second` waits for a key once it's drawn.
+pub fn ask_to_wait_in(ctx: &egui::Context, scope: &str, first: &str, second: &str) {
+    let asked = (first.trim().to_owned(), second.trim().to_owned());
+    ctx.data_mut(|d| d.insert_temp(asked_id(scope), asked));
 }
 
 /// What a key box waiting would take from what was pressed this frame: Esc
@@ -212,7 +247,7 @@ pub fn action_name_id(context: usize, action: usize) -> egui::Id {
 
 /// The id of the key box of the `binding`th key of the `context`th context.
 pub fn key_box_id(at: KeyBox) -> egui::Id {
-    egui::Id::new(("project input key", at.context, at.binding))
+    KeyCapture::default().box_id(at)
 }
 
 /// Width of a key box.

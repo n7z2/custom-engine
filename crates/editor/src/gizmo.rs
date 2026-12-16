@@ -505,42 +505,38 @@ fn draw_view(gizmos: &mut Gizmos<LightShapes>, global: &GlobalTransform, camera:
     }
 }
 
-/// W / E / R switch gizmo mode (when not flying the camera or typing).
+/// The transform tools' keys (W / E / R, Ctrl+` world or local), and G
+/// hiding the editor's shapes, the person's (Preferences > Shortcuts); not
+/// while flying the camera or typing.
 pub fn gizmo_hotkeys(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     mut contexts: bevy_egui::EguiContexts,
+    preferences: Res<crate::preferences::Preferences>,
     mut settings: ResMut<GizmoSettings>,
     mut state: ResMut<EditorState>,
 ) {
+    use crate::shortcuts::Command;
     if mouse.pressed(MouseButton::Right)
         || contexts.try_ctx_mut().is_none_or(|c| crate::colour_picker::holds_keys(c))
     {
         return;
     }
-    let held = keys.any_pressed([
-        KeyCode::ControlLeft,
-        KeyCode::ControlRight,
-        KeyCode::AltLeft,
-        KeyCode::AltRight,
-    ]);
-    if keys.just_pressed(KeyCode::Backquote) && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+    let pressed = |command| preferences.shortcuts.pressed(command, &keys);
+    if pressed(Command::WorldOrLocal) {
         settings.orientation = match settings.orientation {
             GizmoOrientation::Global => GizmoOrientation::Local,
             _ => GizmoOrientation::Global,
         };
     }
-    if held {
-        return; // Alt+G is the perspective view, Ctrl+… other shortcuts
-    }
-    if keys.just_pressed(KeyCode::KeyG) {
+    if pressed(Command::HideEditorShapes) {
         state.game_view = !state.game_view;
     }
-    if keys.just_pressed(KeyCode::KeyW) {
+    if pressed(Command::MoveTool) {
         settings.kind = GizmoModeKind::Translate;
-    } else if keys.just_pressed(KeyCode::KeyE) {
+    } else if pressed(Command::RotateTool) {
         settings.kind = GizmoModeKind::Rotate;
-    } else if keys.just_pressed(KeyCode::KeyR) {
+    } else if pressed(Command::ScaleTool) {
         settings.kind = GizmoModeKind::Scale;
     }
 }

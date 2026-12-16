@@ -588,7 +588,8 @@ pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
     state.viewport_hovered = false;
 
     world.resource_scope(|world, mut layout: Mut<EditorLayout>| {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)) {
+        // The person's keys (Preferences > Shortcuts), taken from egui so they aren't typed.
+        if crate::shortcuts::take_key(&ctx, crate::shortcuts::Command::AssetTray) {
             layout.content_drawer();
         }
         if let Some(tab) = asked {

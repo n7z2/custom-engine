@@ -59,7 +59,11 @@
 //!   Preferences at that section, `--preferences-search units` types in its
 //!   search box, `--preferences-row "Startup Level"` opens that row's
 //!   dropdown; `--interface-size 150` draws the editor at that size for the
-//!   run (screenshot runs otherwise use the default preferences).
+//!   run (screenshot runs otherwise use the default preferences), `--shortcut
+//!   "Save Level=Ctrl+Shift+S"` gives a command those keys for the run;
+//!   `--preferences shortcuts --preferences-listen "Save Level"` has that
+//!   command's first key box wait for keys, `--preferences-press "Ctrl+D"`
+//!   then gives it those keys as if pressed (another command's: the warning).
 //! * **Viewport:** `--preview-game` turns on Preview Game Resolution and
 //!   `--render-scale 50` Options > Render Scale > Custom, for this run only;
 //!   `--viewport-menu options` (or `render-scale`, with its submenu) shows the
@@ -261,6 +265,8 @@ struct AutoScreenshot {
     preferences: Option<String>,
     preferences_row: Option<String>,
     preferences_search: Option<String>,
+    preferences_listen: Option<String>,
+    preferences_press: Option<String>,
     hover: Option<Vec2>,
 }
 
@@ -304,6 +310,8 @@ impl AutoScreenshot {
             preferences: value_after("--preferences"),
             preferences_row: value_after("--preferences-row"),
             preferences_search: value_after("--preferences-search"),
+            preferences_listen: value_after("--preferences-listen"),
+            preferences_press: value_after("--preferences-press"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -332,12 +340,15 @@ fn screenshot_hotkey(
     mut commands: Commands,
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
+    preferences: Option<Res<crate::preferences::Preferences>>,
     target: Res<Ps2RenderTarget>,
     mut state: ResMut<crate::ui::EditorState>,
 ) {
     let asked = std::mem::take(&mut state.take_screenshot);
     let typing = contexts.try_ctx_mut().is_some_and(|c| c.wants_keyboard_input());
-    if !asked && (!keys.just_pressed(KeyCode::F12) || typing) {
+    // F12, or the person's keys (Preferences > Shortcuts).
+    let keymap = preferences.map(|p| p.shortcuts.clone()).unwrap_or_default();
+    if !asked && (!keymap.pressed(crate::shortcuts::Command::Screenshot, &keys) || typing) {
         return;
     }
     let dir = screenshots_dir();
@@ -457,6 +468,15 @@ fn auto_screenshot(
         }
         if let (Some(text), Some(ctx)) = (&auto.preferences_search, contexts.try_ctx_mut()) {
             crate::preferences::search_for(ctx, text);
+        }
+        if let (Some(name), Some(ctx)) = (&auto.preferences_listen, contexts.try_ctx_mut()) {
+            if crate::shortcuts::Command::named(name).is_none() {
+                warn!("No shortcut called {name}");
+            }
+            crate::shortcuts::ask_to_wait(ctx, name);
+        }
+        if let (Some(keys), Some(ctx)) = (&auto.preferences_press, contexts.try_ctx_mut()) {
+            crate::shortcuts::press(ctx, keys);
         }
         let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
         if auto.asset_tray || browsing {

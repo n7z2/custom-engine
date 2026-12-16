@@ -275,6 +275,9 @@ mod tests {
         app.update();
         spawn_object(app.world_mut(), &LevelObjectData::new("Lamp", Transform::IDENTITY, ObjectKind::Empty));
         app.update();
+        // The change noted now, so an hour later a timed copy would be due if it were on.
+        keep(app.world_mut(), false);
+        assert!(!file.exists(), "nothing kept at once");
         // Long after the change: no timed copy.
         app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(3600));
         keep(app.world_mut(), false);

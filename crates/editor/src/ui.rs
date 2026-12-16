@@ -324,10 +324,11 @@ pub fn ui_menu_bar(
     mut volumes: ResMut<SoundVolumes>,
     project: Option<Res<ProjectSettings>>,
     classes: Res<ActorRegistry>,
-    (mut layout, mut forced_menu, mut forced_tool): (
+    (mut layout, mut forced_menu, mut forced_tool, preferences): (
         ResMut<EditorLayout>,
         Local<Option<Option<Menu>>>,
         Local<Option<Option<Tool>>>,
+        Res<crate::preferences::Preferences>,
     ),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
@@ -338,7 +339,7 @@ pub fn ui_menu_bar(
     // The top bar (`toolbar`): the menus (`menu`) on its left, the buttons in
     // the middle and on the right. `--top-bar-menu <name>` opens one of its
     // dropdowns, for screenshots.
-    let now = MenuContext::new(playing, &state, &history);
+    let now = MenuContext::new(playing, &state, &history, &preferences.shortcuts);
     let mut clicked = None;
     let mut buttons = Vec::new();
     let mut bar_id = None;

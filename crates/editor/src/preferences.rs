@@ -17,22 +17,30 @@
 //!   right before playing is kept either way (crash recovery, apart in Unreal too).
 //! - **Startup:** the level the editor opens: the last one opened, or the
 //!   project's Editor Start Level (Unreal: Loading & Saving's level at startup).
+//! - **Shortcuts:** the keys of every editor command, each changeable, searched
+//!   (Unreal: Keyboard Shortcuts; the page is `shortcuts`'s).
 //!
 //! A change counts at once and is written at once; while something is dragged
 //! (a slider), once it's let go of. The camera speed was kept in
 //! `viewport.ron` before: read from there once, when there's no
-//! `Preferences.ron` yet. Keyboard shortcuts come in a later part.
+//! `Preferences.ron` yet.
 
 use std::path::{Path, PathBuf};
 
-use bevy::{ecs::system::InMut, prelude::*, window::PrimaryWindow};
+use bevy::{
+    ecs::system::InMut,
+    prelude::*,
+    window::{PrimaryWindow, WindowFocused},
+};
 use bevy_egui::{egui, EguiContextSettings, EguiContexts};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     asset_picker::{dropdown_button, dropdown_menu},
     number_field,
+    project_input::KeyCapture,
     project_settings::{is_asked_row, rows, setting, when_to_save},
+    shortcuts::{self, Command, Keymap},
     theme::{self, icons},
     viewport::CAMERA_SPEEDS,
 };
@@ -60,6 +68,9 @@ pub struct Preferences {
     pub autosave: AutosavePreferences,
     /// The level the editor opens when it starts (a `--level` file first).
     pub startup_level: StartupLevel,
+    /// The keys the person set for the editor's commands (only those that
+    /// differ from the editor's own).
+    pub shortcuts: Keymap,
 }
 
 /// How the editor's panels look (Unreal: Appearance).
@@ -233,16 +244,24 @@ impl Preferences {
     }
 
     /// The person's preferences; in a screenshot run the defaults (with
-    /// `--interface-size 150`, that size), which aren't kept.
+    /// `--interface-size 150`, that size; with `--shortcut "Save Level=Ctrl+Shift+S"`,
+    /// those keys), which aren't kept.
     pub fn load() -> Self {
         if crate::layout::is_screenshot_run() {
             let mut preferences = Self::default();
             let args = crate::screenshot::args();
-            let size = args.iter().position(|a| a == "--interface-size").and_then(|i| args.get(i + 1));
-            if let Some(size) = size {
+            let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+            if let Some(size) = after("--interface-size") {
                 match size.trim_end_matches('%').trim().parse() {
                     Ok(size) => preferences.interface.size = size,
                     Err(_) => warn!("--interface-size {size}: expected a percentage, 50 to 200"),
+                }
+            }
+            if let Some(set) = after("--shortcut") {
+                let (name, keys) = set.split_once('=').unwrap_or((set, ""));
+                match (Command::named(name), shortcuts::Chord::parse(keys)) {
+                    (Some(command), Some(chord)) => preferences.shortcuts.set(command, vec![chord]),
+                    _ => warn!("--shortcut {set}: expected a command and keys, \"Save Level=Ctrl+Shift+S\""),
                 }
             }
             return preferences;
@@ -294,6 +313,10 @@ pub fn apply_interface(
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else { return };
     number_field::set_show_units(ctx, preferences.interface.show_units);
+    // The person's keys, for the menus and panels drawn with egui.
+    if preferences.is_changed() || !shortcuts::is_shared(ctx) {
+        shortcuts::share(ctx, &preferences.shortcuts);
+    }
     if ctx.dragged_id().is_some() {
         return;
     }
@@ -311,17 +334,19 @@ pub fn apply_interface(
 pub enum Section {
     #[default]
     Interface,
+    Shortcuts,
     CameraAndMouse,
     Autosave,
     Startup,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [Self::Interface, Self::CameraAndMouse, Self::Autosave, Self::Startup];
+    pub const ALL: [Self; 5] = [Self::Interface, Self::Shortcuts, Self::CameraAndMouse, Self::Autosave, Self::Startup];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Interface => "Interface",
+            Self::Shortcuts => "Shortcuts",
             Self::CameraAndMouse => "Camera and Mouse",
             Self::Autosave => "Autosave",
             Self::Startup => "Startup",
@@ -331,6 +356,7 @@ impl Section {
     fn icon(self) -> &'static str {
         match self {
             Self::Interface => icons::TEXT_AA,
+            Self::Shortcuts => icons::KEYBOARD,
             Self::CameraAndMouse => icons::MOUSE,
             Self::Autosave => icons::CLOCK_COUNTER_CLOCKWISE,
             Self::Startup => icons::ROCKET_LAUNCH,
@@ -341,6 +367,7 @@ impl Section {
     fn about(self) -> &'static str {
         match self {
             Self::Interface => "How big the editor is drawn, and what number boxes show.",
+            Self::Shortcuts => "The keys that run the editor's commands. Click a box and press the keys; Esc keeps the old ones.",
             Self::CameraAndMouse => "How the viewport camera flies (right mouse button held) and turns with the mouse.",
             Self::Autosave => "A copy of unsaved work, kept in case the editor closes without saving and offered when it opens again.",
             Self::Startup => "Which level the editor opens when it starts.",
@@ -351,6 +378,7 @@ impl Section {
     fn rows(self) -> &'static [&'static str] {
         match self {
             Self::Interface => &["Size", "Interface Size", "Numbers", "Show Units"],
+            Self::Shortcuts => &["Reset All Shortcuts", "Level", "Edit", "Viewport", "Views", "View Modes", "Flying", "Windows", "Build", "Play"],
             Self::CameraAndMouse => &["Viewport Camera", "Camera Speed", "Speed Multiplier", "Mouse", "Mouse Sensitivity", "Invert Looking Up and Down"],
             Self::Autosave => &["Unsaved Work", "Autosave", "Every"],
             Self::Startup => &["Level", "Startup Level", "Last Level Opened", "Editor Start Level"],
@@ -358,10 +386,17 @@ impl Section {
     }
 
     /// Whether the search box's `search` finds it: each of its words in the
-    /// section's title, what it's for, or a row's name, any case.
-    pub fn matches(self, search: &str) -> bool {
-        let mut words = vec![self.title(), self.about()];
-        words.extend(self.rows());
+    /// section's title, what it's for, or a row's name, any case (Shortcuts:
+    /// a command's name or the keys `keymap` gives it).
+    pub fn matches(self, search: &str, keymap: &Keymap) -> bool {
+        let mut words: Vec<String> = [self.title(), self.about()].into_iter().chain(self.rows().iter().copied()).map(str::to_owned).collect();
+        if self == Self::Shortcuts {
+            for command in Command::all() {
+                words.push(command.name().to_owned());
+                words.extend(keymap.chords(command).iter().map(|c| c.text()));
+            }
+        }
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
         crate::project_settings::has_every_word(&words, search)
     }
 
@@ -394,11 +429,11 @@ pub fn search_for(ctx: &egui::Context, text: &str) {
 
 /// The section to show while `search` is typed: `chosen` if the search finds
 /// it, else the first it finds; none if it finds none.
-fn shown_section(chosen: Section, search: &str) -> Option<Section> {
-    if chosen.matches(search) {
+fn shown_section(chosen: Section, search: &str, keymap: &Keymap) -> Option<Section> {
+    if chosen.matches(search, keymap) {
         return Some(chosen);
     }
-    Section::ALL.into_iter().find(|s| s.matches(search))
+    Section::ALL.into_iter().find(|s| s.matches(search, keymap))
 }
 
 /// Width of the list of sections.
@@ -407,26 +442,42 @@ const LIST_WIDTH: f32 = 180.0;
 const DROPDOWN_WIDTH: f32 = 170.0;
 
 /// The Preferences tab: the list of sections and the chosen one's rows. What
-/// changes goes to [`Preferences`] at once ([`save_preferences`] writes it).
-pub fn ui_preferences(InMut(ui): InMut<egui::Ui>, mut preferences: ResMut<Preferences>) {
+/// changes goes to [`Preferences`] at once ([`save_preferences`] writes it). A
+/// key box of Shortcuts that waits takes the keys pressed this frame, and stops
+/// waiting when the editor's window loses or gets back the focus.
+pub fn ui_preferences(
+    InMut(ui): InMut<egui::Ui>,
+    mut preferences: ResMut<Preferences>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    mut window_focus: EventReader<WindowFocused>,
+) {
     let ctx = ui.ctx().clone();
     let mut section: Section = ctx.data(|d| d.get_temp(chosen_id())).unwrap_or_default();
     let mut edited = preferences.clone();
+    let mut capture = KeyCapture::load_in(&ctx, shortcuts::SCOPE);
+    capture.follow_focus(&ctx, window_focus.read().count() > 0);
+    if capture.waiting.is_some() {
+        // `--preferences-press "Ctrl+D"` first, as if pressed.
+        let given = shortcuts::take_pressed(&ctx).map(crate::project_input::Heard::Key);
+        capture.heard = given.or_else(|| keys.zip(buttons).and_then(|(keys, buttons)| shortcuts::heard(&keys, &buttons)));
+    }
     egui::SidePanel::left("preferences list")
         .resizable(false)
         .exact_width(LIST_WIDTH)
         .frame(egui::Frame::NONE.inner_margin(egui::Margin { right: 8, ..default() }))
-        .show_inside(ui, |ui| section_list(ui, &mut section));
+        .show_inside(ui, |ui| section_list(ui, &mut section, &edited.shortcuts));
     let search: String = ctx.data(|d| d.get_temp(search_id())).unwrap_or_default();
     egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 10, ..default() })).show_inside(ui, |ui| {
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match shown_section(section, &search) {
-            Some(section) => page(ui, section, &mut edited),
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match shown_section(section, &search, &edited.shortcuts) {
+            Some(section) => page(ui, section, &mut edited, &mut capture, &search),
             None => {
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(format!("No preferences match \"{}\".", search.trim())).color(theme::TEXT_DIM));
             }
         });
     });
+    capture.store(&ctx);
     show_section(&ctx, section);
     if edited != *preferences {
         *preferences = edited;
@@ -435,17 +486,17 @@ pub fn ui_preferences(InMut(ui): InMut<egui::Ui>, mut preferences: ResMut<Prefer
 
 /// The list on the left: a search box, then the sections it finds under the
 /// EDITOR heading, the one shown lit.
-fn section_list(ui: &mut egui::Ui, section: &mut Section) {
+fn section_list(ui: &mut egui::Ui, section: &mut Section, keymap: &Keymap) {
     ui.add_space(4.0);
     let mut search: String = ui.data(|d| d.get_temp(search_id())).unwrap_or_default();
     theme::search_field(ui, &mut search, "Search", ui.available_width());
     ui.data_mut(|d| d.insert_temp(search_id(), search.clone()));
     ui.add_space(4.0);
     theme::menu_heading(ui, "EDITOR");
-    let shown = shown_section(*section, &search);
+    let shown = shown_section(*section, &search, keymap);
     ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
         ui.spacing_mut().button_padding = egui::vec2(8.0, 5.0);
-        for each in Section::ALL.into_iter().filter(|s| s.matches(&search)) {
+        for each in Section::ALL.into_iter().filter(|s| s.matches(&search, keymap)) {
             let text = egui::RichText::new(format!("{}  {}", each.icon(), each.title()));
             if ui.selectable_label(shown == Some(each), text).clicked() {
                 *section = each;
@@ -457,8 +508,9 @@ fn section_list(ui: &mut egui::Ui, section: &mut Section) {
     });
 }
 
-/// The chosen section: its title, what it's for, where it's saved, its rows.
-fn page(ui: &mut egui::Ui, section: Section, preferences: &mut Preferences) {
+/// The chosen section: its title, what it's for, where it's saved, its rows
+/// (Shortcuts': those `search` finds).
+fn page(ui: &mut egui::Ui, section: Section, preferences: &mut Preferences, capture: &mut KeyCapture, search: &str) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(section.title()).font(theme::bold(16.0)));
     ui.label(egui::RichText::new(section.about()).color(theme::TEXT_DIM));
@@ -469,6 +521,7 @@ fn page(ui: &mut egui::Ui, section: Section, preferences: &mut Preferences) {
     ui.add_space(6.0);
     match section {
         Section::Interface => interface(ui, &mut preferences.interface),
+        Section::Shortcuts => shortcuts::shortcuts_page(ui, &mut preferences.shortcuts, capture, search),
         Section::CameraAndMouse => camera(ui, &mut preferences.camera),
         Section::Autosave => autosave(ui, &mut preferences.autosave),
         Section::Startup => startup(ui, &mut preferences.startup_level),
@@ -666,6 +719,11 @@ mod tests {
             camera: CameraPreferences { speed: 2, speed_scale: 0.5, mouse_sensitivity: 150.0, invert_look: true },
             autosave: AutosavePreferences { on: false, minutes: 10 },
             startup_level: StartupLevel::EditorStartLevel,
+            shortcuts: {
+                let mut keymap = Keymap::default();
+                keymap.set(Command::MoveTool, vec![shortcuts::Chord::key(KeyCode::KeyT)]);
+                keymap
+            },
         };
         let path = std::env::temp_dir().join(format!("ps2_preferences_{}.ron", std::process::id()));
         preferences.save(&path).unwrap();
@@ -720,14 +778,21 @@ mod tests {
         assert_eq!(Section::named("Camera and Mouse"), Some(Section::CameraAndMouse));
         assert_eq!(Section::named(" autosave "), Some(Section::Autosave));
         assert_eq!(Section::named("startup"), Some(Section::Startup));
-        assert_eq!(Section::named("shortcuts"), None);
-        let found = |search: &str| Section::ALL.into_iter().filter(|s| s.matches(search)).collect::<Vec<_>>();
+        assert_eq!(Section::named("shortcuts"), Some(Section::Shortcuts));
+        let keymap = Keymap::default();
+        let found = |search: &str| Section::ALL.into_iter().filter(|s| s.matches(search, &keymap)).collect::<Vec<_>>();
         assert_eq!(found("UNITS"), [Section::Interface]);
         assert_eq!(found("sensitivity"), [Section::CameraAndMouse]);
         assert_eq!(found("level opened"), [Section::Startup]);
         assert_eq!(found(""), Section::ALL);
-        assert_eq!(shown_section(Section::Startup, "units"), Some(Section::Interface));
-        assert_eq!(shown_section(Section::Startup, "teleport"), None);
+        // Shortcuts by a command's name or its keys, the person's.
+        assert_eq!(found("invert selection"), [Section::Shortcuts]);
+        assert_eq!(found("ctrl+i"), [Section::Shortcuts]);
+        let mut changed = Keymap::default();
+        changed.set(Command::MoveTool, vec![shortcuts::Chord::ctrl(KeyCode::KeyM).alt()]);
+        assert!(Section::Shortcuts.matches("ctrl+alt+m", &changed) && !Section::Shortcuts.matches("ctrl+alt+m", &keymap));
+        assert_eq!(shown_section(Section::Startup, "units", &keymap), Some(Section::Interface));
+        assert_eq!(shown_section(Section::Startup, "teleport", &keymap), None);
     }
 
     /// The texts of a section's page, drawn once in a headless egui.
@@ -737,7 +802,7 @@ mod tests {
         let mut texts = Vec::new();
         for _ in 0..2 {
             let output = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| page(ui, section, preferences));
+                egui::CentralPanel::default().show(ctx, |ui| page(ui, section, preferences, &mut KeyCapture::new(shortcuts::SCOPE), ""));
             });
             texts = output
                 .shapes

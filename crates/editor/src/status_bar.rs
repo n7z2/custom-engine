@@ -67,7 +67,8 @@ pub fn draw(ctx: &egui::Context, layout: &mut EditorLayout, now: &MenuContext, b
                 // The Asset Tray button (Unreal's Content Drawer).
                 let open = layout.is_drawer_open();
                 let drawer = egui::RichText::new(format!("{}  Asset Tray", icons::FOLDERS)).size(12.0);
-                let button = theme::toggle(ui, open, drawer, "Open the Asset Tray (Ctrl+Space)");
+                let hint = crate::shortcuts::with_keys(ui.ctx(), "Open the Asset Tray", crate::shortcuts::Command::AssetTray);
+                let button = theme::toggle(ui, open, drawer, &hint);
                 layout.set_drawer_button(button.rect);
                 if button.clicked() {
                     layout.content_drawer();

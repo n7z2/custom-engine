@@ -711,6 +711,11 @@ fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<Conte
     ui.set_min_width(260.0);
     let own = || path.to_owned();
     let removable = !path.is_empty() && !FIXED.contains(&path);
+    // The person's keys (Preferences > Shortcuts).
+    let keymap = crate::shortcuts::keymap(ui.ctx());
+    let keys = |command| keymap.text(crate::shortcuts::Command::Menu(command));
+    use crate::menu::MenuCommand;
+    let (rename_keys, duplicate_keys, delete_keys) = (keys(MenuCommand::Rename), keys(MenuCommand::Duplicate), keys(MenuCommand::Delete));
     if let Some(kind) = kind {
         // What this kind of asset does, then Unreal's sections.
         if kind == ContentKind::Sound || kind.can_place() {
@@ -739,13 +744,13 @@ fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<Conte
                 action = Some(then);
             }
         }
-        if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", movable) {
+        if entry(ui, icons::PENCIL_SIMPLE, "Rename", &rename_keys, movable) {
             content.naming = Some((Some(own()), file_name(path).to_owned()));
         }
-        if entry(ui, icons::COPY, "Duplicate", "Ctrl+D", true) {
+        if entry(ui, icons::COPY, "Duplicate", &duplicate_keys, true) {
             action = Some(Action::Duplicate(own()));
         }
-        if entry(ui, icons::TRASH, "Delete", "Delete", true) {
+        if entry(ui, icons::TRASH, "Delete", &delete_keys, true) {
             action = Some(Action::Delete(own()));
         }
         heading(ui, "ON DISK");
@@ -767,10 +772,10 @@ fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<Conte
         }
         entry(ui, icons::DOWNLOAD_SIMPLE, "Import here...", "", false);
         if removable {
-            if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", movable) {
+            if entry(ui, icons::PENCIL_SIMPLE, "Rename", &rename_keys, movable) {
                 content.naming = Some((Some(own()), file_name(path).to_owned()));
             }
-            if entry(ui, icons::TRASH, "Delete", "Delete", true) {
+            if entry(ui, icons::TRASH, "Delete", &delete_keys, true) {
                 action = Some(Action::Delete(own()));
             }
         }
@@ -1195,15 +1200,17 @@ fn focus_and_keys(ui: &egui::Ui, content: &mut Content, area: egui::Rect, editin
         return None;
     }
     let path = content.selected.clone()?;
-    let key = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-    if key(egui::Modifiers::NONE, egui::Key::Delete) {
+    // The person's keys for Delete, Duplicate and Rename (Preferences > Shortcuts).
+    let keymap = crate::shortcuts::keymap(ctx);
+    let key = |command| keymap.consume(crate::shortcuts::Command::Menu(command), ctx);
+    if key(crate::menu::MenuCommand::Delete) {
         return Some(Action::Delete(path));
     }
     let is_file = content.files.iter().any(|f| f.path == path);
-    if key(egui::Modifiers::COMMAND, egui::Key::D) && is_file {
+    if key(crate::menu::MenuCommand::Duplicate) && is_file {
         return Some(Action::Duplicate(path));
     }
-    if key(egui::Modifiers::NONE, egui::Key::F2) && !is_fixed(&path) {
+    if key(crate::menu::MenuCommand::Rename) && !is_fixed(&path) {
         content.naming = Some((Some(path.clone()), file_name(&path).to_owned()));
     }
     None

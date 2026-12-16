@@ -17,6 +17,7 @@ use ps2_engine::{
 use crate::{
     menu::{self, MenuCommand, MenuContext},
     preferences::Preferences,
+    shortcuts::{Command, Fly},
     ui::EditorState,
     viewport::{ViewportSettings, ORTHO_BACK},
 };
@@ -90,27 +91,11 @@ pub fn editor_fly_camera(
         cam.pitch = (cam.pitch - turn.y).clamp(-1.54, 1.54);
         transform.rotation = Quat::from_euler(EulerRot::YXZ, cam.yaw, cam.pitch, 0.0);
 
-        let mut dir = Vec3::ZERO;
+        // The person's keys (Preferences > Shortcuts > Flying), held.
         let (f, r) = (*transform.forward(), *transform.right());
-        if keys.pressed(KeyCode::KeyW) {
-            dir += f;
-        }
-        if keys.pressed(KeyCode::KeyS) {
-            dir -= f;
-        }
-        if keys.pressed(KeyCode::KeyD) {
-            dir += r;
-        }
-        if keys.pressed(KeyCode::KeyA) {
-            dir -= r;
-        }
-        if keys.pressed(KeyCode::KeyE) {
-            dir += Vec3::Y;
-        }
-        if keys.pressed(KeyCode::KeyQ) {
-            dir -= Vec3::Y;
-        }
-        let boost = if keys.pressed(KeyCode::ShiftLeft) { 3.0 } else { 1.0 };
+        let ways = [(Fly::Forward, f), (Fly::Back, -f), (Fly::Right, r), (Fly::Left, -r), (Fly::Up, Vec3::Y), (Fly::Down, Vec3::NEG_Y)];
+        let dir: Vec3 = ways.into_iter().filter(|(way, _)| preferences.shortcuts.held(Command::Fly(*way), &keys)).map(|(_, dir)| dir).sum();
+        let boost = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { 3.0 } else { 1.0 };
         transform.translation += dir.normalize_or_zero() * preferences.camera.fly_speed() * boost * time.delta_secs();
     }
 
@@ -121,10 +106,13 @@ pub fn editor_fly_camera(
     }
 }
 
-/// F = focus. (The keys of menu lines, as Delete or Ctrl+D, are `menu::menu_shortcuts`.)
+/// F = focus, the person's key (Preferences > Shortcuts). (The keys of menu
+/// lines, as Delete or Ctrl+D, are `menu::menu_shortcuts`.)
 pub fn editor_shortcuts(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    preferences: Res<Preferences>,
     state: Res<EditorState>,
     targets: Query<&GlobalTransform, Without<EditorCamera>>,
     mut cameras: Query<(&mut Transform, &mut EditorCamera)>,
@@ -133,6 +121,9 @@ pub fn editor_shortcuts(
     if contexts.try_ctx_mut().is_none_or(|c| crate::colour_picker::holds_keys(c)) {
         return;
     }
+    if mouse.pressed(MouseButton::Right) {
+        return; // flying: the keys are the camera's (Preferences > Shortcuts > Flying)
+    }
     if state.leaving.is_some() || state.content.has_keys() {
         return; // the question about saving is open, or the keys are the Content Browser's
     }
@@ -140,8 +131,7 @@ pub fn editor_shortcuts(
     if selected.is_empty() {
         return;
     }
-    let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
-    if keys.just_pressed(KeyCode::KeyF) && !alt {
+    if preferences.shortcuts.pressed(Command::FocusSelected, &keys) {
         let places: Vec<Vec3> =
             selected.iter().filter_map(|e| Some(targets.get(*e).ok()?.translation())).collect();
         if let (false, Ok((mut transform, mut cam))) = (places.is_empty(), cameras.single_mut()) {
@@ -166,9 +156,10 @@ pub fn editor_shortcuts(
 ///   the Esc that ends typing in a text box (the box's alone, as Slate gives it
 ///   the key), nor one that closes a menu or ends typing in an editor field: the
 ///   key is the toolbar's Stop's ([`MenuCommand::Stop`]), by the menus' rules.
-/// - Shift+F1 frees the mouse to use the editor's panels, the game's input
-///   mode left as it is; a click in the viewport takes it back (Unreal: Shift+F1,
-///   "show mouse cursor", during Play In Editor).
+/// - Shift+F1 (Preferences > Shortcuts' Free the Mouse) frees the mouse to use
+///   the editor's panels, the game's input mode left as it is; a click in the
+///   viewport takes it back (Unreal: Shift+F1, "show mouse cursor", during Play
+///   In Editor).
 /// - While the mouse is free, a click on the editor's panels is the editor's,
 ///   not the game's (Slate gives it to the panel, never to the game's viewport).
 pub fn play_in_editor_keys(app: &mut App) {
@@ -188,8 +179,10 @@ pub fn play_in_editor_keys(app: &mut App) {
 fn editor_keys_in_play(world: &mut World, mut freed_by_editor: Local<bool>) {
     let Some(state) = world.get_resource::<EditorState>() else { return };
     let (typing, menu_open, over_viewport) = (state.typing, state.menu_open, state.viewport_hovered);
+    let keymap = world.get_resource::<Preferences>().map(|p| p.shortcuts.clone()).unwrap_or_default();
     let Some(keys) = world.get_resource::<ButtonInput<KeyCode>>() else { return };
-    let now = MenuContext { playing: true, menu_open, ..default() };
+    let free_mouse = keymap.chords(Command::FreeMouse).into_iter().find(|c| c.pressed(keys));
+    let now = MenuContext { playing: true, menu_open, keymap, ..default() };
     if !typing && menu::shortcut_command(keys, &now) == Some(MenuCommand::Stop) {
         // Let go of for the game, so it's never seen; Play stops before the
         // game's next frame.
@@ -197,10 +190,9 @@ fn editor_keys_in_play(world: &mut World, mut freed_by_editor: Local<bool>) {
         menu::run(world, MenuCommand::Stop);
         return;
     }
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    if shift && keys.just_pressed(KeyCode::F1) && is_mouse_captured(world) {
+    if let Some(chord) = free_mouse.filter(|_| is_mouse_captured(world)) {
         if let Some(mut keys) = world.get_resource_mut::<ButtonInput<KeyCode>>() {
-            keys.reset(KeyCode::F1);
+            keys.reset(chord.key);
         }
         set_mouse_captured(world, false);
         *freed_by_editor = true;

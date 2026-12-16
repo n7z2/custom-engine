@@ -1245,9 +1245,9 @@ What there is: Play and Stop; the level goes back as it was on Stop.
       start level, default game mode, input actions and their keys ([Game
       code](GAME_CODE.md) 4), collision channels and presets, physics, rendering
       (resolution, colour levels, PS2 switches), sound groups, how the game is built
-- [ ] Editor Preferences window: keyboard shortcuts (all changeable, searched),
+- [x] Editor Preferences window: keyboard shortcuts (all changeable, searched),
       camera speed and mouse, autosave, interface size, units shown
-- [ ] Saved as files: project settings with the game, preferences per person
+- [x] Saved as files: project settings with the game, preferences per person
 
 ### Roadmap item 22 in parts (planned 2026-12-15)
 Unreal's Project Settings (Edit > Project Settings: a list of sections, each a
@@ -1324,7 +1324,7 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
         those whose title, description or rows have the words typed;
         `--project-settings-search`. Game code setting a group's volume (an
         options menu's sliders) waits ([Sound](SOUND.md) 1)
-- [ ] **Part 4: Preferences** (Unreal: Editor Preferences), per person in
+- [x] **Part 4: Preferences** (Unreal: Editor Preferences), per person in
       `.editor/`: keyboard shortcuts (all changeable, searched), camera speed
       and mouse, autosave (how often, on or off), interface size, units shown,
       and Load Level at Startup (the last level, as now, or the project's
@@ -1342,11 +1342,15 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
         Editor Start Level, the other when that one isn't there);
         `--preferences`, `--preferences-search`, `--preferences-row`,
         `--interface-size` for screenshots
-  - [ ] **4b: keyboard shortcuts**, a section of Preferences: every editor
+  - [x] **4b: keyboard shortcuts**, a section of Preferences: every editor
         shortcut (menu.rs, ui.rs, viewport.rs, gizmo, camera) in one table
         instead of hard-coded keys, each changeable with Project Settings >
         Input's key box (`project_input::KeyCapture`), searched, kept in
-        `Preferences.ron`; the menus and tooltips show the keys a person set
+        `Preferences.ron`; the menus and tooltips show the keys a person set.
+        Done: `shortcuts.rs` (`Command`, `Keymap::chords`), a **Shortcuts**
+        page (two key boxes per command, a warning with Use Here / Cancel,
+        Reset All Shortcuts); fixed: Esc giving up, Enter, the mouse's
+        modifiers, Shift flying faster
 
 ## 11. Logs, console and performance
 - [ ] Output Log tab: every message with time and source, filters by level and
@@ -1393,6 +1397,9 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
 ## Later
 Extras left out by rule 15 (Unreal-like, core first), one line each, built when
 a game needs them:
+- [ ] Preferences > Shortcuts: import and export, named sets of keys, a
+      description per command, Esc as a key (the box gives up on Esc; the
+      reset arrow brings it back) (left out of roadmap item 22 part 4b)
 - [ ] Details' settings dropdown, its other entries: Show All Advanced, Show
       Hidden Properties while Playing, Collapse All Categories, Expand All
       Categories (left out of roadmap item 19 part 9a)

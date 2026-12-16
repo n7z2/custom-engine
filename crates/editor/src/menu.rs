@@ -4,9 +4,10 @@
 //! Unreal has and we don't yet: [EDITOR.md](../../../docs/roadmap/EDITOR.md) 1).
 //!
 //! Every line runs a [`MenuCommand`], and the shortcut it shows is the one that
-//! runs the same command from the keyboard ([`menu_shortcuts`]), so the two
-//! can't drift apart. The main toolbar's buttons run the same commands
-//! (`toolbar`), as Unreal's menus and toolbars share its UI commands.
+//! runs the same command from the keyboard ([`menu_shortcuts`]): both the
+//! person's keys (Preferences > Shortcuts, `shortcuts`), so the two can't drift
+//! apart. The main toolbar's buttons run the same commands (`toolbar`), as
+//! Unreal's menus and toolbars share its UI commands.
 
 use std::path::PathBuf;
 
@@ -17,7 +18,9 @@ use ps2_engine::{prelude::*, sound::SoundVolumes};
 use crate::{
     history::{EditorHistory, HistoryRequest},
     layout::{window_menu, EditorLayout, EditorTab},
+    preferences::Preferences,
     selection,
+    shortcuts::{Command, Keymap},
     sound_ui::volume_menu,
     theme::{self, icons},
     ui::{level_files, open_save_as, save_level, EditorState, Leave, Leaving},
@@ -95,60 +98,6 @@ pub enum MenuCommand {
     ProjectSettings,
     /// Edit > Preferences: opens the person's own settings for the editor.
     Preferences,
-}
-
-/// A key with its modifiers, e.g. Ctrl+Shift+Z.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Shortcut {
-    pub key: KeyCode,
-    pub ctrl: bool,
-    pub shift: bool,
-    pub alt: bool,
-}
-
-impl Shortcut {
-    pub const fn key(key: KeyCode) -> Self {
-        Self { key, ctrl: false, shift: false, alt: false }
-    }
-
-    pub const fn ctrl(key: KeyCode) -> Self {
-        Self { ctrl: true, ..Self::key(key) }
-    }
-
-    pub const fn shift(self) -> Self {
-        Self { shift: true, ..self }
-    }
-
-    pub const fn alt(self) -> Self {
-        Self { alt: true, ..self }
-    }
-
-    /// As Unreal writes it: "Ctrl+Alt+S", "Delete", "Esc".
-    pub fn text(self) -> String {
-        let key = match self.key {
-            KeyCode::Escape => "Esc".to_owned(),
-            KeyCode::Semicolon => ";".to_owned(),
-            key => format!("{key:?}").trim_start_matches("Key").to_owned(),
-        };
-        let mut text = String::new();
-        for (held, name) in [(self.ctrl, "Ctrl+"), (self.shift, "Shift+"), (self.alt, "Alt+")] {
-            if held {
-                text.push_str(name);
-            }
-        }
-        text + &key
-    }
-
-    /// Its key went down this frame with exactly its modifiers held (so H isn't
-    /// Ctrl+H, nor Alt+H, which is the front view; AltGr, which winit gives as the
-    /// right Alt alone on Windows, + S isn't Ctrl+Alt+S).
-    pub fn pressed(self, keys: &ButtonInput<KeyCode>) -> bool {
-        let held = |l, r| keys.any_pressed([l, r]);
-        keys.just_pressed(self.key)
-            && held(KeyCode::ControlLeft, KeyCode::ControlRight) == self.ctrl
-            && held(KeyCode::ShiftLeft, KeyCode::ShiftRight) == self.shift
-            && held(KeyCode::AltLeft, KeyCode::AltRight) == self.alt
-    }
 }
 
 impl MenuCommand {
@@ -229,32 +178,6 @@ impl MenuCommand {
         }
     }
 
-    /// The keys that run it, Unreal's; the first is shown in the menu.
-    pub fn shortcuts(self) -> Vec<Shortcut> {
-        use KeyCode::*;
-        match self {
-            Self::NewLevel(Template::Empty) => vec![Shortcut::ctrl(KeyN)],
-            Self::SaveLevel => vec![Shortcut::ctrl(KeyS)],
-            Self::SaveLevelAs => vec![Shortcut::ctrl(KeyS).alt()],
-            Self::Undo => vec![Shortcut::ctrl(KeyZ)],
-            Self::Redo => vec![Shortcut::ctrl(KeyY), Shortcut::ctrl(KeyZ).shift()],
-            Self::Duplicate => vec![Shortcut::ctrl(KeyD)],
-            Self::Delete => vec![Shortcut::key(Delete)],
-            Self::BakeLighting => vec![Shortcut::ctrl(Semicolon).shift()],
-            Self::SelectAll => vec![Shortcut::ctrl(KeyA)],
-            Self::DeselectAll => vec![Shortcut::key(Escape)],
-            Self::InvertSelection => vec![Shortcut::ctrl(KeyI)],
-            Self::Rename => vec![Shortcut::key(F2)],
-            Self::HideSelected => vec![Shortcut::key(KeyH)],
-            Self::ShowAll => vec![Shortcut::ctrl(KeyH)],
-            Self::DropToFloor => vec![Shortcut::key(End)],
-            Self::Play => vec![Shortcut::key(KeyP).alt()],
-            // While playing only, so not Unselect All's.
-            Self::Stop => vec![Shortcut::key(Escape)],
-            Self::NewLevel(Template::Demo) | Self::Exit | Self::ProjectSettings | Self::Preferences => vec![],
-        }
-    }
-
     /// Works on the selection or what can be selected (the Content Browser's
     /// selection has its own keys).
     pub fn acts_on_selection(self) -> bool {
@@ -265,15 +188,15 @@ impl MenuCommand {
         )
     }
 
-    /// The shortcut as the menu shows it, or "".
-    pub fn shortcut_text(self) -> String {
-        self.shortcuts().first().map(|s| s.text()).unwrap_or_default()
+    /// Its shortcut as the menu shows it (the person's, Preferences > Shortcuts), or "".
+    pub fn shortcut_text(self, keymap: &Keymap) -> String {
+        keymap.text(Command::Menu(self))
     }
 
     /// A toolbar button's tooltip, as Unreal's: its name and shortcut, e.g.
     /// "Save Level (Ctrl+S)"; if it can't run now, why.
     pub fn tooltip(self, now: &MenuContext) -> String {
-        let keys = self.shortcut_text();
+        let keys = self.shortcut_text(&now.keymap);
         let name = if keys.is_empty() { self.label().to_owned() } else { format!("{} ({keys})", self.label()) };
         match self.why_not(now) {
             Some(why) => format!("{name}\n{why}"),
@@ -324,11 +247,17 @@ pub struct MenuContext {
     pub picking_colour: bool,
     /// ...and has changed the colour: nothing to redo after that change.
     pub colour_changed: bool,
+    /// The person's keys (Preferences > Shortcuts).
+    pub keymap: Keymap,
+    /// The viewport camera flies (right mouse button held): the keys are its
+    /// (Preferences > Shortcuts > Flying), as in Unreal's viewport.
+    pub flying: bool,
 }
 
 impl MenuContext {
-    pub fn new(playing: bool, state: &EditorState, history: &EditorHistory) -> Self {
+    pub fn new(playing: bool, state: &EditorState, history: &EditorHistory, keymap: &Keymap) -> Self {
         Self {
+            keymap: keymap.clone(),
             playing,
             selected: state.selected.all().len(),
             undo: history.next_label(HistoryRequest::Undo).map(str::to_owned),
@@ -338,6 +267,7 @@ impl MenuContext {
             picking: state.eyedropper_on || state.colour_picker.escape,
             picking_colour: state.colour_picker.open,
             colour_changed: state.colour_picker.changed,
+            flying: false,
         }
     }
 }
@@ -436,7 +366,7 @@ pub fn commands_in(entries: &[Entry]) -> Vec<MenuCommand> {
 /// commands share a key only if they never run at the same time (Esc: Unselect
 /// All while editing, Stop while playing).
 pub fn shortcut_command(keys: &ButtonInput<KeyCode>, now: &MenuContext) -> Option<MenuCommand> {
-    if now.menu_open {
+    if now.menu_open || now.flying {
         return None;
     }
     // Esc ends the eyedropper, as Unreal's actor picker mode, not Unselect All.
@@ -447,7 +377,7 @@ pub fn shortcut_command(keys: &ButtonInput<KeyCode>, now: &MenuContext) -> Optio
         .into_iter()
         .filter(|c| c.why_not(now).is_none())
         .filter(|c| !(now.content_keys && c.acts_on_selection()))
-        .find(|c| c.shortcuts().iter().any(|s| s.pressed(keys)))
+        .find(|c| now.keymap.pressed(Command::Menu(*c), keys))
 }
 
 /// Opens the dropdown of `button` (drawn in the `Ui` whose id is `parent`) as
@@ -507,7 +437,7 @@ pub fn draw(ui: &mut egui::Ui, entries: &[Entry], now: &MenuContext, parts: &mut
                     None => command.label().to_owned(),
                 };
                 let why_not = command.why_not(now);
-                let keys = command.shortcut_text();
+                let keys = command.shortcut_text(&now.keymap);
                 let line =
                     theme::menu_line(ui, command.icon(), &label, &keys, why_not.is_none(), why_not.unwrap_or(""));
                 if line.clicked() {
@@ -539,25 +469,12 @@ pub fn draw(ui: &mut egui::Ui, entries: &[Entry], now: &MenuContext, parts: &mut
                 parts.volumes.set_if_neq(edited);
             }
             Entry::Controls => {
-                ui.label(CONTROLS);
+                ui.label(crate::shortcuts::controls(&now.keymap));
             }
         }
     }
     clicked
 }
-
-/// Help > Editor Controls.
-const CONTROLS: &str = "Viewport: hold RMB + WASD / Q E to fly, wheel while flying = speed, Shift = fast\n\
-     Wheel: forward and back (top, front… views: zoom)   RMB drag in top, front… views: pan\n\
-     Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale   Ctrl+`: world/local\n\
-     Alt+2 wireframe, Alt+3 unlit, Alt+4 lit, Alt+5 lit wireframe, Alt+6 lighting only, Alt+7 light count\n\
-     Alt+G perspective, Alt+J top, Alt+H front, Alt+K left (Shift: bottom, back, right)\n\
-     Ctrl or Shift+click: several   Drag over the view: everything in the box   Ctrl+A: all   Esc: none\n\
-     H: hide   Ctrl+H: show all hidden   F: focus selected   End: drop to the floor\n\
-     G: hide editor shapes (the grid and the shapes of lights and sounds)   F12: screenshot\n\
-     F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Asset Tray on / off\n\
-     Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save   Ctrl+N: new level\n\
-     Alt+P: play   Play: the game's own keys (its input actions), Esc stop, Shift+F1 free the mouse (click the view to take it back)";
 
 // ---------------------------------------------------------------------------
 // What the commands do
@@ -673,6 +590,8 @@ pub fn menu_shortcuts(
     state: Res<EditorState>,
     history: Res<EditorHistory>,
     mode: Res<State<EngineMode>>,
+    preferences: Res<Preferences>,
+    mouse: Res<ButtonInput<MouseButton>>,
     mut commands: Commands,
 ) {
     if contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input()) {
@@ -681,7 +600,8 @@ pub fn menu_shortcuts(
     if state.leaving.is_some() {
         return; // the question about saving is open
     }
-    let now = MenuContext::new(*mode.get() == EngineMode::Playing, &state, &history);
+    let mut now = MenuContext::new(*mode.get() == EngineMode::Playing, &state, &history, &preferences.shortcuts);
+    now.flying = mouse.pressed(MouseButton::Right);
     let Some(command) = shortcut_command(&keys, &now) else { return };
     // Undo waits while something is being dragged, so a whole drag is one step.
     // (With the colour picker open, it ends the pick first: `run`.)
@@ -765,7 +685,8 @@ mod tests {
     #[test]
     fn shortcuts_are_unreals_and_shown_as_it_writes_them() {
         use MenuCommand as C;
-        let shown: Vec<(C, String)> = MenuCommand::ALL.into_iter().map(|c| (c, c.shortcut_text())).collect();
+        let keymap = Keymap::default();
+        let shown: Vec<(C, String)> = MenuCommand::ALL.into_iter().map(|c| (c, c.shortcut_text(&keymap))).collect();
         let text = |c| shown.iter().find(|(s, _)| *s == c).unwrap().1.clone();
         assert_eq!(text(C::NewLevel(Template::Empty)), "Ctrl+N");
         assert_eq!(text(C::SaveLevel), "Ctrl+S");
@@ -795,7 +716,7 @@ mod tests {
         };
         for (i, a) in MenuCommand::ALL.iter().enumerate() {
             for b in &MenuCommand::ALL[i + 1..] {
-                let shared = a.shortcuts().iter().any(|s| b.shortcuts().contains(s));
+                let shared = keymap.chords(Command::Menu(*a)).iter().any(|s| keymap.chords(Command::Menu(*b)).contains(s));
                 assert!(!(shared && can_run_together(*a, *b)), "{a:?} and {b:?} share a key");
             }
         }
@@ -807,7 +728,7 @@ mod tests {
         let playing = MenuContext { playing: true, ..now.clone() };
         for command in MenuCommand::ALL {
             let now = if command == MenuCommand::Stop { &playing } else { &now };
-            for shortcut in command.shortcuts() {
+            for shortcut in Keymap::default().chords(Command::Menu(command)) {
                 let mut held = Vec::new();
                 for (on, key) in [(shortcut.ctrl, KeyCode::ControlLeft), (shortcut.shift, KeyCode::ShiftLeft), (shortcut.alt, KeyCode::AltLeft)] {
                     if on {
@@ -830,6 +751,33 @@ mod tests {
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &now), Some(MenuCommand::DeselectAll));
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &playing), Some(MenuCommand::Stop));
         assert_eq!(shortcut_command(&keys(&[KeyCode::AltLeft], KeyCode::KeyP), &playing), None);
+    }
+
+    #[test]
+    fn a_persons_shortcut_runs_its_command_and_shows_in_its_menu_line() {
+        let mut keymap = Keymap::default();
+        let save = Command::Menu(MenuCommand::SaveLevel);
+        keymap.set(save, vec![crate::shortcuts::Chord::ctrl(KeyCode::KeyS).shift()]);
+        let now = MenuContext { keymap: keymap.clone(), ..default() };
+        let ctrl_shift_s = keys(&[KeyCode::ControlLeft, KeyCode::ShiftLeft], KeyCode::KeyS);
+        assert_eq!(shortcut_command(&ctrl_shift_s, &now), Some(MenuCommand::SaveLevel));
+        assert_eq!(shortcut_command(&keys(&[KeyCode::ControlLeft], KeyCode::KeyS), &now), None, "the old keys no longer");
+        assert_eq!(MenuCommand::SaveLevel.shortcut_text(&keymap), "Ctrl+Shift+S");
+        assert_eq!(MenuCommand::SaveLevel.tooltip(&now), "Save Level (Ctrl+Shift+S)");
+    }
+
+    #[test]
+    fn while_flying_the_keys_are_the_cameras() {
+        use crate::shortcuts::{Chord, Fly};
+        // Delete on Q (no warning: flying keys only clash with flying keys).
+        let mut keymap = Keymap::default();
+        keymap.set(Command::Menu(MenuCommand::Delete), vec![Chord::key(KeyCode::KeyQ)]);
+        let q = keys(&[], KeyCode::KeyQ);
+        let editing = MenuContext { selected: 1, keymap: keymap.clone(), ..default() };
+        assert_eq!(shortcut_command(&q, &editing), Some(MenuCommand::Delete));
+        let flying = MenuContext { flying: true, ..editing };
+        assert_eq!(shortcut_command(&q, &flying), None, "Q flies down, nothing deleted");
+        assert!(keymap.held(Command::Fly(Fly::Down), &q));
     }
 
     #[test]

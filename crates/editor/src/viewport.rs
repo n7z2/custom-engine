@@ -34,6 +34,7 @@ use crate::{
     camera::EditorCamera,
     gizmo::GizmoSettings,
     preferences::{Preferences, CAMERA_SPEED_RANGE, SPEED_SCALE_RANGE},
+    shortcuts::{self, Command},
     theme::{self, icons},
     ui::EditorState,
 };
@@ -85,7 +86,7 @@ impl Snapping {
 }
 
 /// Where the viewport looks from (Unreal: viewport type).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ViewType {
     #[default]
     Perspective,
@@ -122,18 +123,6 @@ impl ViewType {
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|v| v.name().eq_ignore_ascii_case(name.trim()))
-    }
-
-    fn shortcut(self) -> &'static str {
-        match self {
-            ViewType::Perspective => "Alt+G",
-            ViewType::Top => "Alt+J",
-            ViewType::Bottom => "Alt+Shift+J",
-            ViewType::Left => "Alt+K",
-            ViewType::Right => "Alt+Shift+K",
-            ViewType::Front => "Alt+H",
-            ViewType::Back => "Alt+Shift+H",
-        }
     }
 
     /// The way an orthographic view looks, and which way is up in it. The
@@ -474,60 +463,31 @@ pub fn apply_view(
     }
 }
 
-/// Alt+2 to Alt+7 for view modes, Alt+G/J/H/K for views, as in Unreal.
+/// The keys of the draw modes and views (Unreal's: Alt+2 to Alt+7, Alt+G, J,
+/// H, K, with Shift the other side), the person's (Preferences > Shortcuts).
 pub fn viewport_shortcuts(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    preferences: Res<crate::preferences::Preferences>,
     mut settings: ResMut<ViewportSettings>,
 ) {
     if mouse.pressed(MouseButton::Right) || contexts.try_ctx_mut().is_none_or(|c| crate::colour_picker::holds_keys(c)) {
         return;
     }
-    if !keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) {
-        return;
-    }
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    for (key, mode) in DRAW_SHORTCUTS {
-        if keys.just_pressed(key) {
+    let keymap = &preferences.shortcuts;
+    for mode in DrawMode::ALL.iter().copied() {
+        if keymap.pressed(Command::DrawMode(mode), &keys) {
             settings.draw_mode = mode;
         }
     }
-    let view = [
-        (KeyCode::KeyG, ViewType::Perspective, ViewType::Perspective),
-        (KeyCode::KeyJ, ViewType::Top, ViewType::Bottom),
-        (KeyCode::KeyH, ViewType::Front, ViewType::Back),
-        (KeyCode::KeyK, ViewType::Left, ViewType::Right),
-    ];
-    for (key, plain, shifted) in view {
-        if keys.just_pressed(key) {
-            settings.view = if shift { shifted } else { plain };
+    for view in ViewType::ALL {
+        if keymap.pressed(Command::View(view), &keys) {
+            settings.view = view;
         }
     }
 }
 
-/// Unreal's: Alt+2 wireframe, 3 unlit, 4 lit, 5 (detail lighting there) lit
-/// wireframe, 6 lighting only, 7 light complexity.
-const DRAW_SHORTCUTS: [(KeyCode, DrawMode); 6] = [
-    (KeyCode::Digit2, DrawMode::Wireframe),
-    (KeyCode::Digit3, DrawMode::Unlit),
-    (KeyCode::Digit4, DrawMode::Lit),
-    (KeyCode::Digit5, DrawMode::LitWireframe),
-    (KeyCode::Digit6, DrawMode::LightingOnly),
-    (KeyCode::Digit7, DrawMode::LightComplexity),
-];
-
-fn draw_shortcut(mode: DrawMode) -> &'static str {
-    match mode {
-        DrawMode::Wireframe => "Alt+2",
-        DrawMode::Unlit => "Alt+3",
-        DrawMode::Lit => "Alt+4",
-        DrawMode::LitWireframe => "Alt+5",
-        DrawMode::LightingOnly => "Alt+6",
-        DrawMode::LightComplexity => "Alt+7",
-        _ => "",
-    }
-}
 
 fn draw_icon(mode: DrawMode) -> &'static str {
     match mode {
@@ -705,7 +665,7 @@ fn options_menu(
     ui.horizontal(|ui| {
         ui.checkbox(game_view, "Hide Editor Shapes");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new("G").small().color(theme::TEXT_DIM));
+            ui.label(egui::RichText::new(shortcuts::text(ui.ctx(), Command::HideEditorShapes)).small().color(theme::TEXT_DIM));
         });
     });
     check_row(ui, &mut edited.show_fps, "Show FPS");
@@ -735,7 +695,7 @@ fn options_menu(
             .color(theme::TEXT_DIM),
     );
     ui.separator();
-    let shot = egui::Button::new("Screenshot").shortcut_text("F12");
+    let shot = egui::Button::new("Screenshot").shortcut_text(shortcuts::text(ui.ctx(), Command::Screenshot));
     if ui.add(shot).clicked() {
         *take_screenshot = true;
         ui.close_menu();
@@ -879,12 +839,13 @@ pub fn ui_viewport_toolbar(
                 ui.add_enabled_ui(!playing, |ui| {
                     dropdown(ui, view_text, "Where the view looks from", |ui| {
                         heading(ui, "PERSPECTIVE");
-                        if radio_row(ui, edited.view == ViewType::Perspective, "Perspective", ViewType::Perspective.shortcut()) {
+                        let keys = |ui: &egui::Ui, view| shortcuts::text(ui.ctx(), Command::View(view));
+                        if radio_row(ui, edited.view == ViewType::Perspective, "Perspective", &keys(ui, ViewType::Perspective)) {
                             edited.view = ViewType::Perspective;
                         }
                         heading(ui, "ORTHOGRAPHIC");
                         for view in &ViewType::ALL[1..] {
-                            if radio_row(ui, edited.view == *view, view.name(), view.shortcut()) {
+                            if radio_row(ui, edited.view == *view, view.name(), &keys(ui, *view)) {
                                 edited.view = *view;
                             }
                         }
@@ -903,7 +864,8 @@ pub fn ui_viewport_toolbar(
                 dropdown(ui, mode_text, "View mode: how surfaces are drawn", |ui| {
                     heading(ui, "VIEW MODE");
                     for mode in DrawMode::ALL {
-                        if radio_row(ui, edited.draw_mode == mode, mode.name(), draw_shortcut(mode)) {
+                        let keys = shortcuts::text(ui.ctx(), Command::DrawMode(mode));
+                        if radio_row(ui, edited.draw_mode == mode, mode.name(), &keys) {
                             edited.draw_mode = mode;
                         }
                     }
@@ -956,21 +918,23 @@ pub fn ui_viewport_toolbar(
                     ui.separator();
                     let world = edited_gizmo.orientation == GizmoOrientation::Global;
                     let (icon, hint) = if world {
-                        (icons::GLOBE, "World: along the axes of the world (Ctrl+`)")
+                        (icons::GLOBE, "World: along the axes of the world")
                     } else {
-                        (icons::CUBE, "Local: along the object's own axes (Ctrl+`)")
+                        (icons::CUBE, "Local: along the object's own axes")
                     };
-                    if theme::toggle(ui, false, egui::RichText::new(icon).size(15.0), hint).clicked() {
+                    let hint = shortcuts::with_keys(ui.ctx(), hint, Command::WorldOrLocal);
+                    if theme::toggle(ui, false, egui::RichText::new(icon).size(15.0), &hint).clicked() {
                         edited_gizmo.orientation = if world { GizmoOrientation::Local } else { GizmoOrientation::Global };
                     }
                     ui.separator();
-                    for (kind, icon, hint) in [
-                        (GizmoModeKind::Scale, icons::RESIZE, "Scale (R)"),
-                        (GizmoModeKind::Rotate, icons::ARROW_CLOCKWISE, "Rotate (E)"),
-                        (GizmoModeKind::Translate, icons::ARROWS_OUT_CARDINAL, "Move (W)"),
+                    for (kind, icon, hint, command) in [
+                        (GizmoModeKind::Scale, icons::RESIZE, "Scale", Command::ScaleTool),
+                        (GizmoModeKind::Rotate, icons::ARROW_CLOCKWISE, "Rotate", Command::RotateTool),
+                        (GizmoModeKind::Translate, icons::ARROWS_OUT_CARDINAL, "Move", Command::MoveTool),
                     ] {
                         let on = edited_gizmo.kind == kind;
-                        if theme::toggle(ui, on, egui::RichText::new(icon).size(15.0), hint).clicked() {
+                        let hint = shortcuts::with_keys(ui.ctx(), hint, command);
+                        if theme::toggle(ui, on, egui::RichText::new(icon).size(15.0), &hint).clicked() {
                             edited_gizmo.kind = kind;
                         }
                     }

@@ -928,7 +928,7 @@ mod tests {
         p.open();
         assert!(p.world.resource::<EditorState>().colour_picker.open);
         p.frame(Some([0.0, 1.0, 0.0]));
-        let now = |world: &World| menu::MenuContext::new(false, world.resource::<EditorState>(), world.resource::<EditorHistory>());
+        let now = |world: &World| menu::MenuContext::new(false, world.resource::<EditorState>(), world.resource::<EditorHistory>(), &default());
         assert_eq!(MenuCommand::Undo.why_not(&now(&p.world)), None);
         menu::run(&mut p.world, MenuCommand::Undo);
         assert!(p.world.resource::<EditorHistory>().request.is_none(), "waits for the picker");

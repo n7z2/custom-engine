@@ -367,7 +367,7 @@ mod tests {
         for playing in [false, true] {
             for command in tools(playing).iter().filter_map(|t| t.command()) {
                 assert!(MenuCommand::ALL.contains(&command));
-                assert!(!command.shortcut_text().is_empty(), "{command:?}");
+                assert!(!command.shortcut_text(&default()).is_empty(), "{command:?}");
             }
         }
     }

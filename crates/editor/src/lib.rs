@@ -41,6 +41,7 @@ mod property_menu;
 mod references;
 mod screenshot;
 mod selection;
+mod shortcuts;
 mod sound_ui;
 mod status_bar;
 mod theme;

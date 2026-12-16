@@ -5,6 +5,68 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 97, Preferences > Shortcuts (item 22 part 4b; item 22 done)
+
+**Done** (editor only)
+- What was there: keys written in the code of `menu.rs` (a `Shortcut` per
+  menu command), `viewport.rs` (Alt+2..7, Alt+G/J/H/K, Shift for the other
+  side), `gizmo.rs` (W, E, R, G, Ctrl+`), `camera.rs` (F, W A S D Q E
+  flying, Shift+F1 while playing), `layout.rs` (Ctrl+Space), `content.rs`
+  and `outliner.rs` (Delete, Ctrl+D, F2), `screenshot.rs` (F12), and their
+  texts in the menus, tooltips, viewport dropdowns and Help.
+- `shortcuts.rs` (new): one table of commands (`Command`: name, group, when
+  it works, default keys, Unreal's UI commands), `Chord` (key and
+  modifiers, written "Ctrl+Shift+S"), `Keymap` in `Preferences`
+  (`shortcuts`: only what differs, by the command's id), read everywhere
+  through `Keymap::chords`; panels drawn with egui get it from
+  `shortcuts::keymap(ctx)`. Preferences > **Shortcuts**: groups (Level,
+  Edit, Viewport, Views, View Modes, Flying, Windows, Build, Play), each
+  command with two key boxes (Project Settings > Input's `KeyCapture`, now
+  with a scope per window) and a cross, the reset arrow, Reset All
+  Shortcuts; keys another command has at the same time show a warning line
+  with Use Here / Cancel; searched by name or keys (the section search too).
+  Help > Editor Controls lists the person's keys. Fixed (not commands): Esc
+  giving up, Enter, the mouse with Ctrl / Shift / Alt, Shift flying faster,
+  a click taking the mouse back while playing. A chord now needs exactly
+  its modifiers everywhere, the keys egui reads too (before, Shift+W was W,
+  Ctrl+F was F, Ctrl+Shift+Space opened the tray).
+- After the review: while the camera flies (right mouse button held) only
+  the flying keys work (the menus' keys, F, and the Assets / Scene / Asset
+  Tray keys wait, as W / E / R and the views already did), so flying keys
+  only clash with flying keys; the Asset Tray's key no longer works while
+  typing in a text box (before, Ctrl+Space did); a key box refuses keys
+  with a reason (flying keys with Ctrl, Shift or Alt; for the Asset Tray and
+  Assets / Scene keys, a key egui doesn't know) and an OK; ids in the file
+  are fixed strings, and a command the editor no longer has is forgotten
+  when read; right Shift flies faster too.
+  Screenshot flags `--shortcut "Name=Keys"`, `--preferences-listen`,
+  `--preferences-press`. own_names bans Keyboard Shortcuts, Translate Mode,
+  Focus Viewport, Show Mouse Cursor.
+- autosave.rs: the "off" test notes the change before the hour passes (4a review).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 264 + 2
+  (own_look) + 6 (own_names), ps2_engine 216, manual 14, test_level classes
+  60, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item22p4b-*.png`): the
+Shortcuts page (two boxes per command, crosses greyed when empty, aligned);
+Save Level's box waiting ("Press keys...", amber); Ctrl+D pressed there (the
+warning "Ctrl+D is already Duplicate's (Edit)." with Use Here and Cancel, the
+keys unchanged, the page's title in view); Shift+W pressed for Fly Forward
+(refused, with why and OK); File menu with Save Level at Ctrl+Shift+S (`--shortcut`);
+the search "view modes" and "alt"; Help > Editor Controls.
+
+**Unverified**: by hand: pressing real keys in a box (Ctrl+key, a modifier
+alone waiting, a click giving up, the window losing focus), Use Here and
+Cancel clicked, a changed key then running its command in the editor and in
+the Asset Tray / Scene menus, Free the Mouse changed while playing, the file
+written to `.editor/Preferences.ron` (covered by tests). Esc can't be put in
+a box (it gives up); the reset arrow brings it back.
+
+**Next**: item 23, C++ 2.
+
+---
+
 ## 2026-12-15: Session 96, Preferences (item 22 part 4a)
 
 **Done** (editor only; part 4 split: 4a here, 4b keyboard shortcuts next)

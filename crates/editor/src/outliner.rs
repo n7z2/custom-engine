@@ -498,10 +498,12 @@ impl<'v> View<'v> {
             }
             clicked
         };
-        if entry(ui, icons::PENCIL_SIMPLE, "Rename", "F2", None) {
+        let keymap = crate::shortcuts::keymap(ui.ctx());
+        let keys = |command| keymap.text(crate::shortcuts::Command::Menu(command));
+        if entry(ui, icons::PENCIL_SIMPLE, "Rename", &keys(crate::menu::MenuCommand::Rename), None) {
             outliner.renaming = Some((Node::Object(item.entity), item.name.clone()));
         }
-        entry(ui, icons::COPY, "Duplicate", "Ctrl+D", Some(Action::Duplicate(objects.clone())));
+        entry(ui, icons::COPY, "Duplicate", &keys(crate::menu::MenuCommand::Duplicate), Some(Action::Duplicate(objects.clone())));
         let save = Action::SaveAsset(objects.clone(), item.name.clone());
         entry(ui, icons::PACKAGE, "Save as asset", "", Some(save));
         ui.menu_button(format!("{}  Move to", icons::FOLDER), |ui| {
@@ -575,7 +577,8 @@ fn panel(
                 ui.close_menu();
             }
             let any_hidden = items.iter().any(|i| i.hidden);
-            let show = egui::Button::new("Show everything hidden").shortcut_text("Ctrl+H");
+            let keys = crate::shortcuts::text(ui.ctx(), crate::shortcuts::Command::Menu(crate::menu::MenuCommand::ShowAll));
+            let show = egui::Button::new("Show everything hidden").shortcut_text(keys);
             if ui.add_enabled(editing && any_hidden, show).clicked() {
                 view.action = Some(Action::ShowAll);
                 ui.close_menu();
@@ -651,7 +654,9 @@ fn panel(
     // F2 on an object is Actor > Edit > Rename (`menu::menu_shortcuts`); here a
     // folder's, when no object is chosen.
     let object_chosen = items.iter().any(|i| Some(i.entity) == selected.main() && i.in_level);
-    if editing && keys && !object_chosen && !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::F2)) {
+    let rename = crate::shortcuts::Command::Menu(crate::menu::MenuCommand::Rename);
+    let rename_pressed = crate::shortcuts::keymap(ui.ctx()).pressed_in(rename, ui.ctx());
+    if editing && keys && !object_chosen && !ui.ctx().wants_keyboard_input() && rename_pressed {
         if let Some(folder) = outliner.folder.clone() {
             outliner.renaming = Some((Node::Folder(folder.clone()), file_name(&folder).to_owned()));
         }

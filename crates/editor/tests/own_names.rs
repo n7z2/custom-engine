@@ -12,7 +12,7 @@
 use std::path::Path;
 
 /// Unreal's names and wording, and what ours are.
-const UNREAL: [(&str, &str); 85] = [
+const UNREAL: [(&str, &str); 89] = [
     ("Outliner", "Scene"),
     ("Details", "Properties"),
     ("World Settings", "Level Settings"),
@@ -101,6 +101,10 @@ const UNREAL: [(&str, &str); 85] = [
     ("Loading & Saving", "Autosave / Startup"),
     ("Frequency in Minutes", "Every"),
     ("Invert Mouse Look", "Invert Looking Up and Down"),
+    ("Keyboard Shortcuts", "Shortcuts"),
+    ("Translate Mode", "Move Tool"),
+    ("Focus Viewport", "Focus Selected"),
+    ("Show Mouse Cursor", "Free the Mouse"),
 ];
 
 /// The string literals of `source` before its tests, each with the line it
