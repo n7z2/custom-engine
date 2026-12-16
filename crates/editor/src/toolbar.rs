@@ -19,10 +19,11 @@ use crate::{
 pub enum Tool {
     /// Save Current Level.
     Save,
-    /// The mode selector ("Selection Mode").
+    /// The mode selector (Unreal's "Selection Mode"; ours is Select).
     Mode,
-    /// Quick Add: everything that can be put in the level without a file.
-    QuickAdd,
+    /// Create (Unreal's Quick Add): everything that can be put in the level
+    /// without a file.
+    Create,
     Play,
     Stop,
     /// Play's options: the play modes.
@@ -36,7 +37,7 @@ impl Tool {
             Self::Save => Some(MenuCommand::SaveLevel),
             Self::Play => Some(MenuCommand::Play),
             Self::Stop => Some(MenuCommand::Stop),
-            Self::Mode | Self::QuickAdd | Self::PlayOptions => None,
+            Self::Mode | Self::Create | Self::PlayOptions => None,
         }
     }
 
@@ -44,7 +45,7 @@ impl Tool {
     pub fn named(name: &str) -> Option<Self> {
         match name.to_ascii_lowercase().as_str() {
             "mode" => Some(Self::Mode),
-            "add" | "quick-add" => Some(Self::QuickAdd),
+            "create" | "add" => Some(Self::Create),
             "play-options" | "play" => Some(Self::PlayOptions),
             _ => None,
         }
@@ -55,46 +56,47 @@ impl Tool {
 /// Play group (drawn in the middle).
 pub fn tools(playing: bool) -> Vec<Tool> {
     let play = if playing { Tool::Stop } else { Tool::Play };
-    vec![Tool::Save, Tool::Mode, Tool::QuickAdd, play, Tool::PlayOptions]
+    vec![Tool::Save, Tool::Mode, Tool::Create, play, Tool::PlayOptions]
 }
 
 /// The editor's modes (Unreal's Selection, Landscape, Foliage...): only
-/// Selection so far.
+/// Select so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EditorMode {
     #[default]
-    Selection,
+    Select,
 }
 
 impl EditorMode {
-    pub const ALL: [Self; 1] = [Self::Selection];
+    pub const ALL: [Self; 1] = [Self::Select];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Selection => "Selection",
+            Self::Select => "Select",
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Selection => icons::CURSOR,
+            Self::Select => icons::CURSOR,
         }
     }
 }
 
-/// Where Play plays (Unreal's play modes): only in the viewport so far.
+/// Where Play plays (Unreal's play modes; its "Selected Viewport" is our
+/// In Viewport): only in the viewport so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlayMode {
     #[default]
-    SelectedViewport,
+    InViewport,
 }
 
 impl PlayMode {
-    pub const ALL: [Self; 1] = [Self::SelectedViewport];
+    pub const ALL: [Self; 1] = [Self::InViewport];
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::SelectedViewport => "Selected Viewport",
+            Self::InViewport => "In Viewport",
         }
     }
 }
@@ -113,8 +115,8 @@ pub enum Line {
     Heading(&'static str),
     /// One of several, of which one is chosen: a radio button.
     Radio(Choice),
-    /// The Quick Add menu (`add::add_menu`).
-    PlaceActors,
+    /// The Create menu (`add::add_menu`).
+    CreateMenu,
 }
 
 /// What a dropdown holds, as Unreal's.
@@ -126,7 +128,7 @@ pub fn dropdown(tool: Tool) -> Vec<Line> {
             lines.extend(PlayMode::ALL.map(|m| Line::Radio(Choice::Play(m))));
             lines
         }
-        Tool::QuickAdd => vec![Line::PlaceActors],
+        Tool::Create => vec![Line::CreateMenu],
         Tool::Save | Tool::Play | Tool::Stop => Vec::new(),
     }
 }
@@ -159,7 +161,7 @@ const BUTTON: egui::Vec2 = egui::vec2(34.0, 30.0);
 const GAP: f32 = 2.0;
 
 /// Draws the toolbar under the menu bar; gives the command of a button clicked.
-/// `quick_add` draws the Quick Add menu. `forced` opens a dropdown once, for
+/// `quick_add` draws the Create menu. `forced` opens a dropdown once, for
 /// `--toolbar-menu`.
 pub fn draw(
     ctx: &egui::Context,
@@ -267,18 +269,19 @@ fn draw_tool(
     let (hint, enabled) = match tool {
         Tool::Mode => {
             text.append(choices.mode.icon(), 0.0, big(theme::TEXT));
-            text.append(&format!("{} Mode", choices.mode.name()), 6.0, format(13.0, theme::TEXT));
+            text.append(choices.mode.name(), 6.0, format(13.0, theme::TEXT));
             caret(&mut text);
             ("Choose the editor's mode", !now.playing)
         }
-        Tool::QuickAdd => {
+        Tool::Create => {
             text.append(icons::PLUS_SQUARE, 0.0, big(theme::PLAY));
+            text.append("Create", 6.0, format(13.0, theme::TEXT));
             caret(&mut text);
-            ("Quick Add: put something in the level", !now.playing)
+            ("Create: put something in the level", !now.playing)
         }
         _ => {
             text.append(icons::DOTS_THREE_VERTICAL, 0.0, big(theme::TEXT));
-            ("Change Play Mode and Play Settings", true)
+            ("Play options", true)
         }
     };
     let button = egui::Button::new(text).min_size(size(tool));
@@ -301,7 +304,7 @@ fn draw_tool(
                                 ui.close_menu();
                             }
                         }
-                        Line::PlaceActors => quick_add(ui),
+                        Line::CreateMenu => quick_add(ui),
                     }
                 }
             })
@@ -318,10 +321,10 @@ mod tests {
     #[test]
     fn the_buttons_are_unreals_in_its_order() {
         use Tool::*;
-        assert_eq!(tools(false), [Save, Mode, QuickAdd, Play, PlayOptions]);
+        assert_eq!(tools(false), [Save, Mode, Create, Play, PlayOptions]);
         // While playing, Stop stands where Play was; Play isn't there.
-        assert_eq!(tools(true), [Save, Mode, QuickAdd, Stop, PlayOptions]);
-        assert_eq!(Tool::named("add"), Some(QuickAdd));
+        assert_eq!(tools(true), [Save, Mode, Create, Stop, PlayOptions]);
+        assert_eq!(Tool::named("create"), Some(Create));
         assert_eq!(Tool::named("play-options"), Some(PlayOptions));
         assert_eq!(Tool::named("mode"), Some(Mode));
     }
@@ -331,7 +334,7 @@ mod tests {
         assert_eq!(Tool::Save.command(), Some(MenuCommand::SaveLevel));
         assert_eq!(Tool::Play.command(), Some(MenuCommand::Play));
         assert_eq!(Tool::Stop.command(), Some(MenuCommand::Stop));
-        for tool in [Tool::Mode, Tool::QuickAdd, Tool::PlayOptions] {
+        for tool in [Tool::Mode, Tool::Create, Tool::PlayOptions] {
             assert_eq!(tool.command(), None, "{tool:?} is a dropdown");
             assert!(!dropdown(tool).is_empty());
         }
@@ -362,14 +365,14 @@ mod tests {
             assert!(play.contains(&Line::Radio(Choice::Play(mode))), "{mode:?}");
         }
         assert!(play[1..].iter().all(|l| matches!(l, Line::Radio(Choice::Play(_)))));
-        assert_eq!(dropdown(Tool::Mode), [Line::Radio(Choice::Mode(EditorMode::Selection))]);
+        assert_eq!(dropdown(Tool::Mode), [Line::Radio(Choice::Mode(EditorMode::Select))]);
         // One is chosen, and choosing one is what's chosen.
         let mut choices = ToolbarChoices::default();
-        assert!(choices.is_chosen(Choice::Play(PlayMode::SelectedViewport)));
-        assert!(choices.is_chosen(Choice::Mode(EditorMode::Selection)));
-        choices.choose(Choice::Play(PlayMode::SelectedViewport));
-        assert_eq!(choices.play_mode, PlayMode::SelectedViewport);
-        assert_eq!(dropdown(Tool::QuickAdd), [Line::PlaceActors]);
+        assert!(choices.is_chosen(Choice::Play(PlayMode::InViewport)));
+        assert!(choices.is_chosen(Choice::Mode(EditorMode::Select)));
+        choices.choose(Choice::Play(PlayMode::InViewport));
+        assert_eq!(choices.play_mode, PlayMode::InViewport);
+        assert_eq!(dropdown(Tool::Create), [Line::CreateMenu]);
     }
 
     #[test]

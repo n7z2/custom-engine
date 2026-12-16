@@ -22,15 +22,15 @@
 //!   Details with that name, `--details-section-menu "Transform"` that of a
 //!   section's title, until a click;
 //!   `--details-search "actor"` types that into Details' Search settings,
-//!   `--details-only-modified` turns on its Show Only Modified Properties,
+//!   `--details-only-modified` turns on its Only Changed Settings,
 //!   `--details-settings` opens its settings dropdown (until a click),
-//!   `--details-favourite "Transform/Location,Actor class > Lamp/Range"`
-//!   makes those rows (section/name) favourites for the run, and
+//!   `--details-favourite "Transform/Location,Game Class > Lamp/Range"`
+//!   pins those rows (section/name) for the run, and
 //!   `--details-picker "texture"` opens the dropdown of that asset picker
 //!   (`texture`, `model`, `video`, `sky_picture`, `particle_picture`, `sound
 //!   placed`, `sound hit`, `sound footsteps`; an object picker's: `tv_camera`)
 //!   until a click, and `--details-eyedropper "tv_camera"` turns on that object
-//!   picker's eyedropper (Pick Actor from scene); `--details-colour
+//!   picker's eyedropper (Pick in the viewport); `--details-colour
 //!   "light_colour"` opens the colour picker of that colour row (`material_colour`,
 //!   `sky_above`, `particles_first`, `world_fog`..., the ids in `details`);
 //!   `--details-element-menu "tags,1"` opens the dropdown (Insert, Delete,
@@ -53,11 +53,11 @@
 //!   `--viewport-menu options` (or `screen-percentage`, with its submenu) shows
 //!   the viewport's Options menu open, until a click.
 //!
-//! * `--float-tab "Details"` floats tabs in windows of their own and
-//!   `--close-tab "Outliner"` closes them (several: "Details,Sequencer"; at frame
-//!   60); `--menu file` (edit, window, tools, build, select, actor, help) opens
+//! * `--float-tab "Properties"` floats tabs in windows of their own and
+//!   `--close-tab "Scene"` closes them (several: "Properties,Timeline"; at frame
+//!   60); `--menu file` (edit, window, tools, build, select, object, help) opens
 //!   that menu of the menu bar as a click would (`--window-menu`: Window);
-//!   `--toolbar-menu mode` (add, play-options) opens that dropdown of the main
+//!   `--toolbar-menu mode` (create, play-options) opens that dropdown of the main
 //!   toolbar the same way;
 //!   `--content-drawer` opens the Content Drawer (so do `--folder`,
 //!   `--asset-menu` and `--delete-asset` when the Content Browser isn't docked,

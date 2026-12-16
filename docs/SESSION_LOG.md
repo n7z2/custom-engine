@@ -5,6 +5,57 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 85, the editor's own names (item 21 part 1)
+
+**Done** (editor, test level)
+- Item 21 split in 5 parts in EDITOR.md 1 ("Roadmap item 21 in parts"): 1
+  the names, 2 the rest of Unreal's wording, 3 the layout, 4 the look, 5 flags,
+  screenshot names and the README picture. Part 1 done.
+- Names by rule 15's table: tabs Viewport, Assets, Properties, Scene, Level
+  Settings, Timeline (the Window menu's PANELS, Load Layout > Default Layout);
+  the Asset Tray (status bar, title, Dock as Tab); the Object menu; the
+  toolbar's Select mode and + Create; In Viewport. Unreal feature names made
+  plain: Screen Effects / Effects (a Camera's Post Process Materials), Effect
+  Volume (with Everywhere and Box), Pinned with Pin / Unpin and a pin icon
+  (Favorites), Only Changed Settings (Show Only Modified Properties), Game
+  Class, Copy Name; tooltips, hints and toasts that named panels follow.
+  `EditorTab` and the toolbar's / menu's enums renamed with the names; modules
+  and functions (`outliner.rs`, `details.rs`) keep theirs.
+- Old files: a layout saved with the old tab names opens (serde aliases; a real
+  old `.editor/EditorLayout.ron` as test data), one with a tab it doesn't know
+  falls back to the default; rows pinned under the old section names stay
+  pinned (`DetailsView.ron`).
+- Apartment: its volume renamed "Effect Volume: Storage" (level and test).
+- Tests: tab titles, the old layout and its homes, the unknown-tab fallback,
+  old pinned rows; `crates/editor/tests/own_names.rs` reads every string in
+  the editor's code (outside tests and `// old name` lines; strings continued
+  over lines, raw strings and char literals read right) for Unreal's names
+  from the table, "Actor" and the old feature names, any case (lowercase-only
+  strings are ids and search words). After review it also caught the
+  Timeline's empty hint ("Details panel") and Help > Editor Controls
+  ("Content Browser"), now Properties and Asset Tray. Existing tests updated
+  to the new names.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 199 + 2
+  (own_names), ps2_engine 200, manual 14, test_level classes 55, ps2_derive 2,
+  ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item21p1-*.png`): `-editor`
+(retaken after the review: tabs, menu bar with Object, Select and Create,
+Asset Tray button, "Effect Volume: Storage" with a Pinned row and its pin), `-window` (PANELS list with the new names), `-object`,
+`-create`, `-tray` (Asset Tray, Auto-hide, Dock as Tab), `-settings` (Only
+Changed Settings), `-pin` (Copy Name, Pin), `-volume` (Effect Volume,
+Everywhere), `-class` (Game Class). The pictures still show the known
+`--ui-screenshot` scale bug (EDITOR.md 2).
+
+**Unverified**: tooltips (hover) of the pickers and toolbar not looked at;
+the user's own old `.editor` files opened by hand (covered by tests); Dock as
+Tab clicked.
+
+**Next**: item 21 part 2 (the rest of Unreal's wording), then 3 (the layout).
+
+---
+
 ## 2026-12-15: Session 84, the engine's VHS look removed (item 20 part 6, item 20 done)
 
 **Done** (engine, editor, test level)

@@ -23,7 +23,7 @@ use crate::{
     ui::{level_files, open_save_as, save_level, EditorState, Leave, Leaving},
 };
 
-/// The menus of the bar, in Unreal's order.
+/// The menus of the bar, in Unreal's order, with our names (rule 15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
     File,
@@ -32,13 +32,14 @@ pub enum Menu {
     Tools,
     Build,
     Select,
-    Actor,
+    /// What the selected objects can do (Unreal's Actor menu).
+    Object,
     Help,
 }
 
 impl Menu {
     pub const ALL: [Self; 8] =
-        [Self::File, Self::Edit, Self::Window, Self::Tools, Self::Build, Self::Select, Self::Actor, Self::Help];
+        [Self::File, Self::Edit, Self::Window, Self::Tools, Self::Build, Self::Select, Self::Object, Self::Help];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -48,7 +49,7 @@ impl Menu {
             Self::Tools => "Tools",
             Self::Build => "Build",
             Self::Select => "Select",
-            Self::Actor => "Actor",
+            Self::Object => "Object",
             Self::Help => "Help",
         }
     }
@@ -385,8 +386,8 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Command(C::UnselectAll),
             Command(C::InvertSelection),
         ],
-        Menu::Actor => vec![
-            Heading("ACTOR"),
+        Menu::Object => vec![
+            Heading("OBJECT"),
             Submenu(
                 icons::PENCIL_SIMPLE,
                 "Edit",
@@ -537,7 +538,7 @@ const CONTROLS: &str = "Viewport: hold RMB + WASD / Q E to fly, wheel while flyi
      Ctrl or Shift+click: several   Drag over the view: everything in the box   Ctrl+A: all   Esc: none\n\
      H: hide   Ctrl+H: show all hidden   F: focus selected   End: snap to the floor\n\
      G: Game View (hides the grid and the shapes of lights and sounds)   F12: screenshot\n\
-     F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Content Browser on / off\n\
+     F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Asset Tray on / off\n\
      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save   Ctrl+N: new level\n\
      Alt+P: play   Play: the game's own keys (its input actions), Esc stop, Shift+F1 free the mouse (click the view to take it back)";
 
@@ -603,7 +604,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
             let name = world.get::<Name>(main).map(|n| n.to_string()).unwrap_or_default();
             let mut state = world.resource_mut::<EditorState>();
             state.outliner.start_renaming(main, name);
-            state.open_tab = Some(EditorTab::Outliner);
+            state.open_tab = Some(EditorTab::Scene);
         }
         HideSelected => selection::set_hidden(world, &selected, true),
         ShowAll => selection::show_all(world),
@@ -699,8 +700,8 @@ mod tests {
     #[test]
     fn the_menus_are_unreals_in_its_order() {
         let names: Vec<_> = Menu::ALL.iter().map(|m| m.name()).collect();
-        assert_eq!(names, ["File", "Edit", "Window", "Tools", "Build", "Select", "Actor", "Help"]);
-        assert_eq!(Menu::named("actor"), Some(Menu::Actor));
+        assert_eq!(names, ["File", "Edit", "Window", "Tools", "Build", "Select", "Object", "Help"]);
+        assert_eq!(Menu::named("object"), Some(Menu::Object));
     }
 
     #[test]
@@ -711,7 +712,7 @@ mod tests {
         assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete]);
         assert_eq!(lines(Menu::Build), [C::BuildLighting]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::UnselectAll, C::InvertSelection]);
-        assert_eq!(lines(Menu::Actor), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::SnapToFloor]);
+        assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::SnapToFloor]);
         assert!(entries(Menu::File).contains(&Entry::Submenu(icons::FOLDER_OPEN, "Open Level", vec![Entry::LevelList])));
         assert_eq!(entries(Menu::Window), [Entry::Panels]);
         assert!(commands_in(&entries(Menu::Tools)).is_empty());
@@ -960,7 +961,7 @@ mod tests {
         run(&mut world, C::Rename);
         let state = world.resource::<EditorState>();
         assert_eq!(state.outliner.renaming_object(), Some((c, "TV")));
-        assert_eq!(state.open_tab, Some(EditorTab::Outliner));
+        assert_eq!(state.open_tab, Some(EditorTab::Scene));
         run(&mut world, C::SnapToFloor);
         assert!(world.resource::<EditorState>().drop_to_floor);
 

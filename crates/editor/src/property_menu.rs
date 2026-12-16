@@ -277,7 +277,7 @@ pub fn row_with_id<T: Serialize + DeserializeOwned + Clone + PartialEq>(
     let mut entries = vec![
         Entry { icon: icons::COPY, label: "Copy", action: Action::Copy, enabled: true, hint: "Copy this value to the clipboard", why_not: "" },
         Entry { icon: icons::CLIPBOARD_TEXT, label: "Paste", action: Action::Paste, enabled: editable, hint: "Paste the clipboard's value here", why_not: "Can't be changed now" },
-        Entry { icon: icons::TEXT_AA, label: "Copy Display Name", action: Action::CopyName, enabled: true, hint: "Copy this setting's name", why_not: "" },
+        Entry { icon: icons::TEXT_AA, label: "Copy Name", action: Action::CopyName, enabled: true, hint: "Copy this setting's name", why_not: "" },
         Entry {
             icon: icons::ARROW_COUNTER_CLOCKWISE,
             label: "Reset to Default",
@@ -289,24 +289,25 @@ pub fn row_with_id<T: Serialize + DeserializeOwned + Clone + PartialEq>(
     ];
     if let Some(favourite) = favourite {
         let (label, hint) = favourite_words(favourite);
-        entries.push(Entry { icon: icons::STAR, label, action: Action::Favourite, enabled: true, hint, why_not: "" });
+        entries.push(Entry { icon: icons::PUSH_PIN, label, action: Action::Favourite, enabled: true, hint, why_not: "" });
     }
     menu(ui, id, (name, false), at, rect.left_bottom(), &entries);
     new
 }
 
-/// Unreal's words for making a row a favourite or no longer one: the menu
-/// entry and its tooltip.
+/// The words for pinning a row or no longer (Unreal's Add to Favorites /
+/// Remove from Favorites): the menu entry and its tooltip.
 fn favourite_words(favourite: bool) -> (&'static str, &'static str) {
     if favourite {
-        ("Remove from Favorites", "Remove this property from your favorites")
+        ("Unpin", "Take this setting out of Pinned")
     } else {
-        ("Add to Favorites", "Add this property to your favorites")
+        ("Pin", "Show this setting in Pinned, at the top")
     }
 }
 
-/// The star of a row in Details, left of its name, as Unreal's: lit on a
-/// favourite, shown dim while the row is hovered, clicked to add or remove it.
+/// The pin of a row in Properties, left of its name (Unreal's favourite star):
+/// lit on a pinned row, shown dim while the row is hovered, clicked to pin
+/// or unpin it.
 fn favourite_star(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, favourite: bool, name: &str) {
     // In the indent left of the row's name.
     let star = egui::Rect::from_center_size(egui::pos2(rect.left() - STAR_LEFT, rect.center().y), egui::vec2(12.0, 13.0));
@@ -320,7 +321,7 @@ fn favourite_star(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, favourite: bool
     };
     if favourite || response.hovered() || ui.rect_contains_pointer(rect.union(star)) {
         let font = egui::FontId::proportional(10.0);
-        ui.painter().text(star.center(), egui::Align2::CENTER_CENTER, icons::STAR, font, colour);
+        ui.painter().text(star.center(), egui::Align2::CENTER_CENTER, icons::PUSH_PIN, font, colour);
     }
     if response.on_hover_text(favourite_words(favourite).1).clicked() {
         details_view::toggle_favourite(ui.ctx(), name);
@@ -330,7 +331,7 @@ fn favourite_star(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, favourite: bool
 /// How far left of a row's name its star's middle is, in the section's indent.
 pub(crate) const STAR_LEFT: f32 = 8.0;
 
-/// A favourite's star, gold as Unreal's.
+/// A pinned row's pin, amber.
 const FAVORITE: egui::Color32 = egui::Color32::from_rgb(240, 190, 60);
 
 /// Before a section's rows: gives its id for [`end_section`], and starts its
@@ -591,16 +592,16 @@ mod tests {
         use egui::PointerButton::{Primary, Secondary};
         let (ctx, mut v) = context();
         let first = (0..2).map(|_| frame(&ctx, &mut v, vec![], "")).last().unwrap();
-        assert!(!shown(&first, "Copy Display Name"), "closed until a right-click");
+        assert!(!shown(&first, "Copy Name"), "closed until a right-click");
 
         // A right-click on the row's name opens its menu, as Unreal's.
         let menu = click(&ctx, &mut v, at(&first, "Mass"), Secondary, "");
-        for entry in ["Copy", "Paste", "Copy Display Name", "Reset to Default"] {
+        for entry in ["Copy", "Paste", "Copy Name", "Reset to Default"] {
             assert!(shown(&menu, entry), "{entry} in the menu: {:?}", menu.texts);
         }
         let copied = click(&ctx, &mut v, at(&menu, "Copy"), Primary, "");
         assert_eq!(copied.copied, vec!["2.0".to_owned()]);
-        assert!(!shown(&copied, "Copy Display Name"), "closed after choosing");
+        assert!(!shown(&copied, "Copy Name"), "closed after choosing");
 
         // Paste: the clipboard's text, as the value.
         let menu = click(&ctx, &mut v, at(&first, "Mass"), Secondary, "");
@@ -619,22 +620,22 @@ mod tests {
         click(&ctx, &mut v, at(&menu, "Paste"), Primary, "Front door");
         assert_eq!(v.name, "Front door");
         let menu = click(&ctx, &mut v, at(&first, "Name"), Secondary, "");
-        let name = click(&ctx, &mut v, at(&menu, "Copy Display Name"), Primary, "");
+        let name = click(&ctx, &mut v, at(&menu, "Copy Name"), Primary, "");
         assert_eq!(name.copied, vec!["Name".to_owned()]);
 
         // A greyed-out row can be copied, but not pasted into or reset.
         let menu = click(&ctx, &mut v, at(&first, "Location"), Secondary, "");
         let still = click(&ctx, &mut v, at(&menu, "Paste"), Primary, "(5.0,5.0,5.0)");
         assert_eq!(v.place, [0.0, 1.0, 0.0]);
-        assert!(shown(&still, "Copy Display Name"), "a greyed-out entry doesn't close the menu");
+        assert!(shown(&still, "Copy Name"), "a greyed-out entry doesn't close the menu");
         let copied = click(&ctx, &mut v, at(&still, "Copy"), Primary, "");
         assert_eq!(copied.copied, vec!["(0.0,1.0,0.0)".to_owned()]);
 
         // A click elsewhere closes it.
         let menu = click(&ctx, &mut v, at(&first, "Mass"), Secondary, "");
-        assert!(shown(&menu, "Copy Display Name"));
+        assert!(shown(&menu, "Copy Name"));
         let away = click(&ctx, &mut v, egui::pos2(700.0, 500.0), Primary, "");
-        assert!(!shown(&away, "Copy Display Name"));
+        assert!(!shown(&away, "Copy Name"));
     }
 
     #[test]

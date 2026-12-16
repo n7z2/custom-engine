@@ -576,7 +576,7 @@ fn sequencer(
                 egui::pos2(rect.left() + 6.0, rect.top() + row_h * 1.5),
                 egui::Align2::LEFT_CENTER,
                 "No tracks: select an object, move it, and press ◆ Key selected. \
-                 Or bake a clip from an animated model's Details panel.",
+                 Or bake a clip from an animated model's Properties.",
                 egui::FontId::proportional(12.0),
                 egui::Color32::LIGHT_GRAY,
             );

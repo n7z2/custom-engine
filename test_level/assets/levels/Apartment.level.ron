@@ -2285,7 +2285,7 @@
             kind: SoundZone((size: (3.6, 2.7, 4.0), edge: 0.6, reverb: 0.4, room: 0.65, soft: 0.4, outside: 1.0)),
         ),
         (
-            name: "Post Process: Storage",
+            name: "Effect Volume: Storage",
             folder: "Storage",
             transform: (
                 translation: (3.0, 1.35, -2.8),

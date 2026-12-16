@@ -375,7 +375,7 @@ fn record_changes(world: &mut World, history: &mut EditorHistory) {
 
 fn step_label(objects: &[(HistoryId, Change<Option<LevelObjectData>>)]) -> String {
     match objects {
-        [] => "World Settings".into(),
+        [] => "Level Settings".into(),
         [(_, change)] => match (&change.before, &change.after) {
             (None, Some(o)) => format!("Add {}", o.name),
             (Some(o), None) => format!("Delete {}", o.name),

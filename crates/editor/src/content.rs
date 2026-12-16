@@ -1132,7 +1132,7 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
                     ui.label(egui::RichText::new(if deep {
                         "Nothing found in this folder"
                     } else {
-                        "This folder is empty.\nPut .glb models, textures, sounds or videos in it, or save objects from the Outliner as assets."
+                        "This folder is empty.\nPut .glb models, textures, sounds or videos in it, or save objects from the Scene panel as assets."
                     }).color(theme::TEXT_DIM));
                 });
             }
@@ -1294,7 +1294,7 @@ pub fn content_browser(
         Action::OpenSequence(path) => match Sequence::load_ron(&root.join(path)) {
             Ok(sequence) => {
                 *active = ActiveSequence { sequence, scrubbed: true, ..default() };
-                state.open_tab = Some(EditorTab::Sequencer);
+                state.open_tab = Some(EditorTab::Timeline);
                 return;
             }
             Err(e) => Err(format!("Load failed: {e}")),

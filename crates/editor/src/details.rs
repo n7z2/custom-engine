@@ -108,7 +108,7 @@ impl Files<'_> {
     fn class_object_picker(&self, ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, class: &str, commands: &mut Commands) -> bool {
         let objects: Vec<Candidate> =
             self.objects.iter().filter(|(_, of)| class.is_empty() || of == class).map(|(c, _)| c.clone()).collect();
-        let kind = if class.is_empty() { "Actor" } else { class };
+        let kind = if class.is_empty() { "Object" } else { class };
         self.object_picker(ui, id, chosen, kind, "None", &objects, commands)
     }
 }
@@ -187,7 +187,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         let Some(entity) = main else {
             // As Unreal's Details with nothing selected.
             ui.add_space(24.0);
-            ui.vertical_centered(|ui| ui.weak("Select an object to view details."));
+            ui.vertical_centered(|ui| ui.weak("Select an object to see its properties."));
             return;
         };
         theme::panel_bar(ui, |ui| {
@@ -226,7 +226,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             in_proportion |= all(&mut panel);
             match (panel.shown, find.is_empty(), options.only_modified) {
                 (0, false, false) => drop(ui.weak("No setting with that name")),
-                (0, false, true) => drop(ui.weak("No modified setting with that name (Show Only Modified Properties is on)")),
+                (0, false, true) => drop(ui.weak("No changed setting with that name (Only Changed Settings is on)")),
                 (0, true, _) => drop(ui.weak("No setting differs from its default")),
                 _ => {}
             }
@@ -889,7 +889,7 @@ fn favourites(ui: &mut egui::Ui, find: &str, files: &Files, all: &mut impl FnMut
     all(&mut count);
     let mut in_proportion = false;
     if count.shown > 0 {
-        const TITLE: &str = "Favorites";
+        const TITLE: &str = details_view::PINNED;
         let id = property_menu::begin_section(ui, TITLE);
         let header = theme::section(ui, TITLE, |ui| {
             in_proportion = all(&mut Panel { ui, find: find.to_owned(), files, shown: 0, pass: Pass::Favourites });
@@ -932,7 +932,7 @@ impl Panel<'_, '_> {
         self.section("Transform", "location position rotation scale size ratio mobility static movable baked", |ui, _| {
             let locked = object.locked;
             if locked && details_view::shows_extras(ui) {
-                ui.weak(format!("{}  Locked. Unlock it in the Outliner.", icons::LOCK_SIMPLE));
+                ui.weak(format!("{}  Locked. Unlock it in the Scene panel.", icons::LOCK_SIMPLE));
             }
             let old = Transform::from(&object.transform);
             let mut new = old;
@@ -1068,7 +1068,7 @@ impl Panel<'_, '_> {
                 if see_through != old {
                     color[3] = 1.0 - see_through.clamp(0.0, 100.0) / 100.0;
                 }
-                field(ui, "Texture", "Images in assets/. You can also drag one from the Content Browser onto the object", texture, &None, |ui, t| {
+                field(ui, "Texture", "Images in assets/. You can also drag one from Assets onto the object", texture, &None, |ui, t| {
                     files.picker(ui, "texture", t, ContentKind::Image, none, commands);
                 });
                 field(ui, "Tiling", "How often the texture repeats", &mut look.tiling, &normal.tiling, |ui, t| {
@@ -1226,10 +1226,10 @@ impl Panel<'_, '_> {
             ),
             _ => return,
         };
-        let words = "post process materials rendering features shader effect blendable weight screen";
-        self.section("Post Process", words, |ui, files| {
+        let words = "screen effects post process materials rendering shader effect weight";
+        self.section("Screen Effects", words, |ui, files| {
             grid(ui, "post_process", |ui| {
-                const LABEL: &str = "Post Process Materials";
+                const LABEL: &str = "Effects";
                 if !details_view::shows_row(ui, LABEL, !effects.is_empty()) {
                     return;
                 }
@@ -1252,8 +1252,8 @@ impl Panel<'_, '_> {
     fn post_process_volume(&mut self, object: &mut LevelObjectData) {
         let ObjectKind::PostProcessVolume(volume) = &mut object.kind else { return };
         let normal = PostProcessVolume::default();
-        let words = "priority blend radius distance weight enabled infinite extent unbound";
-        self.section("Post Process Volume Settings", words, |ui, _| {
+        let words = "effect volume priority blend radius distance weight enabled everywhere unbound";
+        self.section("Effect Volume", words, |ui, _| {
             grid(ui, "post_process_volume", |ui| {
                 field(ui, "Priority", "Where volumes overlap, a higher one is applied later, over the others", &mut volume.priority, &normal.priority, |ui, v| {
                     ui.add(number(ui, v, 0.1, f32::MIN..=f32::MAX, ""));
@@ -1264,10 +1264,10 @@ impl Panel<'_, '_> {
                 field(ui, "Blend Weight", "How much of its effects it gives, 0 (none) to 1", &mut volume.blend_weight, &normal.blend_weight, part);
                 field(ui, "Enabled", "Off: it does nothing", &mut volume.enabled, &normal.enabled, |ui, v| drop(ui.checkbox(v, "")));
                 let hint = "Works wherever the view is, not only in the box";
-                field(ui, "Infinite Extent (Unbound)", hint, &mut volume.unbound, &normal.unbound, |ui, v| drop(ui.checkbox(v, "")));
+                field(ui, "Everywhere", hint, &mut volume.unbound, &normal.unbound, |ui, v| drop(ui.checkbox(v, "")));
             });
         });
-        self.section("Brush Settings", "box size brush shape", |ui, _| {
+        self.section("Box", "box size brush shape", |ui, _| {
             grid(ui, "post_process_volume_brush", |ui| {
                 field(ui, "Size", "The box, turned and scaled with the object", &mut volume.size, &normal.size, |ui, v| xyz(ui, v, 0.02, 0.01..=10000.0, " m"));
             });
@@ -1335,7 +1335,7 @@ impl Panel<'_, '_> {
                     ui.add(number(ui, v, 0.5, -360.0..=360.0, "°"));
                 });
             });
-            note(ui, "This is only the picture of it. The light it gives is the Sun in the world settings: deselect everything.");
+            note(ui, "This is only the picture of it. The light it gives is the Sun in Level Settings: deselect everything.");
         });
     }
 
@@ -1656,7 +1656,7 @@ impl Panel<'_, '_> {
     }
 
     fn class(&mut self, object: &mut LevelObjectData, entity: Entity, classes: &ActorRegistry, commands: &mut Commands) {
-        self.section("Actor class", "game code behaviour door zone event array", |ui, files| {
+        self.section("Game Class", "game class code behaviour door zone event array", |ui, files| {
             actor_settings(ui, classes, &mut object.actor, egui::Id::new(entity), files, commands);
         });
     }
@@ -1678,7 +1678,7 @@ impl Panel<'_, '_> {
                     if ui.button("Play").clicked() {
                         commands.entity(entity).insert(PlayAnimation::looping(name.clone()));
                     }
-                    let bake = ui.add_enabled(!busy, egui::Button::new("Bake → Sequencer"));
+                    let bake = ui.add_enabled(!busy, egui::Button::new("Bake → Timeline"));
                     if !bake.on_hover_text("Sample this clip into editable per-bone keyframes").clicked() {
                         return;
                     }
@@ -1690,7 +1690,7 @@ impl Panel<'_, '_> {
                         }
                         let mut state = world.resource_mut::<EditorState>();
                         if let Some(player) = player {
-                            state.open_tab = Some(EditorTab::Sequencer);
+                            state.open_tab = Some(EditorTab::Timeline);
                             let toast = state.toasts.pending(format!("Baking {name}"));
                             state.clip_bake = Some((toast, name, player));
                         } else {
@@ -3294,7 +3294,7 @@ mod tests {
         assert!(!has("Rendering") && !has("Hidden in game"), "{texts:?}");
         // Arrays and class fields alike.
         assert!(has("Tags") && has("1 Array elements"), "{texts:?}");
-        assert!(has("Actor class") && has("Class") && has("Note") && !has("Range") && !has("Hum Sound"), "{texts:?}");
+        assert!(has("Game Class") && has("Class") && has("Note") && !has("Range") && !has("Hum Sound"), "{texts:?}");
         // Off, all of them again.
         let all = panel_frame_with(&ctx, "", vec![], draw).2;
         let all = panel_frame_with(&ctx, "", vec![], draw).2.into_iter().chain(all).map(|(t, _)| t).collect::<Vec<_>>();
@@ -3403,7 +3403,7 @@ mod tests {
         };
 
         let texts = frames(&mut options, vec![]);
-        let (favourites, transform) = (all(&texts, "Favorites"), all(&texts, "Transform"));
+        let (favourites, transform) = (all(&texts, "Pinned"), all(&texts, "Transform"));
         assert_eq!(favourites.len(), 1, "{texts:?}");
         // At the top, the favourite rows; again in their own sections.
         let reach = all(&texts, "Reach");
@@ -3416,18 +3416,18 @@ mod tests {
         assert_eq!(all(&texts, "Class").len(), 1);
         assert_eq!(texts.iter().filter(|(t, _)| t.starts_with("After changing a baked light")).count(), 1);
 
-        // Right-click Brightness in its section: Add to Favorites.
+        // Right-click Brightness in its section: Pin.
         let brightness = all(&texts, "Brightness")[0];
         let menu = click(&mut options, brightness.center(), Secondary);
-        let add = all(&menu, "Add to Favorites");
+        let add = all(&menu, "Pin");
         assert_eq!(add.len(), 1, "{menu:?}");
         let texts = click(&mut options, add[0].center(), Primary);
         assert!(options.favourites.contains(&details_view::Favourite::new(LIGHT, "Brightness")));
         assert_eq!(all(&texts, "Brightness").len(), 2, "{texts:?}");
 
-        // Right-click Reach in Favorites: Remove from Favorites.
+        // Right-click Reach in Pinned: Unpin.
         let menu = click(&mut options, all(&texts, "Reach")[0].center(), Secondary);
-        let remove = all(&menu, "Remove from Favorites");
+        let remove = all(&menu, "Unpin");
         assert_eq!(remove.len(), 1, "{menu:?}");
         let texts = click(&mut options, remove[0].center(), Primary);
         assert!(!options.favourites.contains(&details_view::Favourite::new(LIGHT, "Reach")));
@@ -3443,25 +3443,25 @@ mod tests {
         let texts = click(&mut options, egui::pos2(brightness.left() - property_menu::STAR_LEFT, all(&texts, "Brightness")[0].center().y), Primary);
         assert!(options.favourites.contains(&details_view::Favourite::new(LIGHT, "Brightness")), "{texts:?}");
 
-        // Copy All on the Favorites title: a line per favourite row, once each.
-        property_menu::open_section_menu_of(&ctx, "Favorites");
+        // Copy All on the Pinned title: a line per pinned row, once each.
+        property_menu::open_section_menu_of(&ctx, "Pinned");
         frames(&mut options, vec![]);
         property_menu::choose_in_open_menu(&ctx, property_menu::Action::CopyAll);
         let (_, copied) = favourites_frame_copied(&ctx, &mut options, vec![], &draw);
-        assert_eq!(copied, ["Brightness=3.0\nNote=\"hello\"".to_owned()], "with Show Only Modified off");
+        assert_eq!(copied, ["Brightness=3.0\nNote=\"hello\"".to_owned()], "with Only Changed Settings off");
         options.only_modified = true;
         frames(&mut options, vec![]);
-        property_menu::open_section_menu_of(&ctx, "Favorites");
+        property_menu::open_section_menu_of(&ctx, "Pinned");
         frames(&mut options, vec![]);
         property_menu::choose_in_open_menu(&ctx, property_menu::Action::CopyAll);
         let (_, copied) = favourites_frame_copied(&ctx, &mut options, vec![], &draw);
-        assert_eq!(copied, ["Brightness=3.0\nNote=\"hello\"".to_owned()], "with Show Only Modified on");
+        assert_eq!(copied, ["Brightness=3.0\nNote=\"hello\"".to_owned()], "with Only Changed Settings on");
         options.only_modified = false;
 
-        // Nothing a favourite: no Favorites section.
+        // Nothing pinned: no Pinned section.
         options.favourites.clear();
         let texts = frames(&mut options, vec![]);
-        assert!(all(&texts, "Favorites").is_empty() && all(&texts, "Reach").len() == 1);
+        assert!(all(&texts, "Pinned").is_empty() && all(&texts, "Reach").len() == 1);
     }
 
     #[test]
@@ -3643,7 +3643,7 @@ mod tests {
         any.sort();
         let mut all = vec![bulb, sofa, switch];
         all.sort();
-        assert_eq!((kind.as_str(), any), ("Actor", all));
+        assert_eq!((kind.as_str(), any), ("Object", all));
 
         // What it picks is the field's, by name; something else isn't taken.
         let pick = |world: &mut World, picker: &str, picked: Entity| {
@@ -4074,7 +4074,7 @@ mod tests {
         let frame = |clipboard: &str| panel_frame_input(&ctx, clipboard, default(), &files, draw).2;
         frame("");
         let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
-        for shown in ["Post Process", "Post Process Materials", "1 Array elements", "Index [ 0 ]", "Tape.wgsl", "Weight", "Noise", "Speed", "Tint", "Centre", "Glow"] {
+        for shown in ["Screen Effects", "Effects", "1 Array elements", "Index [ 0 ]", "Tape.wgsl", "Weight", "Noise", "Speed", "Tint", "Centre", "Glow"] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
         }
         // Tint's three boxes, Centre's two (0.5 each), Glow a swatch (no boxes).
@@ -4216,9 +4216,9 @@ mod tests {
         frame("");
         let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
         for shown in [
-            "Post Process", "Post Process Materials", "Grey.wgsl", "Weight", "Amount",
-            "Post Process Volume Settings", "Priority", "Blend Radius", "Blend Weight", "Enabled", "Infinite Extent (Unbound)",
-            "Brush Settings", "Size",
+            "Screen Effects", "Effects", "Grey.wgsl", "Weight", "Amount",
+            "Effect Volume", "Priority", "Blend Radius", "Blend Weight", "Enabled", "Everywhere",
+            "Box", "Size",
         ] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
         }

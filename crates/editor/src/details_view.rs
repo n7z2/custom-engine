@@ -48,10 +48,49 @@ impl Favourite {
     pub fn new(section: &str, name: &str) -> Self {
         Self { section: section.to_owned(), name: name.to_owned() }
     }
+
+    /// Under its section's and row's names since rule 15.
+    fn renamed(self) -> Self {
+        let section = match self.section.strip_prefix(OLD_CLASS_GROUP) {
+            Some(class) => class_group(class),
+            None => RENAMED.iter().find(|(old, _)| *old == self.section).map_or(self.section, |(_, new)| (*new).to_owned()),
+        };
+        let name = RENAMED_ROWS
+            .iter()
+            .find(|(of, old, _)| *of == section && *old == self.name)
+            .map_or(self.name, |(_, _, new)| (*new).to_owned());
+        Self { section, name }
+    }
 }
 
-/// Details' view options, the user's own (Unreal keeps them in its per-user
-/// editor settings): Show Only Modified Properties and the favourite rows.
+/// The Pinned section's title (Unreal's Favorites).
+pub const PINNED: &str = "Pinned";
+
+/// The view option showing only rows that differ from their defaults (Unreal's
+/// Show Only Modified Properties).
+pub const ONLY_CHANGED: &str = "Only Changed Settings";
+
+/// Sections and rows renamed by rule 15 (old name, new name), so a row pinned
+/// before still is. (The old names are only read here: `// old name`.)
+const RENAMED: [(&str, &str); 4] = [
+    ("Post Process", "Screen Effects"),                  // old name
+    ("Post Process Volume Settings", "Effect Volume"),   // old name
+    ("Brush Settings", "Box"),                           // old name
+    ("Actor class", "Game Class"),                       // old name
+];
+
+/// How [`class_group`] began before rule 15.
+const OLD_CLASS_GROUP: &str = "Actor class > "; // old name
+
+/// Rows renamed by rule 15, by their section's new name.
+const RENAMED_ROWS: [(&str, &str, &str); 2] = [
+    ("Screen Effects", "Post Process Materials", "Effects"),        // old name
+    ("Effect Volume", "Infinite Extent (Unbound)", "Everywhere"),   // old name
+];
+
+/// Properties' view options, the user's own (Unreal keeps them in its per-user
+/// editor settings): Only Changed Settings and the pinned rows (Unreal's
+/// Show Only Modified Properties and favourites).
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DetailsViewOptions {
@@ -69,7 +108,15 @@ impl DetailsViewOptions {
         if crate::layout::is_screenshot_run() {
             return Self::default();
         }
-        std::fs::read_to_string(Self::file()).ok().and_then(|text| ron::from_str(&text).ok()).unwrap_or_default()
+        std::fs::read_to_string(Self::file()).ok().and_then(|text| Self::from_ron(&text)).unwrap_or_default()
+    }
+
+    /// The options written in `text`, with rows pinned under the sections' and
+    /// rows' old names (before rule 15) under their new ones.
+    pub fn from_ron(text: &str) -> Option<Self> {
+        let mut options: Self = ron::from_str(text).ok()?;
+        options.favourites = options.favourites.into_iter().map(Favourite::renamed).collect();
+        Some(options)
     }
 }
 
@@ -81,14 +128,14 @@ pub fn save_options(options: Res<DetailsViewOptions>) {
     let Ok(text) = ron::ser::to_string_pretty(&*options, default()) else { return };
     let _ = std::fs::create_dir_all(crate::ui::editor_dir());
     if let Err(e) = std::fs::write(DetailsViewOptions::file(), text) {
-        warn!("Can't keep Details' view options: {e}");
+        warn!("Can't keep Properties' view options: {e}");
     }
 }
 
 /// The section key of a class's fields: favourites of a class's fields are the
 /// class's, as Unreal keeps them per class.
 pub fn class_group(class: &str) -> String {
-    format!("Actor class > {class}")
+    format!("Game Class > {class}")
 }
 
 /// Kept in egui's memory between frames.
@@ -287,8 +334,8 @@ pub fn settings_button(ui: &mut egui::Ui, only_modified: &mut bool) {
 fn options(ui: &mut egui::Ui, only_modified: &mut bool) -> bool {
     theme::menu_style(ui.style_mut());
     ui.set_min_width(230.0);
-    ui.checkbox(only_modified, "Show Only Modified Properties")
-        .on_hover_text("Displays only properties which have been changed from their default")
+    ui.checkbox(only_modified, ONLY_CHANGED)
+        .on_hover_text("Show only the settings that differ from their defaults")
         .clicked()
 }
 
@@ -432,7 +479,7 @@ mod tests {
             }));
             assert!(!section_shows(ui, "Animation", |_| {}), "no rows: not among the favourites");
             // A class's fields by their class: the Door's, not the Lamp's.
-            assert!(section_shows(ui, "Actor class", |ui| {
+            assert!(section_shows(ui, "Game Class", |ui| {
                 shows_row(ui, "Class", true);
                 set_group(ui.ctx(), &class_group("Door"));
                 shows_row(ui, "Hinge Offset", false);
@@ -500,5 +547,33 @@ mod tests {
         // A file from before favourites, or with nothing in it, still reads.
         assert_eq!(ron::from_str::<DetailsViewOptions>("(only_modified: true)").unwrap().only_modified, true);
         assert_eq!(ron::from_str::<DetailsViewOptions>("()").unwrap(), DetailsViewOptions::default());
+    }
+
+    #[test]
+    fn rows_pinned_under_the_old_names_stay_pinned() {
+        let old = r#"(only_modified: true, favourites: [
+            (section: "Post Process", name: "Post Process Materials"),
+            (section: "Post Process Volume Settings", name: "Infinite Extent (Unbound)"),
+            (section: "Post Process Volume Settings", name: "Priority"),
+            (section: "Brush Settings", name: "Size"),
+            (section: "Actor class", name: "Class"),
+            (section: "Actor class > Door", name: "Hinge Offset"),
+            (section: "Light", name: "Reach"),
+        ])"#;
+        let options = DetailsViewOptions::from_ron(old).unwrap();
+        assert!(options.only_modified);
+        let pinned: Vec<_> = options.favourites.iter().map(|f| (f.section.as_str(), f.name.as_str())).collect();
+        let mut expected = vec![
+            ("Screen Effects", "Effects"),
+            ("Effect Volume", "Everywhere"),
+            ("Effect Volume", "Priority"),
+            ("Box", "Size"),
+            ("Game Class", "Class"),
+            ("Game Class > Door", "Hinge Offset"),
+            ("Light", "Reach"),
+        ];
+        expected.sort();
+        assert_eq!(pinned, expected);
+        assert!(DetailsViewOptions::from_ron("not ron").is_none());
     }
 }

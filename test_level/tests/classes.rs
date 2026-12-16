@@ -585,7 +585,7 @@ fn the_storage_room_has_its_own_post_process_volume() {
         screen_effect::read_settings,
     };
     let level = Level::load(&level_path("Apartment")).unwrap();
-    let object = level.objects.iter().find(|o| o.name == "Post Process: Storage").expect("the storage room's volume");
+    let object = level.objects.iter().find(|o| o.name == "Effect Volume: Storage").expect("the storage room's volume");
     let ObjectKind::PostProcessVolume(volume) = &object.kind else { panic!("{:?}", object.kind) };
     let shaders: Vec<(&str, f32)> = volume.effects.iter().map(|e| (e.shader.as_str(), e.weight)).collect();
     assert_eq!(shaders, [("Shaders/Vignette.wgsl", 0.6)], "subtle: a low weight");

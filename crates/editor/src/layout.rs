@@ -25,54 +25,64 @@ use crate::{
     ui::EditorState,
 };
 
-/// A panel of the editor, shown as a tab.
+/// A panel of the editor, shown as a tab. Layouts saved before the panels got
+/// their own names (rule 15) used Unreal's: those names still read as these.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub enum EditorTab {
     Viewport,
-    ContentBrowser,
-    Details,
-    Outliner,
-    WorldSettings,
-    Sequencer,
+    /// The asset browser docked as a tab (Unreal's Content Browser).
+    #[serde(alias = "ContentBrowser")] // old name
+    Assets,
+    /// The selected objects' settings (Unreal's Details).
+    #[serde(alias = "Details")] // old name
+    Properties,
+    /// The tree of the level's objects (Unreal's Outliner).
+    #[serde(alias = "Outliner")] // old name
+    Scene,
+    /// The level-wide settings (Unreal's World Settings).
+    #[serde(alias = "WorldSettings")] // old name
+    LevelSettings,
+    /// A sequence's tracks and keys (Unreal's Sequencer).
+    #[serde(alias = "Sequencer")] // old name
+    Timeline,
 }
 
 impl EditorTab {
-    /// Every tab, in the order of the Window menu (Unreal's Level Editor list:
-    /// Viewports, Content Browser, Details, Outliner, World Settings).
+    /// Every tab, in the order of the Window menu.
     pub const ALL: [Self; 6] = [
         Self::Viewport,
-        Self::ContentBrowser,
-        Self::Details,
-        Self::Outliner,
-        Self::WorldSettings,
-        Self::Sequencer,
+        Self::Assets,
+        Self::Properties,
+        Self::Scene,
+        Self::LevelSettings,
+        Self::Timeline,
     ];
 
-    /// Its name on the tab and in the Window menu, as Unreal's.
+    /// Its name on the tab and in the Window menu (rule 15's names).
     pub fn title(self) -> &'static str {
         match self {
-            Self::Viewport => "Viewport 1",
-            Self::ContentBrowser => "Content Browser 1",
-            Self::Details => "Details",
-            Self::Outliner => "Outliner",
-            Self::WorldSettings => "World Settings",
-            Self::Sequencer => "Sequencer",
+            Self::Viewport => "Viewport",
+            Self::Assets => "Assets",
+            Self::Properties => "Properties",
+            Self::Scene => "Scene",
+            Self::LevelSettings => "Level Settings",
+            Self::Timeline => "Timeline",
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
             Self::Viewport => icons::MONITOR,
-            Self::ContentBrowser => icons::FOLDERS,
-            Self::Details => icons::SLIDERS_HORIZONTAL,
-            Self::Outliner => icons::TREE_STRUCTURE,
-            Self::WorldSettings => icons::GLOBE_HEMISPHERE_WEST,
-            Self::Sequencer => icons::FILM_STRIP,
+            Self::Assets => icons::FOLDERS,
+            Self::Properties => icons::SLIDERS_HORIZONTAL,
+            Self::Scene => icons::TREE_STRUCTURE,
+            Self::LevelSettings => icons::GLOBE_HEMISPHERE_WEST,
+            Self::Timeline => icons::FILM_STRIP,
         }
     }
 
-    /// The tab named `name`: its title ("World Settings", "Viewport 1"), or that
-    /// without spaces or the number ("Viewport", "contentbrowser"), any case.
+    /// The tab named `name`: its title ("Level Settings", "Scene"), or that
+    /// without spaces ("levelsettings"), any case.
     pub fn from_name(name: &str) -> Option<Self> {
         let squash = |s: &str| s.chars().filter(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
         let wanted = squash(name);
@@ -161,8 +171,8 @@ impl Default for EditorLayout {
     fn default() -> Self {
         let mut dock = DockState::new(vec![EditorTab::Viewport]);
         let tree = dock.main_surface_mut();
-        let [_, right] = tree.split_right(NodeIndex::root(), 0.78, vec![EditorTab::Outliner]);
-        tree.split_below(right, 0.38, vec![EditorTab::Details, EditorTab::WorldSettings]);
+        let [_, right] = tree.split_right(NodeIndex::root(), 0.78, vec![EditorTab::Scene]);
+        tree.split_below(right, 0.38, vec![EditorTab::Properties, EditorTab::LevelSettings]);
         // Nothing is focused until clicked.
         let mut layout = Self {
             dock,
@@ -184,8 +194,8 @@ impl Default for EditorLayout {
 fn first_homes(tab: EditorTab) -> Vec<Home> {
     let under_viewport = Home::Beside { tabs: vec![EditorTab::Viewport], side: Side::Below, fraction: 0.7 };
     match tab {
-        EditorTab::ContentBrowser => vec![Home::With(vec![EditorTab::Sequencer]), under_viewport],
-        EditorTab::Sequencer => vec![Home::With(vec![EditorTab::ContentBrowser]), under_viewport],
+        EditorTab::Assets => vec![Home::With(vec![EditorTab::Timeline]), under_viewport],
+        EditorTab::Timeline => vec![Home::With(vec![EditorTab::Assets]), under_viewport],
         _ => Vec::new(),
     }
 }
@@ -260,7 +270,7 @@ impl EditorLayout {
             self.bring_to_front(surface, node, index);
             return;
         }
-        if tab == EditorTab::ContentBrowser {
+        if tab == EditorTab::Assets {
             self.drawer = false; // docked now
             self.browser_hidden = false;
         }
@@ -298,18 +308,18 @@ impl EditorLayout {
 
     /// Whether the Content Drawer is up (never while the Content Browser is docked).
     pub fn is_drawer_open(&self) -> bool {
-        self.drawer && self.dock.find_tab(&EditorTab::ContentBrowser).is_none()
+        self.drawer && self.dock.find_tab(&EditorTab::Assets).is_none()
     }
 
     /// Ctrl+Space and the status bar's Content Drawer button (the user's
     /// choice): the Content Browser shown or hidden, every time. Docked, its tab
     /// is hidden and comes back in its place; else the drawer goes up or down.
     pub fn content_drawer(&mut self) {
-        if self.dock.find_tab(&EditorTab::ContentBrowser).is_some() {
-            self.close(EditorTab::ContentBrowser);
+        if self.dock.find_tab(&EditorTab::Assets).is_some() {
+            self.close(EditorTab::Assets);
             self.browser_hidden = true;
         } else if self.browser_hidden {
-            self.open(EditorTab::ContentBrowser);
+            self.open(EditorTab::Assets);
         } else {
             self.drawer = !self.drawer;
             self.away_since = None;
@@ -327,8 +337,8 @@ impl EditorLayout {
     /// Shows the Content Browser, wherever it is: its tab if docked (or hidden
     /// with Ctrl+Space), else the drawer.
     pub fn show_content_browser(&mut self) {
-        if self.dock.find_tab(&EditorTab::ContentBrowser).is_some() || self.browser_hidden {
-            self.open(EditorTab::ContentBrowser);
+        if self.dock.find_tab(&EditorTab::Assets).is_some() || self.browser_hidden {
+            self.open(EditorTab::Assets);
         } else {
             self.drawer = true;
         }
@@ -342,7 +352,7 @@ impl EditorLayout {
     /// The drawer's Dock in Layout: the Content Browser becomes a tab (under
     /// the viewport, or where it was docked last).
     pub fn dock_drawer(&mut self) {
-        self.open(EditorTab::ContentBrowser);
+        self.open(EditorTab::Assets);
     }
 
     /// Where the status bar drew the Content Drawer button this frame.
@@ -482,7 +492,7 @@ fn subtree_tabs(tree: &Tree<EditorTab>, node: NodeIndex) -> Vec<EditorTab> {
 /// it), then Load Layout.
 pub fn window_menu(ui: &mut egui::Ui, layout: &mut EditorLayout) {
     ui.set_min_width(230.0);
-    theme::menu_heading(ui, "LEVEL EDITOR");
+    theme::menu_heading(ui, "PANELS");
     for tab in EditorTab::ALL {
         if theme::menu_row(ui, tab.icon(), tab.title(), "", true).clicked() {
             layout.open(tab);
@@ -491,7 +501,7 @@ pub fn window_menu(ui: &mut egui::Ui, layout: &mut EditorLayout) {
     ui.separator();
     theme::menu_heading(ui, "LAYOUT");
     theme::submenu(ui, icons::LAYOUT, "Load Layout", |ui| {
-        if theme::menu_row(ui, "", "Default Editor Layout", "", true).clicked() {
+        if theme::menu_row(ui, "", "Default Layout", "", true).clicked() {
             layout.reset();
         }
     });
@@ -544,7 +554,7 @@ pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
             .show(&ctx, &mut tabs);
         let mut shown = tabs.shown;
         if content_drawer(&ctx, world, &mut layout, area) {
-            shown.push(EditorTab::ContentBrowser);
+            shown.push(EditorTab::Assets);
         }
         after_tabs(world, &shown);
     });
@@ -564,7 +574,7 @@ fn set_tab_menu_words(dock: &mut DockState<EditorTab>) {
 /// Browser's keys, and the viewport's mouse position (else a click in another
 /// panel would press the game widget last under the mouse in the viewport).
 fn after_tabs(world: &mut World, shown: &[EditorTab]) {
-    if !shown.contains(&EditorTab::ContentBrowser) {
+    if !shown.contains(&EditorTab::Assets) {
         world.resource_mut::<EditorState>().content.lose_keys();
     }
     if !shown.contains(&EditorTab::Viewport) {
@@ -608,11 +618,11 @@ impl TabViewer for Tabs<'_> {
                 run_panel!(self.world, ui, crate::viewport::ui_viewport_toolbar);
                 run_panel!(self.world, ui, crate::ui::ui_viewport);
             }
-            EditorTab::Outliner => run_panel!(self.world, ui, crate::outliner::ui_outliner),
-            EditorTab::Details => crate::details::details_tab(ui, self.world),
-            EditorTab::WorldSettings => crate::details::world_settings_tab(ui, self.world),
-            EditorTab::ContentBrowser => run_panel!(self.world, ui, crate::ui::ui_content_browser),
-            EditorTab::Sequencer => run_panel!(self.world, ui, crate::ui::ui_sequencer),
+            EditorTab::Scene => run_panel!(self.world, ui, crate::outliner::ui_outliner),
+            EditorTab::Properties => crate::details::details_tab(ui, self.world),
+            EditorTab::LevelSettings => crate::details::world_settings_tab(ui, self.world),
+            EditorTab::Assets => run_panel!(self.world, ui, crate::ui::ui_content_browser),
+            EditorTab::Timeline => run_panel!(self.world, ui, crate::ui::ui_sequencer),
         }
     }
 
@@ -779,15 +789,15 @@ fn content_drawer(ctx: &egui::Context, world: &mut World, layout: &mut EditorLay
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 6.0))));
             inner.set_clip_rect(visible);
             inner.horizontal(|ui| {
-                ui.label(egui::RichText::new(format!("{}  Content Drawer", icons::FOLDERS)).strong());
+                ui.label(egui::RichText::new(format!("{}  Asset Tray", icons::FOLDERS)).strong());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let text = format!("{}  Dock in Layout", icons::SQUARES_FOUR);
-                    let hint = "Keep the Content Browser as a tab (Content Browser 1)";
+                    let text = format!("{}  Dock as Tab", icons::SQUARES_FOUR);
+                    let hint = "Keep Assets as a tab in the layout";
                     if ui.button(text).on_hover_text(hint).clicked() {
                         dock = true;
                     }
                     ui.checkbox(&mut settings.auto_hide, "Auto-hide")
-                        .on_hover_text("Put the drawer away as soon as the mouse leaves it");
+                        .on_hover_text("Put the tray away as soon as the mouse leaves it");
                 });
             });
             inner.separator();
@@ -947,23 +957,23 @@ mod tests {
     #[test]
     fn default_layout_is_unreals() {
         let layout = EditorLayout::default();
-        let docked = [EditorTab::Viewport, EditorTab::Outliner, EditorTab::Details, EditorTab::WorldSettings];
+        let docked = [EditorTab::Viewport, EditorTab::Scene, EditorTab::Properties, EditorTab::LevelSettings];
         for tab in docked {
             assert!(layout.is_open(tab), "{tab:?} open");
             assert!(!layout.is_floating(tab), "{tab:?} docked");
         }
         assert_eq!(layout.open_tabs().len(), docked.len(), "each tab once");
         // The Content Browser is the drawer, down; the Sequencer opens with a sequence.
-        assert!(!layout.is_open(EditorTab::ContentBrowser) && !layout.is_drawer_open());
-        assert!(!layout.is_open(EditorTab::Sequencer));
+        assert!(!layout.is_open(EditorTab::Assets) && !layout.is_drawer_open());
+        assert!(!layout.is_open(EditorTab::Timeline));
         // World Settings is a tab beside Details, Details in front.
-        assert_eq!(layout.stack_of(EditorTab::Details), vec![EditorTab::Details, EditorTab::WorldSettings]);
-        assert!(layout.is_in_front(EditorTab::Details));
-        assert!(!layout.is_in_front(EditorTab::WorldSettings));
+        assert_eq!(layout.stack_of(EditorTab::Properties), vec![EditorTab::Properties, EditorTab::LevelSettings]);
+        assert!(layout.is_in_front(EditorTab::Properties));
+        assert!(!layout.is_in_front(EditorTab::LevelSettings));
         // The Outliner is above Details, on the right of the viewport.
         let tree = layout.dock.main_surface();
-        let (_, outliner) = where_is(&layout, EditorTab::Outliner).unwrap();
-        let (_, details) = where_is(&layout, EditorTab::Details).unwrap();
+        let (_, outliner) = where_is(&layout, EditorTab::Scene).unwrap();
+        let (_, details) = where_is(&layout, EditorTab::Properties).unwrap();
         let (_, viewport) = where_is(&layout, EditorTab::Viewport).unwrap();
         assert_eq!(outliner.parent(), details.parent());
         assert!(outliner.is_left() && matches!(tree[outliner.parent().unwrap()], Node::Vertical { .. }));
@@ -975,32 +985,32 @@ mod tests {
     #[test]
     fn closing_and_opening_a_tab_puts_it_back_in_its_stack() {
         let mut layout = EditorLayout::default();
-        layout.close(EditorTab::WorldSettings);
-        assert!(!layout.is_open(EditorTab::WorldSettings));
-        assert_eq!(layout.stack_of(EditorTab::Details), vec![EditorTab::Details]);
-        layout.open(EditorTab::WorldSettings);
-        assert_eq!(layout.stack_of(EditorTab::Details), vec![EditorTab::Details, EditorTab::WorldSettings]);
-        assert!(layout.is_in_front(EditorTab::WorldSettings), "opened in front");
-        assert!(!layout.is_floating(EditorTab::WorldSettings));
+        layout.close(EditorTab::LevelSettings);
+        assert!(!layout.is_open(EditorTab::LevelSettings));
+        assert_eq!(layout.stack_of(EditorTab::Properties), vec![EditorTab::Properties]);
+        layout.open(EditorTab::LevelSettings);
+        assert_eq!(layout.stack_of(EditorTab::Properties), vec![EditorTab::Properties, EditorTab::LevelSettings]);
+        assert!(layout.is_in_front(EditorTab::LevelSettings), "opened in front");
+        assert!(!layout.is_floating(EditorTab::LevelSettings));
     }
 
     #[test]
     fn a_tab_alone_in_its_stack_goes_back_beside_its_neighbours() {
         let mut layout = EditorLayout::default();
-        let before = where_is(&layout, EditorTab::Outliner);
-        layout.close(EditorTab::Outliner);
-        assert!(!layout.is_open(EditorTab::Outliner));
-        // Details takes the whole right column meanwhile.
-        let (_, details) = where_is(&layout, EditorTab::Details).unwrap();
-        assert!(details.is_right());
-        layout.open(EditorTab::Outliner);
-        assert_eq!(where_is(&layout, EditorTab::Outliner), before, "top right again");
-        let (_, details) = where_is(&layout, EditorTab::Details).unwrap();
-        let (_, outliner) = where_is(&layout, EditorTab::Outliner).unwrap();
-        assert_eq!(outliner.parent(), details.parent());
-        match layout.dock.main_surface()[outliner.parent().unwrap()] {
+        let before = where_is(&layout, EditorTab::Scene);
+        layout.close(EditorTab::Scene);
+        assert!(!layout.is_open(EditorTab::Scene));
+        // Properties takes the whole right column meanwhile.
+        let (_, properties) = where_is(&layout, EditorTab::Properties).unwrap();
+        assert!(properties.is_right());
+        layout.open(EditorTab::Scene);
+        assert_eq!(where_is(&layout, EditorTab::Scene), before, "top right again");
+        let (_, properties) = where_is(&layout, EditorTab::Properties).unwrap();
+        let (_, scene) = where_is(&layout, EditorTab::Scene).unwrap();
+        assert_eq!(scene.parent(), properties.parent());
+        match layout.dock.main_surface()[scene.parent().unwrap()] {
             Node::Vertical { fraction, .. } => assert!((fraction - 0.38).abs() < 1e-4, "same size: {fraction}"),
-            _ => panic!("Outliner above Details"),
+            _ => panic!("Scene above Properties"),
         }
     }
 
@@ -1008,50 +1018,50 @@ mod tests {
     fn a_tab_with_nowhere_to_go_floats() {
         let mut layout = EditorLayout::default();
         // Never open before: under the viewport, as Unreal docks it.
-        layout.open(EditorTab::Sequencer);
-        assert!(layout.is_open(EditorTab::Sequencer));
-        assert!(!layout.is_floating(EditorTab::Sequencer), "under the viewport again");
-        let (_, sequencer) = where_is(&layout, EditorTab::Sequencer).unwrap();
+        layout.open(EditorTab::Timeline);
+        assert!(layout.is_open(EditorTab::Timeline));
+        assert!(!layout.is_floating(EditorTab::Timeline), "under the viewport again");
+        let (_, sequencer) = where_is(&layout, EditorTab::Timeline).unwrap();
         let (_, viewport) = where_is(&layout, EditorTab::Viewport).unwrap();
         assert_eq!(sequencer.parent(), viewport.parent());
         // Closed and opened again: back there too.
-        layout.close(EditorTab::Sequencer);
-        layout.open(EditorTab::Sequencer);
-        let (_, sequencer) = where_is(&layout, EditorTab::Sequencer).unwrap();
+        layout.close(EditorTab::Timeline);
+        layout.open(EditorTab::Timeline);
+        let (_, sequencer) = where_is(&layout, EditorTab::Timeline).unwrap();
         assert_eq!(sequencer.parent(), where_is(&layout, EditorTab::Viewport).unwrap().1.parent());
         // With only a closed tab to go back to: a window of its own, as Unreal's.
-        layout.close(EditorTab::Sequencer);
-        layout.homes.insert(EditorTab::Sequencer, Home::With(vec![EditorTab::Outliner]));
-        layout.close(EditorTab::Outliner);
+        layout.close(EditorTab::Timeline);
+        layout.homes.insert(EditorTab::Timeline, Home::With(vec![EditorTab::Scene]));
+        layout.close(EditorTab::Scene);
         layout.dock.remove_tab(layout.dock.find_tab(&EditorTab::Viewport).unwrap());
-        layout.open(EditorTab::Sequencer);
-        assert!(layout.is_floating(EditorTab::Sequencer), "a window of its own");
+        layout.open(EditorTab::Timeline);
+        assert!(layout.is_floating(EditorTab::Timeline), "a window of its own");
     }
 
     #[test]
     fn opening_an_open_tab_brings_it_to_the_front() {
         let mut layout = EditorLayout::default();
-        layout.open(EditorTab::WorldSettings);
-        assert!(layout.is_in_front(EditorTab::WorldSettings));
-        assert!(!layout.is_in_front(EditorTab::Details));
+        layout.open(EditorTab::LevelSettings);
+        assert!(layout.is_in_front(EditorTab::LevelSettings));
+        assert!(!layout.is_in_front(EditorTab::Properties));
         assert_eq!(layout.open_tabs().len(), 4, "not opened twice");
     }
 
     #[test]
     fn floating_a_tab_and_loading_the_default_layout() {
         let mut layout = EditorLayout::default();
-        layout.float(EditorTab::Details);
-        assert!(layout.is_floating(EditorTab::Details));
-        assert_eq!(layout.stack_of(EditorTab::Details), vec![EditorTab::Details]);
-        assert_eq!(layout.stack_of(EditorTab::WorldSettings), vec![EditorTab::WorldSettings]);
+        layout.float(EditorTab::Properties);
+        assert!(layout.is_floating(EditorTab::Properties));
+        assert_eq!(layout.stack_of(EditorTab::Properties), vec![EditorTab::Properties]);
+        assert_eq!(layout.stack_of(EditorTab::LevelSettings), vec![EditorTab::LevelSettings]);
         // Closed from its window and opened again: back with World Settings.
-        layout.close(EditorTab::Details);
-        layout.homes.remove(&EditorTab::Details);
-        layout.open(EditorTab::Details);
-        assert!(!layout.is_floating(EditorTab::Details));
-        assert_eq!(layout.stack_of(EditorTab::Details), vec![EditorTab::WorldSettings, EditorTab::Details]);
+        layout.close(EditorTab::Properties);
+        layout.homes.remove(&EditorTab::Properties);
+        layout.open(EditorTab::Properties);
+        assert!(!layout.is_floating(EditorTab::Properties));
+        assert_eq!(layout.stack_of(EditorTab::Properties), vec![EditorTab::LevelSettings, EditorTab::Properties]);
         let layout = EditorLayout::default();
-        assert!(!layout.is_floating(EditorTab::Details));
+        assert!(!layout.is_floating(EditorTab::Properties));
     }
 
     #[test]
@@ -1059,7 +1069,7 @@ mod tests {
         let mut layout = EditorLayout::default();
         layout.content_drawer();
         assert!(layout.is_drawer_open());
-        assert!(!layout.is_open(EditorTab::ContentBrowser), "a drawer, not a tab");
+        assert!(!layout.is_open(EditorTab::Assets), "a drawer, not a tab");
         layout.content_drawer();
         assert!(!layout.is_drawer_open());
         // Losing focus closes it; it's never saved open.
@@ -1077,60 +1087,60 @@ mod tests {
         layout.content_drawer();
         layout.dock_drawer();
         assert!(!layout.is_drawer_open());
-        assert!(layout.is_in_front(EditorTab::ContentBrowser));
-        assert!(!layout.is_floating(EditorTab::ContentBrowser));
+        assert!(layout.is_in_front(EditorTab::Assets));
+        assert!(!layout.is_floating(EditorTab::Assets));
         // Under the viewport, as Unreal docks it.
-        let (_, browser) = where_is(&layout, EditorTab::ContentBrowser).unwrap();
+        let (_, browser) = where_is(&layout, EditorTab::Assets).unwrap();
         let (_, viewport) = where_is(&layout, EditorTab::Viewport).unwrap();
         assert_eq!(browser.parent(), viewport.parent());
         assert!(browser.is_right() && viewport.is_left());
         // Docked, Ctrl+Space hides the tab and shows it again in its place
         // (the user's choice), with no drawer.
-        layout.open(EditorTab::Sequencer);
-        assert_eq!(layout.stack_of(EditorTab::Sequencer), vec![EditorTab::ContentBrowser, EditorTab::Sequencer]);
+        layout.open(EditorTab::Timeline);
+        assert_eq!(layout.stack_of(EditorTab::Timeline), vec![EditorTab::Assets, EditorTab::Timeline]);
         layout.content_drawer();
-        assert!(!layout.is_open(EditorTab::ContentBrowser), "hidden");
+        assert!(!layout.is_open(EditorTab::Assets), "hidden");
         assert!(!layout.is_drawer_open());
         layout.content_drawer();
-        assert!(layout.is_in_front(EditorTab::ContentBrowser), "back");
-        assert_eq!(layout.stack_of(EditorTab::ContentBrowser), vec![EditorTab::Sequencer, EditorTab::ContentBrowser]);
+        assert!(layout.is_in_front(EditorTab::Assets), "back");
+        assert_eq!(layout.stack_of(EditorTab::Assets), vec![EditorTab::Timeline, EditorTab::Assets]);
         assert!(!layout.is_drawer_open());
         // Hidden with Ctrl+Space is kept between sessions.
         layout.content_drawer();
         let mut back = EditorLayout::from_ron(&layout.to_ron()).unwrap();
         back.content_drawer();
-        assert!(back.is_open(EditorTab::ContentBrowser) && !back.is_drawer_open());
+        assert!(back.is_open(EditorTab::Assets) && !back.is_drawer_open());
         // Its tab closed with its X, Ctrl+Space is the drawer again.
         layout.content_drawer();
-        assert!(layout.is_open(EditorTab::ContentBrowser));
-        layout.close(EditorTab::ContentBrowser);
+        assert!(layout.is_open(EditorTab::Assets));
+        layout.close(EditorTab::Assets);
         layout.content_drawer();
         assert!(layout.is_drawer_open());
         // Window > Content Browser 1 docks it where it was, and the drawer goes.
-        layout.open(EditorTab::ContentBrowser);
+        layout.open(EditorTab::Assets);
         assert!(!layout.is_drawer_open());
-        assert_eq!(layout.stack_of(EditorTab::ContentBrowser), vec![EditorTab::Sequencer, EditorTab::ContentBrowser]);
+        assert_eq!(layout.stack_of(EditorTab::Assets), vec![EditorTab::Timeline, EditorTab::Assets]);
     }
 
     #[test]
     fn a_floating_content_browser_hidden_with_ctrl_space_comes_back_floating() {
         let mut layout = EditorLayout::default();
         layout.dock_drawer();
-        layout.float(EditorTab::ContentBrowser);
-        assert!(layout.is_floating(EditorTab::ContentBrowser));
+        layout.float(EditorTab::Assets);
+        assert!(layout.is_floating(EditorTab::Assets));
         layout.content_drawer();
-        assert!(!layout.is_open(EditorTab::ContentBrowser), "hidden");
+        assert!(!layout.is_open(EditorTab::Assets), "hidden");
         layout.content_drawer();
-        assert!(layout.is_floating(EditorTab::ContentBrowser), "floating again, not docked");
+        assert!(layout.is_floating(EditorTab::Assets), "floating again, not docked");
         assert!(!layout.is_drawer_open());
         // Where its window was, once drawn: the same place and size.
         layout.homes.insert(
-            EditorTab::Outliner,
+            EditorTab::Scene,
             Home::Floating { rect: Some(egui::Rect::from_min_size(egui::pos2(300.0, 200.0), egui::vec2(350.0, 400.0))) },
         );
-        layout.dock.remove_tab(layout.dock.find_tab(&EditorTab::Outliner).unwrap());
-        layout.open(EditorTab::Outliner);
-        assert!(layout.is_floating(EditorTab::Outliner));
+        layout.dock.remove_tab(layout.dock.find_tab(&EditorTab::Scene).unwrap());
+        layout.open(EditorTab::Scene);
+        assert!(layout.is_floating(EditorTab::Scene));
     }
 
     #[test]
@@ -1148,9 +1158,9 @@ mod tests {
         layout.show_content_browser();
         assert!(layout.is_drawer_open(), "stays up");
         layout.dock_drawer();
-        layout.open(EditorTab::Sequencer);
+        layout.open(EditorTab::Timeline);
         layout.show_content_browser();
-        assert!(layout.is_in_front(EditorTab::ContentBrowser));
+        assert!(layout.is_in_front(EditorTab::Assets));
         assert!(!layout.is_drawer_open());
     }
 
@@ -1197,7 +1207,7 @@ mod tests {
         let narrower = resized(area, &taller, false, egui::vec2(-600.0, 0.0));
         assert_eq!(narrower.width, Some(1000.0));
         let rect = drawer_rect(area, &narrower, 1.0);
-        assert_eq!((rect.left(), rect.width()), (0.0, 1000.0), "from the left, by the Content Drawer button");
+        assert_eq!((rect.left(), rect.width()), (0.0, 1000.0), "from the left, by the Asset Tray button");
         // Never smaller than its minimum, never bigger than the space.
         let tiny = resized(area, &narrower, false, egui::vec2(-5000.0, 0.0));
         assert_eq!(drawer_size(area, &tiny).x, DRAWER_MIN.x);
@@ -1295,9 +1305,9 @@ mod tests {
         assert_ne!(old, layout.to_ron());
         assert_eq!(EditorLayout::from_ron(&old).unwrap().drawer_settings, DrawerSettings::default());
         // Window > Load Layout > Default Editor Layout keeps them.
-        layout.float(EditorTab::Details);
+        layout.float(EditorTab::Properties);
         layout.reset();
-        assert!(!layout.is_floating(EditorTab::Details));
+        assert!(!layout.is_floating(EditorTab::Properties));
         assert!(layout.drawer_settings.auto_hide);
     }
 
@@ -1305,19 +1315,19 @@ mod tests {
     fn the_layout_is_saved_and_restored() {
         let mut layout = EditorLayout::default();
         layout.dock_drawer();
-        layout.open(EditorTab::Sequencer);
-        layout.close(EditorTab::Sequencer);
-        layout.float(EditorTab::WorldSettings);
+        layout.open(EditorTab::Timeline);
+        layout.close(EditorTab::Timeline);
+        layout.float(EditorTab::LevelSettings);
         layout.remember_homes(); // as every frame
         let text = layout.to_ron();
         let back = EditorLayout::from_ron(&text).expect("reads back");
-        assert!(!back.is_open(EditorTab::Sequencer));
-        assert!(back.is_floating(EditorTab::WorldSettings));
+        assert!(!back.is_open(EditorTab::Timeline));
+        assert!(back.is_floating(EditorTab::LevelSettings));
         assert_eq!(back.to_ron(), text);
         // Where a closed tab goes is kept too.
         let mut back = back;
-        back.open(EditorTab::Sequencer);
-        assert_eq!(back.stack_of(EditorTab::Sequencer), vec![EditorTab::ContentBrowser, EditorTab::Sequencer]);
+        back.open(EditorTab::Timeline);
+        assert_eq!(back.stack_of(EditorTab::Timeline), vec![EditorTab::Assets, EditorTab::Timeline]);
         // A broken file, or one with a tab twice, isn't used.
         assert!(EditorLayout::from_ron("not a layout").is_none());
         let doubled = EditorLayout {
@@ -1333,9 +1343,9 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<EditorState>();
         world.insert_resource(PictureCursor::At(Some(Vec2::new(100.0, 80.0))));
-        after_tabs(&mut world, &[EditorTab::Viewport, EditorTab::Outliner]);
+        after_tabs(&mut world, &[EditorTab::Viewport, EditorTab::Scene]);
         assert_eq!(*world.resource::<PictureCursor>(), PictureCursor::At(Some(Vec2::new(100.0, 80.0))));
-        after_tabs(&mut world, &[EditorTab::Outliner, EditorTab::Details]);
+        after_tabs(&mut world, &[EditorTab::Scene, EditorTab::Properties]);
         assert_eq!(*world.resource::<PictureCursor>(), PictureCursor::At(None), "closed or behind another tab");
     }
 
@@ -1350,10 +1360,55 @@ mod tests {
 
     #[test]
     fn tabs_are_found_by_name() {
-        assert_eq!(EditorTab::from_name("World Settings"), Some(EditorTab::WorldSettings));
+        assert_eq!(EditorTab::from_name("Level Settings"), Some(EditorTab::LevelSettings));
         assert_eq!(EditorTab::from_name("viewport"), Some(EditorTab::Viewport));
-        assert_eq!(EditorTab::from_name("Content Browser 1"), Some(EditorTab::ContentBrowser));
+        assert_eq!(EditorTab::from_name("assets"), Some(EditorTab::Assets));
+        assert_eq!(EditorTab::from_name("scene"), Some(EditorTab::Scene));
         assert_eq!(EditorTab::from_name("Nothing"), None);
+    }
+
+    #[test]
+    fn the_tabs_have_our_own_names() {
+        let titles = EditorTab::ALL.map(EditorTab::title);
+        assert_eq!(titles, ["Viewport", "Assets", "Properties", "Scene", "Level Settings", "Timeline"]);
+    }
+
+    /// A layout written by the editor before rule 15 (tabs named Outliner,
+    /// Details, WorldSettings), as it was in `.editor/EditorLayout.ron`.
+    const UNREAL_NAMES_LAYOUT: &str = include_str!("../testdata/EditorLayout-unreal-names.ron");
+
+    #[test]
+    fn a_layout_saved_with_the_old_tab_names_still_opens() {
+        assert!(UNREAL_NAMES_LAYOUT.contains("tabs:[Outliner]") && UNREAL_NAMES_LAYOUT.contains("tabs:[Details,WorldSettings]"));
+        let layout = EditorLayout::from_ron(UNREAL_NAMES_LAYOUT).expect("opens");
+        let mut open = layout.open_tabs();
+        open.sort();
+        assert_eq!(open, [EditorTab::Viewport, EditorTab::Properties, EditorTab::Scene, EditorTab::LevelSettings]);
+        assert_eq!(layout.stack_of(EditorTab::Properties), vec![EditorTab::Properties, EditorTab::LevelSettings]);
+        // Where a closed tab goes back to was saved by the old names too.
+        let mut layout = layout;
+        let before = where_is(&layout, EditorTab::Scene);
+        layout.close(EditorTab::Scene);
+        layout.open(EditorTab::Scene);
+        assert_eq!(where_is(&layout, EditorTab::Scene), before, "above Properties again");
+        // Saved again, it has the new names only.
+        let saved = layout.to_ron();
+        for old in ["Outliner", "Details", "WorldSettings"] {
+            assert!(!saved.contains(old), "{old} in {saved}");
+        }
+        assert!(saved.contains("Scene") && saved.contains("Properties") && saved.contains("LevelSettings"));
+        assert!(EditorLayout::from_ron(&saved).is_some());
+    }
+
+    #[test]
+    fn a_layout_with_a_tab_it_doesnt_know_falls_back_to_the_default() {
+        let unknown = UNREAL_NAMES_LAYOUT.replace("tabs:[Outliner]", "tabs:[PlaceActors]");
+        assert!(EditorLayout::from_ron(&unknown).is_none());
+        let file = std::env::temp_dir().join(format!("ps2-unknown-layout-{}.ron", std::process::id()));
+        std::fs::write(&file, unknown).unwrap();
+        let layout = EditorLayout::load(&file).unwrap_or_default();
+        let _ = std::fs::remove_file(&file);
+        assert_eq!(layout.to_ron(), EditorLayout::default().to_ron(), "the default layout");
     }
 
     /// What the Window menu shows, and what clicking a line does.
@@ -1406,10 +1461,10 @@ mod tests {
         assert!(texts.iter().any(|(t, _)| t.contains("Load Layout")));
 
         // A closed tab is still listed, and clicking it opens it.
-        layout.close(EditorTab::Outliner);
+        layout.close(EditorTab::Scene);
         let texts = test.frame(&mut layout, vec![]);
-        let (_, at) = texts.iter().find(|(t, _)| t == "Outliner").expect("listed while closed").clone();
+        let (_, at) = texts.iter().find(|(t, _)| t == "Scene").expect("listed while closed").clone();
         test.click(&mut layout, at);
-        assert!(layout.is_open(EditorTab::Outliner));
+        assert!(layout.is_open(EditorTab::Scene));
     }
 }

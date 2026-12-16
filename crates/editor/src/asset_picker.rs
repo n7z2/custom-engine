@@ -179,15 +179,15 @@ fn picker(
                 let usable = library.in_browser.as_deref().filter(|p| choice.has(p));
                 let kind = choice.kind.label().to_lowercase();
                 let use_selected = small_button(ui, icons::ARROW_CIRCLE_LEFT, usable.is_some())
-                    .on_hover_text("Use Selected Asset from Content Browser")
-                    .on_disabled_hover_text(format!("Use Selected Asset from Content Browser: select a {kind} there first"));
+                    .on_hover_text("Use the asset selected in Assets")
+                    .on_disabled_hover_text(format!("Use the asset selected in Assets: select a {kind} there first"));
                 if use_selected.clicked() {
                     *chosen = usable.map(str::to_owned);
                 }
                 let shown = chosen.clone().filter(|p| choice.has(p));
                 let browse = small_button(ui, icons::MAGNIFYING_GLASS, shown.is_some())
-                    .on_hover_text("Browse to Asset in Content Browser")
-                    .on_disabled_hover_text(format!("Browse to Asset in Content Browser: no {kind} chosen"));
+                    .on_hover_text("Show in Assets")
+                    .on_disabled_hover_text(format!("Show in Assets: no {kind} chosen"));
                 if let (true, Some(path)) = (browse.clicked(), shown) {
                     commands.queue(move |world: &mut World| world.resource_mut::<EditorState>().content.reveal(&path));
                 }

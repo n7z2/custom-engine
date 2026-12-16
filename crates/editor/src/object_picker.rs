@@ -186,9 +186,9 @@ pub fn object_picker(
             .filter(|e| Some(**e) != scene.editing)
             .find_map(|e| choice.of(*e));
         let use_selected = button(ui, icons::ARROW_CIRCLE_LEFT, usable.is_some(), false)
-            .on_hover_text("Use Selected Actor from the Level")
+            .on_hover_text("Use the selected object")
             .on_disabled_hover_text(format!(
-                "Use Selected Actor from the Level: select {} too (Ctrl+click it, then this object again)", a(kind)
+                "Use the selected object: select {} too (Ctrl+click it, then this object again)", a(kind)
             ));
         if use_selected.clicked() {
             *chosen = usable.map(|c| c.name.clone());
@@ -196,11 +196,11 @@ pub fn object_picker(
         let shown = chosen.as_deref().and_then(|name| choice.named(name)).map(|c| (c.entity, c.name.clone()));
         let select_hint = match &shown {
             Some((_, name)) => format!("Select '{name}' in the level"),
-            None => "Select Actor in the Level".to_owned(),
+            None => "Select it in the level".to_owned(),
         };
         let select = button(ui, icons::MAGNIFYING_GLASS, shown.is_some(), false)
             .on_hover_text(select_hint)
-            .on_disabled_hover_text(format!("Select Actor in the Level: no {kind} chosen"));
+            .on_disabled_hover_text(format!("Select it in the level: no {kind} chosen"));
         if let (true, Some((entity, _))) = (select.clicked(), shown) {
             commands.queue(move |world: &mut World| world.resource_mut::<EditorState>().selected.set([entity]));
         }
@@ -214,7 +214,7 @@ pub fn object_picker(
         }
         let asked = ui.data(|d| d.get_temp::<String>(eyedropper_request())).as_deref() == Some(id);
         let eyedropper = button(ui, icons::EYEDROPPER, true, on)
-            .on_hover_text(format!("Pick Actor from scene: click {} in the viewport or the Outliner (Esc to cancel)", a(kind)));
+            .on_hover_text(format!("Pick in the viewport: click {} in the viewport or the Scene panel (Esc to cancel)", a(kind)));
         if eyedropper.clicked() || asked {
             ui.data_mut(|d| d.remove::<String>(eyedropper_request()));
             let pick = (!on).then(|| ObjectPick {
@@ -303,7 +303,7 @@ fn menu(ui: &mut egui::Ui, popup: egui::Id, chosen: &mut Option<String>, choice:
     ui.set_min_width(LIST_WIDTH);
     let ctx = ui.ctx().clone();
     let close = || ctx.memory_mut(|m| m.close_popup());
-    theme::menu_heading(ui, "CURRENT ACTOR");
+    theme::menu_heading(ui, "CURRENT OBJECT");
     if theme::menu_row(ui, icons::COPY, "Copy", "", chosen.is_some()).on_hover_text("Copy this object's name").clicked() {
         property_menu::choose_for_this_row(ui.ctx(), property_menu::Action::Copy);
         close();
@@ -461,7 +461,7 @@ mod tests {
         crate::asset_picker::open_picker_of(&ctx, "tv_camera");
         frame(&ctx, &mut chosen, &scene, vec![]);
         let (texts, _) = frame(&ctx, &mut chosen, &scene, vec![]);
-        find(&texts, "CURRENT ACTOR");
+        find(&texts, "CURRENT OBJECT");
         find(&texts, "3 items");
         // The search box has the keys: typing narrows the list.
         frame(&ctx, &mut chosen, &scene, vec![egui::Event::Text("stor".into())]);
@@ -471,7 +471,7 @@ mod tests {
         click(&ctx, &mut chosen, &scene, storage);
         assert_eq!(chosen.as_deref(), Some("Storage Camera"));
         let (texts, _) = frame(&ctx, &mut chosen, &scene, vec![]);
-        assert!(!texts.iter().any(|(t, _)| t == "CURRENT ACTOR"), "closed once chosen");
+        assert!(!texts.iter().any(|(t, _)| t == "CURRENT OBJECT"), "closed once chosen");
         // Opened again, Clear goes back to none.
         crate::asset_picker::open_picker_of(&ctx, "tv_camera");
         let texts = (0..2).map(|_| frame(&ctx, &mut chosen, &scene, vec![]).0).last().unwrap();

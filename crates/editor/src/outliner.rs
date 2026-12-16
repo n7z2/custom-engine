@@ -367,7 +367,7 @@ impl<'v> View<'v> {
                     ui.close_menu();
                 }
                 let save = egui::Button::new(format!("{}  Save as asset", icons::PACKAGE));
-                let hint = "Everything in it, to place again from the Content Browser";
+                let hint = "Everything in it, to place again from Assets";
                 if ui.add_enabled(count > 0, save).on_hover_text(hint).clicked() {
                     let entities = self.inside(folder).iter().map(|i| i.entity).collect();
                     self.action = Some(Action::SaveAsset(entities, file_name(folder).to_owned()));
@@ -826,7 +826,7 @@ pub fn delete(world: &mut World, entities: &[Entity]) {
     }
     if locked > 0 {
         let what = if locked == 1 { "1 object is".into() } else { format!("{locked} objects are") };
-        world.resource_mut::<EditorState>().toasts.fail(format!("{what} locked. Unlock in the Outliner to delete"));
+        world.resource_mut::<EditorState>().toasts.fail(format!("{what} locked. Unlock in the Scene panel to delete"));
     }
 }
 

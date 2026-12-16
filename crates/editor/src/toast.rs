@@ -233,7 +233,7 @@ pub fn report_work(
             && active.binding == Some(player)
             && entities.contains(player);
         if landed {
-            state.toasts.finish(id, ToastKind::Success, format!("Baked {name}"), "Keys in the Sequencer");
+            state.toasts.finish(id, ToastKind::Success, format!("Baked {name}"), "Keys in the Timeline");
         } else {
             state.toasts.finish(id, ToastKind::Fail, format!("Couldn't bake {name}"), "Its model went away");
         }
@@ -473,7 +473,7 @@ mod tests {
         let mut active = world.resource_mut::<ActiveSequence>();
         (active.sequence.name, active.binding) = ("Walk_baked".into(), Some(player));
         run(&mut world);
-        assert_eq!(toasts(&world)[3], (ToastKind::Success, "Baked Walk".into(), "Keys in the Sequencer".into()));
+        assert_eq!(toasts(&world)[3], (ToastKind::Success, "Baked Walk".into(), "Keys in the Timeline".into()));
 
         // Its model went away during the bake: the job ends without keys, even
         // with an earlier bake of the same clip still in the Sequencer.

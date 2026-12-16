@@ -63,10 +63,10 @@ pub fn draw(ctx: &egui::Context, layout: &mut EditorLayout, now: &MenuContext, b
         .frame(egui::Frame::default().fill(theme::BG_DARKEST).inner_margin(egui::Margin::symmetric(8, 3)))
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                // Unreal's Content Drawer button.
+                // The Asset Tray button (Unreal's Content Drawer).
                 let open = layout.is_drawer_open();
-                let drawer = egui::RichText::new(format!("{}  Content Drawer", icons::FOLDERS)).size(12.0);
-                let button = theme::toggle(ui, open, drawer, "Open the Content Drawer (Ctrl+Space)");
+                let drawer = egui::RichText::new(format!("{}  Asset Tray", icons::FOLDERS)).size(12.0);
+                let button = theme::toggle(ui, open, drawer, "Open the Asset Tray (Ctrl+Space)");
                 layout.set_drawer_button(button.rect);
                 if button.clicked() {
                     layout.content_drawer();

@@ -277,6 +277,47 @@ does it, as far as we know it (where unsure, it says so):
       whether the Play group is centred or follows the left group, so that is
       still unconfirmed; the toolbar is unchanged (centred).
 
+### Roadmap item 21 in parts (planned 2026-12-15)
+Rule 15 as rewritten on 2026-12-15: Unreal's way of working and shortcuts, our
+own names (the rule's table), layout and look. Each part builds, passes the
+tests and leaves the editor working. Code keeps its `Actor` classes and its
+module names (`outliner.rs`, `details.rs`...); only what the editor shows and
+saves changes.
+- [x] **Part 1: the names.** Tabs Viewport, Assets, Properties, Scene, Level
+      Settings, Timeline (Window menu: PANELS; Load Layout > Default Layout);
+      the Content Drawer is the **Asset Tray** (status bar button, its title,
+      Dock as Tab); the **Object** menu; the toolbar's **Select** mode and
+      **+ Create**; Play's options In Viewport. Unreal's feature names given
+      plain ones: Post Process (a Camera's section) is **Screen Effects** with
+      its **Effects** list, the Post Process Volume an **Effect Volume** (its
+      sections **Effect Volume**, with **Everywhere** for Infinite Extent, and
+      **Box**), Favorites **Pinned** (Pin / Unpin, a pin left of a row), Show
+      Only Modified Properties **Only Changed Settings**, Actor class **Game
+      Class**, Copy Display Name **Copy Name**; tooltips, hints and toasts that
+      named panels follow (Use the asset selected in Assets, Show in Assets,
+      Use the selected object, Pick in the viewport). Layouts saved with the old
+      tab names still open (the old names read as the new; a file with a tab
+      it doesn't know falls back to the default layout), and rows pinned under
+      the old section names stay pinned. A test reads every text in the
+      editor's code for Unreal's names (`crates/editor/tests/own_names.rs`).
+      The Apartment's volume is "Effect Volume: Storage".
+- [ ] **Part 2: the rest of Unreal's wording**, menu lines and windows copied
+      word for word: Save Current Level, Build Lighting Only, the asset menu's
+      headings and Reference Viewer... / Size Map..., the Delete Assets window
+      (Pending Deleted Assets, Asset Referencers, Force Delete), N Array
+      elements / Index [ 0 ], the colour picker's Hex Linear / Hex sRGB, the
+      object and asset pickers' headings; Help > Editor Controls' text
+- [ ] **Part 3: the layout.** One top bar (the menus left, Play / Simulate /
+      Stop in the middle, Save, Create, Select and Export right); Scene left,
+      full height beside the viewport; Properties right with Level Settings as
+      a tab beside it; the Asset Tray along the bottom (Ctrl+Space); an old
+      layout file opens in the new default once
+- [ ] **Part 4: the look.** Dark charcoal with a muted amber accent, our own
+      spacing and rounded panels, the open icon font's icons
+- [ ] **Part 5: flags and pictures.** The editor's command-line flags and
+      screenshot names follow the names (`--content-drawer`, `--details-*`,
+      `--details-favourite`...); the README's editor picture retaken
+
 - [x] One theme: font, icons, a colour per kind of thing
 - [x] Pictures of the whole window from a terminal (`--ui-screenshot`)
 - [x] Panels fold away (Ctrl+Space)
