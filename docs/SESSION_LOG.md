@@ -5,6 +5,57 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 98, C++ 2: `world.spawn` and `sound.play_with` in C++ (item 23 done)
+
+**Done** (engine C API, `actor.hpp`, test level)
+- The gap list (every `pub fn` of the Rust `ActorContext` groups against
+  `actor.hpp`): only `world.spawn` and `sound.play_with` were missing;
+  `components.get` / `get_mut` stay Rust-only (generic, C++ gets named
+  functions). Group volumes from game code are new in both languages, so not
+  this item: their own line in [SOUND.md](roadmap/SOUND.md) 1 (coordinator's
+  call, after the review; noted in parked.md for the user).
+- `world.spawn(ps2::LevelObjectData)` (name, transform, tags, `with_actor(
+  ps2::ActorData("Class").set("field", "value written as in code"))`): an Empty
+  with a class, its fields set before `on_begin` (Unreal `SpawnActor` /
+  `SpawnActorDeferred`); a field that can't be read is said in the actor's log
+  and left out. After the review, Rust's `world.spawn` gives `Option<Entity>`:
+  nothing (and a warning in the actor's log) for a class there's none of, as
+  Unreal's null, in both languages (before, Rust made a broken object);
+  `sound.play_with` on an object that's gone (or removed until Stop) plays
+  nothing, in both. `sound.play_with(
+  ps2::SoundSource, ps2::SoundPlace)` with `SoundSource::once` / `ambient`,
+  `ps2::Attenuation::sphere` / `box`, `SoundShape`, `FalloffCurve`,
+  `SoundPlace::everywhere()` / `at(place)` / `on(object)` (Unreal
+  `SpawnSound2D` / `SpawnSoundAtLocation` / `SpawnSoundAttached`). C:
+  `world_spawn`, `sound_play_with`, `Ps2LevelObjectData`, `Ps2FieldText`,
+  `Ps2SoundSource`, `Ps2Attenuation`, `Ps2SoundPlace`; `PS2_API_VERSION` 31.
+  `Voice::source()` / `place()` read a playing sound's settings back (engine
+  and tests only, no C++ version).
+- `crates/ps2_engine/tests/cpp_parity.rs` guards rule 11: every Rust group
+  function needs a C++ method of its name in the same group of `actor.hpp`
+  (or a line in `RUST_ONLY` saying why), and `Ps2Api` must list the same
+  functions in the same order in `cpp.rs` and `engine.h`, with the same
+  version. Checked that it fails when a C++ method is missing.
+- Tests: `spawning_a_class_there_is_none_of_gives_nothing` (Rust, with the
+  sound on a removed object); `tests/cpp/SpawnProbe.cpp` and `cpp_spawns_objects_and_plays_sounds_with_settings`
+  (what's made, its tags, fields and place, the class begun, gone on Stop;
+  three voices with every setting as given in C++). The Apartment's Hands play
+  the put-down sound where the thing lands (`SoundPlace::at`), tested in the
+  pick-up test; its level sets no put-down sound, so it plays the same.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 266 + 2
+  (own_look) + 6 (own_names), ps2_engine 217, cpp_parity 2, manual 14,
+  test_level classes 61, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye**: nothing new on screen (C API and sound only).
+
+**Unverified**: hearing the put-down sound come from where the thing lands
+(the Apartment sets none; tested only as the voice's place); a C++ game built
+as its own DLL against API 31 (item 25).
+
+**Next**: item 24, Game code 1 to 3, the rest (prefabs from code, timers and
+sequences, forces, hit callbacks).
+
 ## 2026-12-15: Session 97, Preferences > Shortcuts (item 22 part 4b; item 22 done)
 
 **Done** (editor only)

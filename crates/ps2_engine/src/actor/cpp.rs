@@ -18,23 +18,25 @@ use bevy::{ecs::entity_disabling::Disabled, prelude::*};
 use ron::{value::Number, Value};
 
 use super::{
-    end_actor_with, run_actor, ActorClass, ActorContext, ActorRegistry, AssetKind, Begun, Call,
+    end_actor_with, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, Begun, Call,
     Driver, FieldInfo, LogLevel, PlaySet, StopSet, TimerHandle, Unit,
 };
 use crate::{
     character::{Character, Pawn},
     input_actions::InputKey,
+    level::{LevelObjectData, ObjectKind},
     nav::MoveResult,
     player::InputMode,
     render::draw_mode::{DrawMode, ShowFlag},
     settings::WindowMode,
+    sound::{Attenuation, FalloffCurve, SoundPlace, SoundShape, SoundSource},
     volume::{CollisionVolume, TriggerFilter},
     widget::{element::Listen, Align, Anchor, Ease, WidgetSays, WidgetType, WidgetValue},
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 30;
+pub const PS2_API_VERSION: u32 = 31;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -236,6 +238,170 @@ impl Ps2Volume {
     }
 }
 
+/// `Ps2Attenuation::shape`: [`SoundShape`] as a number.
+pub const PS2_SOUND_SPHERE: u32 = 0;
+pub const PS2_SOUND_BOX: u32 = 1;
+/// `Ps2Attenuation::curve`: [`FalloffCurve`] as a number.
+pub const PS2_FALLOFF_LINEAR: u32 = 0;
+pub const PS2_FALLOFF_NATURAL: u32 = 1;
+pub const PS2_FALLOFF_STEEP: u32 = 2;
+
+/// How far a sound carries ([`Attenuation`]): `radius` for a sphere, `size`
+/// for a box.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Ps2Attenuation {
+    pub shape: u32,
+    pub radius: f32,
+    pub size: Ps2Vec3,
+    pub falloff: f32,
+    pub curve: u32,
+    pub through_walls: f32,
+}
+
+impl Ps2Attenuation {
+    /// Nothing for a shape or curve it doesn't know.
+    fn attenuation(&self) -> Option<Attenuation> {
+        let shape = match self.shape {
+            PS2_SOUND_SPHERE => SoundShape::Sphere { radius: self.radius },
+            PS2_SOUND_BOX => SoundShape::Box { size: Vec3::from(self.size).to_array() },
+            _ => return None,
+        };
+        let curve = match self.curve {
+            PS2_FALLOFF_LINEAR => FalloffCurve::Linear,
+            PS2_FALLOFF_NATURAL => FalloffCurve::Natural,
+            PS2_FALLOFF_STEEP => FalloffCurve::Steep,
+            _ => return None,
+        };
+        Some(Attenuation { shape, falloff: self.falloff, curve, through_walls: self.through_walls })
+    }
+}
+
+/// A sound and how it plays ([`SoundSource`], without `auto_play`, which is
+/// for sounds placed in a level). `group` may be null for the project's
+/// default group; without `has_attenuation` it's equally loud everywhere.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Ps2SoundSource {
+    pub sound: *const c_char,
+    pub volume: f32,
+    pub pitch: f32,
+    pub vary_volume: f32,
+    pub vary_pitch: f32,
+    pub looping: bool,
+    pub pause_min: f32,
+    pub pause_max: f32,
+    pub fade: f32,
+    pub group: *const c_char,
+    pub has_attenuation: bool,
+    pub attenuation: Ps2Attenuation,
+}
+
+impl Ps2SoundSource {
+    /// Nothing for an attenuation it doesn't know.
+    fn source(&self) -> Option<SoundSource> {
+        let attenuation = match self.has_attenuation {
+            true => Some(self.attenuation.attenuation()?),
+            false => None,
+        };
+        Some(SoundSource {
+            sound: text(self.sound).to_owned(),
+            volume: self.volume,
+            pitch: self.pitch,
+            vary_volume: self.vary_volume,
+            vary_pitch: self.vary_pitch,
+            looping: self.looping,
+            pause: [self.pause_min, self.pause_max],
+            fade: self.fade,
+            group: text(self.group).to_owned(),
+            attenuation,
+            ..default()
+        })
+    }
+}
+
+/// `Ps2SoundPlace::kind`: [`SoundPlace`] as a number.
+pub const PS2_SOUND_EVERYWHERE: u32 = 0;
+pub const PS2_SOUND_AT: u32 = 1;
+pub const PS2_SOUND_ON: u32 = 2;
+
+/// Where a sound comes from ([`SoundPlace`]): `at` for `PS2_SOUND_AT`, `on`
+/// for `PS2_SOUND_ON`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Ps2SoundPlace {
+    pub kind: u32,
+    pub at: Ps2Vec3,
+    pub on: u64,
+}
+
+impl Ps2SoundPlace {
+    /// Nothing for a kind it doesn't know or an object that isn't there.
+    fn place(&self) -> Option<SoundPlace> {
+        match self.kind {
+            PS2_SOUND_EVERYWHERE => Some(SoundPlace::Everywhere),
+            PS2_SOUND_AT => Some(SoundPlace::At(self.at.into())),
+            PS2_SOUND_ON => entity(self.on).map(SoundPlace::On),
+            _ => None,
+        }
+    }
+}
+
+/// A field's value as written in code (`2.5`, `true`, `"text"`), for
+/// [`ActorData::set`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Ps2FieldText {
+    pub name: *const c_char,
+    pub value: *const c_char,
+}
+
+/// An object for `world_spawn` ([`LevelObjectData`] of an Empty): its name,
+/// where, its tags, and its class (null or "" for none) with the fields that
+/// differ from the class's.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Ps2LevelObjectData {
+    pub name: *const c_char,
+    pub transform: Ps2Transform,
+    pub tags: *const *const c_char,
+    pub tag_count: u32,
+    pub class_name: *const c_char,
+    pub fields: *const Ps2FieldText,
+    pub field_count: u32,
+}
+
+impl Ps2LevelObjectData {
+    /// The object to spawn; what's wrong with a field is said in the actor's
+    /// log and the field left out.
+    fn data(&self, ctx: &mut ActorContext) -> LevelObjectData {
+        let name = text(self.name);
+        let mut data = LevelObjectData::new(name, self.transform.into(), ObjectKind::Empty);
+        data.tags = slice(self.tags, self.tag_count).iter().map(|tag| text(*tag).to_owned()).collect();
+        let class = text(self.class_name).trim();
+        if !class.is_empty() {
+            let mut actor = ActorData::new(class);
+            for field in slice(self.fields, self.field_count) {
+                let (field, value) = (text(field.name), text(field.value));
+                if let Err(error) = actor.set(field, value) {
+                    ctx.log().warning(&format!("world.spawn: {name}'s {field} can't be {value}: {error}"));
+                }
+            }
+            data.actor = Some(actor);
+        }
+        data
+    }
+}
+
+/// `count` things from C++ at `at`, or none if it's null.
+fn slice<'a, T>(at: *const T, count: u32) -> &'a [T] {
+    if at.is_null() || count == 0 {
+        return &[];
+    }
+    // SAFETY: C++ gives `count` of them at `at`, alive through the call.
+    unsafe { std::slice::from_raw_parts(at, count as usize) }
+}
+
 impl From<Ps2Quat> for Quat {
     fn from(q: Ps2Quat) -> Self {
         Quat::from_xyzw(q.x, q.y, q.z, q.w).normalize()
@@ -431,6 +597,8 @@ pub struct Ps2Api {
     pub world_despawn: extern "C" fn(Ctx, u64),
     /// Puts up to `max` of them in `out`; gives how many there are in all.
     pub world_all_with_tag: extern "C" fn(Ctx, Text, *mut u64, u32) -> u32,
+    /// Adds an object to the level until play stops; 0 if its class isn't known.
+    pub world_spawn: extern "C" fn(Ctx, *const Ps2LevelObjectData) -> u64,
     pub input_is_down: extern "C" fn(Ctx, Text) -> bool,
     pub input_just_pressed: extern "C" fn(Ctx, Text) -> bool,
     /// [`InputMode::index`]; another number is left alone.
@@ -466,6 +634,9 @@ pub struct Ps2Api {
     pub sound_play: extern "C" fn(Ctx, Text) -> u64,
     pub sound_start: extern "C" fn(Ctx, u64),
     pub sound_fade_out: extern "C" fn(Ctx, u64, f32),
+    /// The sound and its settings, where it comes from; the voice, 0 if it
+    /// doesn't play (no sound, an unknown shape, an object that's gone).
+    pub sound_play_with: extern "C" fn(Ctx, *const Ps2SoundSource, Ps2SoundPlace) -> u64,
     /// Z order; the root.
     pub widgets_create_on_screen: extern "C" fn(Ctx, i32) -> u64,
     /// Parent, [`WidgetType`] as a number (`PS2_WIDGET_*`), name; 0 if it can't.
@@ -754,6 +925,14 @@ extern "C" fn api_world_all_with_tag(ctx: Ctx, tag: Text, out: *mut u64, max: u3
     let found = with(ctx, |ctx| ctx.world().all_with_tag(text(tag)));
     put_entities(&found, out, max)
 }
+extern "C" fn api_world_spawn(ctx: Ctx, data: *const Ps2LevelObjectData) -> u64 {
+    // SAFETY: C++ passes a pointer to its own Ps2LevelObjectData, or null.
+    let Some(data) = (unsafe { data.as_ref() }) else { return 0 };
+    with(ctx, |ctx| {
+        let data = data.data(ctx);
+        bits(ctx.world().spawn(&data))
+    })
+}
 
 // input
 extern "C" fn api_input_is_down(ctx: Ctx, key: Text) -> bool {
@@ -864,6 +1043,15 @@ extern "C" fn api_sound_start(ctx: Ctx, object: u64) {
 }
 extern "C" fn api_sound_fade_out(ctx: Ctx, what: u64, seconds: f32) {
     with(ctx, |ctx| entity(what).map(|w| ctx.sound().fade_out(w, seconds)));
+}
+extern "C" fn api_sound_play_with(ctx: Ctx, sound: *const Ps2SoundSource, place: Ps2SoundPlace) -> u64 {
+    // SAFETY: C++ passes a pointer to its own Ps2SoundSource, or null.
+    let Some(sound) = (unsafe { sound.as_ref() }) else { return 0 };
+    let (Some(source), Some(place)) = (sound.source(), place.place()) else {
+        with(ctx, |ctx| ctx.log().warning("sound.play_with: a shape, curve or place it doesn't know, or no object"));
+        return 0;
+    };
+    with(ctx, |ctx| bits(ctx.sound().play_with(source, place)))
 }
 
 // widgets
@@ -1385,6 +1573,7 @@ static API: Ps2Api = Ps2Api {
     world_player_pawn: api_world_player_pawn,
     world_despawn: api_world_despawn,
     world_all_with_tag: api_world_all_with_tag,
+    world_spawn: api_world_spawn,
     input_is_down: api_input_is_down,
     input_just_pressed: api_input_just_pressed,
     input_set_mode: api_input_set_mode,
@@ -1413,6 +1602,7 @@ static API: Ps2Api = Ps2Api {
     sound_play: api_sound_play,
     sound_start: api_sound_start,
     sound_fade_out: api_sound_fade_out,
+    sound_play_with: api_sound_play_with,
     widgets_create_on_screen: api_widgets_create_on_screen,
     widgets_add: api_widgets_add,
     widgets_remove: api_widgets_remove,

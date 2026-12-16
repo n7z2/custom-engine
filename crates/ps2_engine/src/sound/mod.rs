@@ -508,6 +508,17 @@ impl Voice {
     pub fn sound(&self) -> &str {
         &self.sound.sound
     }
+
+    /// The settings it plays with, as it was started. For the engine and
+    /// tests, not game code (C++ has no voices to read).
+    pub fn source(&self) -> &SoundSource {
+        &self.sound
+    }
+
+    /// Where it comes from. For the engine and tests, as [`Voice::source`].
+    pub fn place(&self) -> SoundPlace {
+        self.place
+    }
 }
 
 /// Starts a sound. `None` if there is no such file.

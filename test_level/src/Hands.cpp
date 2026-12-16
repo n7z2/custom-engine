@@ -146,6 +146,7 @@ void Hands::put_down() {
         transform.set_of(held, *at);
     }
     physics.set_collision_enabled(held, true);
-    sound.play(put_down_sound);
+    // From where it lands, not from the hands.
+    sound.play_with(ps2::SoundSource::once(put_down_sound), ps2::SoundPlace::at(put_down_at));
     held = ps2::Entity();
 }

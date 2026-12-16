@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 30
+#define PS2_API_VERSION 31
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -62,6 +62,72 @@ typedef struct Ps2Volume {
     const char* triggered_by;
     const char* only_tag;
 } Ps2Volume;
+
+/* How far a sound carries, for sound_play_with (Unreal: Sound Attenuation):
+   full volume within `radius` (PS2_SOUND_SPHERE) or a box of `size`
+   (PS2_SOUND_BOX, turning with what it's on), then `falloff` metres to
+   silence along `curve`; `through_walls` 0 (nothing) to 1 (all) gets through
+   walls and closed doors. */
+enum { PS2_SOUND_SPHERE = 0, PS2_SOUND_BOX = 1 };
+enum { PS2_FALLOFF_LINEAR = 0, PS2_FALLOFF_NATURAL = 1, PS2_FALLOFF_STEEP = 2 };
+typedef struct Ps2Attenuation {
+    uint32_t shape;
+    float radius;
+    Ps2Vec3 size;
+    float falloff;
+    uint32_t curve;
+    float through_walls;
+} Ps2Attenuation;
+
+/* A sound and how it plays, for sound_play_with: `sound` a file of assets/ or
+   a folder to pick from; volume and pitch 1 as recorded, `vary_*` a random
+   share more or less each time; looping with a random pause between
+   `pause_min` and `pause_max` seconds; `fade` seconds in and out; `group` a
+   sound group of Project Settings > Sound (NULL or "" for the default one);
+   without `has_attenuation` equally loud everywhere. */
+typedef struct Ps2SoundSource {
+    const char* sound;
+    float volume;
+    float pitch;
+    float vary_volume;
+    float vary_pitch;
+    bool looping;
+    float pause_min;
+    float pause_max;
+    float fade;
+    const char* group;
+    bool has_attenuation;
+    Ps2Attenuation attenuation;
+} Ps2SoundSource;
+
+/* Where a sound comes from: nowhere in particular (PS2_SOUND_EVERYWHERE), the
+   point `at` (PS2_SOUND_AT), or following the object `on` (PS2_SOUND_ON). */
+enum { PS2_SOUND_EVERYWHERE = 0, PS2_SOUND_AT = 1, PS2_SOUND_ON = 2 };
+typedef struct Ps2SoundPlace {
+    uint32_t kind;
+    Ps2Vec3 at;
+    Ps2Entity on;
+} Ps2SoundPlace;
+
+/* A field's value written as in code ("2.5", "true", "\"text\"", another
+   object by its name in quotes), for Ps2LevelObjectData. */
+typedef struct Ps2FieldText {
+    const char* name;
+    const char* value;
+} Ps2FieldText;
+
+/* An object for world_spawn: an empty one named `name` at `transform`, with
+   `tag_count` tags, and the class `class_name` (NULL or "" for none) with
+   `field_count` fields that differ from the class's defaults. */
+typedef struct Ps2LevelObjectData {
+    const char* name;
+    Ps2Transform transform;
+    const char* const* tags;
+    uint32_t tag_count;
+    const char* class_name;
+    const Ps2FieldText* fields;
+    uint32_t field_count;
+} Ps2LevelObjectData;
 
 /* What nav_move_to gives back (Unreal: EPathFollowingRequestResult). */
 enum { PS2_MOVE_FAILED = 0, PS2_MOVE_AT_GOAL = 1, PS2_MOVE_DONE = 2 };
@@ -226,6 +292,9 @@ struct Ps2Api {
     /* Puts up to `max` objects with the tag in `out`, in the Outliner's order;
        returns how many there are in all. "Item.Key" matches Item.Key.Red too. */
     uint32_t (*world_all_with_tag)(void*, const char* tag, Ps2Entity* out, uint32_t max);
+    /* Adds the object until play stops; its class's on_begin runs next frame.
+       0 if its class isn't known. */
+    Ps2Entity (*world_spawn)(void*, const Ps2LevelObjectData* data);
 
     bool (*input_is_down)(void*, const char* key);
     bool (*input_just_pressed)(void*, const char* key);
@@ -288,6 +357,9 @@ struct Ps2Api {
     Ps2Entity (*sound_play)(void*, const char* sound);
     void (*sound_start)(void*, Ps2Entity object);
     void (*sound_fade_out)(void*, Ps2Entity what, float seconds);
+    /* The voice, 0 if it doesn't play (no sound, a shape, curve or place it
+       doesn't know, PS2_SOUND_ON an object that's gone or removed until Stop). */
+    Ps2Entity (*sound_play_with)(void*, const Ps2SoundSource* sound, Ps2SoundPlace place);
 
     /* Widgets made from code. A new root over the player's view. */
     Ps2Entity (*widgets_create_on_screen)(void*, int32_t z_order);

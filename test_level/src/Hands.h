@@ -38,7 +38,7 @@ public:
     float put_down_lift = 0.02f;
     /// Played as a thing is picked up.
     std::string pick_up_sound;
-    /// Played as a thing is put down.
+    /// Played where a thing is put down.
     std::string put_down_sound;
 
     static void fields(ps2::Fields<Hands>& f) {

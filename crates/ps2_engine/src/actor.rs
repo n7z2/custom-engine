@@ -871,6 +871,27 @@ mod tests {
     }
 
     #[test]
+    fn spawning_a_class_there_is_none_of_gives_nothing() {
+        let mut app = app();
+        let me = spawn_object(app.world_mut(), &probe("me", &[]));
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: me };
+        assert!(ctx.world().spawn(&probe("made", &[])).is_some());
+        let unknown = LevelObjectData::new("bad", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("NoSuchClass"));
+        assert!(ctx.world().spawn(&unknown).is_none(), "Unreal's SpawnActor gives null too");
+        let plain = ctx.world().spawn(&LevelObjectData::new("plain", Transform::IDENTITY, ObjectKind::Empty));
+        let names: Vec<String> = collect_level(app.world_mut(), "").objects.into_iter().map(|o| o.name).collect();
+        assert_eq!(names, ["me", "made", "plain"], "nothing left of the one that failed");
+
+        // A sound on an object that's gone (removed until Stop) doesn't play.
+        let plain = plain.unwrap();
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: me };
+        let sound = || crate::sound::SoundSource::once("Sounds/x.wav");
+        assert!(ctx.sound().play_with(sound(), crate::sound::SoundPlace::On(plain)).is_some());
+        ctx.world().despawn(plain);
+        assert!(ctx.sound().play_with(sound(), crate::sound::SoundPlace::On(plain)).is_none());
+    }
+
+    #[test]
     fn stop_undoes_destroying_and_spawning() {
         let mut app = app();
         let a = probe("a", &[("destroys", Value::String("b".into()))]);

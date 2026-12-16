@@ -143,7 +143,9 @@ fn pickup() -> LevelObjectData {
 
 #[test]
 fn things_tagged_pickup_are_carried_in_front_of_the_view() {
-    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), pickup()]);
+    let mut hands = hands();
+    hands.actor = Some(actor("Hands", &[("put_down_sound", "\"Sounds/Doors/door_locked.wav\"")]));
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands, pickup()]);
     let player = {
         let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
         query.single(app.world()).unwrap()
@@ -181,6 +183,18 @@ fn things_tagged_pickup_are_carried_in_front_of_the_view() {
     tap(&mut app, KeyCode::KeyE);
     let down = position(&mut app, "Tape");
     assert!((down.y - 0.07).abs() < 0.01 && down.z < player_z - 0.5, "on the floor: {down}");
+    // Heard from where it landed, not from the hands.
+    let put_down: Vec<_> = app
+        .world_mut()
+        .query::<&ps2_engine::sound::Voice>()
+        .iter(app.world())
+        .filter(|v| v.sound() == "Sounds/Doors/door_locked.wav")
+        .map(|v| v.place())
+        .collect();
+    assert!(
+        matches!(put_down[..], [SoundPlace::At(at)] if at.distance(down) < 0.01),
+        "one put-down sound, where it landed: {put_down:?}"
+    );
     run(&mut app, 0.2);
     assert_eq!(prompt(&mut app), "[E] Pick up", "solid again, so the look finds it");
 
@@ -774,6 +788,8 @@ extern "C" {
     fn field_info_probe_layout(out: *mut u32) -> u32;
     /// And in tests/cpp/CommentProbe.cpp, its tooltips from its header's comments.
     fn comment_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    /// And in tests/cpp/SpawnProbe.cpp.
+    fn spawn_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
 }
 
 /// A C++ `ps2::Character` that walks to a place and back, with what it tagged
@@ -1490,6 +1506,58 @@ fn cpp_lights_are_added_set_and_read_back() {
     run(&mut app, 0.1);
     let tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
     assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight"]);
+}
+
+#[test]
+fn cpp_spawns_objects_and_plays_sounds_with_settings() {
+    use ps2_engine::sound::{Attenuation, FalloffCurve, SoundPlace, SoundShape, SoundSource, Voice};
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(spawn_probe_test_classes);
+    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("SpawnProbe", &[]));
+    let probe = spawn_object(app.world_mut(), &probe);
+    app.update();
+    let tags = |app: &App, e: Entity| app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+    assert_eq!(tags(&app, probe), ["Spawned", "Refused", "Plain", "Played", "Silent"]);
+
+    // The voices, with the settings as given in C++.
+    let mut voices: Vec<(SoundSource, SoundPlace)> =
+        app.world_mut().query::<&Voice>().iter(app.world()).map(|v| (v.source().clone(), v.place())).collect();
+    voices.sort_by(|a, b| a.0.sound.cmp(&b.0.sound));
+    let custom = SoundSource {
+        sound: "Sounds/Doors/door_unlock.wav".into(),
+        volume: 0.5,
+        pitch: 1.5,
+        vary_volume: 0.2,
+        vary_pitch: 0.1,
+        looping: true,
+        pause: [1.0, 2.0],
+        fade: 0.25,
+        group: "Music".into(),
+        attenuation: Some(Attenuation {
+            shape: SoundShape::Box { size: [2.0, 3.0, 4.0] },
+            falloff: 5.0,
+            curve: FalloffCurve::Steep,
+            through_walls: 0.1,
+        }),
+        ..default()
+    };
+    let ambient = SoundSource { attenuation: None, ..SoundSource::ambient("Sounds/Ambience/rain_on_window.wav") };
+    assert_eq!(
+        voices,
+        [
+            (ambient, SoundPlace::On(probe)),
+            (SoundSource::once("Sounds/Doors/door_locked.wav"), SoundPlace::Everywhere),
+            (custom, SoundPlace::At(Vec3::new(1.0, 2.0, 3.0))),
+        ]
+    );
+
+    // The object made, its class begun the next frame with its fields; gone on Stop.
+    run(&mut app, 0.1);
+    let made = app.world_mut().query::<(Entity, &Name)>().iter(app.world()).find(|(_, n)| n.as_str() == "Made").unwrap().0;
+    assert_eq!(tags(&app, made), ["Spawned", "Child", "made"]);
+    assert_eq!(app.world().get::<Transform>(made).unwrap().translation, Vec3::new(1.0, 2.0, 3.0));
+    stop(&mut app);
+    assert!(app.world().get_entity(made).is_err(), "what play made goes with Stop");
 }
 
 #[test]

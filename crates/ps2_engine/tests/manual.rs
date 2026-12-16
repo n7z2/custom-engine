@@ -71,8 +71,7 @@ impl Actor for Example {
         // ActorContext.md: world.spawn
         let kind = ObjectKind::Mannequin;
         let at = Transform::from_translation(ctx.transform().location() + Vec3::X);
-        let ghost = ctx.world().spawn(&LevelObjectData::new("Ghost", at, kind));
-        self.spawned = Some(ghost);
+        self.spawned = ctx.world().spawn(&LevelObjectData::new("Ghost", at, kind));
 
         // ActorContext.md: CollisionVolume, physics.set_volume (it reaches the floor)
         let volume = CollisionVolume { triggered_by: "Only Characters".into(), ..CollisionVolume::cuboid(Vec3::new(1.0, 1.35, 1.75)) };

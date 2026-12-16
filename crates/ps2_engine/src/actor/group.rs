@@ -9,7 +9,10 @@
 
 use std::sync::Arc;
 
-use bevy::{ecs::component::Mutable, prelude::*};
+use bevy::{
+    ecs::{component::Mutable, entity_disabling::Disabled},
+    prelude::*,
+};
 
 use super::{Actor, ActorContext, ActorCreated, ActorData, ActorRegistry, SpawnedInPlay};
 use crate::{
@@ -332,9 +335,16 @@ impl SoundGroup<'_, '_> {
         self.play_with(SoundSource::once(sound), SoundPlace::On(me))
     }
 
-    /// Plays a sound with your own settings, anywhere. Unreal:
-    /// `UGameplayStatics::SpawnSoundAtLocation` with its volume and attenuation.
+    /// Plays a sound with your own settings, anywhere. Nothing if it's empty,
+    /// or [`SoundPlace::On`] an object that's gone (or removed until Stop).
+    /// Unreal: `UGameplayStatics::SpawnSoundAtLocation` with its volume and attenuation.
     pub fn play_with(self, sound: SoundSource, place: SoundPlace) -> Option<Entity> {
+        if let SoundPlace::On(object) = place {
+            let there = self.ctx.ecs.get_entity(object).is_ok_and(|e| !e.contains::<Disabled>());
+            if !there {
+                return None;
+            }
+        }
         sound::play(self.ctx.ecs, sound, place)
     }
 
@@ -807,12 +817,20 @@ impl WorldGroup<'_, '_> {
         query.iter(world).next()
     }
 
-    /// Adds an object to the level until play stops. Unreal: `UWorld::SpawnActor`.
-    pub fn spawn(self, data: &LevelObjectData) -> Entity {
+    /// Adds an object to the level until play stops; its class's `on_begin`
+    /// runs next frame. Nothing (and a warning) if it names a class there's
+    /// none of. Unreal: `UWorld::SpawnActor` (null for a class it can't make).
+    pub fn spawn(self, data: &LevelObjectData) -> Option<Entity> {
+        if let Some(actor) = &data.actor {
+            if !self.ctx.ecs.resource::<ActorRegistry>().0.contains_key(&actor.class) {
+                self.ctx.log().warning(&format!("world.spawn: there is no class \"{}\"", actor.class));
+                return None;
+            }
+        }
         let world = &mut *self.ctx.ecs;
         let entity = spawn_object(world, data);
         world.entity_mut(entity).insert(SpawnedInPlay);
-        entity
+        Some(entity)
     }
 
     /// Removes an object until play stops; its class's `on_end` runs. Unreal:

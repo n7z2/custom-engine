@@ -30,6 +30,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "engine.h"
@@ -284,6 +285,153 @@ struct CollisionVolume {
         CollisionVolume v = *this;
         v.offset = where;
         return v;
+    }
+};
+
+/// The shape a sound is at full volume in. Unreal: the attenuation shape.
+enum class SoundShape : uint32_t {
+    /// Within `radius` metres. Unreal: Sphere.
+    Sphere = PS2_SOUND_SPHERE,
+    /// In a box of `size`, for example a whole room; it turns with what it's on. Unreal: Box.
+    Box = PS2_SOUND_BOX,
+};
+
+/// How the volume drops from the shape's edge to the end of the falloff.
+/// Unreal: EAttenuationDistanceModel.
+enum class FalloffCurve : uint32_t {
+    /// Evenly. Unreal: Linear.
+    Linear = PS2_FALLOFF_LINEAR,
+    /// Fast at first, then slowly; right for most things. Unreal: Natural Sound.
+    Natural = PS2_FALLOFF_NATURAL,
+    /// Very fast at first: small sounds only clear up close. Unreal: Logarithmic.
+    Steep = PS2_FALLOFF_STEEP,
+};
+
+/// How far a sound carries. Unreal: FSoundAttenuationSettings.
+struct Attenuation {
+    SoundShape shape = SoundShape::Sphere;
+    /// A sphere's, metres.
+    float radius = 1.0f;
+    /// A box's size, metres.
+    Vec3 size{1.0f, 1.0f, 1.0f};
+    /// Metres from the shape's edge to silence. Unreal: FalloffDistance.
+    float falloff = 12.0f;
+    FalloffCurve curve = FalloffCurve::Natural;
+    /// How much gets through walls and closed doors: 0 nothing, 1 all of it.
+    float through_walls = 0.35f;
+
+    /// Full volume within `radius` metres.
+    static Attenuation sphere(float radius) {
+        Attenuation a;
+        a.radius = radius;
+        return a;
+    }
+    /// Full volume in a box of `size` metres.
+    static Attenuation box(Vec3 size) {
+        Attenuation a;
+        a.shape = SoundShape::Box;
+        a.size = size;
+        return a;
+    }
+};
+
+/// A sound and how it plays, for sound.play_with. Unreal: the settings
+/// SpawnSoundAtLocation takes (VolumeMultiplier, PitchMultiplier,
+/// AttenuationSettings), a sound's Sound Class.
+struct SoundSource {
+    /// A file of assets/, or a folder: then a random one from it each time.
+    std::string sound;
+    /// 1 is as recorded.
+    float volume = 1.0f;
+    /// Also the speed.
+    float pitch = 1.0f;
+    /// Random difference each time: 0.1 is up to 10% more or less.
+    float vary_volume = 0.0f;
+    float vary_pitch = 0.0f;
+    bool looping = false;
+    /// Silence between repeats if it loops: random between these, in seconds.
+    float pause[2] = {0.0f, 0.0f};
+    /// Seconds to fade in and out.
+    float fade = 0.0f;
+    /// The sound group it plays in, by its name (Project Settings > Sound);
+    /// empty for the project's default group. Unreal: a Sound Class.
+    std::string group;
+    /// None is equally loud everywhere: music, wind outside.
+    std::optional<Attenuation> attenuation = Attenuation();
+
+    /// Once, with a little variation.
+    static SoundSource once(const std::string& sound) {
+        SoundSource s;
+        s.sound = sound;
+        s.vary_volume = 0.1f;
+        s.vary_pitch = 0.05f;
+        return s;
+    }
+    /// All the time, fading in and out.
+    static SoundSource ambient(const std::string& sound) {
+        SoundSource s;
+        s.sound = sound;
+        s.looping = true;
+        s.fade = 0.5f;
+        return s;
+    }
+};
+
+/// Where a sound comes from, for sound.play_with.
+class SoundPlace {
+public:
+    /// Nowhere in particular: music, a voice in your head. Unreal: SpawnSound2D.
+    static SoundPlace everywhere() { return SoundPlace(PS2_SOUND_EVERYWHERE, Vec3(), Entity()); }
+    /// A point in the level. Unreal: SpawnSoundAtLocation.
+    static SoundPlace at(Vec3 place) { return SoundPlace(PS2_SOUND_AT, place, Entity()); }
+    /// Following an object. Unreal: SpawnSoundAttached.
+    static SoundPlace on(Entity object) { return SoundPlace(PS2_SOUND_ON, Vec3(), object); }
+
+private:
+    friend class SoundGroup;
+    Ps2SoundPlace c() const { return {kind_, {at_.x, at_.y, at_.z}, on_.bits()}; }
+    SoundPlace(uint32_t kind, Vec3 at, Entity on) : kind_(kind), at_(at), on_(on) {}
+    uint32_t kind_;
+    Vec3 at_;
+    Entity on_;
+};
+
+/// The class an object of world.spawn gets, and its fields that differ from
+/// the class's defaults. Unreal: the class SpawnActor takes, and the
+/// properties set between SpawnActorDeferred and FinishSpawning.
+struct ActorData {
+    /// As the class is listed in PS2_GAME_CLASSES ("Door").
+    std::string class_name;
+    /// Each field's value written as in code.
+    std::vector<std::pair<std::string, std::string>> fields;
+
+    explicit ActorData(std::string class_name) : class_name(std::move(class_name)) {}
+    /// Sets a field from its value written as in code: "2.5", "true",
+    /// "\"text\"", another object by its name in quotes ("\"Bedroom Door\"").
+    ActorData& set(const std::string& field, const std::string& value) {
+        fields.emplace_back(field, value);
+        return *this;
+    }
+};
+
+/// An object for world.spawn: an empty one (something to attach to, or a
+/// class's object). Models, lights and the rest come from prefabs.
+/// Unreal: what SpawnActor takes (a class, a transform, FActorSpawnParameters' Name).
+struct LevelObjectData {
+    /// Its name in the Scene; world.find finds it by it.
+    std::string name;
+    Transform transform;
+    /// What game code finds it by: tags.has, world.all_with_tag.
+    std::vector<std::string> tags;
+    /// Its class, if it has one.
+    std::optional<ActorData> actor;
+
+    explicit LevelObjectData(std::string name, Transform transform = {})
+        : name(std::move(name)), transform(transform) {}
+    /// With a class. Unreal: SpawnActor's class.
+    LevelObjectData& with_actor(ActorData data) {
+        actor = std::move(data);
+        return *this;
     }
 };
 
@@ -628,6 +776,30 @@ public:
     void start(Entity object) { api().sound_start(ctx(), object.bits()); }
     /// Fades out a voice, or everything that comes from an object. Unreal: FadeOut.
     void fade_out(Entity what, float seconds) { api().sound_fade_out(ctx(), what.bits(), seconds); }
+    /// Plays a sound with your own settings, anywhere; gives the voice, for
+    /// fade_out. Nothing if it's empty, or `place` is on an object that's gone
+    /// (or removed until play stops).
+    /// Unreal: SpawnSoundAtLocation (SpawnSound2D, SpawnSoundAttached) with
+    /// its volume, pitch and attenuation.
+    Entity play_with(const SoundSource& sound, SoundPlace place) {
+        Ps2SoundSource s{};
+        s.sound = sound.sound.c_str();
+        s.volume = sound.volume;
+        s.pitch = sound.pitch;
+        s.vary_volume = sound.vary_volume;
+        s.vary_pitch = sound.vary_pitch;
+        s.looping = sound.looping;
+        s.pause_min = sound.pause[0];
+        s.pause_max = sound.pause[1];
+        s.fade = sound.fade;
+        s.group = sound.group.c_str();
+        s.has_attenuation = sound.attenuation.has_value();
+        if (const Attenuation* a = sound.attenuation ? &*sound.attenuation : nullptr) {
+            s.attenuation = {static_cast<uint32_t>(a->shape), a->radius, detail::c(a->size), a->falloff,
+                             static_cast<uint32_t>(a->curve), a->through_walls};
+        }
+        return Entity(api().sound_play_with(ctx(), &s, place.c()));
+    }
 };
 
 /// `widgets`: the interface, made from code element by element over the
@@ -954,7 +1126,7 @@ public:
     }
 };
 
-/// `world`: the level as a whole: time, finding, removing objects. Unreal:
+/// `world`: the level as a whole: time, finding, adding and removing objects. Unreal:
 /// UWorld, UGameplayStatics.
 class WorldGroup : public detail::Group {
 public:
@@ -967,6 +1139,26 @@ public:
     Entity find(const std::string& name) { return Entity(api().world_find(ctx(), name.c_str())); }
     /// The character the player controls. Unreal: GetPlayerPawn.
     Entity player_pawn() { return Entity(api().world_player_pawn(ctx())); }
+    /// Adds an object to the level until play stops; its class's on_begin
+    /// runs next frame. Nothing if its class isn't known. Unreal:
+    /// UWorld::SpawnActor (SpawnActorDeferred for the fields).
+    Entity spawn(const LevelObjectData& data) {
+        std::vector<const char*> tags;
+        for (const std::string& tag : data.tags) tags.push_back(tag.c_str());
+        std::vector<Ps2FieldText> fields;
+        Ps2LevelObjectData d{};
+        d.name = data.name.c_str();
+        d.transform = detail::c(data.transform);
+        d.tags = tags.data();
+        d.tag_count = static_cast<uint32_t>(tags.size());
+        if (data.actor) {
+            for (const auto& [field, value] : data.actor->fields) fields.push_back({field.c_str(), value.c_str()});
+            d.class_name = data.actor->class_name.c_str();
+            d.fields = fields.data();
+            d.field_count = static_cast<uint32_t>(fields.size());
+        }
+        return Entity(api().world_spawn(ctx(), &d));
+    }
     /// Removes an object until play stops. Unreal: Destroy.
     void despawn(Entity what) { api().world_despawn(ctx(), what.bits()); }
     /// The first object in the Outliner with `tag` (or one under it).

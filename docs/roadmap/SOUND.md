@@ -28,7 +28,9 @@ placed sound, on a floor, or in a field of a class.
 - [x] Groups with their own volume
 - [x] The groups are the game's, in Project Settings > Sound (editor item 10)
 - [ ] From game code: a group's volume while playing (a players' options
-      menu's sliders), in Rust and C++ (Unreal `SetSoundMixClassOverride`)
+      menu's sliders), in Rust and C++ together (Unreal
+      `SetSoundMixClassOverride`); not part of roadmap item 23, which only
+      brought existing functions to C++
 - [x] From code: `play_sound`, `play_sound_with`, `start_sound`, `stop_sound`
 - [x] Events `play` and `stop`, so an EventZone can start a sound
 - [x] Door: open, close and locked sounds
