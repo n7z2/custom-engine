@@ -93,6 +93,8 @@ pub enum MenuCommand {
     Stop,
     /// Edit > Project Settings: opens its window.
     ProjectSettings,
+    /// Edit > Preferences: opens the person's own settings for the editor.
+    Preferences,
 }
 
 /// A key with its modifiers, e.g. Ctrl+Shift+Z.
@@ -151,7 +153,7 @@ impl Shortcut {
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -172,6 +174,7 @@ impl MenuCommand {
         Self::Play,
         Self::Stop,
         Self::ProjectSettings,
+        Self::Preferences,
     ];
 
     /// Its words in the menu (Unreal's lines, in our own words: rule 15).
@@ -197,6 +200,7 @@ impl MenuCommand {
             Self::Play => "Play",
             Self::Stop => "Stop",
             Self::ProjectSettings => "Project Settings...",
+            Self::Preferences => "Preferences...",
         }
     }
 
@@ -221,6 +225,7 @@ impl MenuCommand {
             Self::Play => icons::PLAY,
             Self::Stop => icons::STOP,
             Self::ProjectSettings => icons::GEAR_SIX,
+            Self::Preferences => icons::USER_GEAR,
         }
     }
 
@@ -246,7 +251,7 @@ impl MenuCommand {
             Self::Play => vec![Shortcut::key(KeyP).alt()],
             // While playing only, so not Unselect All's.
             Self::Stop => vec![Shortcut::key(Escape)],
-            Self::NewLevel(Template::Demo) | Self::Exit | Self::ProjectSettings => vec![],
+            Self::NewLevel(Template::Demo) | Self::Exit | Self::ProjectSettings | Self::Preferences => vec![],
         }
     }
 
@@ -283,8 +288,8 @@ impl MenuCommand {
         match self {
             Play if now.playing => Some("Already playing"),
             Stop if !now.playing => Some("Not playing"),
-            // Project Settings can change while playing, as in Unreal.
-            NewLevel(_) | Exit | Play | Stop | ProjectSettings => None,
+            // Project Settings and Preferences can change while playing, as in Unreal.
+            NewLevel(_) | Exit | Play | Stop | ProjectSettings | Preferences => None,
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
@@ -384,6 +389,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Command(C::Delete),
             Separator,
             Heading("SETTINGS"),
+            Command(C::Preferences),
             Command(C::ProjectSettings),
         ],
         Menu::Window => vec![Panels],
@@ -641,6 +647,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
             world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
         }
         ProjectSettings => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::ProjectSettings),
+        Preferences => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::Preferences),
     }
 }
 
@@ -735,7 +742,7 @@ mod tests {
         use MenuCommand as C;
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
-        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::ProjectSettings]);
+        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Preferences, C::ProjectSettings]);
         assert_eq!(lines(Menu::Build), [C::BakeLighting]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
@@ -990,6 +997,8 @@ mod tests {
         assert_eq!(state.open_tab, Some(EditorTab::Scene));
         run(&mut world, C::ProjectSettings);
         assert_eq!(world.resource::<EditorState>().open_tab, Some(EditorTab::ProjectSettings));
+        run(&mut world, C::Preferences);
+        assert_eq!(world.resource::<EditorState>().open_tab, Some(EditorTab::Preferences));
         run(&mut world, C::DropToFloor);
         assert!(world.resource::<EditorState>().drop_to_floor);
 

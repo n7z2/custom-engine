@@ -103,14 +103,20 @@ impl Section {
     pub fn matches(self, search: &str) -> bool {
         let mut words = vec![self.title(), self.about()];
         words.extend(self.rows());
-        let text = words.join(" ").to_lowercase();
-        search.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
+        has_every_word(&words, search)
     }
 
     /// `--project-settings levels`: a section by its title, any case.
     pub fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|s| s.title().eq_ignore_ascii_case(name.trim()))
     }
+}
+
+/// Whether each word of `search` is in one of `texts`, any case (a settings
+/// window's search box over its sections; Preferences' too).
+pub(crate) fn has_every_word(texts: &[&str], search: &str) -> bool {
+    let text = texts.join(" ").to_lowercase();
+    search.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
 }
 
 fn chosen_id() -> egui::Id {
@@ -219,7 +225,7 @@ fn unsaved_id() -> egui::Id {
 /// change is written at once, but while something is dragged (a number, its
 /// row's name) only once it's let go of, not at every frame of the drag (as
 /// Unreal sets a setting when its value is set).
-fn when_to_save(changed: bool, unsaved: bool, dragging: bool) -> (bool, bool) {
+pub(crate) fn when_to_save(changed: bool, unsaved: bool, dragging: bool) -> (bool, bool) {
     let due = changed || unsaved;
     (due && !dragging, due && dragging)
 }

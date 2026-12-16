@@ -1,6 +1,8 @@
 //! Keeps a copy of unsaved work in `.editor/`, and offers it after a crash.
 //!
-//! The copy is written at most a minute after a change and right before playing.
+//! The copy is written a while after a change (a minute unless Preferences >
+//! Autosave says otherwise; never when it's off) and, whatever it says, right
+//! before playing.
 //! It's removed as soon as nothing is unsaved, so finding one at the start means
 //! the editor didn't close normally.
 
@@ -14,10 +16,12 @@ use ps2_engine::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{history::EditorHistory, theme, ui::EditorState};
-
-/// Seconds after a change.
-const WAIT: f32 = 60.0;
+use crate::{
+    history::EditorHistory,
+    preferences::{AutosavePreferences, Preferences},
+    theme,
+    ui::EditorState,
+};
 
 pub struct AutosavePlugin;
 
@@ -51,8 +55,10 @@ pub struct Autosave {
     written: bool,
     /// The undo step it shows.
     step: Option<u64>,
-    /// When to write the next one, if something changed.
-    due: Option<f32>,
+    /// When the first change not yet kept was seen: the next copy is due
+    /// Preferences' Every after it (worked out each frame, so a new Every
+    /// counts for a copy already waiting).
+    since: Option<f32>,
 }
 
 impl Autosave {
@@ -62,11 +68,11 @@ impl Autosave {
             let age = file.metadata().ok().and_then(|m| m.modified().ok()?.elapsed().ok());
             Some((copy, age.map_or_else(String::new, |age| ago(age.as_secs()))))
         });
-        Self { file, found, written: false, step: None, due: None }
+        Self { file, found, written: false, step: None, since: None }
     }
 
     fn remove(&mut self) {
-        (self.written, self.step, self.due) = (false, None, None);
+        (self.written, self.step, self.since) = (false, None, None);
         if let Err(e) = std::fs::remove_file(&self.file) {
             error!("{}: {e}", self.file.display());
         }
@@ -88,6 +94,10 @@ fn keep(world: &mut World, now: bool) {
     let history = world.resource::<EditorHistory>();
     let (unsaved, step, busy) = (history.unsaved(), history.step(), history.busy());
     let time = world.resource::<Time<Real>>().elapsed_secs();
+    // Preferences > Autosave: how long after a change, or no timed copies at
+    // all (the one right before playing, `now`, is always kept: it's what
+    // brings work back if the game's code crashes the editor).
+    let wait_for = world.get_resource::<Preferences>().map_or_else(|| AutosavePreferences::default().wait(), |p| p.autosave.wait());
     let posed = world.resource::<ActiveSequence>().playing;
     let mut autosave = world.resource_mut::<Autosave>();
     if autosave.found.is_some() {
@@ -97,19 +107,23 @@ fn keep(world: &mut World, now: bool) {
         if autosave.written {
             autosave.remove();
         }
-        autosave.due = None;
+        autosave.since = None;
         return;
     }
     if autosave.step == Some(step) {
         return;
     }
-    let due = *autosave.due.get_or_insert(time + WAIT);
-    // In the middle of a drag or of typing it can wait a bit, but not forever.
-    let wait = if busy || posed { due + WAIT } else { due };
-    if !now && time < wait {
-        return;
+    let since = *autosave.since.get_or_insert(time);
+    if !now {
+        // Off: no timed copies.
+        let Some(wait_for) = wait_for else { return };
+        // In the middle of a drag or of typing it can wait a bit, but not forever.
+        let due = since + if busy || posed { 2.0 * wait_for } else { wait_for };
+        if time < due {
+            return;
+        }
     }
-    autosave.due = None;
+    autosave.since = None;
     // Also if it fails, or it would try again every frame.
     autosave.step = Some(step);
     let file = autosave.file.clone();
@@ -235,6 +249,74 @@ mod tests {
         }
         keep(app.world_mut(), false);
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn keeps_only_the_copy_before_playing_when_preferences_turn_it_off() {
+        let file = std::env::temp_dir().join(format!("ps2_autosave_off_{}.ron", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_resource::<EditorState>()
+            .init_resource::<CurrentLevel>()
+            .init_resource::<ActiveSequence>()
+            .init_resource::<Ps2Environment>()
+            .init_resource::<ps2_engine::bake::BakeCountdown>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<bevy_egui::EguiUserTextures>()
+            .init_state::<EngineMode>()
+            .add_plugins(crate::history::HistoryPlugin)
+            .insert_resource(Autosave::new(file.clone()));
+        let mut preferences = Preferences::default();
+        preferences.autosave.on = false;
+        app.insert_resource(preferences);
+        app.update();
+        spawn_object(app.world_mut(), &LevelObjectData::new("Lamp", Transform::IDENTITY, ObjectKind::Empty));
+        app.update();
+        // Long after the change: no timed copy.
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(3600));
+        keep(app.world_mut(), false);
+        assert!(!file.exists(), "no timed copy while it's off");
+        // Right before playing: always kept.
+        keep(app.world_mut(), true);
+        assert!(file.exists(), "the copy before playing is kept");
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_new_interval_counts_for_a_copy_already_waiting() {
+        let file = std::env::temp_dir().join(format!("ps2_autosave_every_{}.ron", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .init_resource::<EditorState>()
+            .init_resource::<CurrentLevel>()
+            .init_resource::<ActiveSequence>()
+            .init_resource::<Ps2Environment>()
+            .init_resource::<ps2_engine::bake::BakeCountdown>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<bevy_egui::EguiUserTextures>()
+            .init_state::<EngineMode>()
+            .add_plugins(crate::history::HistoryPlugin)
+            .insert_resource(Autosave::new(file.clone()));
+        let mut preferences = Preferences::default();
+        preferences.autosave.minutes = 60;
+        app.insert_resource(preferences);
+        app.update();
+        spawn_object(app.world_mut(), &LevelObjectData::new("Lamp", Transform::IDENTITY, ObjectKind::Empty));
+        app.update();
+        keep(app.world_mut(), false);
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(120));
+        keep(app.world_mut(), false);
+        assert!(!file.exists(), "two minutes of an hour");
+        app.world_mut().resource_mut::<Preferences>().autosave.minutes = 1;
+        keep(app.world_mut(), false);
+        assert!(file.exists(), "a minute after the change was due a minute ago");
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

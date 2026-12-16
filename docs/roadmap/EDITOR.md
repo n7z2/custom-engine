@@ -1328,7 +1328,25 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
       `.editor/`: keyboard shortcuts (all changeable, searched), camera speed
       and mouse, autosave (how often, on or off), interface size, units shown,
       and Load Level at Startup (the last level, as now, or the project's
-      editor start level)
+      editor start level). In two:
+  - [x] **4a: the window and its settings.** Edit > Preferences... (above
+        Project Settings) opens a window as Project Settings' (sections under
+        EDITOR, search box, reset arrows), saved in `.editor/Preferences.ron`:
+        **Interface** (Interface Size 50 to 200 %, used once its slider is let
+        go of; Show Units in number boxes), **Camera and Mouse** (Camera Speed
+        and Speed Multiplier, the same as the viewport toolbar's and the wheel's,
+        moved out of `viewport.ron`, whose old values are read once; Mouse
+        Sensitivity; Invert Looking Up and Down), **Autosave** (timed copies on
+        or off, Every 1 to 60 minutes; the copy right before Play kept either
+        way), **Startup** (Startup Level: Last Level Opened or the
+        Editor Start Level, the other when that one isn't there);
+        `--preferences`, `--preferences-search`, `--preferences-row`,
+        `--interface-size` for screenshots
+  - [ ] **4b: keyboard shortcuts**, a section of Preferences: every editor
+        shortcut (menu.rs, ui.rs, viewport.rs, gizmo, camera) in one table
+        instead of hard-coded keys, each changeable with Project Settings >
+        Input's key box (`project_input::KeyCapture`), searched, kept in
+        `Preferences.ron`; the menus and tooltips show the keys a person set
 
 ## 11. Logs, console and performance
 - [ ] Output Log tab: every message with time and source, filters by level and
@@ -1428,3 +1446,12 @@ a game needs them:
 - [ ] Project Settings: the search box also hiding the rows of a page that
       don't match and lighting the words found, as Unreal's (for now it keeps
       the sections that have them; left out of roadmap item 22 part 3c)
+- [ ] Preferences > Autosave: a countdown warning before a copy is kept, and
+      how many copies to keep (Unreal's Warning in Seconds; left out of roadmap
+      item 22 part 4a)
+- [ ] Preferences > Camera and Mouse: turning over the right-button drag of
+      the top, front… views and the wheel's direction, and a speed that grows
+      with the distance to what's looked at (left out of roadmap item 22 part
+      4a)
+- [ ] Preferences: Export... / Import... and Set as Default, as Project
+      Settings' (left out of roadmap item 22 part 4a)

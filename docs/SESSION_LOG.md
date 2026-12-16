@@ -5,6 +5,61 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 96, Preferences (item 22 part 4a)
+
+**Done** (editor only; part 4 split: 4a here, 4b keyboard shortcuts next)
+- What was there: the camera speed and multiplier in `.editor/viewport.ron`
+  (the viewport toolbar's dropdown, the wheel while flying), autosave fixed at
+  a minute, the mouse's turn fixed, no interface size, the last level always
+  opened first.
+- `preferences.rs` (new): `Preferences` (Unreal's Editor Preferences), each
+  person's in `.editor/Preferences.ron` (gitignored), written at each change,
+  once a drag is let go of. Edit > Preferences... (SETTINGS, above Project
+  Settings) opens it in a window of its own laid out as Project Settings'
+  (sections under EDITOR, search box, reset arrows): **Interface** (Interface
+  Size 50 to 200 %, the whole editor scaled once the slider is let go of;
+  Show Units, number boxes with or without `m`, `°`: Properties, the settings
+  windows, the viewport's Field of View and custom snap step, the Timeline's
+  time), **Camera and Mouse**
+  (Camera Speed, Speed Multiplier, the same values as the viewport toolbar's
+  and the wheel's, moved out of `ViewportSettings`; Mouse Sensitivity;
+  Invert Looking Up and Down), **Autosave** (timed copies on or off; Every
+  1 to 60 minutes, a new Every counting for a copy already waiting; the copy
+  right before Play, the crash-recovery one, kept either way), **Startup** (Startup Level: Last Level Opened or the project's
+  Editor Start Level, the other if that one isn't there; `--level` first).
+  With no `Preferences.ron` yet, the camera speed is read once from the old
+  `viewport.ron` and written to it at once. Screenshot runs use the defaults
+  and keep nothing; flags `--preferences`, `--preferences-search`,
+  `--preferences-row`, `--interface-size`; the screenshot mirror follows the
+  interface size. own_names bans Application Scale, Display Units, Load Level
+  at Startup, Last Opened, Loading & Saving, Frequency in Minutes, Invert
+  Mouse Look.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build` passes. `cargo.exe test --workspace --lib --bins --tests`:
+  editor 251 + 2 (own_look) + 6 (own_names), ps2_engine 216, manual 14,
+  test_level classes 60, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item22p4a-*.png`): Edit menu
+with Preferences... above Project Settings...; each page (Interface, Camera and
+Mouse with "Flies at 8.0 m/s", Startup with its dropdown open: radio buttons,
+Last Level Opened chosen), Autosave ("1 min", also at 150 %, both retaken
+after the review fixes); the search box with "units"
+(only Interface left); Autosave at `--interface-size 150` (the whole editor
+bigger). `.editor/` files
+and `project.ron` unchanged by the runs.
+
+**Unverified**: Autosave's tooltip (the `--hover` picture showed none); by
+hand: dragging Interface Size and the editor scaling when
+let go of, the mouse turning faster / inverted while flying, the wheel and the
+toolbar changing Camera Speed in the window, autosave off (the copy before Play still kept) or every N minutes in a real
+session, Startup Level on a real restart, the old `viewport.ron`
+migration on a person's own files (covered by tests). At 150 % the viewport
+toolbar's right-hand buttons overlap its left ones when the viewport is narrow
+(how the toolbar lays out, not new; seen in the 150 % picture).
+
+**Next**: item 22 part 4b, keyboard shortcuts in Preferences.
+
+---
+
 ## 2026-12-15: Session 95, Project Settings > Sound and the search box (item 22 part 3c)
 
 **Done** (engine, editor, Apartment)

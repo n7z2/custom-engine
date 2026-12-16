@@ -12,7 +12,7 @@
 use std::path::Path;
 
 /// Unreal's names and wording, and what ours are.
-const UNREAL: [(&str, &str); 78] = [
+const UNREAL: [(&str, &str); 85] = [
     ("Outliner", "Scene"),
     ("Details", "Properties"),
     ("World Settings", "Level Settings"),
@@ -93,6 +93,14 @@ const UNREAL: [(&str, &str); 78] = [
     ("PhysicsBody", "Physics Objects"),
     ("WorldDynamic", "Movable Objects"),
     ("WorldStatic", "Static"),
+    // Preferences' sections and rows (roadmap item 22).
+    ("Application Scale", "Interface Size"),
+    ("Display Units", "Show Units"),
+    ("Load Level at Startup", "Startup Level"),
+    ("Last Opened", "Last Level Opened"),
+    ("Loading & Saving", "Autosave / Startup"),
+    ("Frequency in Minutes", "Every"),
+    ("Invert Mouse Look", "Invert Looking Up and Down"),
 ];
 
 /// The string literals of `source` before its tests, each with the line it

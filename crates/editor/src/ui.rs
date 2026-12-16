@@ -477,8 +477,9 @@ fn sequencer(
         ui.separator();
         ui.label("Time");
         let length = active.sequence.length;
+        let unit = crate::number_field::shown_unit(ui, " s");
         if ui
-            .add(egui::DragValue::new(&mut active.time).speed(0.01).range(0.0..=length).suffix(" s"))
+            .add(egui::DragValue::new(&mut active.time).speed(0.01).range(0.0..=length).suffix(unit))
             .changed()
         {
             active.scrubbed = true;

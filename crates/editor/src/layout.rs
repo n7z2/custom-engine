@@ -52,6 +52,9 @@ pub enum EditorTab {
     /// The game's own settings (Edit > Project Settings), in a window of its
     /// own; not a panel of the Window menu, as in Unreal.
     ProjectSettings,
+    /// The person's own settings for the editor (Edit > Preferences; Unreal's
+    /// Editor Preferences), in a window of its own as Project Settings.
+    Preferences,
 }
 
 impl EditorTab {
@@ -66,7 +69,7 @@ impl EditorTab {
     ];
 
     /// Every tab: [`Self::ALL`] and the windows opened from a menu.
-    pub const EVERY: [Self; 7] = [
+    pub const EVERY: [Self; 8] = [
         Self::Viewport,
         Self::Assets,
         Self::Properties,
@@ -74,6 +77,7 @@ impl EditorTab {
         Self::LevelSettings,
         Self::Timeline,
         Self::ProjectSettings,
+        Self::Preferences,
     ];
 
     /// Its name on the tab and in the Window menu (rule 15's names).
@@ -86,6 +90,7 @@ impl EditorTab {
             Self::LevelSettings => "Level Settings",
             Self::Timeline => "Timeline",
             Self::ProjectSettings => "Project Settings",
+            Self::Preferences => "Preferences",
         }
     }
 
@@ -98,6 +103,7 @@ impl EditorTab {
             Self::LevelSettings => icons::GLOBE_HEMISPHERE_WEST,
             Self::Timeline => icons::FILM_STRIP,
             Self::ProjectSettings => icons::GEAR_SIX,
+            Self::Preferences => icons::USER_GEAR,
         }
     }
 
@@ -106,6 +112,7 @@ impl EditorTab {
     fn float_size(self) -> egui::Vec2 {
         match self {
             Self::ProjectSettings => egui::vec2(760.0, 540.0),
+            Self::Preferences => egui::vec2(720.0, 480.0),
             _ => FLOAT_SIZE,
         }
     }
@@ -681,6 +688,7 @@ impl TabViewer for Tabs<'_> {
             EditorTab::Assets => run_panel!(self.world, ui, crate::ui::ui_content_browser),
             EditorTab::Timeline => run_panel!(self.world, ui, crate::ui::ui_sequencer),
             EditorTab::ProjectSettings => run_panel!(self.world, ui, crate::project_settings::ui_project_settings),
+            EditorTab::Preferences => run_panel!(self.world, ui, crate::preferences::ui_preferences),
         }
     }
 
@@ -1466,6 +1474,7 @@ mod tests {
         assert_eq!(EditorTab::from_name("assets"), Some(EditorTab::Assets));
         assert_eq!(EditorTab::from_name("scene"), Some(EditorTab::Scene));
         assert_eq!(EditorTab::from_name("project-settings"), Some(EditorTab::ProjectSettings));
+        assert_eq!(EditorTab::from_name("preferences"), Some(EditorTab::Preferences));
         assert_eq!(EditorTab::from_name("Nothing"), None);
     }
 
@@ -1475,6 +1484,17 @@ mod tests {
         assert_eq!(titles, ["Viewport", "Assets", "Properties", "Scene", "Level Settings", "Timeline"]);
         assert_eq!(EditorTab::EVERY[..6], EditorTab::ALL, "every tab: the panels, then the windows");
         assert_eq!(EditorTab::EVERY[6].title(), "Project Settings");
+        assert_eq!(EditorTab::EVERY[7].title(), "Preferences");
+    }
+
+    #[test]
+    fn preferences_open_in_a_window_of_their_own() {
+        let mut layout = EditorLayout::default();
+        layout.open(EditorTab::Preferences);
+        assert!(layout.is_floating(EditorTab::Preferences), "not docked into a panel");
+        assert!(EditorTab::Preferences.float_size().x >= 700.0, "room for its sections and rows");
+        layout.open(EditorTab::Preferences);
+        assert_eq!(layout.open_tabs().iter().filter(|t| **t == EditorTab::Preferences).count(), 1, "once");
     }
 
     #[test]

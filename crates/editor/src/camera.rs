@@ -16,6 +16,7 @@ use ps2_engine::{
 
 use crate::{
     menu::{self, MenuCommand, MenuContext},
+    preferences::Preferences,
     ui::EditorState,
     viewport::{ViewportSettings, ORTHO_BACK},
 };
@@ -49,6 +50,7 @@ pub fn editor_fly_camera(
     keys: Res<ButtonInput<KeyCode>>,
     look: Res<LookDelta>,
     settings: Res<ViewportSettings>,
+    preferences: Res<Preferences>,
     time: Res<Time>,
     mut cameras: Query<(&mut Transform, &mut EditorCamera)>,
     mut pose: ResMut<EditorCameraPose>,
@@ -82,9 +84,10 @@ pub fn editor_fly_camera(
         let (right, up) = (*transform.right(), *transform.up());
         transform.translation += (up * look.0.y - right * look.0.x) * per_pixel;
     } else if *flying {
-        let delta = look.0;
-        cam.yaw -= delta.x * 0.0025;
-        cam.pitch = (cam.pitch - delta.y * 0.0025).clamp(-1.54, 1.54);
+        // As far as Preferences > Camera and Mouse says.
+        let turn = look.0 * preferences.camera.look_per_pixel();
+        cam.yaw -= turn.x;
+        cam.pitch = (cam.pitch - turn.y).clamp(-1.54, 1.54);
         transform.rotation = Quat::from_euler(EulerRot::YXZ, cam.yaw, cam.pitch, 0.0);
 
         let mut dir = Vec3::ZERO;
@@ -108,7 +111,7 @@ pub fn editor_fly_camera(
             dir -= Vec3::Y;
         }
         let boost = if keys.pressed(KeyCode::ShiftLeft) { 3.0 } else { 1.0 };
-        transform.translation += dir.normalize_or_zero() * settings.fly_speed() * boost * time.delta_secs();
+        transform.translation += dir.normalize_or_zero() * preferences.camera.fly_speed() * boost * time.delta_secs();
     }
 
     // Seen from afar, things are put near what's looked at.

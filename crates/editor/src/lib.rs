@@ -31,6 +31,7 @@ mod menu;
 mod number_field;
 mod object_picker;
 mod outliner;
+mod preferences;
 mod project_collision;
 mod project_input;
 mod project_rendering;
@@ -90,6 +91,8 @@ pub fn run<M>(game: impl Plugins<M>) {
         .insert_resource(colour_picker::SavedColours::load())
         // The user's own, as Unreal's per-user editor settings.
         .insert_resource(details_view::DetailsViewOptions::load())
+        // Each person's Preferences (Unreal's Editor Preferences), in `.editor/`.
+        .insert_resource(preferences::Preferences::load())
         .init_resource::<colour_picker::ColourSample>()
         .init_resource::<colour_picker::PickedNow>()
         // The user's own layout (Unreal's EditorLayout.ini), not the project's.
@@ -104,6 +107,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
         .add_systems(Update, (toast::report_work, status_bar::update_window_title, colour_picker::save_colours, details_view::save_options))
         .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture, layout::save_layout))
+        .add_systems(Update, (preferences::save_preferences, preferences::apply_interface))
         // Project Settings' Screen rows and Render Scale used at once.
         .add_systems(Update, project_rendering::follow_project_screen.before(viewport::fit_picture).run_if(in_state(EngineMode::Editing)))
         .add_systems(
@@ -165,6 +169,7 @@ fn setup_editor(
     mut contexts: EguiContexts,
     mut levels: EventWriter<LevelCommand>,
     project: Res<ps2_engine::project::ProjectSettings>,
+    preferences: Res<preferences::Preferences>,
 ) {
     // Window camera: clears the window; egui draws on top of it.
     commands.spawn((Name::new("Editor UI Camera"), Camera2d, EditorHidden));
@@ -194,13 +199,15 @@ fn setup_editor(
     let texture = contexts.add_image(target.screen.clone_weak());
     commands.insert_resource(ViewportTexture(texture));
 
-    // Open `--level <file>`, else the level from last session, else the
-    // project's editor start level (Project Settings > Levels), else the first
-    // one in `assets/levels/`, else an empty one.
+    // Open `--level <file>`, else the level Preferences > Startup chooses:
+    // the one from last session or the project's editor start level (Project
+    // Settings > Levels), the other if it isn't there; else the first one in
+    // `assets/levels/`, else an empty one.
     let from_args = value_after("--level").map(std::path::PathBuf::from);
     let first = || ui::level_files().into_iter().next();
-    let from_project = || project.editor_start_level().filter(|path| path.exists());
-    match from_args.or_else(ui::last_level).or_else(from_project).or_else(first) {
+    let from_project = project.editor_start_level().filter(|path| path.exists());
+    let chosen = || preferences.startup_level.choose(ui::last_level(), from_project);
+    match from_args.or_else(chosen).or_else(first) {
         Some(path) => levels.write(LevelCommand::Load(path)),
         None => levels.write(LevelCommand::Replace(Level::empty("Untitled"))),
     };

@@ -55,6 +55,11 @@
 //!   Settings at that section; `--project-settings-listen Player/Jump` has the
 //!   first key box of that context's action wait for a key, as a click would;
 //!   `--project-settings-search vsync` types that in its search box.
+//!   `--preferences camera` (`interface`, `autosave`, `startup`) opens Edit >
+//!   Preferences at that section, `--preferences-search units` types in its
+//!   search box, `--preferences-row "Startup Level"` opens that row's
+//!   dropdown; `--interface-size 150` draws the editor at that size for the
+//!   run (screenshot runs otherwise use the default preferences).
 //! * **Viewport:** `--preview-game` turns on Preview Game Resolution and
 //!   `--render-scale 50` Options > Render Scale > Custom, for this run only;
 //!   `--viewport-menu options` (or `render-scale`, with its submenu) shows the
@@ -178,16 +183,18 @@ fn set_up_mirror(
 /// resized after startup by `--window`, and at a display scale other than 1
 /// egui draws in points, not pixels).
 fn mirror_panels(
-    window: Query<(&Window, &EguiRenderOutput), (With<PrimaryWindow>, Without<Mirror>)>,
+    window: Query<(&Window, &EguiRenderOutput, &EguiContextSettings), (With<PrimaryWindow>, Without<Mirror>)>,
     mut mirror: Query<(&mut EguiRenderOutput, &mut EguiContextSettings, &EguiRenderToImage), With<Mirror>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let (Ok((window, output)), Ok((mut copy, mut settings, target))) = (window.single(), mirror.single_mut()) else {
+    let (Ok((window, output, window_egui)), Ok((mut copy, mut settings, target))) = (window.single(), mirror.single_mut()) else {
         return;
     };
     *copy = output.clone();
-    if settings.scale_factor != window.scale_factor() {
-        settings.scale_factor = window.scale_factor();
+    // The display's scale times the editor's own (Preferences > Interface Size).
+    let scale = window.scale_factor() * window_egui.scale_factor;
+    if settings.scale_factor != scale {
+        settings.scale_factor = scale;
     }
     // A minimised window has no size; the mirror keeps the last one.
     let size = window.physical_size();
@@ -251,6 +258,9 @@ struct AutoScreenshot {
     project_settings_listen: Option<String>,
     project_settings_row: Option<String>,
     project_settings_search: Option<String>,
+    preferences: Option<String>,
+    preferences_row: Option<String>,
+    preferences_search: Option<String>,
     hover: Option<Vec2>,
 }
 
@@ -291,6 +301,9 @@ impl AutoScreenshot {
             project_settings_listen: value_after("--project-settings-listen"),
             project_settings_row: value_after("--project-settings-row"),
             project_settings_search: value_after("--project-settings-search"),
+            preferences: value_after("--preferences"),
+            preferences_row: value_after("--preferences-row"),
+            preferences_search: value_after("--preferences-search"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -429,6 +442,21 @@ fn auto_screenshot(
         }
         if let (Some(text), Some(ctx)) = (&auto.project_settings_search, contexts.try_ctx_mut()) {
             crate::project_settings::search_for(ctx, text);
+        }
+        // `--preferences camera`: Edit > Preferences, at that section.
+        if let Some(name) = &auto.preferences {
+            layout.open(crate::layout::EditorTab::Preferences);
+            match (crate::preferences::Section::named(name), contexts.try_ctx_mut()) {
+                (Some(section), Some(ctx)) => crate::preferences::show_section(ctx, section),
+                (None, _) => warn!("No Preferences section called {name}"),
+                _ => {}
+            }
+        }
+        if let (Some(row), Some(ctx)) = (&auto.preferences_row, contexts.try_ctx_mut()) {
+            crate::project_settings::ask_for_row(ctx, row);
+        }
+        if let (Some(text), Some(ctx)) = (&auto.preferences_search, contexts.try_ctx_mut()) {
+            crate::preferences::search_for(ctx, text);
         }
         let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
         if auto.asset_tray || browsing {

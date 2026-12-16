@@ -103,6 +103,25 @@ fn drag_by_name<N: Numeric>(ui: &egui::Ui, value: &mut N, speed: f64, range: &Ra
     *value = N::from_f64((exact * step).round() / step);
 }
 
+fn show_units_id() -> egui::Id {
+    egui::Id::new("number field show units")
+}
+
+/// Preferences > Interface > Show Units (Unreal's Display Units): whether
+/// number boxes show their unit after the number; on until set.
+pub(crate) fn set_show_units(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(show_units_id(), on));
+}
+
+/// `unit`, or nothing when Show Units is off (for a number box's suffix).
+/// What's typed is still read in `unit`.
+pub(crate) fn shown_unit<'a>(ui: &egui::Ui, unit: &'a str) -> &'a str {
+    match ui.data(|d| d.get_temp::<bool>(show_units_id())).unwrap_or(true) {
+        true => unit,
+        false => "",
+    }
+}
+
 /// A number box as Unreal's: dragged (on it or on its row's name), or typed
 /// into, a sum or a value in another unit of the kind of `unit` taken (see
 /// [`parse`]); what's typed counts on Enter or when the box is left. `unit` is
@@ -122,7 +141,7 @@ pub(crate) fn number<'a, N: Numeric>(ui: &egui::Ui, value: &'a mut N, speed: f64
         .speed(speed * factor)
         .max_decimals(decimals)
         .range(range)
-        .suffix(unit)
+        .suffix(shown_unit(ui, unit))
         .custom_formatter(shown)
         .custom_parser(move |text| parse(text, unit))
         .update_while_editing(false)
@@ -134,7 +153,7 @@ pub(crate) fn slider<'a, N: Numeric>(ui: &egui::Ui, value: &'a mut N, range: Ran
     let span = (range.end().to_f64() - range.start().to_f64()).abs();
     let speed = if N::INTEGRAL { (span / 200.0).max(0.05) } else { span / 200.0 };
     drag_by_name(ui, value, speed, &range);
-    egui::Slider::new(value, range).suffix(unit).custom_formatter(shown).custom_parser(move |text| parse(text, unit))
+    egui::Slider::new(value, range).suffix(shown_unit(ui, unit)).custom_formatter(shown).custom_parser(move |text| parse(text, unit))
 }
 
 /// A number as Unreal's spin boxes show it: up to the last decimal `decimals`
@@ -345,6 +364,36 @@ mod tests {
         for wrong in ["", "abc", "1/0", "2*", "(1+2", "1 2", "1..2", "5 m"] {
             assert_eq!(sum(wrong), None, "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn units_are_shown_unless_turned_off() {
+        let ctx = egui::Context::default();
+        let texts = |ctx: &egui::Context| {
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut metres = 1.5;
+                        ui.add(number(ui, &mut metres, 0.1, 0.0..=10.0, " m"));
+                    });
+                });
+                texts = output
+                    .shapes
+                    .iter()
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            texts
+        };
+        assert_eq!(texts(&ctx), ["1.5 m"], "on until set");
+        set_show_units(&ctx, false);
+        assert_eq!(texts(&ctx), ["1.5"]);
+        set_show_units(&ctx, true);
+        assert_eq!(texts(&ctx), ["1.5 m"]);
     }
 
     #[test]

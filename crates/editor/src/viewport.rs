@@ -33,6 +33,7 @@ use transform_gizmo_egui::{config::GizmoModeKind, GizmoOrientation};
 use crate::{
     camera::EditorCamera,
     gizmo::GizmoSettings,
+    preferences::{Preferences, CAMERA_SPEED_RANGE, SPEED_SCALE_RANGE},
     theme::{self, icons},
     ui::EditorState,
 };
@@ -191,10 +192,6 @@ pub struct ViewportSettings {
     /// Fog, sky and particles.
     pub engine_show: ShowFlags,
     pub snapping: Snapping,
-    /// 1 to 8.
-    pub camera_speed: usize,
-    /// Times the speed (Unreal: camera speed scalar).
-    pub speed_scale: f32,
     /// Degrees, from top to bottom, of the perspective view.
     pub fov: f32,
     /// Frames per second in the viewport's corner.
@@ -222,8 +219,6 @@ impl Default for ViewportSettings {
             show: EditorShow::default(),
             engine_show: ShowFlags::default(),
             snapping: Snapping::default(),
-            camera_speed: 5,
-            speed_scale: 1.0,
             fov: GAME_FOV,
             show_fps: false,
             preview_game: false,
@@ -236,11 +231,6 @@ impl Default for ViewportSettings {
 }
 
 impl ViewportSettings {
-    /// Metres per second the camera flies.
-    pub fn fly_speed(&self) -> f32 {
-        CAMERA_SPEEDS[self.camera_speed.clamp(1, 8) - 1] * self.speed_scale
-    }
-
     /// What the engine is told to draw: no fog or sky looking from afar.
     pub fn engine_draw(&self) -> (DrawMode, ShowFlags) {
         let mut show = self.engine_show;
@@ -558,6 +548,7 @@ pub fn wheel_in_view(
     mouse: Res<ButtonInput<MouseButton>>,
     scroll: Res<AccumulatedMouseScroll>,
     mut settings: ResMut<ViewportSettings>,
+    mut preferences: ResMut<Preferences>,
     mut cameras: Query<&mut Transform, With<EditorCamera>>,
 ) {
     let notches = scroll.delta.y.clamp(-3.0, 3.0);
@@ -565,15 +556,18 @@ pub fn wheel_in_view(
         return;
     }
     if mouse.pressed(MouseButton::Right) {
-        // Flying: one step of speed a notch.
-        let speed = settings.camera_speed as f32 + notches.signum();
-        settings.camera_speed = speed.clamp(1.0, 8.0) as usize;
+        // Flying: one step of speed a notch (Preferences > Camera and Mouse).
+        let (low, high) = CAMERA_SPEED_RANGE;
+        let speed = (preferences.camera.speed as f32 + notches.signum()).clamp(low as f32, high as f32) as usize;
+        if preferences.camera.speed != speed {
+            preferences.camera.speed = speed;
+        }
         return;
     }
     if settings.view.is_ortho() {
         settings.ortho_height = (settings.ortho_height * (1.0 - 0.12 * notches)).clamp(0.5, 2000.0);
     } else if let Ok(mut transform) = cameras.single_mut() {
-        let step = transform.forward() * notches * (settings.fly_speed() * 0.25).max(0.25);
+        let step = transform.forward() * notches * (preferences.camera.fly_speed() * 0.25).max(0.25);
         transform.translation += step;
     }
 }
@@ -828,7 +822,7 @@ fn snap_group(
         ui.separator();
         ui.horizontal(|ui| {
             ui.label("Custom");
-            let field = egui::DragValue::new(step).range(range).speed(0.01).max_decimals(4).suffix(unit);
+            let field = egui::DragValue::new(step).range(range).speed(0.01).max_decimals(4).suffix(crate::number_field::shown_unit(ui, unit));
             if ui.add(field).changed() {
                 *on = true;
             }
@@ -847,6 +841,7 @@ pub fn ui_viewport_toolbar(
     mut state: ResMut<EditorState>,
     mut settings: ResMut<ViewportSettings>,
     mut gizmo: ResMut<GizmoSettings>,
+    mut preferences: ResMut<Preferences>,
     mode: Res<State<EngineMode>>,
     user: Option<Res<UserSettings>>,
     monitors: Query<&Monitor, With<PrimaryMonitor>>,
@@ -858,6 +853,8 @@ pub fn ui_viewport_toolbar(
     // Changed only when something is picked, so it's saved only then.
     let mut edited = settings.clone();
     let mut edited_gizmo = *gizmo;
+    // The camera speed is the person's (Preferences > Camera and Mouse).
+    let mut camera = preferences.camera.clone();
     let forced = forced.get_or_insert_with(|| {
         let args = crate::screenshot::args();
         args.iter().position(|a| a == "--viewport-menu").and_then(|i| args.get(i + 1)).cloned()
@@ -895,7 +892,8 @@ pub fn ui_viewport_toolbar(
                         ui.add_enabled_ui(!edited.view.is_ortho(), |ui| {
                             ui.horizontal(|ui| {
                                 ui.label("Field of View");
-                                ui.add(egui::Slider::new(&mut edited.fov, 30.0..=120.0).suffix("°").max_decimals(0));
+                                let unit = crate::number_field::shown_unit(ui, "°");
+                                ui.add(egui::Slider::new(&mut edited.fov, 30.0..=120.0).suffix(unit).max_decimals(0));
                             });
                         });
                     });
@@ -937,14 +935,15 @@ pub fn ui_viewport_toolbar(
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
-                    let speed = format!("{}  {}", icons::VIDEO_CAMERA, edited.camera_speed);
-                    dropdown(ui, speed, "Camera speed (mouse wheel while flying)", |ui| {
+                    let speed = format!("{}  {}", icons::VIDEO_CAMERA, camera.speed);
+                    dropdown(ui, speed, "Camera speed (mouse wheel while flying; also in Edit > Preferences)", |ui| {
                         heading(ui, "CAMERA SPEED");
-                        ui.add(egui::Slider::new(&mut edited.camera_speed, 1..=8));
+                        ui.add(egui::Slider::new(&mut camera.speed, CAMERA_SPEED_RANGE.0..=CAMERA_SPEED_RANGE.1));
                         heading(ui, "MULTIPLIER");
-                        ui.add(egui::Slider::new(&mut edited.speed_scale, 0.1..=10.0).logarithmic(true).max_decimals(2));
+                        let (low, high) = SPEED_SCALE_RANGE;
+                        ui.add(egui::Slider::new(&mut camera.speed_scale, low..=high).logarithmic(true).max_decimals(2));
                         ui.label(
-                            egui::RichText::new(format!("{:.1} m/s", edited.fly_speed()))
+                            egui::RichText::new(format!("{:.1} m/s", camera.fly_speed()))
                                 .small()
                                 .color(theme::TEXT_DIM),
                         );
@@ -1000,7 +999,10 @@ pub fn ui_viewport_toolbar(
         state.take_screenshot = true;
     }
 
-    edited.speed_scale = edited.speed_scale.clamp(0.1, 10.0);
+    camera.clamp();
+    if camera != preferences.camera {
+        preferences.camera = camera;
+    }
     let (low, high) = SCREEN_PERCENTAGE_RANGE;
     edited.screen_percentage = edited.screen_percentage.clamp(low, high);
     settings.set_if_neq(edited);
@@ -1105,7 +1107,6 @@ mod tests {
     fn settings_are_kept_and_read_back() {
         let mut settings = ViewportSettings {
             draw_mode: DrawMode::LightingOnly,
-            camera_speed: 7,
             view: ViewType::Top,
             ..default()
         };
@@ -1120,8 +1121,11 @@ mod tests {
         // The view type isn't kept: the editor opens in perspective.
         assert_eq!(back, ViewportSettings { view: ViewType::Perspective, ..settings });
         // Settings from before a field was added still load.
+        // The camera speed it kept before Preferences is left to them.
+        let old: ViewportSettings = ron::from_str("(camera_speed: 2, speed_scale: 1.5, fov: 70.0)").unwrap();
+        assert_eq!(old.fov, 70.0);
         let old: ViewportSettings = ron::from_str("(camera_speed: 2)").unwrap();
-        assert_eq!((old.camera_speed, old.fov), (2, GAME_FOV));
+        assert_eq!(old.fov, GAME_FOV);
         assert!(!old.preview_game && !old.screen_percentage_override && old.screen_percentage == 100.0, "sharp, no preview");
     }
 
