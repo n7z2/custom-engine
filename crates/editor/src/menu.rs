@@ -91,6 +91,8 @@ pub enum MenuCommand {
     Play,
     /// The toolbar's Stop while playing (Esc).
     Stop,
+    /// Edit > Project Settings: opens its window.
+    ProjectSettings,
 }
 
 /// A key with its modifiers, e.g. Ctrl+Shift+Z.
@@ -149,7 +151,7 @@ impl Shortcut {
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -169,6 +171,7 @@ impl MenuCommand {
         Self::DropToFloor,
         Self::Play,
         Self::Stop,
+        Self::ProjectSettings,
     ];
 
     /// Its words in the menu (Unreal's lines, in our own words: rule 15).
@@ -193,6 +196,7 @@ impl MenuCommand {
             Self::DropToFloor => "Drop to Floor",
             Self::Play => "Play",
             Self::Stop => "Stop",
+            Self::ProjectSettings => "Project Settings...",
         }
     }
 
@@ -216,6 +220,7 @@ impl MenuCommand {
             Self::DropToFloor => icons::ARROW_LINE_DOWN,
             Self::Play => icons::PLAY,
             Self::Stop => icons::STOP,
+            Self::ProjectSettings => icons::GEAR_SIX,
         }
     }
 
@@ -241,7 +246,7 @@ impl MenuCommand {
             Self::Play => vec![Shortcut::key(KeyP).alt()],
             // While playing only, so not Unselect All's.
             Self::Stop => vec![Shortcut::key(Escape)],
-            Self::NewLevel(Template::Demo) | Self::Exit => vec![],
+            Self::NewLevel(Template::Demo) | Self::Exit | Self::ProjectSettings => vec![],
         }
     }
 
@@ -278,7 +283,8 @@ impl MenuCommand {
         match self {
             Play if now.playing => Some("Already playing"),
             Stop if !now.playing => Some("Not playing"),
-            NewLevel(_) | Exit | Play | Stop => None,
+            // Project Settings can change while playing, as in Unreal.
+            NewLevel(_) | Exit | Play | Stop | ProjectSettings => None,
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
@@ -376,6 +382,9 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Heading("EDIT"),
             Command(C::Duplicate),
             Command(C::Delete),
+            Separator,
+            Heading("SETTINGS"),
+            Command(C::ProjectSettings),
         ],
         Menu::Window => vec![Panels],
         Menu::Tools => vec![Heading("AUDIO"), Submenu(icons::SPEAKER_HIGH, "Sound Volumes", vec![SoundVolumes])],
@@ -615,6 +624,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
         Stop => {
             world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
         }
+        ProjectSettings => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::ProjectSettings),
     }
 }
 
@@ -709,7 +719,7 @@ mod tests {
         use MenuCommand as C;
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
-        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete]);
+        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::ProjectSettings]);
         assert_eq!(lines(Menu::Build), [C::BakeLighting]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
@@ -962,6 +972,8 @@ mod tests {
         let state = world.resource::<EditorState>();
         assert_eq!(state.outliner.renaming_object(), Some((c, "TV")));
         assert_eq!(state.open_tab, Some(EditorTab::Scene));
+        run(&mut world, C::ProjectSettings);
+        assert_eq!(world.resource::<EditorState>().open_tab, Some(EditorTab::ProjectSettings));
         run(&mut world, C::DropToFloor);
         assert!(world.resource::<EditorState>().drop_to_floor);
 

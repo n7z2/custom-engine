@@ -12,7 +12,7 @@
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use bevy_egui::egui;
-use ps2_engine::prelude::*;
+use ps2_engine::{prelude::*, project::ProjectSettings};
 
 use crate::{
     history::EditorHistory,
@@ -49,10 +49,11 @@ fn shown_level(level: &str) -> &str {
     if level.is_empty() { "Untitled" } else { level }
 }
 
-/// The window's title: the level, `*` if it has unsaved changes, and the editor.
-pub fn window_title(level: &str, unsaved: bool) -> String {
+/// The window's title, as Unreal's: the level, `*` if it has unsaved changes,
+/// the game's name (Project Settings > Description) and the editor.
+pub fn window_title(level: &str, unsaved: bool, game: &str) -> String {
     let star = if unsaved { "*" } else { "" };
-    format!("{}{star} - {EDITOR_TITLE}", shown_level(level))
+    format!("{}{star} - {game} - {EDITOR_TITLE}", shown_level(level))
 }
 
 /// Draws the status bar; gives the command its unsaved count was clicked for.
@@ -89,13 +90,14 @@ pub fn draw(ctx: &egui::Context, layout: &mut EditorLayout, now: &MenuContext, b
     clicked
 }
 
-/// Keeps the window's title on the open level.
+/// Keeps the window's title on the open level and the game's name.
 pub fn update_window_title(
     current: Res<CurrentLevel>,
     history: Res<EditorHistory>,
+    project: Res<ProjectSettings>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
 ) {
-    let title = window_title(&current.name, history.unsaved());
+    let title = window_title(&current.name, history.unsaved(), &project.name());
     for mut window in &mut windows {
         if window.title != title {
             window.title = title.clone();
@@ -121,8 +123,8 @@ mod tests {
 
     #[test]
     fn the_window_title_names_the_level_and_marks_it_unsaved() {
-        assert_eq!(window_title("Apartment", false), "Apartment - Nostic Engine Editor");
-        assert_eq!(window_title("Apartment", true), "Apartment* - Nostic Engine Editor");
-        assert_eq!(window_title("", false), "Untitled - Nostic Engine Editor");
+        assert_eq!(window_title("Hall", false, "Game"), "Hall - Game - Nostic Engine Editor");
+        assert_eq!(window_title("Hall", true, "Game"), "Hall* - Game - Nostic Engine Editor");
+        assert_eq!(window_title("", false, "Game"), "Untitled - Game - Nostic Engine Editor");
     }
 }

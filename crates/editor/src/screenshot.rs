@@ -51,6 +51,8 @@
 //!   menu as a click would (`--window-menu`: Window); `--top-bar-menu select`
 //!   (create, play-options) opens that dropdown of the top bar. Screenshot runs
 //!   start from the default layout and don't save it (`layout`).
+//!   `--project-settings levels` (or `description`) opens Edit > Project
+//!   Settings at that section.
 //! * **Viewport:** `--preview-game` turns on Preview Game Resolution and
 //!   `--render-scale 50` Options > Render Scale > Custom, for this run only;
 //!   `--viewport-menu options` (or `render-scale`, with its submenu) shows the
@@ -243,6 +245,7 @@ struct AutoScreenshot {
     properties_eyedropper: Option<String>,
     properties_colour: Option<String>,
     properties_item_menu: Option<String>,
+    project_settings: Option<String>,
     hover: Option<Vec2>,
 }
 
@@ -279,6 +282,7 @@ impl AutoScreenshot {
             properties_eyedropper: value_after("--properties-eyedropper"),
             properties_colour: value_after("--properties-colour"),
             properties_item_menu: value_after("--properties-item-menu"),
+            project_settings: value_after("--project-settings"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -399,6 +403,15 @@ fn auto_screenshot(
         }
         for tab in tabs(&auto.open_tab) {
             layout.open(tab);
+        }
+        // `--project-settings levels`: its window, at that section.
+        if let Some(name) = &auto.project_settings {
+            layout.open(crate::layout::EditorTab::ProjectSettings);
+            match (crate::project_settings::Section::named(name), contexts.try_ctx_mut()) {
+                (Some(section), Some(ctx)) => crate::project_settings::show_section(ctx, section),
+                (None, _) => warn!("No Project Settings section called {name}"),
+                _ => {}
+            }
         }
         let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
         if auto.asset_tray || browsing {

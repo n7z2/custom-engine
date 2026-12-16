@@ -267,7 +267,7 @@ roadmap item 16).
       `GameInstance`): score, rules, what happens when the player dies
 - [ ] Story flags and numbers: `ctx.flag("saw_ghost")`, `ctx.set_flag(...)`, `ctx.count(...)`
 - [ ] Saving: fields marked `#[save]` are written to the save file (`SaveGame`, `PlayerPrefs`)
-- [ ] `ctx.load_level("Basement")`, keeping flags and inventory (`LoadScene`, `OpenLevel`)
+- [ ] `ctx.load_level("Basement")`, keeping flags and inventory (`LoadScene`, `OpenLevel`); and the project's start level read from game code, e.g. for a menu's New Game (Unreal `GetDefault<UGameMapsSettings>()->GetGameDefaultMap()`), in Rust and C++
 - [ ] Settings for players: volume, brightness, keys, stored apart from saves
       (the keys rebound in the Apartment's CONTROLS, item 18 part 5, are kept
       only until the game quits: save them here, through

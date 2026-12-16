@@ -1249,6 +1249,44 @@ What there is: Play and Stop; the level goes back as it was on Stop.
       camera speed and mouse, autosave, interface size, units shown
 - [ ] Saved as files: project settings with the game, preferences per person
 
+### Roadmap item 22 in parts (planned 2026-12-15)
+Unreal's Project Settings (Edit > Project Settings: a list of sections, each a
+page of rows, saved to the game's `Config/Default*.ini` at each change) and
+Editor Preferences, which is our **Preferences** (rule 15). Project settings
+are the game's, in its `project.ron` beside `assets/` (read by the engine,
+`ps2_engine::project`); preferences are each person's, in `.editor/`.
+- [x] **Part 1: the Project Settings window, its file, the game's name and
+      start level.** Edit > Project Settings... (SETTINGS) opens it in a window
+      of its own (a tab that floats, 760 x 540; not in the Window menu, as in
+      Unreal); sections listed under GAME on the left: **Description** (Name:
+      the game window's title and the players' settings folder; the editor's
+      title is "Level - Game - Nostic Engine Editor") and **Levels** (Start
+      Level, Editor Start Level, level pickers; Unreal's Maps & Modes' Game
+      Default Map and Editor Startup Map). Rows as Properties' with a reset
+      arrow; each change saved to `project.ron` at once
+      (`ProjectSettings::save`). The game opens its start level by itself
+      (`--level` first: `level::level_to_start`), the editor the editor start
+      level when there's no last level. The Apartment's `project.ron` names
+      its start level; its launcher no longer names a level.
+      `--project-settings levels` for screenshots.
+- [ ] **Part 2: input actions and their keys**, a section of Project Settings
+      (Unreal: Project Settings > Input and Enhanced Input's mapping assets).
+      Today a game's actions and default keys are made by its code
+      (`input.add_action`, item 18); to decide (rules 1, 13, 14): the keys a
+      game ships with as a file of the project (Unreal's `DefaultInput.ini` /
+      an Input Mapping Context asset) that the engine reads and game code may
+      still add to and rebind, and how the window shows and edits them
+- [ ] **Part 3: collision channels, rendering and sound groups:** collision
+      channels and presets (a level object's Triggered By), Rendering (the
+      render scale and screen defaults already in `project.ron`, colour levels,
+      the PS2 switches), sound groups (the volumes of Tools > Sound Volumes); a
+      search box over the sections once there are many
+- [ ] **Part 4: Preferences** (Unreal: Editor Preferences), per person in
+      `.editor/`: keyboard shortcuts (all changeable, searched), camera speed
+      and mouse, autosave (how often, on or off), interface size, units shown,
+      and Load Level at Startup (the last level, as now, or the project's
+      editor start level)
+
 ## 11. Logs, console and performance
 - [ ] Output Log tab: every message with time and source, filters by level and
       category, search, clear
@@ -1305,3 +1343,7 @@ a game needs them:
 - [ ] A screen effect's colour setting opened out into its R, G, B (, A) number
       rows under the swatch, as Unreal's vector parameter can be (left out of
       roadmap item 20 part 5; the swatch opens the colour picker, which has them)
+- [ ] Project Settings: Export... / Import... of a section's settings (left out
+      of roadmap item 22 part 1)
+- [ ] Project Settings: a right-click menu on its rows (Copy, Paste, Reset to
+      Default) as Properties' (left out of roadmap item 22 part 1)

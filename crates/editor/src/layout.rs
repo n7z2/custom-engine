@@ -49,6 +49,9 @@ pub enum EditorTab {
     /// A sequence's tracks and keys (Unreal's Sequencer).
     #[serde(alias = "Sequencer")] // old name
     Timeline,
+    /// The game's own settings (Edit > Project Settings), in a window of its
+    /// own; not a panel of the Window menu, as in Unreal.
+    ProjectSettings,
 }
 
 impl EditorTab {
@@ -62,6 +65,17 @@ impl EditorTab {
         Self::Timeline,
     ];
 
+    /// Every tab: [`Self::ALL`] and the windows opened from a menu.
+    pub const EVERY: [Self; 7] = [
+        Self::Viewport,
+        Self::Assets,
+        Self::Properties,
+        Self::Scene,
+        Self::LevelSettings,
+        Self::Timeline,
+        Self::ProjectSettings,
+    ];
+
     /// Its name on the tab and in the Window menu (rule 15's names).
     pub fn title(self) -> &'static str {
         match self {
@@ -71,6 +85,7 @@ impl EditorTab {
             Self::Scene => "Scene",
             Self::LevelSettings => "Level Settings",
             Self::Timeline => "Timeline",
+            Self::ProjectSettings => "Project Settings",
         }
     }
 
@@ -82,6 +97,16 @@ impl EditorTab {
             Self::Scene => icons::TREE_STRUCTURE,
             Self::LevelSettings => icons::GLOBE_HEMISPHERE_WEST,
             Self::Timeline => icons::FILM_STRIP,
+            Self::ProjectSettings => icons::GEAR_SIX,
+        }
+    }
+
+    /// The size of its window when it floats for the first time: a settings
+    /// window is wider, for its list of sections beside the settings.
+    fn float_size(self) -> egui::Vec2 {
+        match self {
+            Self::ProjectSettings => egui::vec2(760.0, 540.0),
+            _ => FLOAT_SIZE,
         }
     }
 
@@ -90,7 +115,7 @@ impl EditorTab {
     pub fn from_name(name: &str) -> Option<Self> {
         let squash = |s: &str| s.chars().filter(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
         let wanted = squash(name);
-        Self::ALL.into_iter().find(|tab| squash(tab.title()) == wanted)
+        Self::EVERY.into_iter().find(|tab| squash(tab.title()) == wanted)
     }
 }
 
@@ -416,7 +441,7 @@ impl EditorLayout {
         let at = at + egui::vec2(32.0, 32.0) * windows as f32;
         let surface = self.dock.add_window(vec![tab]);
         if let Some(window) = self.dock.get_window_state_mut(surface) {
-            window.set_position(at).set_size(FLOAT_SIZE);
+            window.set_position(at).set_size(tab.float_size());
         }
     }
 
@@ -655,6 +680,7 @@ impl TabViewer for Tabs<'_> {
             EditorTab::LevelSettings => crate::details::world_settings_tab(ui, self.world),
             EditorTab::Assets => run_panel!(self.world, ui, crate::ui::ui_content_browser),
             EditorTab::Timeline => run_panel!(self.world, ui, crate::ui::ui_sequencer),
+            EditorTab::ProjectSettings => run_panel!(self.world, ui, crate::project_settings::ui_project_settings),
         }
     }
 
@@ -1439,6 +1465,7 @@ mod tests {
         assert_eq!(EditorTab::from_name("viewport"), Some(EditorTab::Viewport));
         assert_eq!(EditorTab::from_name("assets"), Some(EditorTab::Assets));
         assert_eq!(EditorTab::from_name("scene"), Some(EditorTab::Scene));
+        assert_eq!(EditorTab::from_name("project-settings"), Some(EditorTab::ProjectSettings));
         assert_eq!(EditorTab::from_name("Nothing"), None);
     }
 
@@ -1446,6 +1473,22 @@ mod tests {
     fn the_tabs_have_our_own_names() {
         let titles = EditorTab::ALL.map(EditorTab::title);
         assert_eq!(titles, ["Viewport", "Assets", "Properties", "Scene", "Level Settings", "Timeline"]);
+        assert_eq!(EditorTab::EVERY[..6], EditorTab::ALL, "every tab: the panels, then the windows");
+        assert_eq!(EditorTab::EVERY[6].title(), "Project Settings");
+    }
+
+    #[test]
+    fn project_settings_opens_in_a_wide_window_of_its_own() {
+        let mut layout = EditorLayout::default();
+        layout.open(EditorTab::ProjectSettings);
+        assert!(layout.is_floating(EditorTab::ProjectSettings), "not docked into a panel");
+        let size = EditorTab::ProjectSettings.float_size();
+        assert!(size.x > FLOAT_SIZE.x && size.x >= 700.0, "room for its sections and settings: {size:?}");
+        layout.open(EditorTab::ProjectSettings);
+        assert_eq!(layout.open_tabs().iter().filter(|t| **t == EditorTab::ProjectSettings).count(), 1, "once");
+        // Saved with the layout, and read back.
+        let read = EditorLayout::from_ron(&layout.to_ron()).unwrap();
+        assert!(read.is_floating(EditorTab::ProjectSettings));
     }
 
     /// A layout written by the editor before rule 15 (tabs named Outliner,

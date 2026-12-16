@@ -1,7 +1,8 @@
 //! The game's own settings, the same for every player: `project.ron` beside its
 //! `assets/` folder (Unreal: Project Settings, kept in `Config/Default*.ini`).
 //!
-//! Until the editor has its Project Settings window (roadmap item 21), the file is
+//! The editor's Project Settings window (Edit > Project Settings) shows them and
+//! saves the file at each change ([`ProjectSettings::save`]); it can also be
 //! written by hand. A missing file, or a missing line in it, means the default.
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ pub const RENDER_SCALE_RANGE: (f32, f32) = (0.1, 1.0);
 #[serde(default)]
 pub struct ProjectSettings {
     pub description: ProjectDescription,
+    pub levels: ProjectLevels,
     pub rendering: ProjectRendering,
     pub screen: ProjectScreen,
 }
@@ -33,6 +35,22 @@ pub struct ProjectDescription {
     /// The game's name, also its folder for each player's own files (Unreal:
     /// Project Name). Empty: the name of the folder holding `project.ron`.
     pub name: String,
+}
+
+/// Project Settings > Levels: which level opens first (Unreal: Maps & Modes'
+/// Game Default Map and Editor Startup Map, `UGameMapsSettings`). Paths in the
+/// game's `assets/`, as the editor's asset pickers give them
+/// (`levels/Apartment.level.ron`); empty for none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectLevels {
+    /// The level the game opens when it starts (a `--level file` on its command
+    /// line comes first). Unreal: Game Default Map.
+    pub start_level: String,
+    /// The level the editor opens when there's none from the last session (a
+    /// `--level file` comes first); empty: the start level. Unreal: Editor
+    /// Startup Map.
+    pub editor_start_level: String,
 }
 
 /// Project Settings > Screen: what a player starts with, until they choose
@@ -93,10 +111,40 @@ impl ProjectSettings {
         folder.filter(|n| !n.is_empty()).unwrap_or_else(|| "Game".to_string())
     }
 
+    /// [`ProjectLevels::start_level`] as a file in the running game's `assets/`;
+    /// none if it isn't set. Unreal: `UGameMapsSettings::GetGameDefaultMap`.
+    pub fn start_level(&self) -> Option<PathBuf> {
+        asset_file(&self.levels.start_level)
+    }
+
+    /// [`ProjectLevels::editor_start_level`] as a file in `assets/`, else the
+    /// start level; none if neither is set.
+    pub fn editor_start_level(&self) -> Option<PathBuf> {
+        asset_file(&self.levels.editor_start_level).or_else(|| self.start_level())
+    }
+
     pub fn from_ron(text: &str) -> Result<Self, String> {
         let mut settings: Self = ron::from_str(text).map_err(|e| e.to_string())?;
         settings.rendering.render_scale = clamp_render_scale(settings.rendering.render_scale);
         Ok(settings)
+    }
+
+    /// As the file is written: every setting, a section on each line.
+    pub fn to_ron(&self) -> String {
+        // Lines end with \n on every system, as the repository keeps text files.
+        let pretty =
+            ron::ser::PrettyConfig::new().struct_names(false).indentor("    ".to_string()).new_line("\n".to_string());
+        let body = ron::ser::to_string_pretty(self, pretty).unwrap_or_default();
+        format!("{FILE_HEADER}{body}\n")
+    }
+
+    /// Writes the settings to `path` (the editor's Project Settings window
+    /// saves at each change, as Unreal writes `Config/Default*.ini`).
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::write(path, self.to_ron()).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// The file's settings; the defaults when there's none, or it can't be read
@@ -110,6 +158,18 @@ impl ProjectSettings {
             Err(_) => Self::default(),
         }
     }
+}
+
+/// The comment at the top of a saved `project.ron`.
+const FILE_HEADER: &str = "// The game's project settings, the same for every player. The editor's\n\
+// Project Settings window (Edit > Project Settings) saves this file; a missing\n\
+// line is the default.\n";
+
+/// `relative` (a path in `assets/`, `/` between folders) as a file there; none
+/// if it's empty.
+fn asset_file(relative: &str) -> Option<PathBuf> {
+    let relative = relative.trim();
+    (!relative.is_empty()).then(|| crate::asset_root().join(relative))
 }
 
 #[cfg(test)]
@@ -135,6 +195,44 @@ mod tests {
         assert_eq!(read("3.0").rendering.render_scale, 1.0);
         assert_eq!(clamp_render_scale(f32::NAN), 1.0);
         assert!(ProjectSettings::from_ron("(rendering: (render_scale: \"big\"))").is_err());
+    }
+
+    #[test]
+    fn start_levels_are_files_in_assets() {
+        let none = ProjectSettings::default();
+        assert_eq!((none.start_level(), none.editor_start_level()), (None, None));
+
+        let game = ProjectSettings::from_ron("(levels: (start_level: \"levels/Hall.level.ron\"))").unwrap();
+        let hall = crate::asset_root().join("levels/Hall.level.ron");
+        assert_eq!(game.start_level(), Some(hall.clone()));
+        assert_eq!(game.editor_start_level(), Some(hall), "the editor's is the game's without one");
+
+        let both = ProjectSettings {
+            levels: ProjectLevels { start_level: "levels/Hall.level.ron".into(), editor_start_level: " levels/Test.level.ron ".into() },
+            ..default()
+        };
+        assert_eq!(both.editor_start_level(), Some(crate::asset_root().join("levels/Test.level.ron")));
+    }
+
+    #[test]
+    fn saved_settings_read_back_the_same() {
+        let settings = ProjectSettings {
+            description: ProjectDescription { name: "Hall \"One\"".into() },
+            levels: ProjectLevels { start_level: "levels/Hall.level.ron".into(), editor_start_level: String::new() },
+            rendering: ProjectRendering { render_scale: 0.4 },
+            screen: ProjectScreen { window_mode: WindowMode::Fullscreen, ..default() },
+        };
+        let text = settings.to_ron();
+        assert!(text.starts_with("// "), "says what the file is");
+        assert!(!text.contains('\r'), "the same file on every system");
+        assert!(text.contains("start_level: \"levels/Hall.level.ron\""), "{text}");
+        assert_eq!(ProjectSettings::from_ron(&text).unwrap(), settings);
+
+        let dir = std::env::temp_dir().join(format!("ps2_engine_project_{}", std::process::id()));
+        let file = dir.join("game").join(PROJECT_FILE);
+        settings.save(&file).unwrap();
+        assert_eq!(ProjectSettings::load(&file), settings);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

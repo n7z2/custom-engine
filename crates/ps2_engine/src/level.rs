@@ -33,6 +33,7 @@ use crate::{
     demo::{checker_image, DemoFlicker, DemoOrbit},
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
+    project::ProjectSettings,
     render::{LightMobility, Ps2Environment, Ps2Material, Ps2PointLight},
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
@@ -795,6 +796,26 @@ pub struct CurrentLevel {
     pub saves: u32,
 }
 
+/// The level a game started on its own opens: `--level file` on its command
+/// line, else the project's start level ([`ProjectSettings::start_level`]);
+/// none if neither is given. Unreal: a map on the command line, else the
+/// project's Game Default Map.
+pub fn level_to_start(project: &ProjectSettings, args: &[String]) -> Option<PathBuf> {
+    let asked = args.iter().position(|a| a == "--level").and_then(|i| args.get(i + 1));
+    asked.map(PathBuf::from).or_else(|| project.start_level())
+}
+
+/// A game started on its own (`Ps2EnginePlugin` in [`EngineMode::Playing`])
+/// opens [`level_to_start`] at once, as Unreal's game engine opens its default
+/// map; without one the world stays empty, said in the log.
+pub(crate) fn open_start_level(project: Res<ProjectSettings>, mut levels: EventWriter<LevelCommand>) {
+    let args: Vec<String> = std::env::args().collect();
+    match level_to_start(&project, &args) {
+        Some(path) => drop(levels.write(LevelCommand::Load(path))),
+        None => warn!("No start level: choose one in Project Settings > Levels, or start with --level <file>"),
+    }
+}
+
 /// `assets/levels/<name>.level.ron`
 pub fn level_path(name: &str) -> PathBuf {
     asset_root()
@@ -1334,6 +1355,18 @@ fn handle_level_commands(world: &mut World) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_game_starts_in_the_level_asked_for_else_the_projects() {
+        let project = crate::project::ProjectSettings::from_ron("(levels: (start_level: \"levels/Hall.level.ron\"))").unwrap();
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let hall = crate::asset_root().join("levels/Hall.level.ron");
+        assert_eq!(super::level_to_start(&project, &args(&["game"])), Some(hall));
+        let other = super::level_to_start(&project, &args(&["game", "--level", "x/Other.level.ron"]));
+        assert_eq!(other, Some(std::path::PathBuf::from("x/Other.level.ron")), "the command line first");
+        let none = crate::project::ProjectSettings::default();
+        assert_eq!(super::level_to_start(&none, &args(&["game", "--level"])), None, "nothing set, nothing asked");
+    }
+
     use super::*;
     use crate::{demo::demo_level, render::screen_effect::ScreenEffect};
 

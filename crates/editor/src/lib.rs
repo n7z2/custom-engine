@@ -31,6 +31,7 @@ mod menu;
 mod number_field;
 mod object_picker;
 mod outliner;
+mod project_settings;
 mod property_menu;
 mod references;
 mod screenshot;
@@ -157,6 +158,7 @@ fn setup_editor(
     env: Res<Ps2Environment>,
     mut contexts: EguiContexts,
     mut levels: EventWriter<LevelCommand>,
+    project: Res<ps2_engine::project::ProjectSettings>,
 ) {
     // Window camera: clears the window; egui draws on top of it.
     commands.spawn((Name::new("Editor UI Camera"), Camera2d, EditorHidden));
@@ -186,11 +188,13 @@ fn setup_editor(
     let texture = contexts.add_image(target.screen.clone_weak());
     commands.insert_resource(ViewportTexture(texture));
 
-    // Open `--level <file>`, else the level from last session, else the first
+    // Open `--level <file>`, else the level from last session, else the
+    // project's editor start level (Project Settings > Levels), else the first
     // one in `assets/levels/`, else an empty one.
     let from_args = value_after("--level").map(std::path::PathBuf::from);
     let first = || ui::level_files().into_iter().next();
-    match from_args.or_else(ui::last_level).or_else(first) {
+    let from_project = || project.editor_start_level().filter(|path| path.exists());
+    match from_args.or_else(ui::last_level).or_else(from_project).or_else(first) {
         Some(path) => levels.write(LevelCommand::Load(path)),
         None => levels.write(LevelCommand::Replace(Level::empty("Untitled"))),
     };

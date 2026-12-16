@@ -5,6 +5,59 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 90, the Project Settings window (item 22 part 1)
+
+**Done** (engine, editor, Apartment)
+- Item 22 split into 4 parts in EDITOR.md section 10 (1 the window, name and
+  start level; 2 input actions and keys; 3 collision / rendering / sound
+  groups; 4 Preferences). Part 1 done.
+- Engine (`project.rs`): `project.ron` gets a `levels` section
+  (`start_level`, `editor_start_level`, paths in `assets/`; Unreal's Game
+  Default Map and Editor Startup Map); `ProjectSettings::start_level`,
+  `editor_start_level`, `to_ron`, `save` (LF line ends on every system).
+  `level::level_to_start(project, args)`: `--level` first, else the start
+  level; a game started with `Ps2EnginePlugin { start_mode: Playing }` opens
+  it by itself (Unreal's game engine opening its default map).
+- Editor: Edit > SETTINGS > Project Settings... opens a floating
+  **Project Settings** window (760 x 540; not in the Window menu, as in
+  Unreal): sections under GAME on the left, **Description** (Name) and
+  **Levels** (Start Level, Editor Start Level as level pickers), rows with
+  reset arrows; each change saved to `project.ron` at once. The editor opens
+  the project's editor start level when there's no last level; its title is
+  "Level - Game - Nostic Engine Editor". `--project-settings <section>`.
+  `own_names.rs` keeps Maps & Modes, Game Default Map, Editor Startup Map out.
+- Apartment: `project.ron` names its start level (written as the editor
+  writes it, so the old hand comments went: the `///` comments say the same);
+  `src/main.rs` takes its window title from the project and no longer names
+  a level. Test: the Apartment starts in its project's start level, and the
+  file is as the editor saves it.
+- Game code can't read project settings yet (no `ctx` / C++ function), so no
+  C++ change; reading them from game code comes when game code loads levels.
+- Later lines: Export / Import, a right-click menu on Project Settings' rows.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 212 + 2
+  (own_look) + 6 (own_names), ps2_engine 203, manual 14, test_level classes
+  56, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item22p1-*.png`): the Edit menu
+(SETTINGS, Project Settings...), the window at Levels (Start Level
+Apartment.level.ron with its reset arrow, Editor Start Level "Same as Start
+Level") and at Description (Name Apartment), the Start Level picker open (the
+two levels, Apartment chosen), the game (`--bin apartment --screenshot`)
+starting in the Apartment from `project.ron` (log: Loaded
+.../Apartment.level.ron).
+
+**Unverified**: by hand: typing a name, choosing a level and the file
+changing, clicking between sections, moving and docking the window; the
+windows' titles (the game's "Apartment", the editor's) since pictures show
+only the inside; the editor opening the editor start level with no last
+level (needs `.editor/last_level` gone).
+
+**Next**: item 22 part 2 (input actions and their keys in Project Settings;
+decide how project-level key mappings sit next to the game code's actions).
+
+---
+
 ## 2026-12-15: Session 89, the editor's flags and the README picture (item 21 part 5; item 21 done)
 
 **Done** (editor only)

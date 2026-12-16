@@ -1513,6 +1513,20 @@ fn cpp_object_fields_are_shown_and_given_the_objects_they_name() {
 }
 
 #[test]
+fn the_apartment_starts_in_its_project_start_level() {
+    use ps2_engine::project::ProjectSettings;
+    let project = ProjectSettings::load(&ProjectSettings::file());
+    assert_eq!(project.name(), "Apartment", "Project Settings > Description");
+    let start = ps2_engine::level::level_to_start(&project, &["apartment".to_owned()]).expect("a start level");
+    assert_eq!(start, level_path("Apartment"), "Project Settings > Levels");
+    assert!(Level::load(&start).is_ok(), "{} opens", start.display());
+    assert_eq!(project.editor_start_level(), Some(start), "the editor opens the same one first");
+    // As the editor's Project Settings window saves it: the file is unchanged.
+    let text = std::fs::read_to_string(ProjectSettings::file()).unwrap();
+    assert_eq!(text.replace("\r\n", "\n"), project.to_ron());
+}
+
+#[test]
 fn apartment_keypad_and_zones_name_objects_of_the_level() {
     let level = Level::load(&level_path("Apartment")).unwrap();
     let named = |class: &str, field: &str| -> Vec<String> {

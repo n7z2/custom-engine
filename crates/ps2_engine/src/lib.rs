@@ -94,6 +94,11 @@ impl Plugin for Ps2EnginePlugin {
             (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin, cctv::CctvPlugin, volume::VolumePlugin),
         ))
         .add_plugins((sound::SoundPlugin::default(), widget::WidgetPlugin));
+        // A game started on its own opens its start level (the editor opens
+        // its own: the last one, or the project's editor start level).
+        if self.start_mode == EngineMode::Playing {
+            app.add_systems(Startup, level::open_start_level);
+        }
     }
 }
 
