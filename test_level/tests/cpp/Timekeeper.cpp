@@ -9,14 +9,14 @@
 //   behind that "TracedPast";
 // - "Beat3" from a repeating one every 0.25 s, which cancels itself at its third
 //   call; "TooMany" if it's called again after that.
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class Timekeeper : public ps2::Actor {
+class Timekeeper : public nos::Actor {
 public:
     static constexpr bool ticks = false;
 
     void on_begin() override {
-        ps2::TimerHandle never = timers.after(0.1f, [this] { tags.add(self, "Cancelled"); });
+        nos::TimerHandle never = timers.after(0.1f, [this] { tags.add(self, "Cancelled"); });
         timers.cancel(never);
         if (!timers.is_active(never) && !timers.remaining(never)) tags.add(self, "CancelledAtOnce");
         if (!timers.every(0.0f, [this] { tags.add(self, "Cancelled"); })) tags.add(self, "EveryZeroRefused");
@@ -36,13 +36,13 @@ public:
     }
 
 private:
-    ps2::TimerHandle beat;
+    nos::TimerHandle beat;
     int beats = 0;
 
     void trace() {
         tags.add(self, "After");
-        ps2::Vec3 from = transform.location();
-        ps2::Vec3 to = from + ps2::Vec3(0.0f, 0.0f, -20.0f);
+        nos::Vec3 from = transform.location();
+        nos::Vec3 to = from + nos::Vec3(0.0f, 0.0f, -20.0f);
         auto first = physics.cast_ray(from, to);
         if (!first) return;
         tags.add(first->object, "Traced");
@@ -50,8 +50,8 @@ private:
     }
 };
 
-extern "C" const Ps2Class* const* timekeeper_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(Timekeeper)};
+extern "C" const NosClass* const* timekeeper_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(Timekeeper)};
     *count = 1;
     return list;
 }

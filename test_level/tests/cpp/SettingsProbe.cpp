@@ -7,24 +7,24 @@
 //   vsync, render scale 0.4);
 // - "Clamped" if a render scale of 0.05 is kept to 0.1, "Reset" if
 //   reset_to_defaults chooses the project's again.
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class SettingsProbe : public ps2::Actor {
+class SettingsProbe : public nos::Actor {
 public:
     static constexpr bool ticks = false;
 
     void on_begin() override {
-        if (settings.desktop_resolution() == ps2::UVec2(2560, 1440)) tags.add(self, "Desktop");
+        if (settings.desktop_resolution() == nos::UVec2(2560, 1440)) tags.add(self, "Desktop");
         auto sizes = settings.supported_resolutions();
-        if (sizes.size() == 3 && sizes.front() == ps2::UVec2(1280, 720)) tags.add(self, "Supported");
+        if (sizes.size() == 3 && sizes.front() == nos::UVec2(1280, 720)) tags.add(self, "Supported");
 
         settings.set_screen_resolution({1920, 1080});
-        settings.set_window_mode(ps2::WindowMode::Borderless);
+        settings.set_window_mode(nos::WindowMode::Borderless);
         settings.set_frame_rate_limit(60.0f);
         settings.set_vsync_enabled(false);
         settings.set_render_scale(0.4f);
-        if (settings.screen_resolution() == ps2::UVec2(1920, 1080) &&
-            settings.window_mode() == ps2::WindowMode::Borderless && settings.frame_rate_limit() == 60.0f &&
+        if (settings.screen_resolution() == nos::UVec2(1920, 1080) &&
+            settings.window_mode() == nos::WindowMode::Borderless && settings.frame_rate_limit() == 60.0f &&
             !settings.vsync_enabled() && settings.render_scale() == 0.4f) {
             tags.add(self, "Chosen");
         }
@@ -34,14 +34,14 @@ public:
         settings.set_render_scale(0.05f);
         if (settings.render_scale() == 0.1f) tags.add(self, "Clamped");
         settings.reset_to_defaults();
-        if (settings.window_mode() == ps2::WindowMode::Windowed && settings.render_scale() == 1.0f) {
+        if (settings.window_mode() == nos::WindowMode::Windowed && settings.render_scale() == 1.0f) {
             tags.add(self, "Reset");
         }
     }
 };
 
-extern "C" const Ps2Class* const* settings_probe_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(SettingsProbe)};
+extern "C" const NosClass* const* settings_probe_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(SettingsProbe)};
     *count = 1;
     return list;
 }

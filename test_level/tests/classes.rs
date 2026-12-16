@@ -2,7 +2,7 @@
 
 use bevy::{input::ButtonState, prelude::*};
 use test_level::GamePlugin;
-use ps2_engine::{
+use nos_engine::{
     level::{collect_level, replace_level},
     prelude::*,
     project::ProjectSettings,
@@ -41,7 +41,7 @@ fn hands() -> LevelObjectData {
 
 /// What the Hands widget says E does: "[E] Open", or "".
 fn prompt(app: &mut App) -> String {
-    use ps2_engine::widget::{ElementKind, WidgetElement};
+    use nos_engine::widget::{ElementKind, WidgetElement};
     let mut query = app.world_mut().query::<&WidgetElement>();
     let prompt = query.iter(app.world()).find(|e| e.0.name == "Prompt").expect("Hands makes its widget");
     match &prompt.0.kind {
@@ -186,7 +186,7 @@ fn things_tagged_pickup_are_carried_in_front_of_the_view() {
     // Heard from where it landed, not from the hands.
     let put_down: Vec<_> = app
         .world_mut()
-        .query::<&ps2_engine::sound::Voice>()
+        .query::<&nos_engine::sound::Voice>()
         .iter(app.world())
         .filter(|v| v.sound() == "Sounds/Doors/door_locked.wav")
         .map(|v| v.place())
@@ -268,7 +268,7 @@ fn door_doesnt_wait_for_other_moving_parts() {
     // (another door swinging into it would leave both waiting).
     let project = ProjectSettings::load(&ProjectSettings::file());
     let sweep = project.collision.trigger_filter("Door Sweep").expect("the Apartment's filter");
-    assert_eq!(ps2_engine::volume::CollisionKind::ALL.map(|k| sweep.counts(k)), [true, true, false]);
+    assert_eq!(nos_engine::volume::CollisionKind::ALL.map(|k| sweep.counts(k)), [true, true, false]);
 
     let mut app = app(&[floor(), player(Vec3::ZERO), hands(), door(&[])]);
     walk(&mut app, 0.6);
@@ -419,7 +419,7 @@ fn zone_adds_its_prefab_where_it_is_told() {
 fn apartment_doors_and_things_have_tags() {
     let level = Level::load(&level_path("Apartment")).unwrap();
     let tagged = |tag: &str| -> Vec<String> {
-        let has = |o: &&LevelObjectData| o.tags.iter().any(|t| ps2_engine::level::tag_matches(t, tag));
+        let has = |o: &&LevelObjectData| o.tags.iter().any(|t| nos_engine::level::tag_matches(t, tag));
         level.objects.iter().filter(has).map(|o| o.name.clone()).collect()
     };
     assert_eq!(tagged("Door"), ["Bedroom Door", "Storage Door"]);
@@ -441,15 +441,15 @@ fn apartment_event_zones_have_volumes() {
 }
 
 /// The element called `name` (made from code), and what it holds.
-fn element(app: &mut App, name: &str) -> Option<(Entity, ps2_engine::widget::Element)> {
-    use ps2_engine::widget::WidgetElement;
+fn element(app: &mut App, name: &str) -> Option<(Entity, nos_engine::widget::Element)> {
+    use nos_engine::widget::WidgetElement;
     let mut query = app.world_mut().query::<(Entity, &WidgetElement)>();
     query.iter(app.world()).find(|(_, e)| e.0.name == name).map(|(e, w)| (e, w.0.clone()))
 }
 
 /// What a text or text box made from code says; "" if there's none.
 fn text_of(app: &mut App, name: &str) -> String {
-    use ps2_engine::widget::ElementKind;
+    use nos_engine::widget::ElementKind;
     element(app, name)
         .map(|(_, e)| match e.kind {
             ElementKind::TextBox(look) => look.text.text,
@@ -460,21 +460,21 @@ fn text_of(app: &mut App, name: &str) -> String {
 
 /// The root an element made from code is in.
 fn root_of(app: &App, mut element: Entity) -> Entity {
-    while let Some(parent) = app.world().get::<ps2_engine::widget::ElementOf>(element) {
+    while let Some(parent) = app.world().get::<nos_engine::widget::ElementOf>(element) {
         element = parent.0;
     }
     element
 }
 
 /// What plays on an element: its blinks, fades and moves.
-fn animations_of(app: &App, element: Entity) -> Vec<ps2_engine::widget::Change> {
-    let playing = app.world().get::<ps2_engine::widget::ElementAnimations>(element);
+fn animations_of(app: &App, element: Entity) -> Vec<nos_engine::widget::Change> {
+    let playing = app.world().get::<nos_engine::widget::ElementAnimations>(element);
     playing.map(|a| a.changes().map(|(c, ..)| c.clone()).collect()).unwrap_or_default()
 }
 
 #[test]
 fn keypad_shows_the_code_and_unlocks_its_door() {
-    use ps2_engine::widget::{ElementKind, PanelRoot, WidgetEvent, WidgetPlugin, WidgetSays};
+    use nos_engine::widget::{ElementKind, PanelRoot, WidgetEvent, WidgetPlugin, WidgetSays};
     let mut app = game_app((GamePlugin, WidgetPlugin));
     app.world_mut().spawn(player_camera());
     let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Panel(default()))
@@ -527,7 +527,7 @@ fn keypad_shows_the_code_and_unlocks_its_door() {
 
 #[test]
 fn camcorder_shows_its_widget_and_runs_the_clock() {
-    use ps2_engine::widget::{Change, ElementKind, ScreenRoot, WidgetPlugin};
+    use nos_engine::widget::{Change, ElementKind, ScreenRoot, WidgetPlugin};
     let mut app = game_app((GamePlugin, WidgetPlugin));
     let camcorder = LevelObjectData::new("Camcorder", Transform::default(), ObjectKind::Empty)
         .with_actor(actor("Camcorder", &[("start", "\"23:59:58\""), ("label", "\"CAM 3\"")]));
@@ -554,7 +554,7 @@ fn camcorder_shows_its_widget_and_runs_the_clock() {
 
 #[test]
 fn notice_writes_itself_on_its_panel() {
-    use ps2_engine::widget::{Align, ElementKind, PanelRoot, WidgetPlugin};
+    use nos_engine::widget::{Align, ElementKind, PanelRoot, WidgetPlugin};
     let mut app = game_app((GamePlugin, WidgetPlugin));
     let fields = [("title", "\"NOTE\""), ("lines", r#"["Keep out.", "", "Please."]"#), ("signed_by", "\"- Me\"")];
     let settings = PlacedWidget { glow: false, ..default() };
@@ -575,7 +575,7 @@ fn notice_writes_itself_on_its_panel() {
     let elsewhere = LevelObjectData::new("Elsewhere", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Notice", &fields));
     spawn_object(app.world_mut(), &elsewhere);
     run(&mut app, 0.1);
-    let mut query = app.world_mut().query::<&ps2_engine::widget::WidgetElement>();
+    let mut query = app.world_mut().query::<&nos_engine::widget::WidgetElement>();
     assert_eq!(query.iter(app.world()).filter(|e| e.0.name == "Title").count(), 1);
     stop(&mut app);
     assert!(element(&mut app, "Title").is_none(), "gone on stop");
@@ -583,7 +583,7 @@ fn notice_writes_itself_on_its_panel() {
 
 #[test]
 fn cctv_overlay_gives_its_camera_the_tape_look_and_writing() {
-    use ps2_engine::{
+    use nos_engine::{
         cctv::{CctvPlugin, Lens, SecurityCamera},
         widget::{CameraRoot, Change, WidgetPlugin},
     };
@@ -637,7 +637,7 @@ fn cctv_overlay_gives_its_camera_the_tape_look_and_writing() {
 
 #[test]
 fn the_apartments_tape_look_has_the_settings_its_classes_set() {
-    use ps2_engine::render::screen_effect::read_settings;
+    use nos_engine::render::screen_effect::read_settings;
     let source = std::fs::read_to_string(asset_root().join("Shaders/VHS.wgsl")).unwrap();
     let settings = read_settings(&source).unwrap();
     let names: Vec<&str> = settings.settings.iter().map(|s| s.name.as_str()).collect();
@@ -650,10 +650,10 @@ fn the_apartments_tape_look_has_the_settings_its_classes_set() {
 
 #[test]
 fn the_apartments_shaders_compile_as_screen_effects() {
-    use ps2_engine::render::screen_effect::check_effect_shader;
+    use nos_engine::render::screen_effect::check_effect_shader;
     // Checked as the engine checks a shader before drawing it (and again on
     // each save in the editor): one that didn't pass wouldn't be drawn.
-    let app = ps2_engine::testing::screen_effect_app();
+    let app = nos_engine::testing::screen_effect_app();
     let mut checked = 0;
     for entry in std::fs::read_dir(asset_root().join("Shaders")).unwrap().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -671,7 +671,7 @@ fn the_apartments_shaders_compile_as_screen_effects() {
 
 #[test]
 fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
-    use ps2_engine::cctv::{CctvPlugin, Lens};
+    use nos_engine::cctv::{CctvPlugin, Lens};
     let level = Level::load(&level_path("Apartment")).unwrap();
     let camera = level.objects.iter().find(|o| o.name == "Storage Camera").expect("the Storage Camera");
     let ObjectKind::Camera(settings) = &camera.kind else { panic!("{:?}", camera.kind) };
@@ -683,7 +683,7 @@ fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
     assert!(!overlay.fields.contains_key("look"), "its writing only: the look isn't put on again from code");
 
     // On the camera and its lens (what a TV shows, in the editor too), and after play.
-    let mut app = game_app((GamePlugin, ps2_engine::widget::WidgetPlugin, CctvPlugin));
+    let mut app = game_app((GamePlugin, nos_engine::widget::WidgetPlugin, CctvPlugin));
     let camera = spawn_object(app.world_mut(), camera);
     app.update();
     app.update();
@@ -706,7 +706,7 @@ fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
 
 #[test]
 fn the_storage_room_has_its_own_post_process_volume() {
-    use ps2_engine::render::{
+    use nos_engine::render::{
         post_process_volume::{final_effects, PostProcessVolume},
         screen_effect::read_settings,
     };
@@ -793,48 +793,48 @@ fn stalker_freezes_when_turned_to_and_goes_on_after() {
 
 extern "C" {
     /// The test-only C++ class in tests/cpp/Nesting.cpp.
-    fn nesting_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn nesting_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Mover.cpp.
-    fn mover_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn mover_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Watcher.cpp.
-    fn watcher_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn watcher_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Timekeeper.cpp.
-    fn timekeeper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn timekeeper_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/SettingsProbe.cpp.
-    fn settings_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn settings_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Gatekeeper.cpp.
-    fn gatekeeper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn gatekeeper_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Hud.cpp.
-    fn hud_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn hud_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/PanelProbe.cpp.
-    fn panel_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn panel_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Controls.cpp.
-    fn controls_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn controls_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/InputProbe.cpp.
-    fn input_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn input_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/ActionProbe.cpp.
-    fn action_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn action_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Jumper.cpp.
-    fn jumper_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn jumper_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/LightProbe.cpp.
-    fn light_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn light_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/EffectProbe.cpp.
-    fn effect_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn effect_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/ArrayProbe.cpp.
-    fn array_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn array_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/ObjectProbe.cpp.
-    fn object_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn object_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/FieldInfoProbe.cpp.
-    fn field_info_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
-    /// `Ps2Field`'s size and where each member starts, as C++ lays it out.
+    fn field_info_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
+    /// `NosField`'s size and where each member starts, as C++ lays it out.
     fn field_info_probe_layout(out: *mut u32) -> u32;
     /// And in tests/cpp/CommentProbe.cpp, its tooltips from its header's comments.
-    fn comment_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn comment_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/SpawnProbe.cpp.
-    fn spawn_probe_test_classes(count: *mut u32) -> *const *const ps2_engine::actor::cpp::Ps2Class;
+    fn spawn_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
 }
 
-/// A C++ `ps2::Character` that walks to a place and back, with what it tagged
+/// A C++ `nos::Character` that walks to a place and back, with what it tagged
 /// itself (how each move ended).
 fn mover_moves(extra: &[LevelObjectData]) -> (Vec<String>, Vec3, f32) {
     let mut app = test_app_with(60.0, GamePlugin);
@@ -849,7 +849,7 @@ fn mover_moves(extra: &[LevelObjectData]) -> (Vec<String>, Vec3, f32) {
     let mover = LevelObjectData::new("Mover", Transform::IDENTITY, ObjectKind::Mannequin).with_actor(actor("Mover", &fields));
     let mover = spawn_object(app.world_mut(), &mover);
     run(&mut app, 6.0);
-    let tags = app.world().get::<ps2_engine::level::Tags>(mover).map(|t| t.0.clone()).unwrap_or_default();
+    let tags = app.world().get::<nos_engine::level::Tags>(mover).map(|t| t.0.clone()).unwrap_or_default();
     let player_speed = {
         let mut query = app.world_mut().query_filtered::<&Character, With<PlayerController>>();
         query.single(app.world()).unwrap().walk_speed
@@ -884,7 +884,7 @@ fn cpp_senses_say_what_is_drawn_and_in_sight() {
         .with_actor(actor("Watcher", &[("other", "\"Box\"")]));
     let watcher = spawn_object(app.world_mut(), &watcher);
     let tags = |app: &mut App| {
-        let mut tags = app.world().get::<ps2_engine::level::Tags>(watcher).map(|t| t.0.clone()).unwrap_or_default();
+        let mut tags = app.world().get::<nos_engine::level::Tags>(watcher).map(|t| t.0.clone()).unwrap_or_default();
         tags.sort();
         tags
     };
@@ -916,7 +916,7 @@ fn cpp_timers_call_back_and_rays_hit() {
     let near = spawn_object(app.world_mut(), &block("Near", -3.0));
     let far = spawn_object(app.world_mut(), &block("Far", -6.0));
     let tags = |app: &mut App, e: Entity| {
-        let mut tags = app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+        let mut tags = app.world().get::<nos_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
         tags.sort();
         tags
     };
@@ -953,7 +953,7 @@ fn cpp_volumes_from_code_tell_what_comes_and_goes() {
     let b = spawn_object(app.world_mut(), &block("B", "Thing.Small", away(2.0)));
     let plain = spawn_object(app.world_mut(), &block("Plain", "", Vec3::new(0.0, 1.0, 0.4)));
     let tags = |app: &App, e: Entity| {
-        let mut tags = app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+        let mut tags = app.world().get::<nos_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
         tags.sort();
         tags
     };
@@ -974,7 +974,7 @@ fn cpp_volumes_from_code_tell_what_comes_and_goes() {
 
     // Two at once, told one at a time (Count1, then Count2): it takes its
     // volume away, and both leave.
-    app.world_mut().get_mut::<ps2_engine::level::Tags>(keeper).unwrap().0.clear();
+    app.world_mut().get_mut::<nos_engine::level::Tags>(keeper).unwrap().0.clear();
     put(&mut app, a, Vec3::new(0.0, 1.0, -0.4));
     put(&mut app, b, Vec3::new(0.4, 1.0, 0.0));
     run(&mut app, 0.3);
@@ -988,7 +988,7 @@ fn cpp_volumes_from_code_tell_what_comes_and_goes() {
 
 #[test]
 fn cpp_widgets_are_made_changed_and_clicked_from_code() {
-    use ps2_engine::widget::{
+    use nos_engine::widget::{
         Align, Anchor, ElementKind, ElementOf, Length, Shadow, ScreenRoot, TextLook, WidgetElement, WidgetEvent,
         WidgetPlugin, WidgetSays,
     };
@@ -998,7 +998,7 @@ fn cpp_widgets_are_made_changed_and_clicked_from_code() {
     let hud = spawn_object(app.world_mut(), &hud);
     run(&mut app, 0.1);
     let tags = |app: &App| {
-        let mut tags = app.world().get::<ps2_engine::level::Tags>(hud).map(|t| t.0.clone()).unwrap_or_default();
+        let mut tags = app.world().get::<nos_engine::level::Tags>(hud).map(|t| t.0.clone()).unwrap_or_default();
         tags.sort();
         tags
     };
@@ -1056,7 +1056,7 @@ fn cpp_widgets_are_made_changed_and_clicked_from_code() {
 
 #[test]
 fn hands_press_a_panels_button_with_e() {
-    use ps2_engine::{
+    use nos_engine::{
         cctv::{CctvPlugin, Lens, SecurityCamera},
         widget::{CameraRoot, PanelRoot, ShownWidget, WidgetPanel, WidgetPart, WidgetPlugin},
     };
@@ -1075,7 +1075,7 @@ fn hands_press_a_panels_button_with_e() {
     let panel = spawn_object(app.world_mut(), &panel);
     run(&mut app, 0.3);
     let tags = |app: &App| {
-        let mut tags = app.world().get::<ps2_engine::level::Tags>(panel).map(|t| t.0.clone()).unwrap_or_default();
+        let mut tags = app.world().get::<nos_engine::level::Tags>(panel).map(|t| t.0.clone()).unwrap_or_default();
         tags.sort();
         tags
     };
@@ -1124,7 +1124,7 @@ fn hands_press_a_panels_button_with_e() {
 
 #[test]
 fn cpp_controls_looks_and_animations_from_code() {
-    use ps2_engine::widget::{
+    use nos_engine::widget::{
         Change, Ease, ElementAnimations, ElementKind, TextCommit, WidgetElement, WidgetEvent, WidgetPlugin, WidgetSays, WidgetValue,
     };
     let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
@@ -1133,7 +1133,7 @@ fn cpp_controls_looks_and_animations_from_code() {
     let controls = spawn_object(app.world_mut(), &data);
     app.update();
     let tags = |app: &App| {
-        let mut tags = app.world().get::<ps2_engine::level::Tags>(controls).map(|t| t.0.clone()).unwrap_or_default();
+        let mut tags = app.world().get::<nos_engine::level::Tags>(controls).map(|t| t.0.clone()).unwrap_or_default();
         tags.sort();
         tags
     };
@@ -1189,9 +1189,9 @@ fn cpp_controls_looks_and_animations_from_code() {
     stop(&mut app);
 }
 
-fn look_of(element: &ps2_engine::widget::Element) -> ps2_engine::widget::TextLook {
+fn look_of(element: &nos_engine::widget::Element) -> nos_engine::widget::TextLook {
     match &element.kind {
-        ps2_engine::widget::ElementKind::Text(look) => look.clone(),
+        nos_engine::widget::ElementKind::Text(look) => look.clone(),
         other => panic!("not text: {other:?}"),
     }
 }
@@ -1210,7 +1210,7 @@ fn cpp_groups_still_work_after_events_nest() {
     run(&mut app, 0.3);
     // A's on_tick removed B, B's on_end removed A, so A's on_end ran inside A's
     // on_tick; the rest of A's on_tick could still reach the engine.
-    let tags = app.world().get::<ps2_engine::level::Tags>(a).map(|t| t.0.clone()).unwrap_or_default();
+    let tags = app.world().get::<nos_engine::level::Tags>(a).map(|t| t.0.clone()).unwrap_or_default();
     assert_eq!(tags, ["StillLinked"]);
 }
 
@@ -1248,7 +1248,7 @@ fn apartment_plays() {
             object.transform = (&Transform::from_xyz(-0.2, 0.0, -3.0).with_rotation(facing)).into();
         }
     }
-    app.init_resource::<ps2_engine::bake::BakeCountdown>()
+    app.init_resource::<nos_engine::bake::BakeCountdown>()
         .init_resource::<CurrentLevel>();
     replace_level(app.world_mut(), &level);
     run(&mut app, 11.0); // models that can't load are given up on after 10 s
@@ -1288,7 +1288,7 @@ fn cpp_input_actions_follow_their_keys() {
     let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ActionProbe", &[]));
     let probe = spawn_object(app.world_mut(), &probe);
     let tags = |app: &App| {
-        let mut tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+        let mut tags = app.world().get::<nos_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
         tags.sort();
         tags
     };
@@ -1329,7 +1329,7 @@ fn cpp_characters_jump_turn_and_move_the_view_back() {
     }
     assert!((highest[0] - 1.2).abs() < 0.15, "jumped its jump height: {}", highest[0]);
     assert!(highest[1] < 0.05, "stop_jumping took it back: {}", highest[1]);
-    let mut query = app.world_mut().query::<(&Name, &ps2_engine::level::Tags)>();
+    let mut query = app.world_mut().query::<(&Name, &nos_engine::level::Tags)>();
     let up = query.iter(app.world()).find(|(n, _)| n.as_str() == "Up").unwrap().1 .0.clone();
     assert_eq!(up, ["Orients", "FacesLook", "LooksAhead", "Arm", "PitchLimits"]);
     let mut query = app.world_mut().query::<&PlayerController>();
@@ -1412,7 +1412,7 @@ fn the_player_walks_runs_jumps_and_switches_view_with_its_actions() {
 #[test]
 fn the_player_looks_with_the_mouse_through_its_action() {
     use bevy::input::mouse::MouseMotion;
-    use ps2_engine::player::{set_input_mode, InputMode};
+    use nos_engine::player::{set_input_mode, InputMode};
     let mut app = app(&[floor(), player(Vec3::ZERO)]);
     let player = {
         let mut query = app.world_mut().query_filtered::<Entity, With<PlayerController>>();
@@ -1476,7 +1476,7 @@ fn flashlight() -> LevelObjectData {
 /// after it (14 a second), from the eyes in third person too; gone on Stop.
 #[test]
 fn the_flashlight_switches_with_f_and_follows_the_view() {
-    use ps2_engine::render::LightHidden;
+    use nos_engine::render::LightHidden;
     // A wall 1.5 m behind where the player will look, to pull the view in.
     let look = Quat::from_rotation_y(1.0);
     let wall = Transform::from_translation(look * Vec3::Z * 1.5 + Vec3::Y * 1.5).with_rotation(look);
@@ -1486,7 +1486,7 @@ fn the_flashlight_switches_with_f_and_follows_the_view() {
         query.single(app.world()).unwrap()
     };
     let beam = |app: &mut App| {
-        let mut query = app.world_mut().query_filtered::<(Entity, &Ps2SpotLight, &GlobalTransform), With<LevelObject>>();
+        let mut query = app.world_mut().query_filtered::<(Entity, &NosSpotLight, &GlobalTransform), With<LevelObject>>();
         query.iter(app.world()).map(|(e, l, t)| (e, l.clone(), t.compute_transform())).next()
     };
     let shining = |app: &mut App| {
@@ -1494,7 +1494,7 @@ fn the_flashlight_switches_with_f_and_follows_the_view() {
         app.world().get::<LightHidden>(light).is_none()
     };
     let (_, light, _) = beam(&mut app).expect("its object is the light");
-    let old = Ps2SpotLight::default();
+    let old = NosSpotLight::default();
     assert_eq!((light.color, light.intensity, light.range, light.angle), (old.color, old.intensity, old.range, old.angle));
     assert!(!shining(&mut app), "off as play starts");
     tap(&mut app, KeyCode::KeyF);
@@ -1546,13 +1546,13 @@ fn cpp_lights_are_added_set_and_read_back() {
     thing.name = "Box".into();
     spawn_object(app.world_mut(), &thing);
     run(&mut app, 0.1);
-    let tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+    let tags = app.world().get::<nos_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
     assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight"]);
 }
 
 #[test]
 fn cpp_spawns_objects_and_plays_sounds_with_settings() {
-    use ps2_engine::sound::{Attenuation, FalloffCurve, SoundPlace, SoundShape, SoundSource, Voice};
+    use nos_engine::sound::{Attenuation, FalloffCurve, SoundPlace, SoundShape, SoundSource, Voice};
     let mut app = test_app_with(60.0, GamePlugin);
     app.add_cpp_game(spawn_probe_test_classes);
     // The prefab as Details sets it: a path in the Apartment's assets/.
@@ -1560,13 +1560,13 @@ fn cpp_spawns_objects_and_plays_sounds_with_settings() {
     let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("SpawnProbe", &fields));
     let probe = spawn_object(app.world_mut(), &probe);
     app.update();
-    let tags = |app: &App, e: Entity| app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+    let tags = |app: &App, e: Entity| app.world().get::<nos_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
     assert_eq!(tags(&app, probe), ["Spawned", "Refused", "Plain", "NoPrefab", "Played", "Silent"]);
 
     // The prefab's two objects, its middle at (4, 0, -2) turned a quarter left.
     let from_prefab: Vec<(Entity, String, Vec3)> = app
         .world_mut()
-        .query::<(Entity, &Name, &ps2_engine::level::Tags, &Transform)>()
+        .query::<(Entity, &Name, &nos_engine::level::Tags, &Transform)>()
         .iter(app.world())
         .filter(|(_, _, tags, _)| tags.0.iter().any(|t| t == "FromPrefab"))
         .map(|(e, name, _, at)| (e, name.to_string(), at.translation))
@@ -1620,7 +1620,7 @@ fn cpp_spawns_objects_and_plays_sounds_with_settings() {
 
 #[test]
 fn cpp_screen_effect_vectors_are_set_and_read_back() {
-    use ps2_engine::cctv::{CctvPlugin, SecurityCamera};
+    use nos_engine::cctv::{CctvPlugin, SecurityCamera};
     let mut app = test_app_with(60.0, (GamePlugin, CctvPlugin));
     app.add_cpp_game(effect_probe_test_classes);
     let fields = [("shader", "\"Shaders/Vignette.wgsl\"")];
@@ -1628,7 +1628,7 @@ fn cpp_screen_effect_vectors_are_set_and_read_back() {
         .with_actor(actor("EffectProbe", &fields));
     let camera = spawn_object(app.world_mut(), &camera);
     run(&mut app, 0.1);
-    let tags = app.world().get::<ps2_engine::level::Tags>(camera).map(|t| t.0.clone()).unwrap_or_default();
+    let tags = app.world().get::<nos_engine::level::Tags>(camera).map(|t| t.0.clone()).unwrap_or_default();
     assert_eq!(tags, ["Set", "ReadBack", "Unset", "NotOn"]);
     let effects = app.world().get::<ScreenEffects>(camera).expect("put on from C++");
     let vignette = effects.get("Shaders/Vignette.wgsl").unwrap();
@@ -1637,7 +1637,7 @@ fn cpp_screen_effect_vectors_are_set_and_read_back() {
 
 #[test]
 fn cpp_array_fields_are_shown_saved_and_given_to_the_class() {
-    use ps2_engine::actor::FieldKind;
+    use nos_engine::actor::FieldKind;
     // A value as the level file writes it.
     let value = |text: &str| {
         let mut data = ActorData::new("");
@@ -1657,7 +1657,7 @@ fn cpp_array_fields_are_shown_saved_and_given_to_the_class() {
     assert_eq!(defaults[3], ("switches", value("[true]")));
 
     // As the level gives them: the class gets each element, in order.
-    let tags_of = |app: &App, e: Entity| app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+    let tags_of = |app: &App, e: Entity| app.world().get::<nos_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
     let fields = [("delays", "[1, 0.5, 0.25]"), ("codes", "[7, 3]"), ("switches", "[false, true]"), ("names", r#"["Hall", ""]"#)];
     let given = LevelObjectData::new("Given", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ArrayProbe", &fields));
     let plain = LevelObjectData::new("Plain", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ArrayProbe", &[]));
@@ -1669,7 +1669,7 @@ fn cpp_array_fields_are_shown_saved_and_given_to_the_class() {
 
 #[test]
 fn cpp_object_fields_are_shown_and_given_the_objects_they_name() {
-    use ps2_engine::actor::FieldKind;
+    use nos_engine::actor::FieldKind;
     let mut app = test_app_with(60.0, GamePlugin);
     app.add_cpp_game(object_probe_test_classes);
     // The editor knows which fields name an object, and of which class.
@@ -1692,7 +1692,7 @@ fn cpp_object_fields_are_shown_and_given_the_objects_they_name() {
     assert_eq!(registry.0["EventZone"].objects.get("target").map(String::as_str), Some(""));
 
     // As the level gives them, by name: the class gets the objects.
-    let tags_of = |app: &App, e: Entity| app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+    let tags_of = |app: &App, e: Entity| app.world().get::<nos_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
     let fields = [("target", r#""Lamp""#), ("door", r#""Door""#), ("others", r#"["Probe", "", "Gone", "Lamp"]"#)];
     let given = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("ObjectProbe", &fields));
     // A door field given something that isn't a Door: none.
@@ -1712,7 +1712,7 @@ fn cpp_object_fields_are_shown_and_given_the_objects_they_name() {
 fn the_apartment_starts_in_its_project_start_level() {
     let project = ProjectSettings::load(&ProjectSettings::file());
     assert_eq!(project.name(), "Apartment", "Project Settings > Description");
-    let start = ps2_engine::level::level_to_start(&project, &["apartment".to_owned()]).expect("a start level");
+    let start = nos_engine::level::level_to_start(&project, &["apartment".to_owned()]).expect("a start level");
     assert_eq!(start, level_path("Apartment"), "Project Settings > Levels");
     assert!(Level::load(&start).is_ok(), "{} opens", start.display());
     assert_eq!(project.editor_start_level(), Some(start), "the editor opens the same one first");
@@ -1741,7 +1741,7 @@ fn apartment_keypad_and_zones_name_objects_of_the_level() {
 
 #[test]
 fn the_prompt_and_e_follow_the_key_bound_to_use() {
-    use ps2_engine::input_actions::InputActions;
+    use nos_engine::input_actions::InputActions;
     let mut app = app(&[floor(), player(Vec3::ZERO), hands(), door(&[])]);
     assert_eq!(prompt(&mut app), "[E] Open");
     // Rebound while playing, as an options menu would.
@@ -1761,7 +1761,7 @@ fn the_prompt_and_e_follow_the_key_bound_to_use() {
 /// classes': without the file, W walks nowhere and E opens nothing.
 #[test]
 fn the_apartments_keys_come_from_its_project() {
-    use ps2_engine::input_actions::{InputActions, InputKey};
+    use nos_engine::input_actions::{InputActions, InputKey};
     let project = ProjectSettings::load(&ProjectSettings::file());
     let contexts: Vec<_> = project.input.contexts.iter().map(|c| (c.name.as_str(), c.on_at_start)).collect();
     assert_eq!(
@@ -1930,7 +1930,7 @@ fn apartment_widgets_are_made_from_code() {
 fn settings_file(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("test_level_settings_{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    dir.join(ps2_engine::settings::USER_SETTINGS_FILE)
+    dir.join(nos_engine::settings::USER_SETTINGS_FILE)
 }
 
 /// A 2560 x 1440 monitor that can also be switched to 1280 x 720 and 1920 x 1080.
@@ -1951,7 +1951,7 @@ fn monitor() -> impl Bundle {
 
 #[test]
 fn cpp_settings_are_chosen_applied_and_saved() {
-    use ps2_engine::settings::{ScreenSettings, UserSettings};
+    use nos_engine::settings::{ScreenSettings, UserSettings};
     let file = settings_file("probe");
     let mut app = test_app_with(60.0, GamePlugin);
     app.add_cpp_game(settings_probe_test_classes);
@@ -1961,7 +1961,7 @@ fn cpp_settings_are_chosen_applied_and_saved() {
     let probe = spawn_object(app.world_mut(), &probe);
     run(&mut app, 0.1);
 
-    let mut tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+    let mut tags = app.world().get::<nos_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
     tags.sort();
     assert_eq!(tags, ["Chosen", "Clamped", "Desktop", "Reset", "Saved", "Supported"]);
     let wanted = ScreenSettings {
@@ -1981,7 +1981,7 @@ fn cpp_settings_are_chosen_applied_and_saved() {
 
 #[test]
 fn apartment_screen_options_change_the_players_settings() {
-    use ps2_engine::settings::{ScreenSettings, UserSettings};
+    use nos_engine::settings::{ScreenSettings, UserSettings};
     let file = settings_file("options");
     let mut app = game_app(GamePlugin);
     app.insert_resource(UserSettings::new(ScreenSettings::default(), Some(file.clone())));
@@ -2037,7 +2037,7 @@ fn cpp_input_modes_share_the_mouse_and_keys() {
     let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("InputProbe", &[]));
     let probe = spawn_object(app.world_mut(), &probe);
     let tags = |app: &App| {
-        let mut tags = app.world().get::<ps2_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+        let mut tags = app.world().get::<nos_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
         tags.sort();
         tags
     };
@@ -2090,7 +2090,7 @@ fn cpp_input_modes_share_the_mouse_and_keys() {
 #[test]
 fn apartment_options_menu_changes_the_players_settings() {
     use bevy::window::PrimaryWindow;
-    use ps2_engine::{
+    use nos_engine::{
         player::{InputMode, PlayerInput},
         settings::{ScreenSettings, UserSettings},
         widget::{ElementKind, TextCommit, WidgetEvent, WidgetPlugin, WidgetSays, WidgetValue},
@@ -2205,7 +2205,7 @@ fn the_players_esc_frees_the_mouse_and_a_click_takes_it_back() {
 #[test]
 fn apartment_options_menu_rebinds_keys() {
     use bevy::window::PrimaryWindow;
-    use ps2_engine::widget::{WidgetEvent, WidgetPlugin, WidgetSays};
+    use nos_engine::widget::{WidgetEvent, WidgetPlugin, WidgetSays};
     let mut app = game_app((GamePlugin, WidgetPlugin));
     app.world_mut().spawn(monitor());
     app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -2303,8 +2303,8 @@ fn apartment_options_menu_rebinds_any_key_and_the_mouse() {
         ui::ComputedNode,
         window::PrimaryWindow,
     };
-    use ps2_engine::{
-        render::Ps2ScreenCamera,
+    use nos_engine::{
+        render::NosScreenCamera,
         widget::{PictureCursor, WidgetEvent, WidgetPart, WidgetPlugin, WidgetPointer, WidgetSays},
     };
     let mut app = game_app((GamePlugin, WidgetPlugin));
@@ -2314,7 +2314,7 @@ fn apartment_options_menu_rebinds_any_key_and_the_mouse() {
     let size = Extent3d { width: 1280, height: 720, depth_or_array_layers: 1 };
     let picture = Image::new_fill(size, TextureDimension::D2, &[0; 4], TextureFormat::Bgra8UnormSrgb, RenderAssetUsages::default());
     let picture = app.world_mut().resource_mut::<Assets<Image>>().add(picture);
-    let screen = app.world_mut().spawn((Ps2ScreenCamera, Camera { target: RenderTarget::Image(picture.into()), order: 5, ..default() })).id();
+    let screen = app.world_mut().spawn((NosScreenCamera, Camera { target: RenderTarget::Image(picture.into()), order: 5, ..default() })).id();
     spawn_object(app.world_mut(), &floor());
     spawn_object(app.world_mut(), &player(Vec3::ZERO));
     let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
@@ -2382,24 +2382,24 @@ fn apartment_options_menu_rebinds_any_key_and_the_mouse() {
 
 #[test]
 fn cpp_field_info_reaches_details_as_cpp_says_it() {
-    use ps2_engine::actor::cpp::Ps2Field;
+    use nos_engine::actor::cpp::NosField;
     use std::mem::{offset_of, size_of};
-    // Ps2Field is laid out alike on both sides.
+    // NosField is laid out alike on both sides.
     let mut layout = [0_u32; 16];
     let count = unsafe { field_info_probe_layout(layout.as_mut_ptr()) } as usize;
     let rust = [
-        size_of::<Ps2Field>(),
-        offset_of!(Ps2Field, name),
-        offset_of!(Ps2Field, kind),
-        offset_of!(Ps2Field, object_class),
-        offset_of!(Ps2Field, tooltip),
-        offset_of!(Ps2Field, units),
-        offset_of!(Ps2Field, asset),
-        offset_of!(Ps2Field, flags),
-        offset_of!(Ps2Field, clamp_min),
-        offset_of!(Ps2Field, clamp_max),
-        offset_of!(Ps2Field, edit_condition),
-        offset_of!(Ps2Field, display_name),
+        size_of::<NosField>(),
+        offset_of!(NosField, name),
+        offset_of!(NosField, kind),
+        offset_of!(NosField, object_class),
+        offset_of!(NosField, tooltip),
+        offset_of!(NosField, units),
+        offset_of!(NosField, asset),
+        offset_of!(NosField, flags),
+        offset_of!(NosField, clamp_min),
+        offset_of!(NosField, clamp_max),
+        offset_of!(NosField, edit_condition),
+        offset_of!(NosField, display_name),
     ]
     .map(|n| n as u32);
     assert_eq!(&layout[..count], rust.as_slice());

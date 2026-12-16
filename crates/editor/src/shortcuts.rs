@@ -19,7 +19,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::{input_actions::key_code, prelude::DrawMode};
+use nos_engine::{input_actions::key_code, prelude::DrawMode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -88,7 +88,7 @@ impl Chord {
     pub fn text(self) -> String {
         let key = match SIGNS.iter().find(|(k, _)| *k == self.key) {
             Some((_, sign)) => (*sign).to_owned(),
-            None => ps2_engine::input_actions::InputKey::Key(self.key).name(),
+            None => nos_engine::input_actions::InputKey::Key(self.key).name(),
         };
         let mut text = String::new();
         for (held, name) in [(self.ctrl, "Ctrl+"), (self.alt, "Alt+"), (self.shift, "Shift+")] {

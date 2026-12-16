@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use bevy::{ecs::system::InMut, prelude::*};
 use bevy_egui::egui;
-use ps2_engine::{level::object_data, prelude::*};
+use nos_engine::{level::object_data, prelude::*};
 
 use crate::{
     content::{after_move, file_name, join, parent},
@@ -787,7 +787,7 @@ pub fn add_objects(world: &mut World, mut objects: Vec<LevelObjectData>, group: 
         added.push(spawn_object(world, object));
         if object.static_geometry {
             // New geometry has no baked light yet.
-            world.resource_mut::<ps2_engine::bake::BakeCountdown>().0 = Some(3);
+            world.resource_mut::<nos_engine::bake::BakeCountdown>().0 = Some(3);
         }
     }
     // The first one last, as the main one.
@@ -808,7 +808,7 @@ pub fn duplicate(world: &mut World, entities: &[Entity]) {
         (data.hidden_in_editor, data.locked) = (false, false);
         copies.push(spawn_object(world, &data));
         if data.static_geometry {
-            world.resource_mut::<ps2_engine::bake::BakeCountdown>().0 = Some(3);
+            world.resource_mut::<nos_engine::bake::BakeCountdown>().0 = Some(3);
         }
     }
     if !copies.is_empty() {
@@ -930,7 +930,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<EditorState>();
         world.init_resource::<LevelFolders>();
-        world.init_resource::<ps2_engine::bake::BakeCountdown>();
+        world.init_resource::<nos_engine::bake::BakeCountdown>();
         world
     }
 

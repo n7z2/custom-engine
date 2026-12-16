@@ -12,7 +12,7 @@
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use bevy_egui::egui;
-use ps2_engine::{prelude::*, project::ProjectSettings};
+use nos_engine::{prelude::*, project::ProjectSettings};
 
 use crate::{
     history::EditorHistory,

@@ -9,20 +9,20 @@
 //   "Clicked<n>".
 #include <string>
 
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class PanelProbe : public ps2::Actor {
+class PanelProbe : public nos::Actor {
 public:
     static constexpr bool ticks = false;
     std::string camera;
 
-    static void fields(ps2::Fields<PanelProbe>& f) { f.add("camera", &PanelProbe::camera); }
+    static void fields(nos::Fields<PanelProbe>& f) { f.add("camera", &PanelProbe::camera); }
 
     void on_begin() override {
-        ps2::Entity root = widgets.create_on_panel(self);
-        ps2::Entity press = widgets.add(root, ps2::WidgetType::Button, "Press");
-        widgets.set_anchor(press, ps2::Anchor::Stretch);
-        ps2::Entity words = widgets.add(press, ps2::WidgetType::Text, "PressWords");
+        nos::Entity root = widgets.create_on_panel(self);
+        nos::Entity press = widgets.add(root, nos::WidgetType::Button, "Press");
+        widgets.set_anchor(press, nos::Anchor::Stretch);
+        nos::Entity words = widgets.add(press, nos::WidgetType::Text, "PressWords");
         widgets.set_text(words, "PRESS");
         if (root && press && words) tags.add(self, "OnPanel");
         widgets.on_clicked(press, [this] {
@@ -30,9 +30,9 @@ public:
             tags.add(self, "Clicked" + std::to_string(clicks));
         });
 
-        ps2::Entity cam = world.find(camera);
-        ps2::Entity over = widgets.create_on_camera(cam);
-        ps2::Entity rec = widgets.add(over, ps2::WidgetType::Text, "Rec");
+        nos::Entity cam = world.find(camera);
+        nos::Entity over = widgets.create_on_camera(cam);
+        nos::Entity rec = widgets.add(over, nos::WidgetType::Text, "Rec");
         widgets.set_text(rec, "REC");
         if (over && rec) tags.add(self, "OnCamera");
         if (!widgets.create_on_camera(self)) tags.add(self, "PanelIsNoCamera");
@@ -43,8 +43,8 @@ private:
     int clicks = 0;
 };
 
-extern "C" const Ps2Class* const* panel_probe_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(PanelProbe)};
+extern "C" const NosClass* const* panel_probe_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(PanelProbe)};
     *count = 1;
     return list;
 }

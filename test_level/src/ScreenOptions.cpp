@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace {
-const ps2::Colour bone{0.95f, 0.95f, 0.9f};
+const nos::Colour bone{0.95f, 0.95f, 0.9f};
 }
 
 void ScreenOptions::on_begin() {
@@ -46,8 +46,8 @@ void ScreenOptions::on_tick(float) {
         return;
     }
     if (input.is_down("Alt") && input.just_pressed("Enter")) {
-        bool windowed = settings.window_mode() == ps2::WindowMode::Windowed;
-        settings.set_window_mode(windowed ? ps2::WindowMode::Borderless : ps2::WindowMode::Windowed);
+        bool windowed = settings.window_mode() == nos::WindowMode::Windowed;
+        settings.set_window_mode(windowed ? nos::WindowMode::Borderless : nos::WindowMode::Windowed);
         settings.apply();
         log.info(windowed ? "Borderless full screen" : "In a window");
     }
@@ -55,60 +55,60 @@ void ScreenOptions::on_tick(float) {
     if (input.action_started("NextWindowSize")) next_window_size();
 }
 
-ps2::Entity ScreenOptions::add_text(ps2::Entity parent, const std::string& text, float size) {
-    ps2::Entity words = widgets.add(parent, ps2::WidgetType::Text, text);
+nos::Entity ScreenOptions::add_text(nos::Entity parent, const std::string& text, float size) {
+    nos::Entity words = widgets.add(parent, nos::WidgetType::Text, text);
     widgets.set_text(words, text);
     widgets.set_font(words, "", size);
     widgets.set_colour(words, bone);
     return words;
 }
 
-ps2::Entity ScreenOptions::add_row(ps2::Entity column, const std::string& label) {
-    ps2::Entity row = widgets.add(column, ps2::WidgetType::Row, label + " Row");
+nos::Entity ScreenOptions::add_row(nos::Entity column, const std::string& label) {
+    nos::Entity row = widgets.add(column, nos::WidgetType::Row, label + " Row");
     widgets.set_gap(row, 8.0f, 0.0f);
-    widgets.set_alignment(row, ps2::Align::Fill, ps2::Align::Start);
-    ps2::Entity name = add_text(row, label);
+    widgets.set_alignment(row, nos::Align::Fill, nos::Align::Start);
+    nos::Entity name = add_text(row, label);
     widgets.set_size(name, 124.0f, 0.0f);
-    widgets.set_alignment(name, ps2::Align::Start, ps2::Align::Centre);
+    widgets.set_alignment(name, nos::Align::Start, nos::Align::Centre);
     return row;
 }
 
 void ScreenOptions::make_menu() {
     // Dark panels at the left, over everything else on the screen: the
     // options, and CONTROLS beside them, their tops in line.
-    ps2::Entity root = widgets.create_on_screen(10);
-    ps2::Entity panels = widgets.add(root, ps2::WidgetType::Row, "Panels");
-    widgets.set_anchor(panels, ps2::Anchor::Left);
+    nos::Entity root = widgets.create_on_screen(10);
+    nos::Entity panels = widgets.add(root, nos::WidgetType::Row, "Panels");
+    widgets.set_anchor(panels, nos::Anchor::Left);
     widgets.set_position(panels, 24.0f, 0.0f);
     widgets.set_gap(panels, 12.0f, 0.0f);
-    menu = widgets.add(panels, ps2::WidgetType::Box, "Options");
-    widgets.set_alignment(menu, ps2::Align::Start, ps2::Align::Start);
+    menu = widgets.add(panels, nos::WidgetType::Box, "Options");
+    widgets.set_alignment(menu, nos::Align::Start, nos::Align::Start);
     widgets.set_size(menu, 292.0f, 0.0f);
     widgets.set_padding(menu, 12.0f, 12.0f, 12.0f, 12.0f);
     widgets.set_colour(menu, {0.05f, 0.05f, 0.07f, 0.9f});
     widgets.set_edge(menu, 1.0f, bone);
     widgets.set_visible(menu, false);
-    ps2::Entity column = widgets.add(menu, ps2::WidgetType::Column, "Lines");
+    nos::Entity column = widgets.add(menu, nos::WidgetType::Column, "Lines");
     widgets.set_gap(column, 0.0f, 10.0f);
-    widgets.set_alignment(column, ps2::Align::Fill, ps2::Align::Start);
+    widgets.set_alignment(column, nos::Align::Fill, nos::Align::Start);
     add_text(column, "OPTIONS", 20.0f);
 
-    full_screen = widgets.add(add_row(column, "FULL SCREEN"), ps2::WidgetType::CheckBox, "FullScreen");
-    widgets.set_alignment(full_screen, ps2::Align::Start, ps2::Align::Centre);
+    full_screen = widgets.add(add_row(column, "FULL SCREEN"), nos::WidgetType::CheckBox, "FullScreen");
+    widgets.set_alignment(full_screen, nos::Align::Start, nos::Align::Centre);
     widgets.on_check_changed(full_screen, [this](bool on) {
-        settings.set_window_mode(on ? ps2::WindowMode::Borderless : ps2::WindowMode::Windowed);
+        settings.set_window_mode(on ? nos::WindowMode::Borderless : nos::WindowMode::Windowed);
         settings.apply();
     });
 
-    vsync = widgets.add(add_row(column, "VSYNC"), ps2::WidgetType::CheckBox, "Vsync");
-    widgets.set_alignment(vsync, ps2::Align::Start, ps2::Align::Centre);
+    vsync = widgets.add(add_row(column, "VSYNC"), nos::WidgetType::CheckBox, "Vsync");
+    widgets.set_alignment(vsync, nos::Align::Start, nos::Align::Centre);
     widgets.on_check_changed(vsync, [this](bool on) {
         settings.set_vsync_enabled(on);
         settings.apply();
     });
 
-    render_scale = widgets.add(add_row(column, "RENDER SCALE"), ps2::WidgetType::Slider, "RenderScale");
-    widgets.set_alignment(render_scale, ps2::Align::Start, ps2::Align::Centre);
+    render_scale = widgets.add(add_row(column, "RENDER SCALE"), nos::WidgetType::Slider, "RenderScale");
+    widgets.set_alignment(render_scale, nos::Align::Start, nos::Align::Centre);
     widgets.set_range(render_scale, 0.25f, 1.0f, 0.05f);
     widgets.set_colour(render_scale, {0.8f, 0.2f, 0.15f});
     widgets.on_value_changed(render_scale, [this](float scale) {
@@ -116,28 +116,28 @@ void ScreenOptions::make_menu() {
         settings.apply();
     });
 
-    fps_limit = widgets.add(add_row(column, "FPS LIMIT"), ps2::WidgetType::TextBox, "FpsLimit");
-    widgets.set_alignment(fps_limit, ps2::Align::Start, ps2::Align::Centre);
+    fps_limit = widgets.add(add_row(column, "FPS LIMIT"), nos::WidgetType::TextBox, "FpsLimit");
+    widgets.set_alignment(fps_limit, nos::Align::Start, nos::Align::Centre);
     widgets.set_padding(fps_limit, 4.0f, 2.0f, 4.0f, 2.0f);
     widgets.set_hint(fps_limit, "NO LIMIT");
     widgets.set_max_length(fps_limit, 3);
-    widgets.on_text_committed(fps_limit, [this](const std::string& typed, ps2::TextCommit how) {
+    widgets.on_text_committed(fps_limit, [this](const std::string& typed, nos::TextCommit how) {
         // Escape leaves the limit as it was.
-        if (how == ps2::TextCommit::Escape) show_settings();
+        if (how == nos::TextCommit::Escape) show_settings();
         else use_fps_limit(typed);
     });
 
     // The monitor's window sizes, in a list that scrolls.
     add_text(column, "WINDOW SIZE");
-    ps2::Entity sizes = widgets.add(column, ps2::WidgetType::ScrollBox, "WindowSizes");
+    nos::Entity sizes = widgets.add(column, nos::WidgetType::ScrollBox, "WindowSizes");
     widgets.set_gap(sizes, 0.0f, 4.0f);
-    widgets.set_alignment(sizes, ps2::Align::Fill, ps2::Align::Start);
+    widgets.set_alignment(sizes, nos::Align::Fill, nos::Align::Start);
     widgets.set_size(sizes, 0.0f, 64.0f);
-    for (ps2::UVec2 size : window_sizes()) {
+    for (nos::UVec2 size : window_sizes()) {
         std::string name = std::to_string(size.x) + " X " + std::to_string(size.y);
-        ps2::Entity button = widgets.add(sizes, ps2::WidgetType::Button, "Size " + name);
+        nos::Entity button = widgets.add(sizes, nos::WidgetType::Button, "Size " + name);
         // A line of the list, lit under the mouse.
-        widgets.set_alignment(button, ps2::Align::Fill, ps2::Align::Start);
+        widgets.set_alignment(button, nos::Align::Fill, nos::Align::Start);
         widgets.set_padding(button, 4.0f, 0.0f, 4.0f, 0.0f);
         widgets.set_button_colours(button, {0.0f, 0.0f, 0.0f, 0.0f}, {0.3f, 0.3f, 0.32f}, {0.15f, 0.15f, 0.17f});
         widgets.set_edge(button, 0.0f, bone);
@@ -145,8 +145,8 @@ void ScreenOptions::make_menu() {
         widgets.on_clicked(button, [this, size] { use_window_size(size); });
     }
 
-    ps2::Entity back = widgets.add(column, ps2::WidgetType::Button, "Back");
-    widgets.set_alignment(back, ps2::Align::End, ps2::Align::Start);
+    nos::Entity back = widgets.add(column, nos::WidgetType::Button, "Back");
+    widgets.set_alignment(back, nos::Align::End, nos::Align::Start);
     widgets.set_padding(back, 10.0f, 3.0f, 10.0f, 3.0f);
     add_text(back, "BACK");
     widgets.on_clicked(back, [this] { close_menu(); });
@@ -154,18 +154,18 @@ void ScreenOptions::make_menu() {
     make_controls(panels);
 }
 
-void ScreenOptions::make_controls(ps2::Entity panels) {
+void ScreenOptions::make_controls(nos::Entity panels) {
     // A panel like the menu's, just right of it.
-    controls_panel = widgets.add(panels, ps2::WidgetType::Box, "Controls");
-    widgets.set_alignment(controls_panel, ps2::Align::Start, ps2::Align::Start);
+    controls_panel = widgets.add(panels, nos::WidgetType::Box, "Controls");
+    widgets.set_alignment(controls_panel, nos::Align::Start, nos::Align::Start);
     widgets.set_size(controls_panel, 292.0f, 0.0f);
     widgets.set_padding(controls_panel, 12.0f, 12.0f, 12.0f, 12.0f);
     widgets.set_colour(controls_panel, {0.05f, 0.05f, 0.07f, 0.9f});
     widgets.set_edge(controls_panel, 1.0f, bone);
     widgets.set_visible(controls_panel, false);
-    ps2::Entity column = widgets.add(controls_panel, ps2::WidgetType::Column, "Control Lines");
+    nos::Entity column = widgets.add(controls_panel, nos::WidgetType::Column, "Control Lines");
     widgets.set_gap(column, 0.0f, 6.0f);
-    widgets.set_alignment(column, ps2::Align::Fill, ps2::Align::Start);
+    widgets.set_alignment(column, nos::Align::Fill, nos::Align::Start);
     add_text(column, "CONTROLS", 20.0f);
 
     // "NAME:Context:Action[:x y z]", separated by commas.
@@ -180,7 +180,7 @@ void ScreenOptions::make_controls(ps2::Entity panels) {
             parts.push_back(first == std::string::npos ? "" : part.substr(first, last - first + 1));
         }
         if (parts.size() < 3 || parts[0].empty()) continue;
-        Control control{parts[0], parts[1], parts[2], ps2::Vec3(1.0f, 0.0f, 0.0f), ps2::Entity(), ps2::Entity(), ""};
+        Control control{parts[0], parts[1], parts[2], nos::Vec3(1.0f, 0.0f, 0.0f), nos::Entity(), nos::Entity(), ""};
         if (parts.size() > 3) {
             std::istringstream value(parts[3]);
             value >> control.value.x >> control.value.y >> control.value.z;
@@ -189,12 +189,12 @@ void ScreenOptions::make_controls(ps2::Entity panels) {
     }
     for (size_t i = 0; i < control_list.size(); i++) {
         Control& control = control_list[i];
-        ps2::Entity row = add_row(column, control.name);
-        ps2::Entity button = widgets.add(row, ps2::WidgetType::Button, "Rebind " + control.name);
+        nos::Entity row = add_row(column, control.name);
+        nos::Entity button = widgets.add(row, nos::WidgetType::Button, "Rebind " + control.name);
         widgets.set_size(button, 132.0f, 0.0f);
         widgets.set_padding(button, 6.0f, 1.0f, 6.0f, 1.0f);
-        widgets.set_alignment(button, ps2::Align::Start, ps2::Align::Centre);
-        control.key_text = widgets.add(button, ps2::WidgetType::Text, "Key " + control.name);
+        widgets.set_alignment(button, nos::Align::Start, nos::Align::Centre);
+        control.key_text = widgets.add(button, nos::WidgetType::Text, "Key " + control.name);
         widgets.set_font(control.key_text, "", 16.0f);
         widgets.set_colour(control.key_text, bone);
         int index = static_cast<int>(i);
@@ -202,7 +202,7 @@ void ScreenOptions::make_controls(ps2::Entity panels) {
         widgets.on_clicked(button, [this, index] { listen(index); });
     }
     for (const char* line : {"CLICK ONE, THEN PRESS A KEY.", "MOUSE: CLICK OUTSIDE THE MENU.", "ESC OR A CLICK ON IT CANCELS."}) {
-        ps2::Entity hint = add_text(column, line, 12.0f);
+        nos::Entity hint = add_text(column, line, 12.0f);
         widgets.set_colour(hint, {0.6f, 0.6f, 0.6f});
     }
 }
@@ -210,7 +210,7 @@ void ScreenOptions::make_controls(ps2::Entity panels) {
 std::vector<std::string> ScreenOptions::keys_of(const Control& control) {
     std::vector<std::string> keys;
     for (const std::string& key : input.keys_for_action(control.action)) {
-        std::optional<ps2::Vec3> value = input.binding_value(control.context, control.action, key);
+        std::optional<nos::Vec3> value = input.binding_value(control.context, control.action, key);
         if (value && (*value - control.value).length() < 0.001f) keys.push_back(key);
     }
     return keys;
@@ -281,7 +281,7 @@ void ScreenOptions::open_menu() {
     widgets.set_visible(menu, true);
     widgets.set_visible(controls_panel, true);
     // The mouse for the menu, the keys for nothing else (Unreal: SetInputMode UI only).
-    input.set_mode(ps2::InputMode::Widgets);
+    input.set_mode(nos::InputMode::Widgets);
     input.set_mouse_cursor_visible(true);
 }
 
@@ -291,11 +291,11 @@ void ScreenOptions::close_menu() {
     widgets.set_visible(menu, false);
     widgets.set_visible(controls_panel, false);
     input.set_mouse_cursor_visible(false);
-    input.set_mode(ps2::InputMode::Game);
+    input.set_mode(nos::InputMode::Game);
 }
 
 void ScreenOptions::show_settings() {
-    widgets.set_checked(full_screen, settings.window_mode() != ps2::WindowMode::Windowed);
+    widgets.set_checked(full_screen, settings.window_mode() != nos::WindowMode::Windowed);
     widgets.set_checked(vsync, settings.vsync_enabled());
     widgets.set_value(render_scale, settings.render_scale());
     float limit = settings.frame_rate_limit();
@@ -312,19 +312,19 @@ void ScreenOptions::use_fps_limit(const std::string& typed) {
     show_settings();
 }
 
-std::vector<ps2::UVec2> ScreenOptions::window_sizes() {
-    ps2::UVec2 desktop = settings.desktop_resolution();
-    std::vector<ps2::UVec2> sizes;
-    for (ps2::UVec2 size : settings.supported_resolutions()) {
+std::vector<nos::UVec2> ScreenOptions::window_sizes() {
+    nos::UVec2 desktop = settings.desktop_resolution();
+    std::vector<nos::UVec2> sizes;
+    for (nos::UVec2 size : settings.supported_resolutions()) {
         if (size.x < desktop.x && size.y < desktop.y) sizes.push_back(size);
     }
     if (sizes.empty()) sizes = {{1280, 720}, {1600, 900}, {1920, 1080}};
     return sizes;
 }
 
-void ScreenOptions::use_window_size(ps2::UVec2 size) {
+void ScreenOptions::use_window_size(nos::UVec2 size) {
     settings.set_screen_resolution(size);
-    settings.set_window_mode(ps2::WindowMode::Windowed);
+    settings.set_window_mode(nos::WindowMode::Windowed);
     settings.apply();
     widgets.set_checked(full_screen, false);
     log.info("Window " + std::to_string(size.x) + " x " + std::to_string(size.y));
@@ -349,10 +349,10 @@ void ScreenOptions::next_render_scale() {
 }
 
 void ScreenOptions::next_window_size() {
-    std::vector<ps2::UVec2> sizes = window_sizes();
-    ps2::UVec2 now = settings.screen_resolution();
-    ps2::UVec2 next = sizes.front();
-    for (ps2::UVec2 size : sizes) {
+    std::vector<nos::UVec2> sizes = window_sizes();
+    nos::UVec2 now = settings.screen_resolution();
+    nos::UVec2 next = sizes.front();
+    for (nos::UVec2 size : sizes) {
         if (size.x * size.y > now.x * now.y) {
             next = size;
             break;

@@ -5,8 +5,8 @@ Rust, like a game module in Unreal. Same functions, same names as the Rust ones
 in the [manual](../manual/README.md).
 
 ## 1. Foundation
-- [x] C interface: class tables (`Ps2Class`) and the engine's functions (`Ps2Api`)
-- [x] `ps2/actor.hpp`: `ps2::Actor`, `ps2::Pawn`, `ps2::Character` with the engine as members grouped by system (rule 16; first a `ps2::Context`), fields shown in Details
+- [x] C interface: class tables (`NosClass`) and the engine's functions (`NosApi`)
+- [x] `nos/actor.hpp`: `nos::Actor`, `nos::Pawn`, `nos::Character` with the engine as members grouped by system (rule 16; first a `nos::Context`), fields shown in Details
 - [x] C++ exceptions caught and logged, not crashing the editor
 - [x] The test level's classes (Door, EventZone, RoomSwitch, Stalker) rewritten in C++
 ## 2. Every function in C++
@@ -16,11 +16,11 @@ couldn't (each `ActorContext` group's functions against `actor.hpp`):
 (generic; C++ gets a named function per job, as `movement.max_walk_speed_of`).
 Sound groups' volumes from game code are new in both languages:
 [SOUND.md](SOUND.md) 1.
-- [x] `world.spawn(ps2::LevelObjectData)` (an Empty with a class and its fields,
-      `ps2::ActorData`; nothing for an unknown class, in Rust too) and
-      `sound.play_with(ps2::SoundSource, ps2::SoundPlace)` in C++, C API 31;
+- [x] `world.spawn(nos::LevelObjectData)` (an Empty with a class and its fields,
+      `nos::ActorData`; nothing for an unknown class, in Rust too) and
+      `sound.play_with(nos::SoundSource, nos::SoundPlace)` in C++, C API 31;
       `tests/cpp_parity.rs` guards rule 11 (each Rust group function has a C++
-      method of its name; `Ps2Api` the same in `cpp.rs` and `engine.h`); the
+      method of its name; `NosApi` the same in `cpp.rs` and `engine.h`); the
       Apartment's Hands play the put-down sound where the thing lands (prefabs
       from code: roadmap item 24)
 - [x] ~~`set_vhs`~~ not needed: the engine's VHS look was removed (roadmap item 20

@@ -33,7 +33,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
       `set_progress`, `set_anchor`, `set_position`, `set_size`, `set_alignment`,
       `set_padding`, `set_gap`, `set_columns`, `set_font`, `set_shadow`, and
       `on_clicked(button, function)` (`UButton::OnClicked`), in Rust, the C API
-      (`PS2_API_VERSION` 13, a new class event `on_clicked`) and C++, in the manual,
+      (`NOS_API_VERSION` 13, a new class event `on_clicked`) and C++, in the manual,
       tested through the C++ path. Element types: canvas, row, column, overlay, grid,
       scroll box, text, image, box, button, progress bar, spacer. Text, visibility and
       a bar's value change in place; anything else builds the root's nodes again.
@@ -44,7 +44,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
       roots, World Settings' screen widgets and `widgets.show` draw into a picture of
       their own the size of the window (game) or viewport (editor), on top of the 3D
       picture; the mouse in that picture's pixels. Built as the **screen**
-      (`Ps2RenderTarget::screen`, drawn by a `Ps2ScreenCamera`): the window's or
+      (`NosRenderTarget::screen`, drawn by a `NosScreenCamera`): the window's or
       viewport's real pixels whatever the render scale, the 3D picture stretched
       over it sharp, the widgets drawn on top; the game's window and the editor's
       viewport show it, and F12 / `--screenshot` save it, widgets included. The
@@ -62,7 +62,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
       engine's own "E presses a placed widget" is gone (rule 13): a general pointer
       for panels, `widgets.aim_pointer(start, end, ignore)`, `press_pointer`,
       `release_pointer` (Unreal `UWidgetInteractionComponent`, `PressPointerKey`,
-      `ReleasePointerKey`), in Rust, the C API (`PS2_API_VERSION` 14) and C++; the
+      `ReleasePointerKey`), in Rust, the C API (`NOS_API_VERSION` 14) and C++; the
       Apartment's `Hands` aims it where the player looks and E presses it (the
       keypad works through it). Used for the keypad and CCTV in part 4.
 - [x] **Part 4: the rest of the looks and controls, and the Apartment in C++**, in two
@@ -82,8 +82,8 @@ old system (files, designer) stays until the Apartment no longer needs it.
         `SetRenderTranslation`), `play_blink`, `play_fade`, `play_move` with an
         `Ease`, `stop_animations`, `is_animating` (Unreal widget animations,
         `PlayAnimation`, `StopAllAnimations`, `IsAnyAnimationPlaying`). In Rust, the C API
-        (`PS2_API_VERSION` 15, a class event `on_changed`) and C++ (`ps2::Ease`,
-        `ps2::Vec2`). `on_text_committed` says how (`TextCommit::Enter`,
+        (`NOS_API_VERSION` 15, a class event `on_changed`) and C++ (`nos::Ease`,
+        `nos::Vec2`). `on_text_committed` says how (`TextCommit::Enter`,
         `FocusLost`, `Escape`, Unreal `ETextCommit`); while a text box is typed in
         the game reads no keys (`input`, the player), as Slate gives a focused text
         box the keys. A hidden Panel (it or what it's on `Visibility::Hidden`) is no
@@ -111,7 +111,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
           `input.is_mouse_cursor_visible` (Unreal `APlayerController::SetInputMode`
           with `FInputModeGameOnly` / `GameAndUI` / `UIOnly`, `bShowMouseCursor`) and
           `input.release_held_keys` (Unreal `FlushPressedKeys`), in Rust, C
-          (`PS2_API_VERSION` 16, `PS2_INPUT_MODE_*`) and C++. `Game` is what play
+          (`NOS_API_VERSION` 16, `NOS_INPUT_MODE_*`) and C++. `Game` is what play
           was: the mouse taken, Esc frees it, a click takes it back; the other two
           free it for widgets and no click takes it; `Widgets` keeps every key from
           the game (input group, the player, the flashlight). A change of mode, and
@@ -131,7 +131,7 @@ old system (files, designer) stays until the Apartment no longer needs it.
       named animations of widget files (`WidgetPlayer`), `Widget::load` / `save`,
       the `Widget` element (a widget file inside another), the Content Browser's
       Widget asset type and New Widget, `--widget`, and `on_event("Clicked <name>")`
-      from a placed file's controls; `PS2_API_VERSION` 17. Older level and prefab
+      from a placed file's controls; `NOS_API_VERSION` 17. Older level and prefab
       files with `screen_widgets`, a Panel's `path` or a camera's `widget` still
       load, those skipped.
 
@@ -217,7 +217,7 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
       changed ones saved), kept in the level (`SecurityCamera::effects`), on its
       picture in the editor and while playing (code changes them until Stop); a
       Shader asset kind (`.wgsl`) for the Content Browser and class fields
-      (`AssetKind::Shader`, `PS2_API_VERSION` 28). The Storage Camera's tape look
+      (`AssetKind::Shader`, `NOS_API_VERSION` 28). The Storage Camera's tape look
       is now its own Post Process Material, so the editor's CCTV TV shows it.
 - [x] **Part 3: Post Process Volume.** (done 2026-12-15) A box placed in the
       level (Add > Effects > Post Process Volume) whose Post Process Materials
@@ -257,7 +257,7 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
       logs wgpu's uncaptured errors instead of panicking.
 - [x] **Part 5: vector settings.** (done 2026-12-15) `vec2` to `vec4` settings set
       from code (`screen.set_effect_vector` / `effect_vector`, Unreal
-      `SetVectorParameterValue` / `GetVectorParameterValue`, `PS2_API_VERSION` 29)
+      `SetVectorParameterValue` / `GetVectorParameterValue`, `NOS_API_VERSION` 29)
       and Details (X / Y / Z / W boxes); a `vec3` / `vec4` marked `// colour`
       (`// colour = 1, 0.8, 0.6`) is a colour, a swatch with the colour picker,
       written as a picker shows it (sRGB) and given to the shader linear. Saved
@@ -267,7 +267,7 @@ Each part builds, passes the tests and leaves the Apartment and editor working.
 - [x] **Part 6: the engine's VHS look removed.** (done 2026-12-15) `render/vhs.rs`
       and `vhs.wgsl`, cameras' `vhs` setting (a level that still has one loads,
       the setting skipped), `screen.set_vhs` and Details' VHS section. It was
-      never in the C API, so `PS2_API_VERSION` stays 29.
+      never in the C API, so `NOS_API_VERSION` stays 29.
 - [x] A shader file in `assets/` (`.wgsl`) with named settings, run over a camera's
       picture (Unreal: post-process material) (item 20 part 1)
 - [x] Put one on the player's view, on a placed camera, or on everything inside a box

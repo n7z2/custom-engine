@@ -10,7 +10,7 @@
 //! (`project_settings`).
 
 use bevy_egui::egui;
-use ps2_engine::project::{clamp_group_volume, ProjectSound, ProjectSoundGroup};
+use nos_engine::project::{clamp_group_volume, ProjectSound, ProjectSoundGroup};
 
 use crate::{
     asset_picker::{dropdown_button, dropdown_menu, open_if_asked, MISSING},

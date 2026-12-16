@@ -8,7 +8,7 @@ use bevy::{
 };
 use bevy_egui::EguiContexts;
 use bevy::input::InputSystem;
-use ps2_engine::{
+use nos_engine::{
     player::{is_mouse_captured, release_held_keys, set_mouse_captured, LookDelta, PlayerKeysSet},
     prelude::*,
     widget::{text_box_has_keys, WidgetSet},
@@ -243,7 +243,7 @@ mod tests {
             render_resource::{Extent3d, TextureDimension, TextureFormat},
         },
     };
-    use ps2_engine::{
+    use nos_engine::{
         testing::test_app_with,
         widget::{Element, ElementKind, ShownWidget, TextBoxLook, Widget, WidgetFocus, WidgetPart, WidgetPlugin},
     };
@@ -327,7 +327,7 @@ mod tests {
             input::mouse::MouseButtonInput,
             window::{CursorGrabMode, PrimaryWindow},
         };
-        use ps2_engine::input_actions::InputActions;
+        use nos_engine::input_actions::InputActions;
         let mut app = test_app_with(60.0, (WidgetPlugin, play_in_editor_keys));
         app.init_resource::<EditorState>();
         let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
@@ -359,7 +359,7 @@ mod tests {
         app.update();
         assert!(!grabbed(&app), "freed");
         assert!(!seen(&app, "Help"));
-        assert_eq!(app.world().resource::<ps2_engine::player::PlayerInput>().mode, ps2_engine::player::InputMode::Game);
+        assert_eq!(app.world().resource::<nos_engine::player::PlayerInput>().mode, nos_engine::player::InputMode::Game);
         send_key(&mut app, KeyCode::F1, ButtonState::Released);
         send_key(&mut app, KeyCode::ShiftLeft, ButtonState::Released);
         app.update();

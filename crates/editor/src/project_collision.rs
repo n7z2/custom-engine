@@ -11,7 +11,7 @@
 //! (`project_settings`).
 
 use bevy_egui::egui;
-use ps2_engine::{
+use nos_engine::{
     project::ProjectCollision,
     volume::{CollisionKind, TriggerFilter},
 };

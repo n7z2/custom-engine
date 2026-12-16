@@ -3,11 +3,11 @@
 #include <cstdio>
 
 namespace {
-const ps2::Colour bone{0.95f, 0.95f, 0.9f};
+const nos::Colour bone{0.95f, 0.95f, 0.9f};
 }
 
 void CctvOverlay::on_begin() {
-    ps2::Entity root = widgets.create_on_camera(self);
+    nos::Entity root = widgets.create_on_camera(self);
     if (!root) {
         log.warning("CctvOverlay: put it on a Security Camera");
         return;
@@ -17,25 +17,25 @@ void CctvOverlay::on_begin() {
         screen.set_effect_value(self, look, "colour", colour);
     }
 
-    ps2::Entity name = add_text(root, "Label", label);
-    widgets.set_anchor(name, ps2::Anchor::TopLeft);
+    nos::Entity name = add_text(root, "Label", label);
+    widgets.set_anchor(name, nos::Anchor::TopLeft);
     widgets.set_position(name, 22.0f, 22.0f);
 
     // The red dot blinks while recording.
-    ps2::Entity rec = widgets.add(root, ps2::WidgetType::Row, "Rec");
-    widgets.set_anchor(rec, ps2::Anchor::TopRight);
+    nos::Entity rec = widgets.add(root, nos::WidgetType::Row, "Rec");
+    widgets.set_anchor(rec, nos::Anchor::TopRight);
     widgets.set_position(rec, -22.0f, 22.0f);
     widgets.set_gap(rec, 8.0f, 0.0f);
-    ps2::Entity dot = widgets.add(rec, ps2::WidgetType::Box, "RecDot");
+    nos::Entity dot = widgets.add(rec, nos::WidgetType::Box, "RecDot");
     widgets.set_size(dot, 18.0f, 18.0f);
-    widgets.set_alignment(dot, ps2::Align::Start, ps2::Align::Centre);
+    widgets.set_alignment(dot, nos::Align::Start, nos::Align::Centre);
     widgets.set_colour(dot, {0.9f, 0.08f, 0.05f});
     widgets.set_corners(dot, 9.0f);
     widgets.play_blink(dot, 1.0f, 0.6f);
     add_text(rec, "RecText", "REC");
 
-    ps2::Entity time = widgets.add(root, ps2::WidgetType::Column, "Time");
-    widgets.set_anchor(time, ps2::Anchor::BottomLeft);
+    nos::Entity time = widgets.add(root, nos::WidgetType::Column, "Time");
+    widgets.set_anchor(time, nos::Anchor::BottomLeft);
     widgets.set_position(time, 22.0f, -22.0f);
     widgets.set_gap(time, 0.0f, 4.0f);
     int h = 0, m = 0, s = 0;
@@ -56,8 +56,8 @@ void CctvOverlay::on_begin() {
     add_warning(root);
 }
 
-ps2::Entity CctvOverlay::add_text(ps2::Entity parent, const std::string& name, const std::string& words) {
-    ps2::Entity line = widgets.add(parent, ps2::WidgetType::Text, name);
+nos::Entity CctvOverlay::add_text(nos::Entity parent, const std::string& name, const std::string& words) {
+    nos::Entity line = widgets.add(parent, nos::WidgetType::Text, name);
     widgets.set_text(line, words);
     widgets.set_font(line, "", 26.0f);
     widgets.set_colour(line, bone);
@@ -65,14 +65,14 @@ ps2::Entity CctvOverlay::add_text(ps2::Entity parent, const std::string& name, c
     return line;
 }
 
-void CctvOverlay::add_warning(ps2::Entity root) {
-    ps2::Entity warning = widgets.add(root, ps2::WidgetType::Box, "Warning");
-    widgets.set_anchor(warning, ps2::Anchor::BottomRight);
+void CctvOverlay::add_warning(nos::Entity root) {
+    nos::Entity warning = widgets.add(root, nos::WidgetType::Box, "Warning");
+    widgets.set_anchor(warning, nos::Anchor::BottomRight);
     widgets.set_position(warning, -14.4f, -14.4f);
     widgets.set_padding(warning, 7.2f, 2.4f, 7.2f, 2.4f);
     widgets.set_colour(warning, {0.6f, 0.0f, 0.0f, 0.85f});
     widgets.set_corners(warning, 2.4f);
-    ps2::Entity words = widgets.add(warning, ps2::WidgetType::Text, "WarningText");
+    nos::Entity words = widgets.add(warning, nos::WidgetType::Text, "WarningText");
     widgets.set_font(words, "", 28.8f);
     widgets.set_colour(words, {1.0f, 0.95f, 0.9f});
     widgets.set_text(words, text);

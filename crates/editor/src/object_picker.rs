@@ -11,7 +11,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::EngineMode;
+use nos_engine::EngineMode;
 
 use crate::{
     asset_picker::{dropdown_button, dropdown_menu, found_by, item_count, open_if_asked, search_box, MISSING},

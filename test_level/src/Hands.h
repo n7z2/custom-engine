@@ -1,5 +1,5 @@
 #pragma once
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
 /// The player's hands: what E does with what the player looks at, chosen by its
 /// tags. Put it on an object of its own (the Apartment's "Hands", an Empty
@@ -22,7 +22,7 @@
 /// set_collision_enabled, widgets.create_on_screen / add / set_text,
 /// widgets.aim_pointer / press_pointer / release_pointer): the engine has no E
 /// of its own.
-class Hands : public ps2::Actor {
+class Hands : public nos::Actor {
 public:
     /// How far away things can be used.
     float reach = 2.5f;
@@ -41,15 +41,15 @@ public:
     /// Played where a thing is put down.
     std::string put_down_sound;
 
-    static void fields(ps2::Fields<Hands>& f) {
-        f.add("reach", &Hands::reach).units(ps2::Unit::Metres).clamp_min(0);
-        f.add("prompt_size", &Hands::prompt_size).units(ps2::Unit::Pixels).clamp_min(1);
-        f.add("crosshair_size", &Hands::crosshair_size).units(ps2::Unit::Pixels).clamp_min(0);
-        f.add("hold_distance", &Hands::hold_distance).units(ps2::Unit::Metres);
-        f.add("hold_below", &Hands::hold_below).units(ps2::Unit::Metres);
-        f.add("put_down_lift", &Hands::put_down_lift).units(ps2::Unit::Metres);
-        f.add("pick_up_sound", &Hands::pick_up_sound).asset(ps2::AssetKind::Sound);
-        f.add("put_down_sound", &Hands::put_down_sound).asset(ps2::AssetKind::Sound);
+    static void fields(nos::Fields<Hands>& f) {
+        f.add("reach", &Hands::reach).units(nos::Unit::Metres).clamp_min(0);
+        f.add("prompt_size", &Hands::prompt_size).units(nos::Unit::Pixels).clamp_min(1);
+        f.add("crosshair_size", &Hands::crosshair_size).units(nos::Unit::Pixels).clamp_min(0);
+        f.add("hold_distance", &Hands::hold_distance).units(nos::Unit::Metres);
+        f.add("hold_below", &Hands::hold_below).units(nos::Unit::Metres);
+        f.add("put_down_lift", &Hands::put_down_lift).units(nos::Unit::Metres);
+        f.add("pick_up_sound", &Hands::pick_up_sound).asset(nos::AssetKind::Sound);
+        f.add("put_down_sound", &Hands::put_down_sound).asset(nos::AssetKind::Sound);
     }
 
     void on_begin() override;
@@ -57,33 +57,33 @@ public:
 
 private:
     /// The text element saying what E does, and what it says.
-    ps2::Entity prompt_text;
+    nos::Entity prompt_text;
     std::string shown;
     /// What's carried and how it lay before: its turn, the box it fills from its
     /// origin, and where it would go down now.
-    ps2::Entity held;
-    ps2::Quat rest_rotation;
-    ps2::Vec3 rest_middle;
-    ps2::Vec3 rest_half_size;
-    ps2::Vec3 put_down_at;
+    nos::Entity held;
+    nos::Quat rest_rotation;
+    nos::Vec3 rest_middle;
+    nos::Vec3 rest_half_size;
+    nos::Vec3 put_down_at;
 
     /// Use is down on a panel's widgets.
     bool pressing = false;
 
     /// The line the player looks along, as far as they reach.
-    void view_line(ps2::Vec3& start, ps2::Vec3& end);
+    void view_line(nos::Vec3& start, nos::Vec3& end);
     /// What the player looks at, within reach.
-    std::optional<ps2::Hit> look_at();
+    std::optional<nos::Hit> look_at();
     /// Aims the widget pointer at a panel looked at and presses it with E;
     /// whether it's on one.
     bool use_panels();
     /// What E would do now, "" for nothing.
-    std::string prompt_for(const std::optional<ps2::Hit>& hit);
+    std::string prompt_for(const std::optional<nos::Hit>& hit);
     /// The crosshair and the prompt, over the player's view.
     void make_widget();
     void show_prompt(const std::string& prompt);
-    void pick_up(ps2::Entity thing);
+    void pick_up(nos::Entity thing);
     /// Room for what's held, standing on what was hit: sets put_down_at.
-    bool room_on(const ps2::Hit& on);
+    bool room_on(const nos::Hit& on);
     void put_down();
 };

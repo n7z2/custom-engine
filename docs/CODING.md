@@ -10,14 +10,14 @@ so a class you write shows up in the editor after a rebuild.
 
 | Unreal | Here |
 |---|---|
-| `AActor` | a class deriving from `ps2::Actor` (Rust: a struct with `impl Actor`) |
-| `APawn` | `ps2::Pawn` (Rust `Pawn`): something that can be told to move (`movement`, `jump`, `yaw`, `pitch`; running is `movement.set_max_walk_speed`) |
-| `ACharacter` | `ps2::Character` (Rust `Character`): a pawn with a capsule that walks, jumps, climbs steps and pushes props |
+| `AActor` | a class deriving from `nos::Actor` (Rust: a struct with `impl Actor`) |
+| `APawn` | `nos::Pawn` (Rust `Pawn`): something that can be told to move (`movement`, `jump`, `yaw`, `pitch`; running is `movement.set_max_walk_speed`) |
+| `ACharacter` | `nos::Character` (Rust `Character`): a pawn with a capsule that walks, jumps, climbs steps and pushes props |
 | `APlayerController` + camera, spring arm | `PlayerController`: marks the player's pawn, holds the camera on its arm (`camera.set_arm_length`) and its pitch limits (`camera.set_view_pitch_limits`); its keys and mouse look are the game's input actions (the Apartment's `PlayerCharacter`: `"MouseXY"` to `motion.add_yaw_input` / `add_pitch_input`) |
 | `UActorComponent` | a Bevy `Component` |
-| `class AStalker : public ACharacter` | `class Stalker : public ps2::Character` (Rust: `#[require(Character)]`) |
+| `class AStalker : public ACharacter` | `class Stalker : public nos::Character` (Rust: `#[require(Character)]`) |
 | `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct, with `#[derive(ClassFields)]`) |
-| UnrealHeaderTool reading the comment above a `UPROPERTY` as its tooltip | the engine's header tool (`ps2_header_tool`, run by the game's `build.rs`) reading the `///` comment above a C++ field; `#[derive(ClassFields)]` in Rust |
+| UnrealHeaderTool reading the comment above a `UPROPERTY` as its tooltip | the engine's header tool (`nos_header_tool`, run by the game's `build.rs`) reading the `///` comment above a C++ field; `#[derive(ClassFields)]` in Rust |
 | `BeginPlay`, `Tick(DeltaSeconds)`, `EndPlay` | `on_begin()`, `on_tick(dt)`, `on_end()` |
 | `GetActorLocation()`, `ActorHasTag()`, `GetWorld()->...` | the class's members, grouped by system: `transform.location()`, `tags.has(e, "Door")`, `world.find("Door")` (Rust: `ctx.transform().location()`) |
 | Interact interface, "press E" widget | the game's own: a class (on an object of its own next to the Player) using `camera.view_point()`, `physics.cast_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |
@@ -44,29 +44,29 @@ game's plugin, with the Rust syntax in the manual.)
 
    ```cpp
    #pragma once
-   #include <ps2/actor.hpp>
+   #include <nos/actor.hpp>
 
    /// Turns around. The event "use" switches it on and off: the Apartment's
    /// Hands class sends it when the player presses E on an object tagged Usable.
-   class Spinner : public ps2::Actor {
+   class Spinner : public nos::Actor {
    public:
        /// How fast it turns. Its tooltip in Details.
        float speed = 90.0f;
 
        // What Details shows: the field and its unit (Unreal's UPROPERTY meta);
        // the comment above it is its tooltip, read by the engine's header tool.
-       static void fields(ps2::Fields<Spinner>& f) {
-           f.add("speed", &Spinner::speed).units(ps2::Unit::DegreesPerSecond);
+       static void fields(nos::Fields<Spinner>& f) {
+           f.add("speed", &Spinner::speed).units(nos::Unit::DegreesPerSecond);
        }
 
        void on_tick(float dt) override {
            if (stopped) return;
-           ps2::Transform t = transform.get();
-           t.rotation = ps2::Quat::from_rotation_y(ps2::radians(speed) * dt) * t.rotation;
+           nos::Transform t = transform.get();
+           t.rotation = nos::Quat::from_rotation_y(nos::radians(speed) * dt) * t.rotation;
            transform.set(t);
        }
 
-       void on_event(const std::string& name, ps2::Entity) override {
+       void on_event(const std::string& name, nos::Entity) override {
            if (name == "use") stopped = !stopped;
        }
 
@@ -77,7 +77,7 @@ game's plugin, with the Rust syntax in the manual.)
 
    Longer classes put the functions in a `Spinner.cpp`, as `Door.cpp` does.
 2. Register it in `test_level/src/Game.cpp`: `#include "Spinner.h"` and add
-   `PS2_CLASS(Spinner)` to the list.
+   `NOS_CLASS(Spinner)` to the list.
 3. Rebuild and start the editor (`.\run`). Select an object, choose **Spinner**
    under **Details > Actor class**, set its fields, give it the tag `Usable` under
    **Tags**, and press Play.
@@ -104,7 +104,7 @@ each function with its syntax, an example and its Unreal equivalent:
 | `transform.get_of(e)`, `location_of(e)`, `distance_to(e)`, `bounds_of(e)` | another object |
 | `transform.attach(child, parent, offset)`, `transform.detach(child)` | one object following another |
 | `world.player_pawn()`, `world.find("Name")` | get another object, by its Outliner name |
-| a field `ps2::Entity door;` with `f.add("door", &Keypad::door, "Door")` (Rust `door: ObjectRef<Door>`, `self.door.get()`) | another object chosen in Details with an object picker, not a name in code (Unreal `TObjectPtr<ADoor>`; manual: [Objects](manual/Actor.md#objects)) |
+| a field `nos::Entity door;` with `f.add("door", &Keypad::door, "Door")` (Rust `door: ObjectRef<Door>`, `self.door.get()`) | another object chosen in Details with an object picker, not a name in code (Unreal `TObjectPtr<ADoor>`; manual: [Objects](manual/Actor.md#objects)) |
 | `tags.has(e, "Door")`, `tags.all(e)`, `tags.add`, `tags.remove` | its tags, set in Details (Unity `CompareTag`, Unreal `ActorHasTag`) |
 | `world.first_with_tag("Candle")`, `world.all_with_tag("Candle")` | objects by tag (`FindGameObjectsWithTag`, `GetAllActorsWithTag`) |
 | `components.get::<C>(e)`, `components.get_mut::<C>(e)` | another object's components, or your own (Rust) |
@@ -240,7 +240,7 @@ fn fields(f: &mut Fields) {
 }
 ```
 
-In C++: `f.add("click_sound", &Switch::click_sound).asset(ps2::AssetKind::Sound);`.
+In C++: `f.add("click_sound", &Switch::click_sound).asset(nos::AssetKind::Sound);`.
 
 ```rust
 ctx.sound().play(&self.click_sound);            // once, here (C++: sound.play(click_sound))
@@ -293,6 +293,6 @@ if let Some(voice) = voice {
 
 ## Testing without opening the editor
 
-`ps2_engine::testing` plays a level without a window. `test_level/tests/`
+`nos_engine::testing` plays a level without a window. `test_level/tests/`
 shows how: it opens doors, walks into zones and checks where the stalker went.
 Run everything with `.\run test`.

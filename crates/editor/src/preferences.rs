@@ -281,7 +281,7 @@ impl Preferences {
     /// Writes them to `path` (made whole, never half written).
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let text = ron::ser::to_string_pretty(self, default()).map_err(|e| e.to_string())?;
-        ps2_engine::level::write_safely(path, &text)
+        nos_engine::level::write_safely(path, &text)
     }
 }
 
@@ -725,7 +725,7 @@ mod tests {
                 keymap
             },
         };
-        let path = std::env::temp_dir().join(format!("ps2_preferences_{}.ron", std::process::id()));
+        let path = std::env::temp_dir().join(format!("nos_preferences_{}.ron", std::process::id()));
         preferences.save(&path).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_file(&path);

@@ -6,17 +6,17 @@
 //! This file only hands them to the engine.
 
 use bevy::prelude::*;
-use ps2_engine::{actor::cpp::Ps2Class, prelude::*};
+use nos_engine::{actor::cpp::NosClass, prelude::*};
 
 extern "C" {
-    /// Made by `PS2_GAME_CLASSES` in `Game.cpp`.
-    fn ps2_game_classes(count: *mut u32) -> *const *const Ps2Class;
+    /// Made by `NOS_GAME_CLASSES` in `Game.cpp`.
+    fn nos_game_classes(count: *mut u32) -> *const *const NosClass;
 }
 
 pub struct GamePlugin;
 
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
-        app.add_cpp_game(ps2_game_classes);
+        app.add_cpp_game(nos_game_classes);
     }
 }

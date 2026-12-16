@@ -1,7 +1,7 @@
 //! Project Settings > Rendering: what a player's screen starts with (`project.ron`'s
 //! `screen` and its render scale, until they choose otherwise in the game's
 //! options), how textures and models are made ready (the PS2 switches, the
-//! engine's `Ps2RenderSettings`), and the colour depth a new level starts with.
+//! engine's `NosRenderSettings`), and the colour depth a new level starts with.
 //! As Unreal 5.8's Project Settings > Rendering, with the screen's defaults
 //! beside them (Unreal keeps those in `DefaultGameUserSettings.ini`).
 //!
@@ -10,7 +10,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::{
+use nos_engine::{
     project::{ProjectRendering, ProjectScreen, ProjectSettings, COLOR_LEVELS_MAX, RENDER_SCALE_RANGE},
     settings::{clamp_frame_rate_limit, ScreenSettings, UserSettings, WindowMode, FRAME_RATE_LIMIT_RANGE, RESOLUTION_RANGE},
 };
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn the_editors_screen_settings_follow_the_project_while_editing() {
-        use ps2_engine::EngineMode;
+        use nos_engine::EngineMode;
         let mut app = App::new();
         app.add_plugins(bevy::state::app::StatesPlugin).insert_state(EngineMode::Editing);
         let project = ProjectSettings::default();

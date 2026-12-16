@@ -13,7 +13,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::{
+use nos_engine::{
     input_actions::{InputKey, MouseAxis, ALL_KEYS},
     project::{ProjectInput, ProjectInputContext, ProjectKeyBinding, PLAIN_PRESS},
 };

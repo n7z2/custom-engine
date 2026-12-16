@@ -2,14 +2,14 @@
 // The `first` one removes `other` in on_tick; the other's on_end removes the
 // first, whose on_end then runs inside its own on_tick. Afterwards its groups
 // must still work: it tags itself "StillLinked".
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class Nesting : public ps2::Actor {
+class Nesting : public nos::Actor {
 public:
     std::string other;
     bool first = false;
 
-    static void fields(ps2::Fields<Nesting>& f) {
+    static void fields(nos::Fields<Nesting>& f) {
         f.add("other", &Nesting::other);
         f.add("first", &Nesting::first);
     }
@@ -31,8 +31,8 @@ private:
     int tick_count = 0;
 };
 
-extern "C" const Ps2Class* const* nesting_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(Nesting)};
+extern "C" const NosClass* const* nesting_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(Nesting)};
     *count = 1;
     return list;
 }

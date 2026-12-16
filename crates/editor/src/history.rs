@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use bevy::{input::InputSystem, prelude::*};
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::{
+use nos_engine::{
     bake::BakeCountdown,
     level::{apply_object, object_data, EnvironmentData},
     prelude::*,
@@ -298,7 +298,7 @@ fn take_snapshot(world: &mut World, ids: &mut Ids) -> Snapshot {
             objects.insert(id, data);
         }
     }
-    let mut environment = world.resource::<Ps2Environment>().clone();
+    let mut environment = world.resource::<NosEnvironment>().clone();
     if let Some(picked) = &picked {
         picked.world_without_pick(&mut environment);
     }
@@ -418,7 +418,7 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
     };
 
     if let Some(change) = &step.environment {
-        *world.resource_mut::<Ps2Environment>() = change.target(request).into();
+        *world.resource_mut::<NosEnvironment>() = change.target(request).into();
     }
 
     if let Some(change) = &step.folders {
@@ -483,11 +483,11 @@ mod tests {
         world.init_resource::<EditorState>();
         world.init_resource::<CurrentLevel>();
         world.init_resource::<ActiveSequence>();
-        world.init_resource::<Ps2Environment>();
+        world.init_resource::<NosEnvironment>();
         world.init_resource::<BakeCountdown>();
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<Image>>();
-        world.init_resource::<Assets<Ps2Material>>();
+        world.init_resource::<Assets<NosMaterial>>();
         world
     }
 
@@ -517,7 +517,7 @@ mod tests {
         (h.undo.len(), h.redo.len())
     }
     fn objects(world: &mut World) -> Vec<LevelObjectData> {
-        ps2_engine::level::collect_level(world, "test").objects
+        nos_engine::level::collect_level(world, "test").objects
     }
     fn set_x(world: &mut World, e: Entity, x: f32) {
         world.get_mut::<Transform>(e).unwrap().translation.x = x;
@@ -664,17 +664,17 @@ mod tests {
         let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
         let e = spawn_object(&mut world, &data);
         update_history(&mut world);
-        world.get_mut::<Ps2PointLight>(e).unwrap().intensity = 4.0;
+        world.get_mut::<NosPointLight>(e).unwrap().intensity = 4.0;
         update_history(&mut world);
         world.entity_mut(e).insert((StaticGeometry, BlobShadow::default()));
         update_history(&mut world);
-        let fog = world.resource::<Ps2Environment>().fog_end;
-        world.resource_mut::<Ps2Environment>().fog_end = fog + 10.0;
+        let fog = world.resource::<NosEnvironment>().fog_end;
+        world.resource_mut::<NosEnvironment>().fog_end = fog + 10.0;
         update_history(&mut world);
         assert_eq!(steps(&world), (3, 0));
 
         undo(&mut world);
-        assert_eq!(world.resource::<Ps2Environment>().fog_end, fog);
+        assert_eq!(world.resource::<NosEnvironment>().fog_end, fog);
         undo(&mut world);
         undo(&mut world);
         assert_eq!(objects(&mut world), vec![data]);
@@ -1162,7 +1162,7 @@ mod tests {
         set_x(&mut world, e, 9.0);
         update_history(&mut world);
         assert_eq!(steps(&world), (1, 0));
-        ps2_engine::level::replace_level(&mut world, &Level::empty("New"));
+        nos_engine::level::replace_level(&mut world, &Level::empty("New"));
         update_history(&mut world);
         assert_eq!(steps(&world), (0, 0));
     }

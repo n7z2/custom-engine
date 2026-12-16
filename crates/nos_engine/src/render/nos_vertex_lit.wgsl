@@ -1,0 +1,316 @@
+// PS2-style vertex lit material.
+//
+// * All lighting is evaluated PER VERTEX and Gouraud-interpolated, like the
+//   PS2's fixed function style pipelines (VU1 lighting).
+// * Vertex colours (COLOR_0) hold BAKED lighting (from Blender or the
+//   in-engine baker). Dynamic point lights are added on top.
+// * Fog is per vertex, as on the GS.
+// * Output is quantised to `color_levels` per channel (31 = 16-bit RGB555
+//   framebuffer) with a 4x4 ordered (Bayer) dither.
+
+#import bevy_pbr::{
+    mesh_functions,
+    forward_io::Vertex,
+    view_transformations::position_world_to_clip,
+    mesh_view_bindings::{view, globals},
+}
+
+#ifdef SKINNED
+#import bevy_pbr::skinning
+#endif
+
+const FLAG_UNLIT: u32 = 1u;
+const FLAG_VCOL_IS_LIGHTING: u32 = 2u;
+const FLAG_ALPHA_MASK: u32 = 4u;
+// Added to what's behind it: fire, sparks.
+const FLAG_ADD: u32 = 8u;
+
+// How surfaces are drawn (`DrawMode`), in bits 8 to 11 of the flags.
+const DRAW_LIT: u32 = 0u;
+const DRAW_UNLIT: u32 = 1u;
+const DRAW_WIREFRAME: u32 = 2u;
+const DRAW_LIT_WIREFRAME: u32 = 3u;
+const DRAW_LIGHTING_ONLY: u32 = 4u;
+const DRAW_LIGHT_COMPLEXITY: u32 = 5u;
+const DRAW_COLLISION: u32 = 6u;
+const DRAW_VERTEX_COLORS: u32 = 7u;
+const DRAW_BAKED_LIGHTING: u32 = 8u;
+// `MeshTag`s in DRAW_COLLISION.
+const COLLISION_STAYS: u32 = 1u;
+const COLLISION_MOVES: u32 = 2u;
+
+fn draw_mode() -> u32 {
+    return (material.flags >> 8u) & 15u;
+}
+
+// Black for none, then blue, green, yellow, red; white for 5 or more.
+fn complexity_color(count: u32) -> vec3<f32> {
+    var ramp = array<vec3<f32>, 6>(
+        vec3<f32>(0.0, 0.0, 0.0),
+        vec3<f32>(0.0, 0.15, 0.8),
+        vec3<f32>(0.0, 0.7, 0.1),
+        vec3<f32>(0.9, 0.85, 0.0),
+        vec3<f32>(0.9, 0.1, 0.0),
+        vec3<f32>(1.0, 1.0, 1.0),
+    );
+    return ramp[min(count, 5u)];
+}
+
+struct NosMaterial {
+    base_color: vec4<f32>,
+    ambient: vec4<f32>,
+    // xyz: unit vector pointing TOWARDS the sun
+    sun_dir: vec4<f32>,
+    sun_color: vec4<f32>,
+    fog_color: vec4<f32>,
+    // x: start, y: end, z: enabled (0/1)
+    fog_params: vec4<f32>,
+    // xy: how often the texture repeats, zw: how far it moves per second
+    tiling: vec4<f32>,
+    // xyz: world position, w: range
+    point_pos: array<vec4<f32>, 8>,
+    // rgb: colour * intensity
+    point_color: array<vec4<f32>, 8>,
+    // xyz: from the middle of a tube light to its end
+    point_axis: array<vec4<f32>, 8>,
+    // xyz: direction a spot light shines, w: cosine of its edge, below -1 for none
+    point_dir: array<vec4<f32>, 8>,
+    // xyz: world position, w: range
+    spot_pos: vec4<f32>,
+    // xyz: direction it shines, w: cosine of the cone's edge
+    spot_dir: vec4<f32>,
+    spot_color: vec4<f32>,
+    light_count: u32,
+    flags: u32,
+    color_levels: f32,
+    dither: f32,
+};
+
+@group(2) @binding(0) var<uniform> material: NosMaterial;
+@group(2) @binding(1) var base_texture: texture_2d<f32>;
+@group(2) @binding(2) var base_sampler: sampler;
+
+struct NosVertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) light: vec4<f32>,
+    @location(2) fog: f32,
+    @location(3) world_position: vec3<f32>,
+    @location(4) normal: vec3<f32>,
+};
+
+// Baked light for objects that move, packed by `ObjectLight::pack`.
+fn object_light(bits: u32, n: vec3<f32>) -> vec3<f32> {
+    let root = vec3<f32>(vec3<u32>(bits, bits >> 5u, bits >> 10u) & vec3<u32>(31u)) / 31.0;
+    let color = root * root * 2.0;
+    let flat = (vec2<f32>(vec2<u32>(bits >> 15u, bits >> 21u) & vec2<u32>(63u)) - 1.0) / 31.0 - 1.0;
+    var dir = vec3<f32>(flat, 1.0 - abs(flat.x) - abs(flat.y));
+    if dir.z < 0.0 {
+        let s = select(vec2<f32>(1.0), vec2<f32>(-1.0), flat < vec2<f32>(0.0));
+        dir = vec3<f32>((1.0 - abs(flat.yx)) * s, dir.z);
+    }
+    let share = f32(bits >> 27u) / 31.0;
+    // Wraps around the object, as light in a room does.
+    let facing = dot(n, normalize(dir)) * 0.5 + 0.5;
+    return color * mix(1.0, facing * facing, share);
+}
+
+@vertex
+fn vertex(vertex: Vertex) -> NosVertexOutput {
+    var out: NosVertexOutput;
+
+#ifdef SKINNED
+    let world_from_local = skinning::skin_model(vertex.joint_indices, vertex.joint_weights, vertex.instance_index);
+#else
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+#endif
+
+    let world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+    out.clip_position = position_world_to_clip(world_position.xyz);
+
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv * material.tiling.xy + fract(material.tiling.zw * globals.time);
+#else
+    out.uv = vec2<f32>(0.0, 0.0);
+#endif
+
+    var normal = vec3<f32>(0.0, 1.0, 0.0);
+#ifdef VERTEX_NORMALS
+#ifdef SKINNED
+    normal = skinning::skin_normals(world_from_local, vertex.normal);
+#else
+    normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+#endif
+#endif
+    let n = normalize(normal);
+
+    var vcol = vec4<f32>(1.0, 1.0, 1.0, 1.0);
+#ifdef VERTEX_COLORS
+    vcol = vertex.color;
+#endif
+
+    let mode = draw_mode();
+    var light = vcol.rgb;
+    // How many dynamic lights reach it, for DRAW_LIGHT_COMPLEXITY.
+    var reaching = 0u;
+    if mode == DRAW_UNLIT {
+        light = vec3<f32>(1.0);
+#ifdef VERTEX_COLORS
+        if (material.flags & FLAG_VCOL_IS_LIGHTING) == 0u {
+            light = vcol.rgb; // a tint, part of its colour
+        }
+#endif
+    } else if mode == DRAW_VERTEX_COLORS {
+        light = vcol.rgb;
+    } else if mode == DRAW_COLLISION {
+        let code = mesh_functions::get_tag(vertex.instance_index);
+        var tint = vec3<f32>(0.25, 0.55, 1.0);
+        if code == COLLISION_MOVES {
+            tint = vec3<f32>(1.0, 0.55, 0.15);
+        }
+        // Shaded by which way it faces, so shapes read.
+        let facing = 0.55 + 0.45 * max(dot(n, normalize(vec3<f32>(0.4, 1.0, 0.3))), 0.0);
+        var shown = 0.0;
+        if code == COLLISION_STAYS || code == COLLISION_MOVES {
+            shown = 1.0;
+        }
+        light = tint * facing;
+        vcol.a = shown;
+    } else if (material.flags & FLAG_UNLIT) == 0u {
+        // Static / "sky" light: ambient + sun.
+        var static_light = material.ambient.rgb
+            + material.sun_color.rgb * max(dot(n, material.sun_dir.xyz), 0.0);
+        let object_bits = mesh_functions::get_tag(vertex.instance_index);
+        if object_bits != 0u {
+            static_light = object_light(object_bits, n);
+        }
+#ifdef VERTEX_COLORS
+        if (material.flags & FLAG_VCOL_IS_LIGHTING) != 0u {
+            // Baked lighting replaces ambient + sun.
+            static_light = vcol.rgb;
+        } else {
+            static_light = static_light * vcol.rgb;
+        }
+#endif
+        // Dynamic point lights.
+        var dynamic_light = vec3<f32>(0.0, 0.0, 0.0);
+        for (var i = 0u; i < material.light_count; i = i + 1u) {
+            let axis = material.point_axis[i].xyz;
+            let middle = material.point_pos[i].xyz;
+            // The nearest point of a tube.
+            let along = clamp(dot(world_position.xyz - middle, axis) / max(dot(axis, axis), 0.0001), -1.0, 1.0);
+            let to_light = middle + axis * along - world_position.xyz;
+            let dist = length(to_light);
+            let range = max(material.point_pos[i].w, 0.001);
+            let atten = clamp(1.0 - dist / range, 0.0, 1.0);
+            let ndl = max(dot(n, to_light / max(dist, 0.0001)), 0.0);
+            let edge = material.point_dir[i].w;
+            var cone = 1.0;
+            if edge >= -1.0 {
+                let inside = (dot(-to_light / max(dist, 0.0001), material.point_dir[i].xyz) - edge) / max(1.0 - edge, 0.0001);
+                cone = smoothstep(0.0, 0.7, inside);
+            }
+            dynamic_light = dynamic_light + material.point_color[i].rgb * ndl * atten * atten * cone;
+            if atten * cone > 0.0 {
+                reaching = reaching + 1u;
+            }
+        }
+        if mode == DRAW_BAKED_LIGHTING {
+            dynamic_light = vec3<f32>(0.0);
+        }
+        // PS2 vertex colours are 2x overbright (0x80 == 1.0), so allow up to 2.
+        light = min(static_light + dynamic_light, vec3<f32>(2.0, 2.0, 2.0));
+        if mode == DRAW_LIGHT_COMPLEXITY {
+            light = complexity_color(reaching);
+        }
+    } else if mode == DRAW_LIGHT_COMPLEXITY {
+        light = vec3<f32>(0.0); // lights don't reach it
+    }
+    out.light = vec4<f32>(light, vcol.a);
+    out.world_position = world_position.xyz;
+    out.normal = n;
+
+    // Per-vertex linear fog.
+    out.fog = 0.0;
+    if material.fog_params.z > 0.5 {
+        let d = distance(world_position.xyz, view.world_position);
+        let span = max(material.fog_params.y - material.fog_params.x, 0.001);
+        out.fog = clamp((d - material.fog_params.x) / span, 0.0, 1.0);
+    }
+    return out;
+}
+
+fn bayer4(p: vec2<f32>) -> f32 {
+    let x = u32(p.x) % 4u;
+    let y = u32(p.y) % 4u;
+    var m = array<f32, 16>(
+        0.0, 8.0, 2.0, 10.0,
+        12.0, 4.0, 14.0, 6.0,
+        3.0, 11.0, 1.0, 9.0,
+        15.0, 7.0, 13.0, 5.0,
+    );
+    return (m[y * 4u + x] + 0.5) / 16.0;
+}
+
+// The flashlight. Per pixel, where the PS2 would have projected a texture.
+fn spot_light(in: NosVertexOutput) -> vec3<f32> {
+    let mode = draw_mode();
+    let lit = mode == DRAW_LIT || mode == DRAW_LIT_WIREFRAME || mode == DRAW_LIGHTING_ONLY;
+    if !lit || (material.flags & FLAG_UNLIT) != 0u || material.spot_color.a == 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let to_light = material.spot_pos.xyz - in.world_position;
+    let dist = max(length(to_light), 0.0001);
+    let dir = to_light / dist;
+    let edge = material.spot_dir.w;
+    // 0 at the edge of the cone, 1 in the middle: a soft edge and a hot spot.
+    let inside = clamp((dot(-dir, material.spot_dir.xyz) - edge) / (1.0 - edge), 0.0, 1.0);
+    let cone = smoothstep(0.0, 0.7, inside) * (0.6 + 0.4 * inside);
+    let fade = clamp(1.0 - dist / material.spot_pos.w, 0.0, 1.0);
+    let facing = max(dot(normalize(in.normal), dir), 0.0);
+    return material.spot_color.rgb * cone * fade * fade * facing;
+}
+
+@fragment
+fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
+    let mode = draw_mode();
+    if mode == DRAW_WIREFRAME || (mode == DRAW_COLLISION && in.light.a < 0.5) {
+        discard; // only the edges, drawn after; nothing that isn't solid
+    }
+    let tex = textureSample(base_texture, base_sampler, in.uv);
+    var color = tex * material.base_color;
+    // Modes that show something other than the surface's colours.
+    if mode >= DRAW_LIGHTING_ONLY {
+        color = vec4<f32>(1.0, 1.0, 1.0, color.a);
+    }
+    var light = in.light;
+    if mode == DRAW_COLLISION {
+        light.a = 1.0;
+        color.a = 1.0;
+    }
+    color = vec4<f32>(color.rgb * min(light.rgb + spot_light(in), vec3<f32>(2.0)), color.a * light.a);
+
+    if (material.flags & FLAG_ALPHA_MASK) != 0u && color.a < 0.5 {
+        discard;
+    }
+
+    if (material.flags & FLAG_ADD) != 0u {
+        // In fog there's less to add; alpha 0 keeps all of what's behind.
+        color = vec4<f32>(color.rgb * color.a * (1.0 - in.fog), 0.0);
+    } else {
+        color = vec4<f32>(mix(color.rgb, material.fog_color.rgb, in.fog), color.a);
+    }
+
+    if material.color_levels > 0.0 {
+        var threshold = 0.5;
+        if material.dither > 0.5 {
+            threshold = bayer4(in.clip_position.xy);
+        }
+        // Quantise in (approximate) sRGB space so dark tones band like the
+        // real hardware rather than crushing to black.
+        var srgb = pow(max(color.rgb, vec3<f32>(0.0, 0.0, 0.0)), vec3<f32>(1.0 / 2.2));
+        srgb = floor(srgb * material.color_levels + threshold) / material.color_levels;
+        color = vec4<f32>(pow(clamp(srgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), color.a);
+    }
+    return color;
+}

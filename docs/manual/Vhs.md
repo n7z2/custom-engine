@@ -1,6 +1,6 @@
 # Vhs
 
-`VhsLook`, `Vhs`, in `use ps2_engine::prelude::*`
+`VhsLook`, `Vhs`, in `use nos_engine::prelude::*`
 
 The look of a VHS tape: colour that smears sideways, lines that wobble, a band of
 bad tracking, snow and scanlines, with "REC", a label, the date, a running clock

@@ -1,5 +1,5 @@
 #pragma once
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
 /// The player's controls: looking, walking, running, jumping and the first /
 /// third person view. Put it on the Player. It reads these input actions, whose
@@ -25,7 +25,7 @@
 /// movement.set_orient_to_movement, camera.set_arm_length,
 /// input.set_mouse_captured): the engine reads none of these keys, nor the
 /// mouse, itself.
-class PlayerCharacter : public ps2::Character {
+class PlayerCharacter : public nos::Character {
 public:
     /// Walking.
     float walk_speed = 4.0f;
@@ -44,15 +44,15 @@ public:
     /// How far up the view turns.
     float pitch_max = 1.45f;
 
-    static void fields(ps2::Fields<PlayerCharacter>& f) {
-        f.add("walk_speed", &PlayerCharacter::walk_speed).units(ps2::Unit::MetresPerSecond).clamp_min(0);
-        f.add("run_speed", &PlayerCharacter::run_speed).units(ps2::Unit::MetresPerSecond).clamp_min(0);
-        f.add("arm_length", &PlayerCharacter::arm_length).units(ps2::Unit::Metres).clamp_min(0);
+    static void fields(nos::Fields<PlayerCharacter>& f) {
+        f.add("walk_speed", &PlayerCharacter::walk_speed).units(nos::Unit::MetresPerSecond).clamp_min(0);
+        f.add("run_speed", &PlayerCharacter::run_speed).units(nos::Unit::MetresPerSecond).clamp_min(0);
+        f.add("arm_length", &PlayerCharacter::arm_length).units(nos::Unit::Metres).clamp_min(0);
         f.add("third_person", &PlayerCharacter::third_person);
         f.add("look_sensitivity", &PlayerCharacter::look_sensitivity).clamp_min(0);
         f.add("invert_look", &PlayerCharacter::invert_look);
-        f.add("pitch_min", &PlayerCharacter::pitch_min).units(ps2::Unit::Radians);
-        f.add("pitch_max", &PlayerCharacter::pitch_max).units(ps2::Unit::Radians);
+        f.add("pitch_min", &PlayerCharacter::pitch_min).units(nos::Unit::Radians);
+        f.add("pitch_max", &PlayerCharacter::pitch_max).units(nos::Unit::Radians);
     }
 
     void on_begin() override;

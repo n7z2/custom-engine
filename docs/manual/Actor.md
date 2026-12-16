@@ -1,6 +1,6 @@
 # Actor
 
-`ps2_engine::actor::Actor`, in `use ps2_engine::prelude::*`
+`nos_engine::actor::Actor`, in `use nos_engine::prelude::*`
 
 A class of game object: a door, a monster, a puzzle. You write a struct, give it
 `impl Actor`, and every object in the level with that class gets its own copy
@@ -12,7 +12,7 @@ while playing. Its fields show up in the editor under **Details > Actor class**.
 
 ```rust
 use bevy::prelude::*;
-use ps2_engine::prelude::*;
+use nos_engine::prelude::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
@@ -45,7 +45,7 @@ does.
 | `#[derive(Component, Default, Serialize, Deserialize, ClassFields)]` | The engine stores it on the object, makes it, and saves its fields; [`ClassFields`](#classfields) tells it what each field is and gives the `///` comment above it as its tooltip |
 | `#[serde(default)]` | Fields not in the level file get their default |
 | `#[serde(skip)]` on a field | Not shown in Details or saved; for things that only matter while playing |
-| `#[require(Character)]` or `#[require(Pawn)]` | Built on another class (C++: `class Stalker : public ps2::Character`) |
+| `#[require(Character)]` or `#[require(Pawn)]` | Built on another class (C++: `class Stalker : public nos::Character`) |
 
 ## Fields
 
@@ -64,8 +64,8 @@ a name shown, a unit, limits, an edit condition, an asset kind:
 | `i32` | `int` | a number box, whole numbers |
 | `bool` | `bool` | a check box |
 | `String` | `std::string` | a text box; an asset picker if the class says it names a sound, texture, video or model (see [Field settings](#field-settings)) |
-| `ObjectRef`, `ObjectRef<Door>` | `ps2::Entity`, added with `f.add("door", &Keypad::door, "Door")` | an object picker: the level's objects (only Doors), Use Selected, Select Actor in the Level and the eyedropper; see [Objects](#objects) |
-| `Vec<f32>`, `Vec<i32>`, `Vec<bool>`, `Vec<String>`, `Vec<ObjectRef>` (also `Vec<f64>` and the other whole numbers, `Vec<u32>`, `Vec<i64>`...) | `std::vector<float>`, `std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>`, `std::vector<ps2::Entity>` | an array: **N Array elements** with **+** and a bin, a row per element (**Index [ 0 ]**...) of the kind above, each with Insert / Delete / Duplicate and a handle to drag it |
+| `ObjectRef`, `ObjectRef<Door>` | `nos::Entity`, added with `f.add("door", &Keypad::door, "Door")` | an object picker: the level's objects (only Doors), Use Selected, Select Actor in the Level and the eyedropper; see [Objects](#objects) |
+| `Vec<f32>`, `Vec<i32>`, `Vec<bool>`, `Vec<String>`, `Vec<ObjectRef>` (also `Vec<f64>` and the other whole numbers, `Vec<u32>`, `Vec<i64>`...) | `std::vector<float>`, `std::vector<int>`, `std::vector<bool>`, `std::vector<std::string>`, `std::vector<nos::Entity>` | an array: **N Array elements** with **+** and a bin, a row per element (**Index [ 0 ]**...) of the kind above, each with Insert / Delete / Duplicate and a handle to drag it |
 | anything else (`Vec3`, a struct) | none | "set in code": saved, not edited |
 
 ### Arrays
@@ -136,7 +136,7 @@ object of that name, and `get()` gives it: an `Entity` to use with every other
 function (`ctx.events().send(door, "unlock")`). It gives `None` if the field
 names none, or an object the level doesn't have or that isn't of the class asked
 for (a warning in the log says which). `name()` is the name as saved; `""` for
-none. In C++ the field is the object itself, a `ps2::Entity`, false for none.
+none. In C++ the field is the object itself, a `nos::Entity`, false for none.
 
 **Example**
 ```rust
@@ -172,8 +172,8 @@ The Apartment's `Keypad` (C++) names its door this way, and `EventZone` its targ
 
 **Syntax**
 ```rust
-fn fields(f: &mut Fields)                      // in impl Actor; C++: static void fields(ps2::Fields<T>& f)
-f.field("name") -> &mut FieldInfo              // C++: f.add("name", &T::member) gives a ps2::FieldInfo&
+fn fields(f: &mut Fields)                      // in impl Actor; C++: static void fields(nos::Fields<T>& f)
+f.field("name") -> &mut FieldInfo              // C++: f.add("name", &T::member) gives a nos::FieldInfo&
     .tooltip("text")                           // shown over the field's name (else its /// comment)
     .display_name("Hum")                       // shown instead of the name made from the field's
     .units(Unit::Metres)                       // after its number: Metres, Degrees, Radians, Seconds,
@@ -195,7 +195,7 @@ can be named again to add more. None of them changes what the class holds:
 - **display_name**: the name Details shows for the field (its rows, Copy Display
   Name), instead of the one made from the field's name (`hum_sound` is **Hum
   Sound**). Only what's shown: the level, edit conditions and game code still use
-  `hum_sound`. Unreal: `DisplayName`. (`ps2_engine::actor::display_name(name,
+  `hum_sound`. Unreal: `DisplayName`. (`nos_engine::actor::display_name(name,
   is_bool)` and `ActorClass::display_name(field)`, which give the name shown,
   are for the editor, as `ActorClass::can_edit`: not functions for game code.)
 - **units**: shown after the number (`4.5 m`), or each number of an array; other
@@ -415,7 +415,7 @@ For classes built on [`Character`](Characters.md): a move started with
 `MoveEnd::Arrived`, `Blocked` (something in the way) or `Stopped`
 ([`nav.stop()`](ActorContext.md#navstop), or the object it went to was removed).
 It comes in the movement part of the frame, after every `on_tick`. In C++,
-`void on_move_done(ps2::MoveEnd how) override` on a `ps2::Character`.
+`void on_move_done(nos::MoveEnd how) override` on a `nos::Character`.
 
 **Example**
 ```rust
@@ -447,7 +447,7 @@ by its own event; one removed by an earlier event never comes in. Only the
 class on the volume's object hears it: unlike Unreal, where both actors get
 `NotifyActorBeginOverlap`, the object that walked in isn't told (give it a volume
 of its own if it should be; volumes don't notice each other). In C++,
-`void on_overlap_begin(ps2::Entity other) override`.
+`void on_overlap_begin(nos::Entity other) override`.
 
 **Example**
 ```rust
@@ -473,7 +473,7 @@ fn on_overlap_end(&mut self, ctx: &mut ActorContext, other: Entity)
 Something left the volume: it moved out, it was removed
 ([`world.despawn`](ActorContext.md#worlddespawn)), it stopped counting (its
 collision or tag), or the volume was taken away. Nothing comes when Play stops.
-In C++, `void on_overlap_end(ps2::Entity other) override`.
+In C++, `void on_overlap_end(nos::Entity other) override`.
 
 **Example**
 ```rust

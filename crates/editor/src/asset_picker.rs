@@ -12,7 +12,7 @@ use std::cell::RefCell;
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::{level::BUILTIN_CHECKER, sound::is_sound_file};
+use nos_engine::{level::BUILTIN_CHECKER, sound::is_sound_file};
 
 use crate::{
     content::{self, ContentKind},

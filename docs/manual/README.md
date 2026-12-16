@@ -16,7 +16,7 @@ register a class), then come back here to look things up.
 | [Characters](Characters.md) | `Pawn`, `Character`, `PlayerController` and their settings | `CharacterController` | `APawn`, `ACharacter`, `APlayerController` |
 | [Vhs](Vhs.md) | `VhsLook`: the taped look of a camcorder or security camera, with REC, date and clock | post-processing Volume + Canvas | post-process material + UMG widget |
 | [Widget](Widget.md) | Widgets made from code with [`widgets`](ActorContext.md#widgets): where they go and their units, the Panel placed in the level, pressing its buttons; `ShownWidget`, `WidgetEvent` for Rust tools | UI Toolkit from a script | UMG widgets built in C++, Widget Component |
-| [C++](Cpp.md) | Writing classes in C++: `ps2::Actor`, `ps2::Pawn`, `ps2::Character`, their grouped members, fields, tooltips from the `///` comments (the engine's header tool, `ps2_header_tool`), and the old names | C# scripts | C++ classes, UnrealHeaderTool |
+| [C++](Cpp.md) | Writing classes in C++: `nos::Actor`, `nos::Pawn`, `nos::Character`, their grouped members, fields, tooltips from the `///` comments (the engine's header tool, `nos_header_tool`), and the old names | C# scripts | C++ classes, UnrealHeaderTool |
 | [Sound](Sound.md) | `SoundSource`, `SoundPlace`: playing sounds with your own settings | `AudioSource` | `UGameplayStatics::PlaySoundAtLocation` |
 
 ## How a page reads
@@ -35,7 +35,7 @@ Each function has:
 - `Option<T>` means "maybe nothing": `find` gives `None` if no object has that
   name. Use `if let Some(door) = ctx.world().find("Door") { … }`.
 - `Vec3`, `Transform`, `KeyCode` come from Bevy (`use bevy::prelude::*`).
-  Engine types come from `use ps2_engine::prelude::*`.
+  Engine types come from `use nos_engine::prelude::*`.
 
 ## Coming later
 

@@ -51,7 +51,7 @@ does, notes) are written by the game from these, never added to the engine.
 - [x] `can_see(e)`, `seen_by_player()` (now `sight.has_line_to`, `rendering.was_drawn`: 10)
 - [x] Ray casts: `ctx.ray(from, direction, max)` gives what it hits, where, its normal
       and distance (`Physics.Raycast`, `LineTraceByChannel`); objects to ignore; in C++
-      as a flat `Ps2Hit` struct (now `physics.cast_ray(start, end, ignore)`: 10)
+      as a flat `NosHit` struct (now `physics.cast_ray(start, end, ignore)`: 10)
 - [x] The player's look: `ctx.look_ray(max)`, `ctx.view_transform()`; the same ray from the eyes that E uses
       now, giving the object hit (its root, not a collider), where, and its tags
       (now `camera.view_point()` and `physics.cast_ray` along it: 10)
@@ -97,8 +97,8 @@ does, notes) are written by the game from these, never added to the engine.
         `UWorld::SpawnActor` with a Blueprint class, Unity `Instantiate`), the
         prefab's objects moved, turned and scaled with `at`, given back first
         (main) one first, gone on Stop; a class field of `AssetKind::Prefab`
-        picks the file in Details. C `world_spawn_prefab`, `PS2_ASSET_PREFAB`,
-        `PS2_API_VERSION` 32. The Apartment's `EventZone` can add a prefab
+        picks the file in Details. C `world_spawn_prefab`, `NOS_ASSET_PREFAB`,
+        `NOS_API_VERSION` 32. The Apartment's `EventZone` can add a prefab
         (`prefab`, `prefab_at`), none set in the level yet
       - [ ] Part 2, sequences: `ctx.wait(1.0).then("lights_off")` above, built on
         the timers there are (`timers.after` / `every` / `cancel`), like Unreal's
@@ -127,7 +127,7 @@ does, notes) are written by the game from these, never added to the engine.
       Triggered, Started, Completed), `input.keys_for_action`
       (`QueryKeysMappedToAction`). Worked out as each frame starts (engine module
       `input_actions`); none while a text box has the keys or in `Widgets`, held
-      ones going up then; forgotten on Stop. In Rust, the C API (`PS2_API_VERSION`
+      ones going up then; forgotten on Stop. In Rust, the C API (`NOS_API_VERSION`
       18) and C++. The Apartment's Hands (E as "Use", its prompt showing the key
       bound now), ScreenOptions (Tab, F10, F11) and RoomSwitch (1 to 9) read actions.
       A key held as its binding begins to count (bound, its context on or off, taken
@@ -140,7 +140,7 @@ does, notes) are written by the game from these, never added to the engine.
       `InputKey::name`, which `from_name` doesn't read back
 - [x] Movement keys as the game's actions (Next up 18 part 2): the engine reads
       no WASD, Shift, Space or V. New general functions, in Rust, the C API
-      (`PS2_API_VERSION` 19) and C++: `motion.control_rotation()` (where a pawn
+      (`NOS_API_VERSION` 19) and C++: `motion.control_rotation()` (where a pawn
       looks, Unreal `APawn::GetControlRotation`), `movement.jump()` /
       `stop_jumping()` (`ACharacter::Jump` / `StopJumping`, no hold time),
       `movement.orient_to_movement()` / `set_orient_to_movement(on)`
@@ -165,7 +165,7 @@ does, notes) are written by the game from these, never added to the engine.
         frame, up and right +, times the binding's value (`XY` each component;
         Unreal's Scalar / Negate), zero while the mouse isn't the game's (freed,
         `GameAndWidgets`, `Widgets`, typing). New general functions in Rust, the C
-        API (`PS2_API_VERSION` 20) and C++: `motion.add_yaw_input` /
+        API (`NOS_API_VERSION` 20) and C++: `motion.add_yaw_input` /
         `add_pitch_input` (radians, right and up +; Unreal
         `APawn::AddControllerYawInput` / `PitchInput`, in degrees there) and
         `camera.set_view_pitch_limits` / `view_pitch_min` / `view_pitch_max`
@@ -181,7 +181,7 @@ does, notes) are written by the game from these, never added to the engine.
         axes are left for "Gamepads" below
       - [x] Part 4: the flashlight as an Apartment class: the engine's
         `flashlight` module, its `Flashlight` component and F removed. New general
-        functions in Rust, the C API (`PS2_API_VERSION` 21) and C++, a `light`
+        functions in Rust, the C API (`NOS_API_VERSION` 21) and C++, a `light`
         group: `light.add_spot_light(of)` (a spot light drawn per pixel on any
         object until Stop, one drawn at a time; Unreal `AddComponentByClass` with a
         `USpotLightComponent`), `set_visible` / `is_visible` (`SetVisibility`),
@@ -210,7 +210,7 @@ does, notes) are written by the game from these, never added to the engine.
         moved to the game's bindings; rebinding keys in the Apartment's options
         menu (`keys_for_action`, `unbind_key`, `bind_key`). The engine reads no
         key or click for the mouse any more. New general functions in Rust, the C
-        API (`PS2_API_VERSION` 22) and C++: `input.set_mouse_captured` /
+        API (`NOS_API_VERSION` 22) and C++: `input.set_mouse_captured` /
         `is_mouse_captured` (Unreal `FViewport::CaptureMouse` / `HasMouseCapture`,
         Unity `Cursor.lockState`; only in `InputMode::Game`, the other modes
         always free it), `input.keys_just_pressed` (the keys and mouse buttons
@@ -320,8 +320,8 @@ same job, reshaped to match its inputs, results and object, and named in our sty
 is in [manual/Cpp.md](../manual/Cpp.md#old-names). In parts, each building, tested
 and leaving the Apartment working:
 
-- [x] Part 1, the structure: C++ classes inherit from `ps2::Actor` / `ps2::Pawn` /
-      `ps2::Character` and override `on_begin()`, `on_tick(dt)`, `on_event(name,
+- [x] Part 1, the structure: C++ classes inherit from `nos::Actor` / `nos::Pawn` /
+      `nos::Character` and override `on_begin()`, `on_tick(dt)`, `on_event(name,
       from)`, `on_end()` without a context argument; the engine is reached through
       members grouped by system (`input`, `events`, `sound`, `widgets`, `transform`,
       `world`, `tags`, `physics`, `camera`, `screen`, `log`; Rust `ctx.tags()`...,
@@ -329,10 +329,10 @@ and leaving the Apartment working:
       into its group under its new name, in Rust, the C API (`group_function`,
       version 7) and C++; `world.time_seconds` counts from Play like
       `GetTimeSeconds`; the Apartment's classes, tests and manual moved over
-- [x] Part 2, movement: `motion.add_input(direction, scale)` on `ps2::Pawn`, a
+- [x] Part 2, movement: `motion.add_input(direction, scale)` on `nos::Pawn`, a
       per-frame input as `AddMovementInput` (the pawn's input is used up each
       frame; the player's keys go in the same way); `nav.move_to(place, within)` and
-      `nav.move_to_object(e, within)` on `ps2::Character` returning `MoveResult`
+      `nav.move_to_object(e, within)` on `nos::Character` returning `MoveResult`
       (`Done` / `AtGoal` / `Failed`, rule 16's names for
       `EPathFollowingRequestResult`), `nav.stop()`, and the event
       `on_move_done(how)` with `MoveEnd` (`Arrived` / `Blocked` / `Stopped`, for
@@ -341,9 +341,9 @@ and leaving the Apartment working:
       `set_max_walk_speed` (`UCharacterMovementComponent::MaxWalkSpeed`). Replaced
       `walk`, `walk_to`, `walk_speed_of`; the Stalker moved over. C API version 8
 - [x] Part 3, senses: `sight.has_line_to(e)` / `sight.has_line_from(place, e)` on
-      `ps2::Pawn` (`AController::LineOfSightTo(Other, ViewPoint)`: to the target's
+      `nos::Pawn` (`AController::LineOfSightTo(Other, ViewPoint)`: to the target's
       eyes, or else its middle, leaving out the two) and `rendering.was_drawn(within)`
-      / `was_drawn_of(e, within)` on `ps2::Actor`
+      / `was_drawn_of(e, within)` on `nos::Actor`
       (`AActor::WasRecentlyRendered(Tolerance)`), from what the renderer really
       drew: each active 3D camera's `VisibleEntities` after Bevy's visibility check,
       noted per level object every frame (no occlusion culling yet, so behind a wall

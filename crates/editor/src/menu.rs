@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::{prelude::*, sound::SoundVolumes};
+use nos_engine::{prelude::*, sound::SoundVolumes};
 
 use crate::{
     history::{EditorHistory, HistoryRequest},
@@ -487,7 +487,7 @@ fn new_level(world: &World, template: Template) -> Level {
         Template::Empty => Level::empty("Untitled"),
         Template::Demo => demo_level(),
     };
-    let rendering = world.get_resource::<ps2_engine::project::ProjectSettings>().map(|p| p.rendering.clone()).unwrap_or_default();
+    let rendering = world.get_resource::<nos_engine::project::ProjectSettings>().map(|p| p.rendering.clone()).unwrap_or_default();
     rendering.new_level_look(&mut level.environment);
     level
 }
@@ -621,7 +621,7 @@ mod tests {
         world.init_resource::<EditorHistory>();
         world.init_resource::<CurrentLevel>();
         world.init_resource::<LevelFolders>();
-        world.init_resource::<ps2_engine::bake::BakeCountdown>();
+        world.init_resource::<nos_engine::bake::BakeCountdown>();
         world.init_resource::<Events<LevelCommand>>();
         world.init_resource::<Events<BakeLightingRequest>>();
         world.init_resource::<NextState<EngineMode>>();
@@ -995,7 +995,7 @@ mod tests {
         assert!(matches!(leaving(&world), Some(Leave::New(l)) if objects(&l) == objects(&Level::empty("x"))));
         run(&mut world, C::NewLevel(Template::Demo));
         assert!(matches!(leaving(&world), Some(Leave::New(l)) if objects(&l) == objects(&demo_level())));
-        world.insert_resource(ps2_engine::project::ProjectSettings::from_ron("(rendering: (new_level_color_levels: 0.0))").unwrap());
+        world.insert_resource(nos_engine::project::ProjectSettings::from_ron("(rendering: (new_level_color_levels: 0.0))").unwrap());
         run(&mut world, C::NewLevel(Template::Empty));
         assert!(matches!(leaving(&world), Some(Leave::New(l)) if l.environment.color_levels == 0.0), "the project's colour levels");
         run(&mut world, C::Exit);

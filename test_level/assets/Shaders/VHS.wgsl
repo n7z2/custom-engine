@@ -7,7 +7,7 @@
 // screen.set_effect_value. The defaults are a security camera's.
 
 #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
-#import ps2::screen_effect::{screen_colour, screen_info}
+#import nos::screen_effect::{screen_colour, screen_info}
 
 struct Settings {
     /// Dark lines between the bright ones, 0 to 1.

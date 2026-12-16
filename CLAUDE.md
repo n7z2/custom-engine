@@ -1,6 +1,6 @@
 # Working on this repo
 
-Nostic Engine: a PS2-style game engine on Bevy 0.16 (`crates/ps2_engine`) with an egui
+Nostic Engine: a PS2-style game engine on Bevy 0.16 (`crates/nos_engine`) with an egui
 editor (`crates/editor`). See README.md for features and layout.
 
 ## Session rules
@@ -35,7 +35,7 @@ editor (`crates/editor`). See README.md for features and layout.
 ## Conventions
 - Bevy version is pinned in the workspace `Cargo.toml`; upgrade on purpose,
   as its own task.
-- Engine features go in `ps2_engine` as a plugin per module; editor-only UI
+- Engine features go in `nos_engine` as a plugin per module; editor-only UI
   goes in `crates/editor`.
 - A game's assets live in `assets/` next to its `Cargo.toml` (`ASSET_DIR` =
   `assets`, relative to the crate being run): the Apartment's in `test_level/assets/`.

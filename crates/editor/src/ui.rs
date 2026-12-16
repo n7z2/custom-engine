@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use bevy::{ecs::system::InMut, prelude::*, window::WindowCloseRequested};
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::{prelude::*, project::ProjectSettings, sound::SoundVolumes};
+use nos_engine::{prelude::*, project::ProjectSettings, sound::SoundVolumes};
 use transform_gizmo_egui::Gizmo;
 
 use crate::{
@@ -650,7 +650,7 @@ pub fn ui_viewport(
     InMut(ui): InMut<egui::Ui>,
     mut state: ResMut<EditorState>,
     texture: Res<ViewportTexture>,
-    target: Res<Ps2RenderTarget>,
+    target: Res<NosRenderTarget>,
     mode: Res<State<EngineMode>>,
     gizmo_settings: Res<GizmoSettings>,
     viewport: Res<ViewportSettings>,
@@ -662,7 +662,7 @@ pub fn ui_viewport(
     locked: Query<(), With<Locked>>,
     // Where the mouse went down to drag a box.
     mut box_start: Local<Option<egui::Pos2>>,
-    mut picture_cursor: ResMut<ps2_engine::widget::PictureCursor>,
+    mut picture_cursor: ResMut<nos_engine::widget::PictureCursor>,
 ) {
     let editing = *mode.get() == EngineMode::Editing;
     egui::CentralPanel::default()
@@ -731,7 +731,7 @@ pub fn ui_viewport(
                 Vec2::new(uv.x, uv.y) * screen
             };
             let on_picture = pointer.filter(|p| over_viewport && image_rect.contains(*p)).map(on_screen);
-            picture_cursor.set_if_neq(ps2_engine::widget::PictureCursor::At(on_picture.filter(|_| !editing)));
+            picture_cursor.set_if_neq(nos_engine::widget::PictureCursor::At(on_picture.filter(|_| !editing)));
 
             if !editing {
                 *box_start = None;

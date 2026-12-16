@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::{actor::ActorData, prelude::*};
+use nos_engine::{actor::ActorData, prelude::*};
 
 use crate::{
     camera::EditorCameraPose,
@@ -241,7 +241,7 @@ fn entry(ui: &mut egui::Ui, icon: &str, color: egui::Color32, name: &str) -> egu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ps2_engine::{level::object_data, testing::test_app};
+    use nos_engine::{level::object_data, testing::test_app};
 
     #[test]
     fn where_the_camera_looks() {

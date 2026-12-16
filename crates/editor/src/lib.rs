@@ -1,4 +1,4 @@
-//! Unreal-style editor for ps2_engine.
+//! Unreal-style editor for nos_engine.
 //!
 //! A game runs it with its own classes, like Unreal's "<Game>Editor" target:
 //!
@@ -53,22 +53,22 @@ mod viewport;
 
 use bevy::{app::Plugins, prelude::*};
 use bevy_egui::{EguiContextPass, EguiContexts, EguiPlugin};
-use ps2_engine::{prelude::*, window_plugin};
+use nos_engine::{prelude::*, window_plugin};
 
 use camera::{EditorCamera, EditorCameraPose, SavedEditorCamera};
 use ui::{EditorHidden, EditorState, ViewportTexture};
 
 /// The project's settings and the editor's screen settings from them.
-fn editor_settings() -> ps2_engine::settings::UserSettings {
-    let project = ps2_engine::project::ProjectSettings::load(&ps2_engine::project::ProjectSettings::file());
-    ps2_engine::settings::UserSettings::for_editor(&project)
+fn editor_settings() -> nos_engine::settings::UserSettings {
+    let project = nos_engine::project::ProjectSettings::load(&nos_engine::project::ProjectSettings::file());
+    nos_engine::settings::UserSettings::for_editor(&project)
 }
 
 /// The game's `assets/`, watched: a file saved while the editor runs is
 /// loaded again, so a screen effect's shader is checked and drawn again at
 /// once (Unreal recompiles a material the same way, in the editor only).
 fn editor_asset_plugin() -> AssetPlugin {
-    AssetPlugin { watch_for_changes_override: Some(true), ..ps2_engine::asset_plugin() }
+    AssetPlugin { watch_for_changes_override: Some(true), ..nos_engine::asset_plugin() }
 }
 
 /// Opens the editor with `game`: the game's plugins (its actor classes), or `()`.
@@ -86,7 +86,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         // The editor's own screen settings: the project's, never a player's file
         // (Unreal keeps the editor's apart too); Play's changes go at Stop.
         .insert_resource(editor_settings())
-        .add_plugins((Ps2EnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
+        .add_plugins((NosEnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
         .add_plugins(game)
         .init_resource::<EditorState>()
         .insert_resource(colour_picker::SavedColours::load())
@@ -165,11 +165,11 @@ pub fn run<M>(game: impl Plugins<M>) {
 
 fn setup_editor(
     mut commands: Commands,
-    target: Res<Ps2RenderTarget>,
-    env: Res<Ps2Environment>,
+    target: Res<NosRenderTarget>,
+    env: Res<NosEnvironment>,
     mut contexts: EguiContexts,
     mut levels: EventWriter<LevelCommand>,
-    project: Res<ps2_engine::project::ProjectSettings>,
+    project: Res<nos_engine::project::ProjectSettings>,
     preferences: Res<preferences::Preferences>,
 ) {
     // Window camera: clears the window; egui draws on top of it.
@@ -188,7 +188,7 @@ fn setup_editor(
     };
     commands.spawn((
         Name::new("Editor Camera"),
-        ps2_camera(&target, &env),
+        nos_camera(&target, &env),
         EditorCamera::from_transform(&transform),
         PlayerCamera,
         EditorHidden,
@@ -217,14 +217,14 @@ fn setup_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ps2_engine::render::screen_effect::{EffectShaders, ScreenEffect, ScreenEffects};
+    use nos_engine::render::screen_effect::{EffectShaders, ScreenEffect, ScreenEffects};
     use std::time::{Duration, Instant};
 
     /// A screen effect's shader whose `Settings` has one setting, `name`.
     fn source(name: &str) -> String {
         format!(
             "#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput\n\
-             #import ps2::screen_effect::screen_colour\n\
+             #import nos::screen_effect::screen_colour\n\
              struct Settings {{ {name}: f32 }}\n\
              @group(0) @binding(3) var<uniform> settings: Settings;\n\
              @fragment\n\
@@ -249,12 +249,12 @@ mod tests {
     /// file watcher, on Windows); a game doesn't watch its files.
     #[test]
     fn a_shader_saved_while_the_editor_runs_is_read_again() {
-        assert_eq!(ps2_engine::asset_plugin().watch_for_changes_override, Some(false), "a game doesn't watch");
+        assert_eq!(nos_engine::asset_plugin().watch_for_changes_override, Some(false), "a game doesn't watch");
         let dir = std::env::temp_dir().join(format!("editor_hot_reload_{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Shaders")).unwrap();
         std::fs::write(dir.join("Shaders/Test.wgsl"), source("amount")).unwrap();
         let assets = AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..editor_asset_plugin() };
-        let mut app = ps2_engine::testing::screen_effect_app_with(assets);
+        let mut app = nos_engine::testing::screen_effect_app_with(assets);
         let effect = ScreenEffect { shader: "Shaders/Test.wgsl".into(), ..default() };
         app.world_mut().spawn((Camera3d::default(), ScreenEffects(vec![effect])));
         let has = |name: &'static str| {

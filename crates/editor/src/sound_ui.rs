@@ -4,7 +4,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::{
+use nos_engine::{
     prelude::*,
     project::ProjectSound,
     sound::{self, SoundVolumes, Voice},

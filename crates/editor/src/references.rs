@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use ps2_engine::{
+use nos_engine::{
     level::{apply_object, collect_level, object_data, CurrentLevel},
     prelude::*,
 };
@@ -398,7 +398,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<Mesh>()
-            .init_asset::<ps2_engine::render::Ps2Material>();
+            .init_asset::<nos_engine::render::NosMaterial>();
         let world = app.world_mut();
         let camera = |name: &str| LevelObjectData::new(name, Transform::default(), ObjectKind::Camera(default()));
         let tv = |camera: &str| ObjectKind::Tv { video: None, camera: Some(camera.into()) };

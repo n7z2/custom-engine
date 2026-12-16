@@ -17,7 +17,7 @@
 
 use bevy::{ecs::system::InMut, prelude::*};
 use bevy_egui::egui;
-use ps2_engine::project::{ProjectDescription, ProjectLevels, ProjectSettings};
+use nos_engine::project::{ProjectDescription, ProjectLevels, ProjectSettings};
 
 use crate::{
     asset_picker::{asset_picker_text, Choice, Library},
@@ -480,7 +480,7 @@ mod tests {
         }
         assert_eq!(project.levels.start_level, "levels/Hall.level.ron", "drawing changes nothing");
 
-        project.input.contexts.push(ps2_engine::project::ProjectInputContext { name: "Walking".into(), ..default() });
+        project.input.contexts.push(nos_engine::project::ProjectInputContext { name: "Walking".into(), ..default() });
         let texts = draw(Section::Input, &mut project, &files);
         for row in ["Input", "Add Context", "Walking", "On at Start"] {
             assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
@@ -491,7 +491,7 @@ mod tests {
             assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
         }
 
-        project.sound.groups.push(ps2_engine::project::ProjectSoundGroup { name: "Ambience".into(), ..default() });
+        project.sound.groups.push(nos_engine::project::ProjectSoundGroup { name: "Ambience".into(), ..default() });
         let texts = draw(Section::Sound, &mut project, &files);
         for row in ["Sound", "Default Group", "Sound Groups", "Ambience", "Volume"] {
             assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn every_search_word_is_on_its_page() {
-        use ps2_engine::project::{ProjectInputContext, ProjectKeyBinding, ProjectSoundGroup, PLAIN_PRESS};
+        use nos_engine::project::{ProjectInputContext, ProjectKeyBinding, ProjectSoundGroup, PLAIN_PRESS};
         let mut project = ProjectSettings::default();
         let binding = ProjectKeyBinding::new("Jump", "Space", PLAIN_PRESS);
         project.input.contexts.push(ProjectInputContext { name: "Walking".into(), bindings: vec![binding], ..default() });

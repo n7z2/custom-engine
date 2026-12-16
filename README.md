@@ -38,7 +38,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 
 | Feature | Where | Notes |
 |---|---|---|
-| Per-vertex (Gouraud) lighting | `ps2_engine/src/render/` | Custom WGSL material; up to 8 dynamic lights evaluated per vertex |
+| Per-vertex (Gouraud) lighting | `nos_engine/src/render/` | Custom WGSL material; up to 8 dynamic lights evaluated per vertex |
 | Lights placed in the level | `render/` | Point, tube (light bars, neon) and spot lights, each baked or dynamic, with or without shadows |
 | Baked lighting in vertex colours | `render/` + `bake.rs` | Uses `COLOR_0` from Blender **or** the in-engine baker (soft shadows and one bounce of reflected light, via ray casts) |
 | Sound | `sound/` | Placed sounds with attenuation, muffled by walls, random variation, groups, footsteps by floor |
@@ -54,7 +54,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Video textures | `video.rs` | `VideoScreen` on any mesh (e.g. a TV). Test pattern built in; real files with `--features video-ffmpeg` |
 | First / third person controller | `player.rs`, `character.rs` | Capsule that slides along walls, walks slopes, climbs steps and jumps, told by game code (`motion.add_input`, `movement.jump`); the view on an arm from the eyes (`camera.set_arm_length`: 0 is first person) that pulls in on walls. The keys are the game's (the Apartment's `PlayerCharacter`) |
 | Collision | `physics.rs` | `avian3d`. Level meshes get exact static colliders automatically while playing. Crates, barrels and any object with **Physics** on fall and can be pushed |
-| Actor classes | `actor.rs` + `test_level/src` | Write classes like in Unreal C++, in C++ or Rust (`on_begin`, `on_tick`, `on_event`, members grouped by system: `transform.location()`, `tags.has`), built on `ps2::Pawn` or `ps2::Character`. Their fields (numbers, true / false, text, sounds, and arrays of them) are editable in Details. The test level's are C++ (`include/ps2/actor.hpp`) |
+| Actor classes | `actor.rs` + `test_level/src` | Write classes like in Unreal C++, in C++ or Rust (`on_begin`, `on_tick`, `on_event`, members grouped by system: `transform.location()`, `tags.has`), built on `nos::Pawn` or `nos::Character`. Their fields (numbers, true / false, text, sounds, and arrays of them) are editable in Details. The test level's are C++ (`include/nos/actor.hpp`) |
 | Sky and clouds | `render/sky.rs` | Objects in the level: gradient or panorama, stars, moon or sun, lightning, volumetric clouds, in PS2 colours |
 | Crosshair and prompt | `hud.rs` | A dot, and "[E] Open" when you look at something you can use |
 | Particles | `particles.rs` | Emitters as objects in the level; they also run while editing |
@@ -64,7 +64,7 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 
 ```
 Cargo.toml                 workspace
-crates/ps2_engine/         runtime (use this from your game)
+crates/nos_engine/         runtime (use this from your game)
   src/render/              PS2 material + shader, render target, glTF conversion
   src/bake.rs              vertex light baker
   src/object_light.rs      baked light for things that move
@@ -77,8 +77,8 @@ crates/ps2_engine/         runtime (use this from your game)
   src/player.rs            FPS / TPS controller
   src/testing.rs           play levels in tests, without a window
   src/demo.rs              test level
-crates/ps2_derive/         #[derive(ClassFields)] for Rust classes: field kinds, /// comments as tooltips
-crates/ps2_header_tool/    build-time tool: a C++ game's /// field comments as tooltips (as Unreal's header tool)
+crates/nos_derive/         #[derive(ClassFields)] for Rust classes: field kinds, /// comments as tooltips
+crates/nos_header_tool/    build-time tool: a C++ game's /// field comments as tooltips (as Unreal's header tool)
 crates/editor/             the editor, a library a game runs with its classes (and on its own, with none)
 test_level/                the Apartment, made like a game using the engine (rule 9); the engine never names it
   src/                     its classes (Door, Stalker…), the standalone game and its editor

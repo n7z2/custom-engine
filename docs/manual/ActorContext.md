@@ -1,6 +1,6 @@
 # ActorContext
 
-`ps2_engine::actor::ActorContext`, in `use ps2_engine::prelude::*`
+`nos_engine::actor::ActorContext`, in `use nos_engine::prelude::*`
 
 `ctx` in every [Actor](Actor.md) event. Everything an actor does to itself, the
 player or the rest of the level goes through it, **grouped by system** (rule 16):
@@ -114,7 +114,7 @@ a menu or the W held while it closes doesn't go on. Play starts and stops in `Ga
 with the cursor hidden. In the editor, Esc still stops Play in every mode, as Unreal's
 does, and the game never sees that Esc (bind it all the same: the game built on its own
 gets it); Shift+F1 frees the mouse there and a click in the view takes it back. `mode` gives the mode now (Unreal keeps it in the game viewport client, with no
-getter). In C++ `input.set_mode(ps2::InputMode::Widgets)`, `input.mode()`.
+getter). In C++ `input.set_mode(nos::InputMode::Widgets)`, `input.mode()`.
 
 **Example**: a pause menu opened with Tab and closed with its BACK button (in the
 `Widgets` mode the game reads no keys, so a button closes it).
@@ -369,7 +369,7 @@ in the contexts that are on:
 An action nothing is bound to is zero and `false`. Like [is_down](#inputis_down),
 the first three are zero and `false` while a text box has the keys and in the input
 mode `Widgets`; `action_completed` comes through always. In C++ the same names;
-`action_value` gives a `ps2::Vec3`.
+`action_value` gives a `nos::Vec3`.
 
 **Example**
 ```rust
@@ -422,7 +422,7 @@ What `key` gives `action` in `context` while held: the `value` it was bound with
 ([bind_key](#inputbind_key)); `None` if it isn't bound there. Rebinding one key of an
 action whose keys give different values (the four of `"Move"`) is finding it by its
 value, then `unbind_key` and `bind_key` the new one with the same value. In C++
-`input.binding_value(context, action, key)`, a `std::optional<ps2::Vec3>`.
+`input.binding_value(context, action, key)`, a `std::optional<nos::Vec3>`.
 
 **Example**: the next key pressed walks ahead instead of the one that did; Escape
 cancels.
@@ -632,7 +632,7 @@ along a bar (100 by 12 pixels, 0 to 1), **TextBox** a line the player types in a
 clicking it, Enter sends it (120 pixels wide); see [set_checked](#widgetsset_checked-is_checked).
 A new element sits at the top left of a canvas, or
 at the start of a row or column, and is as big as what it holds. In C++
-`ps2::WidgetType`; in C `PS2_WIDGET_*`.
+`nos::WidgetType`; in C `NOS_WIDGET_*`.
 
 **Unity:** UI Toolkit's `VisualElement`, `Label`, `Image`, `Button`, `ScrollView` ·
 **Unreal:** `UCanvasPanel`, `UHorizontalBox`, `UVerticalBox`, `UOverlay`,
@@ -1169,7 +1169,7 @@ ctx.widgets().on_text_committed(text_box: Entity, function: CommitFunction<Self>
 // fn moved(&mut self, ctx: &mut ActorContext, slider: Entity, value: f32)
 // fn typed(&mut self, ctx: &mut ActorContext, text_box: Entity, text: &str)
 // fn done(&mut self, ctx: &mut ActorContext, text_box: Entity, text: &str, how: TextCommit)
-pub enum TextCommit { Enter, FocusLost, Escape }   // ps2_engine::widget::TextCommit
+pub enum TextCommit { Enter, FocusLost, Escape }   // nos_engine::widget::TextCommit
 ```
 Calls `function` of this actor when the player changes the control: ticks or unticks
 the check box, drags the slider to another value, types in or rubs out a letter of
@@ -1182,7 +1182,7 @@ change: calling it again replaces it; a function for another kind of control (a
 check box's for a slider) is refused with a warning. Until the control is removed,
 the actor goes or Play stops. In C++ any function, such as a lambda:
 `widgets.on_value_changed(volume, [this](float v) { ... })`,
-`widgets.on_text_committed(name, [this](const std::string& text, ps2::TextCommit how) { ... })`;
+`widgets.on_text_committed(name, [this](const std::string& text, nos::TextCommit how) { ... })`;
 `{}` stops it.
 
 **While the player types in a text box** (from clicking it until Enter, Escape or a
@@ -1267,7 +1267,7 @@ pixels or seconds.
 ctx.widgets().play_blink(element: Entity, every: f32, shown: f32)
 ctx.widgets().play_fade(element: Entity, from: f32, to: f32, seconds: f32, ease: Ease)
 ctx.widgets().play_move(element: Entity, from: Vec2, to: Vec2, seconds: f32, ease: Ease)
-// pub enum Ease { Linear, In, Out, InOut }   (ps2_engine::widget::Ease)
+// pub enum Ease { Linear, In, Out, InOut }   (nos_engine::widget::Ease)
 ```
 Changes over time that the engine plays on an element, changing what's drawn, never
 building it again. `play_blink`: shown for the first `shown` part (0 to 1) of every
@@ -1277,7 +1277,7 @@ building it again. `play_blink`: shown for the first `shown` part (0 to 1) of ev
 then on, so `set_opacity` / `set_translation` called while it plays are overwritten
 when it ends); another of the same kind takes its place, and a blink, a fade and a
 move can play together. `every` must be more than 0. `Ease`: `In` starts slowly, `Out` ends slowly, `InOut` both.
-(C++: `ps2::Ease`, linear if left out; `ps2::Vec2`.)
+(C++: `nos::Ease`, linear if left out; `nos::Vec2`.)
 
 **Example**: a REC dot that blinks, and a notice that fades in and slides down.
 ```rust
@@ -1405,7 +1405,7 @@ pub struct Bounds {
 ```
 The box its meshes fill in the world, lined up with the world's axes: how big a
 thing is, where its bottom is. `None` if it has no meshes yet (a model still
-loading) or is gone. Particles are left out. In C++ it's `ps2::Bounds`.
+loading) or is gone. Particles are left out. In C++ it's `nos::Bounds`.
 
 **Example**
 ```rust
@@ -1777,7 +1777,7 @@ pub struct Hit {
     pub tags: Vec<String>,  // the object's tags
 }
 ```
-What [`physics.cast_ray`](#physicscast_ray) hit. In C++ `ps2::Hit` has the same,
+What [`physics.cast_ray`](#physicscast_ray) hit. In C++ `nos::Hit` has the same,
 without `tags`: ask [`tags.has`](#tagshas).
 
 **Unity:** `RaycastHit` · **Unreal:** `FHitResult`
@@ -1856,7 +1856,7 @@ that one: unlike Unreal, the object that came in isn't told):
 [`on_overlap_begin`](Actor.md#on_overlap_begin) and
 [`on_overlap_end`](Actor.md#on_overlap_end). Nothing happens while editing. The
 editor draws volumes as pink lines (Show > Volumes and zones), and the Collision
-view mode draws them too, also while playing. In C++: `ps2::CollisionVolume`,
+view mode draws them too, also while playing. In C++: `nos::CollisionVolume`,
 with the same fields and `cuboid`, `sphere`, `capsule`, `at`.
 
 **Example**
@@ -1993,7 +1993,7 @@ wall is behind them; this stays at the eyes. What's attached to it moves with th
 the same frame: a flashlight that shines from the player, a thing carried in
 front of them. In first person it's where `object` is. Made the first time it's
 asked for and kept; `None` if there's no player. In C++ the same name (false
-`ps2::Entity` without a player).
+`nos::Entity` without a player).
 
 **Example**: a beam held low and to the right of the eyes, in either view.
 ```rust
@@ -2077,7 +2077,7 @@ lights are as they were and added ones are gone. The setters give `false` if `of
 isn't a light (or, for the cone, not a spot light). Baked lights are in the walls'
 vertex colours: changing or hiding one changes only what it gives moving things
 and dynamic light. In C++ the same names (`light.set_intensity(e, 2.0f)`), with
-`ps2::Colour`.
+`nos::Colour`.
 
 **Unity:** `Light` (`enabled`, `intensity`, `color`, `range`, `spotAngle`) ·
 **Unreal:** `USpotLightComponent`, `ULightComponent`, `ULocalLightComponent`
@@ -2319,7 +2319,7 @@ ctx.log().warning("there is no object named Door");
 ## motion
 
 For classes built on [`Pawn` or `Character`](Characters.md) (C++: a member of
-`ps2::Pawn`). Unreal has these on `APawn`.
+`nos::Pawn`). Unreal has these on `APawn`.
 
 ### motion.add_input
 
@@ -2415,7 +2415,7 @@ Assets' `CameraRotation`) · **Unreal:** `APawn::AddControllerYawInput`,
 ## nav
 
 Sending a character somewhere, for classes built on [`Character`](Characters.md)
-(C++: a member of `ps2::Character`). It goes there by itself, frame after frame,
+(C++: a member of `nos::Character`). It goes there by itself, frame after frame,
 and its class's [`on_move_done`](Actor.md#on_move_done) says how the move ended.
 Unreal does this with an `AAIController`; here the character has it. For now it
 goes **straight** at the goal: finding a way around walls comes with navigation
@@ -2505,7 +2505,7 @@ if ctx.rendering().was_drawn(0.2) && ctx.sight().has_line_to(player) {
 
 ## movement
 
-How a [`Character`](Characters.md) moves (C++: a member of `ps2::Character`). Its
+How a [`Character`](Characters.md) moves (C++: a member of `nos::Character`). Its
 other settings are fields of `Character`, reached with
 [`components`](#components) in Rust.
 
@@ -2618,7 +2618,7 @@ ctx.movement().set_orient_to_movement(self.third_person);
 ## sight
 
 What a pawn can see from its eyes, for classes built on [`Pawn` or
-`Character`](Characters.md) (C++: a member of `ps2::Pawn`). Unreal has this on
+`Character`](Characters.md) (C++: a member of `nos::Pawn`). Unreal has this on
 the pawn's controller.
 
 ### sight.has_line_to
@@ -2672,7 +2672,7 @@ let in_sight = ctx.sight().has_line_from(view, me);
 
 ## rendering
 
-Whether objects were drawn (C++: a member of `ps2::Actor`).
+Whether objects were drawn (C++: a member of `nos::Actor`).
 
 ### rendering.was_drawn
 
@@ -2834,7 +2834,7 @@ pub struct TimerHandle; // Copy, Default (none)
 handle.is_none() -> bool
 ```
 Which timer. The default, and what a timer that couldn't be set gives, is none.
-A handle is never used again for another timer. In C++ `ps2::TimerHandle`, false
+A handle is never used again for another timer. In C++ `nos::TimerHandle`, false
 if it names none.
 
 **Unreal:** `FTimerHandle`
@@ -2845,7 +2845,7 @@ if it names none.
 
 The player's screen settings: resolution, window or full screen, frame rate
 limit, vsync and render scale, for a game's options menu (C++: a member of
-`ps2::Actor`). The setters only **choose**; nothing changes on screen until
+`nos::Actor`). The setters only **choose**; nothing changes on screen until
 [`settings.apply`](#settingsapply), which also saves them for the player. The
 getters give what's chosen (maybe not applied yet), as Unreal's do.
 
@@ -2929,7 +2929,7 @@ The sizes the main monitor can be switched to for full screen, each once,
 smallest first, none under 640 x 480; empty without a screen. A window can be any
 size, but these make a good list to choose from (keep them under
 `desktop_resolution` for a window, so its frame fits). C++ gives a
-`std::vector<ps2::UVec2>`.
+`std::vector<nos::UVec2>`.
 
 **Example**
 ```rust
@@ -2954,7 +2954,7 @@ main monitor. `Borderless`: no frame, over the whole main monitor at its own
 resolution (quick to switch to and from, the usual choice). `Fullscreen`: the
 monitor switched to `screen_resolution`, at its fastest refresh for that size
 (its own mode if it hasn't that size). Windowed unless the project says
-otherwise. C++: `ps2::WindowMode::Borderless`.
+otherwise. C++: `nos::WindowMode::Borderless`.
 
 **Example**
 ```rust

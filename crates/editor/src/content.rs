@@ -10,7 +10,7 @@ use std::{collections::HashSet, path::Path};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use ps2_engine::{
+use nos_engine::{
     level::{apply_object, object_data},
     prelude::*,
     sound::is_sound_file,
@@ -1366,7 +1366,7 @@ fn show_preview(world: &mut World, path: String, objects: Vec<LevelObjectData>, 
         .spawn((Name::new("Preview"), Preview(path), EditorHidden, Transform::from_translation(at), Visibility::default()))
         .id();
     // Horror levels are dark; what's in your hand shouldn't be.
-    let lamp = Ps2PointLight { intensity: 1.2, range: 4.0, mode: LightMobility::Dynamic, ..default() };
+    let lamp = NosPointLight { intensity: 1.2, range: 4.0, mode: LightMobility::Dynamic, ..default() };
     world.spawn((lamp, Transform::from_xyz(0.0, 2.2, 0.0), Visibility::default(), ChildOf(root)));
     for mut object in objects {
         // Only its looks. It isn't part of the level yet.
@@ -1382,7 +1382,7 @@ pub fn place_assets(
     mut state: ResMut<EditorState>,
     mut commands: Commands,
     mut ray_cast: MeshRayCast,
-    target: Res<Ps2RenderTarget>,
+    target: Res<NosRenderTarget>,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
     parents: Query<&ChildOf>,
@@ -1478,7 +1478,7 @@ mod tests {
 
     /// An assets folder of its own for each test.
     fn assets(test: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("ps2_content_{test}_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("nos_content_{test}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for dir in ["levels", "models", "Kitchen", "gltf"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();

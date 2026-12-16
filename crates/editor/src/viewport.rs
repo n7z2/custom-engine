@@ -23,7 +23,7 @@ use bevy::{
 use bevy_egui::{egui, EguiContexts};
 use bevy::window::{Monitor, PrimaryMonitor};
 use bevy::ecs::system::InMut;
-use ps2_engine::{
+use nos_engine::{
     prelude::*,
     settings::{ScreenSettings, UserSettings, WindowMode},
 };
@@ -47,7 +47,7 @@ pub const SCALE_STEPS: [f32; 5] = [0.0625, 0.125, 0.25, 0.5, 1.0];
 pub const CAMERA_SPEEDS: [f32; 8] = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0];
 /// How far an orthographic camera stays back from what it looks at.
 pub const ORTHO_BACK: f32 = 500.0;
-/// The field of view the game sees through (`ps2_camera`).
+/// The field of view the game sees through (`nos_camera`).
 const GAME_FOV: f32 = 60.0;
 /// The viewport's own screen percentage while editing, smallest and largest
 /// (Options > Render Scale, Unreal's Screen Percentage, its override).
@@ -324,7 +324,7 @@ pub fn fit_picture(
     settings: Option<Res<UserSettings>>,
     monitors: Query<&Monitor, With<PrimaryMonitor>>,
     mode: Res<State<EngineMode>>,
-    mut target: ResMut<Ps2RenderTarget>,
+    mut target: ResMut<NosRenderTarget>,
 ) {
     let game = settings.map(|s| s.applied().clone()).unwrap_or_default();
     let desktop = monitors.iter().next().map_or(UVec2::ZERO, Monitor::physical_size);
@@ -336,7 +336,7 @@ pub fn fit_picture(
         return; // not drawn yet
     }
     let (scale, _) = picture_scale(*mode.get(), game.render_scale, &viewport);
-    Ps2RenderTarget::show_at(&mut target, state.viewport_pixels, scale);
+    NosRenderTarget::show_at(&mut target, state.viewport_pixels, scale);
 }
 
 /// What decides the viewport's screen percentage.
@@ -408,7 +408,7 @@ pub fn after_play(mut settings: ResMut<ViewportSettings>) {
     settings.set_changed();
 }
 
-/// The game sees through its own lens: perspective, as `ps2_camera` makes it.
+/// The game sees through its own lens: perspective, as `nos_camera` makes it.
 pub fn game_projection(mut cameras: Query<&mut Projection, With<EditorCamera>>) {
     for mut projection in &mut cameras {
         *projection = perspective(GAME_FOV);
@@ -990,7 +990,7 @@ mod tests {
                 settings
             })
             .init_resource::<ViewportSettings>()
-            .insert_resource(Ps2RenderTarget {
+            .insert_resource(NosRenderTarget {
                 image: Handle::default(),
                 size: UVec2::new(1280, 720),
                 shown_at: UVec2::new(1280, 720),
@@ -999,7 +999,7 @@ mod tests {
             })
             .add_systems(Update, fit_picture);
         app.update();
-        let target = app.world().resource::<Ps2RenderTarget>();
+        let target = app.world().resource::<NosRenderTarget>();
         assert_eq!((target.shown_at, target.scale), (UVec2::new(2400, 1300), 1.0), "sharp while editing");
         assert_eq!(app.world().resource::<EditorState>().picture_shape, None, "filling the viewport");
 
@@ -1007,16 +1007,16 @@ mod tests {
         app.world_mut().resource_mut::<ViewportSettings>().preview_game = true;
         app.update();
         assert_eq!(app.world().resource::<EditorState>().picture_shape, Some(UVec2::new(1600, 900)));
-        assert_eq!(app.world().resource::<Ps2RenderTarget>().scale, 0.5, "the game's render scale while editing");
+        assert_eq!(app.world().resource::<NosRenderTarget>().scale, 0.5, "the game's render scale while editing");
         app.world_mut().resource_mut::<ViewportSettings>().preview_game = false;
         app.update();
         assert_eq!(app.world().resource::<EditorState>().picture_shape, None);
-        assert_eq!(app.world().resource::<Ps2RenderTarget>().scale, 1.0, "sharp again");
+        assert_eq!(app.world().resource::<NosRenderTarget>().scale, 1.0, "sharp again");
 
         app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
         app.update();
         app.update();
-        assert_eq!(app.world().resource::<Ps2RenderTarget>().scale, 0.5, "the game's render scale in Play");
+        assert_eq!(app.world().resource::<NosRenderTarget>().scale, 0.5, "the game's render scale in Play");
     }
 
     #[test]

@@ -8,16 +8,16 @@
 //   (the player's view pitch limits set read back so).
 // Once it has stood for a moment it jumps, and takes the jump back with
 // stop_jumping if `cancel`.
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
 #include <cmath>
 
-class Jumper : public ps2::Character {
+class Jumper : public nos::Character {
 public:
     bool cancel = false;
     float arm = 2.5f;
 
-    static void fields(ps2::Fields<Jumper>& f) {
+    static void fields(nos::Fields<Jumper>& f) {
         f.add("cancel", &Jumper::cancel);
         f.add("arm", &Jumper::arm);
     }
@@ -26,7 +26,7 @@ public:
         if (movement.orient_to_movement()) tags.add(self, "Orients");
         movement.set_orient_to_movement(false);
         if (!movement.orient_to_movement()) tags.add(self, "FacesLook");
-        ps2::Vec3 ahead = motion.control_rotation() * ps2::Vec3(0.0f, 0.0f, -1.0f);
+        nos::Vec3 ahead = motion.control_rotation() * nos::Vec3(0.0f, 0.0f, -1.0f);
         if (std::abs(ahead.z + 1.0f) < 1e-4f) tags.add(self, "LooksAhead");
         camera.set_arm_length(arm);
         if (camera.arm_length() == arm) tags.add(self, "Arm");
@@ -49,8 +49,8 @@ private:
     float waited = 0.0f;
 };
 
-extern "C" const Ps2Class* const* jumper_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(Jumper)};
+extern "C" const NosClass* const* jumper_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(Jumper)};
     *count = 1;
     return list;
 }

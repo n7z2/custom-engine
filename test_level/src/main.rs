@@ -12,7 +12,7 @@
 //! saves the window at frame N and quits.
 
 use bevy::prelude::*;
-use ps2_engine::{prelude::*, project::ProjectSettings};
+use nos_engine::{prelude::*, project::ProjectSettings};
 
 fn main() {
     // Project Settings > Description: the window's title.
@@ -21,10 +21,10 @@ fn main() {
         .add_plugins(default_plugins(&project.name()))
         .insert_resource(project)
         .add_plugins((
-            Ps2EnginePlugin {
+            NosEnginePlugin {
                 start_mode: EngineMode::Playing,
             },
-            Ps2PresentPlugin,
+            NosPresentPlugin,
             DemoPlugin,
             test_level::GamePlugin,
         ))
@@ -32,6 +32,6 @@ fn main() {
         .run();
 }
 
-fn setup(mut commands: Commands, target: Res<Ps2RenderTarget>, env: Res<Ps2Environment>) {
-    commands.spawn((Name::new("Game Camera"), ps2_camera(&target, &env), PlayerCamera));
+fn setup(mut commands: Commands, target: Res<NosRenderTarget>, env: Res<NosEnvironment>) {
+    commands.spawn((Name::new("Game Camera"), nos_camera(&target, &env), PlayerCamera));
 }

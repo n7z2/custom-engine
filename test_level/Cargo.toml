@@ -17,10 +17,10 @@ path = "src/bin/apartment-editor.rs"
 # Compiles the classes, which are C++ (src/*.cpp).
 cc = "1"
 # Reads the /// comments above their fields, as tooltips for Details.
-ps2_header_tool = { workspace = true }
+nos_header_tool = { workspace = true }
 
 [dependencies]
 bevy = { workspace = true }
-ps2_engine = { workspace = true }
+nos_engine = { workspace = true }
 editor = { workspace = true }
 serde = { workspace = true }

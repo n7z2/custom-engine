@@ -3,7 +3,7 @@
 #include <cstdio>
 
 namespace {
-const ps2::Colour bone{0.95f, 0.95f, 0.9f};
+const nos::Colour bone{0.95f, 0.95f, 0.9f};
 }
 
 void Camcorder::on_begin() {
@@ -19,25 +19,25 @@ void Camcorder::on_begin() {
 void Camcorder::make_widget() {
     root = widgets.create_on_screen();
 
-    ps2::Entity name = add_text(root, "Label", label);
-    widgets.set_anchor(name, ps2::Anchor::TopLeft);
+    nos::Entity name = add_text(root, "Label", label);
+    widgets.set_anchor(name, nos::Anchor::TopLeft);
     widgets.set_position(name, 16.0f, 16.0f);
 
     // The red dot blinks while recording, as on a real camcorder.
-    ps2::Entity rec = widgets.add(root, ps2::WidgetType::Row, "Rec");
-    widgets.set_anchor(rec, ps2::Anchor::TopRight);
+    nos::Entity rec = widgets.add(root, nos::WidgetType::Row, "Rec");
+    widgets.set_anchor(rec, nos::Anchor::TopRight);
     widgets.set_position(rec, -16.0f, 16.0f);
     widgets.set_gap(rec, 6.0f, 0.0f);
-    ps2::Entity dot = widgets.add(rec, ps2::WidgetType::Box, "RecDot");
+    nos::Entity dot = widgets.add(rec, nos::WidgetType::Box, "RecDot");
     widgets.set_size(dot, 12.0f, 12.0f);
-    widgets.set_alignment(dot, ps2::Align::Start, ps2::Align::Centre);
+    widgets.set_alignment(dot, nos::Align::Start, nos::Align::Centre);
     widgets.set_colour(dot, {0.9f, 0.08f, 0.05f});
     widgets.set_corners(dot, 6.0f);
     widgets.play_blink(dot, 1.0f, 0.6f);
     add_text(rec, "RecText", "REC");
 
-    ps2::Entity time = widgets.add(root, ps2::WidgetType::Column, "Time");
-    widgets.set_anchor(time, ps2::Anchor::BottomLeft);
+    nos::Entity time = widgets.add(root, nos::WidgetType::Column, "Time");
+    widgets.set_anchor(time, nos::Anchor::BottomLeft);
     widgets.set_position(time, 16.0f, -16.0f);
     widgets.set_gap(time, 0.0f, 3.0f);
     clock = add_text(time, "Clock", "");
@@ -46,8 +46,8 @@ void Camcorder::make_widget() {
     add_battery();
 }
 
-ps2::Entity Camcorder::add_text(ps2::Entity parent, const std::string& name, const std::string& text) {
-    ps2::Entity words = widgets.add(parent, ps2::WidgetType::Text, name);
+nos::Entity Camcorder::add_text(nos::Entity parent, const std::string& name, const std::string& text) {
+    nos::Entity words = widgets.add(parent, nos::WidgetType::Text, name);
     widgets.set_text(words, text);
     widgets.set_font(words, "", 18.0f);
     widgets.set_colour(words, bone);
@@ -56,19 +56,19 @@ ps2::Entity Camcorder::add_text(ps2::Entity parent, const std::string& name, con
 }
 
 void Camcorder::add_battery() {
-    ps2::Entity battery = widgets.add(root, ps2::WidgetType::Box, "Battery");
-    widgets.set_anchor(battery, ps2::Anchor::BottomRight);
+    nos::Entity battery = widgets.add(root, nos::WidgetType::Box, "Battery");
+    widgets.set_anchor(battery, nos::Anchor::BottomRight);
     widgets.set_position(battery, -16.0f, -16.0f);
     widgets.set_size(battery, 32.0f, 14.0f);
     widgets.set_padding(battery, 2.0f, 2.0f, 2.0f, 2.0f);
     widgets.set_colour(battery, {0.0f, 0.0f, 0.0f, 0.0f});
     widgets.set_edge(battery, 2.0f, bone);
-    ps2::Entity cells = widgets.add(battery, ps2::WidgetType::Row, "Cells");
-    widgets.set_alignment(cells, ps2::Align::Fill, ps2::Align::Fill);
+    nos::Entity cells = widgets.add(battery, nos::WidgetType::Row, "Cells");
+    widgets.set_alignment(cells, nos::Align::Fill, nos::Align::Fill);
     widgets.set_gap(cells, 2.0f, 0.0f);
     for (const char* name : {"Cell1", "Cell2", "Cell3"}) {
-        ps2::Entity cell = widgets.add(cells, ps2::WidgetType::Image, name);
-        widgets.set_alignment(cell, ps2::Align::Fill, ps2::Align::Fill);
+        nos::Entity cell = widgets.add(cells, nos::WidgetType::Image, name);
+        widgets.set_alignment(cell, nos::Align::Fill, nos::Align::Fill);
         widgets.set_colour(cell, bone);
     }
 }

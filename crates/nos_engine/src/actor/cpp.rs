@@ -1,0 +1,2848 @@
+//! Actor classes written in C++. Guide: `docs/manual/Cpp.md`.
+//!
+//! The engine stays Rust; a game's classes can be C++. They're described to the
+//! engine by a table of plain C functions ([`NosClass`]), made for you by the
+//! header `include/nos/actor.hpp`, and they call the engine back through another
+//! table ([`NosApi`]) that comes with every call. Nothing crosses the border but
+//! numbers, flat structs and text, so the same works for a C++ DLL later.
+//!
+//! The C side of every struct here is in `include/nos/engine.h`: change both
+//! together, and raise [`NOS_API_VERSION`] when the API table changes.
+
+use std::{
+    ffi::{c_char, c_void, CStr, CString},
+    sync::Arc,
+};
+
+use bevy::{ecs::entity_disabling::Disabled, prelude::*};
+use ron::{value::Number, Value};
+
+use super::{
+    end_actor_with, group, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, Begun, Call,
+    Driver, FieldInfo, LogLevel, PlaySet, StopSet, TimerHandle, Unit,
+};
+use crate::{
+    character::{Character, Pawn},
+    input_actions::InputKey,
+    level::{LevelObjectData, ObjectKind},
+    nav::MoveResult,
+    player::InputMode,
+    render::draw_mode::{DrawMode, ShowFlag},
+    settings::WindowMode,
+    sound::{Attenuation, FalloffCurve, SoundPlace, SoundShape, SoundSource},
+    volume::{CollisionVolume, TriggerFilter},
+    widget::{element::Listen, Align, Anchor, Ease, WidgetSays, WidgetType, WidgetValue},
+    EngineMode,
+};
+
+/// Raised when [`NosApi`] changes; `engine.h` has the same number.
+pub const NOS_API_VERSION: u32 = 33;
+
+// --- What crosses the border (mirrored in engine.h) ---
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NosVec3 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NosQuat {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+/// Four numbers, such as a screen effect's vector or colour setting.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NosVec4 {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+impl From<Vec4> for NosVec4 {
+    fn from(v: Vec4) -> Self {
+        Self { x: v.x, y: v.y, z: v.z, w: v.w }
+    }
+}
+
+impl From<NosVec4> for Vec4 {
+    fn from(v: NosVec4) -> Self {
+        Vec4::new(v.x, v.y, v.z, v.w)
+    }
+}
+
+/// A colour: red, green, blue and alpha, 0 to 1, as a colour picker shows them (sRGB).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NosColour {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl From<NosColour> for Color {
+    fn from(c: NosColour) -> Self {
+        Color::srgba(c.r, c.g, c.b, c.a)
+    }
+}
+
+impl From<Color> for NosColour {
+    fn from(c: Color) -> Self {
+        let c = c.to_srgba();
+        NosColour { r: c.red, g: c.green, b: c.blue, a: c.alpha }
+    }
+}
+
+/// A size in pixels, such as a screen resolution.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NosUVec2 {
+    pub x: u32,
+    pub y: u32,
+}
+
+impl From<UVec2> for NosUVec2 {
+    fn from(v: UVec2) -> Self {
+        Self { x: v.x, y: v.y }
+    }
+}
+
+impl From<NosUVec2> for UVec2 {
+    fn from(v: NosUVec2) -> Self {
+        UVec2::new(v.x, v.y)
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NosTransform {
+    pub translation: NosVec3,
+    pub rotation: NosQuat,
+    pub scale: NosVec3,
+}
+
+impl From<Vec3> for NosVec3 {
+    fn from(v: Vec3) -> Self {
+        Self { x: v.x, y: v.y, z: v.z }
+    }
+}
+
+impl From<NosVec3> for Vec3 {
+    fn from(v: NosVec3) -> Self {
+        Vec3::new(v.x, v.y, v.z)
+    }
+}
+
+impl From<Quat> for NosQuat {
+    fn from(q: Quat) -> Self {
+        NosQuat { x: q.x, y: q.y, z: q.z, w: q.w }
+    }
+}
+
+impl From<Transform> for NosTransform {
+    fn from(t: Transform) -> Self {
+        Self {
+            translation: t.translation.into(),
+            rotation: t.rotation.into(),
+            scale: t.scale.into(),
+        }
+    }
+}
+
+impl From<NosTransform> for Transform {
+    fn from(t: NosTransform) -> Self {
+        let q = t.rotation;
+        Transform {
+            translation: t.translation.into(),
+            rotation: Quat::from_xyzw(q.x, q.y, q.z, q.w).normalize(),
+            scale: t.scale.into(),
+        }
+    }
+}
+
+/// What a ray hit ([`super::Hit`] without its tags; ask `tags.has`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NosHit {
+    /// The level object's root.
+    pub object: u64,
+    pub point: NosVec3,
+    pub normal: NosVec3,
+    pub distance: f32,
+}
+
+impl From<&super::Hit> for NosHit {
+    fn from(hit: &super::Hit) -> Self {
+        Self {
+            object: hit.object.to_bits(),
+            point: hit.point.into(),
+            normal: hit.normal.into(),
+            distance: hit.distance,
+        }
+    }
+}
+
+/// A box lined up with the world's axes ([`super::Bounds`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NosBounds {
+    pub center: NosVec3,
+    pub half_size: NosVec3,
+}
+
+/// `NosVolume::shape`: [`VolumeShape`] as a number.
+pub const NOS_VOLUME_BOX: u32 = 0;
+pub const NOS_VOLUME_SPHERE: u32 = 1;
+pub const NOS_VOLUME_CAPSULE: u32 = 2;
+
+/// A collision volume ([`CollisionVolume`]) as it crosses: `half_size` for a
+/// box, `radius` for a sphere, `radius` and `half_height` for a capsule.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NosVolume {
+    pub shape: u32,
+    pub half_size: NosVec3,
+    pub radius: f32,
+    pub half_height: f32,
+    pub offset: NosVec3,
+    /// A trigger filter's name; null or "" for Anything.
+    pub triggered_by: *const c_char,
+    /// May be null for none.
+    pub only_tag: *const c_char,
+}
+
+impl NosVolume {
+    /// Nothing for a shape it doesn't know.
+    fn volume(&self) -> Option<CollisionVolume> {
+        let volume = match self.shape {
+            NOS_VOLUME_BOX => CollisionVolume::cuboid(self.half_size.into()),
+            NOS_VOLUME_SPHERE => CollisionVolume::sphere(self.radius),
+            NOS_VOLUME_CAPSULE => CollisionVolume::capsule(self.radius, self.half_height),
+            _ => return None,
+        };
+        let only_tag = text(self.only_tag).trim().to_owned();
+        let triggered_by = match text(self.triggered_by).trim() {
+            "" => TriggerFilter::ANYTHING.to_owned(),
+            name => name.to_owned(),
+        };
+        Some(CollisionVolume { triggered_by, only_tag, ..volume.at(self.offset.into()) })
+    }
+}
+
+/// `NosAttenuation::shape`: [`SoundShape`] as a number.
+pub const NOS_SOUND_SPHERE: u32 = 0;
+pub const NOS_SOUND_BOX: u32 = 1;
+/// `NosAttenuation::curve`: [`FalloffCurve`] as a number.
+pub const NOS_FALLOFF_LINEAR: u32 = 0;
+pub const NOS_FALLOFF_NATURAL: u32 = 1;
+pub const NOS_FALLOFF_STEEP: u32 = 2;
+
+/// How far a sound carries ([`Attenuation`]): `radius` for a sphere, `size`
+/// for a box.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NosAttenuation {
+    pub shape: u32,
+    pub radius: f32,
+    pub size: NosVec3,
+    pub falloff: f32,
+    pub curve: u32,
+    pub through_walls: f32,
+}
+
+impl NosAttenuation {
+    /// Nothing for a shape or curve it doesn't know.
+    fn attenuation(&self) -> Option<Attenuation> {
+        let shape = match self.shape {
+            NOS_SOUND_SPHERE => SoundShape::Sphere { radius: self.radius },
+            NOS_SOUND_BOX => SoundShape::Box { size: Vec3::from(self.size).to_array() },
+            _ => return None,
+        };
+        let curve = match self.curve {
+            NOS_FALLOFF_LINEAR => FalloffCurve::Linear,
+            NOS_FALLOFF_NATURAL => FalloffCurve::Natural,
+            NOS_FALLOFF_STEEP => FalloffCurve::Steep,
+            _ => return None,
+        };
+        Some(Attenuation { shape, falloff: self.falloff, curve, through_walls: self.through_walls })
+    }
+}
+
+/// A sound and how it plays ([`SoundSource`], without `auto_play`, which is
+/// for sounds placed in a level). `group` may be null for the project's
+/// default group; without `has_attenuation` it's equally loud everywhere.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NosSoundSource {
+    pub sound: *const c_char,
+    pub volume: f32,
+    pub pitch: f32,
+    pub vary_volume: f32,
+    pub vary_pitch: f32,
+    pub looping: bool,
+    pub pause_min: f32,
+    pub pause_max: f32,
+    pub fade: f32,
+    pub group: *const c_char,
+    pub has_attenuation: bool,
+    pub attenuation: NosAttenuation,
+}
+
+impl NosSoundSource {
+    /// Nothing for an attenuation it doesn't know.
+    fn source(&self) -> Option<SoundSource> {
+        let attenuation = match self.has_attenuation {
+            true => Some(self.attenuation.attenuation()?),
+            false => None,
+        };
+        Some(SoundSource {
+            sound: text(self.sound).to_owned(),
+            volume: self.volume,
+            pitch: self.pitch,
+            vary_volume: self.vary_volume,
+            vary_pitch: self.vary_pitch,
+            looping: self.looping,
+            pause: [self.pause_min, self.pause_max],
+            fade: self.fade,
+            group: text(self.group).to_owned(),
+            attenuation,
+            ..default()
+        })
+    }
+}
+
+/// `NosSoundPlace::kind`: [`SoundPlace`] as a number.
+pub const NOS_SOUND_EVERYWHERE: u32 = 0;
+pub const NOS_SOUND_AT: u32 = 1;
+pub const NOS_SOUND_ON: u32 = 2;
+
+/// Where a sound comes from ([`SoundPlace`]): `at` for `NOS_SOUND_AT`, `on`
+/// for `NOS_SOUND_ON`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NosSoundPlace {
+    pub kind: u32,
+    pub at: NosVec3,
+    pub on: u64,
+}
+
+impl NosSoundPlace {
+    /// Nothing for a kind it doesn't know or an object that isn't there.
+    fn place(&self) -> Option<SoundPlace> {
+        match self.kind {
+            NOS_SOUND_EVERYWHERE => Some(SoundPlace::Everywhere),
+            NOS_SOUND_AT => Some(SoundPlace::At(self.at.into())),
+            NOS_SOUND_ON => entity(self.on).map(SoundPlace::On),
+            _ => None,
+        }
+    }
+}
+
+/// A field's value as written in code (`2.5`, `true`, `"text"`), for
+/// [`ActorData::set`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NosFieldText {
+    pub name: *const c_char,
+    pub value: *const c_char,
+}
+
+/// An object for `world_spawn` ([`LevelObjectData`] of an Empty): its name,
+/// where, its tags, and its class (null or "" for none) with the fields that
+/// differ from the class's.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NosLevelObjectData {
+    pub name: *const c_char,
+    pub transform: NosTransform,
+    pub tags: *const *const c_char,
+    pub tag_count: u32,
+    pub class_name: *const c_char,
+    pub fields: *const NosFieldText,
+    pub field_count: u32,
+}
+
+impl NosLevelObjectData {
+    /// The object to spawn; what's wrong with a field is said in the actor's
+    /// log and the field left out.
+    fn data(&self, ctx: &mut ActorContext) -> LevelObjectData {
+        let name = text(self.name);
+        let mut data = LevelObjectData::new(name, self.transform.into(), ObjectKind::Empty);
+        data.tags = slice(self.tags, self.tag_count).iter().map(|tag| text(*tag).to_owned()).collect();
+        let class = text(self.class_name).trim();
+        if !class.is_empty() {
+            let mut actor = ActorData::new(class);
+            for field in slice(self.fields, self.field_count) {
+                let (field, value) = (text(field.name), text(field.value));
+                if let Err(error) = actor.set(field, value) {
+                    ctx.log().warning(&format!("world.spawn: {name}'s {field} can't be {value}: {error}"));
+                }
+            }
+            data.actor = Some(actor);
+        }
+        data
+    }
+}
+
+/// `count` things from C++ at `at`, or none if it's null.
+fn slice<'a, T>(at: *const T, count: u32) -> &'a [T] {
+    if at.is_null() || count == 0 {
+        return &[];
+    }
+    // SAFETY: C++ gives `count` of them at `at`, alive through the call.
+    unsafe { std::slice::from_raw_parts(at, count as usize) }
+}
+
+impl From<NosQuat> for Quat {
+    fn from(q: NosQuat) -> Self {
+        Quat::from_xyzw(q.x, q.y, q.z, q.w).normalize()
+    }
+}
+
+/// `NosField::kind`.
+pub const NOS_FLOAT: u32 = 0;
+pub const NOS_INT: u32 = 1;
+pub const NOS_BOOL: u32 = 2;
+pub const NOS_TEXT: u32 = 3;
+/// Another object of the level, a `nos::Entity`. Unreal: a `TObjectPtr<AActor>`
+/// property.
+pub const NOS_OBJECT: u32 = 4;
+/// Added to one of the kinds above, an array of it: `NOS_ARRAY | NOS_FLOAT` is a
+/// `std::vector<float>`. Unreal: a `TArray<T>` property.
+pub const NOS_ARRAY: u32 = 16;
+
+/// `NosField::units`: none, or a [`Unit`] (`NOS_UNIT_METRES` is 1, in the
+/// order of [`Unit::ALL`]).
+pub const NOS_UNIT_NONE: u32 = 0;
+/// `NosField::asset`: none, or an [`AssetKind`] (`NOS_ASSET_SOUND` is 1, in the
+/// order of [`AssetKind::ALL`]).
+pub const NOS_ASSET_NONE: u32 = 0;
+/// `NosField::flags`: `clamp_min` is set.
+pub const NOS_FIELD_CLAMP_MIN: u32 = 1;
+/// `clamp_max` is set.
+pub const NOS_FIELD_CLAMP_MAX: u32 = 2;
+/// Hidden, not greyed out, while its edit condition isn't met.
+pub const NOS_FIELD_EDIT_CONDITION_HIDES: u32 = 4;
+
+/// A field of a class that the editor shows and levels save, and what Details
+/// shows about it besides its value (Unreal: the `UPROPERTY`'s `meta`).
+#[repr(C)]
+pub struct NosField {
+    pub name: *const c_char,
+    pub kind: u32,
+    /// For `NOS_OBJECT` (or an array of it): the class the object must have,
+    /// or null for any.
+    pub object_class: *const c_char,
+    /// Shown when the mouse is over its name, or null. Unreal: `ToolTip`.
+    pub tooltip: *const c_char,
+    /// `NOS_UNIT_*`, for a number (or an array of them). Unreal: `Units`.
+    pub units: u32,
+    /// `NOS_ASSET_*`, for a text (or an array of them) naming a file of
+    /// `assets/`. Unreal: a `TSoftObjectPtr<USoundBase>`.
+    pub asset: u32,
+    /// `NOS_FIELD_CLAMP_MIN`, `NOS_FIELD_CLAMP_MAX`,
+    /// `NOS_FIELD_EDIT_CONDITION_HIDES`, together.
+    pub flags: u32,
+    /// The least and most Details sets it to, where `flags` says so. Unreal:
+    /// `ClampMin`, `ClampMax`.
+    pub clamp_min: f64,
+    pub clamp_max: f64,
+    /// Another true / false field that must be on (`"!name"`: off) for this
+    /// one to be edited, or null. Unreal: `EditCondition`.
+    pub edit_condition: *const c_char,
+    /// Shown in Details instead of the name made from `name` (`signed_by` is
+    /// shown "Signed By"), or null. Unreal: `DisplayName`.
+    pub display_name: *const c_char,
+}
+
+impl NosField {
+    /// A field of `kind` called `name`, nothing else said about it.
+    pub const fn new(name: *const c_char, kind: u32) -> NosField {
+        NosField {
+            name,
+            kind,
+            object_class: std::ptr::null(),
+            tooltip: std::ptr::null(),
+            units: NOS_UNIT_NONE,
+            asset: NOS_ASSET_NONE,
+            flags: 0,
+            clamp_min: 0.0,
+            clamp_max: 0.0,
+            edit_condition: std::ptr::null(),
+            display_name: std::ptr::null(),
+        }
+    }
+
+    /// What Details shows about it besides its value.
+    fn info(&self, class: &str) -> FieldInfo {
+        let name = text(self.name);
+        let units = Unit::from_c(self.units);
+        if units.is_none() && self.units != NOS_UNIT_NONE {
+            warn!("Class {class}: \"{name}\" has a unit the engine doesn't know ({})", self.units);
+        }
+        let asset = AssetKind::from_c(self.asset);
+        if asset.is_none() && self.asset != NOS_ASSET_NONE {
+            warn!("Class {class}: \"{name}\" names a kind of asset the engine doesn't know ({})", self.asset);
+        }
+        FieldInfo {
+            tooltip: text(self.tooltip).to_owned(),
+            display_name: text(self.display_name).to_owned(),
+            units,
+            clamp_min: (self.flags & NOS_FIELD_CLAMP_MIN != 0).then_some(self.clamp_min),
+            clamp_max: (self.flags & NOS_FIELD_CLAMP_MAX != 0).then_some(self.clamp_max),
+            edit_condition: text(self.edit_condition).to_owned(),
+            edit_condition_hides: self.flags & NOS_FIELD_EDIT_CONDITION_HIDES != 0,
+            asset,
+        }
+    }
+}
+
+/// A field's value: `number` for floats and ints, `boolean`, `text`, or for
+/// `NOS_OBJECT` `entity` (0 for none; the engine also gives the object's name in
+/// `text`); for an array, its `count` elements at `items`, each a value of the
+/// element's kind.
+#[repr(C)]
+pub struct NosValue {
+    pub number: f64,
+    pub boolean: bool,
+    pub text: *const c_char,
+    pub items: *const NosValue,
+    pub count: u32,
+    pub entity: u64,
+}
+
+impl NosValue {
+    const NONE: NosValue = NosValue {
+        number: 0.0,
+        boolean: false,
+        text: std::ptr::null(),
+        items: std::ptr::null(),
+        count: 0,
+        entity: 0,
+    };
+}
+
+/// Everything the engine needs to know about one C++ class.
+#[repr(C)]
+pub struct NosClass {
+    pub name: *const c_char,
+    pub fields: *const NosField,
+    pub field_count: u32,
+    /// False if `tick` does nothing, to save the call.
+    pub ticks: bool,
+    /// What the class is built on: "Pawn", "Character", or null for a plain actor.
+    pub base: *const c_char,
+    pub create: extern "C" fn() -> *mut c_void,
+    pub destroy: extern "C" fn(*mut c_void),
+    pub get_field: extern "C" fn(*mut c_void, u32, *mut NosValue),
+    pub set_field: extern "C" fn(*mut c_void, u32, *const NosValue),
+    pub on_begin: extern "C" fn(*mut c_void, *mut NosContext),
+    /// With the seconds since the last frame.
+    pub on_tick: extern "C" fn(*mut c_void, *mut NosContext, f32),
+    pub on_event: extern "C" fn(*mut c_void, *mut NosContext, *const c_char, u64),
+    pub on_end: extern "C" fn(*mut c_void, *mut NosContext),
+    /// How a move from `nav_move_to` ended: [`MoveEnd`] as a number.
+    pub on_move_done: extern "C" fn(*mut c_void, *mut NosContext, u32),
+    /// One of its timers ran out: the handle `timers_after` or `timers_every` gave.
+    pub on_timer: extern "C" fn(*mut c_void, *mut NosContext, u64),
+    /// Something came into its object's collision volume: that object.
+    pub on_overlap_begin: extern "C" fn(*mut c_void, *mut NosContext, u64),
+    /// Something left it.
+    pub on_overlap_end: extern "C" fn(*mut c_void, *mut NosContext, u64),
+    /// A button it called `widgets_on_clicked` for was clicked: that button.
+    pub on_clicked: extern "C" fn(*mut c_void, *mut NosContext, u64),
+    /// The player changed a control it called `widgets_on_changed` for: the
+    /// control, what (`NOS_CHANGED_*`: 0 ticked or unticked, with 1 or 0; 1 a
+    /// value; 2 writing; 3 `NOS_COMMITTED_TEXT`, done with the text box), the
+    /// number, the writing (empty for the first two), and for 3 how it was
+    /// done with ([`TextCommit`](crate::widget::TextCommit) as a number, `NOS_TEXT_COMMIT_*`; else 0).
+    pub on_changed: extern "C" fn(*mut c_void, *mut NosContext, u64, u32, f32, *const c_char, u32),
+}
+
+// SAFETY: class and field tables are constant data and functions, never
+// changed after the game hands them over.
+unsafe impl Sync for NosField {}
+unsafe impl Sync for NosClass {}
+
+/// Passed to every event: the engine's functions, and the actor they act for.
+#[repr(C)]
+pub struct NosContext {
+    pub api: *const NosApi,
+    pub inner: *mut c_void,
+}
+
+type Ctx = *mut c_void;
+type Text = *const c_char;
+
+/// The engine functions C++ can call: those of [`ActorContext`]'s groups, as
+/// `group_function`. Entities are `Entity::to_bits`, 0 for none.
+#[repr(C)]
+pub struct NosApi {
+    pub version: u32,
+    /// This actor's object.
+    pub self_entity: extern "C" fn(Ctx) -> u64,
+    pub world_delta_seconds: extern "C" fn(Ctx) -> f32,
+    pub world_time_seconds: extern "C" fn(Ctx) -> f32,
+    pub world_find: extern "C" fn(Ctx, Text) -> u64,
+    pub world_player_pawn: extern "C" fn(Ctx) -> u64,
+    pub world_despawn: extern "C" fn(Ctx, u64),
+    /// Puts up to `max` of them in `out`; gives how many there are in all.
+    pub world_all_with_tag: extern "C" fn(Ctx, Text, *mut u64, u32) -> u32,
+    /// Adds an object to the level until play stops; 0 if its class isn't known.
+    pub world_spawn: extern "C" fn(Ctx, *const NosLevelObjectData) -> u64,
+    /// Adds a prefab's objects (path in `assets/`, its middle at the
+    /// transform) and puts them in `out`, if there are no more than `max`;
+    /// gives how many it made. With more than `max` it makes none and gives how
+    /// many there are, so C++ can ask again with more room.
+    pub world_spawn_prefab: extern "C" fn(Ctx, Text, NosTransform, *mut u64, u32) -> u32,
+    pub input_is_down: extern "C" fn(Ctx, Text) -> bool,
+    pub input_just_pressed: extern "C" fn(Ctx, Text) -> bool,
+    /// [`InputMode::index`]; another number is left alone.
+    pub input_set_mode: extern "C" fn(Ctx, u32),
+    pub input_mode: extern "C" fn(Ctx) -> u32,
+    pub input_set_mouse_cursor_visible: extern "C" fn(Ctx, bool),
+    pub input_is_mouse_cursor_visible: extern "C" fn(Ctx) -> bool,
+    pub input_release_held_keys: extern "C" fn(Ctx),
+    /// Context, action, key name, value; false for a key it doesn't know.
+    pub input_bind_key: extern "C" fn(Ctx, Text, Text, Text, NosVec3) -> bool,
+    /// Context, action, key name; false if it wasn't bound.
+    pub input_unbind_key: extern "C" fn(Ctx, Text, Text, Text) -> bool,
+    pub input_unbind_action: extern "C" fn(Ctx, Text, Text),
+    /// Context, priority, whether held keys wait to be pressed again.
+    pub input_add_context: extern "C" fn(Ctx, Text, i32, bool),
+    pub input_remove_context: extern "C" fn(Ctx, Text),
+    pub input_has_context: extern "C" fn(Ctx, Text) -> bool,
+    pub input_action_value: extern "C" fn(Ctx, Text, *mut NosVec3),
+    pub input_is_action_down: extern "C" fn(Ctx, Text) -> bool,
+    pub input_action_started: extern "C" fn(Ctx, Text) -> bool,
+    pub input_action_completed: extern "C" fn(Ctx, Text) -> bool,
+    pub input_key_count_for_action: extern "C" fn(Ctx, Text) -> u32,
+    /// Action, index, out, size: the key's name (as `tags_at`).
+    pub input_key_for_action: extern "C" fn(Ctx, Text, u32, *mut c_char, u32) -> u32,
+    /// Context, action, key name, out; false if it isn't bound there.
+    pub input_binding_value: extern "C" fn(Ctx, Text, Text, Text, *mut NosVec3) -> bool,
+    pub input_set_mouse_captured: extern "C" fn(Ctx, bool),
+    pub input_is_mouse_captured: extern "C" fn(Ctx) -> bool,
+    pub input_key_count_just_pressed: extern "C" fn(Ctx) -> u32,
+    /// Index, out, size: the key's name (as `tags_at`).
+    pub input_key_just_pressed: extern "C" fn(Ctx, u32, *mut c_char, u32) -> u32,
+    pub events_send: extern "C" fn(Ctx, u64, Text),
+    pub sound_play: extern "C" fn(Ctx, Text) -> u64,
+    pub sound_start: extern "C" fn(Ctx, u64),
+    pub sound_fade_out: extern "C" fn(Ctx, u64, f32),
+    /// The sound and its settings, where it comes from; the voice, 0 if it
+    /// doesn't play (no sound, an unknown shape, an object that's gone).
+    pub sound_play_with: extern "C" fn(Ctx, *const NosSoundSource, NosSoundPlace) -> u64,
+    /// Z order; the root.
+    pub widgets_create_on_screen: extern "C" fn(Ctx, i32) -> u64,
+    /// Parent, [`WidgetType`] as a number (`NOS_WIDGET_*`), name; 0 if it can't.
+    pub widgets_add: extern "C" fn(Ctx, u64, u32, Text) -> u64,
+    pub widgets_remove: extern "C" fn(Ctx, u64),
+    /// Under, name; 0 if there's none.
+    pub widgets_find: extern "C" fn(Ctx, u64, Text) -> u64,
+    pub widgets_set_text: extern "C" fn(Ctx, u64, Text),
+    pub widgets_set_visible: extern "C" fn(Ctx, u64, bool),
+    pub widgets_set_colour: extern "C" fn(Ctx, u64, NosColour),
+    pub widgets_set_image: extern "C" fn(Ctx, u64, Text),
+    pub widgets_set_progress: extern "C" fn(Ctx, u64, f32),
+    /// [`Anchor`] as a number (`NOS_ANCHOR_*`); one it doesn't know is left alone.
+    pub widgets_set_anchor: extern "C" fn(Ctx, u64, u32),
+    pub widgets_set_position: extern "C" fn(Ctx, u64, f32, f32),
+    pub widgets_set_size: extern "C" fn(Ctx, u64, f32, f32),
+    /// Across, down: [`Align`] as numbers (`NOS_ALIGN_*`).
+    pub widgets_set_alignment: extern "C" fn(Ctx, u64, u32, u32),
+    /// Left, top, right, bottom.
+    pub widgets_set_padding: extern "C" fn(Ctx, u64, f32, f32, f32, f32),
+    pub widgets_set_gap: extern "C" fn(Ctx, u64, f32, f32),
+    pub widgets_set_columns: extern "C" fn(Ctx, u64, u32),
+    /// Font file, size.
+    pub widgets_set_font: extern "C" fn(Ctx, u64, Text, f32),
+    /// X, y, colour.
+    pub widgets_set_shadow: extern "C" fn(Ctx, u64, f32, f32, NosColour),
+    /// The class's `on_clicked` gets the button when it's clicked; false if it
+    /// isn't a button.
+    pub widgets_on_clicked: extern "C" fn(Ctx, u64) -> bool,
+    /// A Panel's object; its root, 0 if it isn't one.
+    pub widgets_create_on_panel: extern "C" fn(Ctx, u64) -> u64,
+    /// A placed camera's object; its root, 0 if it isn't one.
+    pub widgets_create_on_camera: extern "C" fn(Ctx, u64) -> u64,
+    /// Start, end, objects left out and how many; the Panel it's on, 0 if none.
+    pub widgets_aim_pointer: extern "C" fn(Ctx, NosVec3, NosVec3, *const u64, u32) -> u64,
+    pub widgets_press_pointer: extern "C" fn(Ctx),
+    pub widgets_release_pointer: extern "C" fn(Ctx),
+    /// Size, colour.
+    pub widgets_set_outline: extern "C" fn(Ctx, u64, f32, NosColour),
+    /// Width, colour.
+    pub widgets_set_edge: extern "C" fn(Ctx, u64, f32, NosColour),
+    pub widgets_set_corners: extern "C" fn(Ctx, u64, f32),
+    /// Normal, hovered, pressed.
+    pub widgets_set_button_colours: extern "C" fn(Ctx, u64, NosColour, NosColour, NosColour),
+    pub widgets_set_checked: extern "C" fn(Ctx, u64, bool),
+    pub widgets_is_checked: extern "C" fn(Ctx, u64) -> bool,
+    pub widgets_is_hovered: extern "C" fn(Ctx, u64) -> bool,
+    pub widgets_set_value: extern "C" fn(Ctx, u64, f32),
+    pub widgets_value: extern "C" fn(Ctx, u64) -> f32,
+    /// Min, max, step.
+    pub widgets_set_range: extern "C" fn(Ctx, u64, f32, f32, f32),
+    pub widgets_set_hint: extern "C" fn(Ctx, u64, Text),
+    pub widgets_set_max_length: extern "C" fn(Ctx, u64, u32),
+    /// Copies the writing into `out` (`size` bytes with the NUL), cut if it
+    /// doesn't fit; gives its whole length without the NUL.
+    pub widgets_text: extern "C" fn(Ctx, u64, *mut c_char, u32) -> u32,
+    /// The class's `on_changed` gets the control's changes of this kind
+    /// (`NOS_CHANGED_*` / `NOS_COMMITTED_TEXT`); false if it isn't the control
+    /// for that kind (a check box for `NOS_CHANGED_CHECKED`...).
+    pub widgets_on_changed: extern "C" fn(Ctx, u64, u32) -> bool,
+    pub widgets_set_opacity: extern "C" fn(Ctx, u64, f32),
+    pub widgets_set_translation: extern "C" fn(Ctx, u64, f32, f32),
+    /// Every, shown.
+    pub widgets_play_blink: extern "C" fn(Ctx, u64, f32, f32),
+    /// From, to, seconds, [`Ease`] as a number (`NOS_EASE_*`).
+    pub widgets_play_fade: extern "C" fn(Ctx, u64, f32, f32, f32, u32),
+    /// From x, from y, to x, to y, seconds, ease.
+    pub widgets_play_move: extern "C" fn(Ctx, u64, f32, f32, f32, f32, f32, u32),
+    pub widgets_stop_animations: extern "C" fn(Ctx, u64),
+    pub widgets_is_animating: extern "C" fn(Ctx, u64) -> bool,
+    /// Fills `out` and gives true if the object is there.
+    pub transform_get_of: extern "C" fn(Ctx, u64, *mut NosTransform) -> bool,
+    pub transform_set_of: extern "C" fn(Ctx, u64, NosTransform) -> bool,
+    pub transform_distance_to: extern "C" fn(Ctx, u64) -> f32,
+    /// Fills `out` and gives true if the object has meshes.
+    pub transform_bounds_of: extern "C" fn(Ctx, u64, *mut NosBounds) -> bool,
+    /// Child, parent, offset.
+    pub transform_attach: extern "C" fn(Ctx, u64, u64, NosTransform),
+    pub transform_detach: extern "C" fn(Ctx, u64),
+    /// Child, location speed, rotation speed.
+    pub transform_set_attach_lag: extern "C" fn(Ctx, u64, f32, f32),
+    pub tags_has: extern "C" fn(Ctx, u64, Text) -> bool,
+    pub tags_count: extern "C" fn(Ctx, u64) -> u32,
+    /// Copies tag `index` into `out` (`size` bytes with the NUL), cut if it
+    /// doesn't fit; gives its whole length without the NUL, 0 if there's none.
+    pub tags_at: extern "C" fn(Ctx, u64, u32, *mut c_char, u32) -> u32,
+    pub tags_add: extern "C" fn(Ctx, u64, Text),
+    pub tags_remove: extern "C" fn(Ctx, u64, Text),
+    /// Center, half size, rotation, `ignore_count` objects at `ignore`; puts up
+    /// to `max` in `out` and gives how many there are in all.
+    pub physics_overlap_box: extern "C" fn(Ctx, NosVec3, NosVec3, NosQuat, *const u64, u32, *mut u64, u32) -> u32,
+    pub physics_set_collision_enabled: extern "C" fn(Ctx, u64, bool),
+    /// Start, end, `ignore_count` objects to leave out at `ignore`; fills `out`
+    /// and gives true if it hit something.
+    pub physics_cast_ray: extern "C" fn(Ctx, NosVec3, NosVec3, *const u64, u32, *mut NosHit) -> bool,
+    /// Of, the volume; nothing for an unknown shape.
+    pub physics_set_volume: extern "C" fn(Ctx, u64, *const NosVolume),
+    pub physics_remove_volume: extern "C" fn(Ctx, u64),
+    /// Of; puts up to `max` in `out` and gives how many there are in all.
+    pub physics_overlapping_of: extern "C" fn(Ctx, u64, *mut u64, u32) -> u32,
+    /// Of, other.
+    pub physics_is_overlapping_of: extern "C" fn(Ctx, u64, u64) -> bool,
+    pub camera_view_point: extern "C" fn(Ctx) -> NosTransform,
+    /// 0 without a player camera.
+    pub camera_object: extern "C" fn(Ctx) -> u64,
+    /// 0 without a player.
+    pub camera_arm_object: extern "C" fn(Ctx) -> u64,
+    /// Metres; 0 is first person.
+    pub camera_set_arm_length: extern "C" fn(Ctx, f32),
+    pub camera_arm_length: extern "C" fn(Ctx) -> f32,
+    /// Min, max; radians, down below 0.
+    pub camera_set_view_pitch_limits: extern "C" fn(Ctx, f32, f32),
+    pub camera_view_pitch_min: extern "C" fn(Ctx) -> f32,
+    pub camera_view_pitch_max: extern "C" fn(Ctx) -> f32,
+    /// False if it's gone or already a light.
+    pub light_add_spot_light: extern "C" fn(Ctx, u64) -> bool,
+    /// The setters give false if `of` isn't a light (a spot light for the cone).
+    pub light_set_visible: extern "C" fn(Ctx, u64, bool) -> bool,
+    pub light_is_visible: extern "C" fn(Ctx, u64) -> bool,
+    pub light_set_intensity: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_intensity: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_colour: extern "C" fn(Ctx, u64, NosColour) -> bool,
+    pub light_colour: extern "C" fn(Ctx, u64) -> NosColour,
+    /// Metres.
+    pub light_set_range: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_range: extern "C" fn(Ctx, u64) -> f32,
+    /// Degrees from the middle to the edge.
+    pub light_set_cone_angle: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_cone_angle: extern "C" fn(Ctx, u64) -> f32,
+    /// [`DrawMode::index`]; one it doesn't know is left alone.
+    pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
+    pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
+    /// [`ShowFlag`] as a number: 0 fog, 1 sky, 2 particles.
+    pub screen_set_show_flag: extern "C" fn(Ctx, u32, bool),
+    pub screen_show_flag: extern "C" fn(Ctx, u32) -> bool,
+    /// Camera, shader, weight.
+    pub screen_add_effect: extern "C" fn(Ctx, u64, Text, f32) -> bool,
+    /// Camera, shader.
+    pub screen_remove_effect: extern "C" fn(Ctx, u64, Text) -> bool,
+    /// Camera, shader, setting, value.
+    pub screen_set_effect_value: extern "C" fn(Ctx, u64, Text, Text, f32) -> bool,
+    /// Camera, shader, setting.
+    pub screen_effect_value: extern "C" fn(Ctx, u64, Text, Text) -> f32,
+    /// Camera, shader, setting, value (a vec2 to vec4, or a colour).
+    pub screen_set_effect_vector: extern "C" fn(Ctx, u64, Text, Text, NosVec4) -> bool,
+    /// Camera, shader, setting.
+    pub screen_effect_vector: extern "C" fn(Ctx, u64, Text, Text) -> NosVec4,
+    /// 0 info, 1 warning, 2 error.
+    pub log_write: extern "C" fn(Ctx, u32, Text),
+    /// Direction, scale.
+    pub motion_add_input: extern "C" fn(Ctx, NosVec3, f32),
+    pub motion_control_rotation: extern "C" fn(Ctx) -> NosQuat,
+    /// Radians, right above 0.
+    pub motion_add_yaw_input: extern "C" fn(Ctx, f32),
+    /// Radians, up above 0.
+    pub motion_add_pitch_input: extern "C" fn(Ctx, f32),
+    /// Place, within; gives [`MoveResult`] as a number.
+    pub nav_move_to: extern "C" fn(Ctx, NosVec3, f32) -> u32,
+    /// Goal object, within; gives [`MoveResult`] as a number.
+    pub nav_move_to_object: extern "C" fn(Ctx, u64, f32) -> u32,
+    pub nav_stop: extern "C" fn(Ctx),
+    /// Of any character; 0 if it isn't one.
+    pub movement_max_walk_speed_of: extern "C" fn(Ctx, u64) -> f32,
+    /// False if it isn't a character.
+    pub movement_set_max_walk_speed_of: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub movement_jump: extern "C" fn(Ctx),
+    pub movement_stop_jumping: extern "C" fn(Ctx),
+    pub movement_set_orient_to_movement: extern "C" fn(Ctx, bool),
+    pub movement_orient_to_movement: extern "C" fn(Ctx) -> bool,
+    /// Target; from this pawn's eyes.
+    pub sight_has_line_to: extern "C" fn(Ctx, u64) -> bool,
+    /// From, target.
+    pub sight_has_line_from: extern "C" fn(Ctx, NosVec3, u64) -> bool,
+    /// Of any object, within seconds.
+    pub rendering_was_drawn_of: extern "C" fn(Ctx, u64, f32) -> bool,
+    /// Seconds; gives the handle, which the class's `on_timer` gets then, or 0.
+    pub timers_after: extern "C" fn(Ctx, f32) -> u64,
+    /// Seconds between calls; 0 for 0 or less.
+    pub timers_every: extern "C" fn(Ctx, f32) -> u64,
+    pub timers_cancel: extern "C" fn(Ctx, u64),
+    pub timers_is_active: extern "C" fn(Ctx, u64) -> bool,
+    /// Seconds until it's called; -1 if it isn't active.
+    pub timers_remaining: extern "C" fn(Ctx, u64) -> f32,
+    pub settings_set_screen_resolution: extern "C" fn(Ctx, NosUVec2),
+    pub settings_screen_resolution: extern "C" fn(Ctx) -> NosUVec2,
+    pub settings_desktop_resolution: extern "C" fn(Ctx) -> NosUVec2,
+    /// Out, max; gives how many there are in all.
+    pub settings_supported_resolutions: extern "C" fn(Ctx, *mut NosUVec2, u32) -> u32,
+    /// [`WindowMode::index`]; another number is left alone.
+    pub settings_set_window_mode: extern "C" fn(Ctx, u32),
+    pub settings_window_mode: extern "C" fn(Ctx) -> u32,
+    pub settings_set_frame_rate_limit: extern "C" fn(Ctx, f32),
+    pub settings_frame_rate_limit: extern "C" fn(Ctx) -> f32,
+    pub settings_set_vsync_enabled: extern "C" fn(Ctx, bool),
+    pub settings_vsync_enabled: extern "C" fn(Ctx) -> bool,
+    pub settings_set_render_scale: extern "C" fn(Ctx, f32),
+    pub settings_render_scale: extern "C" fn(Ctx) -> f32,
+    pub settings_apply: extern "C" fn(Ctx),
+    pub settings_save: extern "C" fn(Ctx) -> bool,
+    pub settings_reset_to_defaults: extern "C" fn(Ctx),
+}
+
+// --- The API, on top of ActorContext ---
+
+fn with<R>(ctx: Ctx, f: impl FnOnce(&mut ActorContext) -> R) -> R {
+    // SAFETY: `inner` is always the `ActorContext` of the call in progress
+    // (see `call_cpp`), alive and not otherwise borrowed while C++ runs.
+    let ctx = unsafe { &mut *(ctx as *mut ActorContext<'static>) };
+    f(ctx)
+}
+
+fn text<'a>(p: Text) -> &'a str {
+    if p.is_null() {
+        return "";
+    }
+    // SAFETY: C++ passes NUL-terminated text that lives through the call.
+    unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("")
+}
+
+/// Writes `words` into C++'s `out` of `size` bytes, cut short and ended with a
+/// NUL; gives the whole length, so C++ can ask again with more room.
+fn put_text(words: &str, out: *mut c_char, size: u32) -> u32 {
+    if !out.is_null() && size > 0 {
+        let n = words.len().min(size as usize - 1);
+        // SAFETY: C++ gives `size` writable bytes at `out`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(words.as_ptr().cast::<c_char>(), out, n);
+            *out.add(n) = 0;
+        }
+    }
+    words.len() as u32
+}
+
+fn entity(bits: u64) -> Option<Entity> {
+    (bits != 0).then(|| Entity::try_from_bits(bits).ok()).flatten()
+}
+
+fn bits(entity: Option<Entity>) -> u64 {
+    entity.map_or(0, Entity::to_bits)
+}
+
+/// Puts up to `max` entities in `out`; gives how many there are in all.
+fn put_entities(found: &[Entity], out: *mut u64, max: u32) -> u32 {
+    if !out.is_null() {
+        for (i, e) in found.iter().take(max as usize).enumerate() {
+            // SAFETY: C++ gives room for `max` entities at `out`.
+            unsafe { *out.add(i) = e.to_bits() };
+        }
+    }
+    found.len() as u32
+}
+
+/// `count` entities from C++ at `at`, those that are real.
+fn entities(at: *const u64, count: u32) -> Vec<Entity> {
+    if at.is_null() || count == 0 {
+        return Vec::new();
+    }
+    // SAFETY: C++ gives `count` entities at `at`.
+    let bits = unsafe { std::slice::from_raw_parts(at, count as usize) };
+    bits.iter().filter_map(|b| entity(*b)).collect()
+}
+
+pub use crate::input_actions::key_code;
+
+extern "C" fn api_self_entity(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| ctx.me().to_bits())
+}
+
+// world
+extern "C" fn api_world_delta_seconds(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.world().delta_seconds())
+}
+extern "C" fn api_world_time_seconds(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.world().time_seconds())
+}
+extern "C" fn api_world_find(ctx: Ctx, name: Text) -> u64 {
+    with(ctx, |ctx| bits(ctx.world().find(text(name))))
+}
+extern "C" fn api_world_player_pawn(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| bits(ctx.world().player_pawn()))
+}
+extern "C" fn api_world_despawn(ctx: Ctx, what: u64) {
+    with(ctx, |ctx| entity(what).map(|e| ctx.world().despawn(e)));
+}
+extern "C" fn api_world_all_with_tag(ctx: Ctx, tag: Text, out: *mut u64, max: u32) -> u32 {
+    let found = with(ctx, |ctx| ctx.world().all_with_tag(text(tag)));
+    put_entities(&found, out, max)
+}
+extern "C" fn api_world_spawn(ctx: Ctx, data: *const NosLevelObjectData) -> u64 {
+    // SAFETY: C++ passes a pointer to its own NosLevelObjectData, or null.
+    let Some(data) = (unsafe { data.as_ref() }) else { return 0 };
+    with(ctx, |ctx| {
+        let data = data.data(ctx);
+        bits(ctx.world().spawn(&data))
+    })
+}
+extern "C" fn api_world_spawn_prefab(ctx: Ctx, path: Text, at: NosTransform, out: *mut u64, max: u32) -> u32 {
+    with(ctx, |ctx| {
+        let Some(objects) = group::prefab_objects(ctx, text(path), at.into()) else { return 0 };
+        if objects.len() > max as usize {
+            return objects.len() as u32;
+        }
+        put_entities(&group::spawn_all(ctx, &objects), out, max)
+    })
+}
+
+// input
+extern "C" fn api_input_is_down(ctx: Ctx, key: Text) -> bool {
+    with(ctx, |ctx| key_code(text(key)).is_some_and(|k| ctx.input().is_down(k)))
+}
+extern "C" fn api_input_just_pressed(ctx: Ctx, key: Text) -> bool {
+    with(ctx, |ctx| key_code(text(key)).is_some_and(|k| ctx.input().just_pressed(k)))
+}
+extern "C" fn api_input_set_mode(ctx: Ctx, mode: u32) {
+    match InputMode::from_index(mode) {
+        Some(mode) => with(ctx, |ctx| ctx.input().set_mode(mode)),
+        None => warn!("input.set_mode: no input mode {mode}"),
+    }
+}
+extern "C" fn api_input_mode(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.input().mode().index())
+}
+extern "C" fn api_input_set_mouse_cursor_visible(ctx: Ctx, visible: bool) {
+    with(ctx, |ctx| ctx.input().set_mouse_cursor_visible(visible))
+}
+extern "C" fn api_input_is_mouse_cursor_visible(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.input().is_mouse_cursor_visible())
+}
+extern "C" fn api_input_release_held_keys(ctx: Ctx) {
+    with(ctx, |ctx| ctx.input().release_held_keys())
+}
+extern "C" fn api_input_bind_key(ctx: Ctx, context: Text, action: Text, key: Text, value: NosVec3) -> bool {
+    let Some(key) = InputKey::from_name(text(key)) else {
+        warn!("input.bind_key: no key {:?}", text(key));
+        return false;
+    };
+    with(ctx, |ctx| ctx.input().bind_key(text(context), text(action), key, value.into()));
+    true
+}
+extern "C" fn api_input_unbind_key(ctx: Ctx, context: Text, action: Text, key: Text) -> bool {
+    let Some(key) = InputKey::from_name(text(key)) else { return false };
+    with(ctx, |ctx| ctx.input().unbind_key(text(context), text(action), key))
+}
+extern "C" fn api_input_unbind_action(ctx: Ctx, context: Text, action: Text) {
+    with(ctx, |ctx| ctx.input().unbind_action(text(context), text(action)))
+}
+extern "C" fn api_input_add_context(ctx: Ctx, context: Text, priority: i32, ignore_held_keys: bool) {
+    with(ctx, |ctx| ctx.input().add_context(text(context), priority, ignore_held_keys))
+}
+extern "C" fn api_input_remove_context(ctx: Ctx, context: Text) {
+    with(ctx, |ctx| ctx.input().remove_context(text(context)))
+}
+extern "C" fn api_input_has_context(ctx: Ctx, context: Text) -> bool {
+    with(ctx, |ctx| ctx.input().has_context(text(context)))
+}
+extern "C" fn api_input_action_value(ctx: Ctx, action: Text, out: *mut NosVec3) {
+    let value = with(ctx, |ctx| ctx.input().action_value(text(action)));
+    if !out.is_null() {
+        // SAFETY: C++ gives a writable NosVec3.
+        unsafe { *out = value.into() };
+    }
+}
+extern "C" fn api_input_is_action_down(ctx: Ctx, action: Text) -> bool {
+    with(ctx, |ctx| ctx.input().is_action_down(text(action)))
+}
+extern "C" fn api_input_action_started(ctx: Ctx, action: Text) -> bool {
+    with(ctx, |ctx| ctx.input().action_started(text(action)))
+}
+extern "C" fn api_input_action_completed(ctx: Ctx, action: Text) -> bool {
+    with(ctx, |ctx| ctx.input().action_completed(text(action)))
+}
+extern "C" fn api_input_key_count_for_action(ctx: Ctx, action: Text) -> u32 {
+    with(ctx, |ctx| ctx.input().keys_for_action(text(action)).len() as u32)
+}
+extern "C" fn api_input_key_for_action(ctx: Ctx, action: Text, index: u32, out: *mut c_char, size: u32) -> u32 {
+    let key = with(ctx, |ctx| ctx.input().keys_for_action(text(action)).get(index as usize).map(|k| k.name()));
+    put_text(&key.unwrap_or_default(), out, size)
+}
+extern "C" fn api_input_binding_value(ctx: Ctx, context: Text, action: Text, key: Text, out: *mut NosVec3) -> bool {
+    let Some(key) = InputKey::from_name(text(key)) else { return false };
+    let Some(value) = with(ctx, |ctx| ctx.input().binding_value(text(context), text(action), key)) else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ gives a writable NosVec3.
+        unsafe { *out = value.into() };
+    }
+    true
+}
+extern "C" fn api_input_set_mouse_captured(ctx: Ctx, captured: bool) {
+    with(ctx, |ctx| ctx.input().set_mouse_captured(captured))
+}
+extern "C" fn api_input_is_mouse_captured(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.input().is_mouse_captured())
+}
+extern "C" fn api_input_key_count_just_pressed(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.input().keys_just_pressed().len() as u32)
+}
+extern "C" fn api_input_key_just_pressed(ctx: Ctx, index: u32, out: *mut c_char, size: u32) -> u32 {
+    let key = with(ctx, |ctx| ctx.input().keys_just_pressed().get(index as usize).map(|k| k.name()));
+    put_text(&key.unwrap_or_default(), out, size)
+}
+
+// events
+extern "C" fn api_events_send(ctx: Ctx, to: u64, name: Text) {
+    with(ctx, |ctx| entity(to).map(|to| ctx.events().send(to, text(name))));
+}
+
+// sound
+extern "C" fn api_sound_play(ctx: Ctx, sound: Text) -> u64 {
+    with(ctx, |ctx| bits(ctx.sound().play(text(sound))))
+}
+extern "C" fn api_sound_start(ctx: Ctx, object: u64) {
+    with(ctx, |ctx| entity(object).map(|o| ctx.sound().start(o)));
+}
+extern "C" fn api_sound_fade_out(ctx: Ctx, what: u64, seconds: f32) {
+    with(ctx, |ctx| entity(what).map(|w| ctx.sound().fade_out(w, seconds)));
+}
+extern "C" fn api_sound_play_with(ctx: Ctx, sound: *const NosSoundSource, place: NosSoundPlace) -> u64 {
+    // SAFETY: C++ passes a pointer to its own NosSoundSource, or null.
+    let Some(sound) = (unsafe { sound.as_ref() }) else { return 0 };
+    let (Some(source), Some(place)) = (sound.source(), place.place()) else {
+        with(ctx, |ctx| ctx.log().warning("sound.play_with: a shape, curve or place it doesn't know, or no object"));
+        return 0;
+    };
+    with(ctx, |ctx| bits(ctx.sound().play_with(source, place)))
+}
+
+// widgets
+extern "C" fn api_widgets_create_on_screen(ctx: Ctx, z_order: i32) -> u64 {
+    with(ctx, |ctx| ctx.widgets().create_on_screen(z_order).to_bits())
+}
+extern "C" fn api_widgets_add(ctx: Ctx, parent: u64, kind: u32, name: Text) -> u64 {
+    let Some(kind) = WidgetType::from_index(kind) else {
+        warn!("widgets.add: no widget type {kind}");
+        return 0;
+    };
+    with(ctx, |ctx| bits(entity(parent).and_then(|p| ctx.widgets().add(p, kind, text(name)))))
+}
+extern "C" fn api_widgets_remove(ctx: Ctx, element: u64) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().remove(e)));
+}
+extern "C" fn api_widgets_find(ctx: Ctx, under: u64, name: Text) -> u64 {
+    with(ctx, |ctx| bits(entity(under).and_then(|u| ctx.widgets().find(u, text(name)))))
+}
+extern "C" fn api_widgets_set_text(ctx: Ctx, element: u64, value: Text) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_text(e, text(value))));
+}
+extern "C" fn api_widgets_set_visible(ctx: Ctx, element: u64, visible: bool) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_visible(e, visible)));
+}
+extern "C" fn api_widgets_set_colour(ctx: Ctx, element: u64, colour: NosColour) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_colour(e, colour.into())));
+}
+extern "C" fn api_widgets_set_image(ctx: Ctx, element: u64, image: Text) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_image(e, text(image))));
+}
+extern "C" fn api_widgets_set_progress(ctx: Ctx, element: u64, value: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_progress(e, value)));
+}
+extern "C" fn api_widgets_set_anchor(ctx: Ctx, element: u64, anchor: u32) {
+    let Some(anchor) = Anchor::from_index(anchor) else { return };
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_anchor(e, anchor)));
+}
+extern "C" fn api_widgets_set_position(ctx: Ctx, element: u64, x: f32, y: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_position(e, x, y)));
+}
+extern "C" fn api_widgets_set_size(ctx: Ctx, element: u64, width: f32, height: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_size(e, width, height)));
+}
+extern "C" fn api_widgets_set_alignment(ctx: Ctx, element: u64, across: u32, down: u32) {
+    let (Some(across), Some(down)) = (Align::from_index(across), Align::from_index(down)) else { return };
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_alignment(e, across, down)));
+}
+extern "C" fn api_widgets_set_padding(ctx: Ctx, element: u64, left: f32, top: f32, right: f32, bottom: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_padding(e, left, top, right, bottom)));
+}
+extern "C" fn api_widgets_set_gap(ctx: Ctx, element: u64, across: f32, down: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_gap(e, across, down)));
+}
+extern "C" fn api_widgets_set_columns(ctx: Ctx, element: u64, columns: u32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_columns(e, columns)));
+}
+extern "C" fn api_widgets_set_font(ctx: Ctx, element: u64, font: Text, size: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_font(e, text(font), size)));
+}
+extern "C" fn api_widgets_set_shadow(ctx: Ctx, element: u64, x: f32, y: f32, colour: NosColour) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_shadow(e, x, y, colour.into())));
+}
+extern "C" fn api_widgets_on_clicked(ctx: Ctx, button: u64) -> bool {
+    with(ctx, |ctx| {
+        let me = ctx.me();
+        entity(button).is_some_and(|b| crate::widget::element::bind_click(ctx.ecs, b, me, None))
+    })
+}
+extern "C" fn api_widgets_create_on_panel(ctx: Ctx, panel: u64) -> u64 {
+    with(ctx, |ctx| bits(entity(panel).and_then(|p| ctx.widgets().create_on_panel(p))))
+}
+extern "C" fn api_widgets_create_on_camera(ctx: Ctx, camera: u64) -> u64 {
+    with(ctx, |ctx| bits(entity(camera).and_then(|c| ctx.widgets().create_on_camera(c))))
+}
+extern "C" fn api_widgets_aim_pointer(ctx: Ctx, start: NosVec3, end: NosVec3, ignore: *const u64, ignore_count: u32) -> u64 {
+    let ignore = entities(ignore, ignore_count);
+    with(ctx, |ctx| bits(ctx.widgets().aim_pointer(start.into(), end.into(), &ignore)))
+}
+extern "C" fn api_widgets_press_pointer(ctx: Ctx) {
+    with(ctx, |ctx| ctx.widgets().press_pointer())
+}
+extern "C" fn api_widgets_release_pointer(ctx: Ctx) {
+    with(ctx, |ctx| ctx.widgets().release_pointer())
+}
+extern "C" fn api_widgets_set_outline(ctx: Ctx, element: u64, size: f32, colour: NosColour) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_outline(e, size, colour.into())));
+}
+extern "C" fn api_widgets_set_edge(ctx: Ctx, element: u64, width: f32, colour: NosColour) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_edge(e, width, colour.into())));
+}
+extern "C" fn api_widgets_set_corners(ctx: Ctx, element: u64, radius: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_corners(e, radius)));
+}
+extern "C" fn api_widgets_set_button_colours(ctx: Ctx, button: u64, normal: NosColour, hovered: NosColour, pressed: NosColour) {
+    with(ctx, |ctx| entity(button).map(|b| ctx.widgets().set_button_colours(b, normal.into(), hovered.into(), pressed.into())));
+}
+extern "C" fn api_widgets_set_checked(ctx: Ctx, check_box: u64, checked: bool) {
+    with(ctx, |ctx| entity(check_box).map(|e| ctx.widgets().set_checked(e, checked)));
+}
+extern "C" fn api_widgets_is_checked(ctx: Ctx, check_box: u64) -> bool {
+    with(ctx, |ctx| entity(check_box).is_some_and(|e| ctx.widgets().is_checked(e)))
+}
+extern "C" fn api_widgets_is_hovered(ctx: Ctx, element: u64) -> bool {
+    with(ctx, |ctx| entity(element).is_some_and(|e| ctx.widgets().is_hovered(e)))
+}
+extern "C" fn api_widgets_set_value(ctx: Ctx, slider: u64, value: f32) {
+    with(ctx, |ctx| entity(slider).map(|e| ctx.widgets().set_value(e, value)));
+}
+extern "C" fn api_widgets_value(ctx: Ctx, element: u64) -> f32 {
+    with(ctx, |ctx| entity(element).map_or(0.0, |e| ctx.widgets().value(e)))
+}
+extern "C" fn api_widgets_set_range(ctx: Ctx, slider: u64, min: f32, max: f32, step: f32) {
+    with(ctx, |ctx| entity(slider).map(|e| ctx.widgets().set_range(e, min, max, step)));
+}
+extern "C" fn api_widgets_set_hint(ctx: Ctx, text_box: u64, hint: Text) {
+    with(ctx, |ctx| entity(text_box).map(|e| ctx.widgets().set_hint(e, text(hint))));
+}
+extern "C" fn api_widgets_set_max_length(ctx: Ctx, text_box: u64, letters: u32) {
+    with(ctx, |ctx| entity(text_box).map(|e| ctx.widgets().set_max_length(e, letters)));
+}
+extern "C" fn api_widgets_text(ctx: Ctx, element: u64, out: *mut c_char, size: u32) -> u32 {
+    let words = with(ctx, |ctx| entity(element).map(|e| ctx.widgets().text(e)).unwrap_or_default());
+    put_text(&words, out, size)
+}
+extern "C" fn api_widgets_on_changed(ctx: Ctx, control: u64, what: u32) -> bool {
+    let Some(listen) = Listen::from_index(what) else {
+        warn!("widgets.on_changed: no kind of change {what}");
+        return false;
+    };
+    with(ctx, |ctx| {
+        let me = ctx.me();
+        entity(control).is_some_and(|c| crate::widget::element::bind(ctx.ecs, c, me, listen, None))
+    })
+}
+extern "C" fn api_widgets_set_opacity(ctx: Ctx, element: u64, opacity: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_opacity(e, opacity)));
+}
+extern "C" fn api_widgets_set_translation(ctx: Ctx, element: u64, x: f32, y: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().set_translation(e, x, y)));
+}
+extern "C" fn api_widgets_play_blink(ctx: Ctx, element: u64, every: f32, shown: f32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().play_blink(e, every, shown)));
+}
+fn ease(index: u32) -> Ease {
+    Ease::from_index(index).unwrap_or_else(|| {
+        warn!("widgets: no ease {index}; linear instead");
+        Ease::Linear
+    })
+}
+extern "C" fn api_widgets_play_fade(ctx: Ctx, element: u64, from: f32, to: f32, seconds: f32, how: u32) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().play_fade(e, from, to, seconds, ease(how))));
+}
+#[allow(clippy::too_many_arguments)]
+extern "C" fn api_widgets_play_move(ctx: Ctx, element: u64, from_x: f32, from_y: f32, to_x: f32, to_y: f32, seconds: f32, how: u32) {
+    let (from, to) = (Vec2::new(from_x, from_y), Vec2::new(to_x, to_y));
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().play_move(e, from, to, seconds, ease(how))));
+}
+extern "C" fn api_widgets_stop_animations(ctx: Ctx, element: u64) {
+    with(ctx, |ctx| entity(element).map(|e| ctx.widgets().stop_animations(e)));
+}
+extern "C" fn api_widgets_is_animating(ctx: Ctx, element: u64) -> bool {
+    with(ctx, |ctx| entity(element).is_some_and(|e| ctx.widgets().is_animating(e)))
+}
+
+// transform
+extern "C" fn api_transform_get_of(ctx: Ctx, of: u64, out: *mut NosTransform) -> bool {
+    let found = with(ctx, |ctx| entity(of).and_then(|e| ctx.transform().get_of(e)));
+    match (found, out.is_null()) {
+        (Some(transform), false) => {
+            // SAFETY: C++ passes a pointer to its own NosTransform.
+            unsafe { *out = transform.into() };
+            true
+        }
+        (found, _) => found.is_some(),
+    }
+}
+extern "C" fn api_transform_set_of(ctx: Ctx, of: u64, transform: NosTransform) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.transform().set_of(e, transform.into())))
+}
+extern "C" fn api_transform_distance_to(ctx: Ctx, to: u64) -> f32 {
+    with(ctx, |ctx| entity(to).map_or(f32::INFINITY, |e| ctx.transform().distance_to(e)))
+}
+extern "C" fn api_transform_bounds_of(ctx: Ctx, of: u64, out: *mut NosBounds) -> bool {
+    let Some(bounds) = with(ctx, |ctx| entity(of).and_then(|e| ctx.transform().bounds_of(e))) else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ passes a pointer to its own NosBounds.
+        unsafe { *out = NosBounds { center: bounds.center.into(), half_size: bounds.half_size.into() } };
+    }
+    true
+}
+extern "C" fn api_transform_attach(ctx: Ctx, child: u64, parent: u64, offset: NosTransform) {
+    with(ctx, |ctx| {
+        if let (Some(child), Some(parent)) = (entity(child), entity(parent)) {
+            ctx.transform().attach(child, parent, offset.into());
+        }
+    });
+}
+extern "C" fn api_transform_detach(ctx: Ctx, child: u64) {
+    with(ctx, |ctx| entity(child).map(|e| ctx.transform().detach(e)));
+}
+extern "C" fn api_transform_set_attach_lag(ctx: Ctx, child: u64, location_speed: f32, rotation_speed: f32) {
+    with(ctx, |ctx| entity(child).map(|e| ctx.transform().set_attach_lag(e, location_speed, rotation_speed)));
+}
+
+// tags
+extern "C" fn api_tags_has(ctx: Ctx, of: u64, tag: Text) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.tags().has(e, text(tag))))
+}
+extern "C" fn api_tags_count(ctx: Ctx, of: u64) -> u32 {
+    with(ctx, |ctx| entity(of).map_or(0, |e| ctx.tags().all(e).len() as u32))
+}
+extern "C" fn api_tags_at(ctx: Ctx, of: u64, index: u32, out: *mut c_char, size: u32) -> u32 {
+    let tag = with(ctx, |ctx| entity(of).and_then(|e| ctx.tags().all(e).into_iter().nth(index as usize)));
+    let Some(tag) = tag else { return 0 };
+    put_text(&tag, out, size)
+}
+extern "C" fn api_tags_add(ctx: Ctx, of: u64, tag: Text) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.tags().add(e, text(tag))));
+}
+extern "C" fn api_tags_remove(ctx: Ctx, of: u64, tag: Text) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.tags().remove(e, text(tag))));
+}
+
+// physics
+#[allow(clippy::too_many_arguments)]
+extern "C" fn api_physics_overlap_box(
+    ctx: Ctx,
+    center: NosVec3,
+    half_size: NosVec3,
+    rotation: NosQuat,
+    ignore: *const u64,
+    ignore_count: u32,
+    out: *mut u64,
+    max: u32,
+) -> u32 {
+    let ignore = entities(ignore, ignore_count);
+    let found =
+        with(ctx, |ctx| ctx.physics().overlap_box(center.into(), half_size.into(), rotation.into(), &ignore));
+    put_entities(&found, out, max)
+}
+extern "C" fn api_physics_set_collision_enabled(ctx: Ctx, of: u64, enabled: bool) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.physics().set_collision_enabled(e, enabled)));
+}
+extern "C" fn api_physics_cast_ray(
+    ctx: Ctx,
+    start: NosVec3,
+    end: NosVec3,
+    ignore: *const u64,
+    ignore_count: u32,
+    out: *mut NosHit,
+) -> bool {
+    let ignore = entities(ignore, ignore_count);
+    let Some(hit) = with(ctx, |ctx| ctx.physics().cast_ray(start.into(), end.into(), &ignore)) else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ passes a pointer to its own NosHit.
+        unsafe { *out = (&hit).into() };
+    }
+    true
+}
+
+extern "C" fn api_physics_set_volume(ctx: Ctx, of: u64, volume: *const NosVolume) {
+    // SAFETY: C++ passes a pointer to its own NosVolume, or null.
+    let Some(volume) = (unsafe { volume.as_ref() }).and_then(NosVolume::volume) else { return };
+    with(ctx, |ctx| entity(of).map(|e| ctx.physics().set_volume(e, volume)));
+}
+extern "C" fn api_physics_remove_volume(ctx: Ctx, of: u64) {
+    with(ctx, |ctx| entity(of).map(|e| ctx.physics().remove_volume(e)));
+}
+extern "C" fn api_physics_overlapping_of(ctx: Ctx, of: u64, out: *mut u64, max: u32) -> u32 {
+    let found = with(ctx, |ctx| entity(of).map(|e| ctx.physics().overlapping_of(e)).unwrap_or_default());
+    put_entities(&found, out, max)
+}
+extern "C" fn api_physics_is_overlapping_of(ctx: Ctx, of: u64, other: u64) -> bool {
+    let (Some(of), Some(other)) = (entity(of), entity(other)) else { return false };
+    with(ctx, |ctx| ctx.physics().overlapping_of(of).contains(&other))
+}
+
+// camera
+extern "C" fn api_camera_view_point(ctx: Ctx) -> NosTransform {
+    with(ctx, |ctx| ctx.camera().view_point().into())
+}
+extern "C" fn api_camera_object(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| bits(ctx.camera().object()))
+}
+extern "C" fn api_camera_arm_object(ctx: Ctx) -> u64 {
+    with(ctx, |ctx| bits(ctx.camera().arm_object()))
+}
+extern "C" fn api_camera_set_arm_length(ctx: Ctx, metres: f32) {
+    with(ctx, |ctx| ctx.camera().set_arm_length(metres))
+}
+extern "C" fn api_camera_arm_length(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.camera().arm_length())
+}
+extern "C" fn api_camera_set_view_pitch_limits(ctx: Ctx, min: f32, max: f32) {
+    with(ctx, |ctx| ctx.camera().set_view_pitch_limits(min, max))
+}
+extern "C" fn api_camera_view_pitch_min(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.camera().view_pitch_min())
+}
+extern "C" fn api_camera_view_pitch_max(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.camera().view_pitch_max())
+}
+
+// light
+extern "C" fn api_light_add_spot_light(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().add_spot_light(e)))
+}
+extern "C" fn api_light_set_visible(ctx: Ctx, of: u64, visible: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_visible(e, visible)))
+}
+extern "C" fn api_light_is_visible(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().is_visible(e)))
+}
+extern "C" fn api_light_set_intensity(ctx: Ctx, of: u64, intensity: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_intensity(e, intensity)))
+}
+extern "C" fn api_light_intensity(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().intensity(e)))
+}
+extern "C" fn api_light_set_colour(ctx: Ctx, of: u64, colour: NosColour) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_colour(e, colour.into())))
+}
+extern "C" fn api_light_colour(ctx: Ctx, of: u64) -> NosColour {
+    with(ctx, |ctx| entity(of).map_or(Color::NONE, |e| ctx.light().colour(e)).into())
+}
+extern "C" fn api_light_set_range(ctx: Ctx, of: u64, metres: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_range(e, metres)))
+}
+extern "C" fn api_light_range(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().range(e)))
+}
+extern "C" fn api_light_set_cone_angle(ctx: Ctx, of: u64, degrees: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_cone_angle(e, degrees)))
+}
+extern "C" fn api_light_cone_angle(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().cone_angle(e)))
+}
+
+// screen
+extern "C" fn api_screen_set_draw_mode(ctx: Ctx, mode: u32) {
+    if let Some(mode) = DrawMode::from_index(mode) {
+        with(ctx, |ctx| ctx.screen().set_draw_mode(mode));
+    }
+}
+extern "C" fn api_screen_draw_mode(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.screen().draw_mode().index())
+}
+extern "C" fn api_screen_set_show_flag(ctx: Ctx, flag: u32, on: bool) {
+    if let Some(flag) = ShowFlag::from_index(flag) {
+        with(ctx, |ctx| ctx.screen().set_show_flag(flag, on));
+    }
+}
+extern "C" fn api_screen_show_flag(ctx: Ctx, flag: u32) -> bool {
+    ShowFlag::from_index(flag).is_some_and(|flag| with(ctx, |ctx| ctx.screen().show_flag(flag)))
+}
+extern "C" fn api_screen_add_effect(ctx: Ctx, camera: u64, shader: Text, weight: f32) -> bool {
+    with(ctx, |ctx| entity(camera).is_some_and(|c| ctx.screen().add_effect(c, text(shader), weight)))
+}
+extern "C" fn api_screen_remove_effect(ctx: Ctx, camera: u64, shader: Text) -> bool {
+    with(ctx, |ctx| entity(camera).is_some_and(|c| ctx.screen().remove_effect(c, text(shader))))
+}
+extern "C" fn api_screen_set_effect_value(ctx: Ctx, camera: u64, shader: Text, name: Text, value: f32) -> bool {
+    with(ctx, |ctx| entity(camera).is_some_and(|c| ctx.screen().set_effect_value(c, text(shader), text(name), value)))
+}
+extern "C" fn api_screen_effect_value(ctx: Ctx, camera: u64, shader: Text, name: Text) -> f32 {
+    with(ctx, |ctx| entity(camera).map_or(0.0, |c| ctx.screen().effect_value(c, text(shader), text(name))))
+}
+extern "C" fn api_screen_set_effect_vector(ctx: Ctx, camera: u64, shader: Text, name: Text, value: NosVec4) -> bool {
+    with(ctx, |ctx| entity(camera).is_some_and(|c| ctx.screen().set_effect_vector(c, text(shader), text(name), value.into())))
+}
+extern "C" fn api_screen_effect_vector(ctx: Ctx, camera: u64, shader: Text, name: Text) -> NosVec4 {
+    with(ctx, |ctx| entity(camera).map_or(Vec4::ZERO, |c| ctx.screen().effect_vector(c, text(shader), text(name))).into())
+}
+
+// log
+extern "C" fn api_log_write(ctx: Ctx, level: u32, message: Text) {
+    let level = match level {
+        0 => LogLevel::Info,
+        1 => LogLevel::Warning,
+        _ => LogLevel::Error,
+    };
+    with(ctx, |ctx| ctx.log().write(level, text(message)));
+}
+
+extern "C" fn api_motion_add_input(ctx: Ctx, direction: NosVec3, scale: f32) {
+    with(ctx, |ctx| ctx.motion().add_input(direction.into(), scale))
+}
+extern "C" fn api_motion_control_rotation(ctx: Ctx) -> NosQuat {
+    with(ctx, |ctx| ctx.motion().control_rotation().into())
+}
+extern "C" fn api_motion_add_yaw_input(ctx: Ctx, radians: f32) {
+    with(ctx, |ctx| ctx.motion().add_yaw_input(radians))
+}
+extern "C" fn api_motion_add_pitch_input(ctx: Ctx, radians: f32) {
+    with(ctx, |ctx| ctx.motion().add_pitch_input(radians))
+}
+extern "C" fn api_nav_move_to(ctx: Ctx, place: NosVec3, within: f32) -> u32 {
+    with(ctx, |ctx| ctx.nav().move_to(place.into(), within) as u32)
+}
+extern "C" fn api_nav_move_to_object(ctx: Ctx, goal: u64, within: f32) -> u32 {
+    with(ctx, |ctx| match entity(goal) {
+        Some(goal) => ctx.nav().move_to_object(goal, within) as u32,
+        None => MoveResult::Failed as u32,
+    })
+}
+extern "C" fn api_nav_stop(ctx: Ctx) {
+    with(ctx, |ctx| ctx.nav().stop())
+}
+extern "C" fn api_movement_max_walk_speed_of(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |of| ctx.movement().max_walk_speed_of(of)))
+}
+extern "C" fn api_movement_set_max_walk_speed_of(ctx: Ctx, of: u64, speed: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.movement().set_max_walk_speed_of(of, speed)))
+}
+extern "C" fn api_movement_jump(ctx: Ctx) {
+    with(ctx, |ctx| ctx.movement().jump())
+}
+extern "C" fn api_movement_stop_jumping(ctx: Ctx) {
+    with(ctx, |ctx| ctx.movement().stop_jumping())
+}
+extern "C" fn api_movement_set_orient_to_movement(ctx: Ctx, on: bool) {
+    with(ctx, |ctx| ctx.movement().set_orient_to_movement(on))
+}
+extern "C" fn api_movement_orient_to_movement(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.movement().orient_to_movement())
+}
+extern "C" fn api_sight_has_line_to(ctx: Ctx, target: u64) -> bool {
+    with(ctx, |ctx| entity(target).is_some_and(|t| ctx.sight().has_line_to(t)))
+}
+extern "C" fn api_sight_has_line_from(ctx: Ctx, from: NosVec3, target: u64) -> bool {
+    with(ctx, |ctx| entity(target).is_some_and(|t| ctx.sight().has_line_from(from.into(), t)))
+}
+extern "C" fn api_rendering_was_drawn_of(ctx: Ctx, of: u64, within: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().was_drawn_of(of, within)))
+}
+
+
+// timers: the C++ header keeps each timer's function and is told its handle
+// in the class's `on_timer`.
+extern "C" fn api_timers_after(ctx: Ctx, seconds: f32) -> u64 {
+    with(ctx, |ctx| ctx.timers().set(seconds, false, None).0)
+}
+extern "C" fn api_timers_every(ctx: Ctx, seconds: f32) -> u64 {
+    with(ctx, |ctx| ctx.timers().set(seconds, true, None).0)
+}
+extern "C" fn api_timers_cancel(ctx: Ctx, handle: u64) {
+    with(ctx, |ctx| ctx.timers().cancel(TimerHandle(handle)))
+}
+extern "C" fn api_timers_is_active(ctx: Ctx, handle: u64) -> bool {
+    with(ctx, |ctx| ctx.timers().is_active(TimerHandle(handle)))
+}
+extern "C" fn api_timers_remaining(ctx: Ctx, handle: u64) -> f32 {
+    with(ctx, |ctx| ctx.timers().remaining(TimerHandle(handle)).unwrap_or(-1.0))
+}
+
+// settings
+extern "C" fn api_settings_set_screen_resolution(ctx: Ctx, size: NosUVec2) {
+    with(ctx, |ctx| ctx.settings().set_screen_resolution(size.into()))
+}
+extern "C" fn api_settings_screen_resolution(ctx: Ctx) -> NosUVec2 {
+    with(ctx, |ctx| ctx.settings().screen_resolution().into())
+}
+extern "C" fn api_settings_desktop_resolution(ctx: Ctx) -> NosUVec2 {
+    with(ctx, |ctx| ctx.settings().desktop_resolution().into())
+}
+extern "C" fn api_settings_supported_resolutions(ctx: Ctx, out: *mut NosUVec2, max: u32) -> u32 {
+    let found = with(ctx, |ctx| ctx.settings().supported_resolutions());
+    if !out.is_null() {
+        for (i, size) in found.iter().take(max as usize).enumerate() {
+            // SAFETY: C++ gives room for `max` sizes at `out`.
+            unsafe { *out.add(i) = (*size).into() };
+        }
+    }
+    found.len() as u32
+}
+extern "C" fn api_settings_set_window_mode(ctx: Ctx, mode: u32) {
+    if let Some(mode) = WindowMode::from_index(mode) {
+        with(ctx, |ctx| ctx.settings().set_window_mode(mode))
+    }
+}
+extern "C" fn api_settings_window_mode(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.settings().window_mode().index())
+}
+extern "C" fn api_settings_set_frame_rate_limit(ctx: Ctx, fps: f32) {
+    with(ctx, |ctx| ctx.settings().set_frame_rate_limit(fps))
+}
+extern "C" fn api_settings_frame_rate_limit(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.settings().frame_rate_limit())
+}
+extern "C" fn api_settings_set_vsync_enabled(ctx: Ctx, on: bool) {
+    with(ctx, |ctx| ctx.settings().set_vsync_enabled(on))
+}
+extern "C" fn api_settings_vsync_enabled(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.settings().vsync_enabled())
+}
+extern "C" fn api_settings_set_render_scale(ctx: Ctx, scale: f32) {
+    with(ctx, |ctx| ctx.settings().set_render_scale(scale))
+}
+extern "C" fn api_settings_render_scale(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.settings().render_scale())
+}
+extern "C" fn api_settings_apply(ctx: Ctx) {
+    with(ctx, |ctx| ctx.settings().apply())
+}
+extern "C" fn api_settings_save(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.settings().save())
+}
+extern "C" fn api_settings_reset_to_defaults(ctx: Ctx) {
+    with(ctx, |ctx| ctx.settings().reset_to_defaults())
+}
+
+static API: NosApi = NosApi {
+    version: NOS_API_VERSION,
+    self_entity: api_self_entity,
+    world_delta_seconds: api_world_delta_seconds,
+    world_time_seconds: api_world_time_seconds,
+    world_find: api_world_find,
+    world_player_pawn: api_world_player_pawn,
+    world_despawn: api_world_despawn,
+    world_all_with_tag: api_world_all_with_tag,
+    world_spawn: api_world_spawn,
+    world_spawn_prefab: api_world_spawn_prefab,
+    input_is_down: api_input_is_down,
+    input_just_pressed: api_input_just_pressed,
+    input_set_mode: api_input_set_mode,
+    input_mode: api_input_mode,
+    input_set_mouse_cursor_visible: api_input_set_mouse_cursor_visible,
+    input_is_mouse_cursor_visible: api_input_is_mouse_cursor_visible,
+    input_release_held_keys: api_input_release_held_keys,
+    input_bind_key: api_input_bind_key,
+    input_unbind_key: api_input_unbind_key,
+    input_unbind_action: api_input_unbind_action,
+    input_add_context: api_input_add_context,
+    input_remove_context: api_input_remove_context,
+    input_has_context: api_input_has_context,
+    input_action_value: api_input_action_value,
+    input_is_action_down: api_input_is_action_down,
+    input_action_started: api_input_action_started,
+    input_action_completed: api_input_action_completed,
+    input_key_count_for_action: api_input_key_count_for_action,
+    input_key_for_action: api_input_key_for_action,
+    input_binding_value: api_input_binding_value,
+    input_set_mouse_captured: api_input_set_mouse_captured,
+    input_is_mouse_captured: api_input_is_mouse_captured,
+    input_key_count_just_pressed: api_input_key_count_just_pressed,
+    input_key_just_pressed: api_input_key_just_pressed,
+    events_send: api_events_send,
+    sound_play: api_sound_play,
+    sound_start: api_sound_start,
+    sound_fade_out: api_sound_fade_out,
+    sound_play_with: api_sound_play_with,
+    widgets_create_on_screen: api_widgets_create_on_screen,
+    widgets_add: api_widgets_add,
+    widgets_remove: api_widgets_remove,
+    widgets_find: api_widgets_find,
+    widgets_set_text: api_widgets_set_text,
+    widgets_set_visible: api_widgets_set_visible,
+    widgets_set_colour: api_widgets_set_colour,
+    widgets_set_image: api_widgets_set_image,
+    widgets_set_progress: api_widgets_set_progress,
+    widgets_set_anchor: api_widgets_set_anchor,
+    widgets_set_position: api_widgets_set_position,
+    widgets_set_size: api_widgets_set_size,
+    widgets_set_alignment: api_widgets_set_alignment,
+    widgets_set_padding: api_widgets_set_padding,
+    widgets_set_gap: api_widgets_set_gap,
+    widgets_set_columns: api_widgets_set_columns,
+    widgets_set_font: api_widgets_set_font,
+    widgets_set_shadow: api_widgets_set_shadow,
+    widgets_on_clicked: api_widgets_on_clicked,
+    widgets_create_on_panel: api_widgets_create_on_panel,
+    widgets_create_on_camera: api_widgets_create_on_camera,
+    widgets_aim_pointer: api_widgets_aim_pointer,
+    widgets_press_pointer: api_widgets_press_pointer,
+    widgets_release_pointer: api_widgets_release_pointer,
+    widgets_set_outline: api_widgets_set_outline,
+    widgets_set_edge: api_widgets_set_edge,
+    widgets_set_corners: api_widgets_set_corners,
+    widgets_set_button_colours: api_widgets_set_button_colours,
+    widgets_set_checked: api_widgets_set_checked,
+    widgets_is_checked: api_widgets_is_checked,
+    widgets_is_hovered: api_widgets_is_hovered,
+    widgets_set_value: api_widgets_set_value,
+    widgets_value: api_widgets_value,
+    widgets_set_range: api_widgets_set_range,
+    widgets_set_hint: api_widgets_set_hint,
+    widgets_set_max_length: api_widgets_set_max_length,
+    widgets_text: api_widgets_text,
+    widgets_on_changed: api_widgets_on_changed,
+    widgets_set_opacity: api_widgets_set_opacity,
+    widgets_set_translation: api_widgets_set_translation,
+    widgets_play_blink: api_widgets_play_blink,
+    widgets_play_fade: api_widgets_play_fade,
+    widgets_play_move: api_widgets_play_move,
+    widgets_stop_animations: api_widgets_stop_animations,
+    widgets_is_animating: api_widgets_is_animating,
+    transform_get_of: api_transform_get_of,
+    transform_set_of: api_transform_set_of,
+    transform_distance_to: api_transform_distance_to,
+    transform_bounds_of: api_transform_bounds_of,
+    transform_attach: api_transform_attach,
+    transform_detach: api_transform_detach,
+    transform_set_attach_lag: api_transform_set_attach_lag,
+    tags_has: api_tags_has,
+    tags_count: api_tags_count,
+    tags_at: api_tags_at,
+    tags_add: api_tags_add,
+    tags_remove: api_tags_remove,
+    physics_overlap_box: api_physics_overlap_box,
+    physics_set_collision_enabled: api_physics_set_collision_enabled,
+    physics_cast_ray: api_physics_cast_ray,
+    physics_set_volume: api_physics_set_volume,
+    physics_remove_volume: api_physics_remove_volume,
+    physics_overlapping_of: api_physics_overlapping_of,
+    physics_is_overlapping_of: api_physics_is_overlapping_of,
+    camera_view_point: api_camera_view_point,
+    camera_object: api_camera_object,
+    camera_arm_object: api_camera_arm_object,
+    camera_set_arm_length: api_camera_set_arm_length,
+    camera_arm_length: api_camera_arm_length,
+    camera_set_view_pitch_limits: api_camera_set_view_pitch_limits,
+    camera_view_pitch_min: api_camera_view_pitch_min,
+    camera_view_pitch_max: api_camera_view_pitch_max,
+    light_add_spot_light: api_light_add_spot_light,
+    light_set_visible: api_light_set_visible,
+    light_is_visible: api_light_is_visible,
+    light_set_intensity: api_light_set_intensity,
+    light_intensity: api_light_intensity,
+    light_set_colour: api_light_set_colour,
+    light_colour: api_light_colour,
+    light_set_range: api_light_set_range,
+    light_range: api_light_range,
+    light_set_cone_angle: api_light_set_cone_angle,
+    light_cone_angle: api_light_cone_angle,
+    screen_set_draw_mode: api_screen_set_draw_mode,
+    screen_draw_mode: api_screen_draw_mode,
+    screen_set_show_flag: api_screen_set_show_flag,
+    screen_show_flag: api_screen_show_flag,
+    screen_add_effect: api_screen_add_effect,
+    screen_remove_effect: api_screen_remove_effect,
+    screen_set_effect_value: api_screen_set_effect_value,
+    screen_effect_value: api_screen_effect_value,
+    screen_set_effect_vector: api_screen_set_effect_vector,
+    screen_effect_vector: api_screen_effect_vector,
+    log_write: api_log_write,
+    motion_add_input: api_motion_add_input,
+    motion_control_rotation: api_motion_control_rotation,
+    motion_add_yaw_input: api_motion_add_yaw_input,
+    motion_add_pitch_input: api_motion_add_pitch_input,
+    nav_move_to: api_nav_move_to,
+    nav_move_to_object: api_nav_move_to_object,
+    nav_stop: api_nav_stop,
+    movement_max_walk_speed_of: api_movement_max_walk_speed_of,
+    movement_set_max_walk_speed_of: api_movement_set_max_walk_speed_of,
+    movement_jump: api_movement_jump,
+    movement_stop_jumping: api_movement_stop_jumping,
+    movement_set_orient_to_movement: api_movement_set_orient_to_movement,
+    movement_orient_to_movement: api_movement_orient_to_movement,
+    sight_has_line_to: api_sight_has_line_to,
+    sight_has_line_from: api_sight_has_line_from,
+    rendering_was_drawn_of: api_rendering_was_drawn_of,
+    timers_after: api_timers_after,
+    timers_every: api_timers_every,
+    timers_cancel: api_timers_cancel,
+    timers_is_active: api_timers_is_active,
+    timers_remaining: api_timers_remaining,
+    settings_set_screen_resolution: api_settings_set_screen_resolution,
+    settings_screen_resolution: api_settings_screen_resolution,
+    settings_desktop_resolution: api_settings_desktop_resolution,
+    settings_supported_resolutions: api_settings_supported_resolutions,
+    settings_set_window_mode: api_settings_set_window_mode,
+    settings_window_mode: api_settings_window_mode,
+    settings_set_frame_rate_limit: api_settings_set_frame_rate_limit,
+    settings_frame_rate_limit: api_settings_frame_rate_limit,
+    settings_set_vsync_enabled: api_settings_set_vsync_enabled,
+    settings_vsync_enabled: api_settings_vsync_enabled,
+    settings_set_render_scale: api_settings_set_render_scale,
+    settings_render_scale: api_settings_render_scale,
+    settings_apply: api_settings_apply,
+    settings_save: api_settings_save,
+    settings_reset_to_defaults: api_settings_reset_to_defaults,
+};
+
+// --- C++ objects in the world ---
+
+/// A class table from C++; it lives as long as the program.
+#[derive(Clone, Copy)]
+struct ClassRef(&'static NosClass);
+
+// SAFETY: a class table is constant data and functions.
+unsafe impl Send for ClassRef {}
+unsafe impl Sync for ClassRef {}
+
+/// One C++ object, deleted with its last handle.
+struct Object {
+    class: ClassRef,
+    ptr: *mut c_void,
+}
+
+// SAFETY: actors only run in exclusive systems, one call at a time.
+unsafe impl Send for Object {}
+unsafe impl Sync for Object {}
+
+impl Drop for Object {
+    fn drop(&mut self) {
+        (self.class.0.destroy)(self.ptr);
+    }
+}
+
+/// The C++ object of an actor whose class is C++.
+#[derive(Component, Clone)]
+pub struct CppActor(Arc<Object>);
+
+impl CppActor {
+    /// The class's name.
+    pub fn class(&self) -> &str {
+        text(self.0.class.0.name)
+    }
+}
+
+fn call_cpp(world: &mut World, e: Entity, call: Call) {
+    if world.get_entity(e).map_or(true, |e| e.contains::<Disabled>()) {
+        return;
+    }
+    // A handle of its own, so the object stays alive even if the call
+    // removes it from the entity.
+    let Some(object) = world.get::<CppActor>(e).map(|a| a.0.clone()) else {
+        return;
+    };
+    let class = object.class.0;
+    let mut actor_ctx = ActorContext { ecs: world, entity: e };
+    let mut ctx = NosContext {
+        api: &API,
+        inner: &mut actor_ctx as *mut ActorContext as *mut c_void,
+    };
+    let (ptr, ctx) = (object.ptr, &mut ctx as *mut NosContext);
+    match call {
+        Call::Begin => (class.on_begin)(ptr, ctx),
+        Call::Event(name, from) => {
+            let name = CString::new(name).unwrap_or_default();
+            (class.on_event)(ptr, ctx, name.as_ptr(), from.to_bits());
+        }
+        Call::Tick(dt) => (class.on_tick)(ptr, ctx, dt),
+        Call::End => (class.on_end)(ptr, ctx),
+        Call::MoveDone(how) => (class.on_move_done)(ptr, ctx, how as u32),
+        Call::Timer(handle, _) => (class.on_timer)(ptr, ctx, handle.0),
+        Call::OverlapBegin(other) => (class.on_overlap_begin)(ptr, ctx, other.to_bits()),
+        Call::OverlapEnd(other) => (class.on_overlap_end)(ptr, ctx, other.to_bits()),
+        Call::Clicked(button, _) => (class.on_clicked)(ptr, ctx, button.to_bits()),
+        Call::Changed(control, says, _) => {
+            let (what, number, words, how) = match says {
+                WidgetSays::Changed(WidgetValue::Checked(checked)) => (0, if *checked { 1.0 } else { 0.0 }, "", 0),
+                WidgetSays::Changed(WidgetValue::Number(value)) => (1, *value, "", 0),
+                WidgetSays::Changed(WidgetValue::Text(text)) => (2, 0.0, text.as_str(), 0),
+                WidgetSays::Committed(text, how) => (3, 0.0, text.as_str(), *how as u32),
+                WidgetSays::Clicked => return,
+            };
+            let words = CString::new(words).unwrap_or_default();
+            (class.on_changed)(ptr, ctx, control.to_bits(), what, number, words.as_ptr(), how);
+        }
+    }
+}
+
+const DRIVER: Driver = Driver {
+    call: call_cpp,
+    ticks: |world, e| world.get::<CppActor>(e).is_some_and(|a| a.0.class.0.ticks),
+    remove: |entity| {
+        entity.remove::<CppActor>();
+    },
+};
+
+fn run_cpp_actors(world: &mut World, actors: &mut QueryState<(Entity, Has<Begun>), With<CppActor>>) {
+    let actors: Vec<_> = actors.iter(world).collect();
+    for (e, has_begun) in actors {
+        run_actor(world, e, has_begun, &DRIVER);
+    }
+}
+
+fn end_cpp_actor(world: &mut World, e: Entity) {
+    end_actor_with(world, e, &DRIVER);
+}
+
+fn end_all_cpp_actors(world: &mut World, actors: &mut QueryState<Entity, With<CppActor>>) {
+    let actors: Vec<Entity> = actors.iter(world).collect();
+    for e in actors {
+        end_cpp_actor(world, e);
+    }
+}
+
+// --- Fields ---
+
+fn fields(class: &NosClass) -> &[NosField] {
+    if class.fields.is_null() || class.field_count == 0 {
+        return &[];
+    }
+    // SAFETY: the table says how many fields it points to.
+    unsafe { std::slice::from_raw_parts(class.fields, class.field_count as usize) }
+}
+
+fn get_field(class: &NosClass, object: *mut c_void, index: usize) -> Value {
+    let mut value = NosValue::NONE;
+    (class.get_field)(object, index as u32, &mut value);
+    let kind = fields(class)[index].kind;
+    if kind & NOS_ARRAY == 0 {
+        return value_of(kind, &value);
+    }
+    let items = if value.items.is_null() || value.count == 0 {
+        &[][..]
+    } else {
+        // SAFETY: C++ gives `count` values at `items`, kept until its next call.
+        unsafe { std::slice::from_raw_parts(value.items, value.count as usize) }
+    };
+    Value::Seq(items.iter().map(|item| value_of(kind & !NOS_ARRAY, item)).collect())
+}
+
+/// One value of `kind` (not an array) as levels save it.
+fn value_of(kind: u32, value: &NosValue) -> Value {
+    match kind {
+        // As Rust saves an f32: 0.1, not 0.10000000149.
+        NOS_FLOAT => Value::Number(Number::new(
+            format!("{:?}", value.number as f32).parse::<f64>().unwrap_or(0.0),
+        )),
+        NOS_INT => Value::Number(Number::Integer(value.number as i64)),
+        NOS_BOOL => Value::Bool(value.boolean),
+        // C++ keeps the object, not its name: a class's default is none.
+        NOS_OBJECT => Value::String(String::new()),
+        _ => Value::String(text(value.text).to_owned()),
+    }
+}
+
+/// The kind of a field's elements, if it's an array of a kind the engine knows.
+fn array_kind(kind: u32) -> Option<super::FieldKind> {
+    use super::FieldKind;
+    match kind {
+        k if k == NOS_ARRAY | NOS_FLOAT => Some(FieldKind::Float),
+        k if k == NOS_ARRAY | NOS_INT => Some(FieldKind::Int),
+        k if k == NOS_ARRAY | NOS_BOOL => Some(FieldKind::Bool),
+        k if k == NOS_ARRAY | NOS_TEXT => Some(FieldKind::Text),
+        k if k == NOS_ARRAY | NOS_OBJECT => Some(FieldKind::Object),
+        _ => None,
+    }
+}
+
+fn set_field(class: &NosClass, object: *mut c_void, index: usize, value: &Value) -> Result<(), String> {
+    let field = &fields(class)[index];
+    let name = text(field.name);
+    let wrong = || format!("{name}: {value:?} is the wrong kind of value");
+    // The texts handed over, alive until C++ has copied them.
+    let mut held = Vec::new();
+    let mut out = NosValue::NONE;
+    let items;
+    if field.kind & NOS_ARRAY != 0 {
+        let Value::Seq(values) = value else { return Err(wrong()) };
+        let kind = field.kind & !NOS_ARRAY;
+        items = values
+            .iter()
+            .map(|item| value_for(kind, item, &mut held).ok_or_else(wrong))
+            .collect::<Result<Vec<_>, _>>()?;
+        (out.items, out.count) = (items.as_ptr(), items.len() as u32);
+    } else {
+        out = value_for(field.kind, value, &mut held).ok_or_else(wrong)?;
+    }
+    (class.set_field)(object, index as u32, &out);
+    Ok(())
+}
+
+/// `value` as one value of `kind` (not an array) for C++, a text kept in `held`;
+/// nothing if it's the wrong kind.
+fn value_for(kind: u32, value: &Value, held: &mut Vec<CString>) -> Option<NosValue> {
+    let mut out = NosValue::NONE;
+    match (kind, value) {
+        (NOS_FLOAT | NOS_INT, Value::Number(n)) => out.number = n.into_f64(),
+        (NOS_BOOL, Value::Bool(b)) => out.boolean = *b,
+        (NOS_TEXT, Value::String(s)) => {
+            // Moving a CString keeps its bytes where they are.
+            held.push(CString::new(s.as_str()).ok()?);
+            out.text = held.last()?.as_ptr();
+        }
+        // A name, as levels save it (not looked for: none), or the object the
+        // engine found for it (`object_ref::find_objects`).
+        (NOS_OBJECT, Value::String(_) | Value::Map(_)) => {
+            let found: super::ObjectRef = value.clone().into_rust().ok()?;
+            held.push(CString::new(found.name()).ok()?);
+            out.text = held.last()?.as_ptr();
+            out.entity = found.get().map_or(0, Entity::to_bits);
+        }
+        _ => return None,
+    }
+    Some(out)
+}
+
+// --- Registering ---
+
+/// What a C++ game hands the engine: its classes. Made by `NOS_GAME_CLASSES`
+/// in `actor.hpp`.
+pub type CppGameEntry = unsafe extern "C" fn(count: *mut u32) -> *const *const NosClass;
+
+pub trait CppAppExt {
+    /// Makes every class of a C++ game available to levels and the editor,
+    /// like [`super::ActorAppExt::add_actor`] does for one Rust class.
+    fn add_cpp_game(&mut self, entry: CppGameEntry) -> &mut Self;
+}
+
+impl CppAppExt for App {
+    fn add_cpp_game(&mut self, entry: CppGameEntry) -> &mut Self {
+        let mut count = 0u32;
+        // SAFETY: `entry` is the game's NOS_GAME_CLASSES function, which gives
+        // `count` pointers to class tables that live as long as the program.
+        let list = unsafe { entry(&mut count) };
+        let classes: Vec<&'static NosClass> = if list.is_null() {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(list, count as usize) }
+                .iter()
+                .filter_map(|class| unsafe { class.as_ref() })
+                .collect()
+        };
+        self.init_resource::<ActorRegistry>();
+        for class in classes {
+            add_class(self, class);
+        }
+        // One set of systems runs every C++ class, however many games add theirs.
+        if self.world().contains_resource::<CppSystems>() {
+            return self;
+        }
+        self.init_resource::<CppSystems>()
+            .add_systems(Update, run_cpp_actors.in_set(PlaySet::Actors))
+            .add_systems(OnExit(EngineMode::Playing), end_all_cpp_actors.in_set(StopSet::EndPlay))
+    }
+}
+
+#[derive(Resource, Default)]
+struct CppSystems;
+
+fn add_class(app: &mut App, class: &'static NosClass) {
+    let name = text(class.name).to_owned();
+    let class = ClassRef(class);
+
+    let sample = Object { class, ptr: (class.0.create)() };
+    let mut defaults: Vec<(String, Value)> = fields(class.0)
+        .iter()
+        .enumerate()
+        .map(|(i, field)| (text(field.name).to_owned(), get_field(class.0, sample.ptr, i)))
+        .collect();
+    defaults.sort_by(|a, b| a.0.cmp(&b.0));
+    drop(sample);
+    let arrays = fields(class.0)
+        .iter()
+        .filter_map(|field| Some((text(field.name).to_owned(), array_kind(field.kind)?)))
+        .collect();
+    let objects = fields(class.0)
+        .iter()
+        .filter(|field| field.kind & !NOS_ARRAY == NOS_OBJECT)
+        .map(|field| (text(field.name).to_owned(), text(field.object_class).to_owned()))
+        .collect();
+
+    let insert = Arc::new(move |entity: &mut EntityWorldMut, data: &super::ActorData| {
+        match text(class.0.base) {
+            "" => {}
+            // Like `#[require(Pawn)]` on a Rust class.
+            "Pawn" => {
+                if !entity.contains::<Pawn>() {
+                    entity.insert(Pawn::default());
+                }
+            }
+            // Like `#[require(Character)]`, which brings a Pawn too.
+            "Character" => {
+                if !entity.contains::<Character>() {
+                    entity.insert(Character::default());
+                }
+            }
+            other => return Err(format!("can't be built on \"{other}\"; only on Pawn or Character")),
+        }
+        let object = Object { class, ptr: (class.0.create)() };
+        for (i, field) in fields(class.0).iter().enumerate() {
+            // Fields the level doesn't mention keep their default; fields the
+            // class no longer has are ignored, as for Rust classes.
+            if let Some(value) = data.fields.get(text(field.name)) {
+                set_field(class.0, object.ptr, i, value)?;
+            }
+        }
+        entity.insert(CppActor(Arc::new(object)));
+        Ok(())
+    });
+    // Only fields something is said about.
+    let mut info = fields(class.0)
+        .iter()
+        .map(|field| (text(field.name).to_owned(), field.info(&name)))
+        .filter(|(_, info)| *info != FieldInfo::NONE)
+        .collect();
+    super::field_info::check(&name, &defaults, &arrays, &objects, &mut info);
+    let actor = ActorClass { defaults, arrays, objects, info, insert, end: end_cpp_actor, call: call_cpp };
+    app.world_mut().resource_mut::<ActorRegistry>().0.insert(name, actor);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::{
+        actor::{send_event, ActorData},
+        nav::MoveEnd,
+        level::{spawn_object, LevelObjectData, ObjectKind},
+        player::PlayerCamera,
+        testing::{run, stop, test_app},
+    };
+
+    /// What the fake class's callbacks were called with.
+    static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn log(line: String) {
+        LOG.lock().unwrap().push(line);
+    }
+
+    /// A class made the way `actor.hpp` makes one, but in Rust, so the engine
+    /// is checked without a C++ compiler.
+    struct Fake {
+        speed: f32,
+        count: i32,
+        on: bool,
+        label: CString,
+    }
+
+    const NAMES: [&CStr; 4] = [c"speed", c"count", c"on", c"label"];
+    static FIELDS: [NosField; 4] = [
+        // What Details shows about them, as `f.add(...).tooltip(...)...` gives it.
+        NosField {
+            tooltip: c"Metres per second.".as_ptr(),
+            units: 6,
+            flags: NOS_FIELD_CLAMP_MIN | NOS_FIELD_CLAMP_MAX,
+            clamp_min: 0.0,
+            clamp_max: 10.0,
+            ..NosField::new(NAMES[0].as_ptr(), NOS_FLOAT)
+        },
+        NosField { units: 99, ..NosField::new(NAMES[1].as_ptr(), NOS_INT) },
+        // `f.add(...).display_name(...)`.
+        NosField { display_name: c"Switched On".as_ptr(), ..NosField::new(NAMES[2].as_ptr(), NOS_BOOL) },
+        NosField {
+            asset: 2,
+            edit_condition: c"!on".as_ptr(),
+            flags: NOS_FIELD_EDIT_CONDITION_HIDES,
+            ..NosField::new(NAMES[3].as_ptr(), NOS_TEXT)
+        },
+    ];
+
+    fn fake<'a>(o: *mut c_void) -> &'a mut Fake {
+        unsafe { &mut *(o as *mut Fake) }
+    }
+    fn api<'a>(c: *mut NosContext) -> (&'a NosApi, Ctx) {
+        let c = unsafe { &*c };
+        (unsafe { &*c.api }, c.inner)
+    }
+
+    extern "C" fn create() -> *mut c_void {
+        let fake = Fake { speed: 0.5, count: 3, on: false, label: c"x".into() };
+        Box::into_raw(Box::new(fake)) as *mut c_void
+    }
+    extern "C" fn destroy(o: *mut c_void) {
+        drop(unsafe { Box::from_raw(o as *mut Fake) });
+    }
+    extern "C" fn get_field(o: *mut c_void, i: u32, out: *mut NosValue) {
+        let (f, out) = (fake(o), unsafe { &mut *out });
+        match i {
+            0 => out.number = f.speed as f64,
+            1 => out.number = f.count as f64,
+            2 => out.boolean = f.on,
+            _ => out.text = f.label.as_ptr(),
+        }
+    }
+    extern "C" fn set_field(o: *mut c_void, i: u32, v: *const NosValue) {
+        let (f, v) = (fake(o), unsafe { &*v });
+        match i {
+            0 => f.speed = v.number as f32,
+            1 => f.count = v.number as i32,
+            2 => f.on = v.boolean,
+            _ => f.label = CString::from(unsafe { CStr::from_ptr(v.text) }),
+        }
+    }
+    extern "C" fn on_begin(o: *mut c_void, c: *mut NosContext) {
+        let (api, ctx) = api(c);
+        let f = fake(o);
+        let label = f.label.to_str().unwrap();
+        log(format!("begin {label} {} {} {}", f.speed, f.count, f.on));
+        let ring = (api.timers_after)(ctx, 0.2);
+        assert!(ring != 0 && (api.timers_is_active)(ctx, ring));
+        assert!(((api.timers_remaining)(ctx, ring) - 0.2).abs() < 1e-6);
+        let never = (api.timers_after)(ctx, 0.1);
+        (api.timers_cancel)(ctx, never);
+        assert!(!(api.timers_is_active)(ctx, never) && (api.timers_remaining)(ctx, never) == -1.0);
+        assert_eq!((api.timers_every)(ctx, 0.0), 0, "every frame is on_tick's job");
+        assert!(!(api.timers_is_active)(ctx, 0));
+    }
+    extern "C" fn on_tick(o: *mut c_void, c: *mut NosContext, dt: f32) {
+        let (api, ctx) = api(c);
+        assert_eq!(dt, (api.world_delta_seconds)(ctx));
+        let me = (api.self_entity)(ctx);
+        let mut t = NosTransform::from(Transform::IDENTITY);
+        assert!((api.transform_get_of)(ctx, me, &mut t));
+        t.translation.x += fake(o).speed * dt;
+        assert!((api.transform_set_of)(ctx, me, t));
+    }
+    extern "C" fn on_event(_: *mut c_void, _: *mut NosContext, event: *const c_char, _: u64) {
+        log(format!("event {}", text(event)));
+    }
+    extern "C" fn on_end(_: *mut c_void, _: *mut NosContext) {
+        log("end".into());
+    }
+    extern "C" fn on_move_done(_: *mut c_void, _: *mut NosContext, how: u32) {
+        log(format!("move done {how}"));
+    }
+    extern "C" fn on_other(_: *mut c_void, _: *mut NosContext, _: u64) {}
+    extern "C" fn on_changed(_: *mut c_void, _: *mut NosContext, _: u64, _: u32, _: f32, _: *const c_char, _: u32) {}
+    extern "C" fn on_timer(_: *mut c_void, c: *mut NosContext, handle: u64) {
+        let (api, ctx) = api(c);
+        assert!(!(api.timers_is_active)(ctx, handle), "a one-off timer is done while it runs");
+        log(format!("timer {handle}"));
+    }
+
+    static CLASS: NosClass = NosClass {
+        name: c"Fake".as_ptr(),
+        fields: FIELDS.as_ptr(),
+        field_count: 4,
+        ticks: true,
+        base: c"Character".as_ptr(),
+        create,
+        destroy,
+        get_field,
+        set_field,
+        on_begin,
+        on_tick,
+        on_event,
+        on_end,
+        on_move_done,
+        on_timer,
+        on_overlap_begin: on_other,
+        on_overlap_end: on_other,
+        on_clicked: on_other,
+        on_changed,
+    };
+
+    /// The same class built on Pawn instead.
+    static PAWN_CLASS: NosClass = NosClass { name: c"FakePawn".as_ptr(), base: c"Pawn".as_ptr(), ..CLASS };
+    /// And on something there's no such class for.
+    static ODD_CLASS: NosClass = NosClass { name: c"FakeOdd".as_ptr(), base: c"Vehicle".as_ptr(), ..CLASS };
+
+    struct List([*const NosClass; 3]);
+    unsafe impl Sync for List {}
+    static LIST: List = List([&CLASS, &PAWN_CLASS, &ODD_CLASS]);
+
+    unsafe extern "C" fn game(count: *mut u32) -> *const *const NosClass {
+        unsafe { *count = 3 };
+        LIST.0.as_ptr()
+    }
+
+    #[test]
+    fn cpp_classes_work_like_rust_ones() {
+        let mut app = test_app(60.0);
+        app.add_cpp_game(game).add_cpp_game(game); // twice changes nothing
+
+        // The editor sees the fields, sorted, with the class's defaults.
+        let registry = app.world().resource::<ActorRegistry>();
+        let defaults = &registry.0["Fake"].defaults;
+        let names: Vec<_> = defaults.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["count", "label", "on", "speed"]);
+        assert_eq!(defaults[3].1, Value::Number(Number::new(0.5)));
+        assert_eq!(defaults[0].1, Value::Number(Number::Integer(3)));
+        // And what Details shows about them.
+        let class = &registry.0["Fake"];
+        let speed = class.info("speed");
+        assert_eq!(speed.tooltip, "Metres per second.");
+        assert_eq!((speed.units, speed.clamp_min, speed.clamp_max), (Some(Unit::MetresPerSecond), Some(0.0), Some(10.0)));
+        assert_eq!(*class.info("count"), FieldInfo::NONE, "a unit it doesn't know: none");
+        let label = class.info("label");
+        assert_eq!((label.asset, label.condition(), label.edit_condition_hides), (Some(AssetKind::Texture), Some(("on", false)), true));
+        assert_eq!(class.info.len(), 3, "only fields something is said about");
+        // Names as Details shows them: as C++ says, else made from the name.
+        assert_eq!((class.display_name("on"), class.display_name("speed")), ("Switched On".into(), "Speed".into()));
+
+        let mut actor = ActorData::new("Fake");
+        actor.set("speed", "2").unwrap(); // a whole number for a decimal field
+        actor.set("label", "\"a\"").unwrap();
+        let data = LevelObjectData::new("a", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor);
+        let a = spawn_object(app.world_mut(), &data);
+        run(&mut app, 0.1);
+        assert!(app.world().get::<Character>(a).is_some(), "built on Character");
+        send_event(app.world_mut(), a, "poke");
+        run(&mut app, 0.9);
+        let x = app.world().get::<Transform>(a).unwrap().translation.x;
+        assert!((x - 2.0).abs() < 0.1, "ticked at its speed: {x}");
+
+        stop(&mut app);
+        assert!(app.world().get::<CppActor>(a).is_none());
+        assert!(app.world().get::<Character>(a).is_none(), "Stop takes off what came with it");
+        let log = LOG.lock().unwrap().clone();
+        assert_eq!(log, ["begin a 2 3 false", "event poke", "timer 1", "end"]);
+
+        // A value of the wrong kind is refused, as for Rust classes.
+        let mut wrong = ActorData::new("Fake");
+        wrong.set("on", "\"yes\"").unwrap();
+        let insert = app.world().resource::<ActorRegistry>().0["Fake"].insert.clone();
+        let e = app.world_mut().spawn_empty().id();
+        assert!(insert(&mut app.world_mut().entity_mut(e), &wrong).is_err());
+    }
+
+    #[test]
+    fn cpp_classes_build_on_pawn_or_character() {
+        let mut app = test_app(60.0);
+        app.add_cpp_game(game);
+        let registry = app.world().resource::<ActorRegistry>();
+        let (pawn, odd) = (registry.0["FakePawn"].insert.clone(), registry.0["FakeOdd"].insert.clone());
+        let e = app.world_mut().spawn_empty().id();
+        pawn(&mut app.world_mut().entity_mut(e), &ActorData::new("FakePawn")).unwrap();
+        let entity = app.world().entity(e);
+        assert!(entity.contains::<Pawn>() && !entity.contains::<Character>(), "a pawn, not a character");
+        let e = app.world_mut().spawn_empty().id();
+        assert!(odd(&mut app.world_mut().entity_mut(e), &ActorData::new("FakeOdd")).is_err());
+    }
+
+    /// A class with arrays, as `actor.hpp` hands them over: its elements in a
+    /// list of values it keeps until the next call.
+    #[derive(Default)]
+    struct Lists {
+        delays: Vec<f32>,
+        names: Vec<CString>,
+        given: Vec<NosValue>,
+    }
+
+    static LIST_NAMES: [&CStr; 3] = [c"delays", c"names", c"odd"];
+    static LIST_FIELDS: [NosField; 3] = [
+        // Limits that can't be (a most below the least): left out, not a crash.
+        NosField {
+            flags: NOS_FIELD_CLAMP_MIN | NOS_FIELD_CLAMP_MAX,
+            clamp_min: 5.0,
+            clamp_max: 1.0,
+            ..NosField::new(LIST_NAMES[0].as_ptr(), NOS_ARRAY | NOS_FLOAT)
+        },
+        // A limit that isn't a number: left out.
+        NosField { flags: NOS_FIELD_CLAMP_MIN, clamp_min: f64::NAN, ..NosField::new(LIST_NAMES[1].as_ptr(), NOS_ARRAY | NOS_TEXT) },
+        // An array of a kind there's none of: saved, not shown as an array.
+        NosField::new(LIST_NAMES[2].as_ptr(), NOS_ARRAY | 9),
+    ];
+    /// What the last Lists made had, after its fields were set.
+    static LISTS_SET: Mutex<Option<(Vec<f32>, Vec<String>)>> = Mutex::new(None);
+
+    extern "C" fn lists_create() -> *mut c_void {
+        let lists = Lists { delays: vec![0.1, 2.5], ..default() };
+        Box::into_raw(Box::new(lists)) as *mut c_void
+    }
+    extern "C" fn lists_destroy(o: *mut c_void) {
+        drop(unsafe { Box::from_raw(o as *mut Lists) });
+    }
+    extern "C" fn lists_get(o: *mut c_void, i: u32, out: *mut NosValue) {
+        let (l, out) = (unsafe { &mut *(o as *mut Lists) }, unsafe { &mut *out });
+        l.given = match i {
+            0 => l.delays.iter().map(|d| NosValue { number: *d as f64, ..NosValue::NONE }).collect(),
+            1 => l.names.iter().map(|n| NosValue { text: n.as_ptr(), ..NosValue::NONE }).collect(),
+            _ => Vec::new(),
+        };
+        (out.items, out.count) = (l.given.as_ptr(), l.given.len() as u32);
+    }
+    extern "C" fn lists_set(o: *mut c_void, i: u32, v: *const NosValue) {
+        let (l, v) = (unsafe { &mut *(o as *mut Lists) }, unsafe { &*v });
+        let items = unsafe { std::slice::from_raw_parts(v.items, v.count as usize) };
+        match i {
+            0 => l.delays = items.iter().map(|x| x.number as f32).collect(),
+            1 => l.names = items.iter().map(|x| CString::from(unsafe { CStr::from_ptr(x.text) })).collect(),
+            _ => {}
+        }
+        let names = l.names.iter().map(|n| n.to_str().unwrap().to_owned()).collect();
+        *LISTS_SET.lock().unwrap() = Some((l.delays.clone(), names));
+    }
+
+    static LISTS_CLASS: NosClass = NosClass {
+        name: c"FakeLists".as_ptr(),
+        fields: LIST_FIELDS.as_ptr(),
+        field_count: 3,
+        ticks: false,
+        base: std::ptr::null(),
+        create: lists_create,
+        destroy: lists_destroy,
+        get_field: lists_get,
+        set_field: lists_set,
+        ..CLASS
+    };
+    static LISTS_LIST: List = List([&LISTS_CLASS, &LISTS_CLASS, &LISTS_CLASS]);
+    unsafe extern "C" fn lists_game(count: *mut u32) -> *const *const NosClass {
+        unsafe { *count = 1 };
+        LISTS_LIST.0.as_ptr()
+    }
+
+    #[test]
+    fn cpp_array_fields_cross_both_ways() {
+        let mut app = test_app(60.0);
+        app.add_cpp_game(lists_game);
+        let registry = app.world().resource::<ActorRegistry>();
+        let class = &registry.0["FakeLists"];
+        let float = |x: f64| Value::Number(Number::new(x));
+        let defaults: Vec<_> = class.defaults.iter().map(|(n, v)| (n.as_str(), v.clone())).collect();
+        assert_eq!(defaults[0], ("delays", Value::Seq(vec![float(0.1), float(2.5)])), "as Rust saves f32s");
+        assert_eq!(defaults[1], ("names", Value::Seq(vec![])), "an empty default");
+        let kinds: Vec<_> = class.arrays.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+        assert_eq!(kinds, [("delays", super::super::FieldKind::Float), ("names", super::super::FieldKind::Text)]);
+        let delays = class.info("delays");
+        assert_eq!((delays.clamp_min, delays.clamp_max), (None, None), "reversed limits left out");
+        assert_eq!(class.info("names").clamp_min, None, "a NaN limit left out");
+
+        let mut actor = ActorData::new("FakeLists");
+        actor.set("delays", "[1, 0.5]").unwrap(); // whole numbers too
+        actor.set("names", r#"["Hall", "", "Hall"]"#).unwrap(); // empty and repeated kept
+        let insert = class.insert.clone();
+        let e = app.world_mut().spawn_empty().id();
+        insert(&mut app.world_mut().entity_mut(e), &actor).unwrap();
+        let set = LISTS_SET.lock().unwrap().clone().unwrap();
+        assert_eq!(set, (vec![1.0, 0.5], vec!["Hall".into(), "".into(), "Hall".into()]));
+
+        // Not a list, or a list of the wrong kind: refused, as for Rust classes.
+        for (field, value) in [("delays", "2.0"), ("names", "[1]"), ("delays", r#"["x"]"#)] {
+            let mut wrong = ActorData::new("FakeLists");
+            wrong.set(field, value).unwrap();
+            assert!(insert(&mut app.world_mut().entity_mut(e), &wrong).is_err(), "{field} = {value}");
+        }
+    }
+
+    /// How the moves of the goer below ended. Its own log: tests run at once.
+    static MOVE_ENDS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+    extern "C" fn goer_begin(_: *mut c_void, c: *mut NosContext) {
+        let (api, ctx) = api(c);
+        let me = (api.self_entity)(ctx);
+        assert!((api.movement_set_max_walk_speed_of)(ctx, me, 2.0));
+        assert_eq!((api.movement_max_walk_speed_of)(ctx, me), 2.0);
+        assert!(!(api.movement_set_max_walk_speed_of)(ctx, 0, 2.0), "no such character");
+        assert_eq!((api.movement_max_walk_speed_of)(ctx, 0), 0.0);
+        let place = NosVec3 { x: 1.5, y: 0.0, z: 0.0 };
+        assert_eq!((api.nav_move_to)(ctx, place, 0.2), MoveResult::Done as u32);
+        assert_eq!((api.nav_move_to_object)(ctx, 0, 0.2), MoveResult::Failed as u32, "no such object");
+    }
+    extern "C" fn goer_move_done(_: *mut c_void, _: *mut NosContext, how: u32) {
+        MOVE_ENDS.lock().unwrap().push(how);
+    }
+
+    /// Goes somewhere when it begins.
+    static GOER_CLASS: NosClass = NosClass {
+        name: c"FakeGoer".as_ptr(),
+        ticks: false,
+        on_begin: goer_begin,
+        on_move_done: goer_move_done,
+        ..CLASS
+    };
+    struct Goers([*const NosClass; 1]);
+    unsafe impl Sync for Goers {}
+    static GOERS: Goers = Goers([&GOER_CLASS]);
+
+    unsafe extern "C" fn goer_game(count: *mut u32) -> *const *const NosClass {
+        unsafe { *count = 1 };
+        GOERS.0.as_ptr()
+    }
+
+    #[test]
+    fn moves_from_cpp() {
+        let mut app = test_app(60.0);
+        app.add_cpp_game(goer_game);
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        let data = LevelObjectData::new("g", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("FakeGoer"));
+        let g = spawn_object(app.world_mut(), &data);
+        run(&mut app, 2.0);
+        let at = app.world().get::<Transform>(g).unwrap().translation;
+        assert!((at.x - 1.3).abs() < 0.05, "within 0.2 m of 1.5: {at}");
+        assert_eq!(*MOVE_ENDS.lock().unwrap(), [MoveEnd::Arrived as u32]);
+        assert_eq!(app.world().get::<Character>(g).unwrap().walk_speed, 2.0);
+
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: g };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        (API.motion_add_input)(ctx, NosVec3 { x: 0.0, y: 0.0, z: -1.0 }, 0.5);
+        (API.motion_add_input)(ctx, NosVec3 { x: 1.0, y: 0.0, z: 0.0 }, 0.5);
+        assert_eq!(app.world().get::<Pawn>(g).unwrap().movement, Vec3::new(0.5, 0.0, -0.5), "inputs add up");
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: g };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert_eq!((API.nav_move_to)(ctx, NosVec3 { x: 1.3, y: 0.0, z: 0.0 }, 0.5), MoveResult::AtGoal as u32);
+        (API.nav_stop)(ctx); // nothing under way
+        run(&mut app, 0.1);
+        assert_eq!(app.world().get::<Pawn>(g).unwrap().movement, Vec3::ZERO, "used up");
+        let moved = app.world().get::<Transform>(g).unwrap().translation;
+        assert!(moved.x > at.x && moved.z < at.z, "for one frame: {moved}");
+        assert_eq!(*MOVE_ENDS.lock().unwrap(), [MoveEnd::Arrived as u32; 2], "AtGoal reports arriving too");
+    }
+
+    #[test]
+    fn lights_are_added_and_set_and_attached_things_lag_from_cpp() {
+        let mut app = test_app(60.0);
+        let view = app.world_mut().spawn((Transform::from_xyz(0.0, 1.5, 0.0), crate::player::PlayerCamera)).id();
+        let torch = LevelObjectData::new("Torch", Transform::IDENTITY, ObjectKind::Empty);
+        let torch = spawn_object(app.world_mut(), &torch);
+        run(&mut app, 0.1);
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: torch };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let t = torch.to_bits();
+        assert!(!(API.light_set_intensity)(ctx, t, 1.0), "not a light yet");
+        assert_eq!((API.light_colour)(ctx, t), NosColour::default(), "transparent black");
+        assert!((API.light_add_spot_light)(ctx, t));
+        assert!(!(API.light_add_spot_light)(ctx, t));
+        assert!((API.light_set_intensity)(ctx, t, 2.5));
+        assert!((API.light_set_colour)(ctx, t, NosColour { r: 1.0, g: 0.5, b: 0.0, a: 1.0 }));
+        assert!((API.light_set_range)(ctx, t, 9.0));
+        assert!((API.light_set_cone_angle)(ctx, t, 30.0));
+        assert_eq!((API.light_intensity)(ctx, t), 2.5);
+        assert_eq!((API.light_colour)(ctx, t), NosColour { r: 1.0, g: 0.5, b: 0.0, a: 1.0 });
+        assert_eq!(((API.light_range)(ctx, t), (API.light_cone_angle)(ctx, t)), (9.0, 30.0));
+        assert!((API.light_is_visible)(ctx, t));
+        assert!((API.light_set_visible)(ctx, t, false));
+        assert!(!(API.light_is_visible)(ctx, t));
+        assert!(!(API.light_set_visible)(ctx, 0, false), "nothing");
+
+        assert_eq!((API.camera_arm_object)(ctx), 0, "no player, no arm");
+        (API.transform_attach)(ctx, t, (API.camera_object)(ctx), Transform::IDENTITY.into());
+        (API.transform_set_attach_lag)(ctx, t, 0.0, 5.0);
+        run(&mut app, 0.1);
+        app.world_mut().get_mut::<Transform>(view).unwrap().rotation = Quat::from_rotation_y(1.0);
+        run(&mut app, 0.05);
+        let turned = app.world().get::<GlobalTransform>(torch).unwrap().compute_transform().rotation;
+        let yaw = turned.to_euler(EulerRot::YXZ).0;
+        assert!(yaw > 0.05 && yaw < 0.9, "turns after the view: {yaw}");
+    }
+
+    #[test]
+    fn characters_jump_turn_and_the_view_moves_back_from_cpp() {
+        let mut app = test_app(60.0);
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        let player = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player);
+        let p = spawn_object(app.world_mut(), &player);
+        run(&mut app, 0.5);
+        app.world_mut().get_mut::<Pawn>(p).unwrap().yaw = std::f32::consts::FRAC_PI_2;
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: p };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let turn: Quat = (API.motion_control_rotation)(ctx).into();
+        assert!((turn * Vec3::NEG_Z).abs_diff_eq(Vec3::NEG_X, 1e-5), "a quarter turn left looks to -X");
+        (API.motion_add_yaw_input)(ctx, std::f32::consts::PI);
+        let turn: Quat = (API.motion_control_rotation)(ctx).into();
+        assert!((turn * Vec3::NEG_Z).abs_diff_eq(Vec3::X, 1e-5), "half a turn right looks to +X");
+        (API.camera_set_view_pitch_limits)(ctx, -0.5, 0.25);
+        assert_eq!(((API.camera_view_pitch_min)(ctx), (API.camera_view_pitch_max)(ctx)), (-0.5, 0.25));
+        (API.motion_add_pitch_input)(ctx, 0.2);
+        (API.motion_add_pitch_input)(ctx, 0.2);
+        let turn: Quat = (API.motion_control_rotation)(ctx).into();
+        assert!(((turn * Vec3::NEG_Z).y - 0.25f32.sin()).abs() < 1e-5, "looks up as far as allowed");
+        assert!(!(API.movement_orient_to_movement)(ctx), "the player faces where it looks");
+        (API.movement_set_orient_to_movement)(ctx, true);
+        assert!((API.movement_orient_to_movement)(ctx));
+        assert_eq!((API.camera_arm_length)(ctx), 0.0, "first person");
+        (API.camera_set_arm_length)(ctx, 3.0);
+        assert_eq!((API.camera_arm_length)(ctx), 3.0);
+        (API.camera_set_arm_length)(ctx, -1.0);
+        assert_eq!((API.camera_arm_length)(ctx), 0.0, "never below 0");
+        (API.movement_jump)(ctx);
+        (API.movement_stop_jumping)(ctx);
+        run(&mut app, 0.2);
+        let height = |app: &App| app.world().get::<Transform>(p).unwrap().translation.y;
+        assert!(height(&app) < 0.05, "taken back: {}", height(&app));
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: p };
+        (API.movement_jump)(&mut actx as *mut ActorContext as Ctx);
+        run(&mut app, 0.2);
+        assert!(height(&app) > 0.5, "jumped: {}", height(&app));
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: p };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        (API.movement_jump)(ctx);
+        let jump = actx.ecs.get::<Pawn>(p).unwrap().jump;
+        assert!(jump, "asked in the air");
+        run(&mut app, 0.05);
+        assert!(!app.world().get::<Pawn>(p).unwrap().jump, "but not kept until it lands");
+    }
+
+    #[test]
+    fn world_time_counts_from_play() {
+        let mut app = test_app(60.0);
+        run(&mut app, 0.5);
+        stop(&mut app);
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        run(&mut app, 0.5);
+        let me = app.world_mut().spawn(Transform::default()).id();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let (since_play, since_start) = ((API.world_time_seconds)(ctx), app.world().resource::<Time>().elapsed_secs());
+        assert!(since_play > 0.4 && since_play < 0.6 && since_start > 0.9, "{since_play} {since_start}");
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        (API.log_write)(ctx, 1, c"a warning with the actor's name".as_ptr());
+        assert_eq!((API.self_entity)(ctx), me.to_bits());
+    }
+
+    #[test]
+    fn a_prefab_from_cpp_is_made_only_with_room_for_all_of_it() {
+        let mut app = test_app(60.0);
+        let me = spawn_object(app.world_mut(), &LevelObjectData::new("me", Transform::IDENTITY, ObjectKind::Empty));
+        let folder = std::env::temp_dir().join(format!("nos_cpp_prefab_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Pair.prefab.ron");
+        let pair = ["a", "b"].map(|name| LevelObjectData::new(name, Transform::IDENTITY, ObjectKind::Empty));
+        crate::prefab::Prefab::new(pair.to_vec()).save(&file).unwrap();
+        let path = CString::new(file.to_str().unwrap()).unwrap();
+        let at = NosTransform::from(Transform::IDENTITY);
+        let count = |app: &mut App| app.world_mut().query::<&super::super::SpawnedInPlay>().iter(app.world()).count();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+
+        // Too little room: nothing made, how many there are given back.
+        assert_eq!((API.world_spawn_prefab)(ctx, path.as_ptr(), at, std::ptr::null_mut(), 0), 2);
+        let mut out = [7u64; 2];
+        assert_eq!((API.world_spawn_prefab)(ctx, path.as_ptr(), at, out.as_mut_ptr(), 1), 2);
+        assert_eq!(out, [7, 7], "untouched");
+        assert_eq!(count(&mut app), 0, "nothing made");
+
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert_eq!((API.world_spawn_prefab)(ctx, path.as_ptr(), at, out.as_mut_ptr(), 2), 2);
+        let missing = CString::new("No/Such.prefab.ron").unwrap();
+        assert_eq!((API.world_spawn_prefab)(ctx, missing.as_ptr(), at, out.as_mut_ptr(), 2), 0);
+        assert_eq!((API.world_spawn_prefab)(ctx, std::ptr::null(), at, out.as_mut_ptr(), 2), 0, "no path: nothing");
+        let names: Vec<_> = out.iter().map(|b| app.world().get::<Name>(Entity::from_bits(*b)).unwrap().as_str().to_owned()).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(count(&mut app), 2, "made once");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn tags_from_cpp() {
+        let mut app = test_app(60.0);
+        let data = LevelObjectData {
+            tags: vec!["Item.Key.Red".into(), "Pickup".into()],
+            ..LevelObjectData::new("key", Transform::IDENTITY, ObjectKind::Empty)
+        };
+        let key = spawn_object(app.world_mut(), &data).to_bits();
+        spawn_object(app.world_mut(), &LevelObjectData { name: "other".into(), ..data });
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: Entity::from_bits(key) };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let t = |s: &str| CString::new(s).unwrap();
+
+        assert!((API.tags_has)(ctx, key, t("Item.Key").as_ptr()));
+        assert!(!(API.tags_has)(ctx, key, t("Door").as_ptr()));
+        assert!(!(API.tags_has)(ctx, 0, t("Pickup").as_ptr()));
+        assert_eq!((API.tags_count)(ctx, key), 2);
+        assert_eq!((API.tags_count)(ctx, 0), 0);
+
+        // Cut to fit, with the whole length given back.
+        let mut buf = [1 as c_char; 5];
+        assert_eq!((API.tags_at)(ctx, key, 0, buf.as_mut_ptr(), 5), 12);
+        assert_eq!(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str(), Ok("Item"));
+        assert_eq!((API.tags_at)(ctx, key, 1, buf.as_mut_ptr(), 5), 6);
+        assert_eq!((API.tags_at)(ctx, key, 2, buf.as_mut_ptr(), 5), 0);
+        assert_eq!((API.tags_at)(ctx, key, 0, std::ptr::null_mut(), 0), 12);
+
+        let mut out = [0u64; 1];
+        assert_eq!((API.world_all_with_tag)(ctx, t("Pickup").as_ptr(), std::ptr::null_mut(), 0), 2);
+        assert_eq!((API.world_all_with_tag)(ctx, t("Pickup").as_ptr(), out.as_mut_ptr(), 1), 2);
+        assert_eq!(out, [key], "only as many as there's room for, in order");
+        assert_eq!((API.world_all_with_tag)(ctx, t("Candle").as_ptr(), out.as_mut_ptr(), 1), 0);
+    }
+
+    #[test]
+    fn rays_view_and_solid_from_cpp() {
+        let mut app = test_app(60.0);
+        app.world_mut().spawn((Transform::default(), PlayerCamera));
+        let player = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player);
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        spawn_object(app.world_mut(), &player);
+        let mut box_data = crate::testing::solid(
+            crate::level::Shape::Cuboid { size: [1.0; 3] },
+            Transform::from_xyz(0.0, 1.5, -2.0),
+        );
+        box_data.tags = vec!["Pickup".into()];
+        let thing = spawn_object(app.world_mut(), &box_data);
+        let behind = spawn_object(app.world_mut(), &LevelObjectData {
+            transform: (&Transform::from_xyz(0.0, 1.5, -5.0)).into(),
+            ..box_data
+        });
+        run(&mut app, 0.3);
+        // The player's look: from the view point, as the player's own class
+        // (so the player is left out).
+        let player = app.world_mut().query_filtered::<Entity, With<crate::player::PlayerController>>().single(app.world()).unwrap();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: player };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let view: Transform = (API.camera_view_point)(ctx).into();
+        assert!(view.forward().abs_diff_eq(Vec3::NEG_Z, 0.01));
+        let (eyes, ahead) = (view.translation, |m: f32| NosVec3::from(view.translation + view.forward() * m));
+
+        let mut hit = NosHit::default();
+        assert!((API.physics_cast_ray)(ctx, eyes.into(), ahead(3.0), std::ptr::null(), 0, &mut hit));
+        assert_eq!(hit.object, thing.to_bits());
+        assert!((hit.normal.z - 1.0).abs() < 0.01 && hit.distance > 1.0);
+        assert!(!(API.physics_cast_ray)(ctx, eyes.into(), ahead(1.0), std::ptr::null(), 0, &mut hit));
+        let none = std::ptr::null_mut();
+        assert!((API.physics_cast_ray)(ctx, eyes.into(), ahead(3.0), std::ptr::null(), 0, none), "no room for the hit is fine");
+        let ignore = [thing.to_bits(), 0];
+        assert!((API.physics_cast_ray)(ctx, eyes.into(), ahead(10.0), ignore.as_ptr(), 2, &mut hit));
+        assert_eq!(hit.object, behind.to_bits(), "past the one left out");
+
+        // As the first box's class: it leaves itself out.
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: thing };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let (from, to) = (NosVec3 { x: 0.0, y: 1.5, z: -1.0 }, NosVec3 { x: 0.0, y: 1.5, z: -11.0 });
+        assert!((API.physics_cast_ray)(ctx, from, to, std::ptr::null(), 0, &mut hit));
+        assert_eq!(hit.object, behind.to_bits(), "not itself");
+        let ignore = [behind.to_bits()];
+        assert!(!(API.physics_cast_ray)(ctx, from, to, ignore.as_ptr(), 1, &mut hit));
+
+        (API.tags_add)(ctx, thing.to_bits(), c"Held".as_ptr());
+        assert_eq!((API.tags_count)(ctx, thing.to_bits()), 2);
+        (API.tags_remove)(ctx, thing.to_bits(), c"Pickup".as_ptr());
+        assert!(!(API.tags_has)(ctx, thing.to_bits(), c"Pickup".as_ptr()));
+        (API.physics_set_collision_enabled)(ctx, thing.to_bits(), false);
+        run(&mut app, 0.1);
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: player };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!((API.physics_cast_ray)(ctx, eyes.into(), ahead(10.0), std::ptr::null(), 0, &mut hit));
+        assert_eq!(hit.object, behind.to_bits(), "through it");
+    }
+
+    #[test]
+    fn attach_bounds_and_overlaps_from_cpp() {
+        let mut app = test_app(60.0);
+        let view = app.world_mut().spawn((Transform::from_xyz(0.0, 1.5, 0.0), PlayerCamera)).id();
+        let shape = crate::level::Shape::Cuboid { size: [1.0; 3] };
+        let thing = spawn_object(app.world_mut(), &crate::testing::solid(shape.clone(), Transform::from_xyz(0.0, 0.5, -3.0)));
+        let me = spawn_object(app.world_mut(), &crate::testing::solid(shape, Transform::from_xyz(5.0, 0.5, 0.0)));
+        run(&mut app, 0.2);
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+
+        let mut bounds = NosBounds::default();
+        assert!((API.transform_bounds_of)(ctx, thing.to_bits(), &mut bounds));
+        assert_eq!((Vec3::from(bounds.center), Vec3::from(bounds.half_size)), (Vec3::new(0.0, 0.5, -3.0), Vec3::splat(0.5)));
+        assert!(!(API.transform_bounds_of)(ctx, 0, &mut bounds));
+
+        // Across its surface: a box wholly inside a mesh touches none of it.
+        let (centre, half) = (NosVec3 { x: 0.0, y: 1.0, z: -3.0 }, NosVec3 { x: 0.2, y: 0.2, z: 0.2 });
+        let turn = NosQuat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+        let mut out = [0u64; 2];
+        assert_eq!((API.physics_overlap_box)(ctx, centre, half, turn, std::ptr::null(), 0, out.as_mut_ptr(), 2), 1);
+        assert_eq!(out[0], thing.to_bits());
+        let ignore = [thing.to_bits()];
+        assert_eq!((API.physics_overlap_box)(ctx, centre, half, turn, ignore.as_ptr(), 1, std::ptr::null_mut(), 0), 0);
+
+        assert_eq!((API.camera_object)(ctx), view.to_bits());
+        let ahead: NosTransform = Transform::from_xyz(0.0, 0.0, -1.0).into();
+        (API.transform_attach)(ctx, thing.to_bits(), view.to_bits(), ahead);
+        assert_eq!(actx.get::<ChildOf>(thing).map(ChildOf::parent), Some(view));
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        (API.transform_detach)(ctx, thing.to_bits());
+        assert!(actx.get::<ChildOf>(thing).is_none());
+        assert_eq!(actx.get::<Transform>(thing).unwrap().translation, Vec3::new(0.0, 1.5, -1.0));
+    }
+
+    #[test]
+    fn draw_mode_and_show_flags_from_cpp() {
+        let mut app = test_app(60.0);
+        let me = app.world_mut().spawn(Transform::default()).id();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert_eq!((API.screen_draw_mode)(ctx), DrawMode::Lit.index());
+        (API.screen_set_draw_mode)(ctx, DrawMode::LightingOnly.index());
+        (API.screen_set_draw_mode)(ctx, 99); // not one: left alone
+        assert_eq!((API.screen_draw_mode)(ctx), 4);
+        assert!((API.screen_show_flag)(ctx, 0));
+        (API.screen_set_show_flag)(ctx, 0, false);
+        (API.screen_set_show_flag)(ctx, 7, false);
+        assert!(!(API.screen_show_flag)(ctx, 0) && (API.screen_show_flag)(ctx, 1) && !(API.screen_show_flag)(ctx, 7));
+        assert_eq!(*app.world().resource::<DrawMode>(), DrawMode::LightingOnly);
+        assert!(!app.world().resource::<crate::render::draw_mode::ShowFlags>().fog);
+    }
+
+    #[test]
+    fn screen_effects_from_cpp() {
+        use crate::render::screen_effect::ScreenEffects;
+        let mut app = test_app(60.0);
+        let view = app.world_mut().spawn(Camera3d::default()).id();
+        let me = app.world_mut().spawn(Transform::default()).id();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let (v, shader, noise) = (view.to_bits(), c"Shaders/Tape.wgsl".as_ptr(), c"noise".as_ptr());
+        assert!((API.screen_add_effect)(ctx, v, shader, 0.5));
+        assert!(!(API.screen_add_effect)(ctx, me.to_bits(), shader, 1.0), "not a camera");
+        assert!(!(API.screen_add_effect)(ctx, 0, shader, 1.0), "no object");
+        assert!(!(API.screen_add_effect)(ctx, v, std::ptr::null(), 1.0), "no file");
+        assert!((API.screen_set_effect_value)(ctx, v, shader, noise, 0.25));
+        assert_eq!((API.screen_effect_value)(ctx, v, shader, noise), 0.25);
+        assert_eq!((API.screen_effect_value)(ctx, 0, shader, noise), 0.0);
+        let (tint, red) = (c"tint".as_ptr(), NosVec4 { x: 1.0, y: 0.0, z: 0.0, w: 1.0 });
+        assert!((API.screen_set_effect_vector)(ctx, v, shader, tint, red));
+        assert_eq!((API.screen_effect_vector)(ctx, v, shader, tint), red);
+        assert!(!(API.screen_set_effect_vector)(ctx, 0, shader, tint, red), "no object");
+        assert_eq!((API.screen_effect_vector)(ctx, v, shader, std::ptr::null()), NosVec4::default(), "no name: not set");
+        let effects = actx.get::<ScreenEffects>(view).unwrap();
+        assert_eq!((effects.0[0].shader.as_str(), effects.0[0].weight), ("Shaders/Tape.wgsl", 0.5));
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!((API.screen_remove_effect)(ctx, v, shader));
+        assert!(!(API.screen_remove_effect)(ctx, v, shader));
+        assert!(!(API.screen_set_effect_value)(ctx, v, shader, noise, 1.0), "not on any more");
+        assert!(!(API.screen_set_effect_vector)(ctx, v, shader, tint, red), "not on any more");
+    }
+
+    #[test]
+    fn senses_from_cpp() {
+        let mut app = test_app(60.0);
+        app.world_mut().spawn(crate::testing::player_camera()).insert(Transform::from_xyz(0.0, 1.5, 0.0));
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        let mannequin = |name, x, z| LevelObjectData::new(name, Transform::from_xyz(x, 0.0, z), ObjectKind::Mannequin);
+        let me = spawn_object(app.world_mut(), &mannequin("Me", 0.0, -4.0));
+        let behind = spawn_object(app.world_mut(), &mannequin("Behind", -3.0, 4.0));
+        let wall = crate::testing::solid(crate::level::Shape::Cuboid { size: [3.0, 3.0, 0.2] }, Transform::from_xyz(0.0, 1.5, 6.0));
+        let far = spawn_object(app.world_mut(), &mannequin("Far", 0.0, 8.0));
+        spawn_object(app.world_mut(), &wall);
+        for e in [me, behind, far] {
+            app.world_mut().entity_mut(e).insert(Character::default());
+        }
+        run(&mut app, 0.3);
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!((API.rendering_was_drawn_of)(ctx, me.to_bits(), 0.2), "in front of the camera");
+        assert!(!(API.rendering_was_drawn_of)(ctx, behind.to_bits(), 0.2), "behind it");
+        assert!(!(API.rendering_was_drawn_of)(ctx, 0, 1.0), "no object");
+        assert!((API.sight_has_line_to)(ctx, behind.to_bits()));
+        assert!(!(API.sight_has_line_to)(ctx, far.to_bits()), "behind the wall");
+        assert!(!(API.sight_has_line_to)(ctx, 0));
+        let above = NosVec3 { x: 0.0, y: 20.0, z: 4.0 };
+        assert!((API.sight_has_line_from)(ctx, above, far.to_bits()), "over the wall");
+    }
+
+    #[test]
+    fn keys_by_their_names() {
+        assert_eq!(key_code("e"), Some(KeyCode::KeyE));
+        assert_eq!(key_code("7"), Some(KeyCode::Digit7));
+        assert_eq!(key_code("F12"), Some(KeyCode::F12));
+        assert_eq!(key_code("Space"), Some(KeyCode::Space));
+        assert_eq!(key_code("F13"), Some(KeyCode::F13), "any key by Bevy's name");
+        assert_eq!(key_code("comma"), Some(KeyCode::Comma));
+        assert_eq!(key_code("nothing"), None);
+    }
+
+    #[test]
+    fn input_actions_from_cpp() {
+        use bevy::input::ButtonState;
+        let mut app = test_app(60.0);
+        let me = app.world_mut().spawn_empty().id();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let left = NosVec3 { x: -1.0, y: 0.0, z: 0.0 };
+        assert!((API.input_bind_key)(ctx, c"Walk".as_ptr(), c"Move".as_ptr(), c"a".as_ptr(), left));
+        assert!((API.input_bind_key)(ctx, c"Walk".as_ptr(), c"Use".as_ptr(), c"MouseLeft".as_ptr(), NosVec3 { x: 1.0, ..default() }));
+        assert!(!(API.input_bind_key)(ctx, c"Walk".as_ptr(), c"Move".as_ptr(), c"Nothing".as_ptr(), left), "no such key");
+        assert!(!(API.input_has_context)(ctx, c"Walk".as_ptr()));
+        (API.input_add_context)(ctx, c"Walk".as_ptr(), 0, true);
+        assert!((API.input_has_context)(ctx, c"Walk".as_ptr()));
+        assert_eq!((API.input_key_count_for_action)(ctx, c"Move".as_ptr()), 1);
+        let mut buf = [0 as c_char; 4];
+        assert_eq!((API.input_key_for_action)(ctx, c"Use".as_ptr(), 0, buf.as_mut_ptr(), 4), 9, "MouseLeft, cut short");
+        assert_eq!(unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str(), Ok("Mou"));
+        assert_eq!((API.input_key_for_action)(ctx, c"Move".as_ptr(), 1, buf.as_mut_ptr(), 4), 0, "only one");
+
+        crate::testing::key(&mut app, KeyCode::KeyA, ButtonState::Pressed);
+        app.update();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        let mut value = NosVec3::default();
+        (API.input_action_value)(ctx, c"Move".as_ptr(), &mut value);
+        assert_eq!(value, left);
+        assert!((API.input_is_action_down)(ctx, c"Move".as_ptr()) && (API.input_action_started)(ctx, c"Move".as_ptr()));
+        assert!(!(API.input_action_completed)(ctx, c"Move".as_ptr()));
+        assert!((API.input_unbind_key)(ctx, c"Walk".as_ptr(), c"Move".as_ptr(), c"A".as_ptr()));
+        assert!(!(API.input_unbind_key)(ctx, c"Walk".as_ptr(), c"Move".as_ptr(), c"A".as_ptr()));
+        (API.input_unbind_action)(ctx, c"Walk".as_ptr(), c"Use".as_ptr());
+        (API.input_remove_context)(ctx, c"Walk".as_ptr());
+        assert!(!(API.input_has_context)(ctx, c"Walk".as_ptr()));
+        app.update();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!((API.input_action_completed)(ctx, c"Move".as_ptr()), "unbound while held: it goes up");
+        assert!(!(API.input_is_action_down)(ctx, c"Move".as_ptr()));
+    }
+}

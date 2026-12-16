@@ -95,7 +95,7 @@ use bevy::{
 use bevy_egui::{
     EguiContextSettings, EguiContexts, EguiPostUpdateSet, EguiRenderOutput, EguiRenderToImage,
 };
-use ps2_engine::prelude::Ps2RenderTarget;
+use nos_engine::prelude::NosRenderTarget;
 
 pub struct ScreenshotPlugin;
 
@@ -341,7 +341,7 @@ fn screenshot_hotkey(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
     preferences: Option<Res<crate::preferences::Preferences>>,
-    target: Res<Ps2RenderTarget>,
+    target: Res<NosRenderTarget>,
     mut state: ResMut<crate::ui::EditorState>,
 ) {
     let asked = std::mem::take(&mut state.take_screenshot);
@@ -370,12 +370,12 @@ fn screenshot_hotkey(
 fn auto_screenshot(
     mut commands: Commands,
     mut auto: ResMut<AutoScreenshot>,
-    target: Res<Ps2RenderTarget>,
+    target: Res<NosRenderTarget>,
     mut state: ResMut<crate::ui::EditorState>,
-    mut levels: EventWriter<ps2_engine::prelude::LevelCommand>,
+    mut levels: EventWriter<nos_engine::prelude::LevelCommand>,
     mirror: Query<&EguiRenderToImage, With<Mirror>>,
-    objects: Query<(Entity, &Name), With<ps2_engine::prelude::LevelObject>>,
-    mut mode: ResMut<NextState<ps2_engine::EngineMode>>,
+    objects: Query<(Entity, &Name), With<nos_engine::prelude::LevelObject>>,
+    mut mode: ResMut<NextState<nos_engine::EngineMode>>,
     mut layout: ResMut<crate::layout::EditorLayout>,
     mut contexts: EguiContexts,
     (window, mut cursor, mut details): (
@@ -490,7 +490,7 @@ fn auto_screenshot(
             layout.drawer_settings.auto_hide = true;
         }
         if auto.play {
-            mode.set(ps2_engine::EngineMode::Playing);
+            mode.set(nos_engine::EngineMode::Playing);
         }
         if let Some(find) = &auto.properties_search {
             state.details_search = find.clone();
@@ -523,7 +523,7 @@ fn auto_screenshot(
             commands.queue(move |world: &mut World| crate::content::ask_delete(world, path));
         }
         if let Some(path) = auto.save_level.clone() {
-            levels.write(ps2_engine::prelude::LevelCommand::Save(path));
+            levels.write(nos_engine::prelude::LevelCommand::Save(path));
         }
         if auto.bake_lighting {
             commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BakeLighting));

@@ -5,6 +5,53 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 100, ps2 renamed nos in code and file names (item 24)
+
+**Done** (one rename, nothing else changed)
+- `git mv`: `crates/ps2_engine`, `ps2_derive`, `ps2_header_tool` are
+  `crates/nos_engine`, `nos_derive`, `nos_header_tool`; `include/ps2/` is
+  `include/nos/`; `render/ps2_vertex_lit.wgsl` is `nos_vertex_lit.wgsl`.
+- In every file but this log and `.claude/`: `ps2` to `nos` (`nos::Actor`,
+  `nos_engine::`, `nos_camera`, `nos_game_classes`, `nos_field_comments.h`,
+  `#include <nos/actor.hpp>`), `Ps2` to `Nos` (`NosApi`, `NosEntity`,
+  `NosMaterial`, `NosEnginePlugin`...), `PS2_` to `NOS_` (`NOS_CLASS`,
+  `NOS_GAME_CLASSES`, `NOS_ENGINE_H`...), in code, comments, tests,
+  `test_level/` (C++ and its two shaders), Cargo files and docs (rules,
+  manual, CODING.md, README, roadmap plans, CLAUDE.md's two paths). "PS2" on
+  its own, the console in prose about the look ("the PS2 look", "PS2
+  Materials" in Project Settings), stays. `run.cmd` / `run.sh` never named it.
+- `NOS_API_VERSION` 33 (was 32): the table's layout is the same, but every
+  name in the header changed, so it's a new header generation (rule 11).
+- Old saves: nothing saved names ps2 (levels, prefabs, `project.ron`,
+  `.editor/` layouts, preferences and user settings store no type paths or
+  engine names), so they load as they are; no serde aliases were needed.
+  A game's shader still importing `ps2::screen_effect` compiles: the engine
+  also registers the module under that old name
+  (`effects_importing_the_engines_old_module_name_still_compile`).
+- `crates/nos_engine/tests/old_name.rs`: walks the repo (not `.git`,
+  `target`, `.claude`) and fails on the old name, any case, in a file or
+  folder name or a text file's line, except "PS2" as a word, this log, and
+  two listed lines (the old shader import, roadmap item 24). Checked to fail
+  on a stray file saying `ps2_engine`.
+- Built and tested with the Windows `cargo.exe` (from WSL), clean build of
+  the renamed crates: `cargo.exe build` passes. `cargo.exe test --workspace
+  --lib --bins --tests`: editor 266 + 2 (own_look) + 6 (own_names),
+  nos_engine 222, cpp_parity 2, manual 14, old_name 2, nos_header_tool 6,
+  nos_derive 2, test_level classes 62, all passing.
+
+**Checked by eye**: the editor starts with the Apartment as before
+(`screenshots/rename_nos_editor.png`), and the game runs and draws it
+(`screenshots/rename_nos_game.png`).
+
+**Unverified**: a game's effect importing `ps2::screen_effect` drawn on a
+real GPU (only the engine's compile check runs it); `.claude/agents/*.md`
+still name `crates/ps2_engine` and `include/ps2/` (left to the user, whose
+own changes are there); the user's memory notes too. On WSL, `git mv` of the
+engine folder left a broken `nos_engine` entry in WSL's view (Windows saw it
+fine); renaming it away and back with Python's `os.rename` cleared it.
+
+**Next**: item 25, Properties in its own style.
+
 ## 2026-12-16: Session 99, prefabs from code (item 26 part 1 of 4)
 
 **Done** (engine, C API, `actor.hpp`, editor picker, test level)

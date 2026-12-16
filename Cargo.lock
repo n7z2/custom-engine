@@ -2340,7 +2340,7 @@ dependencies = [
  "bevy_egui",
  "egui-phosphor",
  "egui_dock",
- "ps2_engine",
+ "nos_engine",
  "ron",
  "serde",
  "transform-gizmo-egui",
@@ -4075,6 +4075,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0676bb32a98c1a483ce53e500a81ad9c3d5b3f7c920c28c24e9cb0980d0b5bc8"
 
 [[package]]
+name = "nos_derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nos_engine"
+version = "0.1.0"
+dependencies = [
+ "avian3d",
+ "bevy",
+ "crossbeam-channel",
+ "ffmpeg-next",
+ "kira",
+ "naga",
+ "naga_oil",
+ "nos_derive",
+ "ron",
+ "serde",
+ "uuid",
+]
+
+[[package]]
+name = "nos_header_tool"
+version = "0.1.0"
+
+[[package]]
 name = "notify"
 version = "8.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4976,36 +5006,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "ps2_derive"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "ps2_engine"
-version = "0.1.0"
-dependencies = [
- "avian3d",
- "bevy",
- "crossbeam-channel",
- "ffmpeg-next",
- "kira",
- "naga",
- "naga_oil",
- "ps2_derive",
- "ron",
- "serde",
- "uuid",
-]
-
-[[package]]
-name = "ps2_header_tool"
-version = "0.1.0"
 
 [[package]]
 name = "pxfm"
@@ -5982,8 +5982,8 @@ dependencies = [
  "bevy",
  "cc",
  "editor",
- "ps2_engine",
- "ps2_header_tool",
+ "nos_engine",
+ "nos_header_tool",
  "serde",
 ]
 

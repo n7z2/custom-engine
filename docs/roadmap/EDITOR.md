@@ -680,9 +680,9 @@ it, as far as we know it (where unsure, it says so):
      `ActorClass::objects` (each such field with the class it takes, "" for
      any: `FObjectProperty::PropertyClass`); in Rust a field `ObjectRef` /
      `ObjectRef<Door>` (`get()` the object, `name()`), or `Vec<ObjectRef>`; in
-     C++ a `ps2::Entity` added with `f.add("door", &Keypad::door, "Door")`, or a
-     `std::vector<ps2::Entity>` (`PS2_OBJECT`, `Ps2Field::object_class`,
-     `Ps2Value::entity`, `PS2_API_VERSION` 24). As the user chose (option A),
+     C++ a `nos::Entity` added with `f.add("door", &Keypad::door, "Door")`, or a
+     `std::vector<nos::Entity>` (`NOS_OBJECT`, `NosField::object_class`,
+     `NosValue::entity`, `NOS_API_VERSION` 24). As the user chose (option A),
      the level keeps the object's **name**, as before; when the actor is
      created (Play, or spawned) the engine finds the object of that name (and
      class), so game code has an object handle for every other function, or
@@ -865,8 +865,8 @@ it, as far as we know it (where unsure, it says so):
      `UPROPERTY` `TArray<float>` / `TArray<int32>` / `TArray<bool>` /
      `TArray<FString>`: `std::vector<float>`, `<int>`, `<bool>`,
      `<std::string>` in C++ (`f.add("lines", &Notice::lines)`; the field's kind
-     is `PS2_ARRAY | PS2_TEXT`..., and `Ps2Value` carries an array as `count`
-     values at `items`, `PS2_API_VERSION` 23), `Vec<f32>`, `Vec<i32>`,
+     is `NOS_ARRAY | NOS_TEXT`..., and `NosValue` carries an array as `count`
+     values at `items`, `NOS_API_VERSION` 23), `Vec<f32>`, `Vec<i32>`,
      `Vec<bool>`, `Vec<String>` in Rust. The engine knows each array's element
      kind even where the default is empty (`ActorClass::arrays`, a new
      `FieldKind`, as Unreal's `FArrayProperty::Inner`: from the C++ field's kind,
@@ -927,12 +927,12 @@ it, as far as we know it (where unsure, it says so):
      (`actor/field_info.rs`): `FieldInfo` with chained setters, `Unit`,
      `AssetKind`; Rust classes give it in `Actor::fields(f: &mut Fields)`
      (`f.field("range").units(Unit::Metres).clamp_min(0.0)`), C++ ones from
-     `f.add(...)`, which now gives a `ps2::FieldInfo&` (`f.add("range",
-     &Lamp::range).tooltip("...").units(ps2::Unit::Metres)`; the members are
-     kept in a `std::deque`, so the reference stays valid); `Ps2Field` gains
+     `f.add(...)`, which now gives a `nos::FieldInfo&` (`f.add("range",
+     &Lamp::range).tooltip("...").units(nos::Unit::Metres)`; the members are
+     kept in a `std::deque`, so the reference stays valid); `NosField` gains
      `tooltip`, `units`, `asset`, `flags`, `clamp_min`, `clamp_max`,
-     `edit_condition` (`PS2_UNIT_*`, `PS2_ASSET_*`, `PS2_FIELD_*`,
-     `PS2_API_VERSION` 25; its layout checked against C++'s `offsetof` in a
+     `edit_condition` (`NOS_UNIT_*`, `NOS_ASSET_*`, `NOS_FIELD_*`,
+     `NOS_API_VERSION` 25; its layout checked against C++'s `offsetof` in a
      test). `ActorClass::info` / `info(name)` and `can_edit(name, data)`
      (Unreal's `CanEditChange` from the `EditCondition`, read from the
      object's fields or the class's defaults). What can't mean anything (a
@@ -981,7 +981,7 @@ it, as far as we know it (where unsure, it says so):
      C++, editor, the Apartment): tooltips read from the `///` comment above a
      field, as Unreal's header tool reads the comment above a `UPROPERTY`, a
      Rust field's kind said by a derive instead of found by trial, and names
-     shown as Unreal shows them. **C++:** `crates/ps2_header_tool` (no
+     shown as Unreal shows them. **C++:** `crates/nos_header_tool` (no
      dependencies; Unreal's UnrealHeaderTool, named in our style), which a
      game's `build.rs` runs with its headers' paths (`headers_in("src")`,
      `write_field_comments(&headers, OUT_DIR)`): it reads `///` lines above a
@@ -991,14 +991,14 @@ it, as far as we know it (where unsure, it says so):
      `f.add("name", &Class::member)` in the header so a field named otherwise
      than its member still gets its comment; it skips comments above
      functions, types, `static` / `using` lines, preprocessor lines, strings
-     (raw too) and character literals; it writes `ps2_field_comments.h`
+     (raw too) and character literals; it writes `nos_field_comments.h`
      (texts as octal escapes outside printable ASCII, so MSVC reads them
-     alike), whose `static ps2::game_field_comments(int)` `PS2_CLASS` takes
+     alike), whose `static nos::game_field_comments(int)` `NOS_CLASS` takes
      instead of `actor.hpp`'s `game_field_comments(long)` (none) where the
      game's `Game.cpp` includes it; `Class<T>::c_fields` gives each field
      without a `.tooltip(...)` its comment (matched by class, with its
      namespaces, and field name), so an explicit tooltip still wins. No C API
-     change for that. **Rust:** `crates/ps2_derive`, `#[derive(ClassFields)]`
+     change for that. **Rust:** `crates/nos_derive`, `#[derive(ClassFields)]`
      (syn / quote), which every `Actor` now needs (a supertrait; without it
      the compiler says "`X` doesn't say what its fields are", via
      `#[diagnostic::on_unimplemented]`): each saved field's name (serde's
@@ -1015,7 +1015,7 @@ it, as far as we know it (where unsure, it says so):
      "Locked", `max_hp` "Max Hp"; split at `_`, a small letter before a
      capital and a letter before a digit), or as the class says
      (`FieldInfo::display_name`, Unreal's `DisplayName`: `.display_name("...")`
-     in Rust and C++, `Ps2Field::display_name`, `PS2_API_VERSION` 25 -> 26,
+     in Rust and C++, `NosField::display_name`, `NOS_API_VERSION` 25 -> 26,
      the layout test extended); its rows, array rows and Copy Display Name use
      it; levels, edit conditions and game code keep the saved name.
      `ActorClass::display_name(field)`, `actor::display_name(name, is_bool)`.
@@ -1254,7 +1254,7 @@ Unreal's Project Settings (Edit > Project Settings: a list of sections, each a
 page of rows, saved to the game's `Config/Default*.ini` at each change) and
 Editor Preferences, which is our **Preferences** (rule 15). Project settings
 are the game's, in its `project.ron` beside `assets/` (read by the engine,
-`ps2_engine::project`); preferences are each person's, in `.editor/`.
+`nos_engine::project`); preferences are each person's, in `.editor/`.
 - [x] **Part 1: the Project Settings window, its file, the game's name and
       start level.** Edit > Project Settings... (SETTINGS) opens it in a window
       of its own (a tab that floats, 760 x 540; not in the Window menu, as in
@@ -1299,7 +1299,7 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
   - [x] **3a: Rendering:** the screen a player starts with (Resolution, Window
         Mode, Frame Rate Limit, VSync, Render Scale: `project.ron`'s `screen`
         and render scale), Textures and Models (Sharp Textures, Mipmaps, PS2
-        Materials: the engine's `Ps2RenderSettings`, now read from
+        Materials: the engine's `NosRenderSettings`, now read from
         `project.ron` and followed when changed), New Levels (Colour Levels,
         Dither, given to the editor's New Level); `--project-settings-row`
   - [x] **3b: collision channels and presets**, scoped to what the engine

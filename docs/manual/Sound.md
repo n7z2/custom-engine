@@ -1,6 +1,6 @@
 # Sound
 
-`SoundSource`, `SoundPlace`, `Attenuation`, in `use ps2_engine::prelude::*`
+`SoundSource`, `SoundPlace`, `Attenuation`, in `use nos_engine::prelude::*`
 
 Most sounds need no code: place them in the level, or play a file chosen in
 Details with [`ctx.sound().play`](ActorContext.md#soundplay). These types are for

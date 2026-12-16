@@ -1,6 +1,6 @@
 # Characters
 
-`Pawn`, `Character`, `PlayerController`, in `use ps2_engine::prelude::*`
+`Pawn`, `Character`, `PlayerController`, in `use nos_engine::prelude::*`
 
 Three layers, each built on the one before, like in Unreal:
 
@@ -11,10 +11,10 @@ Three layers, each built on the one before, like in Unreal:
 | `PlayerController` | Marks the player's pawn; turns its look with the mouse and holds the camera on its arm | `APlayerController`, `USpringArmComponent` | |
 
 A monster is a class that requires `Character` (C++: `class Stalker : public
-ps2::Character`); it is then sent somewhere with [`nav.move_to`](ActorContext.md#navmove_to)
+nos::Character`); it is then sent somewhere with [`nav.move_to`](ActorContext.md#navmove_to)
 (and hears how it went in [`on_move_done`](Actor.md#on_move_done)), or steered
 frame by frame with [`motion.add_input`](ActorContext.md#motionadd_input). A class
-that requires only `Pawn` (C++: `ps2::Pawn`, with `motion`) is told where to go
+that requires only `Pawn` (C++: `nos::Pawn`, with `motion`) is told where to go
 but moves by your own code.
 
 ```rust

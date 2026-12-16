@@ -9,13 +9,13 @@
 //   over its own whose F is "Exit", and "ExitStarted" once Exit starts: not
 //   with the F still held, only when it's pressed again. When Use is done it
 //   turns its own context off ("WalkOff"), so Move does nothing after.
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class ActionProbe : public ps2::Actor {
+class ActionProbe : public nos::Actor {
 public:
     void on_begin() override {
-        input.bind_key("Walk", "Move", "A", ps2::Vec3(-1.0f, 0.0f, 0.0f));
-        input.bind_key("Walk", "Move", "D", ps2::Vec3(1.0f, 0.0f, 0.0f));
+        input.bind_key("Walk", "Move", "A", nos::Vec3(-1.0f, 0.0f, 0.0f));
+        input.bind_key("Walk", "Move", "D", nos::Vec3(1.0f, 0.0f, 0.0f));
         input.bind_key("Walk", "Use", "MouseLeft");
         input.bind_key("Walk", "Jump", "Space");
         input.unbind_action("Walk", "Jump");
@@ -44,8 +44,8 @@ public:
     }
 };
 
-extern "C" const Ps2Class* const* action_probe_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(ActionProbe)};
+extern "C" const NosClass* const* action_probe_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(ActionProbe)};
     *count = 1;
     return list;
 }

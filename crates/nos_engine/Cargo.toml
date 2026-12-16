@@ -1,0 +1,30 @@
+[package]
+name = "nos_engine"
+description = "Runtime for PS2-styled first/third person games: vertex lighting, baked vertex colour lighting, blob shadows, video textures, glTF animation and a keyframe sequencer."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Decode real video files (mp4/mkv/webm...) onto in-game screens.
+# Needs the FFmpeg dev libraries installed (see README).
+video-ffmpeg = ["dep:ffmpeg-next"]
+
+[dependencies]
+bevy = { workspace = true }
+# #[derive(ClassFields)] for actor classes.
+nos_derive = { workspace = true }
+avian3d = { workspace = true }
+# Mixer tracks, filters and reverb, which Bevy's own audio doesn't have.
+kira = { version = "0.12", default-features = false, features = ["cpal", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
+crossbeam-channel = "0.5"
+serde = { workspace = true }
+ron = { workspace = true }
+uuid = "1"
+ffmpeg-next = { version = "7", optional = true }
+# Checks a game's screen-effect shader as Bevy's renderer will compile it, so a
+# mistake shows in Details instead of stopping the engine. The versions Bevy
+# 0.16 uses: they move with Bevy.
+naga = "24"
+naga_oil = { version = "0.17", default-features = false }

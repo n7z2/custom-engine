@@ -10,26 +10,26 @@
 // (physics.remove_volume), and everything in it leaves.
 #include <string>
 
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class Gatekeeper : public ps2::Actor {
+class Gatekeeper : public nos::Actor {
 public:
     static constexpr bool ticks = false;
     float radius = 1.0f;
     int closes_at = 2;
 
-    static void fields(ps2::Fields<Gatekeeper>& f) {
+    static void fields(nos::Fields<Gatekeeper>& f) {
         f.add("radius", &Gatekeeper::radius);
         f.add("closes_at", &Gatekeeper::closes_at);
     }
 
     void on_begin() override {
-        ps2::CollisionVolume volume = ps2::CollisionVolume::sphere(radius).at({0.0f, 1.0f, 0.0f});
+        nos::CollisionVolume volume = nos::CollisionVolume::sphere(radius).at({0.0f, 1.0f, 0.0f});
         volume.only_tag = "Thing";
         physics.set_volume(self, volume);
     }
 
-    void on_overlap_begin(ps2::Entity other) override {
+    void on_overlap_begin(nos::Entity other) override {
         tags.add(other, "Inside");
         size_t count = physics.overlapping().size();
         tags.add(self, "Count" + std::to_string(count));
@@ -37,15 +37,15 @@ public:
         if (static_cast<int>(count) == closes_at) physics.remove_volume(self);
     }
 
-    void on_overlap_end(ps2::Entity other) override {
+    void on_overlap_end(nos::Entity other) override {
         tags.remove(other, "Inside");
         tags.add(self, "Left");
         if (physics.overlapping_of(self).empty()) tags.add(self, "Empty");
     }
 };
 
-extern "C" const Ps2Class* const* gatekeeper_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(Gatekeeper)};
+extern "C" const NosClass* const* gatekeeper_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(Gatekeeper)};
     *count = 1;
     return list;
 }

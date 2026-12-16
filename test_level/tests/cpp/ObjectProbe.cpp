@@ -4,16 +4,16 @@
 // given: "Target=<name>", "Door=<name>" and "Other<n>=<name>" for each of others,
 // the name being "Lamp", "Door" or "Probe" (found with world.find), "other" for
 // another object, or "none".
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class ObjectProbe : public ps2::Actor {
+class ObjectProbe : public nos::Actor {
 public:
     static constexpr bool ticks = false;
-    ps2::Entity target;
-    ps2::Entity door;
-    std::vector<ps2::Entity> others;
+    nos::Entity target;
+    nos::Entity door;
+    std::vector<nos::Entity> others;
 
-    static void fields(ps2::Fields<ObjectProbe>& f) {
+    static void fields(nos::Fields<ObjectProbe>& f) {
         f.add("target", &ObjectProbe::target);
         f.add("door", &ObjectProbe::door, "Door");
         f.add("others", &ObjectProbe::others);
@@ -26,7 +26,7 @@ public:
     }
 
 private:
-    std::string name_of(ps2::Entity object) {
+    std::string name_of(nos::Entity object) {
         if (!object) return "none";
         for (const char* name : {"Lamp", "Door", "Probe"}) {
             if (object == world.find(name)) return name;
@@ -35,8 +35,8 @@ private:
     }
 };
 
-extern "C" const Ps2Class* const* object_probe_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(ObjectProbe)};
+extern "C" const NosClass* const* object_probe_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(ObjectProbe)};
     *count = 1;
     return list;
 }

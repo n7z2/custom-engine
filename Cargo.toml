@@ -10,7 +10,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-# Upgrading Bevy: ps2_engine's `naga` and `naga_oil` (its shader check) move
+# Upgrading Bevy: nos_engine's `naga` and `naga_oil` (its shader check) move
 # with it, to the versions the new Bevy uses; the build fails if they don't.
 bevy = { version = "0.16", features = ["wayland"] }
 bevy_egui = "0.34"
@@ -18,11 +18,11 @@ bevy_egui = "0.34"
 avian3d = { version = "0.3", default-features = false, features = [
     "3d", "f32", "parry-f32", "collider-from-mesh", "parallel",
 ] }
-ps2_engine = { path = "crates/ps2_engine" }
+nos_engine = { path = "crates/nos_engine" }
 editor = { path = "crates/editor" }
 # Build-time tools: reading C++ headers, and the Rust derive for class fields.
-ps2_header_tool = { path = "crates/ps2_header_tool" }
-ps2_derive = { path = "crates/ps2_derive" }
+nos_header_tool = { path = "crates/nos_header_tool" }
+nos_derive = { path = "crates/nos_derive" }
 ron = "0.8"
 serde = { version = "1", features = ["derive"] }
 

@@ -8,22 +8,22 @@
 //   doesn't count until it's pressed again;
 // - "SawE1", "SawE2"... for each frame E is down; each time it lets go of the
 //   held keys, so a held E is seen once.
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class InputProbe : public ps2::Actor {
+class InputProbe : public nos::Actor {
 public:
     void on_begin() override {
-        if (input.mode() == ps2::InputMode::Game) tags.add(self, "StartsInGame");
+        if (input.mode() == nos::InputMode::Game) tags.add(self, "StartsInGame");
         if (!input.is_mouse_cursor_visible()) tags.add(self, "CursorHidden");
         if (input.is_mouse_captured()) tags.add(self, "Captured");
-        input.set_mode(ps2::InputMode::Widgets);
+        input.set_mode(nos::InputMode::Widgets);
         input.set_mouse_cursor_visible(true);
         input.set_mouse_captured(true);
-        if (input.mode() == ps2::InputMode::Widgets) tags.add(self, "Widgets");
+        if (input.mode() == nos::InputMode::Widgets) tags.add(self, "Widgets");
         if (input.is_mouse_cursor_visible()) tags.add(self, "CursorShown");
         if (!input.is_mouse_captured()) tags.add(self, "Freed");
         timers.after(0.5f, [this] {
-            input.set_mode(ps2::InputMode::Game);
+            input.set_mode(nos::InputMode::Game);
             input.set_mouse_cursor_visible(false);
             tags.add(self, "Game");
         });
@@ -41,8 +41,8 @@ private:
     int seen_e = 0;
 };
 
-extern "C" const Ps2Class* const* input_probe_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(InputProbe)};
+extern "C" const NosClass* const* input_probe_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(InputProbe)};
     *count = 1;
     return list;
 }

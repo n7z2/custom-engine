@@ -655,8 +655,8 @@ fn after_tabs(world: &mut World, shown: &[EditorTab]) {
         world.resource_mut::<EditorState>().content.lose_keys();
     }
     if !shown.contains(&EditorTab::Viewport) {
-        if let Some(mut cursor) = world.get_resource_mut::<ps2_engine::widget::PictureCursor>() {
-            cursor.set_if_neq(ps2_engine::widget::PictureCursor::At(None));
+        if let Some(mut cursor) = world.get_resource_mut::<nos_engine::widget::PictureCursor>() {
+            cursor.set_if_neq(nos_engine::widget::PictureCursor::At(None));
         }
     }
 }
@@ -1476,7 +1476,7 @@ mod tests {
 
     #[test]
     fn a_hidden_viewport_lets_go_of_the_mouse() {
-        use ps2_engine::widget::PictureCursor;
+        use nos_engine::widget::PictureCursor;
         let mut world = World::new();
         world.init_resource::<EditorState>();
         world.insert_resource(PictureCursor::At(Some(Vec2::new(100.0, 80.0))));
@@ -1570,7 +1570,7 @@ mod tests {
         let newer = layout.to_ron().replacen(&format!("(version:{LAYOUT_VERSION},"), &format!("(version:{},", LAYOUT_VERSION + 1), 1);
         assert!(EditorLayout::from_ron(&newer).unwrap().is_floating(EditorTab::Properties));
         // On disk, as at start: the same.
-        let file = std::env::temp_dir().join(format!("ps2-old-layout-{}.ron", std::process::id()));
+        let file = std::env::temp_dir().join(format!("nos-old-layout-{}.ron", std::process::id()));
         std::fs::write(&file, UNREAL_NAMES_LAYOUT).unwrap();
         let loaded = EditorLayout::load(&file).unwrap_or_default();
         let _ = std::fs::remove_file(&file);
@@ -1581,7 +1581,7 @@ mod tests {
     fn a_layout_with_a_tab_it_doesnt_know_falls_back_to_the_default() {
         let unknown = UNREAL_NAMES_LAYOUT.replace("tabs:[Outliner]", "tabs:[PlaceActors]");
         assert!(EditorLayout::from_ron(&unknown).is_none());
-        let file = std::env::temp_dir().join(format!("ps2-unknown-layout-{}.ron", std::process::id()));
+        let file = std::env::temp_dir().join(format!("nos-unknown-layout-{}.ron", std::process::id()));
         std::fs::write(&file, unknown).unwrap();
         let layout = EditorLayout::load(&file).unwrap_or_default();
         let _ = std::fs::remove_file(&file);

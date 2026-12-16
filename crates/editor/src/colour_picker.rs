@@ -39,7 +39,7 @@ use bevy::{
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
 };
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::{
+use nos_engine::{
     level::{object_data, LevelObjectData},
     prelude::*,
 };
@@ -92,7 +92,7 @@ pub enum Restore {
     Objects(Vec<Picked>),
     /// The world settings when it opened: their colours are put back (only
     /// the picker changes those while it's open, as another swatch ends it).
-    World(Box<Ps2Environment>),
+    World(Box<NosEnvironment>),
 }
 
 /// An object whose colour is being picked: as it was, and as the picker alone
@@ -131,7 +131,7 @@ impl Restore {
     }
 
     /// The world settings as they would be without the pick.
-    pub fn world_without_pick(&self, environment: &mut Ps2Environment) {
+    pub fn world_without_pick(&self, environment: &mut NosEnvironment) {
         if let Restore::World(was) = self {
             crate::details::put_back_world_colours(environment, was);
         }
@@ -149,7 +149,7 @@ impl Restore {
                     }
                 }
             }
-            Restore::World(_) => self.world_without_pick(&mut world.resource_mut::<Ps2Environment>()),
+            Restore::World(_) => self.world_without_pick(&mut world.resource_mut::<NosEnvironment>()),
         }
     }
 }
@@ -569,7 +569,7 @@ pub fn ui_colour_picker(
     mut contexts: EguiContexts,
     mut saved: ResMut<SavedColours>,
     mut sample: ResMut<ColourSample>,
-    target: Res<Ps2RenderTarget>,
+    target: Res<NosRenderTarget>,
     mut commands: Commands,
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else { return };

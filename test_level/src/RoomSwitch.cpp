@@ -19,7 +19,7 @@ void RoomSwitch::on_tick(float) {
     if (room < 0 || room >= rooms) {
         return;
     }
-    ps2::Entity player = world.player_pawn();
+    nos::Entity player = world.player_pawn();
     if (auto at = transform.get_of(player)) {
         at->translation.x += (room - current) * spacing;
         transform.set_of(player, *at);

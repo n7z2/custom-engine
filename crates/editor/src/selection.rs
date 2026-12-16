@@ -1,7 +1,7 @@
 //! What's selected, and hiding and locking objects while editing.
 
 use bevy::prelude::*;
-use ps2_engine::prelude::*;
+use nos_engine::prelude::*;
 
 /// The selected objects. The last one chosen is the main one: Details shows it,
 /// and changes there go to the others too.

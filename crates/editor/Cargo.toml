@@ -1,21 +1,21 @@
 [package]
 name = "editor"
-description = "Unreal-style editor for ps2_engine: viewport, outliner, details, content browser, sequencer."
+description = "Unreal-style editor for nos_engine: viewport, outliner, details, content browser, sequencer."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [features]
 default = []
-video-ffmpeg = ["ps2_engine/video-ffmpeg"]
+video-ffmpeg = ["nos_engine/video-ffmpeg"]
 
 [dependencies]
 # file_watcher: the editor sees a game's files change (hot reload); a game
-# made with `default_plugins` doesn't watch them (`ps2_engine::asset_plugin`).
+# made with `default_plugins` doesn't watch them (`nos_engine::asset_plugin`).
 bevy = { workspace = true, features = ["file_watcher"] }
 bevy_egui = { workspace = true }
 transform-gizmo-egui = "0.6"
-ps2_engine = { workspace = true }
+nos_engine = { workspace = true }
 ron = { workspace = true }
 serde = { workspace = true }
 egui-phosphor = "0.9"

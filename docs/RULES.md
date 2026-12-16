@@ -25,7 +25,7 @@ effects.
 
 | Here | Like in Unreal | What goes in it |
 |---|---|---|
-| `crates/ps2_engine` | the engine's C++ | everything a game can do: rendering, physics, sound, actors, and the functions game code calls |
+| `crates/nos_engine` | the engine's C++ | everything a game can do: rendering, physics, sound, actors, and the functions game code calls |
 | `crates/editor` | the Unreal Editor | only the interface. It calls engine functions; no game rules live here |
 | `test_level/` (a game's own folder) | your project's C++ classes and Content | the classes and assets of one game (`Door`, `Stalker`), written like any game would |
 
@@ -89,7 +89,7 @@ call, like Unreal's C++ API reference.
   its syntax, what it does and gives back, an example, and the closest thing in
   Unity and Unreal.
 - When a function changes or goes away, its entry changes in the same commit.
-- The examples are copied into `crates/ps2_engine/tests/manual.rs`, so they're checked
+- The examples are copied into `crates/nos_engine/tests/manual.rs`, so they're checked
   to compile and work on every `cargo test`.
 
 - **For now the manual waits (decided 2026-12-15).** While the engine is being
@@ -112,7 +112,7 @@ test_level/
   assets/     its meshes, textures, sounds, videos, levels, prefabs, shaders
 ```
 
-- `crates/ps2_engine` and `crates/editor` never name a test level file, class or
+- `crates/nos_engine` and `crates/editor` never name a test level file, class or
   asset. Deleting `test_level/` (and its line in the root `Cargo.toml`'s `members`,
   which Cargo needs) must leave an engine and editor that still build, run and pass
   their tests.
@@ -144,8 +144,8 @@ The engine stays Rust; games can be written in C++, like Unreal's C++ classes.
 The test level's classes are C++ (`test_level/src/*.h`, `*.cpp`) to prove it.
 
 - Every function game code can call has a C++ version **in the same commit**: a
-  line in `Ps2Api` (`crates/ps2_engine/src/actor/cpp.rs` and
-  `include/ps2/engine.h`), a method in `include/ps2/actor.hpp`, its C++ syntax in
+  line in `NosApi` (`crates/nos_engine/src/actor/cpp.rs` and
+  `include/nos/engine.h`), a method in `include/nos/actor.hpp`, its C++ syntax in
   the [manual](manual/Cpp.md), and a test.
 - Functions are designed simple enough to cross to C++: numbers, `Vec3`,
   `Transform`, entities, text, flat structs. No Rust generics, closures or
@@ -153,7 +153,7 @@ The test level's classes are C++ (`test_level/src/*.h`, `*.cpp`) to prove it.
   named function (`movement.max_walk_speed_of`).
 - A C++ bug must not crash the editor where it can be avoided: exceptions are
   caught at the border and logged.
-- When `Ps2Api` changes, `PS2_API_VERSION` goes up in both files.
+- When `NosApi` changes, `NOS_API_VERSION` goes up in both files.
 
 ## 12. Built and tested on Windows only
 
@@ -299,7 +299,7 @@ this engine's own (style "B": grouped by system). Unreal is the reference for *w
 a function does and *how* it's shaped, never for what it's called.
 
 - **Inheritance like Unreal C++:** a game class inherits from an engine class
-  (`ps2::Actor`, `ps2::Pawn`, `ps2::Character`, a controller...) and overrides its
+  (`nos::Actor`, `nos::Pawn`, `nos::Character`, a controller...) and overrides its
   events: `on_begin()`, `on_tick(dt)`, `on_end()`, `on_overlap_start(other)`. It
   calls the engine through its own members, not through a `ctx` argument:
   `nav.move_to(place, 0.5f)` inside a character, like Unreal's
@@ -314,7 +314,7 @@ a function does and *how* it's shaped, never for what it's called.
   `timers.after(2.0f, fn)`, `hearing.emit(at, loudness)`, `components.get<T>()`,
   `input.just_pressed("E")`. Typing `nav.` shows everything navigation can do.
 - **Casing:** functions, members and groups in snake_case, in C++ and Rust alike;
-  types and enum values in PascalCase (`ps2::Vec3`, `MoveResult::AtGoal`). Events
+  types and enum values in PascalCase (`nos::Vec3`, `MoveResult::AtGoal`). Events
   start with `on_` and say what happened.
 - **Unreal decides the job and shape, not the name:** before adding or renaming a
   function, look up the Unreal C++ function for that job in its public C++ API

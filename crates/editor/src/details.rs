@@ -7,7 +7,7 @@
 
 use bevy::{ecs::world::CommandQueue, prelude::*};
 use bevy_egui::egui;
-use ps2_engine::{
+use nos_engine::{
     actor::{display_name, FieldKind},
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
@@ -133,19 +133,19 @@ impl Files<'_> {
 
 /// The World Settings tab: the level-wide settings, as Unreal's.
 pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
-    let environment = world.resource::<Ps2Environment>().clone();
+    let environment = world.resource::<NosEnvironment>().clone();
     let mut edited = environment.clone();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| world_settings(ui, &mut edited));
     // A colour picker opened here puts these settings back on Cancel.
     colour_picker::claim(ui.ctx(), colour_picker::Owner::World, || colour_picker::Restore::World(Box::new(environment.clone())));
     if EnvironmentData::from(&environment) != EnvironmentData::from(&edited) {
-        *world.resource_mut::<Ps2Environment>() = edited;
+        *world.resource_mut::<NosEnvironment>() = edited;
     }
 }
 
 /// The colours of World Settings (its swatches): what the colour picker's
 /// Cancel puts back there.
-pub(crate) fn put_back_world_colours(now: &mut Ps2Environment, was: &Ps2Environment) {
+pub(crate) fn put_back_world_colours(now: &mut NosEnvironment, was: &NosEnvironment) {
     now.ambient_color = was.ambient_color;
     now.sun_color = was.sun_color;
     now.fog_color = was.fog_color;
@@ -2267,7 +2267,7 @@ struct ClassObject<'a> {
 }
 
 /// A class field naming another object of the level (`ObjectRef<T>` in Rust,
-/// a `ps2::Entity` in C++; Unreal's `TObjectPtr<AActor>`): an object picker over
+/// a `nos::Entity` in C++; Unreal's `TObjectPtr<AActor>`): an object picker over
 /// the level's objects of its class, its reset arrow and its right-click menu,
 /// whose value is the object's name or none as TV > Camera's. The name is kept
 /// in `actor` only where it differs from the default.
@@ -2522,7 +2522,7 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
     ui.end_row();
 }
 
-fn world_settings(ui: &mut egui::Ui, env: &mut Ps2Environment) {
+fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment) {
     egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
         color_row(ui, "Ambient", "world_ambient", &mut env.ambient_color);
         world_row(ui, "Ambient intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.ambient_intensity, 0.0..=2.0, ""))));
@@ -3062,7 +3062,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<Mesh>()
-            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_asset::<nos_engine::render::NosMaterial>()
             .init_resource::<EditorState>()
             .init_resource::<ActorRegistry>();
         let world = app.world_mut();
@@ -3095,7 +3095,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<Mesh>()
-            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_asset::<nos_engine::render::NosMaterial>()
             .init_resource::<EditorState>()
             .init_resource::<ActorRegistry>();
         let world = app.world_mut();
@@ -3144,7 +3144,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<Mesh>()
-            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_asset::<nos_engine::render::NosMaterial>()
             .init_resource::<EditorState>()
             .init_resource::<ActorRegistry>();
         let world = app.world_mut();
@@ -3187,7 +3187,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<Mesh>()
-            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_asset::<nos_engine::render::NosMaterial>()
             .init_resource::<EditorState>()
             .add_actor::<Lists>();
         let world = app.world_mut();
@@ -3656,7 +3656,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
             .init_asset::<Image>()
             .init_asset::<Mesh>()
-            .init_asset::<ps2_engine::render::Ps2Material>()
+            .init_asset::<nos_engine::render::NosMaterial>()
             .init_resource::<EditorState>()
             .add_actor::<Bulb>()
             .add_actor::<Switch>();
@@ -3775,7 +3775,7 @@ mod tests {
         };
         let mut checked = cube();
         if let ObjectKind::Primitive { texture, .. } = &mut checked.kind {
-            *texture = Some(ps2_engine::level::BUILTIN_CHECKER.into());
+            *texture = Some(nos_engine::level::BUILTIN_CHECKER.into());
         }
         let from = RefCell::new(checked);
         let to = RefCell::new(cube());
@@ -3784,7 +3784,7 @@ mod tests {
         let (copied, _) = on_menu(&ctx, &files, ("Texture", false), Copy, "", from_material);
         let (_, failed) = on_menu(&ctx, &files, ("Texture", false), Paste, &copied[0], to_material);
         assert_eq!(failed, None);
-        assert_eq!(texture_of(&mut to.borrow_mut()).as_deref(), Some(ps2_engine::level::BUILTIN_CHECKER));
+        assert_eq!(texture_of(&mut to.borrow_mut()).as_deref(), Some(nos_engine::level::BUILTIN_CHECKER));
     }
 
     #[test]
@@ -4075,7 +4075,7 @@ mod tests {
     /// An app that reads screen effects' shaders as the engine does, with
     /// `sources` loaded as those files (there are none here).
     fn effect_shaders(sources: &[(&'static str, String)]) -> App {
-        let mut app = ps2_engine::testing::screen_effect_app();
+        let mut app = nos_engine::testing::screen_effect_app();
         let effects = sources.iter().map(|(path, _)| ScreenEffect { shader: (*path).into(), ..default() }).collect();
         app.world_mut().spawn((Camera3d::default(), ScreenEffects(effects)));
         app.update();
@@ -4097,7 +4097,7 @@ mod tests {
     fn effect_source(settings: &str) -> String {
         format!(
             "#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput\n\
-             #import ps2::screen_effect::screen_colour\n\
+             #import nos::screen_effect::screen_colour\n\
              struct Settings {{\n{settings}\n}}\n\
              @group(0) @binding(3) var<uniform> settings: Settings;\n\
              @fragment\n\

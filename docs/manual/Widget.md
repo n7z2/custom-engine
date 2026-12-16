@@ -102,11 +102,11 @@ widget components get no hits.
 panel, each key calling `press`)
 ```cpp
 void Keypad::make_widget() {
-    ps2::Entity root = widgets.create_on_panel(self);
-    ps2::Entity keys = widgets.add(root, ps2::WidgetType::Grid, "Keys");
+    nos::Entity root = widgets.create_on_panel(self);
+    nos::Entity keys = widgets.add(root, nos::WidgetType::Grid, "Keys");
     widgets.set_columns(keys, 3);
     for (char key : std::string("123456789*0#")) {
-        ps2::Entity button = widgets.add(keys, ps2::WidgetType::Button, std::string("Key") + key);
+        nos::Entity button = widgets.add(keys, nos::WidgetType::Button, std::string("Key") + key);
         widgets.on_clicked(button, [this, key] { press(key); });
     }
 }
@@ -137,7 +137,7 @@ the level saves without them. Their widgets are made in the class on the object 
 ## For Rust tools: ShownWidget and WidgetEvent
 
 `Widget`, `Element`, `ElementKind`, `ShownWidget`, `WidgetEvent`, in
-`use ps2_engine::widget::*`. Rust only, for tools and the engine itself; game code,
+`use nos_engine::widget::*`. Rust only, for tools and the engine itself; game code,
 Rust or C++, uses the `widgets` group above.
 
 A root made from code is gathered into a `Widget` (a tree of `Element`s, each with

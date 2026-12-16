@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::{
+use nos_engine::{
     level::{collect_level, replace_level, write_safely},
     prelude::*,
 };
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn keeps_unsaved_work_and_brings_it_back() {
-        let file = std::env::temp_dir().join(format!("ps2_autosave_{}.ron", std::process::id()));
+        let file = std::env::temp_dir().join(format!("nos_autosave_{}.ron", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let start = || {
             let mut app = App::new();
@@ -201,8 +201,8 @@ mod tests {
                 .init_resource::<EditorState>()
                 .init_resource::<CurrentLevel>()
                 .init_resource::<ActiveSequence>()
-                .init_resource::<Ps2Environment>()
-                .init_resource::<ps2_engine::bake::BakeCountdown>()
+                .init_resource::<NosEnvironment>()
+                .init_resource::<nos_engine::bake::BakeCountdown>()
                 .init_resource::<ButtonInput<KeyCode>>()
                 .init_resource::<ButtonInput<MouseButton>>()
                 .init_resource::<Time<Real>>()
@@ -253,15 +253,15 @@ mod tests {
 
     #[test]
     fn keeps_only_the_copy_before_playing_when_preferences_turn_it_off() {
-        let file = std::env::temp_dir().join(format!("ps2_autosave_off_{}.ron", std::process::id()));
+        let file = std::env::temp_dir().join(format!("nos_autosave_off_{}.ron", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let mut app = App::new();
         app.add_plugins(bevy::state::app::StatesPlugin)
             .init_resource::<EditorState>()
             .init_resource::<CurrentLevel>()
             .init_resource::<ActiveSequence>()
-            .init_resource::<Ps2Environment>()
-            .init_resource::<ps2_engine::bake::BakeCountdown>()
+            .init_resource::<NosEnvironment>()
+            .init_resource::<nos_engine::bake::BakeCountdown>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Time<Real>>()
@@ -290,15 +290,15 @@ mod tests {
 
     #[test]
     fn a_new_interval_counts_for_a_copy_already_waiting() {
-        let file = std::env::temp_dir().join(format!("ps2_autosave_every_{}.ron", std::process::id()));
+        let file = std::env::temp_dir().join(format!("nos_autosave_every_{}.ron", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let mut app = App::new();
         app.add_plugins(bevy::state::app::StatesPlugin)
             .init_resource::<EditorState>()
             .init_resource::<CurrentLevel>()
             .init_resource::<ActiveSequence>()
-            .init_resource::<Ps2Environment>()
-            .init_resource::<ps2_engine::bake::BakeCountdown>()
+            .init_resource::<NosEnvironment>()
+            .init_resource::<nos_engine::bake::BakeCountdown>()
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Time<Real>>()

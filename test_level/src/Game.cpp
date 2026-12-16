@@ -14,19 +14,19 @@
 #include "Stalker.h"
 // The /// comments above their fields, read by the engine's header tool when
 // building (build.rs): the fields' tooltips in Details.
-#include "ps2_field_comments.h"
+#include "nos_field_comments.h"
 
-PS2_GAME_CLASSES(
-    PS2_CLASS(Camcorder),
-    PS2_CLASS(CctvOverlay),
-    PS2_CLASS(Door),
-    PS2_CLASS(EventZone),
-    PS2_CLASS(Flashlight),
-    PS2_CLASS(Hands),
-    PS2_CLASS(Keypad),
-    PS2_CLASS(Notice),
-    PS2_CLASS(PlayerCharacter),
-    PS2_CLASS(RoomSwitch),
-    PS2_CLASS(ScreenOptions),
-    PS2_CLASS(Stalker)
+NOS_GAME_CLASSES(
+    NOS_CLASS(Camcorder),
+    NOS_CLASS(CctvOverlay),
+    NOS_CLASS(Door),
+    NOS_CLASS(EventZone),
+    NOS_CLASS(Flashlight),
+    NOS_CLASS(Hands),
+    NOS_CLASS(Keypad),
+    NOS_CLASS(Notice),
+    NOS_CLASS(PlayerCharacter),
+    NOS_CLASS(RoomSwitch),
+    NOS_CLASS(ScreenOptions),
+    NOS_CLASS(Stalker)
 )

@@ -1,0 +1,949 @@
+//! PS2-style rendering.
+//!
+//! * [`NosMaterial`] – Gouraud (per-vertex) lighting, baked vertex colour
+//!   lighting, per-vertex fog, 16-bit colour quantisation and ordered dither.
+//! * [`NosRenderTarget`] – the scene renders into an image the size of where it's
+//!   shown (the window, or the editor's viewport) times a render scale (Unreal:
+//!   screen percentage; 1 by default, less for the PS2's big pixels), stretched
+//!   with nearest filtering into the screen picture ([`NosRenderTarget::screen`],
+//!   always at the screen's own size), where screen widgets are drawn on top,
+//!   sharp; that's shown in the editor's viewport or full screen via
+//!   [`NosPresentPlugin`].
+//! * glTF imports from Blender automatically have their `StandardMaterial`
+//!   swapped for a [`NosMaterial`].
+
+pub mod draw_mode;
+mod mipmap;
+pub mod post_process_volume;
+pub mod screen_effect;
+pub mod sky;
+
+use std::collections::HashMap;
+
+use crate::{project::{ProjectRendering, ProjectSettings}, settings::UserSettings};
+
+use bevy::{
+    asset::{embedded_asset, RenderAssetUsages},
+    core_pipeline::tonemapping::Tonemapping,
+    image::ImageSampler,
+    prelude::*,
+    render::{
+        camera::RenderTarget,
+        view::RenderLayers,
+        render_resource::{
+            AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat,
+            TextureUsages,
+        },
+    },
+    transform::TransformSystem,
+    ui::IsDefaultUiCamera,
+};
+
+/// Max number of dynamic point lights evaluated per vertex.
+pub const MAX_DYNAMIC_LIGHTS: usize = 8;
+
+const SHADER_PATH: &str = "embedded://nos_engine/render/nos_vertex_lit.wgsl";
+
+const FLAG_UNLIT: u32 = 1;
+const FLAG_VCOL_IS_LIGHTING: u32 = 2;
+const FLAG_ALPHA_MASK: u32 = 4;
+const FLAG_ADD: u32 = 8;
+/// Bits 8 to 11: the [`DrawMode`](draw_mode::DrawMode)'s index.
+const DRAW_MODE_SHIFT: u32 = 8;
+
+pub struct NosRenderPlugin;
+
+impl Plugin for NosRenderPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "nos_vertex_lit.wgsl");
+        let project = app.world().get_resource::<ProjectSettings>();
+        let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
+
+        app.add_plugins((sky::SkyPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+            // We don't use Bevy's shadow maps or prepasses: shadows are
+            // baked into vertex colours or drawn as blobs.
+            prepass_enabled: false,
+            shadows_enabled: false,
+            ..default()
+        })
+        .init_resource::<NosEnvironment>()
+        .insert_resource(switches)
+        .register_type::<NosPointLight>()
+        .register_type::<NosSpotLight>()
+        .add_systems(PreStartup, create_render_target)
+        .add_systems(Startup, spawn_screen_camera)
+        .add_systems(
+            Update,
+            (
+                follow_project_rendering.run_if(resource_exists_and_changed::<ProjectSettings>),
+                convert_gltf_materials,
+                mipmap::prepare_textures,
+                sync_clear_color,
+                resize_render_target.run_if(resource_changed::<NosRenderTarget>),
+            )
+                .chain(),
+        )
+        .add_systems(
+            PostUpdate,
+            sync_material_uniforms.after(TransformSystem::TransformPropagate),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Settings / environment
+// ---------------------------------------------------------------------------
+
+/// How materials and textures are set up: the project's (Project Settings >
+/// Rendering, [`ProjectRendering`]), followed when they change; textures and
+/// models loaded from then on get them. The render scale isn't here: it's the
+/// player's, in [`crate::settings::UserSettings`] (game code: `settings.set_render_scale`).
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct NosRenderSettings {
+    /// Replace `StandardMaterial`s spawned from glTF scenes with `NosMaterial`.
+    pub convert_gltf_materials: bool,
+    /// Show texture pixels as blocks up close instead of blurring them.
+    pub force_nearest_textures: bool,
+    /// Use smaller copies of textures in the distance. Without them, detail
+    /// finer than the screen's pixels sparkles.
+    pub mipmaps: bool,
+}
+
+impl Default for NosRenderSettings {
+    fn default() -> Self {
+        Self {
+            convert_gltf_materials: true,
+            force_nearest_textures: true,
+            mipmaps: true,
+        }
+    }
+}
+
+impl NosRenderSettings {
+    /// The project's switches (Unreal reads its renderer settings from
+    /// `DefaultEngine.ini` as it starts).
+    pub fn from_project(rendering: &ProjectRendering) -> Self {
+        Self {
+            convert_gltf_materials: rendering.convert_gltf_materials,
+            force_nearest_textures: rendering.force_nearest_textures,
+            mipmaps: rendering.mipmaps,
+        }
+    }
+}
+
+/// Project Settings > Rendering changed (in the editor): what's loaded next
+/// follows it.
+fn follow_project_rendering(project: Res<ProjectSettings>, mut settings: ResMut<NosRenderSettings>) {
+    settings.set_if_neq(NosRenderSettings::from_project(&project.rendering));
+}
+
+/// World lighting / fog / colour depth. Think "World Settings" in Unreal.
+#[derive(Resource, Clone, Debug)]
+pub struct NosEnvironment {
+    pub ambient_color: Color,
+    pub ambient_intensity: f32,
+    /// Direction the sunlight travels (pointing away from the sun).
+    pub sun_direction: Vec3,
+    pub sun_color: Color,
+    pub sun_intensity: f32,
+    pub fog_enabled: bool,
+    pub fog_color: Color,
+    pub fog_start: f32,
+    pub fog_end: f32,
+    /// Levels per colour channel. 31 = RGB555 (16-bit), 0 = disabled.
+    pub color_levels: f32,
+    pub dither: bool,
+}
+
+impl Default for NosEnvironment {
+    fn default() -> Self {
+        Self {
+            ambient_color: Color::srgb(0.45, 0.48, 0.6),
+            ambient_intensity: 0.35,
+            sun_direction: Vec3::new(-0.4, -1.0, -0.3),
+            sun_color: Color::srgb(1.0, 0.9, 0.75),
+            sun_intensity: 0.9,
+            fog_enabled: true,
+            fog_color: Color::srgb(0.32, 0.36, 0.45),
+            fog_start: 12.0,
+            fog_end: 55.0,
+            color_levels: 31.0,
+            dither: true,
+        }
+    }
+}
+
+/// Is a light used at runtime, by the baker, or both
+/// (roughly Unreal's Movable / Static / Stationary).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect, serde::Serialize, serde::Deserialize)]
+pub enum LightMobility {
+    /// Only evaluated at runtime (per vertex). Moves, flickers, etc.
+    #[default]
+    Dynamic,
+    /// Only baked into vertex colours of [`crate::bake::StaticGeometry`].
+    Baked,
+    /// Baked AND evaluated at runtime (lights static geometry twice;
+    /// use for lights that must also light characters).
+    Both,
+}
+
+/// A light placed in the level: a bulb, a tube (`length`) or a spot (`angle`).
+/// Baked into static geometry, or evaluated per vertex by [`NosMaterial`].
+#[derive(Component, Clone, Debug, PartialEq, Reflect)]
+#[require(Transform, Visibility)]
+pub struct NosPointLight {
+    pub color: Color,
+    pub intensity: f32,
+    pub range: f32,
+    pub mode: LightMobility,
+    /// Metres along the object's X axis, for light bars and neon tubes.
+    pub length: f32,
+    /// A spot light shines along the object's forward direction (-Z). Degrees
+    /// from the middle of the cone to its edge; `None` shines all around.
+    pub angle: Option<f32>,
+    /// Whether things cast shadows in it. Only for baked lights: dynamic ones
+    /// never do.
+    pub shadows: bool,
+}
+
+/// [`NosPointLight`] ready for calculations.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lamp {
+    pub position: Vec3,
+    /// From the middle to one end.
+    pub axis: Vec3,
+    pub forward: Vec3,
+    /// Linear, times intensity.
+    pub color: Vec3,
+    pub range: f32,
+    /// Cosine of the cone's edge; below -1 for no cone.
+    pub edge: f32,
+    pub shadows: bool,
+}
+
+impl Lamp {
+    pub fn new(light: &NosPointLight, transform: &GlobalTransform) -> Self {
+        let (_, rotation, position) = transform.to_scale_rotation_translation();
+        Self {
+            position,
+            axis: rotation * Vec3::X * light.length / 2.0,
+            forward: rotation * Vec3::NEG_Z,
+            color: linear_rgb(light.color) * light.intensity,
+            range: light.range,
+            edge: light.angle.map_or(-2.0, |angle| angle.to_radians().cos()),
+            shadows: light.shadows,
+        }
+    }
+
+    /// Light that reaches a point `offset` away from the lamp, if nothing is in
+    /// the way. Same as in `nos_vertex_lit.wgsl`.
+    pub fn reaching(&self, offset: Vec3) -> Vec3 {
+        let distance = offset.length();
+        let fade = (1.0 - distance / self.range).max(0.0);
+        let mut cone = 1.0;
+        if self.edge >= -1.0 {
+            let along = offset.dot(self.forward) / distance.max(1e-4);
+            let inside = ((along - self.edge) / (1.0 - self.edge).max(1e-4)).clamp(0.0, 1.0);
+            let t = (inside / 0.7).min(1.0);
+            cone = t * t * (3.0 - 2.0 * t);
+        }
+        self.color * fade * fade * cone
+    }
+}
+
+impl Default for NosPointLight {
+    fn default() -> Self {
+        Self {
+            color: Color::srgb(1.0, 0.8, 0.5),
+            intensity: 1.5,
+            range: 8.0,
+            mode: LightMobility::Dynamic,
+            length: 0.0,
+            angle: None,
+            shadows: true,
+        }
+    }
+}
+
+/// A spot light drawn per pixel, so its edge stays round on big triangles: a
+/// cone of light along the object's forward direction (-Z), such as a game's
+/// flashlight. Game code adds it with `light.add_spot_light`; lamps placed in a
+/// level are [`NosPointLight`]s (a Spot Light object is one with an angle). Only
+/// one is drawn at a time, the first shown. Like the dynamic point lights it
+/// shines through walls.
+#[derive(Component, Clone, Debug, Reflect)]
+#[require(Transform, Visibility)]
+pub struct NosSpotLight {
+    pub color: Color,
+    pub intensity: f32,
+    pub range: f32,
+    /// Degrees from the middle of the cone to its edge.
+    pub angle: f32,
+}
+
+impl Default for NosSpotLight {
+    fn default() -> Self {
+        Self {
+            color: Color::srgb(1.0, 0.95, 0.82),
+            intensity: 1.8,
+            range: 14.0,
+            angle: 24.0,
+        }
+    }
+}
+
+/// A light switched off by game code (`light.set_visible`): it gives no light
+/// until shown again or play stops. Baked light stays in the walls.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct LightHidden;
+
+pub fn linear_rgb(c: Color) -> Vec3 {
+    let l = c.to_linear();
+    Vec3::new(l.red, l.green, l.blue)
+}
+
+fn linear_vec4(c: Color) -> Vec4 {
+    let l = c.to_linear();
+    Vec4::new(l.red, l.green, l.blue, l.alpha)
+}
+
+// ---------------------------------------------------------------------------
+// Material
+// ---------------------------------------------------------------------------
+
+pub use uniform::NosMaterialUniform;
+
+mod uniform {
+    // The ShaderType derive generates per-field `check` helpers that newer
+    // rustc flags as dead code.
+    #![allow(dead_code)]
+    use super::MAX_DYNAMIC_LIGHTS;
+    use bevy::{math::Vec4, render::render_resource::ShaderType};
+
+    /// GPU side layout; must match `NosMaterial` in `nos_vertex_lit.wgsl`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
+    pub struct NosMaterialUniform {
+        pub base_color: Vec4,
+        pub ambient: Vec4,
+        pub sun_dir: Vec4,
+        pub sun_color: Vec4,
+        pub fog_color: Vec4,
+        pub fog_params: Vec4,
+        /// Texture repeats, and how far it moves per second.
+        pub tiling: Vec4,
+        pub point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
+        pub point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+        pub point_axis: [Vec4; MAX_DYNAMIC_LIGHTS],
+        pub point_dir: [Vec4; MAX_DYNAMIC_LIGHTS],
+        /// Position, range.
+        pub spot_pos: Vec4,
+        /// Direction it shines, cosine of the cone's edge.
+        pub spot_dir: Vec4,
+        /// Black when there is none.
+        pub spot_color: Vec4,
+        pub light_count: u32,
+        pub flags: u32,
+        pub color_levels: f32,
+        pub dither: f32,
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct NosMaterial {
+    /// Filled in automatically every frame from the material fields below,
+    /// [`NosEnvironment`] and the active [`NosPointLight`]s.
+    #[uniform(0)]
+    pub uniform: NosMaterialUniform,
+    #[texture(1)]
+    #[sampler(2)]
+    pub texture: Option<Handle<Image>>,
+    pub base_color: Color,
+    /// Ignore all lighting (screens, skyboxes, emissive signs).
+    pub unlit: bool,
+    /// Treat vertex colours as baked lighting (replaces ambient + sun) rather
+    /// than as a tint. Meshes without vertex colours are lit by ambient + sun.
+    pub vertex_color_is_lighting: bool,
+    pub alpha_mode: AlphaMode,
+    /// How often the texture repeats, times the mesh's own coordinates.
+    pub tiling: Vec2,
+    /// The texture moves this far per second.
+    pub scroll: Vec2,
+}
+
+impl Default for NosMaterial {
+    fn default() -> Self {
+        Self {
+            uniform: NosMaterialUniform::default(),
+            texture: None,
+            base_color: Color::WHITE,
+            unlit: false,
+            vertex_color_is_lighting: true,
+            alpha_mode: AlphaMode::Opaque,
+            tiling: Vec2::ONE,
+            scroll: Vec2::ZERO,
+        }
+    }
+}
+
+impl Material for NosMaterial {
+    fn vertex_shader() -> ShaderRef {
+        SHADER_PATH.into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        SHADER_PATH.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.alpha_mode
+    }
+}
+
+/// Lighting shared by every material this frame.
+struct FrameLighting {
+    ambient: Vec4,
+    sun_dir: Vec4,
+    sun_color: Vec4,
+    fog_color: Vec4,
+    fog_params: Vec4,
+    point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
+    point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
+    point_axis: [Vec4; MAX_DYNAMIC_LIGHTS],
+    point_dir: [Vec4; MAX_DYNAMIC_LIGHTS],
+    spot_pos: Vec4,
+    spot_dir: Vec4,
+    spot_color: Vec4,
+    light_count: u32,
+    color_levels: f32,
+    dither: f32,
+    /// The draw mode, in its place among the flags.
+    draw_flags: u32,
+}
+
+fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform {
+    let mut flags = frame.draw_flags;
+    if mat.unlit {
+        flags |= FLAG_UNLIT;
+    }
+    if mat.vertex_color_is_lighting {
+        flags |= FLAG_VCOL_IS_LIGHTING;
+    }
+    if matches!(mat.alpha_mode, AlphaMode::Mask(_)) {
+        flags |= FLAG_ALPHA_MASK;
+    }
+    if mat.alpha_mode == AlphaMode::Add {
+        flags |= FLAG_ADD;
+    }
+    NosMaterialUniform {
+        base_color: linear_vec4(mat.base_color),
+        ambient: frame.ambient,
+        sun_dir: frame.sun_dir,
+        sun_color: frame.sun_color,
+        fog_color: frame.fog_color,
+        fog_params: frame.fog_params,
+        tiling: mat.tiling.extend(mat.scroll.x).extend(mat.scroll.y),
+        point_pos: frame.point_pos,
+        point_color: frame.point_color,
+        point_axis: frame.point_axis,
+        point_dir: frame.point_dir,
+        spot_pos: frame.spot_pos,
+        spot_dir: frame.spot_dir,
+        spot_color: frame.spot_color,
+        light_count: frame.light_count,
+        flags,
+        color_levels: frame.color_levels,
+        dither: frame.dither,
+    }
+}
+
+/// Pushes environment + dynamic lights into every material's uniform.
+///
+/// NOTE: lights are global (the first 8 visible dynamic lights). For big
+/// levels, replace this with per-object nearest-light selection – see
+/// docs/ROADMAP.md.
+fn sync_material_uniforms(
+    env: Res<NosEnvironment>,
+    draw: Option<Res<draw_mode::DrawMode>>,
+    show: Option<Res<draw_mode::ShowFlags>>,
+    lights: Query<(&NosPointLight, &GlobalTransform, &InheritedVisibility), Without<LightHidden>>,
+    spots: Query<(&NosSpotLight, &GlobalTransform, &InheritedVisibility), Without<LightHidden>>,
+    mut materials: ResMut<Assets<NosMaterial>>,
+) {
+    let (mut spot_pos, mut spot_dir, mut spot_color) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO);
+    if let Some((spot, transform, _)) = spots.iter().find(|(.., visible)| visible.get()) {
+        spot_pos = transform.translation().extend(spot.range);
+        spot_dir = transform.forward().extend(spot.angle.to_radians().cos());
+        spot_color = (linear_rgb(spot.color) * spot.intensity).extend(1.0);
+    }
+    let mut point_pos = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
+    let mut point_color = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
+    let mut point_axis = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
+    let mut point_dir = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
+    let mut count = 0usize;
+    for (light, transform, visibility) in &lights {
+        if !visibility.get() || light.mode == LightMobility::Baked {
+            continue;
+        }
+        if count >= MAX_DYNAMIC_LIGHTS {
+            break;
+        }
+        let lamp = Lamp::new(light, transform);
+        point_pos[count] = lamp.position.extend(lamp.range);
+        point_color[count] = lamp.color.extend(1.0);
+        point_axis[count] = lamp.axis.extend(0.0);
+        point_dir[count] = lamp.forward.extend(lamp.edge);
+        count += 1;
+    }
+
+    let draw = draw.map_or_else(default, |d| *d);
+    let fog_shown = env.fog_enabled && draw.shows_fog() && show.is_none_or(|s| s.fog);
+    let sun_dir = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
+    let frame = FrameLighting {
+        ambient: (linear_rgb(env.ambient_color) * env.ambient_intensity).extend(1.0),
+        sun_dir: sun_dir.extend(0.0),
+        sun_color: (linear_rgb(env.sun_color) * env.sun_intensity).extend(1.0),
+        fog_color: linear_vec4(env.fog_color),
+        fog_params: Vec4::new(
+            env.fog_start,
+            env.fog_end,
+            if fog_shown { 1.0 } else { 0.0 },
+            0.0,
+        ),
+        point_pos,
+        point_color,
+        point_axis,
+        point_dir,
+        spot_pos,
+        spot_dir,
+        spot_color,
+        light_count: count as u32,
+        color_levels: env.color_levels,
+        dither: if env.dither { 1.0 } else { 0.0 },
+        draw_flags: draw.index() << DRAW_MODE_SHIFT,
+    };
+
+    // Only touch materials whose uniform actually changed (get_mut marks the
+    // asset as modified and triggers a GPU re-upload).
+    let stale: Vec<AssetId<NosMaterial>> = materials
+        .iter()
+        .filter(|(_, m)| m.uniform != build_uniform(&frame, m))
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(mat) = materials.get_mut(id) {
+            mat.uniform = build_uniform(&frame, mat);
+        }
+    }
+}
+
+/// Add to an entity to stop its `StandardMaterial` being converted.
+#[derive(Component, Default, Clone, Copy)]
+pub struct KeepStandardMaterial;
+
+fn convert_gltf_materials(
+    mut commands: Commands,
+    settings: Res<NosRenderSettings>,
+    query: Query<
+        (Entity, &MeshMaterial3d<StandardMaterial>),
+        (
+            Added<MeshMaterial3d<StandardMaterial>>,
+            Without<KeepStandardMaterial>,
+        ),
+    >,
+    std_materials: Res<Assets<StandardMaterial>>,
+    mut nos_materials: ResMut<Assets<NosMaterial>>,
+    mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<NosMaterial>>>,
+) {
+    if !settings.convert_gltf_materials {
+        return;
+    }
+    for (entity, std_handle) in &query {
+        let id = std_handle.0.id();
+        let handle = if let Some(h) = cache.get(&id) {
+            h.clone()
+        } else {
+            let Some(std) = std_materials.get(id) else {
+                continue;
+            };
+            // Emission in Blender means it glows: neon, screens, lamp shades.
+            let glow = LinearRgba {
+                alpha: 1.0,
+                ..std.emissive
+            };
+            let glows = glow != LinearRgba::BLACK;
+            let h = nos_materials.add(NosMaterial {
+                texture: std.base_color_texture.clone(),
+                base_color: if glows { glow.into() } else { std.base_color },
+                unlit: std.unlit || glows,
+                alpha_mode: std.alpha_mode,
+                ..default()
+            });
+            cache.insert(id, h.clone());
+            h
+        };
+        commands
+            .entity(entity)
+            .remove::<MeshMaterial3d<StandardMaterial>>()
+            .insert(MeshMaterial3d(handle));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Low resolution render target + camera
+// ---------------------------------------------------------------------------
+
+/// The picture the game camera renders into, sized for where it's shown, and the
+/// screen it's shown on.
+#[derive(Resource, Clone, Debug)]
+pub struct NosRenderTarget {
+    /// The 3D picture.
+    pub image: Handle<Image>,
+    /// The picture's size in pixels: [`picture_size`] of `shown_at` and `scale`.
+    pub size: UVec2,
+    /// The size it's shown at, in screen pixels: the window's, or the editor
+    /// viewport's. Set by whoever shows it ([`NosPresentPlugin`], the editor).
+    pub shown_at: UVec2,
+    /// Picture pixels per screen pixel: the render scale in use, 0.1 to 1.
+    pub scale: f32,
+    /// The screen: `shown_at` pixels whatever the render scale, drawn by the
+    /// [`NosScreenCamera`]. The 3D picture is stretched over it (big sharp pixels
+    /// at a low render scale) and screen widgets are drawn on top at its own size,
+    /// as Unreal draws UMG at the window's resolution whatever
+    /// `r.ScreenPercentage` is. It's what the player sees: shown in the window by
+    /// [`NosPresentPlugin`], in the viewport by the editor.
+    pub screen: Handle<Image>,
+}
+
+/// The camera drawing the screen ([`NosRenderTarget::screen`]): the 3D picture,
+/// and over it the widgets on the player's screen.
+#[derive(Component, Default, Clone, Copy, Debug)]
+pub struct NosScreenCamera;
+
+/// Marker for cameras rendering the PS2 scene.
+#[derive(Component, Default, Clone, Copy)]
+pub struct NosCamera;
+
+/// Before anything shows the picture.
+const FIRST_SIZE: UVec2 = UVec2::new(1280, 720);
+
+/// The picture for a screen of `shown_at` pixels at render scale `scale`: at least
+/// one pixel each way, at most 8192 (the most a graphics card is sure to take).
+pub fn picture_size(shown_at: UVec2, scale: f32) -> UVec2 {
+    let scale = crate::project::clamp_render_scale(scale);
+    (shown_at.as_vec2() * scale).round().as_uvec2().clamp(UVec2::ONE, UVec2::splat(8192))
+}
+
+impl NosRenderTarget {
+    /// Shows the picture at `shown_at` screen pixels with `scale`; changes
+    /// nothing (and so wakes nothing) when that's how it already is.
+    pub fn show_at(target: &mut ResMut<Self>, shown_at: UVec2, scale: f32) {
+        if target.shown_at != shown_at || target.scale != scale {
+            target.shown_at = shown_at;
+            target.scale = scale;
+        }
+    }
+
+    /// The screen picture's size: where it's shown, in its real pixels.
+    pub fn screen_size(&self) -> UVec2 {
+        picture_size(self.shown_at, 1.0)
+    }
+}
+
+fn resize_render_target(mut target: ResMut<NosRenderTarget>, mut images: ResMut<Assets<Image>>) {
+    // Looked at first: `get_mut` alone marks the picture changed, which uploads
+    // it again.
+    let resize = |images: &mut Assets<Image>, image: &Handle<Image>, size: UVec2| {
+        if !images.get(image).is_some_and(|i| i.size() != size) {
+            return;
+        }
+        if let Some(image) = images.get_mut(image) {
+            image.resize(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
+        }
+    };
+    resize(&mut images, &target.screen, target.screen_size());
+    let wanted = picture_size(target.shown_at, target.scale);
+    if target.size == wanted {
+        return;
+    }
+    target.size = wanted;
+    resize(&mut images, &target.image, wanted);
+}
+
+/// A picture cameras draw into, `size` pixels, black.
+fn camera_picture(size: UVec2) -> Image {
+    let size = Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 };
+    let mut image = Image::new_fill(
+        size,
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Bgra8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.texture_descriptor.usage =
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::COPY_SRC | TextureUsages::RENDER_ATTACHMENT;
+    image.sampler = ImageSampler::nearest();
+    image
+}
+
+fn create_render_target(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    commands.insert_resource(NosRenderTarget {
+        image: images.add(camera_picture(FIRST_SIZE)),
+        size: FIRST_SIZE,
+        shown_at: FIRST_SIZE,
+        scale: 1.0,
+        screen: images.add(camera_picture(FIRST_SIZE)),
+    });
+}
+
+/// After the 3D pictures (order 0, security cameras below), before the window's.
+const SCREEN_ORDER: isize = 5;
+
+/// The camera drawing the screen, and the 3D picture stretched over it, behind
+/// any widget.
+fn spawn_screen_camera(mut commands: Commands, target: Res<NosRenderTarget>) {
+    let camera = commands
+        .spawn((
+            Name::new("Screen Camera"),
+            NosScreenCamera,
+            Camera2d,
+            Camera {
+                order: SCREEN_ORDER,
+                target: RenderTarget::Image(target.screen.clone().into()),
+                clear_color: ClearColorConfig::Custom(Color::BLACK),
+                ..default()
+            },
+            Msaa::Off,
+        ))
+        .id();
+    commands.spawn((
+        Name::new("3D Picture"),
+        ImageNode::new(target.image.clone()),
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            position_type: PositionType::Absolute,
+            ..default()
+        },
+        UiTargetCamera(camera),
+        GlobalZIndex(i32::MIN),
+        Pickable::IGNORE,
+    ));
+}
+
+/// Components for a camera that renders the PS2 scene into the low-res target.
+pub fn nos_camera(target: &NosRenderTarget, env: &NosEnvironment) -> impl Bundle {
+    (
+        NosCamera,
+        Camera3d::default(),
+        Camera {
+            target: RenderTarget::Image(target.image.clone().into()),
+            clear_color: ClearColorConfig::Custom(env.fog_color),
+            ..default()
+        },
+        Projection::from(PerspectiveProjection {
+            fov: 60f32.to_radians(),
+            near: 0.1,
+            far: 500.0,
+            ..default()
+        }),
+        Msaa::Off,
+        Tonemapping::None,
+        RenderLayers::from_layers(&[0, sky::SKY_LAYER, EDITOR_LAYER]),
+    )
+}
+
+/// Things only the game camera shows, not security cameras: the editor's lines.
+pub const EDITOR_LAYER: usize = 2;
+
+/// Behind everything: the fog's colour, black when drawing wireframes or such.
+fn sync_clear_color(
+    env: Res<NosEnvironment>,
+    draw: Res<draw_mode::DrawMode>,
+    mut cameras: Query<&mut Camera, With<NosCamera>>,
+) {
+    if !env.is_changed() && !draw.is_changed() {
+        return;
+    }
+    let behind = if draw.shows_air() { env.fog_color } else { Color::BLACK };
+    for mut camera in &mut cameras {
+        camera.clear_color = ClearColorConfig::Custom(behind);
+    }
+}
+
+/// For standalone games: shows the screen ([`NosRenderTarget::screen`]: the 3D
+/// picture at the window's size times the render scale, and screen widgets at
+/// the window's own size) over the whole window. (The editor shows it inside its
+/// viewport panel instead.)
+///
+/// The window follows the player's settings ([`UserSettings`]: window mode,
+/// resolution, vsync, frame rate limit), when it opens and each time game code
+/// applies others.
+///
+/// `--screenshot out.png [--frames N]` saves the window at frame N (90 by
+/// default) and quits, to check a game from a terminal.
+pub struct NosPresentPlugin;
+
+impl Plugin for NosPresentPlugin {
+    fn build(&self, app: &mut App) {
+        crate::settings::set_up_window(app.world_mut());
+        app.add_systems(Startup, spawn_present_camera)
+            .add_systems(PreUpdate, fill_window)
+            .add_systems(Update, crate::settings::apply_to_window.after(crate::settings::WindowSizeSet))
+            .add_systems(Last, crate::settings::limit_frame_rate);
+        let args: Vec<String> = std::env::args().collect();
+        let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+        if let Some(path) = after("--screenshot") {
+            let frames = after("--frames").and_then(|f| f.parse().ok()).unwrap_or(90);
+            app.add_systems(Update, move |mut commands: Commands, mut frame: Local<u32>| {
+                *frame += 1;
+                if *frame == frames {
+                    commands
+                        .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                        .observe(bevy::render::view::screenshot::save_to_disk(path.clone()))
+                        .observe(|_: Trigger<bevy::render::view::screenshot::ScreenshotCaptured>, mut exit: EventWriter<AppExit>| {
+                            exit.write(AppExit::Success);
+                        });
+                }
+            });
+        }
+    }
+}
+
+/// The picture follows the window's size, in its real pixels, and the render scale.
+fn fill_window(
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    settings: Option<Res<UserSettings>>,
+    mut target: ResMut<NosRenderTarget>,
+) {
+    let Ok(window) = windows.single() else { return };
+    let size = UVec2::new(window.physical_width(), window.physical_height());
+    let scale = settings.map_or(1.0, |s| s.applied().render_scale);
+    NosRenderTarget::show_at(&mut target, size, scale);
+}
+
+fn spawn_present_camera(mut commands: Commands, target: Res<NosRenderTarget>) {
+    commands.spawn((
+        Name::new("Present Camera"),
+        Camera2d,
+        Camera {
+            order: 10,
+            ..default()
+        },
+        Msaa::Off,
+        IsDefaultUiCamera,
+    ));
+    commands.spawn((
+        Name::new("Present Image"),
+        ImageNode::new(target.screen.clone()),
+        Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        },
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texture_and_model_switches_follow_the_project() {
+        assert_eq!(NosRenderSettings::from_project(&ProjectRendering::default()), NosRenderSettings::default(), "the same defaults");
+        let mut app = App::new();
+        app.insert_resource(ProjectSettings::default()).insert_resource(NosRenderSettings::default());
+        app.add_systems(Update, follow_project_rendering.run_if(resource_exists_and_changed::<ProjectSettings>));
+        app.update();
+        let rendering = &mut app.world_mut().resource_mut::<ProjectSettings>().rendering;
+        rendering.mipmaps = false;
+        rendering.convert_gltf_materials = false;
+        app.update();
+        let settings = app.world().resource::<NosRenderSettings>();
+        assert!(!settings.mipmaps && !settings.convert_gltf_materials && settings.force_nearest_textures, "{settings:?}");
+    }
+
+    #[test]
+    fn the_picture_is_where_its_shown_times_the_render_scale() {
+        let hd = UVec2::new(1920, 1080);
+        assert_eq!(picture_size(hd, 1.0), hd, "off by default: the screen's own size");
+        assert_eq!(picture_size(hd, 0.5), UVec2::new(960, 540));
+        assert_eq!(picture_size(UVec2::new(3840, 2160), 0.25), UVec2::new(960, 540), "4K");
+        assert_eq!(picture_size(UVec2::new(2560, 1080), 1.0), UVec2::new(2560, 1080), "21:9");
+        assert_eq!(picture_size(hd, 0.0), UVec2::new(192, 108), "kept to 0.1 or more");
+        assert_eq!(picture_size(hd, 4.0), hd, "and to 1 or less");
+        assert_eq!(picture_size(UVec2::ZERO, 1.0), UVec2::ONE, "a minimised window");
+    }
+
+    #[test]
+    fn the_picture_is_resized_when_shown_at_another_size() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .add_systems(PreStartup, create_render_target)
+        .add_systems(Startup, spawn_screen_camera)
+            .add_systems(Update, resize_render_target.run_if(resource_changed::<NosRenderTarget>));
+        app.update();
+        let image_size = |app: &App| {
+            let target = app.world().resource::<NosRenderTarget>();
+            app.world().resource::<Assets<Image>>().get(&target.image).unwrap().size()
+        };
+        assert_eq!(image_size(&app), FIRST_SIZE);
+
+        let mut target = app.world_mut().resource_mut::<NosRenderTarget>();
+        target.shown_at = UVec2::new(2560, 1440);
+        target.scale = 0.25;
+        app.update();
+        assert_eq!(app.world().resource::<NosRenderTarget>().size, UVec2::new(640, 360));
+        assert_eq!(image_size(&app), UVec2::new(640, 360));
+    }
+
+    #[test]
+    fn the_screen_is_the_size_its_shown_at_whatever_the_render_scale() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .add_systems(PreStartup, create_render_target)
+            .add_systems(Update, resize_render_target.run_if(resource_changed::<NosRenderTarget>));
+        app.update();
+        let screen_size = |app: &App| {
+            let target = app.world().resource::<NosRenderTarget>();
+            app.world().resource::<Assets<Image>>().get(&target.screen).unwrap().size()
+        };
+        assert_eq!(screen_size(&app), FIRST_SIZE);
+
+        let mut target = app.world_mut().resource_mut::<NosRenderTarget>();
+        target.shown_at = UVec2::new(1920, 1080);
+        target.scale = 0.4;
+        app.update();
+        let target = app.world().resource::<NosRenderTarget>();
+        assert_eq!(target.size, UVec2::new(768, 432), "the 3D picture's big pixels");
+        assert_eq!(target.screen_size(), UVec2::new(1920, 1080));
+        assert_eq!(screen_size(&app), UVec2::new(1920, 1080), "widgets drawn at the screen's own size");
+
+        // Only the render scale changes: the screen stays, and isn't sent to
+        // the graphics card again.
+        app.world_mut().resource_mut::<NosRenderTarget>().scale = 1.0;
+        app.world_mut().resource_mut::<Events<AssetEvent<Image>>>().clear();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<NosRenderTarget>().size, UVec2::new(1920, 1080));
+        assert_eq!(screen_size(&app), UVec2::new(1920, 1080));
+        let screen = app.world().resource::<NosRenderTarget>().screen.id();
+        let events = app.world().resource::<Events<AssetEvent<Image>>>();
+        let touched = events.get_cursor().read(events).any(|e| e.is_modified(screen));
+        assert!(!touched, "the screen picture wasn't touched");
+    }
+
+    #[test]
+    fn spot_lights_shine_forward_only() {
+        let spot = NosPointLight { angle: Some(30.0), intensity: 1.0, ..default() };
+        let lamp = Lamp::new(&spot, &GlobalTransform::IDENTITY);
+        assert!(lamp.reaching(Vec3::NEG_Z).x > 0.5);
+        assert_eq!(lamp.reaching(Vec3::Z), Vec3::ZERO);
+        assert_eq!(lamp.reaching(Vec3::new(1.0, 0.0, -1.0)), Vec3::ZERO, "45 degrees off");
+        assert_eq!(lamp.reaching(Vec3::NEG_Z * 100.0), Vec3::ZERO, "too far");
+
+        let bulb = Lamp::new(&default(), &GlobalTransform::IDENTITY);
+        assert_eq!(bulb.reaching(Vec3::Z), bulb.reaching(Vec3::NEG_Z));
+    }
+}

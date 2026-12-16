@@ -6,50 +6,50 @@ void Keypad::on_begin() {
 }
 
 void Keypad::make_widget() {
-    const ps2::Colour bone{0.95f, 0.95f, 0.9f};
-    ps2::Entity root = widgets.create_on_panel(self);
+    const nos::Colour bone{0.95f, 0.95f, 0.9f};
+    nos::Entity root = widgets.create_on_panel(self);
     if (!root) {
         log.warning("Keypad: put it on a Panel");
         return;
     }
     // A dark case with a thin edge, in the middle of the panel.
-    ps2::Entity body = widgets.add(root, ps2::WidgetType::Box, "Case");
-    widgets.set_anchor(body, ps2::Anchor::Centre);
+    nos::Entity body = widgets.add(root, nos::WidgetType::Box, "Case");
+    widgets.set_anchor(body, nos::Anchor::Centre);
     widgets.set_size(body, 78.0f, 0.0f);
     widgets.set_padding(body, 5.0f, 5.0f, 5.0f, 5.0f);
     widgets.set_colour(body, {0.08f, 0.09f, 0.08f, 0.92f});
     widgets.set_edge(body, 1.0f, {0.5f, 0.55f, 0.5f});
     widgets.set_corners(body, 2.0f);
-    ps2::Entity column = widgets.add(body, ps2::WidgetType::Column, "Column");
+    nos::Entity column = widgets.add(body, nos::WidgetType::Column, "Column");
     widgets.set_gap(column, 0.0f, 4.0f);
-    widgets.set_alignment(column, ps2::Align::Fill, ps2::Align::Start);
+    widgets.set_alignment(column, nos::Align::Fill, nos::Align::Start);
 
     // The display: what's typed, in green.
-    ps2::Entity screen = widgets.add(column, ps2::WidgetType::Box, "Display");
-    widgets.set_alignment(screen, ps2::Align::Fill, ps2::Align::Start);
+    nos::Entity screen = widgets.add(column, nos::WidgetType::Box, "Display");
+    widgets.set_alignment(screen, nos::Align::Fill, nos::Align::Start);
     widgets.set_size(screen, 0.0f, 15.0f);
     widgets.set_padding(screen, 3.0f, 2.0f, 3.0f, 2.0f);
     widgets.set_colour(screen, {0.0f, 0.05f, 0.0f});
     widgets.set_edge(screen, 0.5f, {0.3f, 0.5f, 0.3f});
-    display = widgets.add(screen, ps2::WidgetType::Text, "Code");
-    widgets.set_alignment(display, ps2::Align::Centre, ps2::Align::Centre);
+    display = widgets.add(screen, nos::WidgetType::Text, "Code");
+    widgets.set_alignment(display, nos::Align::Centre, nos::Align::Centre);
     widgets.set_font(display, "", 10.0f);
     widgets.set_colour(display, {0.4f, 1.0f, 0.4f});
 
     // The keys, three to a row.
-    ps2::Entity keys = widgets.add(column, ps2::WidgetType::Grid, "Keys");
+    nos::Entity keys = widgets.add(column, nos::WidgetType::Grid, "Keys");
     widgets.set_columns(keys, 3);
     widgets.set_gap(keys, 2.0f, 2.0f);
-    widgets.set_alignment(keys, ps2::Align::Fill, ps2::Align::Start);
+    widgets.set_alignment(keys, nos::Align::Fill, nos::Align::Start);
     for (char key : std::string("123456789*0#")) {
-        ps2::Entity button = widgets.add(keys, ps2::WidgetType::Button, std::string("Key") + key);
-        widgets.set_alignment(button, ps2::Align::Fill, ps2::Align::Start);
+        nos::Entity button = widgets.add(keys, nos::WidgetType::Button, std::string("Key") + key);
+        widgets.set_alignment(button, nos::Align::Fill, nos::Align::Start);
         widgets.set_size(button, 0.0f, 18.0f);
         widgets.set_button_colours(button, {0.18f, 0.2f, 0.18f}, {0.3f, 0.34f, 0.3f}, {0.1f, 0.1f, 0.1f});
         widgets.set_edge(button, 0.5f, {0.6f, 0.65f, 0.6f});
         widgets.set_corners(button, 1.5f);
-        ps2::Entity label = widgets.add(button, ps2::WidgetType::Text, "Label");
-        widgets.set_alignment(label, ps2::Align::Centre, ps2::Align::Centre);
+        nos::Entity label = widgets.add(button, nos::WidgetType::Text, "Label");
+        widgets.set_alignment(label, nos::Align::Centre, nos::Align::Centre);
         widgets.set_font(label, "", 10.0f);
         widgets.set_colour(label, bone);
         widgets.set_text(label, std::string(1, key));

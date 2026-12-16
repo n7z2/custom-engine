@@ -1,15 +1,15 @@
 //! Compiles the Apartment's classes, which are written in C++ (`src/*.cpp`),
 //! against the engine's C++ header, after the engine's header tool has read the
-//! `///` comments above their fields (`src/*.h`) into `ps2_field_comments.h`,
+//! `///` comments above their fields (`src/*.h`) into `nos_field_comments.h`,
 //! which `Game.cpp` includes: Details shows them as the fields' tooltips.
 
 use std::path::{Path, PathBuf};
 
 fn main() {
-    let include = Path::new("../crates/ps2_engine/include");
+    let include = Path::new("../crates/nos_engine/include");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let headers = ps2_header_tool::headers_in("src").expect("src/ can be read");
-    ps2_header_tool::write_field_comments(&headers, &out).expect("the field comments can be written");
+    let headers = nos_header_tool::headers_in("src").expect("src/ can be read");
+    nos_header_tool::write_field_comments(&headers, &out).expect("the field comments can be written");
     let mut build = cc::Build::new();
     build.cpp(true).std("c++17").include(include).include("src").include(&out).warnings(true);
     for entry in std::fs::read_dir("src").unwrap().flatten() {
@@ -32,8 +32,8 @@ fn main() {
     // own field comments (in a folder of their own).
     let tests_out = out.join("tests");
     std::fs::create_dir_all(&tests_out).expect("OUT_DIR can be written to");
-    let test_headers = ps2_header_tool::headers_in("tests/cpp").expect("tests/cpp can be read");
-    ps2_header_tool::write_field_comments(&test_headers, &tests_out).expect("the field comments can be written");
+    let test_headers = nos_header_tool::headers_in("tests/cpp").expect("tests/cpp can be read");
+    nos_header_tool::write_field_comments(&test_headers, &tests_out).expect("the field comments can be written");
     let mut tests = cc::Build::new();
     tests.cpp(true).std("c++17").include(include).include(&tests_out).warnings(true);
     for entry in std::fs::read_dir("tests/cpp").unwrap().flatten() {

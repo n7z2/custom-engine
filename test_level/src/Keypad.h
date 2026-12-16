@@ -1,5 +1,5 @@
 #pragma once
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
 /// A code keypad, on a Panel placed in the level (Add > Things > Panel): it makes
 /// its own widget on the panel from code, a display over a grid of keys "1" to
@@ -9,12 +9,12 @@
 ///
 /// Sizes are in the panel's own pixels (its Sharpness lines high: 240 in the
 /// Apartment).
-class Keypad : public ps2::Actor {
+class Keypad : public nos::Actor {
 public:
     /// The keys to press, in order, to unlock the door.
     std::string code = "1999";
     /// The door it unlocks (only a Door).
-    ps2::Entity door;
+    nos::Entity door;
     /// Played for each key pressed: a sound file or folder.
     std::string key_sound;
     /// Played when the code is right.
@@ -22,12 +22,12 @@ public:
     /// Played when the code is wrong.
     std::string wrong_sound;
 
-    static void fields(ps2::Fields<Keypad>& f) {
+    static void fields(nos::Fields<Keypad>& f) {
         f.add("code", &Keypad::code);
         f.add("door", &Keypad::door, "Door");
-        f.add("key_sound", &Keypad::key_sound).asset(ps2::AssetKind::Sound);
-        f.add("right_sound", &Keypad::right_sound).asset(ps2::AssetKind::Sound);
-        f.add("wrong_sound", &Keypad::wrong_sound).asset(ps2::AssetKind::Sound);
+        f.add("key_sound", &Keypad::key_sound).asset(nos::AssetKind::Sound);
+        f.add("right_sound", &Keypad::right_sound).asset(nos::AssetKind::Sound);
+        f.add("wrong_sound", &Keypad::wrong_sound).asset(nos::AssetKind::Sound);
     }
 
     void on_begin() override;
@@ -35,7 +35,7 @@ public:
 private:
     std::string typed;
     /// The text in the display.
-    ps2::Entity display;
+    nos::Entity display;
 
     /// The display and the keys, on this panel.
     void make_widget();

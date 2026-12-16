@@ -14,7 +14,7 @@ use bevy::{
     render::{primitives::Aabb, view::RenderLayers},
 };
 use bevy_egui::egui;
-use ps2_engine::{prelude::*, volume::VOLUME_COLOR};
+use nos_engine::{prelude::*, volume::VOLUME_COLOR};
 use transform_gizmo_egui::{
     math::{DMat4, DQuat, DVec3, DVec4, Transform as GizmoTransform},
     config::{GizmoModeKind, GizmoVisuals}, Gizmo, GizmoConfig, GizmoExt, GizmoMode, GizmoOrientation,
@@ -267,7 +267,7 @@ pub fn process_viewport_box(
     mut ray_cast: MeshRayCast,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     objects: Query<
-        (Entity, &GlobalTransform, Has<Ps2PointLight>, Has<SoundSource>),
+        (Entity, &GlobalTransform, Has<NosPointLight>, Has<SoundSource>),
         (With<LevelObject>, Without<ChildOf>, Without<HiddenInEditor>, Without<Locked>),
     >,
     children: Query<&Children>,
@@ -418,7 +418,7 @@ pub fn draw_lights(
     state: Res<EditorState>,
     settings: Res<ViewportSettings>,
     mut gizmos: Gizmos<LightShapes>,
-    lights: Query<(Entity, &Ps2PointLight, &GlobalTransform), Without<HiddenInEditor>>,
+    lights: Query<(Entity, &NosPointLight, &GlobalTransform), Without<HiddenInEditor>>,
 ) {
     if state.game_view || !settings.show.lights {
         return;

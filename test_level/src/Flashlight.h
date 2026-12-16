@@ -1,5 +1,5 @@
 #pragma once
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
 /// The player's flashlight: a beam held low and to the right of the eyes that
 /// follows where the player looks, turning after the view a little as if
@@ -15,7 +15,7 @@
 /// light.set_intensity / set_colour / set_range / set_cone_angle / set_visible,
 /// camera.arm_object, transform.attach, transform.set_attach_lag):
 /// the engine has no flashlight and reads no F itself.
-class Flashlight : public ps2::Actor {
+class Flashlight : public nos::Actor {
 public:
     /// On as play starts.
     bool starts_on = false;
@@ -38,17 +38,17 @@ public:
     /// How far below the eyes it's held.
     float hand_below = 0.25f;
 
-    static void fields(ps2::Fields<Flashlight>& f) {
+    static void fields(nos::Fields<Flashlight>& f) {
         f.add("starts_on", &Flashlight::starts_on);
         f.add("intensity", &Flashlight::intensity).clamp_min(0);
         f.add("red", &Flashlight::red).clamp_min(0).clamp_max(1);
         f.add("green", &Flashlight::green).clamp_min(0).clamp_max(1);
         f.add("blue", &Flashlight::blue).clamp_min(0).clamp_max(1);
-        f.add("range", &Flashlight::range).units(ps2::Unit::Metres).clamp_min(0);
-        f.add("cone_angle", &Flashlight::cone_angle).units(ps2::Unit::Degrees).clamp_min(1).clamp_max(89);
+        f.add("range", &Flashlight::range).units(nos::Unit::Metres).clamp_min(0);
+        f.add("cone_angle", &Flashlight::cone_angle).units(nos::Unit::Degrees).clamp_min(1).clamp_max(89);
         f.add("follow_speed", &Flashlight::follow_speed).clamp_min(0);
-        f.add("hand_right", &Flashlight::hand_right).units(ps2::Unit::Metres);
-        f.add("hand_below", &Flashlight::hand_below).units(ps2::Unit::Metres);
+        f.add("hand_right", &Flashlight::hand_right).units(nos::Unit::Metres);
+        f.add("hand_below", &Flashlight::hand_below).units(nos::Unit::Metres);
     }
 
     void on_begin() override;
@@ -57,7 +57,7 @@ public:
 private:
     bool on = false;
     /// The root of the view's arm it's attached to.
-    ps2::Entity arm;
+    nos::Entity arm;
 
     /// Attaches it to the root of the player's view arm, at the eyes.
     void hold();

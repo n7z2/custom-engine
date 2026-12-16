@@ -1,0 +1,2103 @@
+// Game code in C++: actor classes, in the style of Unreal C++. Guide: docs/manual/Cpp.md.
+//
+// A class derives from nos::Actor (or nos::Pawn, nos::Character), overrides the
+// events it needs, calls the engine through its members grouped by system
+// (transform, tags, sound, world...), and lists the fields the editor shows:
+//
+//     class Lamp : public nos::Actor {
+//     public:
+//         float brightness = 1.0f;
+//         static void fields(nos::Fields<Lamp>& f) { f.add("brightness", &Lamp::brightness); }
+//         void on_tick(float dt) override { if (input.just_pressed("L")) ... }
+//     };
+//
+// and the game lists its classes once, in one .cpp file:
+//
+//     NOS_GAME_CLASSES(NOS_CLASS(Lamp), NOS_CLASS(Door))
+//
+// The groups and functions have the same names as the Rust ones in docs/manual.
+#pragma once
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <exception>
+#include <functional>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "engine.h"
+
+namespace nos {
+
+// --- Maths -------------------------------------------------------------------
+
+struct Vec3 {
+    float x = 0, y = 0, z = 0;
+
+    constexpr Vec3() = default;
+    constexpr Vec3(float x, float y, float z) : x(x), y(y), z(z) {}
+
+    constexpr Vec3 operator+(Vec3 o) const { return {x + o.x, y + o.y, z + o.z}; }
+    constexpr Vec3 operator-(Vec3 o) const { return {x - o.x, y - o.y, z - o.z}; }
+    constexpr Vec3 operator-() const { return {-x, -y, -z}; }
+    constexpr Vec3 operator*(float s) const { return {x * s, y * s, z * s}; }
+    constexpr Vec3 operator/(float s) const { return {x / s, y / s, z / s}; }
+    Vec3& operator+=(Vec3 o) { return *this = *this + o; }
+    Vec3& operator-=(Vec3 o) { return *this = *this - o; }
+    constexpr bool operator==(Vec3 o) const { return x == o.x && y == o.y && z == o.z; }
+    constexpr bool operator!=(Vec3 o) const { return !(*this == o); }
+
+    constexpr float dot(Vec3 o) const { return x * o.x + y * o.y + z * o.z; }
+    constexpr Vec3 cross(Vec3 o) const {
+        return {y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x};
+    }
+    float length() const { return std::sqrt(dot(*this)); }
+    float distance(Vec3 o) const { return (*this - o).length(); }
+    /// Length 1, or zero if it was zero.
+    Vec3 normalized() const {
+        float l = length();
+        return l > 0 ? *this / l : Vec3{};
+    }
+
+    static constexpr Vec3 zero() { return {0, 0, 0}; }
+    static constexpr Vec3 one() { return {1, 1, 1}; }
+    /// Right, up, and backwards (forward is -z), as in Bevy.
+    static constexpr Vec3 unit_x() { return {1, 0, 0}; }
+    static constexpr Vec3 unit_y() { return {0, 1, 0}; }
+    static constexpr Vec3 unit_z() { return {0, 0, 1}; }
+};
+
+inline constexpr Vec3 operator*(float s, Vec3 v) { return v * s; }
+
+inline constexpr float radians(float degrees) { return degrees * 0.017453292519943295f; }
+inline constexpr float degrees(float radians) { return radians * 57.29577951308232f; }
+
+/// A rotation.
+struct Quat {
+    float x = 0, y = 0, z = 0, w = 1;
+
+    static constexpr Quat identity() { return {}; }
+    /// Turned around an axis of length 1.
+    static Quat from_axis_angle(Vec3 axis, float radians) {
+        float s = std::sin(radians / 2);
+        return {axis.x * s, axis.y * s, axis.z * s, std::cos(radians / 2)};
+    }
+    static Quat from_rotation_x(float radians) { return from_axis_angle(Vec3::unit_x(), radians); }
+    static Quat from_rotation_y(float radians) { return from_axis_angle(Vec3::unit_y(), radians); }
+    static Quat from_rotation_z(float radians) { return from_axis_angle(Vec3::unit_z(), radians); }
+
+    /// The opposite turn.
+    constexpr Quat inverse() const { return {-x, -y, -z, w}; }
+
+    /// This turn after `o`.
+    constexpr Quat operator*(Quat o) const {
+        return {
+            w * o.x + x * o.w + y * o.z - z * o.y,
+            w * o.y - x * o.z + y * o.w + z * o.x,
+            w * o.z + x * o.y - y * o.x + z * o.w,
+            w * o.w - x * o.x - y * o.y - z * o.z,
+        };
+    }
+    /// A point turned.
+    constexpr Vec3 operator*(Vec3 v) const {
+        Vec3 q{x, y, z};
+        Vec3 t = q.cross(v) * 2.0f;
+        return v + t * w + q.cross(t);
+    }
+};
+
+struct Transform {
+    Vec3 translation;
+    Quat rotation;
+    Vec3 scale = Vec3::one();
+
+    /// The way it faces (-z turned).
+    Vec3 forward() const { return rotation * -Vec3::unit_z(); }
+};
+
+/// A point or size across and down, such as where a widget is moved to
+/// (Unreal: FVector2D).
+struct Vec2 {
+    float x = 0, y = 0;
+
+    constexpr Vec2() = default;
+    constexpr Vec2(float x, float y) : x(x), y(y) {}
+    constexpr bool operator==(Vec2 o) const { return x == o.x && y == o.y; }
+    constexpr bool operator!=(Vec2 o) const { return !(*this == o); }
+};
+
+/// Four numbers, such as a screen effect's vector or colour setting (Unreal:
+/// FVector4, or FLinearColor for a material's vector parameter).
+struct Vec4 {
+    float x = 0, y = 0, z = 0, w = 0;
+
+    constexpr Vec4() = default;
+    constexpr Vec4(float x, float y, float z = 0.0f, float w = 0.0f) : x(x), y(y), z(z), w(w) {}
+    constexpr bool operator==(Vec4 o) const { return x == o.x && y == o.y && z == o.z && w == o.w; }
+    constexpr bool operator!=(Vec4 o) const { return !(*this == o); }
+};
+
+/// A size in whole pixels, such as a screen resolution (Unreal: FIntPoint).
+struct UVec2 {
+    uint32_t x = 0, y = 0;
+
+    constexpr UVec2() = default;
+    constexpr UVec2(uint32_t x, uint32_t y) : x(x), y(y) {}
+    constexpr bool operator==(UVec2 o) const { return x == o.x && y == o.y; }
+    constexpr bool operator!=(UVec2 o) const { return !(*this == o); }
+};
+
+/// A colour: red, green, blue and alpha, 0 to 1, as a colour picker shows them
+/// (sRGB). Unreal: FLinearColor (which is linear; this isn't).
+struct Colour {
+    float r = 1, g = 1, b = 1, a = 1;
+
+    constexpr Colour() = default;
+    constexpr Colour(float r, float g, float b, float a = 1.0f) : r(r), g(g), b(b), a(a) {}
+    constexpr bool operator==(Colour o) const { return r == o.r && g == o.g && b == o.b && a == o.a; }
+    constexpr bool operator!=(Colour o) const { return !(*this == o); }
+};
+
+// --- Objects -----------------------------------------------------------------
+
+/// An object in the level. False if there is none.
+class Entity {
+public:
+    constexpr Entity() = default;
+    constexpr explicit Entity(NosEntity bits) : bits_(bits) {}
+    constexpr explicit operator bool() const { return bits_ != 0; }
+    constexpr bool operator==(Entity o) const { return bits_ == o.bits_; }
+    constexpr bool operator!=(Entity o) const { return bits_ != o.bits_; }
+    constexpr NosEntity bits() const { return bits_; }
+
+private:
+    NosEntity bits_ = 0;
+};
+
+namespace detail {
+inline NosVec3 c(Vec3 v) { return {v.x, v.y, v.z}; }
+inline Vec3 cpp(NosVec3 v) { return {v.x, v.y, v.z}; }
+inline NosTransform c(const Transform& t) {
+    return {c(t.translation), {t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w}, c(t.scale)};
+}
+inline Transform cpp(const NosTransform& t) {
+    return {cpp(t.translation), {t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w}, cpp(t.scale)};
+}
+}  // namespace detail
+
+/// What physics.cast_ray hit. Unreal: FHitResult.
+struct Hit {
+    /// The level object hit, its root as in the Outliner. Its tags: tags.has.
+    Entity object;
+    /// Where the ray hit it.
+    Vec3 point;
+    /// The way the surface it hit faces, length 1.
+    Vec3 normal;
+    /// How far from the start of the ray.
+    float distance = 0;
+};
+
+/// Which timer: what timers.after and timers.every give, for timers.cancel.
+/// False if it names none. Unreal: FTimerHandle.
+class TimerHandle {
+public:
+    constexpr TimerHandle() = default;
+    constexpr explicit TimerHandle(uint64_t bits) : bits_(bits) {}
+    constexpr explicit operator bool() const { return bits_ != 0; }
+    constexpr bool operator==(TimerHandle o) const { return bits_ == o.bits_; }
+    constexpr bool operator!=(TimerHandle o) const { return bits_ != o.bits_; }
+    constexpr uint64_t bits() const { return bits_; }
+
+private:
+    uint64_t bits_ = 0;
+};
+
+/// A box lined up with the world's axes: transform.bounds_of.
+struct Bounds {
+    Vec3 center;
+    /// From the center to a side along each axis: half the size.
+    Vec3 half_size;
+};
+
+/// The shape of a collision volume.
+enum class VolumeShape : uint32_t {
+    Box = NOS_VOLUME_BOX,
+    Sphere = NOS_VOLUME_SPHERE,
+    Capsule = NOS_VOLUME_CAPSULE,
+};
+
+/// A space on an object that blocks nothing and tells its class what comes in
+/// and goes out (on_overlap_begin, on_overlap_end): physics.set_volume, or set in
+/// Details. One per object; it moves, turns and sizes with it. What its
+/// triggered_by filter lets in counts, never the object itself or Static walls
+/// and floors (as Unreal's static meshes, which don't generate overlaps), and
+/// only objects tagged only_tag if that's set.
+/// Unreal: UBoxComponent, USphereComponent, UCapsuleComponent.
+struct CollisionVolume {
+    VolumeShape shape = VolumeShape::Box;
+    /// A box's size from its middle to each side, metres (Unreal: Box Extent).
+    Vec3 half_size{1.0f, 1.0f, 1.0f};
+    /// A sphere's or capsule's.
+    float radius = 0.5f;
+    /// A capsule's, standing up: from its middle to the top, rounded end included.
+    float half_height = 1.0f;
+    /// Where its middle is, from the object's position in its own directions.
+    Vec3 offset;
+    /// The trigger filter saying which kinds of object count: "Anything",
+    /// "Only Characters" or one of the game's (Project Settings > Collision);
+    /// a name there's none of counts as Anything. Unreal: the component's
+    /// collision preset, SetCollisionProfileName.
+    std::string triggered_by = "Anything";
+    /// Only objects with this tag (or one under it) count; empty for any.
+    std::string only_tag;
+
+    /// Unreal: SetBoxExtent.
+    static CollisionVolume cuboid(Vec3 half_size) {
+        CollisionVolume v;
+        v.half_size = half_size;
+        return v;
+    }
+    /// Unreal: SetSphereRadius.
+    static CollisionVolume sphere(float radius) {
+        CollisionVolume v;
+        v.shape = VolumeShape::Sphere;
+        v.radius = radius;
+        return v;
+    }
+    /// Unreal: SetCapsuleSize(Radius, HalfHeight).
+    static CollisionVolume capsule(float radius, float half_height) {
+        CollisionVolume v;
+        v.shape = VolumeShape::Capsule;
+        v.radius = radius;
+        v.half_height = half_height;
+        return v;
+    }
+    /// The same with its middle `where` from the object. Unreal: SetRelativeLocation.
+    CollisionVolume at(Vec3 where) const {
+        CollisionVolume v = *this;
+        v.offset = where;
+        return v;
+    }
+};
+
+/// The shape a sound is at full volume in. Unreal: the attenuation shape.
+enum class SoundShape : uint32_t {
+    /// Within `radius` metres. Unreal: Sphere.
+    Sphere = NOS_SOUND_SPHERE,
+    /// In a box of `size`, for example a whole room; it turns with what it's on. Unreal: Box.
+    Box = NOS_SOUND_BOX,
+};
+
+/// How the volume drops from the shape's edge to the end of the falloff.
+/// Unreal: EAttenuationDistanceModel.
+enum class FalloffCurve : uint32_t {
+    /// Evenly. Unreal: Linear.
+    Linear = NOS_FALLOFF_LINEAR,
+    /// Fast at first, then slowly; right for most things. Unreal: Natural Sound.
+    Natural = NOS_FALLOFF_NATURAL,
+    /// Very fast at first: small sounds only clear up close. Unreal: Logarithmic.
+    Steep = NOS_FALLOFF_STEEP,
+};
+
+/// How far a sound carries. Unreal: FSoundAttenuationSettings.
+struct Attenuation {
+    SoundShape shape = SoundShape::Sphere;
+    /// A sphere's, metres.
+    float radius = 1.0f;
+    /// A box's size, metres.
+    Vec3 size{1.0f, 1.0f, 1.0f};
+    /// Metres from the shape's edge to silence. Unreal: FalloffDistance.
+    float falloff = 12.0f;
+    FalloffCurve curve = FalloffCurve::Natural;
+    /// How much gets through walls and closed doors: 0 nothing, 1 all of it.
+    float through_walls = 0.35f;
+
+    /// Full volume within `radius` metres.
+    static Attenuation sphere(float radius) {
+        Attenuation a;
+        a.radius = radius;
+        return a;
+    }
+    /// Full volume in a box of `size` metres.
+    static Attenuation box(Vec3 size) {
+        Attenuation a;
+        a.shape = SoundShape::Box;
+        a.size = size;
+        return a;
+    }
+};
+
+/// A sound and how it plays, for sound.play_with. Unreal: the settings
+/// SpawnSoundAtLocation takes (VolumeMultiplier, PitchMultiplier,
+/// AttenuationSettings), a sound's Sound Class.
+struct SoundSource {
+    /// A file of assets/, or a folder: then a random one from it each time.
+    std::string sound;
+    /// 1 is as recorded.
+    float volume = 1.0f;
+    /// Also the speed.
+    float pitch = 1.0f;
+    /// Random difference each time: 0.1 is up to 10% more or less.
+    float vary_volume = 0.0f;
+    float vary_pitch = 0.0f;
+    bool looping = false;
+    /// Silence between repeats if it loops: random between these, in seconds.
+    float pause[2] = {0.0f, 0.0f};
+    /// Seconds to fade in and out.
+    float fade = 0.0f;
+    /// The sound group it plays in, by its name (Project Settings > Sound);
+    /// empty for the project's default group. Unreal: a Sound Class.
+    std::string group;
+    /// None is equally loud everywhere: music, wind outside.
+    std::optional<Attenuation> attenuation = Attenuation();
+
+    /// Once, with a little variation.
+    static SoundSource once(const std::string& sound) {
+        SoundSource s;
+        s.sound = sound;
+        s.vary_volume = 0.1f;
+        s.vary_pitch = 0.05f;
+        return s;
+    }
+    /// All the time, fading in and out.
+    static SoundSource ambient(const std::string& sound) {
+        SoundSource s;
+        s.sound = sound;
+        s.looping = true;
+        s.fade = 0.5f;
+        return s;
+    }
+};
+
+/// Where a sound comes from, for sound.play_with.
+class SoundPlace {
+public:
+    /// Nowhere in particular: music, a voice in your head. Unreal: SpawnSound2D.
+    static SoundPlace everywhere() { return SoundPlace(NOS_SOUND_EVERYWHERE, Vec3(), Entity()); }
+    /// A point in the level. Unreal: SpawnSoundAtLocation.
+    static SoundPlace at(Vec3 place) { return SoundPlace(NOS_SOUND_AT, place, Entity()); }
+    /// Following an object. Unreal: SpawnSoundAttached.
+    static SoundPlace on(Entity object) { return SoundPlace(NOS_SOUND_ON, Vec3(), object); }
+
+private:
+    friend class SoundGroup;
+    NosSoundPlace c() const { return {kind_, {at_.x, at_.y, at_.z}, on_.bits()}; }
+    SoundPlace(uint32_t kind, Vec3 at, Entity on) : kind_(kind), at_(at), on_(on) {}
+    uint32_t kind_;
+    Vec3 at_;
+    Entity on_;
+};
+
+/// The class an object of world.spawn gets, and its fields that differ from
+/// the class's defaults. Unreal: the class SpawnActor takes, and the
+/// properties set between SpawnActorDeferred and FinishSpawning.
+struct ActorData {
+    /// As the class is listed in NOS_GAME_CLASSES ("Door").
+    std::string class_name;
+    /// Each field's value written as in code.
+    std::vector<std::pair<std::string, std::string>> fields;
+
+    explicit ActorData(std::string class_name) : class_name(std::move(class_name)) {}
+    /// Sets a field from its value written as in code: "2.5", "true",
+    /// "\"text\"", another object by its name in quotes ("\"Bedroom Door\"").
+    ActorData& set(const std::string& field, const std::string& value) {
+        fields.emplace_back(field, value);
+        return *this;
+    }
+};
+
+/// An object for world.spawn: an empty one (something to attach to, or a
+/// class's object). Models, lights and the rest come from prefabs.
+/// Unreal: what SpawnActor takes (a class, a transform, FActorSpawnParameters' Name).
+struct LevelObjectData {
+    /// Its name in the Scene; world.find finds it by it.
+    std::string name;
+    Transform transform;
+    /// What game code finds it by: tags.has, world.all_with_tag.
+    std::vector<std::string> tags;
+    /// Its class, if it has one.
+    std::optional<ActorData> actor;
+
+    explicit LevelObjectData(std::string name, Transform transform = {})
+        : name(std::move(name)), transform(transform) {}
+    /// With a class. Unreal: SpawnActor's class.
+    LevelObjectData& with_actor(ActorData data) {
+        actor = std::move(data);
+        return *this;
+    }
+};
+
+/// What nav.move_to gives back. Unreal: EPathFollowingRequestResult.
+enum class MoveResult : uint32_t {
+    /// It can't go: it isn't a character, or the goal isn't there.
+    Failed = NOS_MOVE_FAILED,
+    /// Already there; on_move_done(Arrived) still comes.
+    AtGoal = NOS_MOVE_AT_GOAL,
+    /// On its way; on_move_done says how it ended.
+    Done = NOS_MOVE_DONE,
+};
+
+/// How a move ended, for on_move_done. Unreal: EPathFollowingResult.
+enum class MoveEnd : uint32_t {
+    /// Within the distance asked for.
+    Arrived = NOS_MOVE_ARRIVED,
+    /// Something in the way: it moved less than 10 cm in a second.
+    Blocked = NOS_MOVE_BLOCKED,
+    /// nav.stop(), or the object it went to was removed.
+    Stopped = NOS_MOVE_STOPPED,
+};
+
+/// Who gets the player's mouse and keys: input.set_mode. Unreal: the input
+/// modes given to SetInputMode.
+enum class InputMode : uint32_t {
+    /// The mouse turns the view and the keys are the game's; Esc frees the
+    /// mouse, a click takes it back. Play starts in it. Unreal: FInputModeGameOnly.
+    Game = NOS_INPUT_MODE_GAME,
+    /// The mouse works widgets, the keys are still the game's. Unreal: FInputModeGameAndUI.
+    GameAndWidgets = NOS_INPUT_MODE_GAME_AND_WIDGETS,
+    /// The mouse works widgets and the game reads no keys: a menu. Unreal: FInputModeUIOnly.
+    Widgets = NOS_INPUT_MODE_WIDGETS,
+};
+
+/// What widgets.add makes.
+enum class WidgetType : uint32_t {
+    /// Children placed freely, each by its anchor and position. Unreal: UCanvasPanel.
+    Canvas = NOS_WIDGET_CANVAS,
+    /// Children side by side. Unreal: UHorizontalBox.
+    Row = NOS_WIDGET_ROW,
+    /// Children one under the other. Unreal: UVerticalBox.
+    Column = NOS_WIDGET_COLUMN,
+    /// Children on top of each other, the last on top. Unreal: UOverlay.
+    Overlay = NOS_WIDGET_OVERLAY,
+    /// Children in rows of widgets.set_columns cells. Unreal: UUniformGridPanel.
+    Grid = NOS_WIDGET_GRID,
+    /// A column the mouse wheel scrolls when it doesn't fit. Unreal: UScrollBox.
+    ScrollBox = NOS_WIDGET_SCROLL_BOX,
+    /// Writing. Unreal: UTextBlock.
+    Text = NOS_WIDGET_TEXT,
+    /// A picture from assets/, or a plain block of its colour. Unreal: UImage.
+    Image = NOS_WIDGET_IMAGE,
+    /// A background behind what it holds. Unreal: UBorder.
+    Box = NOS_WIDGET_BOX,
+    /// Clicked with the mouse; holds what it shows. Unreal: UButton.
+    Button = NOS_WIDGET_BUTTON,
+    /// A bar filled from the left. Unreal: UProgressBar.
+    ProgressBar = NOS_WIDGET_PROGRESS_BAR,
+    /// Empty room of its size. Unreal: USpacer.
+    Spacer = NOS_WIDGET_SPACER,
+    /// A box ticked and unticked by clicking it. Unreal: UCheckBox.
+    CheckBox = NOS_WIDGET_CHECK_BOX,
+    /// A value chosen by dragging a handle along a bar. Unreal: USlider.
+    Slider = NOS_WIDGET_SLIDER,
+    /// One line of writing typed in after clicking it. Unreal: UEditableTextBox.
+    TextBox = NOS_WIDGET_TEXT_BOX,
+};
+
+/// How the player was done with a text box, for on_text_committed. Unreal: ETextCommit.
+enum class TextCommit : uint32_t {
+    /// Enter pressed in it (OnEnter).
+    Enter = NOS_TEXT_COMMIT_ENTER,
+    /// The mouse or pointer pressed somewhere else (OnUserMovedFocus).
+    FocusLost = NOS_TEXT_COMMIT_FOCUS_LOST,
+    /// Escape pressed in it; what's typed stays (OnCleared).
+    Escape = NOS_TEXT_COMMIT_ESCAPE,
+};
+
+/// How a fade or move speeds up and slows down. Unreal: EEasingFunc.
+enum class Ease : uint32_t {
+    Linear = NOS_EASE_LINEAR,
+    /// Starts slowly.
+    In = NOS_EASE_IN,
+    /// Ends slowly.
+    Out = NOS_EASE_OUT,
+    /// Starts and ends slowly.
+    InOut = NOS_EASE_IN_OUT,
+};
+
+/// The point of a canvas an element is placed from; the element's own matching
+/// point goes there. Unreal: the canvas slot's anchor presets.
+enum class Anchor : uint32_t {
+    TopLeft = NOS_ANCHOR_TOP_LEFT,
+    Top = NOS_ANCHOR_TOP,
+    TopRight = NOS_ANCHOR_TOP_RIGHT,
+    Left = NOS_ANCHOR_LEFT,
+    Centre = NOS_ANCHOR_CENTRE,
+    Right = NOS_ANCHOR_RIGHT,
+    BottomLeft = NOS_ANCHOR_BOTTOM_LEFT,
+    Bottom = NOS_ANCHOR_BOTTOM,
+    BottomRight = NOS_ANCHOR_BOTTOM_RIGHT,
+    /// Covers the whole canvas.
+    Stretch = NOS_ANCHOR_STRETCH,
+};
+
+/// Where along a side, for widgets.set_alignment. Unreal: EHorizontalAlignment,
+/// EVerticalAlignment.
+enum class Align : uint32_t {
+    Start = NOS_ALIGN_START,
+    Centre = NOS_ALIGN_CENTRE,
+    End = NOS_ALIGN_END,
+    /// The whole side.
+    Fill = NOS_ALIGN_FILL,
+};
+
+/// How surfaces are drawn (Unreal: view modes).
+enum class DrawMode : uint32_t {
+    Lit = 0,
+    Unlit = 1,
+    Wireframe = 2,
+    LitWireframe = 3,
+    LightingOnly = 4,
+    LightComplexity = 5,
+    Collision = 6,
+    VertexColors = 7,
+    BakedLighting = 8,
+};
+
+/// How the game's window covers the screen: settings.set_window_mode. Unreal: EWindowMode.
+enum class WindowMode : uint32_t {
+    /// A window with a frame, settings.screen_resolution() big. Unreal: Windowed.
+    Windowed = NOS_WINDOWED,
+    /// No frame, over the whole monitor at its own resolution. Unreal: WindowedFullscreen.
+    Borderless = NOS_BORDERLESS,
+    /// The monitor switched to settings.screen_resolution(). Unreal: Fullscreen.
+    Fullscreen = NOS_FULLSCREEN,
+};
+
+/// What screen.set_show_flag turns on and off (Unreal: show flags).
+enum class ShowFlag : uint32_t {
+    Fog = 0,
+    Sky = 1,
+    Particles = 2,
+};
+
+// --- The engine, grouped by system (rule 16) -----------------------------------
+
+class Actor;
+
+namespace detail {
+
+template <class T>
+struct Class;
+
+/// The engine call in progress, while one of the actor's events runs; empty
+/// otherwise.
+struct Link {
+    const NosApi* api_ = nullptr;
+    void* inner = nullptr;
+
+    const NosApi& api() const {
+        if (!api_) {
+            throw std::logic_error(
+                "engine functions only work inside an actor's events (on_begin, on_tick, on_event, on_end)");
+        }
+        return *api_;
+    }
+};
+
+/// What every group of engine functions shares: its actor's link to the engine.
+class Group {
+public:
+    explicit Group(const Link& link) : link_(link) {}
+    Group(const Group&) = delete;
+    Group& operator=(const Group&) = delete;
+
+protected:
+    const NosApi& api() const { return link_.api(); }
+    void* ctx() const { return link_.inner; }
+    Entity self() const { return Entity(api().self_entity(ctx())); }
+
+private:
+    const Link& link_;
+};
+
+inline std::vector<NosEntity> bits_of(const std::vector<Entity>& list) {
+    std::vector<NosEntity> bits;
+    for (Entity e : list) bits.push_back(e.bits());
+    return bits;
+}
+
+/// Asks the engine how many there are, then for all of them.
+template <class F>
+std::vector<Entity> entities(F&& ask) {
+    std::vector<NosEntity> found(ask(nullptr, 0));
+    found.resize(ask(found.data(), static_cast<uint32_t>(found.size())));
+    return std::vector<Entity>(found.begin(), found.end());
+}
+
+inline Hit hit(const NosHit& h) { return {Entity(h.object), cpp(h.point), cpp(h.normal), h.distance}; }
+
+}  // namespace detail
+
+/// `input`: keys, by the name printed on them: "E", "1", "Space", "Shift",
+/// "F1", "Up"; input actions and mapping contexts. Unreal: APlayerController's
+/// input functions, Enhanced Input.
+class InputGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// True every frame while the key is held. Unreal: IsInputKeyDown.
+    bool is_down(const std::string& key) const { return api().input_is_down(ctx(), key.c_str()); }
+    /// True only in the frame it went down. Unreal: WasInputKeyJustPressed.
+    bool just_pressed(const std::string& key) const { return api().input_just_pressed(ctx(), key.c_str()); }
+    /// Who gets the mouse and keys; held keys count as up until pressed again.
+    /// The mouse follows next frame; back to Game when play stops. Unreal:
+    /// APlayerController::SetInputMode.
+    void set_mode(InputMode mode) { api().input_set_mode(ctx(), static_cast<uint32_t>(mode)); }
+    InputMode mode() const { return static_cast<InputMode>(api().input_mode(ctx())); }
+    /// Whether the cursor shows while the mouse is free for widgets (off as play
+    /// starts). Unreal: APlayerController::bShowMouseCursor.
+    void set_mouse_cursor_visible(bool visible) { api().input_set_mouse_cursor_visible(ctx(), visible); }
+    /// Unreal: ShouldShowMouseCursor.
+    bool is_mouse_cursor_visible() const { return api().input_is_mouse_cursor_visible(ctx()); }
+    /// Every key and mouse button held now counts as up until it's let go of and
+    /// pressed again. Done by itself when the mode changes and typing ends.
+    /// Unreal: APlayerController::FlushPressedKeys.
+    void release_held_keys() { api().input_release_held_keys(ctx()); }
+
+    // Input actions and mapping contexts (Unreal: Enhanced Input). The game
+    // names what the player can do and binds keys to it; it reads the action,
+    // so the keys can change while playing. Made while playing, forgotten on Stop.
+
+    /// Binds `key` (a key's name, or "MouseLeft", "MouseRight", "MouseMiddle") to
+    /// `action` in the mapping context `context`: while held, the action's value
+    /// gets `value` added ({1, 0, 0} for a button). Bound again, the value
+    /// changes. False for a key it doesn't know. Unreal:
+    /// UInputMappingContext::MapKey, with Negate / Swizzle / Scalar modifiers.
+    bool bind_key(const std::string& context, const std::string& action, const std::string& key,
+                  Vec3 value = Vec3(1.0f, 0.0f, 0.0f)) {
+        return api().input_bind_key(ctx(), context.c_str(), action.c_str(), key.c_str(), detail::c(value));
+    }
+    /// False if it wasn't bound. Unreal: UInputMappingContext::UnmapKey.
+    bool unbind_key(const std::string& context, const std::string& action, const std::string& key) {
+        return api().input_unbind_key(ctx(), context.c_str(), action.c_str(), key.c_str());
+    }
+    /// Unreal: UInputMappingContext::UnmapAllKeysFromAction.
+    void unbind_action(const std::string& context, const std::string& action) {
+        api().input_unbind_action(ctx(), context.c_str(), action.c_str());
+    }
+    /// Turns the context on: a key bound in it isn't a lower priority one's.
+    /// With ignore_held_keys (the default, as Unreal's), a key held now counts
+    /// in it once it's let go of and pressed again. Unreal:
+    /// UEnhancedInputLocalPlayerSubsystem::AddMappingContext,
+    /// bIgnoreAllPressedKeysUntilRelease.
+    void add_context(const std::string& context, int32_t priority = 0, bool ignore_held_keys = true) {
+        api().input_add_context(ctx(), context.c_str(), priority, ignore_held_keys);
+    }
+    /// Off; its bindings stay. Unreal: RemoveMappingContext.
+    void remove_context(const std::string& context) { api().input_remove_context(ctx(), context.c_str()); }
+    /// Unreal: HasMappingContext.
+    bool has_context(const std::string& context) const { return api().input_has_context(ctx(), context.c_str()); }
+    /// The values of its held keys added up. Unreal: GetActionValue.
+    Vec3 action_value(const std::string& action) const {
+        NosVec3 value{0.0f, 0.0f, 0.0f};
+        api().input_action_value(ctx(), action.c_str(), &value);
+        return detail::cpp(value);
+    }
+    /// Every frame a key of it is held. Unreal: ETriggerEvent::Triggered.
+    bool is_action_down(const std::string& action) const { return api().input_is_action_down(ctx(), action.c_str()); }
+    /// The frame it went down. Unreal: ETriggerEvent::Started.
+    bool action_started(const std::string& action) const { return api().input_action_started(ctx(), action.c_str()); }
+    /// The frame it went up. Unreal: ETriggerEvent::Completed.
+    bool action_completed(const std::string& action) const { return api().input_action_completed(ctx(), action.c_str()); }
+    /// The names of the keys bound to it in the contexts that are on, highest
+    /// priority first. Unreal: QueryKeysMappedToAction.
+    std::vector<std::string> keys_for_action(const std::string& action) const {
+        std::vector<std::string> keys;
+        for (uint32_t i = 0, n = api().input_key_count_for_action(ctx(), action.c_str()); i < n; ++i) {
+            std::string key(16, '\0');
+            uint32_t length = api().input_key_for_action(ctx(), action.c_str(), i, key.data(), static_cast<uint32_t>(key.size()));
+            if (length >= key.size()) {
+                key.assign(length + 1, '\0');
+                api().input_key_for_action(ctx(), action.c_str(), i, key.data(), static_cast<uint32_t>(key.size()));
+            }
+            key.resize(length);
+            keys.push_back(key);
+        }
+        return keys;
+    }
+    /// What the key gives the action in the context while held (the value it
+    /// was bound with); none if it isn't bound there. To rebind one of an
+    /// action's keys keeping its value. Unreal: the key mapping's modifiers
+    /// (UInputMappingContext::GetMappings).
+    std::optional<Vec3> binding_value(const std::string& context, const std::string& action, const std::string& key) const {
+        NosVec3 value{0.0f, 0.0f, 0.0f};
+        if (!api().input_binding_value(ctx(), context.c_str(), action.c_str(), key.c_str(), &value)) return std::nullopt;
+        return detail::cpp(value);
+    }
+    /// Takes the mouse for the game (hidden, its movement the mouse axes) or
+    /// frees it (the cursor shows, the keys stay the game's), at once. Only in
+    /// InputMode::Game; the engine frees it for no key itself. Unreal:
+    /// FViewport::CaptureMouse.
+    void set_mouse_captured(bool captured) { api().input_set_mouse_captured(ctx(), captured); }
+    /// Unreal: FViewport::HasMouseCapture.
+    bool is_mouse_captured() const { return api().input_is_mouse_captured(ctx()); }
+    /// The names of the keys and mouse buttons that went down this frame, keys
+    /// first; also in InputMode::Widgets, for a menu (none while a text box has
+    /// the keys). Unreal: a focused widget's NativeOnKeyDown, BindKey(EKeys::AnyKey).
+    std::vector<std::string> keys_just_pressed() const {
+        std::vector<std::string> keys;
+        for (uint32_t i = 0, n = api().input_key_count_just_pressed(ctx()); i < n; ++i) {
+            std::string key(16, '\0');
+            uint32_t length = api().input_key_just_pressed(ctx(), i, key.data(), static_cast<uint32_t>(key.size()));
+            if (length >= key.size()) {
+                key.assign(length + 1, '\0');
+                api().input_key_just_pressed(ctx(), i, key.data(), static_cast<uint32_t>(key.size()));
+            }
+            key.resize(length);
+            keys.push_back(key);
+        }
+        return keys;
+    }
+};
+
+/// `events`: calling other actors' on_event.
+class EventsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Calls `on_event` of another actor next frame, with this one as `from`.
+    void send(Entity to, const std::string& name) { api().events_send(ctx(), to.bits(), name.c_str()); }
+};
+
+/// `sound`: playing sounds. Unreal: UGameplayStatics' sound functions, UAudioComponent.
+class SoundGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Plays a sound file or folder once, at this actor; gives the voice.
+    /// Nothing if empty. Unreal: SpawnSoundAttached.
+    Entity play(const std::string& sound) { return Entity(api().sound_play(ctx(), sound.c_str())); }
+    /// Starts a sound placed in the level. Unreal: UAudioComponent::Play.
+    void start(Entity object) { api().sound_start(ctx(), object.bits()); }
+    /// Fades out a voice, or everything that comes from an object. Unreal: FadeOut.
+    void fade_out(Entity what, float seconds) { api().sound_fade_out(ctx(), what.bits(), seconds); }
+    /// Plays a sound with your own settings, anywhere; gives the voice, for
+    /// fade_out. Nothing if it's empty, or `place` is on an object that's gone
+    /// (or removed until play stops).
+    /// Unreal: SpawnSoundAtLocation (SpawnSound2D, SpawnSoundAttached) with
+    /// its volume, pitch and attenuation.
+    Entity play_with(const SoundSource& sound, SoundPlace place) {
+        NosSoundSource s{};
+        s.sound = sound.sound.c_str();
+        s.volume = sound.volume;
+        s.pitch = sound.pitch;
+        s.vary_volume = sound.vary_volume;
+        s.vary_pitch = sound.vary_pitch;
+        s.looping = sound.looping;
+        s.pause_min = sound.pause[0];
+        s.pause_max = sound.pause[1];
+        s.fade = sound.fade;
+        s.group = sound.group.c_str();
+        s.has_attenuation = sound.attenuation.has_value();
+        if (const Attenuation* a = sound.attenuation ? &*sound.attenuation : nullptr) {
+            s.attenuation = {static_cast<uint32_t>(a->shape), a->radius, detail::c(a->size), a->falloff,
+                             static_cast<uint32_t>(a->curve), a->through_walls};
+        }
+        return Entity(api().sound_play_with(ctx(), &s, place.c()));
+    }
+};
+
+/// `widgets`: the interface, made from code element by element over the
+/// player's view, on panels in the level and over placed cameras' pictures.
+/// Sizes are in design pixels, of a 480-line picture (on a panel, its own
+/// pixels). Unreal: CreateWidget, widget components, building
+/// UMG widgets in C++.
+class WidgetsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// A new, empty root over the player's view, in front of those with a lower
+    /// z_order; until remove or play stops. Unreal: CreateWidget + AddToViewport.
+    Entity create_on_screen(int z_order = 0) { return Entity(api().widgets_create_on_screen(ctx(), z_order)); }
+    /// A new, empty root on a Panel placed in the level (its object), filling
+    /// its picture; sizes in it are the panel's own pixels. Goes with the panel,
+    /// remove or Stop; false if `panel` isn't a Panel. Unreal:
+    /// UWidgetComponent::SetWidget, World space.
+    Entity create_on_panel(Entity panel) { return Entity(api().widgets_create_on_panel(ctx(), panel.bits())); }
+    /// A new, empty root over a placed Security Camera's picture (its object),
+    /// on every TV tuned to it; false if `camera` isn't one. Unreal: a widget
+    /// drawn into a scene capture's render target.
+    Entity create_on_camera(Entity camera) { return Entity(api().widgets_create_on_camera(ctx(), camera.bits())); }
+    /// Points the pointer for panels along the line from `start` to `end`, for
+    /// this frame (call it each tick); the Panel it's on. Something solid in
+    /// front hides a panel; this actor and `ignore` are left out. Unreal:
+    /// UWidgetInteractionComponent's trace, GetHoveredWidgetComponent.
+    Entity aim_pointer(Vec3 start, Vec3 end, const std::vector<Entity>& ignore = {}) {
+        std::vector<NosEntity> left_out = detail::bits_of(ignore);
+        return Entity(api().widgets_aim_pointer(ctx(), detail::c(start), detail::c(end), left_out.data(),
+                                                static_cast<uint32_t>(left_out.size())));
+    }
+    /// The panel pointer's button down, like the mouse's left button. Unreal:
+    /// UWidgetInteractionComponent::PressPointerKey(EKeys::LeftMouseButton).
+    void press_pointer() { api().widgets_press_pointer(ctx()); }
+    /// And up: a button pressed and still pointed at is clicked. Unreal: ReleasePointerKey.
+    void release_pointer() { api().widgets_release_pointer(ctx()); }
+    /// A new element in `parent`, after those already there; false if `parent`
+    /// can't hold one. Unreal: ConstructWidget + AddChild.
+    Entity add(Entity parent, WidgetType type, const std::string& name) {
+        return Entity(api().widgets_add(ctx(), parent.bits(), static_cast<uint32_t>(type), name.c_str()));
+    }
+    /// Takes it away with everything in it. Unreal: RemoveFromParent.
+    void remove(Entity element) {
+        api().widgets_remove(ctx(), element.bits());
+        // Its functions go with it. (Those inside it are never called again
+        // either: a handle isn't given out twice.)
+        clicks_.erase(element.bits());
+        checks_.erase(element.bits());
+        values_.erase(element.bits());
+        texts_.erase(element.bits());
+        commits_.erase(element.bits());
+    }
+    /// `under` itself or the first element in it called `name`. Unreal: GetWidgetFromName.
+    Entity find(Entity under, const std::string& name) const {
+        return Entity(api().widgets_find(ctx(), under.bits(), name.c_str()));
+    }
+    /// Unreal: UTextBlock::SetText.
+    void set_text(Entity element, const std::string& text) {
+        api().widgets_set_text(ctx(), element.bits(), text.c_str());
+    }
+    /// Hidden, it keeps its room. Unreal: SetVisibility.
+    void set_visible(Entity element, bool visible) { api().widgets_set_visible(ctx(), element.bits(), visible); }
+    /// A text's colour, an image's tint, a box's background, a bar's fill, a
+    /// button's colour. Unreal: SetColorAndOpacity, SetBrushColor...
+    void set_colour(Entity element, Colour colour) {
+        api().widgets_set_colour(ctx(), element.bits(), {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// A file in assets/, or "" for a plain block. Unreal: UImage::SetBrushFromTexture.
+    void set_image(Entity element, const std::string& image) {
+        api().widgets_set_image(ctx(), element.bits(), image.c_str());
+    }
+    /// 0 to 1. Unreal: UProgressBar::SetPercent.
+    void set_progress(Entity element, float value) { api().widgets_set_progress(ctx(), element.bits(), value); }
+    /// In a canvas. Unreal: UCanvasPanelSlot::SetAnchors + SetAlignment.
+    void set_anchor(Entity element, Anchor anchor) {
+        api().widgets_set_anchor(ctx(), element.bits(), static_cast<uint32_t>(anchor));
+    }
+    /// From its anchor, x right and y down. Unreal: UCanvasPanelSlot::SetPosition.
+    void set_position(Entity element, float x, float y) { api().widgets_set_position(ctx(), element.bits(), x, y); }
+    /// 0 for as big as what it holds. Unreal: UCanvasPanelSlot::SetSize, SetAutoSize.
+    void set_size(Entity element, float width, float height) {
+        api().widgets_set_size(ctx(), element.bits(), width, height);
+    }
+    /// In a row, column, overlay, grid, box or button. Unreal: a slot's
+    /// SetHorizontalAlignment, SetVerticalAlignment.
+    void set_alignment(Entity element, Align across, Align down) {
+        api().widgets_set_alignment(ctx(), element.bits(), static_cast<uint32_t>(across), static_cast<uint32_t>(down));
+    }
+    /// Room inside its edges. Unreal: UBorder::SetPadding.
+    void set_padding(Entity element, float left, float top, float right, float bottom) {
+        api().widgets_set_padding(ctx(), element.bits(), left, top, right, bottom);
+    }
+    /// Room between the elements of a row, column, scroll box or grid.
+    void set_gap(Entity element, float across, float down) { api().widgets_set_gap(ctx(), element.bits(), across, down); }
+    /// Cells in a grid's rows. Unreal: UUniformGridPanel's rows and columns.
+    void set_columns(Entity element, uint32_t columns) { api().widgets_set_columns(ctx(), element.bits(), columns); }
+    /// A font file in assets/ ("" for the engine's own) and its size (0 keeps
+    /// it). Unreal: UTextBlock::SetFont.
+    void set_font(Entity element, const std::string& font, float size = 0.0f) {
+        api().widgets_set_font(ctx(), element.bits(), font.c_str(), size);
+    }
+    /// A copy behind it, moved by x, y; alpha 0 takes it away. Unreal:
+    /// SetShadowOffset + SetShadowColorAndOpacity.
+    void set_shadow(Entity element, float x, float y, Colour colour = {0.0f, 0.0f, 0.0f, 0.8f}) {
+        api().widgets_set_shadow(ctx(), element.bits(), x, y, {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// Calls `function` each time `button` is clicked, until it or this actor
+    /// goes; another replaces it, an empty one ({}) stops it. Unreal:
+    /// UButton::OnClicked.AddDynamic (Clear with an empty one).
+    void on_clicked(Entity button, std::function<void()> function) {
+        if (!function) {
+            clicks_.erase(button.bits());
+            return;
+        }
+        if (api().widgets_on_clicked(ctx(), button.bits())) clicks_[button.bits()] = std::move(function);
+    }
+
+    /// Calls `function` with whether it's ticked each time the player ticks or
+    /// unticks `check_box` (not when code sets it); an empty one stops it.
+    /// Unreal: UCheckBox::OnCheckStateChanged.AddDynamic.
+    void on_check_changed(Entity check_box, std::function<void(bool)> function) {
+        listen(check_box, NOS_CHANGED_CHECKED, checks_, std::move(function));
+    }
+    /// Calls `function` with the value each time the player moves `slider`.
+    /// Unreal: USlider::OnValueChanged.AddDynamic.
+    void on_value_changed(Entity slider, std::function<void(float)> function) {
+        listen(slider, NOS_CHANGED_VALUE, values_, std::move(function));
+    }
+    /// Calls `function` with the writing each time the player types in or rubs
+    /// out a letter of `text_box`. Unreal: UEditableTextBox::OnTextChanged.AddDynamic.
+    void on_text_changed(Entity text_box, std::function<void(const std::string&)> function) {
+        listen(text_box, NOS_CHANGED_TEXT, texts_, std::move(function));
+    }
+    /// Calls `function` with the writing and how when the player is done with
+    /// `text_box`: Enter, clicked off, or Escape (which keeps what's typed).
+    /// Unreal: UEditableTextBox::OnTextCommitted.AddDynamic (ETextCommit).
+    void on_text_committed(Entity text_box, std::function<void(const std::string&, TextCommit)> function) {
+        listen(text_box, NOS_COMMITTED_TEXT, commits_, std::move(function));
+    }
+
+    /// What a text or text box says (what the player typed); empty for
+    /// anything else. Unreal: UTextBlock::GetText, UEditableTextBox::GetText.
+    std::string text(Entity element) const {
+        std::string words(64, '\0');
+        uint32_t length = api().widgets_text(ctx(), element.bits(), words.data(), static_cast<uint32_t>(words.size()));
+        if (length >= words.size()) {
+            words.assign(length + 1, '\0');
+            api().widgets_text(ctx(), element.bits(), words.data(), static_cast<uint32_t>(words.size()));
+        }
+        words.resize(length);
+        return words;
+    }
+    /// Ticks or unticks a check box, without calling on_check_changed.
+    /// Unreal: UCheckBox::SetIsChecked.
+    void set_checked(Entity check_box, bool checked) { api().widgets_set_checked(ctx(), check_box.bits(), checked); }
+    /// Unreal: UCheckBox::IsChecked.
+    bool is_checked(Entity check_box) const { return api().widgets_is_checked(ctx(), check_box.bits()); }
+    /// Whether the mouse is over the element now (its box, shown, on its
+    /// widget's picture; any element, also where another covers it). Unreal:
+    /// UWidget::IsHovered.
+    bool is_hovered(Entity element) const { return api().widgets_is_hovered(ctx(), element.bits()); }
+    /// A slider's value, kept in its range and on a step, without calling
+    /// on_value_changed. Unreal: USlider::SetValue.
+    void set_value(Entity slider, float value) { api().widgets_set_value(ctx(), slider.bits(), value); }
+    /// A slider's value or how full a bar is. Unreal: USlider::GetValue, UProgressBar::GetPercent.
+    float value(Entity element) const { return api().widgets_value(ctx(), element.bits()); }
+    /// A slider's smallest and largest value and its step (0 for any). Unreal:
+    /// USlider::SetMinValue, SetMaxValue, SetStepSize.
+    void set_range(Entity slider, float min, float max, float step = 0.0f) {
+        api().widgets_set_range(ctx(), slider.bits(), min, max, step);
+    }
+    /// Shown dimmed in a text box while it's empty. Unreal: UEditableTextBox::SetHintText.
+    void set_hint(Entity text_box, const std::string& hint) {
+        api().widgets_set_hint(ctx(), text_box.bits(), hint.c_str());
+    }
+    /// The most letters the player can type (and set_text puts in); what's in
+    /// it is cut to it. 0 for no limit. Unreal has none.
+    void set_max_length(Entity text_box, uint32_t letters) {
+        api().widgets_set_max_length(ctx(), text_box.bits(), letters);
+    }
+
+    /// An edge round a text's letters, `size` design pixels thick; 0 or alpha 0
+    /// takes it away. Unreal: FSlateFontInfo::OutlineSettings, with SetFont.
+    void set_outline(Entity text, float size = 1.0f, Colour colour = {0.0f, 0.0f, 0.0f, 1.0f}) {
+        api().widgets_set_outline(ctx(), text.bits(), size, {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// The edge of a box, button, check box or text box. Unreal: the brush's
+    /// OutlineSettings Width and Color.
+    void set_edge(Entity element, float width, Colour colour) {
+        api().widgets_set_edge(ctx(), element.bits(), width, {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// Round corners on a box or button. Unreal: the brush's OutlineSettings.CornerRadii.
+    void set_corners(Entity element, float radius) { api().widgets_set_corners(ctx(), element.bits(), radius); }
+    /// A button's colour as it is, under the pointer, and held. Unreal:
+    /// UButton::SetStyle (FButtonStyle Normal, Hovered, Pressed).
+    void set_button_colours(Entity button, Colour normal, Colour hovered, Colour pressed) {
+        api().widgets_set_button_colours(ctx(), button.bits(), {normal.r, normal.g, normal.b, normal.a},
+                                         {hovered.r, hovered.g, hovered.b, hovered.a},
+                                         {pressed.r, pressed.g, pressed.b, pressed.a});
+    }
+
+    /// How solid it is with what's in it: 1 solid, 0 gone. Changed where it's
+    /// drawn. Unreal: UWidget::SetRenderOpacity.
+    void set_opacity(Entity element, float opacity) { api().widgets_set_opacity(ctx(), element.bits(), opacity); }
+    /// Moved from where its panel puts it, without moving the others. Unreal:
+    /// UWidget::SetRenderTranslation.
+    void set_translation(Entity element, Vec2 by) { api().widgets_set_translation(ctx(), element.bits(), by.x, by.y); }
+    /// Blinks until stop_animations: shown for the first `shown` part of every
+    /// `every` seconds. Unreal: a looping widget animation (PlayAnimation).
+    void play_blink(Entity element, float every, float shown = 0.5f) {
+        api().widgets_play_blink(ctx(), element.bits(), every, shown);
+    }
+    /// Fades from opacity `from` to `to` over `seconds`, and stays at `to`.
+    /// Unreal: PlayAnimation of a RenderOpacity animation.
+    void play_fade(Entity element, float from, float to, float seconds, Ease ease = Ease::Linear) {
+        api().widgets_play_fade(ctx(), element.bits(), from, to, seconds, static_cast<uint32_t>(ease));
+    }
+    /// Moves from translation `from` to `to` over `seconds`, and stays at `to`.
+    /// Unreal: PlayAnimation of a RenderTransform animation.
+    void play_move(Entity element, Vec2 from, Vec2 to, float seconds, Ease ease = Ease::Linear) {
+        api().widgets_play_move(ctx(), element.bits(), from.x, from.y, to.x, to.y, seconds, static_cast<uint32_t>(ease));
+    }
+    /// Stops its blink, fade and move: back to its own opacity and translation.
+    /// Unreal: StopAllAnimations.
+    void stop_animations(Entity element) { api().widgets_stop_animations(ctx(), element.bits()); }
+    /// Whether a blink, fade or move plays on it. Unreal: IsAnyAnimationPlaying.
+    bool is_animating(Entity element) const { return api().widgets_is_animating(ctx(), element.bits()); }
+
+private:
+    template <class>
+    friend struct detail::Class;
+
+    /// The engine checks the control is the kind for `what` (and warns if not).
+    template <class F>
+    void listen(Entity control, uint32_t what, std::map<uint64_t, F>& functions, F function) {
+        if (!function) {
+            functions.erase(control.bits());
+            return;
+        }
+        if (api().widgets_on_changed(ctx(), control.bits(), what)) functions[control.bits()] = std::move(function);
+    }
+
+    /// The engine says the button was clicked.
+    void clicked(uint64_t button) {
+        auto found = clicks_.find(button);
+        if (found == clicks_.end()) return;
+        // A copy: the function may remove the button or set another.
+        std::function<void()> function = found->second;
+        function();
+    }
+
+    /// The engine says the player changed a control.
+    void changed(uint64_t control, uint32_t what, float number, const char* text, uint32_t how) {
+        const std::string words = text ? text : "";
+        auto call = [control](auto& functions, auto... arguments) {
+            auto found = functions.find(control);
+            if (found == functions.end()) return;
+            auto function = found->second;
+            function(arguments...);
+        };
+        switch (what) {
+            case NOS_CHANGED_CHECKED: call(checks_, number != 0.0f); break;
+            case NOS_CHANGED_VALUE: call(values_, number); break;
+            case NOS_CHANGED_TEXT: call(texts_, words); break;
+            case NOS_COMMITTED_TEXT: call(commits_, words, static_cast<TextCommit>(how)); break;
+            default: break;
+        }
+    }
+
+    std::map<uint64_t, std::function<void()>> clicks_;
+    std::map<uint64_t, std::function<void(bool)>> checks_;
+    std::map<uint64_t, std::function<void(float)>> values_;
+    std::map<uint64_t, std::function<void(const std::string&)>> texts_;
+    std::map<uint64_t, std::function<void(const std::string&, TextCommit)>> commits_;
+};
+
+/// `transform`: where this and other objects are, how big, what they're
+/// attached to. Unreal: AActor's transform and attachment functions.
+class TransformGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// This actor's. Unreal: GetActorTransform.
+    nos::Transform get() const { return get_of(self()).value_or(nos::Transform{}); }
+    /// Unreal: SetActorTransform.
+    void set(const nos::Transform& t) { set_of(self(), t); }
+    /// Unreal: GetActorLocation.
+    Vec3 location() const { return get().translation; }
+    /// Another object's; nothing if it's gone.
+    std::optional<nos::Transform> get_of(Entity of) const {
+        NosTransform out{};
+        if (!api().transform_get_of(ctx(), of.bits(), &out)) return std::nullopt;
+        return detail::cpp(out);
+    }
+    /// False if it's gone.
+    bool set_of(Entity of, const nos::Transform& t) { return api().transform_set_of(ctx(), of.bits(), detail::c(t)); }
+    std::optional<Vec3> location_of(Entity of) const {
+        auto t = get_of(of);
+        if (!t) return std::nullopt;
+        return t->translation;
+    }
+    /// Metres to another object; infinite if it's gone. Unreal: GetDistanceTo.
+    float distance_to(Entity other) const { return api().transform_distance_to(ctx(), other.bits()); }
+    /// The box its meshes fill in the world; nothing if it has none yet. Unreal: GetActorBounds.
+    std::optional<Bounds> bounds_of(Entity of) const {
+        NosBounds out{};
+        if (!api().transform_bounds_of(ctx(), of.bits(), &out)) return std::nullopt;
+        return Bounds{detail::cpp(out.center), detail::cpp(out.half_size)};
+    }
+    /// Moves and turns `child` with `parent`, `offset` from it in the parent's
+    /// directions (-Z ahead), the same frame, until detach or play stops.
+    /// Unreal: AttachToActor.
+    void attach(Entity child, Entity parent, const nos::Transform& offset = {}) {
+        api().transform_attach(ctx(), child.bits(), parent.bits(), detail::c(offset));
+    }
+    /// Lets go of it where it is now. Unreal: DetachFromActor.
+    void detach(Entity child) { api().transform_detach(ctx(), child.bits()); }
+    /// Lets an attached `child` catch up with its place instead of keeping to
+    /// it, for things that feel carried: each speed is the share of the way it
+    /// closes a second (1 - e^(-speed * seconds)); 0 keeps it there at once
+    /// (the default). Worked out after the player's view moves, until play
+    /// stops. Unreal: USpringArmComponent::CameraLagSpeed, CameraRotationLagSpeed.
+    void set_attach_lag(Entity child, float location_speed, float rotation_speed) {
+        api().transform_set_attach_lag(ctx(), child.bits(), location_speed, rotation_speed);
+    }
+};
+
+/// `world`: the level as a whole: time, finding, adding and removing objects. Unreal:
+/// UWorld, UGameplayStatics.
+class WorldGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Seconds since the last frame, as on_tick gets. Unreal: GetDeltaSeconds.
+    float delta_seconds() const { return api().world_delta_seconds(ctx()); }
+    /// Seconds since play started. Unreal: GetTimeSeconds.
+    float time_seconds() const { return api().world_time_seconds(ctx()); }
+    /// The first level object with this name in the Outliner.
+    Entity find(const std::string& name) { return Entity(api().world_find(ctx(), name.c_str())); }
+    /// The character the player controls. Unreal: GetPlayerPawn.
+    Entity player_pawn() { return Entity(api().world_player_pawn(ctx())); }
+    /// Adds an object to the level until play stops; its class's on_begin
+    /// runs next frame. Nothing if its class isn't known. Unreal:
+    /// UWorld::SpawnActor (SpawnActorDeferred for the fields).
+    Entity spawn(const LevelObjectData& data) {
+        std::vector<const char*> tags;
+        for (const std::string& tag : data.tags) tags.push_back(tag.c_str());
+        std::vector<NosFieldText> fields;
+        NosLevelObjectData d{};
+        d.name = data.name.c_str();
+        d.transform = detail::c(data.transform);
+        d.tags = tags.data();
+        d.tag_count = static_cast<uint32_t>(tags.size());
+        if (data.actor) {
+            for (const auto& [field, value] : data.actor->fields) fields.push_back({field.c_str(), value.c_str()});
+            d.class_name = data.actor->class_name.c_str();
+            d.fields = fields.data();
+            d.field_count = static_cast<uint32_t>(fields.size());
+        }
+        return Entity(api().world_spawn(ctx(), &d));
+    }
+    /// Adds the objects of a prefab file (`path` in assets/, chosen in
+    /// Details with a field of AssetKind::Prefab) until play stops, its middle
+    /// at `at`: each moved, turned and scaled with it. Gives them in the
+    /// prefab's order, its first (main) one first; their classes' on_begin run
+    /// next frame, with fields naming another of them set to that one (not
+    /// another copy's). None if the file can't be read; an object naming a
+    /// class there's none of is left out (if it's the first, the next is
+    /// first). Unreal: UWorld::SpawnActor with a Blueprint
+    /// class; Unity: Instantiate.
+    std::vector<Entity> spawn_prefab(const std::string& path, const nos::Transform& at = {}) {
+        std::vector<NosEntity> made(16);
+        uint32_t count = 0;
+        // With more objects than room, nothing is made: ask again with room for all.
+        while ((count = api().world_spawn_prefab(ctx(), path.c_str(), detail::c(at), made.data(),
+                                                 static_cast<uint32_t>(made.size()))) > made.size()) {
+            made.resize(count);
+        }
+        return std::vector<Entity>(made.begin(), made.begin() + count);
+    }
+    /// Removes an object until play stops. Unreal: Destroy.
+    void despawn(Entity what) { api().world_despawn(ctx(), what.bits()); }
+    /// The first object in the Outliner with `tag` (or one under it).
+    Entity first_with_tag(const std::string& tag) {
+        NosEntity found = 0;
+        api().world_all_with_tag(ctx(), tag.c_str(), &found, 1);
+        return Entity(found);
+    }
+    /// Every object with `tag` (or one under it), in the Outliner's order.
+    /// Unreal: GetAllActorsWithTag.
+    std::vector<Entity> all_with_tag(const std::string& tag) {
+        return detail::entities([&](NosEntity* out, uint32_t max) {
+            return api().world_all_with_tag(ctx(), tag.c_str(), out, max);
+        });
+    }
+};
+
+/// `tags`: the tags set in an object's Details. Unreal: AActor::Tags.
+class TagsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// It has `tag`, or a tag under it: "Item.Key" is true for Item.Key.Red.
+    /// Unreal: ActorHasTag.
+    bool has(Entity of, const std::string& tag) const { return api().tags_has(ctx(), of.bits(), tag.c_str()); }
+    uint32_t count(Entity of) const { return api().tags_count(ctx(), of.bits()); }
+    /// Tag number `index`, from 0 to count - 1; empty if there's none. A tag
+    /// left empty in Details is "" too: only `count` tells them apart.
+    std::string at(Entity of, uint32_t index) const {
+        std::string tag(64, '\0');
+        uint32_t length = api().tags_at(ctx(), of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));
+        if (length >= tag.size()) {
+            tag.assign(length + 1, '\0');
+            api().tags_at(ctx(), of.bits(), index, tag.data(), static_cast<uint32_t>(tag.size()));
+        }
+        tag.resize(length);
+        return tag;
+    }
+    std::vector<std::string> all(Entity of) const {
+        std::vector<std::string> tags;
+        for (uint32_t i = 0, n = count(of); i < n; ++i) tags.push_back(at(of, i));
+        return tags;
+    }
+    /// Until play stops: a door can be tagged "Open" while it is.
+    void add(Entity of, const std::string& tag) { api().tags_add(ctx(), of.bits(), tag.c_str()); }
+    /// Takes that exact tag off until play stops.
+    void remove(Entity of, const std::string& tag) { api().tags_remove(ctx(), of.bits(), tag.c_str()); }
+};
+
+/// `physics`: collision, what's in a space and collision volumes. Unreal:
+/// UWorld's traces and overlap queries, shape components' overlaps.
+class PhysicsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// The solid objects in a box (half its size along each axis, turned by
+    /// `rotation`), nearest first. Characters count; this actor's object and
+    /// those in `ignore` are left out. Unreal: BoxOverlapActors.
+    std::vector<Entity> overlap_box(Vec3 center, Vec3 half_size, Quat rotation = {},
+                                    const std::vector<Entity>& ignore = {}) {
+        std::vector<NosEntity> left_out = detail::bits_of(ignore);
+        NosQuat turn{rotation.x, rotation.y, rotation.z, rotation.w};
+        return detail::entities([&](NosEntity* out, uint32_t max) {
+            return api().physics_overlap_box(ctx(), detail::c(center), detail::c(half_size), turn, left_out.data(),
+                                             static_cast<uint32_t>(left_out.size()), out, max);
+        });
+    }
+    /// Off: the player walks through it and rays miss it, until play stops.
+    /// Unreal: SetActorEnableCollision.
+    void set_collision_enabled(Entity of, bool enabled) {
+        api().physics_set_collision_enabled(ctx(), of.bits(), enabled);
+    }
+    /// The first solid thing on the line from `start` to `end`: what the player
+    /// looks at (from camera.view_point()), whether a shot hits. This actor's
+    /// object and those in `ignore` are left out. Nothing if it hits nothing.
+    /// Unreal: LineTraceSingleByChannel with FCollisionQueryParams.
+    std::optional<Hit> cast_ray(Vec3 start, Vec3 end, const std::vector<Entity>& ignore = {}) {
+        std::vector<NosEntity> left_out = detail::bits_of(ignore);
+        NosHit out{};
+        if (!api().physics_cast_ray(ctx(), detail::c(start), detail::c(end), left_out.data(),
+                                    static_cast<uint32_t>(left_out.size()), &out))
+            return std::nullopt;
+        return detail::hit(out);
+    }
+    /// Gives `of` a collision volume, or changes its one, until play stops; its
+    /// class hears what comes in and goes out from the next frame. Unreal:
+    /// adding a UBoxComponent (USphereComponent, UCapsuleComponent).
+    void set_volume(Entity of, const CollisionVolume& volume) {
+        NosVolume v{static_cast<uint32_t>(volume.shape), detail::c(volume.half_size), volume.radius,
+                    volume.half_height, detail::c(volume.offset), volume.triggered_by.c_str(),
+                    volume.only_tag.c_str()};
+        api().physics_set_volume(ctx(), of.bits(), &v);
+    }
+    /// Takes its volume away until play stops; what was in it gets on_overlap_end.
+    /// Unreal: DestroyComponent.
+    void remove_volume(Entity of) { api().physics_remove_volume(ctx(), of.bits()); }
+    /// What is in this actor's volume, in the order it came in. Unreal:
+    /// GetOverlappingActors.
+    std::vector<Entity> overlapping() const { return overlapping_of(self()); }
+    /// What is in another object's volume.
+    std::vector<Entity> overlapping_of(Entity of) const {
+        return detail::entities([&](NosEntity* out, uint32_t max) {
+            return api().physics_overlapping_of(ctx(), of.bits(), out, max);
+        });
+    }
+    /// `other` is in this actor's volume. Unreal: IsOverlappingActor.
+    bool is_overlapping(Entity other) const {
+        return api().physics_is_overlapping_of(ctx(), self().bits(), other.bits());
+    }
+};
+
+/// `camera`: the player's view and the arm it's on. Unreal:
+/// APlayerCameraManager, USpringArmComponent.
+class CameraGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Where the player's view is and the way it faces (forward()). Unreal:
+    /// GetPlayerViewPoint.
+    nos::Transform view_point() const { return detail::cpp(api().camera_view_point(ctx())); }
+    /// The player's camera as an object, to attach things to: they stay put on screen.
+    Entity object() const { return Entity(api().camera_object(ctx())); }
+    /// The root of the arm the view is on, as an object to attach things to: at
+    /// the player's eyes, turned where they look, in first and third person
+    /// (object() is the view at the arm's end, pulled in by walls). False if
+    /// there's no player. Unreal: the character's USpringArmComponent itself.
+    Entity arm_object() const { return Entity(api().camera_arm_object(ctx())); }
+    /// Puts the player's view that far behind their eyes, in metres, pulled in
+    /// where something's in the way: 0 is first person, more third person.
+    /// Unreal: USpringArmComponent::TargetArmLength.
+    void set_arm_length(float metres) { api().camera_set_arm_length(ctx(), metres); }
+    float arm_length() const { return api().camera_arm_length(ctx()); }
+    /// Lets the player look from `min` to `max` radians (down below 0), within
+    /// straight down and up; -89.9 to 89.9 degrees unless set. Unreal:
+    /// APlayerCameraManager::ViewPitchMin, ViewPitchMax.
+    void set_view_pitch_limits(float min, float max) { api().camera_set_view_pitch_limits(ctx(), min, max); }
+    float view_pitch_min() const { return api().camera_view_pitch_min(ctx()); }
+    float view_pitch_max() const { return api().camera_view_pitch_max(ctx()); }
+};
+
+/// `light`: a spot light added to an object, and any light's settings, placed
+/// in the level or added, until play stops. The setters give false if `of`
+/// isn't a light. Unreal: USpotLightComponent, ULightComponent's setters.
+class LightGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Gives `of` a spot light drawn per pixel along its -Z (1.8 bright, warm
+    /// white, 14 m, 24 degrees until set); one is drawn at a time. False if it's
+    /// gone or already a light. Unreal: AddComponentByClass(USpotLightComponent).
+    bool add_spot_light(Entity of) { return api().light_add_spot_light(ctx(), of.bits()); }
+    /// Off or on again, keeping its settings. Unreal: SetVisibility.
+    bool set_visible(Entity of, bool visible) { return api().light_set_visible(ctx(), of.bits(), visible); }
+    /// False if it isn't a light. Unreal: IsVisible.
+    bool is_visible(Entity of) const { return api().light_is_visible(ctx(), of.bits()); }
+    /// 0 or more. Unreal: SetIntensity.
+    bool set_intensity(Entity of, float intensity) { return api().light_set_intensity(ctx(), of.bits(), intensity); }
+    /// 0 if it isn't a light. Unreal: Intensity.
+    float intensity(Entity of) const { return api().light_intensity(ctx(), of.bits()); }
+    /// Alpha left out. Unreal: SetLightColor.
+    bool set_colour(Entity of, Colour colour) {
+        return api().light_set_colour(ctx(), of.bits(), {colour.r, colour.g, colour.b, colour.a});
+    }
+    /// Transparent black if it isn't a light. Unreal: GetLightColor.
+    Colour colour(Entity of) const {
+        NosColour c = api().light_colour(ctx(), of.bits());
+        return {c.r, c.g, c.b, c.a};
+    }
+    /// Metres it reaches, 0.01 or more. Unreal: SetAttenuationRadius.
+    bool set_range(Entity of, float metres) { return api().light_set_range(ctx(), of.bits(), metres); }
+    float range(Entity of) const { return api().light_range(ctx(), of.bits()); }
+    /// A spot light's degrees from its middle to its edge, 0 to 89; false for
+    /// any other light. Unreal: SetOuterConeAngle.
+    bool set_cone_angle(Entity of, float degrees) { return api().light_set_cone_angle(ctx(), of.bits(), degrees); }
+    /// 0 if it isn't a spot light. Unreal: OuterConeAngle.
+    float cone_angle(Entity of) const { return api().light_cone_angle(ctx(), of.bits()); }
+};
+
+/// `screen`: how the picture is drawn, and screen effects over a camera's
+/// picture. Unreal: view modes, show flags, post-process materials.
+class ScreenGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Lit, only their light, wireframe… until play stops.
+    void set_draw_mode(DrawMode mode) { api().screen_set_draw_mode(ctx(), static_cast<uint32_t>(mode)); }
+    DrawMode draw_mode() const { return static_cast<DrawMode>(api().screen_draw_mode(ctx())); }
+    /// Whether fog, the sky or particles are drawn, until play stops.
+    void set_show_flag(ShowFlag flag, bool on) { api().screen_set_show_flag(ctx(), static_cast<uint32_t>(flag), on); }
+    bool show_flag(ShowFlag flag) const { return api().screen_show_flag(ctx(), static_cast<uint32_t>(flag)); }
+    /// Runs `shader` (a .wgsl file in the game's assets, "Shaders/Grey.wgsl")
+    /// over the picture of `camera`: the player's view (camera.object()) or a
+    /// Camera placed in the level, after the effects already on it; if it's on
+    /// already, only its weight changes. `weight` 0 (off) to 1 mixes it over
+    /// the picture before it. Until remove_effect or play stops. False if
+    /// `camera` isn't a camera. Unreal: UCameraComponent::AddOrUpdateBlendable.
+    bool add_effect(Entity camera, const std::string& shader, float weight = 1.0f) {
+        return api().screen_add_effect(ctx(), camera.bits(), shader.c_str(), weight);
+    }
+    /// False if it wasn't on. Unreal: UCameraComponent::RemoveBlendable.
+    bool remove_effect(Entity camera, const std::string& shader) {
+        return api().screen_remove_effect(ctx(), camera.bits(), shader.c_str());
+    }
+    /// Sets `name`, an f32 in the shader's Settings struct; the others keep
+    /// the shader's defaults. False if the effect isn't on `camera` or (once
+    /// the shader is loaded) has no such setting. Unreal:
+    /// UMaterialInstanceDynamic::SetScalarParameterValue.
+    bool set_effect_value(Entity camera, const std::string& shader, const std::string& name, float value) {
+        return api().screen_set_effect_value(ctx(), camera.bits(), shader.c_str(), name.c_str(), value);
+    }
+    /// As set, else the shader's default once loaded, else 0. Unreal:
+    /// UMaterialInstanceDynamic::GetScalarParameterValue.
+    float effect_value(Entity camera, const std::string& shader, const std::string& name) const {
+        return api().screen_effect_value(ctx(), camera.bits(), shader.c_str(), name.c_str());
+    }
+    /// Sets `name`, a vec2<f32> to vec4<f32> in the shader's Settings struct:
+    /// x, y, z, w, as many as it has. One marked // colour takes red, green,
+    /// blue (and alpha) as a colour picker shows them (sRGB); the shader gets
+    /// it as linear light. False if the effect isn't on `camera` or (once the
+    /// shader is loaded) has no such setting. Unreal:
+    /// UMaterialInstanceDynamic::SetVectorParameterValue.
+    bool set_effect_vector(Entity camera, const std::string& shader, const std::string& name, Vec4 value) {
+        NosVec4 v{value.x, value.y, value.z, value.w};
+        return api().screen_set_effect_vector(ctx(), camera.bits(), shader.c_str(), name.c_str(), v);
+    }
+    /// As set, else the shader's default once loaded, else 0. Unreal:
+    /// UMaterialInstanceDynamic::GetVectorParameterValue.
+    Vec4 effect_vector(Entity camera, const std::string& shader, const std::string& name) const {
+        NosVec4 v = api().screen_effect_vector(ctx(), camera.bits(), shader.c_str(), name.c_str());
+        return {v.x, v.y, v.z, v.w};
+    }
+};
+
+/// `log`: messages in the log, after the actor's name. Unreal: UE_LOG.
+class LogGroup : public detail::Group {
+public:
+    using Group::Group;
+    void info(const std::string& message) { api().log_write(ctx(), 0, message.c_str()); }
+    void warning(const std::string& message) { api().log_write(ctx(), 1, message.c_str()); }
+    void error(const std::string& message) { api().log_write(ctx(), 2, message.c_str()); }
+};
+
+/// `motion` (on nos::Pawn): what the pawn is told to do this frame, and where
+/// it looks. Unreal: APawn's movement input and control rotation.
+class MotionGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Moves this pawn in `direction` this frame, `scale` times as fast (1 is
+    /// full speed). Call it every frame it should move; inputs in one frame add
+    /// up. Unreal: AddMovementInput.
+    void add_input(Vec3 direction, float scale = 1.0f) {
+        api().motion_add_input(ctx(), detail::c(direction), scale);
+    }
+    /// Where this pawn looks: its yaw, then its pitch. Unreal: GetControlRotation.
+    Quat control_rotation() const {
+        NosQuat q = api().motion_control_rotation(ctx());
+        return Quat{q.x, q.y, q.z, q.w};
+    }
+    /// Turns where it looks right (above 0) or left by `radians`; inputs in one
+    /// frame add up. Unreal: AddControllerYawInput (degrees there).
+    void add_yaw_input(float radians) { api().motion_add_yaw_input(ctx(), radians); }
+    /// Turns it up (above 0) or down, within the player's view pitch limits
+    /// (camera.set_view_pitch_limits). Unreal: AddControllerPitchInput.
+    void add_pitch_input(float radians) { api().motion_add_pitch_input(ctx(), radians); }
+};
+
+/// `nav` (on nos::Character): sending it to a place or an object; on_move_done
+/// says how the move ended. Unreal: AAIController's moves.
+class NavGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Goes to `place` until within `within` metres across. A new move replaces
+    /// the one under way. Straight there for now. Unreal: MoveToLocation.
+    MoveResult move_to(Vec3 place, float within) {
+        return static_cast<MoveResult>(api().nav_move_to(ctx(), detail::c(place), within));
+    }
+    /// The same toward another object, following it as it moves; the move ends
+    /// Stopped if it's removed. Unreal: MoveToActor.
+    MoveResult move_to_object(Entity goal, float within) {
+        return static_cast<MoveResult>(api().nav_move_to_object(ctx(), goal.bits(), within));
+    }
+    /// Stops the move under way: on_move_done(Stopped) later this frame, unless a
+    /// new move was started by then. Unreal: StopMovement.
+    void stop() { api().nav_stop(ctx()); }
+};
+
+/// `movement` (on nos::Character): how it moves. Unreal: UCharacterMovementComponent.
+class MovementGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Walking speed, metres per second. Unreal: MaxWalkSpeed.
+    float max_walk_speed() const { return max_walk_speed_of(self()); }
+    void set_max_walk_speed(float speed) { set_max_walk_speed_of(self(), speed); }
+    /// Another character's; 0 if it isn't one. Unreal: Other->GetCharacterMovement()->MaxWalkSpeed.
+    float max_walk_speed_of(Entity of) const { return api().movement_max_walk_speed_of(ctx(), of.bits()); }
+    /// False if it isn't a character.
+    bool set_max_walk_speed_of(Entity of, float speed) {
+        return api().movement_set_max_walk_speed_of(ctx(), of.bits(), speed);
+    }
+    /// Jumps in this frame's movement, as high as its jump height, if it stands
+    /// on something; in the air, nothing. Unreal: ACharacter::Jump.
+    void jump() { api().movement_jump(ctx()); }
+    /// Takes back a jump asked for this frame and not made yet. Unreal:
+    /// ACharacter::StopJumping.
+    void stop_jumping() { api().movement_stop_jumping(ctx()); }
+    /// Turns to face the way it walks; off, it faces the way it looks
+    /// (motion.control_rotation()). Unreal: bOrientRotationToMovement.
+    void set_orient_to_movement(bool on) { api().movement_set_orient_to_movement(ctx(), on); }
+    bool orient_to_movement() const { return api().movement_orient_to_movement(ctx()); }
+};
+
+/// `sight` (on nos::Pawn): what it can see from its eyes. Unreal:
+/// AController::LineOfSightTo.
+class SightGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Nothing solid between this pawn's eyes and `target`: its eyes, or else its
+    /// middle. Leaves out the two of them; doesn't look at which way it faces.
+    /// False if it's gone. Unreal: LineOfSightTo(Other).
+    bool has_line_to(Entity target) const { return api().sight_has_line_to(ctx(), target.bits()); }
+    /// The same from another place, such as a camera. Unreal: LineOfSightTo(Other, ViewPoint).
+    bool has_line_from(Vec3 from, Entity target) const {
+        return api().sight_has_line_from(ctx(), detail::c(from), target.bits());
+    }
+};
+
+/// `rendering`: whether objects were drawn lately. Unreal: AActor's rendering functions.
+class RenderingGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// A 3D camera (the player's view, a security camera on screen) drew this
+    /// actor in the last `within` seconds. In the view is enough: behind a wall
+    /// still counts, so ask sight.has_line_to too. Unreal: WasRecentlyRendered(Tolerance).
+    bool was_drawn(float within = 0.2f) const { return was_drawn_of(self(), within); }
+    /// The same for another object; false if it's gone. Unreal: Other->WasRecentlyRendered.
+    bool was_drawn_of(Entity of, float within = 0.2f) const {
+        return api().rendering_was_drawn_of(ctx(), of.bits(), within);
+    }
+};
+
+/// `timers`: this actor's functions called later, once or again and again:
+/// `timers.after(2.0f, [this] { close(); })`. They only call while the actor is
+/// there: removed or play stopped, its timers are gone. Unreal: FTimerManager
+/// (GetWorldTimerManager()).
+class TimersGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Calls `function` once, `seconds` from now (0 or less: next frame). Gives
+    /// its handle, for cancel. Unreal: SetTimer.
+    TimerHandle after(float seconds, std::function<void()> function) {
+        return keep(api().timers_after(ctx(), seconds), std::move(function));
+    }
+    /// Calls `function` every `seconds`, the first time `seconds` from now,
+    /// until cancelled; at most once a frame. None for 0 seconds or less.
+    /// Unreal: SetTimer with bLoop.
+    TimerHandle every(float seconds, std::function<void()> function) {
+        return keep(api().timers_every(ctx(), seconds), std::move(function));
+    }
+    /// It won't be called (again). Nothing if it ran out already. Unreal: ClearTimer.
+    void cancel(TimerHandle timer) {
+        functions_.erase(timer.bits());
+        api().timers_cancel(ctx(), timer.bits());
+    }
+    /// It will still be called: false once a one-off timer was called (also
+    /// while it runs) or any was cancelled. Unreal: IsTimerActive.
+    bool is_active(TimerHandle timer) const { return api().timers_is_active(ctx(), timer.bits()); }
+    /// Seconds until it's called next; nothing if it isn't active. Unreal: GetTimerRemaining.
+    std::optional<float> remaining(TimerHandle timer) const {
+        float left = api().timers_remaining(ctx(), timer.bits());
+        if (left < 0) return std::nullopt;
+        return left;
+    }
+
+private:
+    template <class>
+    friend struct detail::Class;
+
+    TimerHandle keep(uint64_t bits, std::function<void()> function) {
+        if (bits != 0 && function) functions_[bits] = std::move(function);
+        return TimerHandle(bits);
+    }
+    /// The engine says the timer ran out.
+    void call(uint64_t bits) {
+        auto found = functions_.find(bits);
+        if (found == functions_.end()) return;
+        // A copy: the function may cancel or set timers while it runs.
+        std::function<void()> function = found->second;
+        if (!api().timers_is_active(ctx(), bits)) functions_.erase(found);
+        function();
+    }
+
+    std::map<uint64_t, std::function<void()>> functions_;
+};
+
+/// `settings`: the player's screen settings, kept in their own file over the
+/// project's defaults. The setters choose; apply() uses what's chosen and saves
+/// it. The getters give what's chosen. Unreal: UGameUserSettings.
+class SettingsGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Pixels: a window's inside, or the monitor's mode in full screen
+    /// (borderless uses the monitor's own). Unreal: SetScreenResolution.
+    void set_screen_resolution(UVec2 size) { api().settings_set_screen_resolution(ctx(), {size.x, size.y}); }
+    /// Unreal: GetScreenResolution.
+    UVec2 screen_resolution() const { return cpp(api().settings_screen_resolution(ctx())); }
+    /// The main monitor's own size; 0 x 0 without a screen. Unreal: GetDesktopResolution.
+    UVec2 desktop_resolution() const { return cpp(api().settings_desktop_resolution(ctx())); }
+    /// Sizes the main monitor can be switched to, smallest first. Unreal:
+    /// GetSupportedFullscreenResolutions.
+    std::vector<UVec2> supported_resolutions() const {
+        std::vector<NosUVec2> found(api().settings_supported_resolutions(ctx(), nullptr, 0));
+        found.resize(api().settings_supported_resolutions(ctx(), found.data(), static_cast<uint32_t>(found.size())));
+        std::vector<UVec2> sizes;
+        for (NosUVec2 size : found) sizes.push_back(cpp(size));
+        return sizes;
+    }
+    /// Unreal: SetFullscreenMode.
+    void set_window_mode(WindowMode mode) { api().settings_set_window_mode(ctx(), static_cast<uint32_t>(mode)); }
+    /// Unreal: GetFullscreenMode.
+    WindowMode window_mode() const { return static_cast<WindowMode>(api().settings_window_mode(ctx())); }
+    /// Frames a second at most; 0 for no limit. Unreal: SetFrameRateLimit.
+    void set_frame_rate_limit(float fps) { api().settings_set_frame_rate_limit(ctx(), fps); }
+    float frame_rate_limit() const { return api().settings_frame_rate_limit(ctx()); }
+    /// Wait for the screen between frames. Unreal: SetVSyncEnabled.
+    void set_vsync_enabled(bool on) { api().settings_set_vsync_enabled(ctx(), on); }
+    bool vsync_enabled() const { return api().settings_vsync_enabled(ctx()); }
+    /// The 3D picture's share of the screen's size, 0.1 to 1: less gives big
+    /// sharp pixels. Unreal: SetResolutionScaleNormalized.
+    void set_render_scale(float scale) { api().settings_set_render_scale(ctx(), scale); }
+    float render_scale() const { return api().settings_render_scale(ctx()); }
+    /// Uses what's chosen and saves it. Unreal: ApplySettings.
+    void apply() { api().settings_apply(ctx()); }
+    /// Saves what's chosen without using it; false if it couldn't be written.
+    /// Unreal: SaveSettings.
+    bool save() { return api().settings_save(ctx()); }
+    /// Chooses the project's defaults again (then apply). Unreal: SetToDefaults.
+    void reset_to_defaults() { api().settings_reset_to_defaults(ctx()); }
+
+private:
+    static UVec2 cpp(NosUVec2 v) { return {v.x, v.y}; }
+};
+
+// --- Classes to build on -------------------------------------------------------
+
+/// A class of game object, like Unreal's AActor: override the events it needs
+/// and call the engine through the members below, grouped by system. They only
+/// work inside its events.
+class Actor {
+public:
+    /// What the engine adds to the object first; see nos::Pawn, nos::Character.
+    static constexpr const char* base = nullptr;
+
+    Actor() = default;
+    Actor(const Actor&) = delete;
+    Actor& operator=(const Actor&) = delete;
+    virtual ~Actor() = default;
+
+    /// Once, when play starts or the actor is spawned. Unreal: BeginPlay.
+    virtual void on_begin() {}
+    /// Every frame, with the seconds since the last one. Add
+    /// `static constexpr bool ticks = false;` if unused. Unreal: Tick.
+    virtual void on_tick(float /*dt*/) {}
+    /// Another actor sent it an event (events.send).
+    virtual void on_event(const std::string& /*name*/, Entity /*from*/) {}
+    /// When play stops or the actor is removed. Unreal: EndPlay.
+    virtual void on_end() {}
+    /// Something came into the collision volume on this actor's object: `other`
+    /// is that object. Unreal: NotifyActorBeginOverlap.
+    virtual void on_overlap_begin(Entity /*other*/) {}
+    /// Something left the volume, or was removed while in it. Unreal:
+    /// NotifyActorEndOverlap.
+    virtual void on_overlap_end(Entity /*other*/) {}
+
+private:
+    template <class>
+    friend struct detail::Class;
+    friend class Pawn;
+    friend class Character;
+    // Before the groups, which refer to it.
+    detail::Link link_;
+
+protected:
+    /// This actor's object, to pass to the engine or to other actors.
+    Entity self;
+
+    InputGroup input{link_};
+    EventsGroup events{link_};
+    SoundGroup sound{link_};
+    WidgetsGroup widgets{link_};
+    TransformGroup transform{link_};
+    WorldGroup world{link_};
+    TagsGroup tags{link_};
+    PhysicsGroup physics{link_};
+    CameraGroup camera{link_};
+    LightGroup light{link_};
+    ScreenGroup screen{link_};
+    LogGroup log{link_};
+    RenderingGroup rendering{link_};
+    TimersGroup timers{link_};
+    SettingsGroup settings{link_};
+};
+
+/// An actor that can be told where to go and look, like Unreal's APawn. A
+/// nos::Character carries it out.
+class Pawn : public Actor {
+public:
+    static constexpr const char* base = "Pawn";
+
+protected:
+    MotionGroup motion{link_};
+    SightGroup sight{link_};
+};
+
+/// A pawn that walks, collides and climbs steps, like Unreal's ACharacter (with
+/// its movement component and an AI controller's moves). Its size is set on the
+/// object.
+class Character : public Pawn {
+public:
+    static constexpr const char* base = "Character";
+
+    /// A move from nav.move_to ended: arrived, blocked or stopped. Unreal:
+    /// AAIController::OnMoveCompleted.
+    virtual void on_move_done(MoveEnd /*how*/) {}
+
+protected:
+    NavGroup nav{link_};
+    MovementGroup movement{link_};
+};
+
+// --- Fields the editor shows -------------------------------------------------
+
+/// The unit of a number field, shown after its number in Details (`4.5 m`);
+/// other units of its kind can be typed in (`50 cm`). Unreal: the Units
+/// metadata (EUnit).
+enum class Unit : uint32_t {
+    None = NOS_UNIT_NONE,
+    Metres = NOS_UNIT_METRES,
+    Degrees = NOS_UNIT_DEGREES,
+    Radians = NOS_UNIT_RADIANS,
+    Seconds = NOS_UNIT_SECONDS,
+    Kilograms = NOS_UNIT_KILOGRAMS,
+    MetresPerSecond = NOS_UNIT_METRES_PER_SECOND,
+    DegreesPerSecond = NOS_UNIT_DEGREES_PER_SECOND,
+    Percent = NOS_UNIT_PERCENT,
+    Pixels = NOS_UNIT_PIXELS,
+};
+
+/// What kind of file of assets/ a text field names: Details shows an asset
+/// picker over those files. Unreal: a TSoftObjectPtr<USoundBase> property.
+enum class AssetKind : uint32_t {
+    None = NOS_ASSET_NONE,
+    /// A sound file, or a folder of them (a random one plays each time).
+    Sound = NOS_ASSET_SOUND,
+    Texture = NOS_ASSET_TEXTURE,
+    Video = NOS_ASSET_VIDEO,
+    Model = NOS_ASSET_MODEL,
+    /// A screen effect's shader (.wgsl), for screen.add_effect.
+    Shader = NOS_ASSET_SHADER,
+    /// A prefab (.prefab.ron), for world.spawn_prefab. Unreal: a TSubclassOf<AActor>.
+    Prefab = NOS_ASSET_PREFAB,
+};
+
+/// The /// comment above a field in a game's header, as nos_header_tool reads
+/// it at build time (Unreal's header tool reads them the same way): Details shows
+/// it as the field's tooltip where f.add(...) gives none.
+struct FieldComment {
+    /// The class, with its namespaces ("Door", "game::Door").
+    const char* class_name;
+    /// The field, as f.add names it.
+    const char* field;
+    const char* text;
+};
+
+/// The comments of a game's headers: `count` at `list`.
+struct FieldComments {
+    const FieldComment* list = nullptr;
+    size_t count = 0;
+};
+
+/// No comments read: a game without nos_header_tool. The header it makes
+/// (nos_field_comments.h, included before NOS_GAME_CLASSES) gives a
+/// game_field_comments(int), which NOS_CLASS then takes instead.
+inline FieldComments game_field_comments(long) { return {}; }
+
+/// What Details shows about a field besides its value, given by f.add(...) in a
+/// class's `fields`; its setters chain:
+///     f.add("range", &Lamp::range).tooltip("How far it lights.").units(nos::Unit::Metres).clamp_min(0);
+/// Unreal: the meta of a UPROPERTY. Texts given here (a tooltip, an edit
+/// condition) must be string literals, as a field's name: the engine keeps them.
+class FieldInfo {
+public:
+    /// Shown when the mouse is over the field's name. Unreal: ToolTip.
+    FieldInfo& tooltip(const char* text) {
+        c_.tooltip = text;
+        return *this;
+    }
+    /// Shown in Details instead of the name made from the field's ("signed_by"
+    /// is shown "Signed By"). Only what's shown: levels keep the field's name.
+    /// Unreal: DisplayName.
+    FieldInfo& display_name(const char* text) {
+        c_.display_name = text;
+        return *this;
+    }
+    /// Shown after its number (or each number of an array). Unreal: Units.
+    FieldInfo& units(Unit unit) {
+        c_.units = static_cast<uint32_t>(unit);
+        return *this;
+    }
+    /// The least it can be set to in Details. Unreal: ClampMin.
+    FieldInfo& clamp_min(double least) {
+        c_.clamp_min = least;
+        c_.flags |= NOS_FIELD_CLAMP_MIN;
+        return *this;
+    }
+    /// The most it can be set to in Details. Unreal: ClampMax.
+    FieldInfo& clamp_max(double most) {
+        c_.clamp_max = most;
+        c_.flags |= NOS_FIELD_CLAMP_MAX;
+        return *this;
+    }
+    /// Greyed out in Details unless the class's bool field `field` is true
+    /// ("!field": false). Unreal: EditCondition.
+    FieldInfo& edit_condition(const char* field) {
+        c_.edit_condition = field;
+        return *this;
+    }
+    /// Hidden, not greyed out, while its edit condition isn't met. Unreal:
+    /// EditConditionHides.
+    FieldInfo& edit_condition_hides() {
+        c_.flags |= NOS_FIELD_EDIT_CONDITION_HIDES;
+        return *this;
+    }
+    /// A text (or an array of texts) naming a file of assets/ of this kind:
+    /// Details shows an asset picker. Unreal: a TSoftObjectPtr<USoundBase>.
+    FieldInfo& asset(AssetKind kind) {
+        c_.asset = static_cast<uint32_t>(kind);
+        return *this;
+    }
+
+    /// As the engine reads it.
+    const NosField& c() const { return c_; }
+
+private:
+    template <class>
+    friend class Fields;
+    NosField c_{};
+};
+
+template <class T>
+class Fields {
+public:
+    FieldInfo& add(const char* name, float T::*m) { push(name, NOS_FLOAT).f = m; return last(); }
+    FieldInfo& add(const char* name, int T::*m) { push(name, NOS_INT).i = m; return last(); }
+    FieldInfo& add(const char* name, bool T::*m) { push(name, NOS_BOOL).b = m; return last(); }
+    FieldInfo& add(const char* name, std::string T::*m) { push(name, NOS_TEXT).s = m; return last(); }
+    /// Arrays, shown in Details with a row per element. Unreal: a
+    /// UPROPERTY TArray<float>, TArray<int32>, TArray<bool>, TArray<FString>.
+    FieldInfo& add(const char* name, std::vector<float> T::*m) { push(name, NOS_ARRAY | NOS_FLOAT).fs = m; return last(); }
+    FieldInfo& add(const char* name, std::vector<int> T::*m) { push(name, NOS_ARRAY | NOS_INT).is = m; return last(); }
+    FieldInfo& add(const char* name, std::vector<bool> T::*m) { push(name, NOS_ARRAY | NOS_BOOL).bs = m; return last(); }
+    FieldInfo& add(const char* name, std::vector<std::string> T::*m) {
+        push(name, NOS_ARRAY | NOS_TEXT).ss = m;
+        return last();
+    }
+    /// Another object of the level, chosen in Details with an object picker
+    /// (only objects whose class is `of_class`, if given) and saved by its name.
+    /// When the actor is created the field is that object, or none (false) if
+    /// the level has no object of that name and class. Unreal: a UPROPERTY
+    /// TObjectPtr<AActor>, or TObjectPtr<ADoor> for f.add("door", &Keypad::door, "Door").
+    /// `of_class`, like `name`, must be a string literal (or live as long as the
+    /// program): the engine keeps the pointer.
+    FieldInfo& add(const char* name, Entity T::*m, const char* of_class = nullptr) {
+        Member& member = push(name, NOS_OBJECT);
+        member.e = m;
+        member.info.c_.object_class = of_class;
+        return member.info;
+    }
+    /// An array of them. Unreal: a UPROPERTY TArray<TObjectPtr<AActor>>.
+    FieldInfo& add(const char* name, std::vector<Entity> T::*m, const char* of_class = nullptr) {
+        Member& member = push(name, NOS_ARRAY | NOS_OBJECT);
+        member.es = m;
+        member.info.c_.object_class = of_class;
+        return member.info;
+    }
+
+    struct Member {
+        /// Its name, kind and what Details shows about it, as the engine reads them.
+        FieldInfo info;
+        float T::*f = nullptr;
+        int T::*i = nullptr;
+        bool T::*b = nullptr;
+        std::string T::*s = nullptr;
+        std::vector<float> T::*fs = nullptr;
+        std::vector<int> T::*is = nullptr;
+        std::vector<bool> T::*bs = nullptr;
+        std::vector<std::string> T::*ss = nullptr;
+        Entity T::*e = nullptr;
+        std::vector<Entity> T::*es = nullptr;
+        uint32_t kind() const { return info.c().kind; }
+    };
+    /// A deque, so the FieldInfo an add gave stays where it is after the next add.
+    const std::deque<Member>& list() const { return list_; }
+
+private:
+    Member& push(const char* name, uint32_t kind) {
+        list_.emplace_back();
+        Member& member = list_.back();
+        member.info.c_.name = name;
+        member.info.c_.kind = kind;
+        return member;
+    }
+    FieldInfo& last() { return list_.back().info; }
+    std::deque<Member> list_;
+};
+
+namespace detail {
+
+template <class T, class = void>
+struct has_fields : std::false_type {};
+template <class T>
+struct has_fields<T, std::void_t<decltype(T::fields(std::declval<Fields<T>&>()))>> : std::true_type {};
+
+template <class T, class = void>
+struct ticks : std::true_type {};
+template <class T>
+struct ticks<T, std::void_t<decltype(T::ticks)>> : std::bool_constant<T::ticks> {};
+
+/// Runs an event; a C++ exception is logged instead of crashing the engine.
+template <class F>
+void guarded(NosContext* ctx, F&& f) {
+    try {
+        f();
+    } catch (const std::exception& e) {
+        ctx->api->log_write(ctx->inner, 2, e.what());
+    } catch (...) {
+        ctx->api->log_write(ctx->inner, 2, "unknown C++ exception");
+    }
+}
+
+template <class T>
+struct Class {
+    static const Fields<T>& fields() {
+        static const Fields<T> f = [] {
+            Fields<T> f;
+            if constexpr (has_fields<T>::value) T::fields(f);
+            return f;
+        }();
+        return f;
+    }
+    /// Whether `class_name`, as a comment of nos_header_tool names it
+    /// ("game::Door"), is the class registered as `name` ("Door" or "game::Door").
+    static bool same_class(const char* class_name, const char* name) {
+        if (std::strcmp(class_name, name) == 0) return true;
+        size_t full = std::strlen(class_name), part = std::strlen(name);
+        return full > part + 2 && std::strcmp(class_name + full - part, name) == 0 &&
+               class_name[full - part - 1] == ':' && class_name[full - part - 2] == ':';
+    }
+    /// The fields as the engine reads them; a field without a tooltip gets the
+    /// /// comment above it in the class's header, if nos_header_tool read one.
+    static std::vector<NosField> c_fields(const char* name, FieldComments comments) {
+        std::vector<NosField> list;
+        for (auto& m : fields().list()) {
+            NosField field = m.info.c();
+            for (size_t i = 0; field.tooltip == nullptr && i < comments.count; ++i) {
+                const FieldComment& c = comments.list[i];
+                if (c.class_name && c.field && same_class(c.class_name, name) && std::strcmp(c.field, field.name) == 0) {
+                    field.tooltip = c.text;
+                }
+            }
+            list.push_back(field);
+        }
+        return list;
+    }
+    static T& self(void* o) { return *static_cast<T*>(o); }
+
+    static void* create() { return new T(); }
+    static void destroy(void* o) { delete static_cast<T*>(o); }
+    /// An array's elements as get_field hands them over, until its next call.
+    static std::vector<NosValue>& items() {
+        static thread_local std::vector<NosValue> list;
+        return list;
+    }
+    /// Copies `vector` into items(), each element put in a value by `put`.
+    template <class V, class Put>
+    static void give(const V& vector, NosValue* out, Put put) {
+        auto& list = items();
+        list.assign(vector.size(), NosValue{});
+        for (size_t n = 0; n < vector.size(); ++n) put(list[n], vector[n]);
+        out->items = list.data();
+        out->count = static_cast<uint32_t>(list.size());
+    }
+    /// The array in `v` into `vector`, each element read by `read`.
+    template <class V, class Read>
+    static void take(V& vector, const NosValue* v, Read read) {
+        vector.clear();
+        for (uint32_t n = 0; v->items && n < v->count; ++n) vector.push_back(read(v->items[n]));
+    }
+    static void get_field(void* o, uint32_t i, NosValue* out) {
+        auto& m = fields().list().at(i);
+        T& t = self(o);
+        switch (m.kind()) {
+            case NOS_FLOAT: out->number = t.*m.f; break;
+            case NOS_INT: out->number = t.*m.i; break;
+            case NOS_BOOL: out->boolean = t.*m.b; break;
+            case NOS_TEXT: out->text = (t.*m.s).c_str(); break;
+            case NOS_ARRAY | NOS_FLOAT: give(t.*m.fs, out, [](NosValue& v, float x) { v.number = x; }); break;
+            case NOS_ARRAY | NOS_INT: give(t.*m.is, out, [](NosValue& v, int x) { v.number = x; }); break;
+            case NOS_ARRAY | NOS_BOOL: give(t.*m.bs, out, [](NosValue& v, bool x) { v.boolean = x; }); break;
+            case NOS_ARRAY | NOS_TEXT:
+                give(t.*m.ss, out, [](NosValue& v, const std::string& x) { v.text = x.c_str(); });
+                break;
+            case NOS_OBJECT: out->entity = (t.*m.e).bits(); break;
+            case NOS_ARRAY | NOS_OBJECT: give(t.*m.es, out, [](NosValue& v, Entity x) { v.entity = x.bits(); }); break;
+            default: break;
+        }
+    }
+    static void set_field(void* o, uint32_t i, const NosValue* v) {
+        auto& m = fields().list().at(i);
+        T& t = self(o);
+        auto number = [](const NosValue& x) { return static_cast<float>(x.number); };
+        auto whole = [](const NosValue& x) { return static_cast<int>(std::lround(x.number)); };
+        auto boolean = [](const NosValue& x) { return x.boolean; };
+        auto text = [](const NosValue& x) { return std::string(x.text ? x.text : ""); };
+        auto object = [](const NosValue& x) { return Entity(x.entity); };
+        switch (m.kind()) {
+            case NOS_FLOAT: t.*m.f = number(*v); break;
+            case NOS_INT: t.*m.i = whole(*v); break;
+            case NOS_BOOL: t.*m.b = boolean(*v); break;
+            case NOS_TEXT: t.*m.s = text(*v); break;
+            case NOS_ARRAY | NOS_FLOAT: take(t.*m.fs, v, number); break;
+            case NOS_ARRAY | NOS_INT: take(t.*m.is, v, whole); break;
+            case NOS_ARRAY | NOS_BOOL: take(t.*m.bs, v, boolean); break;
+            case NOS_ARRAY | NOS_TEXT: take(t.*m.ss, v, text); break;
+            case NOS_OBJECT: t.*m.e = object(*v); break;
+            case NOS_ARRAY | NOS_OBJECT: take(t.*m.es, v, object); break;
+            default: break;
+        }
+    }
+    /// Runs one of the actor's events with its link to the engine set, and puts
+    /// back the link it had afterwards: empty, so the groups only work inside
+    /// events, or the one of an event still running when they nest (its on_tick
+    /// removes another actor, whose on_end removes this one).
+    template <class F>
+    static void event(void* o, NosContext* c, F&& f) {
+        Actor& actor = self(o);
+        const Link saved = actor.link_;
+        actor.link_ = Link{c->api, c->inner};
+        guarded(c, [&] {
+            actor.self = Entity(c->api->self_entity(c->inner));
+            f(actor);
+        });
+        actor.link_ = saved;
+    }
+    static void on_begin(void* o, NosContext* c) {
+        event(o, c, [](Actor& a) { a.on_begin(); });
+    }
+    static void on_tick(void* o, NosContext* c, float dt) {
+        event(o, c, [dt](Actor& a) { a.on_tick(dt); });
+    }
+    static void on_event(void* o, NosContext* c, const char* name, NosEntity from) {
+        event(o, c, [&](Actor& a) { a.on_event(name ? name : "", Entity(from)); });
+    }
+    static void on_end(void* o, NosContext* c) {
+        event(o, c, [](Actor& a) { a.on_end(); });
+    }
+    static void on_move_done(void* o, NosContext* c, uint32_t how) {
+        if constexpr (std::is_base_of_v<Character, T>) {
+            event(o, c, [how](Actor& a) { static_cast<Character&>(a).on_move_done(static_cast<MoveEnd>(how)); });
+        }
+    }
+    static void on_timer(void* o, NosContext* c, uint64_t timer) {
+        event(o, c, [timer](Actor& a) { a.timers.call(timer); });
+    }
+    static void on_overlap_begin(void* o, NosContext* c, NosEntity other) {
+        event(o, c, [other](Actor& a) { a.on_overlap_begin(Entity(other)); });
+    }
+    static void on_overlap_end(void* o, NosContext* c, NosEntity other) {
+        event(o, c, [other](Actor& a) { a.on_overlap_end(Entity(other)); });
+    }
+    static void on_clicked(void* o, NosContext* c, NosEntity button) {
+        event(o, c, [button](Actor& a) { a.widgets.clicked(button); });
+    }
+    static void on_changed(void* o, NosContext* c, NosEntity control, uint32_t what, float number, const char* text,
+                           uint32_t how) {
+        event(o, c, [&](Actor& a) { a.widgets.changed(control, what, number, text, how); });
+    }
+
+    static const NosClass* table(const char* name, FieldComments comments) {
+        static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from nos::Actor");
+        static_assert(std::is_default_constructible_v<T>, "an actor class needs a constructor without arguments");
+        static const std::vector<NosField> c = c_fields(name, comments);
+        static const NosClass t = {
+            name,
+            c.data(),
+            static_cast<uint32_t>(c.size()),
+            ticks<T>::value,
+            T::base,
+            create, destroy, get_field, set_field,
+            on_begin, on_tick, on_event, on_end, on_move_done, on_timer,
+            on_overlap_begin, on_overlap_end, on_clicked, on_changed,
+        };
+        return &t;
+    }
+};
+
+}  // namespace detail
+
+/// The engine's description of a class, under its name in the editor, with the
+/// /// comments nos_header_tool read from the game's headers (none: {}).
+template <class T>
+const NosClass* class_of(const char* name, FieldComments comments = {}) {
+    return detail::Class<T>::table(name, comments);
+}
+
+}  // namespace nos
+
+/// One class for NOS_GAME_CLASSES, shown under its C++ name. Its fields'
+/// tooltips default to the /// comments above them where the game's build ran
+/// nos_header_tool and included the header it made, nos_field_comments.h.
+#define NOS_CLASS(T) ::nos::class_of<T>(#T, ::nos::game_field_comments(0))
+
+/// Hands the game's classes to the engine. Once per game, in one .cpp file.
+#define NOS_GAME_CLASSES(...)                                                    \
+    extern "C" const NosClass* const* nos_game_classes(uint32_t* count) {        \
+        static const NosClass* const list[] = {__VA_ARGS__};                     \
+        *count = static_cast<uint32_t>(sizeof(list) / sizeof(list[0]));          \
+        return list;                                                             \
+    }

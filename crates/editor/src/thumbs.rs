@@ -17,7 +17,7 @@ use bevy::{
     },
 };
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::{
+use nos_engine::{
     level::spawn_object,
     object_light::ObjectLight,
     prelude::*,
@@ -280,9 +280,9 @@ fn set_up(world: &mut World, path: String, parts: &[LevelObjectData]) -> Shoot {
 fn bounds(
     root: Entity,
     children: &Query<&Children>,
-    meshes: &Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<Ps2Material>>), With<Mesh3d>>,
+    meshes: &Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>), With<Mesh3d>>,
     scenes: &Query<(), With<SceneRoot>>,
-    materials: &Assets<Ps2Material>,
+    materials: &Assets<NosMaterial>,
     server: &AssetServer,
 ) -> Option<(Vec3, Vec3)> {
     let (mut min, mut max) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
@@ -314,9 +314,9 @@ fn frame_and_shoot(
     mut cameras: Query<&mut Camera>,
     mut transforms: Query<&mut Transform>,
     children: Query<&Children>,
-    meshes: Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<Ps2Material>>), With<Mesh3d>>,
+    meshes: Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>), With<Mesh3d>>,
     scenes: Query<(), With<SceneRoot>>,
-    materials: Res<Assets<Ps2Material>>,
+    materials: Res<Assets<NosMaterial>>,
     server: Res<AssetServer>,
 ) {
     let Some(shoot) = &mut thumbs.shooting else { return };

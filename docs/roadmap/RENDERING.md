@@ -56,8 +56,8 @@ fog, textures with mipmaps.
 each build, pass the tests and leave the Apartment and the editor working:
 
 - [x] **Part 1: the picture at the screen's size.** The game camera's picture
-      (`Ps2RenderTarget`) is the size of where it's shown times a render scale:
-      the window's real pixels in a game (`Ps2PresentPlugin`), the viewport's in
+      (`NosRenderTarget`) is the size of where it's shown times a render scale:
+      the window's real pixels in a game (`NosPresentPlugin`), the viewport's in
       the editor, any shape (16:9, 21:9, 4:3). The render scale (Unreal: screen
       percentage, `r.ScreenPercentage`; Unity URP's render scale) is the project's,
       1 by default; less gives the PS2's big pixels, stretched sharp. The project's
@@ -70,7 +70,7 @@ each build, pass the tests and leave the Apartment and the editor working:
       opens the window at a size (Unreal's `-ResX -ResY`), and a game's
       `--screenshot out.png [--frames N]` saves its window and quits
 - [x] **Part 2: game settings from code** (Unreal: `UGameUserSettings`): a
-      `settings` group in Rust, the C API (`PS2_API_VERSION` 11) and C++, in the
+      `settings` group in Rust, the C API (`NOS_API_VERSION` 11) and C++, in the
       manual: `set_screen_resolution` / `screen_resolution` (pixels),
       `desktop_resolution`, `supported_resolutions` (Unreal `SetScreenResolution`,
       `GetDesktopResolution`, `GetSupportedFullscreenResolutions`),
@@ -82,8 +82,8 @@ each build, pass the tests and leave the Apartment and the editor working:
       choices are kept in `%LOCALAPPDATA%\<project name>\user_settings.ron` over the
       project's defaults (`project.ron`: `description.name`, `screen` section,
       `rendering.render_scale`). A standalone game's window follows them
-      (`Ps2PresentPlugin`); the editor's Play uses only the render scale. The
-      render scale left `Ps2RenderSettings`; `--window` is in pixels;
+      (`NosPresentPlugin`); the editor's Play uses only the render scale. The
+      render scale left `NosRenderSettings`; `--window` is in pixels;
       `--user-settings file.ron`. The VHS writing is a 28th of the picture at any
       size. The Apartment's `ScreenOptions` (C++): Alt+Enter, F10, F11
 - [x] **Part 3: the editor's preview switch**: the viewport draws sharp at its own
@@ -99,6 +99,6 @@ each build, pass the tests and leave the Apartment and the editor working:
       the screen's own size, as Unreal draws its UI whatever the screen percentage;
       a low render scale makes only the 3D picture's pixels big. Built in item 16's
       part 2 ([Widgets](UI.md), "Roadmap item 16 in parts"): the screen
-      (`Ps2RenderTarget::screen`) is the window's or viewport's size, the 3D picture
+      (`NosRenderTarget::screen`) is the window's or viewport's size, the 3D picture
       stretched over it and the widgets on top. The VHS writing stays with the 3D
       picture (a post-process of the camera)

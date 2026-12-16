@@ -4,7 +4,7 @@
 // room in the level, at a low weight, fading in at its doorway.
 
 #import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
-#import ps2::screen_effect::screen_colour
+#import nos::screen_effect::screen_colour
 
 struct Settings {
     /// How dark the edges get, 0 (not at all) to 1 (black corners).

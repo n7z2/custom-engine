@@ -9,41 +9,41 @@
 //   clicks tag nothing ("Muted" would say otherwise).
 #include <string>
 
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class Hud : public ps2::Actor {
+class Hud : public nos::Actor {
 public:
     static constexpr bool ticks = false;
 
     void on_begin() override {
         root = widgets.create_on_screen(2);
-        title = widgets.add(root, ps2::WidgetType::Text, "Title");
+        title = widgets.add(root, nos::WidgetType::Text, "Title");
         widgets.set_text(title, "Hello");
-        widgets.set_anchor(title, ps2::Anchor::Top);
+        widgets.set_anchor(title, nos::Anchor::Top);
         widgets.set_position(title, 0.0f, 20.0f);
         widgets.set_font(title, "", 24.0f);
         widgets.set_colour(title, {1.0f, 0.2f, 0.2f});
         widgets.set_shadow(title, 1.0f, 1.0f);
 
-        menu = widgets.add(root, ps2::WidgetType::Column, "Menu");
-        widgets.set_anchor(menu, ps2::Anchor::Centre);
+        menu = widgets.add(root, nos::WidgetType::Column, "Menu");
+        widgets.set_anchor(menu, nos::Anchor::Centre);
         widgets.set_gap(menu, 0.0f, 6.0f);
-        ps2::Entity ok = widgets.add(menu, ps2::WidgetType::Button, "Ok");
+        nos::Entity ok = widgets.add(menu, nos::WidgetType::Button, "Ok");
         widgets.set_padding(ok, 8.0f, 4.0f, 8.0f, 4.0f);
-        widgets.set_alignment(ok, ps2::Align::Centre, ps2::Align::Start);
-        ps2::Entity label = widgets.add(ok, ps2::WidgetType::Text, "OkLabel");
+        widgets.set_alignment(ok, nos::Align::Centre, nos::Align::Start);
+        nos::Entity label = widgets.add(ok, nos::WidgetType::Text, "OkLabel");
         widgets.set_text(label, "OK");
-        ps2::Entity bar = widgets.add(menu, ps2::WidgetType::ProgressBar, "Bar");
+        nos::Entity bar = widgets.add(menu, nos::WidgetType::ProgressBar, "Bar");
         widgets.set_size(bar, 100.0f, 8.0f);
         widgets.set_progress(bar, 0.5f);
-        ps2::Entity grid = widgets.add(menu, ps2::WidgetType::Grid, "Keys");
+        nos::Entity grid = widgets.add(menu, nos::WidgetType::Grid, "Keys");
         widgets.set_columns(grid, 3);
-        ps2::Entity dot = widgets.add(root, ps2::WidgetType::Image, "Dot");
+        nos::Entity dot = widgets.add(root, nos::WidgetType::Image, "Dot");
         widgets.set_image(dot, "");
         widgets.set_visible(dot, false);
 
         if (title && menu && ok && label && bar && grid && dot) tags.add(self, "Made");
-        if (!widgets.add(title, ps2::WidgetType::Text, "Inside")) tags.add(self, "TextHoldsNothing");
+        if (!widgets.add(title, nos::WidgetType::Text, "Inside")) tags.add(self, "TextHoldsNothing");
         if (widgets.find(root, "OkLabel") == label) tags.add(self, "Found");
 
         widgets.on_clicked(ok, [this] {
@@ -53,20 +53,20 @@ public:
             if (clicks == 2) widgets.remove(menu);
         });
 
-        ps2::Entity mute = widgets.add(root, ps2::WidgetType::Button, "Mute");
+        nos::Entity mute = widgets.add(root, nos::WidgetType::Button, "Mute");
         widgets.on_clicked(mute, [this] { tags.add(self, "Muted"); });
         widgets.on_clicked(mute, {});
     }
 
 private:
-    ps2::Entity root;
-    ps2::Entity title;
-    ps2::Entity menu;
+    nos::Entity root;
+    nos::Entity title;
+    nos::Entity menu;
     int clicks = 0;
 };
 
-extern "C" const Ps2Class* const* hud_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(Hud)};
+extern "C" const NosClass* const* hud_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(Hud)};
     *count = 1;
     return list;
 }

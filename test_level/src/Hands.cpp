@@ -7,19 +7,19 @@ void Hands::on_begin() {
     // "Hands"): what reads it doesn't change when the key does.
     make_widget();
     shown.clear();
-    held = ps2::Entity();
+    held = nos::Entity();
     pressing = false;
 }
 
 void Hands::make_widget() {
-    const ps2::Colour bone{0.92f, 0.92f, 0.88f};
-    ps2::Entity root = widgets.create_on_screen();
-    ps2::Entity crosshair = widgets.add(root, ps2::WidgetType::Image, "Crosshair");
-    widgets.set_anchor(crosshair, ps2::Anchor::Centre);
+    const nos::Colour bone{0.92f, 0.92f, 0.88f};
+    nos::Entity root = widgets.create_on_screen();
+    nos::Entity crosshair = widgets.add(root, nos::WidgetType::Image, "Crosshair");
+    widgets.set_anchor(crosshair, nos::Anchor::Centre);
     widgets.set_size(crosshair, crosshair_size, crosshair_size);
     widgets.set_colour(crosshair, {bone.r, bone.g, bone.b, 0.6f});
-    prompt_text = widgets.add(root, ps2::WidgetType::Text, "Prompt");
-    widgets.set_anchor(prompt_text, ps2::Anchor::Centre);
+    prompt_text = widgets.add(root, nos::WidgetType::Text, "Prompt");
+    widgets.set_anchor(prompt_text, nos::Anchor::Centre);
     widgets.set_position(prompt_text, 0.0f, 56.0f);
     widgets.set_font(prompt_text, "", prompt_size);
     widgets.set_colour(prompt_text, bone);
@@ -27,12 +27,12 @@ void Hands::make_widget() {
 }
 
 void Hands::on_tick(float) {
-    if (held && !transform.get_of(held)) held = ps2::Entity();  // removed by something else
+    if (held && !transform.get_of(held)) held = nos::Entity();  // removed by something else
     if (use_panels()) {
         show_prompt("");
         return;
     }
-    std::optional<ps2::Hit> hit = look_at();
+    std::optional<nos::Hit> hit = look_at();
     std::string prompt = prompt_for(hit);
     show_prompt(prompt);
     if (prompt.empty() || !input.action_started("Use")) {
@@ -43,23 +43,23 @@ void Hands::on_tick(float) {
     else events.send(hit->object, "use");
 }
 
-void Hands::view_line(ps2::Vec3& start, ps2::Vec3& end) {
+void Hands::view_line(nos::Vec3& start, nos::Vec3& end) {
     // Along the player's view. In third person the view is behind the player,
     // looking at its head, so the reach counts from where the view's line passes
     // the player (in first person that's the view itself).
-    ps2::Transform view = camera.view_point();
-    ps2::Vec3 ahead = view.forward();
+    nos::Transform view = camera.view_point();
+    nos::Vec3 ahead = view.forward();
     start = view.translation;
     float flat = ahead.x * ahead.x + ahead.z * ahead.z;
     if (auto at = transform.location_of(world.player_pawn()); at && flat > 1e-4f) {
-        ps2::Vec3 away = *at - view.translation;
+        nos::Vec3 away = *at - view.translation;
         start += ahead * std::max(0.0f, (away.x * ahead.x + away.z * ahead.z) / flat);
     }
     end = start + ahead * reach;
 }
 
-std::optional<ps2::Hit> Hands::look_at() {
-    ps2::Vec3 start, end;
+std::optional<nos::Hit> Hands::look_at() {
+    nos::Vec3 start, end;
     view_line(start, end);
     // The player is left out; a held thing doesn't collide, so the ray goes past it.
     return physics.cast_ray(start, end, {world.player_pawn()});
@@ -72,7 +72,7 @@ bool Hands::use_panels() {
         pressing = false;
     }
     if (held) return false;  // hands full
-    ps2::Vec3 start, end;
+    nos::Vec3 start, end;
     view_line(start, end);
     if (!widgets.aim_pointer(start, end, {world.player_pawn()})) return false;
     if (input.action_started("Use")) {
@@ -82,7 +82,7 @@ bool Hands::use_panels() {
     return true;
 }
 
-std::string Hands::prompt_for(const std::optional<ps2::Hit>& hit) {
+std::string Hands::prompt_for(const std::optional<nos::Hit>& hit) {
     if (!hit) return "";
     if (held) {
         // Only on something facing up (a table, the floor) with room for it.
@@ -106,9 +106,9 @@ void Hands::show_prompt(const std::string& prompt) {
     widgets.set_text(prompt_text, text);
 }
 
-void Hands::pick_up(ps2::Entity thing) {
+void Hands::pick_up(nos::Entity thing) {
     auto at = transform.get_of(thing);
-    ps2::Entity view = camera.object();
+    nos::Entity view = camera.object();
     if (!at || !view) return;
     held = thing;
     rest_rotation = at->rotation;
@@ -117,25 +117,25 @@ void Hands::pick_up(ps2::Entity thing) {
         rest_middle = bounds->center - at->translation;
         rest_half_size = bounds->half_size;
     } else {
-        rest_middle = ps2::Vec3();
-        rest_half_size = ps2::Vec3(0.05f, 0.05f, 0.05f);
+        rest_middle = nos::Vec3();
+        rest_half_size = nos::Vec3(0.05f, 0.05f, 0.05f);
     }
     // Not colliding while carried: the player doesn't bump into it, rays miss it.
     physics.set_collision_enabled(thing, false);
     // Held below the middle of the view, turned the way it was as seen from there.
-    ps2::Transform offset = *at;
-    offset.translation = ps2::Vec3(0.0f, -hold_below, -hold_distance);
+    nos::Transform offset = *at;
+    offset.translation = nos::Vec3(0.0f, -hold_below, -hold_distance);
     offset.rotation = camera.view_point().rotation.inverse() * at->rotation;
     transform.attach(thing, view, offset);
     sound.play(pick_up_sound);
 }
 
-bool Hands::room_on(const ps2::Hit& on) {
+bool Hands::room_on(const nos::Hit& on) {
     // Its bottom just above the surface, then nothing solid where it would be;
     // a little smaller, so it can touch what's next to it.
-    ps2::Vec3 middle = on.point + ps2::Vec3(0.0f, put_down_lift + rest_half_size.y, 0.0f);
+    nos::Vec3 middle = on.point + nos::Vec3(0.0f, put_down_lift + rest_half_size.y, 0.0f);
     put_down_at = middle - rest_middle;
-    return physics.overlap_box(middle, rest_half_size * 0.9f, ps2::Quat(), {held}).empty();
+    return physics.overlap_box(middle, rest_half_size * 0.9f, nos::Quat(), {held}).empty();
 }
 
 void Hands::put_down() {
@@ -147,6 +147,6 @@ void Hands::put_down() {
     }
     physics.set_collision_enabled(held, true);
     // From where it lands, not from the hands.
-    sound.play_with(ps2::SoundSource::once(put_down_sound), ps2::SoundPlace::at(put_down_at));
-    held = ps2::Entity();
+    sound.play_with(nos::SoundSource::once(put_down_sound), nos::SoundPlace::at(put_down_at));
+    held = nos::Entity();
 }

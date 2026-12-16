@@ -3,9 +3,9 @@
 // tags itself with what it was given: "Delays.<n>" for how many delays and their
 // sum in tenths, "Code.<n>" for each code, "On" / "Off" for each switch, and
 // "Name=<name>" for each name (an empty one as "Name=").
-#include <ps2/actor.hpp>
+#include <nos/actor.hpp>
 
-class ArrayProbe : public ps2::Actor {
+class ArrayProbe : public nos::Actor {
 public:
     static constexpr bool ticks = false;
     std::vector<float> delays = {0.1f, 2.5f};
@@ -13,7 +13,7 @@ public:
     std::vector<bool> switches = {true};
     std::vector<std::string> names;
 
-    static void fields(ps2::Fields<ArrayProbe>& f) {
+    static void fields(nos::Fields<ArrayProbe>& f) {
         f.add("delays", &ArrayProbe::delays);
         f.add("codes", &ArrayProbe::codes);
         f.add("switches", &ArrayProbe::switches);
@@ -30,8 +30,8 @@ public:
     }
 };
 
-extern "C" const Ps2Class* const* array_probe_test_classes(uint32_t* count) {
-    static const Ps2Class* const list[] = {PS2_CLASS(ArrayProbe)};
+extern "C" const NosClass* const* array_probe_test_classes(uint32_t* count) {
+    static const NosClass* const list[] = {NOS_CLASS(ArrayProbe)};
     *count = 1;
     return list;
 }

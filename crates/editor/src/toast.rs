@@ -17,7 +17,7 @@
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::prelude::*;
+use nos_engine::prelude::*;
 
 use crate::{
     theme::{self, icons},
