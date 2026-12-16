@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 37
+#define NOS_API_VERSION 38
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -571,9 +571,9 @@ struct NosApi {
     bool (*light_set_cone_angle)(void*, NosEntity of, float degrees);
     float (*light_cone_angle)(void*, NosEntity of);
     /* Whether things cast shadows in its light (every light does unless set
-       otherwise): in real time when lit per pixel, a tube light's not yet; lit
-       per vertex, baked shadows stay as baked. The getter gives false if it
-       isn't a light. Unreal: SetCastShadows. */
+       otherwise): in real time when lit per pixel, a tube light's from its
+       middle; lit per vertex, baked shadows stay as baked. The getter gives
+       false if it isn't a light. Unreal: SetCastShadows. */
     bool (*light_set_cast_shadows)(void*, NosEntity of, bool on);
     bool (*light_casts_shadows)(void*, NosEntity of);
 
@@ -642,6 +642,12 @@ struct NosApi {
     /* A 3D camera drew the object in the last `within` seconds; false if it's
        gone. Unreal: WasRecentlyRendered(Tolerance). */
     bool (*rendering_was_drawn_of)(void*, NosEntity of, float within);
+    /* Whether the object stops lights' light, leaving a shadow (its meshes and
+       what's attached to it), until play stops; every object does but the
+       Player's stand-in body unless set. False if it's gone. Unreal:
+       UPrimitiveComponent::SetCastShadow / CastShadow. */
+    bool (*rendering_set_cast_shadows)(void*, NosEntity of, bool on);
+    bool (*rendering_casts_shadows)(void*, NosEntity of);
 
     /* A timer of this actor: the class's on_timer gets the handle returned here
        once, `seconds` from now (0 or less: next frame). 0 if none was set.

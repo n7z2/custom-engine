@@ -48,6 +48,8 @@ use bevy::{
 pub const MAX_DYNAMIC_LIGHTS: usize = 8;
 
 const SHADER_PATH: &str = "embedded://nos_engine/render/nos_vertex_lit.wgsl";
+/// Cut-outs' shadows: a fragment shader for Bevy's shadow maps.
+const CUTOUT_SHADOW_SHADER_PATH: &str = "embedded://nos_engine/render/nos_cutout_shadow.wgsl";
 
 const FLAG_UNLIT: u32 = 1;
 const FLAG_VCOL_IS_LIGHTING: u32 = 2;
@@ -61,6 +63,7 @@ pub struct NosRenderPlugin;
 impl Plugin for NosRenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "nos_vertex_lit.wgsl");
+        embedded_asset!(app, "nos_cutout_shadow.wgsl");
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
@@ -69,7 +72,7 @@ impl Plugin for NosRenderPlugin {
             // colours or drawn as blobs, and there are no Bevy lights, so
             // no shadow maps are drawn; per pixel, the real-time lights whose
             // Shadows are on draw our surfaces into their shadow maps
-            // (`lighting`).
+            // (`lighting`), cut-outs with their holes (`nos_cutout_shadow.wgsl`).
             prepass_enabled: false,
             shadows_enabled: true,
             ..default()
@@ -464,6 +467,13 @@ impl Material for NosMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
+    }
+
+    /// Drawn into shadow maps (per pixel), a cut-out leaves its holes out, so
+    /// light passes through them. Bevy runs it only for surfaces that may leave
+    /// holes; solid ones are drawn without it.
+    fn prepass_fragment_shader() -> ShaderRef {
+        CUTOUT_SHADOW_SHADER_PATH.into()
     }
 
     /// Per-pixel lighting is its own shader (`PER_PIXEL`): only the Lighting
@@ -980,6 +990,72 @@ fn spawn_present_camera(mut commands: Commands, target: Res<NosRenderTarget>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cut-out shadow shader reads the same material as the main one.
+    #[test]
+    fn cutout_shadows_read_the_same_material() {
+        let block = |source: &str| {
+            let start = source.find("struct NosMaterial {").expect("the material's struct");
+            let end = start + source[start..].find("};").unwrap();
+            source[start..end].to_owned()
+        };
+        let main = block(include_str!("nos_vertex_lit.wgsl"));
+        let cutout = block(include_str!("nos_cutout_shadow.wgsl"));
+        assert_eq!(main, cutout, "nos_cutout_shadow.wgsl's NosMaterial must match nos_vertex_lit.wgsl's");
+        assert!(include_str!("nos_cutout_shadow.wgsl").contains(&format!("FLAG_ALPHA_MASK: u32 = {FLAG_ALPHA_MASK}u")));
+        assert!(matches!(NosMaterial::prepass_fragment_shader(), ShaderRef::Path(_)), "Bevy's own would read a standard material");
+    }
+
+    /// naga_oil takes any word an import is used by for that import, a field
+    /// of ours too, whichever lighting method (`material.ambient` with
+    /// `bevy_pbr::ambient` imported): the shader then waits forever for a
+    /// module and nothing is drawn, with no error. A word WGSL keeps for
+    /// itself (`from`) is only found when drawn too, some only per pixel.
+    #[test]
+    fn shaders_use_no_name_they_cannot() {
+        for source in [include_str!("nos_vertex_lit.wgsl"), include_str!("nos_cutout_shadow.wgsl")] {
+            let mut names = Vec::new();
+            for block in source.split("#import").skip(1) {
+                // To the line's end, or to the `}` closing its first `{`.
+                let line_end = block.find('\n').unwrap_or(block.len());
+                let mut end = line_end;
+                if block[..line_end].contains('{') {
+                    let mut depth = 0;
+                    for (i, c) in block.char_indices() {
+                        depth += match c { '{' => 1, '}' => -1, _ => 0 };
+                        if c == '}' && depth == 0 {
+                            end = i;
+                            break;
+                        }
+                    }
+                }
+                for item in block[..end].split([',', '{', '}', '\n']).map(str::trim).filter(|i| !i.starts_with("//")) {
+                    // `bevy_pbr::` before a `{` leaves an empty last word.
+                    let name = item.rsplit(" as ").next().unwrap().rsplit("::").next().unwrap().trim();
+                    if !name.is_empty() {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+            let word_char = |c: char| c.is_alphanumeric() || c == '_';
+            for name in &names {
+                let field = format!(".{name}");
+                let used_as_field = source.match_indices(&field).any(|(i, _)| !source[i + field.len()..].starts_with(word_char));
+                assert!(!used_as_field, "`{name}` is imported and a field: import it `as` another name");
+            }
+            if source.contains("PER_PIXEL") {
+                for name in ["pbr_ambient", "lights", "shadows", "view"] {
+                    assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+                }
+            }
+            for word in ["from", "self", "match", "use", "mod", "impl", "move", "where"] {
+                for declared in ["let", "var", "const", "fn"] {
+                    assert!(!source.contains(&format!("{declared} {word} ")) && !source.contains(&format!("{declared} {word}:")), "`{word}` is kept by WGSL");
+                }
+            }
+        }
+        assert!(include_str!("nos_vertex_lit.wgsl").contains("ambient as pbr_ambient"));
+    }
 
     #[test]
     fn texture_and_model_switches_follow_the_project() {

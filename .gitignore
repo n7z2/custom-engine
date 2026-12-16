@@ -11,3 +11,6 @@
 /test_level/assets/maps_test
 /test_level/assets/levels/MapsTest.level.ron
 __pycache__/
+# Made by test_level/tools/make_cutout_test.py
+/test_level/assets/cutout_test
+/test_level/assets/levels/CutoutTest.level.ron

@@ -5,6 +5,63 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 109, Tube light shadows, cut-out shadows and Blocks light (item 28 part 2)
+
+**Done** (engine, editor, C++ API; the Apartment's three glowing strips get Blocks light off)
+- Per pixel, a tube light's whole row is shadowed from its middle: one light
+  there with shadows and no light of its own (one cube map per tube), found by
+  the row's parts through a key (`tube_shadow_key`), in our own light loop in
+  the per-pixel shader (Bevy's lighting and shadow functions, in place of its
+  `apply_pbr_lighting`), the bounce weighed by the same shadow. The neon
+  sign's pink no longer goes through the bedroom wall and ceiling. No cap
+  across tubes (each is at most 12 lights and one shadow map).
+- What shadowing from the middle costs, visibly: in the kitchen the cabinets
+  and counter throw large hard wedges across the right-hand wall; in the
+  bedroom the floor and wall left of the bed are dark, though the tube's left
+  end would light them.
+- A tube with a cone (none can be placed yet) leaves places beside its
+  middle's cone unshadowed (`in_spot_cone`): Bevy's spot shadow lookup would
+  read the map's edge there. Tested that the middle has the parts' cone; not
+  seen, as no level or game code can make one.
+- Cut-outs (masked materials) cast shadows with their holes
+  (`nos_cutout_shadow.wgsl`, `NosMaterial::prepass_fragment_shader`).
+  The Apartment has none: `test_level/tools/make_cutout_test.py` makes
+  `CutoutTest.level.ron` with a fence (gitignored outputs).
+- Properties > Rendering > **Blocks light** on objects with surfaces (Unreal's
+  Cast Shadow), saved only when not the kind's own (`casts_shadow`): off for
+  the Player's stand-in body (was part 1's hard exclusion), on for the rest.
+  It also leaves the object out of the per-vertex bake's shadow rays (still
+  lit, still bouncing light). Game code: `rendering.set_cast_shadows` /
+  `casts_shadows` in Rust, C (`NOS_API_VERSION` 38) and C++.
+- The Apartment's glowing strips (bedroom, kitchen, ceiling tube) have Blocks
+  light off: their tube light sits in front of them, so with tube shadows they
+  drew a dark band on their own wall.
+- Found while checking by eye: naga_oil takes an import's last word for any
+  use of it, our `material.ambient` too, so importing `bevy_pbr::ambient`
+  left every NosMaterial undrawn with no error (now `as pbr_ambient`); and
+  `from` is a WGSL keyword. A test now checks both shaders for these.
+- Tests: tube carrier light and the parts' key, surfaces' shadows (masked
+  cast, Blocks light on a parent covers its children), the bake's blockers,
+  the level's field and the Player's default, game code in Rust and from C,
+  the editor's copy to other selected objects, the cut-out shader's material
+  matching, shader names.
+
+**Checked by eye** (`screenshots/s109-*`): bedroom per pixel (pink through the
+wall gone; no band after the strips' change), neon sign, living room (the
+sofa now shadowed by the sign), kitchen, the cut-out level (the fence's
+shadow has its gaps; the one with Blocks light off casts none); per vertex
+bedroom and neon the same as s108 but for a few pixels at the ceiling edge
+that also differ between two runs of the same code (and the selection outline
+in s108's neon shot).
+
+**Unverified**: Blocks light switched in the editor by hand and seen to
+change at once; game code switching it in play; frame time with four tube
+shadow maps; Shadow Quality Low on tubes; a spot-shaped tube's shadows.
+
+**Next**: item 28 part 3, the sun and sky.
+
+---
+
 ## 2026-12-16: Session 108, Shadows per pixel from lamps, spots and the flashlight (item 28 part 1)
 
 **Done** (engine, editor, C++ API; the Apartment's `project.ron` gets the new line, `shadow_quality: Medium`, as the editor saves it; its level and classes unchanged)

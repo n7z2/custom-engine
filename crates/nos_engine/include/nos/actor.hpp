@@ -1463,8 +1463,8 @@ public:
     /// 0 if it isn't a spot light. Unreal: OuterConeAngle.
     float cone_angle(Entity of) const { return api().light_cone_angle(ctx(), of.bits()); }
     /// Whether things cast shadows in its light (every light does unless set
-    /// otherwise): in real time when lit per pixel, a tube light's not yet;
-    /// lit per vertex, baked shadows stay as baked. Unreal: SetCastShadows.
+    /// otherwise): in real time when lit per pixel, a tube light's from its
+    /// middle; lit per vertex, baked shadows stay as baked. Unreal: SetCastShadows.
     bool set_cast_shadows(Entity of, bool on) { return api().light_set_cast_shadows(ctx(), of.bits(), on); }
     /// False if it isn't a light. Unreal: CastShadows.
     bool casts_shadows(Entity of) const { return api().light_casts_shadows(ctx(), of.bits()); }
@@ -1617,7 +1617,8 @@ public:
     }
 };
 
-/// `rendering`: whether objects were drawn lately. Unreal: AActor's rendering functions.
+/// `rendering`: whether objects were drawn lately and cast shadows. Unreal:
+/// AActor's rendering functions, a primitive component's shadow settings.
 class RenderingGroup : public detail::Group {
 public:
     using Group::Group;
@@ -1629,6 +1630,15 @@ public:
     bool was_drawn_of(Entity of, float within = 0.2f) const {
         return api().rendering_was_drawn_of(ctx(), of.bits(), within);
     }
+    /// Whether an object stops lights' light, leaving a shadow: its meshes and
+    /// what's attached to it, until play stops (every object does but the
+    /// Player's stand-in body unless set; Properties > Blocks light). Off for
+    /// a player model with the view inside it. Lit per vertex a static
+    /// object's shadows change with the next bake. False if it's gone.
+    /// Unreal: UPrimitiveComponent::SetCastShadow.
+    bool set_cast_shadows(Entity of, bool on) { return api().rendering_set_cast_shadows(ctx(), of.bits(), on); }
+    /// False if it's gone. Unreal: UPrimitiveComponent::CastShadow.
+    bool casts_shadows(Entity of) const { return api().rendering_casts_shadows(ctx(), of.bits()); }
 };
 
 /// `timers`: this actor's functions called later, once or again and again:

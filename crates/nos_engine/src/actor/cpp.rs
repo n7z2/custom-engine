@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 37;
+pub const NOS_API_VERSION: u32 = 38;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -871,6 +871,9 @@ pub struct NosApi {
     pub sight_has_line_from: extern "C" fn(Ctx, NosVec3, u64) -> bool,
     /// Of any object, within seconds.
     pub rendering_was_drawn_of: extern "C" fn(Ctx, u64, f32) -> bool,
+    /// Of any object; false if it's gone.
+    pub rendering_set_cast_shadows: extern "C" fn(Ctx, u64, bool) -> bool,
+    pub rendering_casts_shadows: extern "C" fn(Ctx, u64) -> bool,
     /// Seconds; gives the handle, which the class's `on_timer` gets then, or 0.
     pub timers_after: extern "C" fn(Ctx, f32) -> u64,
     /// Seconds between calls; 0 for 0 or less.
@@ -1592,6 +1595,12 @@ extern "C" fn api_sight_has_line_from(ctx: Ctx, from: NosVec3, target: u64) -> b
 extern "C" fn api_rendering_was_drawn_of(ctx: Ctx, of: u64, within: f32) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().was_drawn_of(of, within)))
 }
+extern "C" fn api_rendering_set_cast_shadows(ctx: Ctx, of: u64, on: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().set_cast_shadows(of, on)))
+}
+extern "C" fn api_rendering_casts_shadows(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().casts_shadows(of)))
+}
 
 
 // timers: the C++ header keeps each timer's function and is told its handle
@@ -1852,6 +1861,8 @@ static API: NosApi = NosApi {
     sight_has_line_to: api_sight_has_line_to,
     sight_has_line_from: api_sight_has_line_from,
     rendering_was_drawn_of: api_rendering_was_drawn_of,
+    rendering_set_cast_shadows: api_rendering_set_cast_shadows,
+    rendering_casts_shadows: api_rendering_casts_shadows,
     timers_after: api_timers_after,
     timers_every: api_timers_every,
     timers_cancel: api_timers_cancel,
@@ -2957,6 +2968,10 @@ mod tests {
         assert!((API.rendering_was_drawn_of)(ctx, me.to_bits(), 0.2), "in front of the camera");
         assert!(!(API.rendering_was_drawn_of)(ctx, behind.to_bits(), 0.2), "behind it");
         assert!(!(API.rendering_was_drawn_of)(ctx, 0, 1.0), "no object");
+        assert!((API.rendering_casts_shadows)(ctx, behind.to_bits()));
+        assert!((API.rendering_set_cast_shadows)(ctx, behind.to_bits(), false));
+        assert!(!(API.rendering_casts_shadows)(ctx, behind.to_bits()));
+        assert!(!(API.rendering_set_cast_shadows)(ctx, 0, true) && !(API.rendering_casts_shadows)(ctx, 0), "no object");
         assert!((API.sight_has_line_to)(ctx, behind.to_bits()));
         assert!(!(API.sight_has_line_to)(ctx, far.to_bits()), "behind the wall");
         assert!(!(API.sight_has_line_to)(ctx, 0));

@@ -15,7 +15,9 @@
 //   Fog is worked out per pixel too; textures, colour levels and dither stay. A
 //   model's normal map (NOS_NORMAL_MAP) and roughness / metal map are read
 //   only then. Lights that cast shadows darken what's in their shadow, their
-//   bounced light too, so neither goes through walls.
+//   bounced light too, so neither goes through walls; a tube light's row of
+//   lights is shadowed from its middle (our own light loop, as Bevy's
+//   `apply_pbr_lighting` with the same functions, for that).
 
 #import bevy_pbr::{
     mesh_functions,
@@ -29,14 +31,18 @@
 #endif
 
 #ifdef PER_PIXEL
+// `ambient` as `pbr_ambient`: plain `ambient` is a field of ours, which
+// naga_oil would take for this import, whichever lighting method (and wait for
+// a module that never comes: nothing drawn, no error).
 #import bevy_pbr::{
     pbr_functions,
-    pbr_types,
+    lighting,
+    ambient as pbr_ambient,
     clustered_forward,
     mesh_bindings,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
-    mesh_view_bindings::clusterable_objects,
+    mesh_view_types::{POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT},
+    mesh_view_bindings::{clusterable_objects, lights},
     shadows,
 }
 #endif
@@ -347,87 +353,209 @@ fn spot_light(in: NosVertexOutput) -> vec3<f32> {
 }
 
 #ifdef PER_PIXEL
+// No light's shadow map.
+const NO_SHADOW: u32 = 0xffffffffu;
+
+// A light that gives no light and casts shadows: a tube light's shadow light
+// (`lighting::tube_shadow_light`), or one that lights nothing anyway.
+fn is_tube_shadow(light_id: u32) -> bool {
+    let light = &clusterable_objects.data[light_id];
+    return ((*light).flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u
+        && all((*light).color_inverse_square_range.rgb == vec3<f32>(0.0));
+}
+
+// The light whose shadow map shadows light `light_id`: its own if it casts
+// shadows; for a part of a tube light (its tube's key as a negative shadow
+// depth bias, `lighting::tube_shadow_key`), its tube's shadow light, found
+// among the lights `first` to `end` of this part of the screen by that key
+// (its radius), so the whole row is shadowed from its middle; else none.
+// Whether `position` is in a spot light's cone, so in its shadow map: Bevy's
+// spot shadow lookup doesn't check, and a tube's end parts light places
+// beside the middle spot's cone (a place outside it reads the map's edge).
+// The cone's cosine is from what Bevy packs: offset = -cos(outer) * scale.
+fn in_spot_cone(light_id: u32, position: vec3<f32>) -> bool {
+    let light = &clusterable_objects.data[light_id];
+    var spot_dir = vec3<f32>((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
+    spot_dir.y = sqrt(max(0.0, 1.0 - spot_dir.x * spot_dir.x - spot_dir.z * spot_dir.z));
+    if ((*light).flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u {
+        spot_dir.y = -spot_dir.y;
+    }
+    let cos_outer = -(*light).light_custom_data.w / (*light).light_custom_data.z;
+    let offset = position - (*light).position_radius.xyz;
+    return dot(spot_dir, normalize(offset)) >= cos_outer;
+}
+fn tube_shadow_of(light_id: u32, first: u32, end: u32) -> u32 {
+    let light = &clusterable_objects.data[light_id];
+    if ((*light).flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+        return light_id;
+    }
+    let key = -(*light).shadow_depth_bias;
+    if key < 1.0 {
+        return NO_SHADOW;
+    }
+    for (var i = first; i < end; i = i + 1u) {
+        let other = clustered_forward::get_clusterable_object_id(i);
+        if is_tube_shadow(other) && clusterable_objects.data[other].position_radius.w == key {
+            return other;
+        }
+    }
+    return NO_SHADOW;
+}
+
 // The surface of colour `surface` lit at this pixel by Bevy's real-time lights
-// and ambient light (already through the camera's exposure).
+// and ambient light (already through the camera's exposure), with a share of
+// each point light bounced back from the room. As Bevy's `apply_pbr_lighting`
+// for an opaque surface with no clear coat, using its functions, but each
+// light is darkened by the shadow map `tube_shadow_of` gives it.
 fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
-    var pbr = pbr_types::pbr_input_new();
-    pbr.material.base_color = vec4<f32>(surface, 1.0);
     // glTF: the material's own times its map's (Blender writes a factor of 1
     // when a map is plugged in).
     let rough_metal = textureSample(metallic_roughness_texture, metallic_roughness_sampler, in.uv);
-    pbr.material.perceptual_roughness = material.surface.x * rough_metal.g;
-    pbr.material.metallic = material.surface.y * rough_metal.b;
-    pbr.frag_coord = in.clip_position;
-    // Shadows fall on it unless the mesh says otherwise.
-    pbr.flags = in.mesh_flags;
-    pbr.world_position = vec4<f32>(in.world_position, 1.0);
+    let perceptual_roughness = material.surface.x * rough_metal.g;
+    let metallic = material.surface.y * rough_metal.b;
+    let world_position = vec4<f32>(in.world_position, 1.0);
+    // The mesh's own normal: what shadow maps are read along.
     let n = normalize(in.normal);
-    pbr.world_normal = n;
-    pbr.N = n;
+    var N = n;
 #ifdef NOS_NORMAL_MAP
 #ifdef VERTEX_TANGENTS
     // As Bevy's own: the mikktspace way, the exact inverse of how Blender bakes
     // them, so the normal isn't normalised again before.
     let tbn = pbr_functions::calculate_tbn_mikktspace(in.normal, in.tangent);
     let facing = textureSample(normal_texture, normal_sampler, in.uv).rgb;
-    pbr.N = pbr_functions::apply_normal_mapping(0u, tbn, false, true, facing);
+    N = pbr_functions::apply_normal_mapping(0u, tbn, false, true, facing);
 #endif
 #endif
-    pbr.is_orthographic = view.clip_from_view[3].w == 1.0;
-    pbr.V = pbr_functions::calculate_view(pbr.world_position, pbr.is_orthographic);
-    let diffuse = surface * (1.0 - pbr.material.metallic);
-    return pbr_functions::apply_pbr_lighting(pbr).rgb + bounced_light(in, diffuse);
+    let is_orthographic = view.clip_from_view[3].w == 1.0;
+    let V = pbr_functions::calculate_view(world_position, is_orthographic);
+    let NdotV = max(dot(N, V), 0.0001);
+    let diffuse_color = pbr_functions::calculate_diffuse_color(surface, metallic, 0.0, 0.0);
+    let F0 = pbr_functions::calculate_F0(surface, metallic, vec3<f32>(0.5));
+
+    var input: lighting::LightingInput;
+    input.layers[lighting::LAYER_BASE].NdotV = NdotV;
+    input.layers[lighting::LAYER_BASE].N = N;
+    input.layers[lighting::LAYER_BASE].R = reflect(-V, N);
+    input.layers[lighting::LAYER_BASE].perceptual_roughness = perceptual_roughness;
+    input.layers[lighting::LAYER_BASE].roughness = lighting::perceptualRoughnessToRoughness(perceptual_roughness);
+    input.P = in.world_position;
+    input.V = V;
+    input.diffuse_color = diffuse_color;
+    input.F0_ = F0;
+    input.F_ab = lighting::F_AB(perceptual_roughness, NdotV);
+
+    // Shadows fall on it unless the mesh says otherwise.
+    let receives = (in.mesh_flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
+    let view_z = view_depth(in);
+    let ranges = lights_near(in);
+    var direct = vec3<f32>(0.0);
+    var bounced = vec3<f32>(0.0);
+    // A tube's parts come one after another: its shadow is read once.
+    var shadow_from = NO_SHADOW;
+    var shadow = 1.0;
+    let first_point = ranges.first_point_light_index_offset;
+    let first_spot = ranges.first_spot_light_index_offset;
+    for (var i = first_point; i < first_spot; i = i + 1u) {
+        let light_id = clustered_forward::get_clusterable_object_id(i);
+        if is_tube_shadow(light_id) {
+            continue;
+        }
+        var lit = 1.0;
+        if receives {
+            let caster = tube_shadow_of(light_id, first_point, first_spot);
+            if caster != NO_SHADOW {
+                if caster != shadow_from {
+                    shadow = shadows::fetch_point_shadow(caster, world_position, n);
+                    shadow_from = caster;
+                }
+                lit = shadow;
+            }
+        }
+        direct = direct + lighting::point_light(light_id, &input, true) * lit;
+        bounced = bounced + bounced_from(light_id, in.world_position) * lit;
+    }
+    shadow_from = NO_SHADOW;
+    let end_spot = ranges.first_reflection_probe_index_offset;
+    for (var i = first_spot; i < end_spot; i = i + 1u) {
+        let light_id = clustered_forward::get_clusterable_object_id(i);
+        if is_tube_shadow(light_id) {
+            continue;
+        }
+        var lit = 1.0;
+        if receives {
+            var caster = tube_shadow_of(light_id, first_spot, end_spot);
+            // A tube's part beside its middle's cone: unshadowed there.
+            if caster != NO_SHADOW && caster != light_id && !in_spot_cone(caster, in.world_position) {
+                caster = NO_SHADOW;
+            }
+            if caster != NO_SHADOW {
+                if caster != shadow_from {
+                    let near_z = clusterable_objects.data[caster].shadow_map_near_z;
+                    shadow = shadows::fetch_spot_shadow(caster, world_position, n, near_z);
+                    shadow_from = caster;
+                }
+                lit = shadow;
+            }
+        }
+        direct = direct + lighting::spot_light(light_id, &input, true) * lit;
+    }
+    for (var i = 0u; i < lights.n_directional_lights; i = i + 1u) {
+        var lit = 1.0;
+        if receives && (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+            lit = shadows::fetch_directional_shadow(i, world_position, n, view_z);
+        }
+        direct = direct + lighting::directional_light(i, &input, true) * lit;
+    }
+    let indirect = pbr_ambient::ambient_light(world_position, N, V, NdotV, diffuse_color, F0, perceptual_roughness, vec3<f32>(1.0));
+    let diffuse = surface * (1.0 - metallic);
+    return view.exposure * (direct + indirect) + diffuse * bounced * (material.surface.z * 81.0 / 4.0 / 3.14159265) * view.exposure;
+}
+
+// How far in front of the camera this pixel is, as Bevy's clusters count it.
+fn view_depth(in: NosVertexOutput) -> f32 {
+    return dot(vec4<f32>(
+        view.view_from_world[0].z,
+        view.view_from_world[1].z,
+        view.view_from_world[2].z,
+        view.view_from_world[3].z,
+    ), vec4<f32>(in.world_position, 1.0));
 }
 
 // The real-time lights reaching this part of the screen: what each of its
 // pixels works out.
 fn lights_near(in: NosVertexOutput) -> clustered_forward::ClusterableObjectIndexRanges {
     let is_orthographic = view.clip_from_view[3].w == 1.0;
-    let view_z = dot(vec4<f32>(
-        view.view_from_world[0].z,
-        view.view_from_world[1].z,
-        view.view_from_world[2].z,
-        view.view_from_world[3].z,
-    ), vec4<f32>(in.world_position, 1.0));
-    let cluster = clustered_forward::fragment_cluster_index(in.clip_position.xy, view_z, is_orthographic);
+    let cluster = clustered_forward::fragment_cluster_index(in.clip_position.xy, view_depth(in), is_orthographic);
     return clustered_forward::unpack_clusterable_object_index_ranges(cluster);
 }
 
-// How many real-time lights reach this part of the screen.
+// How many real-time lights reach this part of the screen (tube lights' shadow
+// lights, which give none, left out).
 fn lights_here(in: NosVertexOutput) -> u32 {
     let ranges = lights_near(in);
-    return ranges.first_reflection_probe_index_offset - ranges.first_point_light_index_offset;
+    var count = 0u;
+    for (var i = ranges.first_point_light_index_offset; i < ranges.first_reflection_probe_index_offset; i = i + 1u) {
+        if !is_tube_shadow(clustered_forward::get_clusterable_object_id(i)) {
+            count = count + 1u;
+        }
+    }
+    return count;
 }
 
-// Light bounced back from the room by each point light, whichever way the
-// surface (of diffuse colour `diffuse`) faces: a share (material.surface.z) of
-// what a surface facing one of ours gets, fading as ours do, (1 - d / range)².
-// Stands in for the bounce per-vertex lighting bakes. Mirrors
-// `lighting::bounced_light`. A light that casts shadows bounces only where it
-// shines, so its light stays in its room (in its shadow there's none either).
-fn bounced_light(in: NosVertexOutput, diffuse: vec3<f32>) -> vec3<f32> {
-    let share = material.surface.z;
-    if share <= 0.0 {
-        return vec3<f32>(0.0);
-    }
-    let ranges = lights_near(in);
-    let receives = (in.mesh_flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
-    var sum = vec3<f32>(0.0);
-    for (var i = ranges.first_point_light_index_offset; i < ranges.first_spot_light_index_offset; i = i + 1u) {
-        let light_id = clustered_forward::get_clusterable_object_id(i);
-        let light = &clusterable_objects.data[light_id];
-        let inverse_square_range = (*light).color_inverse_square_range.w;
-        let distance = length((*light).position_radius.xyz - in.world_position);
-        let fade = max(1.0 - distance * sqrt(inverse_square_range), 0.0);
-        var lit = 1.0;
-        if receives && ((*light).flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && fade > 0.0 {
-            lit = shadows::fetch_point_shadow(light_id, vec4<f32>(in.world_position, 1.0), normalize(in.normal));
-        }
-        sum = sum + (*light).color_inverse_square_range.rgb * fade * fade * inverse_square_range * lit;
-    }
-    // Ours a third of the way out is 4/9 of its intensity; Bevy's there is
-    // colour / (π (range / 3)²) through the exposure: 81/4.
-    return diffuse * sum * (share * 81.0 / 4.0 / 3.14159265) * view.exposure;
+// Light bounced back from the room by point light `light_id`, whichever way
+// the surface at `at` faces, before its share (material.surface.z) and the
+// surface's diffuse colour: what a surface facing one of ours gets, fading as
+// ours do, (1 - d / range)². Stands in for the bounce per-vertex lighting
+// bakes. Mirrors `lighting::bounced_light`: ours a third of the way out is 4/9
+// of its intensity, Bevy's there is colour / (π (range / 3)²) through the
+// exposure, 81/4, which `lit_per_pixel` applies. Darkened by the light's
+// shadow there, so it stays in its room (in its shadow there's none either).
+fn bounced_from(light_id: u32, at: vec3<f32>) -> vec3<f32> {
+    let light = &clusterable_objects.data[light_id];
+    let inverse_square_range = (*light).color_inverse_square_range.w;
+    let distance = length((*light).position_radius.xyz - at);
+    let fade = max(1.0 - distance * sqrt(inverse_square_range), 0.0);
+    return (*light).color_inverse_square_range.rgb * fade * fade * inverse_square_range;
 }
 #endif
 

@@ -177,10 +177,9 @@ foliage) is left for later.
       stand-in (`BOUNCED_LIGHT`) isn't stopped by walls: once lights are, it
       lights the next room on its own (weigh it by the light's shadow, or
       leave it to item 29's ambient occlusion). Decide which
-      parts of a tube light cast shadows per pixel (one or none: a cube shadow
-      map for each of its up to 12 lights won't do), and whether tube lights
-      get a cap across tubes (none today: four long tubes are about 48 lights
-      per pixel)
+      parts of a tube light cast shadows per pixel (decided, part 2: the
+      whole row from its middle, one cube map per tube), and whether tube
+      lights get a cap across tubes (decided, part 2: none)
 - [ ] Roadmap item 28 in parts (each builds, passes the tests and leaves the
       Apartment and the editor working both ways):
       - [x] Part 1, real-time shadows per pixel from lamps, spots and the
@@ -204,28 +203,50 @@ foliage) is left for later.
         (moonlight, flashlight: 2048 px), about 100 MB of shadow maps (frame
         time not measured); the fill lights cast none, nor does a light
         switched off. Per vertex no shadow maps are drawn at all
-      - [ ] Part 2, tube lights' shadows and cut-outs: a tube's row shadowed
-        from its middle, one cube map for all its parts (Unreal shadows a
-        Source Length light from its middle), which needs our own light loop
-        in the per-pixel shader instead of Bevy's `apply_pbr_lighting`; masked
-        (cut-out) surfaces casting cut-out shadows (a shadow shader reading
-        their texture); then the neon sign's pink no longer goes through the
-        bedroom wall. Look at a cap across tubes then. Also a per-object Cast
-        Shadows (Unreal: a primitive's Cast Shadow) in Properties and from
-        game code, for a game's own player model, with our own label in
-        Properties (not Unreal's "Cast Shadows")
+      - [x] Part 2, tube lights' shadows, cut-outs and a per-object switch:
+        a tube's whole row shadowed from its middle by one light there that
+        gives none of its own (one cube map per tube; Unreal shadows a Source
+        Length light from its middle), found by the parts through a key
+        (`tube_shadow_key`), in our own light loop in the per-pixel shader
+        (Bevy's functions, as its `apply_pbr_lighting`), its bounce too: the
+        neon sign's pink no longer goes through the bedroom wall. Cut-outs
+        (masked) cast shadows with their holes (`nos_cutout_shadow.wgsl`,
+        checked on `test_level/tools/make_cutout_test.py`'s level: the
+        Apartment has none). Properties > Rendering > **Blocks light** on
+        objects with surfaces (Unreal's Cast Shadow; saved only when not its
+        kind's own: off for the Player's stand-in body, on for the rest), also
+        out of the per-vertex bake's shadow rays; game code
+        `rendering.set_cast_shadows` / `casts_shadows` (C API 38). No cap
+        across tubes: each is at most 12 lights and one shadow map, and Bevy's
+        clusters light a pixel only with those in reach (the Apartment's four
+        tubes: 32 lights, 4 cube maps; frame time not measured). The
+        Apartment's three glowing strips have Blocks light off (their tube
+        light is in front of them: they'd shadow their own wall). A tube
+        with a cone (none can be placed yet: a placed Spot Light has no
+        length) leaves places beside its middle's cone unshadowed, as its
+        shadow map doesn't reach them. The key rides on Bevy 0.16's insides
+        (a light's radius only used for soft shadows): recheck on upgrade
       - [ ] Part 3, the sun and sky: the level's sun with cascaded shadow maps
         (Unreal: a movable directional light's cascades), its quality from
         Shadow Quality; a sky and time of day set from code (Rust and C++).
         Cap the spot and sun shadow size at 2048: Bevy's spot maps share the
         sun's size, so High would make 4096 px cascades (Unreal's highest is
-        2048)
+        2048). If the sky is to light surfaces through an environment map,
+        the per-pixel light loop (`lit_per_pixel`) needs Bevy's
+        `environment_map::environment_map_light` added: it leaves out
+        environment maps, irradiance volumes, lightmaps, transmission,
+        clearcoat, anisotropy and emissive, none of which `NosMaterial` uses
+        today
       - [ ] Part 4, the Apartment: the window's light changing with the time,
         the flashlight's shadows looked at in play, and the README's per-pixel
         pictures retaken with shadows. Measure the frame time with shadows,
         also with a CCTV camera active (every shadow map is drawn once per
         active 3D camera), and look at Low (512 px, hard edges) up close for
-        shadow acne
+        shadow acne. Measure too what tube shadows cost: `tube_shadow_of`
+        looping over the cluster's lights for each tube part per pixel, and
+        the extra cube map per shadowed tube. A masked (cut-out) object in the
+        Apartment casting a cut-out shadow (a plant, a fence or a grille),
+        the way item 27 part 3 took the models' maps into the Apartment
 - [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
       occlusion and tone mapping, set in post-process volumes and Level Settings,
       each with an on / off and quality setting for players. Look then at the

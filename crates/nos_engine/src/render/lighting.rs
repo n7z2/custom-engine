@@ -13,9 +13,11 @@
 //!   lights each pixel with them (Bevy's physically based lighting), with the
 //!   same textures, their sharp filtering, fog and colour levels, and a model's
 //!   normal and roughness / metal maps. A tube light is a row of lights along
-//!   its length ([`TubeLightPart`]). Lights whose Shadows are on cast real-time
-//!   shadows, drawn as the project's [`ShadowQuality`] says (tube lights not
-//!   yet: see [`real_time_light`]).
+//!   its length ([`TubeLightPart`]), shadowed from its middle
+//!   ([`tube_shadow_light`]). Lights whose Shadows are on cast real-time
+//!   shadows, drawn as the project's [`ShadowQuality`] says, from every object
+//!   that doesn't say otherwise ([`CastsNoShadow`]); cut-outs cast cut-out
+//!   shadows (`nos_cutout_shadow.wgsl`).
 //!
 //! The method in use ([`ActiveLightingMethod`]) is the project's
 //! ([`ProjectRendering::lighting_method`](crate::project::ProjectRendering)),
@@ -182,7 +184,7 @@ impl Plugin for LightingMethodPlugin {
                 Update,
                 (
                     choose_lighting_method,
-                    (light_per_pixel, light_tubes_per_pixel, follow_shadow_quality, see_through_casts_no_shadow)
+                    (light_per_pixel, light_tubes_per_pixel, follow_shadow_quality, cast_shadows_as_told)
                         .run_if(per_pixel),
                     end_per_pixel_lights.run_if(per_vertex),
                 )
@@ -282,31 +284,80 @@ pub fn tube_light_part_offset(length: f32, parts: usize, index: usize) -> f32 {
     -length / 2.0 + share * (index as f32 + 0.5)
 }
 
+/// Whether a light casts real-time shadows: its Shadows are on, it's shown and
+/// `quality` draws any (a light switched off draws no shadow maps).
+fn casts_shadows(light: &NosPointLight, hidden: bool, quality: ShadowQuality) -> bool {
+    light.shadows && !hidden && quality.casts()
+}
+
 /// Ours as Bevy's: a spot if it has an angle, else a point; `share` of its
 /// light (a part of a tube light), as big as that part's piece of the tube.
-/// It casts shadows when its Shadows are on, it's shown and `quality` draws
-/// any (a light switched off draws no shadow maps), except a
-/// part of a tube light: a shadow map for each of its up to
-/// [`MAX_TUBE_LIGHT_PARTS`] lights would cost six pictures apiece, and one
-/// for the middle part alone would shadow only its share. (Unreal shadows a
-/// tube from its middle for all of it; that needs our own light loop in the
-/// per-pixel shader, roadmap item 28.)
-fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: ShadowQuality) -> RealTimeLight {
+/// It casts shadows as [`casts_shadows`] says, except a part of a tube light,
+/// which casts none of its own: with `tube` (its tube's [`tube_shadow_key`])
+/// it's shadowed by its tube's [`tube_shadow_light`], which the per-pixel
+/// shader finds by that key.
+fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: ShadowQuality, tube: Option<f32>) -> RealTimeLight {
     let share = share.max(1);
     let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) / share as f32 };
     let radius = light.length / share as f32 / 2.0;
-    let shadows = light.shadows && !hidden && quality.casts() && share == 1;
+    let shadows = share == 1 && casts_shadows(light, hidden, quality);
     match light.angle {
+        None => {
+            let mut point = PointLight { color: light.color, intensity, range: light.range, radius, shadows_enabled: shadows, ..default() };
+            if let Some(key) = tube {
+                point.shadow_depth_bias = -key;
+            }
+            RealTimeLight::Point(point)
+        }
+        Some(angle) => {
+            let mut spot = spot(light.color, intensity, light.range, angle, shadows);
+            if let Some(key) = tube {
+                spot.shadow_depth_bias = -key;
+            }
+            RealTimeLight::Spot(spot)
+        }
+    }
+}
+
+/// How the per-pixel shader tells which tube light a part of a row belongs
+/// to: a whole number of its own for each tube light (from its entity), 1 or
+/// more. The tube's [`tube_shadow_light`] carries it as its radius (it gives no
+/// light, so its size changes nothing), each part as a negative shadow depth
+/// bias (a part casts no shadow of its own, so the bias isn't otherwise used).
+/// Read by `tube_shadow_of` in `nos_vertex_lit.wgsl`.
+///
+/// This leans on Bevy 0.16's insides: a light's radius only goes to its
+/// `soft_shadow_size` when soft shadows are on (we don't turn them on), and an
+/// unshadowed light's bias is passed through unused. Recheck both when Bevy is
+/// upgraded.
+pub fn tube_shadow_key(light: Entity) -> f32 {
+    // Whole numbers below 2^24 are exact in an f32.
+    (light.index() % ((1 << 24) - 1) + 1) as f32
+}
+
+/// Per pixel, the light a tube light casts its shadows from, for the whole row
+/// of its parts: a light at its middle that gives none of its own, as Unreal
+/// shadows a light with a Source Length from its middle. One shadow map for
+/// the tube, not one per part (six pictures apiece for up to
+/// [`MAX_TUBE_LIGHT_PARTS`]). It reaches as far as the tube's ends do, so every
+/// part's light finds it. `None` when the tube casts no shadows
+/// ([`casts_shadows`]).
+fn tube_shadow_light(light: &NosPointLight, hidden: bool, quality: ShadowQuality, key: f32) -> Option<RealTimeLight> {
+    if !casts_shadows(light, hidden, quality) {
+        return None;
+    }
+    let range = light.range + light.length / 2.0;
+    Some(match light.angle {
         None => RealTimeLight::Point(PointLight {
-            color: light.color,
-            intensity,
-            range: light.range,
-            radius,
-            shadows_enabled: shadows,
+            color: Color::BLACK,
+            intensity: 0.0,
+            range,
+            radius: key,
+            shadows_enabled: true,
             ..default()
         }),
-        Some(angle) => RealTimeLight::Spot(spot(light.color, intensity, light.range, angle, shadows)),
-    }
+        Some(angle) => RealTimeLight::Spot(SpotLight { radius: key, ..spot(Color::BLACK, 0.0, range, angle, true) }),
+    })
 }
 
 /// A Bevy spot light with a soft edge, as ours: full from the middle to about
@@ -327,15 +378,18 @@ fn same_point(a: &PointLight, b: &PointLight) -> bool {
         && a.range == b.range
         && a.radius == b.radius
         && a.shadows_enabled == b.shadows_enabled
+        && a.shadow_depth_bias == b.shadow_depth_bias
 }
 
 fn same_spot(a: &SpotLight, b: &SpotLight) -> bool {
     a.color == b.color
         && a.intensity == b.intensity
         && a.range == b.range
+        && a.radius == b.radius
         && a.outer_angle == b.outer_angle
         && a.inner_angle == b.inner_angle
         && a.shadows_enabled == b.shadows_enabled
+        && a.shadow_depth_bias == b.shadow_depth_bias
 }
 
 /// The project's shadow quality (Medium without a project).
@@ -385,18 +439,15 @@ fn light_per_pixel(
 ) {
     let quality = shadow_quality(project.as_deref());
     for (entity, light, hidden, point, spot_now) in &lamps {
-        if tube_light_parts(light.length) > 1 {
-            // A row of lights instead ([`light_tubes_per_pixel`]).
-            if point.is_some() {
-                commands.entity(entity).remove::<PointLight>();
-            }
-            if spot_now.is_some() {
-                commands.entity(entity).remove::<SpotLight>();
-            }
-            continue;
-        }
-        match real_time_light(light, hidden, 1, quality) {
-            RealTimeLight::Point(wanted) => {
+        let wanted = if tube_light_parts(light.length) > 1 {
+            // A row of lights instead ([`light_tubes_per_pixel`]); this one
+            // only casts their shadows.
+            tube_shadow_light(light, hidden, quality, tube_shadow_key(entity))
+        } else {
+            Some(real_time_light(light, hidden, 1, quality, None))
+        };
+        match wanted {
+            Some(RealTimeLight::Point(wanted)) => {
                 if !point.is_some_and(|p| same_point(p, &wanted)) {
                     commands.entity(entity).insert(wanted);
                 }
@@ -404,12 +455,20 @@ fn light_per_pixel(
                     commands.entity(entity).remove::<SpotLight>();
                 }
             }
-            RealTimeLight::Spot(wanted) => {
+            Some(RealTimeLight::Spot(wanted)) => {
                 if !spot_now.is_some_and(|s| same_spot(s, &wanted)) {
                     commands.entity(entity).insert(wanted);
                 }
                 if point.is_some() {
                     commands.entity(entity).remove::<PointLight>();
+                }
+            }
+            None => {
+                if point.is_some() {
+                    commands.entity(entity).remove::<PointLight>();
+                }
+                if spot_now.is_some() {
+                    commands.entity(entity).remove::<SpotLight>();
                 }
             }
         }
@@ -457,7 +516,8 @@ fn light_per_pixel(
 }
 
 /// Per-pixel lighting: a tube light as a row of lights along its length
-/// ([`tube_light_parts`]), sharing its light, each following it.
+/// ([`tube_light_parts`]), sharing its light, each following it, shadowed by
+/// the tube's [`tube_shadow_light`] when it casts shadows.
 #[allow(clippy::type_complexity)]
 fn light_tubes_per_pixel(
     mut commands: Commands,
@@ -472,6 +532,7 @@ fn light_tubes_per_pixel(
         &mut Visibility,
     )>,
 ) {
+    let quality = shadow_quality(project.as_deref());
     let mut have: std::collections::HashMap<(Entity, usize), Entity> =
         parts.iter().map(|(entity, part, ..)| ((part.light, part.index), entity)).collect();
     for (light_entity, light, hidden, global, visible) in &tubes {
@@ -481,10 +542,12 @@ fn light_tubes_per_pixel(
         }
         let (_, rotation, middle) = global.to_scale_rotation_translation();
         let shown = if visible.get() { Visibility::Inherited } else { Visibility::Hidden };
+        // Shadowed by the tube's own shadow light, when it has one.
+        let key = casts_shadows(light, hidden, quality).then(|| tube_shadow_key(light_entity));
         for index in 0..count {
             let offset = tube_light_part_offset(light.length, count, index);
             let place = Transform { translation: middle + rotation * Vec3::X * offset, rotation, ..default() };
-            let wanted = real_time_light(light, hidden, count, shadow_quality(project.as_deref()));
+            let wanted = real_time_light(light, hidden, count, quality, key);
             let Some(part_entity) = have.remove(&(light_entity, index)) else {
                 let part = TubeLightPart { light: light_entity, index };
                 let mut made = commands.spawn((Name::new("Tube light part (per-pixel lighting)"), part, place, shown));
@@ -544,30 +607,57 @@ fn follow_shadow_quality(
     }
 }
 
-/// A see-through surface (any [`NosMaterial`] that isn't opaque: glass, glows,
-/// particles, blob shadows, fading things) given [`NotShadowCaster`] by
-/// [`see_through_casts_no_shadow`], so it's taken away again if it turns
-/// opaque. One given `NotShadowCaster` by anything else keeps it.
-#[derive(Component)]
-pub struct SeeThroughCastsNoShadow;
+/// An object that casts no shadows: neither its meshes nor those of what's
+/// attached to it stop any light. Off for the Player's stand-in body (the
+/// view and a flashlight are inside it), on for everything else unless the
+/// level or game code says otherwise. Per pixel it leaves the meshes out of
+/// the shadow maps; per vertex, out of the bake's shadows (still lit, and
+/// still giving bounced light). Unreal: `UPrimitiveComponent::CastShadow`.
+/// Set by the level (`LevelObjectData::casts_shadow`) and game code
+/// (`rendering.set_cast_shadows`).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct CastsNoShadow;
 
-/// Per-pixel lighting: see-through surfaces cast no shadows (Bevy would draw
-/// them solid into the shadow maps). Masked ones (cut-outs) neither, until a
-/// shadow shader reads their texture.
+/// Whether `entity` casts shadows: neither it nor anything it hangs from is
+/// [`CastsNoShadow`].
+pub fn casts_shadow(entity: Entity, switched_off: &Query<(), With<CastsNoShadow>>, parents: &Query<&ChildOf>) -> bool {
+    !switched_off.contains(entity) && !parents.iter_ancestors(entity).any(|up| switched_off.contains(up))
+}
+
+/// A mesh given [`NotShadowCaster`] by [`cast_shadows_as_told`], so it's
+/// taken away again when it should cast again. One given `NotShadowCaster` by
+/// anything else keeps it.
+#[derive(Component)]
+pub struct ShadowLeftOut;
+
+/// Whether a surface of `material` is see-through, and so casts no shadow:
+/// glass, glows, particles, blob shadows, fading things. Cut-outs (masked)
+/// aren't: they cast a cut-out shadow (`nos_cutout_shadow.wgsl`).
+pub fn see_through(material: &NosMaterial) -> bool {
+    !matches!(material.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
+}
+
+/// Per-pixel lighting: meshes cast shadows unless they're see-through (Bevy
+/// would draw them solid into the shadow maps) or their object says not
+/// ([`CastsNoShadow`]).
 #[allow(clippy::type_complexity)]
-fn see_through_casts_no_shadow(
+fn cast_shadows_as_told(
     mut commands: Commands,
     materials: Option<Res<Assets<NosMaterial>>>,
-    surfaces: Query<(Entity, &MeshMaterial3d<NosMaterial>, Has<NotShadowCaster>, Has<SeeThroughCastsNoShadow>)>,
+    meshes: Query<(Entity, Option<&MeshMaterial3d<NosMaterial>>, Has<NotShadowCaster>, Has<ShadowLeftOut>), With<Mesh3d>>,
+    switched_off: Query<(), With<CastsNoShadow>>,
+    parents: Query<&ChildOf>,
 ) {
-    let Some(materials) = materials else { return };
-    for (entity, material, casts_none, ours) in &surfaces {
-        let Some(material) = materials.get(&material.0) else { continue };
-        let see_through = material.alpha_mode != AlphaMode::Opaque;
-        if see_through && !casts_none {
-            commands.entity(entity).insert((NotShadowCaster, SeeThroughCastsNoShadow));
-        } else if !see_through && ours {
-            commands.entity(entity).remove::<(NotShadowCaster, SeeThroughCastsNoShadow)>();
+    let any_off = !switched_off.is_empty();
+    for (entity, material, casts_none, ours) in &meshes {
+        let clear = material
+            .and_then(|m| materials.as_ref().and_then(|all| all.get(&m.0)))
+            .is_some_and(see_through);
+        let none = clear || (any_off && !casts_shadow(entity, &switched_off, &parents));
+        if none && !casts_none {
+            commands.entity(entity).insert((NotShadowCaster, ShadowLeftOut));
+        } else if !none && ours {
+            commands.entity(entity).remove::<(NotShadowCaster, ShadowLeftOut)>();
         }
     }
 }
@@ -749,7 +839,7 @@ mod tests {
             parts
         };
         let row = parts(&mut app);
-        assert!(app.world().get::<PointLight>(tube).is_none(), "not one light at its middle");
+        assert_eq!(app.world().get::<PointLight>(tube).unwrap().intensity, 0.0, "no light at its middle, only its shadows");
         assert_eq!(row.len(), 11);
         assert!(row.iter().all(|(part, ..)| part.light == tube));
         let total: f32 = row.iter().map(|(_, point, ..)| point.intensity).sum();
@@ -805,6 +895,30 @@ mod tests {
     }
 
     #[test]
+    fn a_spot_tubes_middle_has_its_parts_cone() {
+        // The shader treats a place outside the middle spot's cone as
+        // unshadowed (its map doesn't reach there): the cone must be the parts'.
+        let mut app = app(LightingMethod::PerPixel);
+        app.insert_resource(PointLightShadowMap::default()).insert_resource(DirectionalLightShadowMap::default());
+        let down = Transform::from_rotation(Quat::from_rotation_x(-PI / 2.0));
+        let tube = NosPointLight { length: 2.0, angle: Some(40.0), ..default() };
+        let tube = app.world_mut().spawn((tube, down, GlobalTransform::from(down), InheritedVisibility::VISIBLE)).id();
+        app.update();
+        let world = app.world_mut();
+        let key = tube_shadow_key(tube);
+        let middle = world.get::<SpotLight>(tube).unwrap().clone();
+        assert!(middle.shadows_enabled && middle.intensity == 0.0 && middle.radius == key);
+        let parts: Vec<(SpotLight, Transform)> =
+            world.query_filtered::<(&SpotLight, &Transform), With<TubeLightPart>>().iter(world).map(|(s, t)| (s.clone(), *t)).collect();
+        assert!(!parts.is_empty());
+        for (part, place) in parts {
+            assert_eq!((part.outer_angle, part.inner_angle), (middle.outer_angle, middle.inner_angle));
+            assert!(!part.shadows_enabled && part.shadow_depth_bias == -key);
+            assert!(place.rotation.abs_diff_eq(down.rotation, 1e-5), "shining the same way");
+        }
+    }
+
+    #[test]
     fn lights_cast_shadows_per_pixel_when_theirs_are_on() {
         let mut app = app(LightingMethod::PerPixel);
         app.insert_resource(PointLightShadowMap::default()).insert_resource(DirectionalLightShadowMap::default());
@@ -830,12 +944,30 @@ mod tests {
         assert!(!world.get::<PointLight>(off).unwrap().shadows_enabled, "switched off: no shadow maps drawn");
         assert!(!world.get::<SpotLight>(torch_off).unwrap().shadows_enabled, "a flashlight switched off neither");
         let world = app.world_mut();
-        let parts: Vec<bool> = world.query_filtered::<&PointLight, With<TubeLightPart>>().iter(world).map(|p| p.shadows_enabled).collect();
+        let parts: Vec<(bool, f32)> =
+            world.query_filtered::<&PointLight, With<TubeLightPart>>().iter(world).map(|p| (p.shadows_enabled, p.shadow_depth_bias)).collect();
         assert_eq!(parts.len(), 11);
-        assert!(parts.iter().all(|on| !on), "a tube's row casts none");
+        // The whole row shadowed from its middle: one shadow map for the tube,
+        // found by the parts' key.
+        let key = tube_shadow_key(tube);
+        assert!(key >= 1.0);
+        assert!(parts.iter().all(|&(on, bias)| !on && bias == -key), "no part casts its own: {parts:?}");
+        let middle = world.get::<PointLight>(tube).unwrap();
+        assert!(middle.shadows_enabled && middle.intensity == 0.0 && middle.radius == key);
+        assert_eq!(middle.range, 8.0 + 1.3, "as far as its ends reach");
         assert_eq!(world.resource::<PointLightShadowMap>().size, 1024);
         assert_eq!(world.get::<ShadowFilteringMethod>(camera), Some(&ShadowFilteringMethod::Gaussian));
-        let _ = tube;
+
+        // A tube whose Shadows are off: no shadow light, parts unmarked.
+        app.world_mut().get_mut::<NosPointLight>(tube).unwrap().shadows = false;
+        app.update();
+        let world = app.world_mut();
+        assert!(world.get::<PointLight>(tube).is_none());
+        let biases: Vec<f32> = world.query_filtered::<&PointLight, With<TubeLightPart>>().iter(world).map(|p| p.shadow_depth_bias).collect();
+        assert!(biases.iter().all(|&b| b == PointLight::DEFAULT_SHADOW_DEPTH_BIAS), "{biases:?}");
+        app.world_mut().get_mut::<NosPointLight>(tube).unwrap().shadows = true;
+        app.update();
+        assert!(app.world().get::<PointLight>(tube).is_some_and(|p| p.shadows_enabled));
 
         // Switched by game code, then the project's quality changes.
         app.world_mut().get_mut::<NosSpotLight>(torch).unwrap().shadows = false;
@@ -855,26 +987,38 @@ mod tests {
     }
 
     #[test]
-    fn see_through_surfaces_cast_no_shadows() {
+    fn surfaces_cast_shadows_unless_see_through_or_told_not_to() {
         let mut app = app(LightingMethod::PerPixel);
         let mut materials = Assets::<NosMaterial>::default();
         let solid = materials.add(NosMaterial::default());
         let glass = materials.add(NosMaterial { alpha_mode: AlphaMode::Blend, ..default() });
+        let leaves = materials.add(NosMaterial { alpha_mode: AlphaMode::Mask(0.5), ..default() });
         app.insert_resource(materials);
         let world = app.world_mut();
-        let wall = world.spawn(MeshMaterial3d(solid.clone())).id();
-        let window = world.spawn(MeshMaterial3d(glass.clone())).id();
-        let kept = world.spawn((MeshMaterial3d(solid.clone()), NotShadowCaster)).id();
+        let mesh = |material: &Handle<NosMaterial>| (Mesh3d::default(), MeshMaterial3d(material.clone()));
+        let wall = world.spawn(mesh(&solid)).id();
+        let window = world.spawn(mesh(&glass)).id();
+        let plant = world.spawn(mesh(&leaves)).id();
+        let kept = world.spawn((mesh(&solid), NotShadowCaster)).id();
+        // A model whose object casts none: its meshes, however deep.
+        let body = world.spawn(CastsNoShadow).id();
+        let arm = world.spawn((mesh(&solid), ChildOf(body))).id();
+        let hand = world.spawn((mesh(&solid), ChildOf(arm))).id();
         app.update();
         let casts_none = |app: &App, e: Entity| app.world().get::<NotShadowCaster>(e).is_some();
         assert!(!casts_none(&app, wall));
         assert!(casts_none(&app, window), "glass casts none");
+        assert!(!casts_none(&app, plant), "a cut-out casts a cut-out shadow");
         assert!(casts_none(&app, kept), "one told so elsewhere keeps it");
+        assert!(casts_none(&app, arm) && casts_none(&app, hand), "its object says not");
 
-        // Glass made solid (a fade ends) casts again; the other stays as told.
+        // Glass made solid (a fade ends) casts again, as does the body switched
+        // back on; the other stays as told.
         app.world_mut().resource_mut::<Assets<NosMaterial>>().get_mut(&glass).unwrap().alpha_mode = AlphaMode::Opaque;
+        app.world_mut().entity_mut(body).remove::<CastsNoShadow>();
         app.update();
         assert!(!casts_none(&app, window));
+        assert!(!casts_none(&app, arm) && !casts_none(&app, hand));
         assert!(casts_none(&app, kept));
     }
 

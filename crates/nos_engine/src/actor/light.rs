@@ -196,7 +196,7 @@ impl LightGroup<'_, '_> {
     /// Whether things cast shadows in its light, until play stops. Every light
     /// does unless set otherwise (a placed light: its Shadows in Properties).
     /// Lit per pixel they're drawn in real time, as the project's Shadow
-    /// Quality says (a tube light's not yet); lit per vertex, a baked light's
+    /// Quality says (a tube light's from its middle); lit per vertex, a baked light's
     /// shadows stay in the walls as they were baked and dynamic lights cast
     /// none. False if `of` isn't a light. Unreal:
     /// `ULightComponent::SetCastShadows`.

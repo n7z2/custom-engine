@@ -94,7 +94,8 @@ groups! {
     movement -> MovementGroup;
     /// What a pawn can see from its eyes, like Unreal's `AController::LineOfSightTo`.
     sight -> SightGroup;
-    /// Whether objects were drawn lately, like Unreal's `AActor::WasRecentlyRendered`.
+    /// Whether objects were drawn lately and cast shadows, like Unreal's
+    /// `AActor::WasRecentlyRendered` and `UPrimitiveComponent::SetCastShadow`.
     rendering -> RenderingGroup;
     /// This actor's functions called later, once or again and again, like
     /// Unreal's `FTimerManager` (`GetWorldTimerManager()`).

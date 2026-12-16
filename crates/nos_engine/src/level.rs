@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::NotShadowCaster,
     prelude::*,
     render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
 };
@@ -35,7 +34,7 @@ use crate::{
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
     project::ProjectSettings,
-    render::{lighting::LightingMethod, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
+    render::{lighting::{CastsNoShadow, LightingMethod}, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
     video::{VideoScreen, VideoSource},
@@ -517,6 +516,15 @@ pub enum ObjectKind {
 }
 
 impl ObjectKind {
+    /// Whether an object of this kind casts shadows unless set otherwise: all
+    /// but the Player, whose stand-in body has the view and anything held at
+    /// the eyes (a flashlight) inside it, so it would shadow all they light.
+    /// Unreal's Character has no body of its own (its capsule is hidden in
+    /// game).
+    pub fn casts_shadow(&self) -> bool {
+        !matches!(self, ObjectKind::Player)
+    }
+
     /// The file in `assets/` this is made from.
     pub fn asset_path_mut(&mut self) -> Option<&mut String> {
         match self {
@@ -611,6 +619,11 @@ pub struct LevelObjectData {
     /// Can't be selected in the viewport, moved or deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// Whether it stops lights' light, leaving a shadow ([`CastsNoShadow`]
+    /// when not); `None` as its kind does ([`ObjectKind::casts_shadow`]).
+    /// Read it with [`LevelObjectData::casts_shadow`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub casts_shadow: Option<bool>,
     /// What game code finds it by: `Door`, `Pickup`, `Item.Key.Red`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -666,9 +679,15 @@ impl LevelObjectData {
             look: Look::default(),
             no_collision: false,
             locked: false,
+            casts_shadow: None,
             tags: Vec::new(),
             volume: None,
         }
+    }
+
+    /// Whether it casts shadows: as set, else as its kind does.
+    pub fn casts_shadow(&self) -> bool {
+        self.casts_shadow.unwrap_or_else(|| self.kind.casts_shadow())
     }
 
     pub fn in_folder(mut self, folder: &str) -> Self {
@@ -937,12 +956,9 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         }
         ObjectKind::Tv { video, camera } => build_tv(world, id, video.as_deref(), camera.as_deref()),
         ObjectKind::Player => {
-            let body = build_mannequin(world, id, Color::srgb(0.85, 0.75, 0.3));
-            // A stand-in for the game's own model, with the view and anything
-            // held at the eyes (a flashlight) inside it: it would shadow all
-            // they light per pixel. Unreal's Character has no body of its own
-            // (its capsule is hidden in game).
-            world.entity_mut(body).insert(NotShadowCaster);
+            // A stand-in for the game's own model; casts no shadow unless set
+            // to ([`ObjectKind::casts_shadow`]).
+            build_mannequin(world, id, Color::srgb(0.85, 0.75, 0.3));
             // Faces the way it looks, as Unreal's characters do by default
             // (`bUseControllerRotationYaw`); game code can change it.
             let character = Character { face_movement: false, ..default() };
@@ -988,6 +1004,7 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     set_marker(&mut entity, HiddenInGame, data.hidden_in_game);
     set_marker(&mut entity, NoCollision, data.no_collision);
     set_marker(&mut entity, Locked, data.locked);
+    set_marker(&mut entity, CastsNoShadow, !data.casts_shadow());
     if let Some(o) = data.orbit {
         entity.insert(DemoOrbit {
             center: Vec3::from_array(o.center),
@@ -1149,6 +1166,10 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         transform.translation = o.center.to_array();
     }
 
+    // Kept only where it isn't its kind's.
+    let casts = !entity.contains::<CastsNoShadow>();
+    let casts_shadow = (casts != kind.casts_shadow()).then_some(casts);
+
     Some(LevelObjectData {
         name: entity
             .get::<Name>()
@@ -1176,6 +1197,7 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         look: entity.get::<Look>().cloned().unwrap_or_default(),
         no_collision: entity.contains::<NoCollision>(),
         locked: entity.contains::<Locked>(),
+        casts_shadow,
         tags: entity.get::<Tags>().map(|t| t.0.clone()).unwrap_or_default(),
         volume: entity.get::<CollisionVolume>().cloned(),
     })
@@ -1281,6 +1303,7 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     set_marker(&mut entity, HiddenInGame, data.hidden_in_game);
     set_marker(&mut entity, NoCollision, data.no_collision);
     set_marker(&mut entity, Locked, data.locked);
+    set_marker(&mut entity, CastsNoShadow, !data.casts_shadow());
     true
 }
 
@@ -1568,14 +1591,30 @@ mod tests {
     }
 
     #[test]
-    fn the_players_stand_in_body_casts_no_shadow() {
+    fn objects_cast_shadows_unless_set_not_to_the_player_by_default() {
         let mut app = crate::testing::test_app(60.0);
         let player = spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
-        let other = spawn_object(app.world_mut(), &LevelObjectData::new("Guard", Transform::IDENTITY, ObjectKind::Mannequin));
-        let body = |of: Entity| app.world().get::<Children>(of).unwrap().iter().find(|c| app.world().get::<Mesh3d>(*c).is_some()).unwrap();
-        let (mine, theirs) = (body(player), body(other));
-        assert!(app.world().get::<bevy::pbr::NotShadowCaster>(mine).is_some(), "the view and a flashlight are inside it");
-        assert!(app.world().get::<bevy::pbr::NotShadowCaster>(theirs).is_none(), "anyone else's casts one");
+        let guard = spawn_object(app.world_mut(), &LevelObjectData::new("Guard", Transform::IDENTITY, ObjectKind::Mannequin));
+        let plant = LevelObjectData { casts_shadow: Some(false), ..crate::testing::floor() };
+        let plant = spawn_object(app.world_mut(), &plant);
+        let casts = |app: &App, e: Entity| !app.world().entity(e).contains::<CastsNoShadow>();
+        assert!(!casts(&app, player), "the view and a flashlight are inside its body");
+        assert!(casts(&app, guard), "anyone else's casts one");
+        assert!(!casts(&app, plant), "set in the level");
+
+        // Read back as set: only where it isn't the kind's own.
+        let data = |app: &App, e: Entity| object_data(app.world().entity(e)).unwrap();
+        assert_eq!((data(&app, player).casts_shadow, data(&app, guard).casts_shadow), (None, None));
+        assert_eq!(data(&app, plant).casts_shadow, Some(false));
+        assert!(!ron::to_string(&data(&app, guard)).unwrap().contains("casts_shadow"), "not written when as its kind");
+
+        // Changed in Properties (or put back after play).
+        let mine = LevelObjectData { casts_shadow: Some(true), ..data(&app, player) };
+        assert!(apply_object(app.world_mut(), player, &mine));
+        assert!(casts(&app, player) && data(&app, player).casts_shadow == Some(true));
+        let back = LevelObjectData { casts_shadow: None, ..data(&app, plant) };
+        assert!(apply_object(app.world_mut(), plant, &back));
+        assert!(casts(&app, plant));
     }
 
     #[test]

@@ -1,8 +1,10 @@
 //! What an actor can tell about being seen and seeing: whether the renderer
 //! drew an object lately, like Unreal's `AActor::WasRecentlyRendered`, and
 //! whether nothing solid is between a pawn's eyes and another object, like
-//! Unreal's `AController::LineOfSightTo` (rule 14). Neither knows about any
-//! mechanic: a monster that only moves unseen is game code built from both.
+//! Unreal's `AController::LineOfSightTo` (rule 14), and whether an object
+//! casts shadows, like Unreal's `UPrimitiveComponent::SetCastShadow`. None
+//! knows about any mechanic: a monster that only moves unseen is game code
+//! built from the first two.
 //! Guide: `docs/manual/ActorContext.md`, "sight" and "rendering".
 
 use bevy::{
@@ -15,7 +17,7 @@ use super::{
     group::{RenderingGroup, SightGroup},
     looking, ActorContext, StopSet,
 };
-use crate::{character::Character, level::LevelObject, EngineMode};
+use crate::{character::Character, level::LevelObject, render::lighting::CastsNoShadow, EngineMode};
 
 pub(super) fn build(app: &mut App) {
     // Only while playing: the editor's view is the same camera, and what it
@@ -104,6 +106,44 @@ impl RenderingGroup<'_, '_> {
         // (Unreal: DeltaTimeSeconds + KINDA_SMALL_NUMBER).
         time.elapsed_secs_f64() - at <= f64::from(within).max(time.delta_secs_f64() + 1e-4)
     }
+
+    /// Whether an object stops lights' light, leaving a shadow: its meshes and
+    /// those of everything attached to it, until play stops (a placed object:
+    /// its Blocks light in Properties; every object does but the Player's
+    /// stand-in body). Off for a game's own player model, with the view inside
+    /// it, or a thin plant. Lit per pixel, as real-time shadows; lit per
+    /// vertex, a static object's shadows are baked, so they change with the
+    /// next bake. False if `of` is gone. Unreal:
+    /// `UPrimitiveComponent::SetCastShadow`.
+    pub fn set_cast_shadows(self, of: Entity, on: bool) -> bool {
+        let Ok(mut entity) = self.ctx.ecs.get_entity_mut(of) else { return false };
+        if on {
+            entity.remove::<CastsNoShadow>();
+        } else {
+            entity.insert(CastsNoShadow);
+        }
+        true
+    }
+
+    /// Whether it stops lights' light, leaving a shadow (nothing it's
+    /// attached to says not); false if it's gone. Unreal:
+    /// `UPrimitiveComponent::CastShadow`.
+    pub fn casts_shadows(self, of: Entity) -> bool {
+        let world = &*self.ctx.ecs;
+        if world.get_entity(of).is_err() {
+            return false;
+        }
+        let mut at = of;
+        loop {
+            if world.entity(at).contains::<CastsNoShadow>() {
+                return false;
+            }
+            match world.get::<ChildOf>(at) {
+                Some(up) => at = up.parent(),
+                None => return true,
+            }
+        }
+    }
 }
 
 impl SightGroup<'_, '_> {
@@ -163,7 +203,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        level::{spawn_object, LevelObjectData, ObjectKind, Shape},
+        level::{apply_object, object_data, spawn_object, LevelObjectData, ObjectKind, Shape},
         testing::{floor, player_camera, run, solid, stop, test_app},
     };
 
@@ -185,6 +225,27 @@ mod tests {
         let behind = spawn_object(app.world_mut(), &mannequin("Behind", Vec3::new(0.0, 0.0, 6.0)));
         run(&mut app, 0.2);
         (app, view, ahead, behind)
+    }
+
+    #[test]
+    fn objects_cast_shadows_until_told_not_to() {
+        let (mut app, _, ahead, behind) = scene();
+        let body = app.world().get::<Children>(ahead).unwrap()[0];
+        assert!(ctx(&mut app, ahead).rendering().casts_shadows(ahead));
+        assert!(ctx(&mut app, ahead).rendering().set_cast_shadows(ahead, false));
+        assert!(!ctx(&mut app, behind).rendering().casts_shadows(ahead));
+        assert!(!ctx(&mut app, ahead).rendering().casts_shadows(body), "nor its meshes");
+        assert!(ctx(&mut app, behind).rendering().casts_shadows(behind), "others still do");
+        assert!(ctx(&mut app, ahead).rendering().set_cast_shadows(ahead, true));
+        assert!(ctx(&mut app, ahead).rendering().casts_shadows(body));
+        assert!(!ctx(&mut app, ahead).rendering().set_cast_shadows(Entity::PLACEHOLDER, false), "gone");
+        assert!(!ctx(&mut app, ahead).rendering().casts_shadows(Entity::PLACEHOLDER));
+
+        // Put back as the level has it when play stops.
+        ctx(&mut app, ahead).rendering().set_cast_shadows(ahead, false);
+        let saved = object_data(app.world().entity(ahead)).map(|d| LevelObjectData { casts_shadow: None, ..d }).unwrap();
+        assert!(apply_object(app.world_mut(), ahead, &saved));
+        assert!(ctx(&mut app, ahead).rendering().casts_shadows(ahead));
     }
 
     #[test]

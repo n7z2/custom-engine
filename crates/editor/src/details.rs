@@ -1150,7 +1150,7 @@ impl Panel<'_, '_> {
                     ui.checkbox(v, "");
                 });
                 let hint = "Things cast shadows in its light: baked when lit per vertex (dynamic light never casts any), \
-                    in real time when lit per pixel (not a tube's yet; Project Settings > Rendering > Shadow Quality). \
+                    in real time when lit per pixel (a tube's from its middle; Project Settings > Rendering > Shadow Quality). \
                     Off: a fill light that goes through everything";
                 field(ui, "Shadows", hint, shadows, &true, |ui, v| {
                     ui.checkbox(v, "");
@@ -1649,7 +1649,7 @@ impl Panel<'_, '_> {
 
     fn rendering(&mut self, object: &mut LevelObjectData) {
         let solid = has_surface(&object.kind);
-        self.section("Rendering", "blob shadow hidden in game visible", |ui, _| {
+        self.section("Rendering", "blob shadow hidden in game visible blocks light cast shadow", |ui, _| {
             // Static is Transform's Mobility, as in Unreal.
             grid(ui, "rendering", |ui| {
                 if solid {
@@ -1670,6 +1670,16 @@ impl Panel<'_, '_> {
                             ui.add(slider(ui, v, 0.0..=1.0).max_decimals(2));
                         });
                     }
+                }
+                if solid {
+                    // Unreal's Cast Shadow; the Player's is off unless set.
+                    let normal = object.kind.casts_shadow();
+                    let mut on = object.casts_shadow();
+                    let hint = "Stops the light of lights whose Shadows are on, leaving a shadow: in real time when lit per \
+                                pixel, baked when lit per vertex. Off: light goes through it (a player model with the view \
+                                inside it, a thin plant). Off for the Player unless set";
+                    field(ui, "Blocks light", hint, &mut on, &normal, |ui, v| drop(ui.checkbox(v, "")));
+                    object.casts_shadow = (on != normal).then_some(on);
                 }
                 let hint = "Only shows while editing. Still solid: an invisible wall";
                 field(ui, "Hidden in game", hint, &mut object.hidden_in_game, &false, |ui, v| drop(ui.checkbox(v, "")));
@@ -1841,6 +1851,11 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
     copy_volume_changes(&mut to.volume, &before.volume, &after.volume);
     if has_surface(&to.kind) {
         copy_changes!(to, before, after, static_geometry blob_shadow);
+        // On or off, kept as set only where it isn't the other's kind's own.
+        if before.casts_shadow() != after.casts_shadow() {
+            let on = after.casts_shadow();
+            to.casts_shadow = (on != to.kind.casts_shadow()).then_some(on);
+        }
     }
     if is_solid(&to.kind) {
         copy_changes!(to, before, after, footsteps no_collision);
@@ -2641,6 +2656,26 @@ mod tests {
         let (color, texture) = ([1.0; 4], None);
         let kind = ObjectKind::Primitive { shape, color, texture, vertex_color_is_lighting: true, glow: false };
         LevelObjectData::new("Cube", Transform::from_xyz(5.0, 1.0, 0.0), kind)
+    }
+
+    #[test]
+    fn blocks_light_goes_over_as_on_or_off_kept_only_where_not_the_kinds_own() {
+        let before = cube();
+        let off = LevelObjectData { casts_shadow: Some(false), ..cube() };
+        let mut player = LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player);
+        let mut other = cube();
+        copy_changes_to(&mut player, &before, &off, false);
+        copy_changes_to(&mut other, &before, &off, false);
+        assert_eq!(player.casts_shadow, None, "off is the Player's own");
+        assert_eq!(other.casts_shadow, Some(false));
+        // Switched on again: the cube back to its kind's, the Player set on.
+        copy_changes_to(&mut player, &off, &before, false);
+        copy_changes_to(&mut other, &off, &before, false);
+        assert_eq!((player.casts_shadow, other.casts_shadow), (Some(true), None));
+        // Something else edited: left as it is.
+        let moved = LevelObjectData { transform: (&Transform::from_xyz(1.0, 2.0, 3.0)).into(), ..before.clone() };
+        copy_changes_to(&mut player, &before, &moved, false);
+        assert_eq!(player.casts_shadow, Some(true));
     }
 
     #[test]

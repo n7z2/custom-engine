@@ -1159,6 +1159,7 @@
             physics: None,
             footsteps: "",
             actor: None,
+            casts_shadow: Some(false),
         ),
         (
             name: "Neon Tube Light Kitchen",
@@ -1208,6 +1209,7 @@
             physics: None,
             footsteps: "",
             actor: None,
+            casts_shadow: Some(false),
         ),
         (
             name: "Ceiling Tube Light",
@@ -1498,6 +1500,7 @@
             physics: None,
             footsteps: "",
             actor: None,
+            casts_shadow: Some(false),
         ),
         (
             name: "Neon Tube Light Bedroom",

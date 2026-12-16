@@ -29,7 +29,7 @@ use bevy::{
 };
 
 use crate::render::{
-    lighting::{self, ActiveLightingMethod},
+    lighting::{self, casts_shadow, ActiveLightingMethod, CastsNoShadow},
     linear_rgb, Lamp, LightMobility, NosEnvironment, NosMaterial, NosPointLight,
 };
 
@@ -199,12 +199,31 @@ fn bake_countdown(
 #[derive(Resource)]
 pub struct StaticOccluders {
     mesh: Option<TriMesh>,
+    /// Those of objects that cast shadows, when some don't
+    /// ([`CastsNoShadow`]): what's in the way of light. `None`: all of `mesh`.
+    blockers: Option<Option<TriMesh>>,
     /// Light each vertex gives off again, in the order of `mesh`.
     bounced: Vec<Vec3>,
 }
 
 impl StaticOccluders {
+    /// Every one of `objects` stops light.
+    #[cfg(test)]
     pub(crate) fn new<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A)>) -> Self {
+        Self { mesh: Self::tri_mesh(objects), blockers: None, bounced: Vec::new() }
+    }
+
+    /// Those of `objects` marked true stop light; all of them are seen and give
+    /// bounced light.
+    pub(crate) fn with_blockers<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A, bool)>) -> Self {
+        let objects: Vec<_> = objects.collect();
+        let all = Self::tri_mesh(objects.iter().map(|(mesh, affine, _)| (*mesh, *affine)));
+        let blockers = (!objects.iter().all(|(.., blocks)| *blocks))
+            .then(|| Self::tri_mesh(objects.iter().filter(|(.., blocks)| *blocks).map(|(mesh, affine, _)| (*mesh, *affine))));
+        Self { mesh: all, blockers, bounced: Vec::new() }
+    }
+
+    fn tri_mesh<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A)>) -> Option<TriMesh> {
         let (mut points, mut triangles) = (vec![], vec![]);
         for (mesh, affine) in objects {
             let Some(VertexAttributeValues::Float32x3(positions)) =
@@ -221,17 +240,17 @@ impl StaticOccluders {
             triangles.extend(triangles_of(mesh, positions.len()).map(|t| t.map(|i| i + first)));
         }
         // `TriMesh` doesn't allow an empty one.
-        Self {
-            mesh: (!triangles.is_empty()).then(|| TriMesh::new(points, triangles)),
-            bounced: Vec::new(),
-        }
+        (!triangles.is_empty()).then(|| TriMesh::new(points, triangles))
     }
 
+    /// Whether something that casts shadows is within `max_distance` along `dir`.
     pub fn hit_within(&self, origin: Vec3, dir: Vec3, max_distance: f32) -> bool {
         let ray = Ray::new(origin.to_array().into(), dir.to_array().into());
-        self.mesh
-            .as_ref()
-            .is_some_and(|mesh| mesh.intersects_local_ray(&ray, max_distance))
+        let blockers = match &self.blockers {
+            Some(some) => some.as_ref(),
+            None => self.mesh.as_ref(),
+        };
+        blockers.is_some_and(|mesh| mesh.intersects_local_ray(&ray, max_distance))
     }
 
     /// Light coming from direction `dir` off the first surface there, or `None`
@@ -370,6 +389,8 @@ fn bake_vertex_lighting(
     settings: Res<BakeSettings>,
     mut report: ResMut<BakeReport>,
     method: Option<Res<ActiveLightingMethod>>,
+    switched_off: Query<(), With<CastsNoShadow>>,
+    parents: Query<&ChildOf>,
     mut waiting: Local<bool>,
 ) {
     if !requests.is_empty() {
@@ -384,12 +405,10 @@ fn bake_vertex_lighting(
     let start = Instant::now();
     let bias = settings.shadow_bias;
 
-    // Only static geometry occludes.
-    let mut occluders = StaticOccluders::new(
-        statics
-            .iter()
-            .filter_map(|(_, mesh, transform, _)| Some((meshes.get(&mesh.0)?, transform.affine()))),
-    );
+    // Only static geometry occludes, and only what casts shadows stops light.
+    let mut occluders = StaticOccluders::with_blockers(statics.iter().filter_map(|(entity, mesh, transform, _)| {
+        Some((meshes.get(&mesh.0)?, transform.affine(), casts_shadow(entity, &switched_off, &parents)))
+    }));
     // The same meshes in the same order.
     let surfaces: Vec<Surface> = statics
         .iter()
@@ -610,6 +629,23 @@ mod tests {
         }
         let nothing = StaticOccluders::new(std::iter::empty());
         assert!(!nothing.hit_within(Vec3::ZERO, Vec3::Y, 10.0));
+    }
+
+    #[test]
+    fn what_casts_no_shadow_lets_light_through_but_is_seen() {
+        let floor = Mesh::from(Plane3d::default().mesh().size(4.0, 4.0));
+        let shelf = Mesh::from(Cuboid::new(1.0, 0.1, 1.0));
+        let up = Affine3A::from_translation(Vec3::Y);
+        let mut world = StaticOccluders::with_blockers([(&floor, Affine3A::IDENTITY, true), (&shelf, up, false)].into_iter());
+        let above_floor = Vec3::Y * 0.1;
+        assert!(!world.hit_within(above_floor, Vec3::Y, 10.0), "the shelf casts no shadow");
+        assert!(world.hit_within(Vec3::Y * 3.0, Vec3::NEG_Y, 10.0), "the floor does");
+        world.bounced = vec![Vec3::X; 4 + 24];
+        assert!(world.bounced_light(above_floor, Vec3::Y).is_some(), "the shelf is still there to bounce light");
+        let none_block = StaticOccluders::with_blockers([(&shelf, up, false)].into_iter());
+        assert!(!none_block.hit_within(Vec3::ZERO, Vec3::Y, 10.0));
+        let all_block = StaticOccluders::with_blockers([(&shelf, up, true)].into_iter());
+        assert!(all_block.blockers.is_none() && all_block.hit_within(Vec3::ZERO, Vec3::Y, 10.0));
     }
 
     #[test]
