@@ -7,6 +7,10 @@
 // * Fog is per vertex, as on the GS.
 // * Output is quantised to `color_levels` per channel (31 = 16-bit RGB555
 //   framebuffer) with a 4x4 ordered (Bayer) dither.
+// * With PER_PIXEL (the Lighting Method set to per-pixel), surfaces are lit at
+//   each pixel by Bevy's real-time lights instead, with Bevy's physically
+//   based lighting; baked light and the per-vertex lights aren't used. Fog is
+//   worked out per pixel too; textures, colour levels and dither stay.
 
 #import bevy_pbr::{
     mesh_functions,
@@ -17,6 +21,14 @@
 
 #ifdef SKINNED
 #import bevy_pbr::skinning
+#endif
+
+#ifdef PER_PIXEL
+#import bevy_pbr::{
+    pbr_functions,
+    pbr_types,
+    clustered_forward,
+}
 #endif
 
 const FLAG_UNLIT: u32 = 1u;
@@ -58,6 +70,8 @@ fn complexity_color(count: u32) -> vec3<f32> {
 
 struct NosMaterial {
     base_color: vec4<f32>,
+    // Lit per pixel: x roughness, y metalness.
+    surface: vec4<f32>,
     ambient: vec4<f32>,
     // xyz: unit vector pointing TOWARDS the sun
     sun_dir: vec4<f32>,
@@ -86,9 +100,11 @@ struct NosMaterial {
     dither: f32,
 };
 
-@group(2) @binding(0) var<uniform> material: NosMaterial;
-@group(2) @binding(1) var base_texture: texture_2d<f32>;
-@group(2) @binding(2) var base_sampler: sampler;
+// From 100, clear of Bevy's standard material's, which per-pixel lighting's
+// imports bring.
+@group(2) @binding(100) var<uniform> material: NosMaterial;
+@group(2) @binding(101) var base_texture: texture_2d<f32>;
+@group(2) @binding(102) var base_sampler: sampler;
 
 struct NosVertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -97,6 +113,10 @@ struct NosVertexOutput {
     @location(2) fog: f32,
     @location(3) world_position: vec3<f32>,
     @location(4) normal: vec3<f32>,
+#ifdef PER_PIXEL
+    // The vertex colour when it tints the surface (not when it's baked light).
+    @location(5) tint: vec3<f32>,
+#endif
 };
 
 // Baked light for objects that move, packed by `ObjectLight::pack`.
@@ -229,6 +249,14 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
     out.light = vec4<f32>(light, vcol.a);
     out.world_position = world_position.xyz;
     out.normal = n;
+#ifdef PER_PIXEL
+    out.tint = vec3<f32>(1.0);
+#ifdef VERTEX_COLORS
+    if (material.flags & FLAG_VCOL_IS_LIGHTING) == 0u {
+        out.tint = vcol.rgb;
+    }
+#endif
+#endif
 
     // Per-vertex linear fog.
     out.fog = 0.0;
@@ -271,6 +299,40 @@ fn spot_light(in: NosVertexOutput) -> vec3<f32> {
     return material.spot_color.rgb * cone * fade * fade * facing;
 }
 
+#ifdef PER_PIXEL
+// The surface of colour `surface` lit at this pixel by Bevy's real-time lights
+// and ambient light (already through the camera's exposure).
+fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
+    var pbr = pbr_types::pbr_input_new();
+    pbr.material.base_color = vec4<f32>(surface, 1.0);
+    pbr.material.perceptual_roughness = material.surface.x;
+    pbr.material.metallic = material.surface.y;
+    pbr.frag_coord = in.clip_position;
+    pbr.world_position = vec4<f32>(in.world_position, 1.0);
+    let n = normalize(in.normal);
+    pbr.world_normal = n;
+    pbr.N = n;
+    pbr.is_orthographic = view.clip_from_view[3].w == 1.0;
+    pbr.V = pbr_functions::calculate_view(pbr.world_position, pbr.is_orthographic);
+    return pbr_functions::apply_pbr_lighting(pbr).rgb;
+}
+
+// How many real-time lights reach this part of the screen: what each of its
+// pixels works out.
+fn lights_here(in: NosVertexOutput) -> u32 {
+    let is_orthographic = view.clip_from_view[3].w == 1.0;
+    let view_z = dot(vec4<f32>(
+        view.view_from_world[0].z,
+        view.view_from_world[1].z,
+        view.view_from_world[2].z,
+        view.view_from_world[3].z,
+    ), vec4<f32>(in.world_position, 1.0));
+    let cluster = clustered_forward::fragment_cluster_index(in.clip_position.xy, view_z, is_orthographic);
+    let ranges = clustered_forward::unpack_clusterable_object_index_ranges(cluster);
+    return ranges.first_reflection_probe_index_offset - ranges.first_point_light_index_offset;
+}
+#endif
+
 @fragment
 fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
     let mode = draw_mode();
@@ -288,7 +350,23 @@ fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
         light.a = 1.0;
         color.a = 1.0;
     }
-    color = vec4<f32>(color.rgb * min(light.rgb + spot_light(in), vec3<f32>(2.0)), color.a * light.a);
+    var shaded = color.rgb * min(light.rgb + spot_light(in), vec3<f32>(2.0));
+    var fog = in.fog;
+#ifdef PER_PIXEL
+    if (material.flags & FLAG_UNLIT) == 0u {
+        if mode == DRAW_LIT || mode == DRAW_LIT_WIREFRAME || mode == DRAW_LIGHTING_ONLY {
+            shaded = lit_per_pixel(in, color.rgb * in.tint);
+        } else if mode == DRAW_LIGHT_COMPLEXITY {
+            shaded = complexity_color(lights_here(in));
+        }
+    }
+    if material.fog_params.z > 0.5 {
+        let d = distance(in.world_position, view.world_position);
+        let span = max(material.fog_params.y - material.fog_params.x, 0.001);
+        fog = clamp((d - material.fog_params.x) / span, 0.0, 1.0);
+    }
+#endif
+    color = vec4<f32>(shaded, color.a * light.a);
 
     if (material.flags & FLAG_ALPHA_MASK) != 0u && color.a < 0.5 {
         discard;
@@ -296,9 +374,9 @@ fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
 
     if (material.flags & FLAG_ADD) != 0u {
         // In fog there's less to add; alpha 0 keeps all of what's behind.
-        color = vec4<f32>(color.rgb * color.a * (1.0 - in.fog), 0.0);
+        color = vec4<f32>(color.rgb * color.a * (1.0 - fog), 0.0);
     } else {
-        color = vec4<f32>(mix(color.rgb, material.fog_color.rgb, in.fog), color.a);
+        color = vec4<f32>(mix(color.rgb, material.fog_color.rgb, fog), color.a);
     }
 
     if material.color_levels > 0.0 {

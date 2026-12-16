@@ -5,6 +5,73 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 105, Lighting Method: the setting and per-pixel lighting (item 27 part 1)
+
+**Done** (engine + editor; nothing in the Apartment changed, no game-code function)
+- Item 27 split in three parts (RENDERING.md 7, "Roadmap item 27 in parts"):
+  1 the setting and per-pixel lighting (this), 2 normal / roughness / metal
+  maps and tube lights per pixel, 3 the Apartment both ways and the README's
+  side-by-side pictures.
+- `render/lighting.rs` (new): `LightingMethod` (`PerVertex` default,
+  `PerPixel`); the project's (`project.ron` `rendering.lighting_method`), a
+  level's own over it (`NosEnvironment` / `EnvironmentData::lighting_method`,
+  written only when set, older levels read as "follow the project"), and
+  `LightingMethodOverride` over both (the editor's viewport) give
+  `ActiveLightingMethod`. Per pixel, every `NosPointLight` gets a Bevy
+  `PointLight` / `SpotLight` on its own object, the flashlight's `NosSpotLight`
+  a `SpotLight`, the level's sun a `DirectionalLight`, its ambient Bevy's
+  `AmbientLight` (put back after); brightness matched to ours a third of the
+  way out (lumens through the cameras' default exposure); switched-off lights
+  at 0. A tube light is one light at its middle for now (part 2). Per vertex,
+  none of them exist.
+- `NosMaterial`: `roughness` / `metallic` (from glTF), `per_pixel` set by the
+  engine, a `NosMaterialKey` so the `PER_PIXEL` shader is compiled only when
+  used; bindings moved to 100-102 (Bevy's lighting imports bring the standard
+  material's 0-30). The shader's per-pixel path calls Bevy's
+  `apply_pbr_lighting`, keeps textures (and their sharp sampler), works out fog
+  per pixel, keeps colour levels and dither; Lighting Only and Light Count
+  (lights per screen cluster) work per pixel. The per-vertex path is as it was.
+- Only the chosen method runs: per pixel, `sync_material_uniforms` gathers no
+  lights, the bake waits (runs when lit per vertex again; Build > Bake
+  Lighting says so in a toast), moving objects' baked light doesn't run.
+- Editor: Project Settings > Rendering > Lighting > Lighting Method (radio
+  dropdown); Level Settings > Light > Lighting method (Project Setting /
+  Per-vertex / Per-pixel; undo with the rest of Level Settings); the
+  viewport's View Mode dropdown has a Lighting Method group (Level Setting /
+  Per-vertex / Per-pixel, this run only, the button then reads "Lit ·
+  Per-pixel"). Flags `--lighting per-pixel`, `--viewport-menu view-mode`.
+- Tests: method order, Bevy lights made / kept / taken away, brightness
+  match, materials switching and gathering no lights per pixel, the bake
+  waiting, project and level files, the view-mode dropdown and the button
+  text, the Rendering page, Bake Lighting's toast per pixel.
+- `test_level/project.ron` gets `lighting_method: PerVertex` (as the
+  Project Settings window writes it).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 273 + 2
+  (own_look) + 6 (own_names), nos_engine 246, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 66, all
+  passing.
+
+**Checked by eye** (screenshots in `screenshots/`, not committed): the
+Apartment from the same spots both ways, `lighting-{living,kitchen,bedroom,neon}-per-{vertex,pixel}.png`
+(per-pixel: highlights on the sofa, a lamp's hot spot, darker corners with no
+bounce, light through walls with no shadows yet: item 28); Play per pixel
+(`lighting-play-per-pixel.png`, the TV's camera picture fine); the View Mode
+dropdown, Project Settings > Rendering and Level Settings' dropdown
+(`lighting-view-mode-menu.png`, `lighting-project-settings.png`,
+`lighting-level-settings.png`); Light Count per pixel
+(`lighting-light-count-outside.png`: per-cluster tiles, 2 to 5+; inside the
+Apartment everything is 5+, the fill lights and the 30 m moonlight reach it).
+
+**Unverified**: by hand (clicking the dropdowns, switching back and forth,
+the bake running when going back to per vertex in the editor); the flashlight
+per pixel (off in the Play screenshot); the per-vertex picture compared pixel
+for pixel with the last build (its shader logic is unchanged, only binding
+numbers moved); a second graphics card.
+
+**Next**: item 27 part 2 (normal / roughness / metal maps, tube lights per
+pixel), then part 3 (the Apartment both ways, README pictures).
+
 ## 2026-12-16: Session 104, hit callbacks (item 26 part 4, item 26 done)
 
 **Done** (engine + C API + C++ header; nothing in the Apartment changed)

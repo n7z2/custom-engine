@@ -528,9 +528,13 @@ pub fn run(world: &mut World, command: MenuCommand) {
         Delete => crate::outliner::delete(world, &selected),
         BakeLighting => {
             world.send_event(BakeLightingRequest);
-            // A pending toast (Unreal's "Building lighting"), until the bake reports (`toast`).
+            let per_pixel = world.get_resource::<ActiveLightingMethod>().is_some_and(|m| m.0 == LightingMethod::PerPixel);
             let mut state = world.resource_mut::<EditorState>();
-            if state.lighting_build.is_none() {
+            if per_pixel {
+                // The bake waits until the picture is lit per vertex again.
+                state.toasts.info("Lit per pixel: nothing to bake. Baked when lit per vertex again");
+            } else if state.lighting_build.is_none() {
+                // A pending toast (Unreal's "Building lighting"), until the bake reports (`toast`).
                 state.lighting_build = Some(state.toasts.pending("Baking lighting"));
             }
         }
@@ -967,6 +971,14 @@ mod tests {
             toasts.filter(|t| t.kind == crate::toast::ToastKind::Pending).count()
         };
         assert_eq!(pending(&world), 1, "one toast for one build at a time");
+        // Lit per pixel, the bake waits: said so, no pending toast.
+        world.insert_resource(ActiveLightingMethod(LightingMethod::PerPixel));
+        world.resource_mut::<EditorState>().lighting_build = None;
+        run(&mut world, C::BakeLighting);
+        assert!(world.resource::<EditorState>().lighting_build.is_none());
+        let said = world.resource::<EditorState>().toasts.list().iter().any(|t| t.text.starts_with("Lit per pixel"));
+        assert!(said, "says why nothing is baked");
+        world.remove_resource::<ActiveLightingMethod>();
 
         let next = |world: &World| match world.resource::<NextState<EngineMode>>() {
             NextState::Pending(mode) => Some(*mode),

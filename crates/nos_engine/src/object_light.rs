@@ -29,6 +29,8 @@ impl Plugin for ObjectLightPlugin {
             light_moving_objects
                 .after(TransformSystem::TransformPropagate)
                 .run_if(resource_exists::<StaticOccluders>)
+                // Lit per pixel, moving things are lit by the real-time lights.
+                .run_if(crate::render::lighting::per_vertex)
                 .run_if(crate::render::draw_mode::not_drawing_collision),
         );
     }

@@ -1,4 +1,5 @@
-//! Project Settings > Rendering: what a player's screen starts with (`project.ron`'s
+//! Project Settings > Rendering: how levels are lit (the Lighting Method), what
+//! a player's screen starts with (`project.ron`'s
 //! `screen` and its render scale, until they choose otherwise in the game's
 //! options), how textures and models are made ready (the PS2 switches, the
 //! engine's `NosRenderSettings`), and the colour depth a new level starts with.
@@ -12,6 +13,7 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use nos_engine::{
     project::{ProjectRendering, ProjectScreen, ProjectSettings, COLOR_LEVELS_MAX, RENDER_SCALE_RANGE},
+    render::lighting::LightingMethod,
     settings::{clamp_frame_rate_limit, ScreenSettings, UserSettings, WindowMode, FRAME_RATE_LIMIT_RANGE, RESOLUTION_RANGE},
 };
 
@@ -48,9 +50,61 @@ pub fn follow_project_screen(project: Res<ProjectSettings>, mut settings: ResMut
     }
 }
 
-/// The Rendering page: Screen, Textures and Models, New Levels.
+/// What the Lighting Method's row says about it.
+pub const LIGHTING_METHOD_HINT: &str = "How placed lights light surfaces. Per-vertex lighting: at the corners of \
+     triangles, with baked light and soft shadows, the PS2 way. Per-pixel lighting: at each pixel, by real-time \
+     lights, as modern games. The same lights work in both; only the chosen one runs.";
+
+/// Width of the Lighting Method dropdowns.
+pub const LIGHTING_DROPDOWN_WIDTH: f32 = 190.0;
+
+/// A Lighting Method dropdown with a radio button for each (`id` tells
+/// dropdowns apart). With `project`, a level's: "Project Setting" (`None`,
+/// with the project's in brackets) comes first.
+pub fn lighting_method_list(
+    ui: &mut egui::Ui,
+    id: &str,
+    chosen: &mut Option<LightingMethod>,
+    project: Option<LightingMethod>,
+) {
+    let popup = egui::Id::new(id);
+    if is_asked_row(ui, "Lighting Method") {
+        ui.memory_mut(|m| m.open_popup(popup));
+    }
+    let shown = |method: Option<LightingMethod>| match (method, project) {
+        (Some(method), _) => method.name().to_owned(),
+        (None, Some(project)) => format!("Project Setting ({})", project.name()),
+        (None, None) => LightingMethod::default().name().to_owned(),
+    };
+    // The button keeps it short: which method that is shows in the list.
+    let on_button = if chosen.is_none() && project.is_some() { "Project Setting".to_owned() } else { shown(*chosen) };
+    let button = dropdown_button(ui, popup, &on_button, theme::TEXT, LIGHTING_DROPDOWN_WIDTH);
+    dropdown_menu(ui, popup, &button, |ui| {
+        ui.set_min_width(LIGHTING_DROPDOWN_WIDTH + 40.0);
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        let choices = project.map(|_| None).into_iter().chain(LightingMethod::ALL.map(Some));
+        for each in choices {
+            if ui.radio(*chosen == each, shown(each)).clicked() {
+                *chosen = each;
+                ui.memory_mut(|m| m.close_popup());
+            }
+        }
+    });
+}
+
+/// The Rendering page: Lighting, Screen, Textures and Models, New Levels.
 pub fn rendering_page(ui: &mut egui::Ui, rendering: &mut ProjectRendering, screen: &mut ProjectScreen) {
     let (default_screen, default) = (ProjectScreen::default(), ProjectRendering::default());
+    theme::section(ui, "Lighting", |ui| {
+        rows(ui, "project lighting", |ui| {
+            let hint = format!("{LIGHTING_METHOD_HINT} A level may choose otherwise in Level Settings.");
+            setting(ui, "Lighting Method", &hint, &mut rendering.lighting_method, &default.lighting_method, |ui, method| {
+                let mut chosen = Some(*method);
+                lighting_method_list(ui, "project lighting method", &mut chosen, None);
+                *method = chosen.unwrap_or_default();
+            });
+        });
+    });
     theme::section(ui, "Screen", |ui| {
         ui.label(egui::RichText::new("What a player starts with, until they choose otherwise in the game's options.").small().color(theme::TEXT_DIM));
         ui.add_space(2.0);
@@ -256,6 +310,9 @@ mod tests {
         let (mut rendering, mut screen) = (ProjectRendering::default(), ProjectScreen { window_mode: WindowMode::Borderless, ..Default::default() });
         let texts = page_texts(&mut rendering, &mut screen);
         for row in [
+            "LIGHTING",
+            "Lighting Method",
+            "Per-vertex lighting",
             "SCREEN",
             "Resolution",
             "Window Mode",
@@ -275,5 +332,9 @@ mod tests {
             assert!(texts.iter().any(|t| t == row), "{row} in {texts:?}");
         }
         assert_eq!((rendering, screen.window_mode), (ProjectRendering::default(), WindowMode::Borderless), "drawing changes nothing");
+
+        let mut rendering = ProjectRendering { lighting_method: LightingMethod::PerPixel, ..Default::default() };
+        let texts = page_texts(&mut rendering, &mut screen);
+        assert!(texts.iter().any(|t| t == "Per-pixel lighting"), "the chosen method: {texts:?}");
     }
 }

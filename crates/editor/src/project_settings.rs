@@ -78,7 +78,10 @@ impl Section {
                  action's keys. Game code reads an action by its name; players can still change its keys."
             }
             Self::Collision => "What sets collision volumes off: the filters a volume's Triggered By chooses from.",
-            Self::Rendering => "The screen a player starts with, how textures and models are drawn, and a new level's colours.",
+            Self::Rendering => {
+                "How levels are lit, the screen a player starts with, how textures and models are drawn, and a new \
+                 level's colours."
+            }
             Self::Sound => "The game's sound groups, each with its own volume, and the group of a sound that names none.",
         }
     }
@@ -91,7 +94,7 @@ impl Section {
             Self::Input => &["Add Context", "Name", "Priority", "On at Start", "Actions", "Add Action", "Value"],
             Self::Collision => &["Trigger Filters", "Add Filter", "Characters", "Physics Objects", "Movable Objects", "Ignore", "Overlap"],
             Self::Rendering => &[
-                "Screen", "Resolution", "Window Mode", "Frame Rate Limit", "VSync", "Render Scale", "Textures and Models",
+                "Lighting", "Lighting Method", "Screen", "Resolution", "Window Mode", "Frame Rate Limit", "VSync", "Render Scale", "Textures and Models",
                 "Sharp Textures", "Mipmaps", "PS2 Materials", "New Levels", "Colour Levels", "Dither",
             ],
             Self::Sound => &["Groups", "Default Group", "Sound Groups", "Add Group", "Volume", "Reverb", "Outdoors"],

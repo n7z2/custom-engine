@@ -1,7 +1,9 @@
 //! PS2-style rendering.
 //!
 //! * [`NosMaterial`] – Gouraud (per-vertex) lighting, baked vertex colour
-//!   lighting, per-vertex fog, 16-bit colour quantisation and ordered dither.
+//!   lighting, per-vertex fog, 16-bit colour quantisation and ordered dither;
+//!   or, with the Lighting Method set to per-pixel ([`lighting`]), real-time
+//!   lights at each pixel with the same textures, fog and colour levels.
 //! * [`NosRenderTarget`] – the scene renders into an image the size of where it's
 //!   shown (the window, or the editor's viewport) times a render scale (Unreal:
 //!   screen percentage; 1 by default, less for the PS2's big pixels), stretched
@@ -13,6 +15,7 @@
 //!   swapped for a [`NosMaterial`].
 
 pub mod draw_mode;
+pub mod lighting;
 mod mipmap;
 pub mod post_process_volume;
 pub mod screen_effect;
@@ -27,12 +30,14 @@ use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     image::ImageSampler,
     prelude::*,
+    pbr::{MaterialPipeline, MaterialPipelineKey},
     render::{
         camera::RenderTarget,
+        mesh::MeshVertexBufferLayoutRef,
         view::RenderLayers,
         render_resource::{
-            AsBindGroup, Extent3d, ShaderRef, TextureDimension, TextureFormat,
-            TextureUsages,
+            AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
+            TextureDimension, TextureFormat, TextureUsages,
         },
     },
     transform::TransformSystem,
@@ -59,9 +64,10 @@ impl Plugin for NosRenderPlugin {
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
-        app.add_plugins((sky::SkyPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+        app.add_plugins((sky::SkyPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
             // We don't use Bevy's shadow maps or prepasses: shadows are
-            // baked into vertex colours or drawn as blobs.
+            // baked into vertex colours or drawn as blobs (per-pixel
+            // lighting's real-time shadows are roadmap item 28).
             prepass_enabled: false,
             shadows_enabled: false,
             ..default()
@@ -153,6 +159,9 @@ pub struct NosEnvironment {
     /// Levels per colour channel. 31 = RGB555 (16-bit), 0 = disabled.
     pub color_levels: f32,
     pub dither: bool,
+    /// This level's Lighting Method (Level Settings), over the project's;
+    /// `None` follows the project's. See [`lighting`].
+    pub lighting_method: Option<lighting::LightingMethod>,
 }
 
 impl Default for NosEnvironment {
@@ -169,6 +178,7 @@ impl Default for NosEnvironment {
             fog_end: 55.0,
             color_levels: 31.0,
             dither: true,
+            lighting_method: None,
         }
     }
 }
@@ -324,6 +334,8 @@ mod uniform {
     #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
     pub struct NosMaterialUniform {
         pub base_color: Vec4,
+        /// Per-pixel lighting's surface: roughness, metalness.
+        pub surface: Vec4,
         pub ambient: Vec4,
         pub sun_dir: Vec4,
         pub sun_color: Vec4,
@@ -348,14 +360,18 @@ mod uniform {
     }
 }
 
+// Its bindings start at 100, as a Bevy material extension's: per-pixel
+// lighting imports Bevy's lighting functions, which bring the standard
+// material's own bindings (0 to 30) with them.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(NosMaterialKey)]
 pub struct NosMaterial {
     /// Filled in automatically every frame from the material fields below,
     /// [`NosEnvironment`] and the active [`NosPointLight`]s.
-    #[uniform(0)]
+    #[uniform(100)]
     pub uniform: NosMaterialUniform,
-    #[texture(1)]
-    #[sampler(2)]
+    #[texture(101)]
+    #[sampler(102)]
     pub texture: Option<Handle<Image>>,
     pub base_color: Color,
     /// Ignore all lighting (screens, skyboxes, emissive signs).
@@ -368,6 +384,27 @@ pub struct NosMaterial {
     pub tiling: Vec2,
     /// The texture moves this far per second.
     pub scroll: Vec2,
+    /// How rough the surface is when lit per pixel, 0 (a mirror's sharp
+    /// highlights) to 1 (none): a model's own from Blender. Per-vertex lighting
+    /// has no highlights.
+    pub roughness: f32,
+    /// How much like metal it is when lit per pixel, 0 to 1: a model's own.
+    pub metallic: f32,
+    /// Lit per pixel: set every frame by the engine from the Lighting Method in
+    /// use ([`lighting::ActiveLightingMethod`]), not by hand.
+    pub per_pixel: bool,
+}
+
+/// What makes one [`NosMaterial`]'s shader differ from another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NosMaterialKey {
+    per_pixel: bool,
+}
+
+impl From<&NosMaterial> for NosMaterialKey {
+    fn from(material: &NosMaterial) -> Self {
+        Self { per_pixel: material.per_pixel }
+    }
 }
 
 impl Default for NosMaterial {
@@ -381,6 +418,10 @@ impl Default for NosMaterial {
             alpha_mode: AlphaMode::Opaque,
             tiling: Vec2::ONE,
             scroll: Vec2::ZERO,
+            // As Bevy's and Blender's own default.
+            roughness: 0.5,
+            metallic: 0.0,
+            per_pixel: false,
         }
     }
 }
@@ -396,6 +437,23 @@ impl Material for NosMaterial {
 
     fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
+    }
+
+    /// Per-pixel lighting is its own shader (`PER_PIXEL`): only the Lighting
+    /// Method in use is compiled and run.
+    fn specialize(
+        _pipeline: &MaterialPipeline<Self>,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.per_pixel {
+            descriptor.vertex.shader_defs.push("PER_PIXEL".into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("PER_PIXEL".into());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -436,6 +494,7 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
     }
     NosMaterialUniform {
         base_color: linear_vec4(mat.base_color),
+        surface: Vec4::new(mat.roughness.clamp(0.0, 1.0), mat.metallic.clamp(0.0, 1.0), 0.0, 0.0),
         ambient: frame.ambient,
         sun_dir: frame.sun_dir,
         sun_color: frame.sun_color,
@@ -456,21 +515,28 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
     }
 }
 
-/// Pushes environment + dynamic lights into every material's uniform.
+/// Pushes environment + dynamic lights into every material's uniform, and the
+/// Lighting Method in use into every material. Lit per pixel, the lights are
+/// Bevy's ([`lighting`]) and none are gathered here.
 ///
 /// NOTE: lights are global (the first 8 visible dynamic lights). For big
 /// levels, replace this with per-object nearest-light selection – see
 /// docs/ROADMAP.md.
+#[allow(clippy::too_many_arguments)]
 fn sync_material_uniforms(
     env: Res<NosEnvironment>,
     draw: Option<Res<draw_mode::DrawMode>>,
     show: Option<Res<draw_mode::ShowFlags>>,
+    method: Option<Res<lighting::ActiveLightingMethod>>,
     lights: Query<(&NosPointLight, &GlobalTransform, &InheritedVisibility), Without<LightHidden>>,
     spots: Query<(&NosSpotLight, &GlobalTransform, &InheritedVisibility), Without<LightHidden>>,
     mut materials: ResMut<Assets<NosMaterial>>,
 ) {
+    let per_pixel = lighting::per_pixel(method);
+    // Per-vertex lights: none when lit per pixel.
+    let (lights, spots) = (lights.iter().filter(|_| !per_pixel), spots.iter().filter(|_| !per_pixel));
     let (mut spot_pos, mut spot_dir, mut spot_color) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO);
-    if let Some((spot, transform, _)) = spots.iter().find(|(.., visible)| visible.get()) {
+    if let Some((spot, transform, _)) = spots.into_iter().find(|(.., visible)| visible.get()) {
         spot_pos = transform.translation().extend(spot.range);
         spot_dir = transform.forward().extend(spot.angle.to_radians().cos());
         spot_color = (linear_rgb(spot.color) * spot.intensity).extend(1.0);
@@ -480,7 +546,7 @@ fn sync_material_uniforms(
     let mut point_axis = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut point_dir = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut count = 0usize;
-    for (light, transform, visibility) in &lights {
+    for (light, transform, visibility) in lights {
         if !visibility.get() || light.mode == LightMobility::Baked {
             continue;
         }
@@ -526,12 +592,13 @@ fn sync_material_uniforms(
     // asset as modified and triggers a GPU re-upload).
     let stale: Vec<AssetId<NosMaterial>> = materials
         .iter()
-        .filter(|(_, m)| m.uniform != build_uniform(&frame, m))
+        .filter(|(_, m)| m.uniform != build_uniform(&frame, m) || m.per_pixel != per_pixel)
         .map(|(id, _)| id)
         .collect();
     for id in stale {
         if let Some(mat) = materials.get_mut(id) {
             mat.uniform = build_uniform(&frame, mat);
+            mat.per_pixel = per_pixel;
         }
     }
 }
@@ -576,6 +643,8 @@ fn convert_gltf_materials(
                 base_color: if glows { glow.into() } else { std.base_color },
                 unlit: std.unlit || glows,
                 alpha_mode: std.alpha_mode,
+                roughness: std.perceptual_roughness,
+                metallic: std.metallic,
                 ..default()
             });
             cache.insert(id, h.clone());
@@ -932,6 +1001,37 @@ mod tests {
         let events = app.world().resource::<Events<AssetEvent<Image>>>();
         let touched = events.get_cursor().read(events).any(|e| e.is_modified(screen));
         assert!(!touched, "the screen picture wasn't touched");
+    }
+
+    #[test]
+    fn materials_follow_the_lighting_method_and_gather_no_lights_per_pixel() {
+        use lighting::{ActiveLightingMethod, LightingMethod};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<NosMaterial>()
+            .init_resource::<NosEnvironment>()
+            .insert_resource(ActiveLightingMethod(LightingMethod::PerVertex))
+            .add_systems(Update, sync_material_uniforms);
+        let material = app.world_mut().resource_mut::<Assets<NosMaterial>>().add(NosMaterial { roughness: 0.8, ..default() });
+        let shown = (GlobalTransform::default(), InheritedVisibility::VISIBLE);
+        app.world_mut().spawn((NosPointLight::default(), shown));
+        app.world_mut().spawn((NosSpotLight::default(), shown));
+        let get = |app: &App| app.world().resource::<Assets<NosMaterial>>().get(&material).unwrap().clone();
+        app.update();
+        let lit = get(&app);
+        assert!(!lit.per_pixel && !NosMaterialKey::from(&lit).per_pixel, "per vertex: the PS2 shader");
+        assert_eq!((lit.uniform.light_count, lit.uniform.spot_color.w), (1, 1.0), "the lights per vertex");
+
+        app.world_mut().resource_mut::<ActiveLightingMethod>().0 = LightingMethod::PerPixel;
+        app.update();
+        let lit = get(&app);
+        assert!(lit.per_pixel && NosMaterialKey::from(&lit).per_pixel, "its own shader");
+        assert_eq!((lit.uniform.light_count, lit.uniform.spot_color), (0, Vec4::ZERO), "Bevy's lights instead");
+        assert_eq!(lit.uniform.surface.x, 0.8, "its roughness");
+
+        app.world_mut().resource_mut::<ActiveLightingMethod>().0 = LightingMethod::PerVertex;
+        app.update();
+        assert!(!get(&app).per_pixel && get(&app).uniform.light_count == 1, "and back");
     }
 
     #[test]

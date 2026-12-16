@@ -66,8 +66,9 @@
 //!   then gives it those keys as if pressed (another command's: the warning).
 //! * **Viewport:** `--preview-game` turns on Preview Game Resolution and
 //!   `--render-scale 50` Options > Render Scale > Custom, for this run only;
-//!   `--viewport-menu options` (or `render-scale`, with its submenu) shows the
-//!   Options menu open (`viewport`).
+//!   `--lighting per-pixel` (or `per-vertex`) shows that Lighting Method (View
+//!   Mode > Lighting Method); `--viewport-menu options` (or `render-scale`, with
+//!   its submenu, or `view-mode`) shows that menu open (`viewport`).
 //! * `--play` presses Play, to see the game's own classes at work: its widgets
 //!   over the view, what they say. `--bake-lighting` runs Build > Bake
 //!   Lighting, and `--toasts` shows one toast of each kind (information,

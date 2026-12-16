@@ -51,6 +51,10 @@ fog, textures with mipmaps.
 - [ ] Quality levels (Unreal's Scalability): draw distance, effects, shadows
 - [ ] Resolution, window or full screen, frame limit, brightness (gamma)
 - [ ] Changed from the game's options menu through code, saved
+- [ ] The Lighting Method as a player's choice from game code, if a game wants
+      one (Unreal: `r.DynamicGlobalIlluminationMethod`, scalability): the engine
+      has `LightingMethodOverride` (the editor's viewport sets it), no game-code
+      function yet (item 27, part 1)
 
 **Modern resolution and screen** (roadmap item 14, rule 6), in three parts that
 each build, pass the tests and leave the Apartment and the editor working:
@@ -117,6 +121,37 @@ foliage) is left for later.
       Settings override and the viewport toggle; the Apartment checked both ways,
       with side-by-side README pictures of the same rooms from the same spots
       (small, per-vertex left, per-pixel right), retaken after items 28 and 29
+- [ ] Roadmap item 27 in parts (each builds, passes the tests and leaves the
+      Apartment and the editor working both ways):
+      - [x] Part 1, the setting and per-pixel lighting: `LightingMethod`
+        (`PerVertex`, the default, or `PerPixel`) in Project Settings >
+        Rendering > Lighting > Lighting Method (`project.ron`
+        `rendering.lighting_method`), a level's own in Level Settings > Light >
+        Lighting method (Project Setting or either; saved only when set), and
+        the viewport's View Mode > Lighting Method to compare (this run only,
+        the button says so; `--lighting per-pixel`). Per pixel, placed lights,
+        the flashlight, the sun and ambient become Bevy's real-time lights
+        (matched to ours a third of the way out) and `NosMaterial` gets its
+        `PER_PIXEL` shader (Bevy's physically based lighting, glTF roughness and
+        metalness, same textures, fog per pixel, colour levels); Lighting Only
+        and Light Count work per pixel. Only the chosen method runs: no bake
+        (it waits), no per-vertex lights or moving-object light per pixel; no
+        real-time lights per vertex. No game-code function yet
+      - [ ] Part 2, surfaces and tubes per pixel: normal, roughness and metal
+        maps from Blender used when given (tangents); tube lights as a row of
+        real-time lights, not one at the middle. Watch out: Blender writes
+        `metallicFactor` 1.0 when a map is plugged into Metallic (and glTF's
+        default is 1.0), so such a model is bare black metal until maps are read
+        (none of the Apartment's .glb files do this today)
+      - [ ] Part 3, the Apartment checked both ways (lights tuned where per
+        pixel is far off), and the README's **Per-vertex vs per-pixel**
+        section: the living room, kitchen, bedroom and neon sign from the same
+        camera spots, small pictures side by side, per-vertex left
+        and per-pixel right. Also, from part 1's review: a shot with the
+        flashlight on per pixel; the sofa much darker per pixel (no bounced or
+        ambient fill; `AMBIENT_SHARE` 0.5 is a guess); Baked Lighting and Vertex
+        Colors view modes labelled as per-vertex data when lit per pixel; the
+        vertex stage skipping ambient + sun per pixel (`#ifdef PER_PIXEL`)
 - [ ] **Shadows, sun and sky** (item 28): real-time shadows from the sun, lamps and
       flashlight with quality settings; a sun light and sky with time of day set
       from code; the per-vertex method keeps its baked shadows

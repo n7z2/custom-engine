@@ -4,7 +4,9 @@
 //! Resolution, screenshot: Unreal's Game View and Screen Percentage in our
 //! own words), the view type
 //! (Perspective, Top, Bottom, Left, Right, Front, Back), the view mode (Lit,
-//! Unlit, Wireframe…) and Show (what's drawn). Right: Move / Rotate / Scale,
+//! Unlit, Wireframe…, and below them the Lighting Method shown, to compare
+//! per-vertex and per-pixel lighting without changing the level) and Show
+//! (what's drawn). Right: Move / Rotate / Scale,
 //! World / Local, snapping for each with its step, and the camera's speed.
 //!
 //! Shortcuts as Unreal's: Alt+2 to Alt+7 for view modes; Alt+G perspective,
@@ -25,6 +27,8 @@ use bevy::window::{Monitor, PrimaryMonitor};
 use bevy::ecs::system::InMut;
 use nos_engine::{
     prelude::*,
+    project::ProjectSettings,
+    render::lighting::lighting_method_in_use,
     settings::{ScreenSettings, UserSettings, WindowMode},
 };
 use serde::{Deserialize, Serialize};
@@ -194,6 +198,11 @@ pub struct ViewportSettings {
     pub screen_percentage_override: bool,
     /// The override's share of the viewport's pixels, 10 to 100 percent.
     pub screen_percentage: f32,
+    /// View Mode > Lighting Method: the method shown over the level's and the
+    /// project's, to compare them (`LightingMethodOverride`); `None` shows the
+    /// level's. For this run only, as it's not the level's look.
+    #[serde(skip)]
+    pub lighting: Option<LightingMethod>,
     #[serde(skip)]
     pub view: ViewType,
     /// Metres an orthographic view shows from top to bottom.
@@ -213,6 +222,7 @@ impl Default for ViewportSettings {
             preview_game: false,
             screen_percentage_override: false,
             screen_percentage: 100.0,
+            lighting: None,
             view: ViewType::Perspective,
             ortho_height: 20.0,
         }
@@ -270,6 +280,13 @@ pub fn load_settings(mut commands: Commands) {
             Err(_) => warn!("--render-scale {value}: expected a number from 10 to 100"),
         }
     }
+    // `--lighting per-pixel`: View Mode > Lighting Method (not kept anyway).
+    if let Some(method) = value_after("--lighting") {
+        match LightingMethod::from_name(method) {
+            Some(method) => settings.lighting = Some(method),
+            None => warn!("--lighting {method}: expected per-vertex or per-pixel"),
+        }
+    }
     if let Some(view) = value_after("--viewport") {
         match ViewType::from_name(view) {
             Some(view) => settings.view = view,
@@ -298,20 +315,26 @@ pub fn save_settings(settings: Res<ViewportSettings>, keep: Res<KeepSettings>, m
     *saved = Some(text);
 }
 
-/// Tells the engine how to draw when the settings say something new.
+/// Tells the engine how to draw when the settings say something new: the view
+/// mode, the show flags and the Lighting Method shown.
 pub fn apply_draw_settings(
     settings: Res<ViewportSettings>,
     mut draw: ResMut<DrawMode>,
     mut show: ResMut<ShowFlags>,
-    mut last: Local<Option<(DrawMode, ShowFlags)>>,
+    lighting: Option<ResMut<LightingMethodOverride>>,
+    mut last: Local<Option<(DrawMode, ShowFlags, Option<LightingMethod>)>>,
 ) {
-    let wanted = settings.engine_draw();
+    let (mode, flags) = settings.engine_draw();
+    let wanted = (mode, flags, settings.lighting);
     if *last == Some(wanted) && !settings.is_changed() {
         return;
     }
     *last = Some(wanted);
-    draw.set_if_neq(wanted.0);
-    show.set_if_neq(wanted.1);
+    draw.set_if_neq(mode);
+    show.set_if_neq(flags);
+    if let Some(mut lighting) = lighting {
+        lighting.set_if_neq(LightingMethodOverride(settings.lighting));
+    }
 }
 
 /// The game's picture at the viewport's size, as Unreal's viewport: sharp while
@@ -613,13 +636,52 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).small().strong().color(theme::TEXT_DIM));
 }
 
-/// A dropdown button on the toolbar.
-fn dropdown<R>(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, hint: &str, add: impl FnOnce(&mut egui::Ui) -> R) {
+/// A dropdown button on the toolbar. Gives where it is.
+fn dropdown<R>(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, hint: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::Rect {
     let response = ui.menu_button(text, |ui| {
-        ui.set_min_width(210.0);
+        ui.set_min_width(DROPDOWN_WIDTH);
         add(ui)
     });
-    response.response.on_hover_text(hint);
+    response.response.on_hover_text(hint).rect
+}
+
+/// The toolbar's dropdowns' least width.
+const DROPDOWN_WIDTH: f32 = 210.0;
+
+/// The View Mode dropdown: the view modes, and below them the Lighting Method
+/// shown (`set`: the level's, which "Level Setting" shows).
+fn view_mode_menu(ui: &mut egui::Ui, edited: &mut ViewportSettings, set: LightingMethod) {
+    ui.set_max_width(VIEW_MODE_WIDTH);
+    heading(ui, "VIEW MODE");
+    for mode in DrawMode::ALL {
+        let keys = shortcuts::text(ui.ctx(), Command::DrawMode(mode));
+        if radio_row(ui, edited.draw_mode == mode, mode.name(), &keys) {
+            edited.draw_mode = mode;
+        }
+    }
+    ui.separator();
+    heading(ui, "LIGHTING METHOD");
+    let level = format!("Level Setting ({})", set.name());
+    for (choice, text) in [(None, level.as_str())].into_iter().chain(LightingMethod::ALL.map(|m| (Some(m), m.name()))) {
+        if radio_row(ui, edited.lighting == choice, text, "") {
+            edited.lighting = choice;
+        }
+    }
+    ui.label(egui::RichText::new("Not saved. The game uses the level's or the project's.").small().color(theme::TEXT_DIM));
+}
+
+/// The View Mode dropdown's width at most.
+const VIEW_MODE_WIDTH: f32 = 250.0;
+
+/// What the View Mode button says: the view mode, and the Lighting Method when
+/// one is shown over the level's.
+fn view_mode_text(settings: &ViewportSettings) -> String {
+    let mode = format!("{}  {}", draw_icon(settings.draw_mode), settings.draw_mode.name());
+    match settings.lighting {
+        Some(LightingMethod::PerVertex) => format!("{mode}  ·  Per-vertex"),
+        Some(LightingMethod::PerPixel) => format!("{mode}  ·  Per-pixel"),
+        None => mode,
+    }
 }
 
 /// What the Options menu says about the game's screen.
@@ -805,6 +867,7 @@ pub fn ui_viewport_toolbar(
     mode: Res<State<EngineMode>>,
     user: Option<Res<UserSettings>>,
     monitors: Query<&Monitor, With<PrimaryMonitor>>,
+    (project, environment): (Option<Res<ProjectSettings>>, Option<Res<NosEnvironment>>),
     // `--viewport-menu`: a menu shown open until a click.
     mut forced: Local<Option<Option<String>>>,
 ) {
@@ -824,6 +887,10 @@ pub fn ui_viewport_toolbar(
     let game = GameScreen { shape: game_shape(&screen, desktop), scale: screen.render_scale, playing };
     let (mut game_view, mut take_screenshot) = (state.game_view, state.take_screenshot);
     let mut options_button = None;
+    let mut view_mode_button = None;
+    // The level's Lighting Method, or the project's.
+    let project_lighting = project.map_or_else(default, |p| p.rendering.lighting_method);
+    let level_lighting = lighting_method_in_use(project_lighting, environment.and_then(|e| e.lighting_method), None);
 
     egui::TopBottomPanel::top("viewport_toolbar")
         .frame(egui::Frame::default().fill(theme::BG_BAR).inner_margin(egui::Margin::symmetric(6, 3)))
@@ -860,16 +927,9 @@ pub fn ui_viewport_toolbar(
                     });
                 });
 
-                let mode_text = format!("{}  {}", draw_icon(edited.draw_mode), edited.draw_mode.name());
-                dropdown(ui, mode_text, "View mode: how surfaces are drawn", |ui| {
-                    heading(ui, "VIEW MODE");
-                    for mode in DrawMode::ALL {
-                        let keys = shortcuts::text(ui.ctx(), Command::DrawMode(mode));
-                        if radio_row(ui, edited.draw_mode == mode, mode.name(), &keys) {
-                            edited.draw_mode = mode;
-                        }
-                    }
-                });
+                let hint = "View mode: how surfaces are drawn, and the Lighting Method shown";
+                let button = dropdown(ui, view_mode_text(&edited), hint, |ui| view_mode_menu(ui, &mut edited, level_lighting));
+                view_mode_button = Some(button);
 
                 dropdown(ui, format!("{}  Show", icons::EYE), "What's drawn", |ui| {
                     if ui.button("Back to Defaults").clicked() {
@@ -942,7 +1002,15 @@ pub fn ui_viewport_toolbar(
             });
         });
 
-    if let (Some(menu), Some(button)) = (forced.clone(), options_button) {
+    if let (Some("view-mode"), Some(button)) = (forced.as_deref(), view_mode_button) {
+        let shown = forced_menu(ctx, "forced_viewport_view_mode", button.left_bottom() + egui::vec2(0.0, 2.0), |ui| {
+            ui.set_min_width(DROPDOWN_WIDTH);
+            view_mode_menu(ui, &mut edited, level_lighting)
+        });
+        if ctx.input(|i| i.pointer.any_pressed()) && !shown.response.hovered() {
+            *forced = None;
+        }
+    } else if let (Some(menu), Some(button)) = (forced.clone(), options_button) {
         let shown = forced_menu(ctx, "forced_viewport_options", button.left_bottom() + egui::vec2(0.0, 2.0), |ui| {
             options_menu(ui, &mut game_view, &mut take_screenshot, &mut edited, &game, true)
         });
@@ -1080,10 +1148,12 @@ mod tests {
         settings.preview_game = true;
         settings.screen_percentage_override = true;
         settings.screen_percentage = 60.0;
+        settings.lighting = Some(LightingMethod::PerPixel);
         let text = ron::ser::to_string(&settings).unwrap();
         let back: ViewportSettings = ron::from_str(&text).unwrap();
-        // The view type isn't kept: the editor opens in perspective.
-        assert_eq!(back, ViewportSettings { view: ViewType::Perspective, ..settings });
+        // The view type isn't kept: the editor opens in perspective. Nor the
+        // Lighting Method shown to compare: the level's look is the level's.
+        assert_eq!(back, ViewportSettings { view: ViewType::Perspective, lighting: None, ..settings });
         // Settings from before a field was added still load.
         // The camera speed it kept before Preferences is left to them.
         let old: ViewportSettings = ron::from_str("(camera_speed: 2, speed_scale: 1.5, fov: 70.0)").unwrap();
@@ -1091,6 +1161,53 @@ mod tests {
         let old: ViewportSettings = ron::from_str("(camera_speed: 2)").unwrap();
         assert_eq!(old.fov, GAME_FOV);
         assert!(!old.preview_game && !old.screen_percentage_override && old.screen_percentage == 100.0, "sharp, no preview");
+    }
+
+    #[test]
+    fn the_lighting_method_shown_goes_to_the_engine_and_back() {
+        let mut app = App::new();
+        app.init_resource::<ViewportSettings>()
+            .init_resource::<DrawMode>()
+            .init_resource::<ShowFlags>()
+            .init_resource::<LightingMethodOverride>()
+            .add_systems(Update, apply_draw_settings);
+        app.update();
+        assert_eq!(app.world().resource::<LightingMethodOverride>().0, None, "the level's");
+        app.world_mut().resource_mut::<ViewportSettings>().lighting = Some(LightingMethod::PerPixel);
+        app.update();
+        assert_eq!(app.world().resource::<LightingMethodOverride>().0, Some(LightingMethod::PerPixel));
+        let settings = app.world().resource::<ViewportSettings>();
+        assert!(view_mode_text(settings).ends_with("Per-pixel"), "the button says so");
+        app.world_mut().resource_mut::<ViewportSettings>().lighting = None;
+        app.update();
+        assert_eq!(app.world().resource::<LightingMethodOverride>().0, None);
+        assert!(!view_mode_text(app.world().resource::<ViewportSettings>()).contains('·'));
+    }
+
+    /// The View Mode dropdown's texts, drawn once in a headless egui.
+    #[test]
+    fn the_view_mode_dropdown_offers_the_lighting_methods() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut settings = ViewportSettings::default();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| view_mode_menu(ui, &mut settings, LightingMethod::PerVertex));
+            });
+            texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+        }
+        for text in ["VIEW MODE", "Lit", "LIGHTING METHOD", "Level Setting (Per-vertex lighting)", "Per-vertex lighting", "Per-pixel lighting"] {
+            assert!(texts.iter().any(|t| t == text), "{text} in {texts:?}");
+        }
+        assert_eq!(settings, ViewportSettings::default(), "drawing changes nothing");
     }
 
     #[test]

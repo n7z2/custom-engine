@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::{level::EnvironmentData, settings::WindowMode, volume::TriggerFilter};
+use crate::{level::EnvironmentData, render::lighting::LightingMethod, settings::WindowMode, volume::TriggerFilter};
 
 /// The project file's name, in the folder that holds `assets/`.
 pub const PROJECT_FILE: &str = "project.ron";
@@ -281,6 +281,10 @@ impl Default for ProjectScreen {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectRendering {
+    /// How placed lights light surfaces (Unreal: Project Settings > Rendering's
+    /// lighting methods): per vertex, the PS2 way and the default, or per pixel
+    /// as real-time lights. A level may choose otherwise in Level Settings.
+    pub lighting_method: LightingMethod,
     /// The 3D picture's size as a share of the screen's, 0.1 to 1 (Unreal: Manual
     /// Screen Percentage, `r.ScreenPercentage`, divided by 100). 1, the default,
     /// draws at the screen's own size; less gives the PS2's big pixels, sharp
@@ -307,6 +311,7 @@ impl Default for ProjectRendering {
     fn default() -> Self {
         let level = crate::render::NosEnvironment::default();
         Self {
+            lighting_method: LightingMethod::PerVertex,
             render_scale: 1.0,
             force_nearest_textures: true,
             mipmaps: true,
@@ -463,11 +468,13 @@ mod tests {
     fn rendering_switches_are_on_by_default_and_kept_in_range() {
         let rendering = ProjectSettings::from_ron("()").unwrap().rendering;
         assert!(rendering.force_nearest_textures && rendering.mipmaps && rendering.convert_gltf_materials, "the PS2 look");
+        assert_eq!(rendering.lighting_method, LightingMethod::PerVertex, "lit per vertex by default");
         let level = crate::render::NosEnvironment::default();
         assert_eq!((rendering.new_level_color_levels, rendering.new_level_dither), (level.color_levels, level.dither));
 
         let read = |text: &str| ProjectSettings::from_ron(&format!("(rendering: ({text}))")).unwrap().rendering;
         assert!(!read("force_nearest_textures: false").force_nearest_textures);
+        assert_eq!(read("lighting_method: PerPixel").lighting_method, LightingMethod::PerPixel);
         assert_eq!(read("new_level_color_levels: 900.0").new_level_color_levels, COLOR_LEVELS_MAX);
         assert_eq!(read("new_level_color_levels: -3.0").new_level_color_levels, 0.0);
         assert_eq!(read("new_level_color_levels: 15.4").new_level_color_levels, 15.0, "whole levels");
@@ -520,7 +527,13 @@ mod tests {
                     ProjectInputContext { name: "Menu".into(), on_at_start: false, ..default() },
                 ],
             },
-            rendering: ProjectRendering { render_scale: 0.4, mipmaps: false, new_level_color_levels: 0.0, ..default() },
+            rendering: ProjectRendering {
+                lighting_method: LightingMethod::PerPixel,
+                render_scale: 0.4,
+                mipmaps: false,
+                new_level_color_levels: 0.0,
+                ..default()
+            },
             screen: ProjectScreen { window_mode: WindowMode::Fullscreen, ..default() },
             collision: ProjectCollision {
                 trigger_filters: vec![TriggerFilter { name: "Props".into(), characters: false, ..default() }],

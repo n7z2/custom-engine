@@ -13,7 +13,10 @@ use nos_engine::{
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
     prelude::*,
     project::{ProjectSettings, ProjectSound},
-    render::screen_effect::{EffectSetting, EffectShaders},
+    render::{
+        lighting::LightingMethod,
+        screen_effect::{EffectSetting, EffectShaders},
+    },
     volume::TriggerFilter,
 };
 use ron::{Number, Value};
@@ -34,6 +37,7 @@ use crate::{
     layout::EditorTab,
     number_field,
     project_collision,
+    project_rendering::{lighting_method_list, LIGHTING_METHOD_HINT},
     property_menu,
     ui::EditorState,
 };
@@ -135,7 +139,8 @@ impl Files<'_> {
 pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
     let environment = world.resource::<NosEnvironment>().clone();
     let mut edited = environment.clone();
-    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| world_settings(ui, &mut edited));
+    let project = world.get_resource::<ProjectSettings>().map_or_else(default, |p| p.rendering.lighting_method);
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| world_settings(ui, &mut edited, project));
     // A colour picker opened here puts these settings back on Cancel.
     colour_picker::claim(ui.ctx(), colour_picker::Owner::World, || colour_picker::Restore::World(Box::new(environment.clone())));
     if EnvironmentData::from(&environment) != EnvironmentData::from(&edited) {
@@ -2527,8 +2532,8 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
 
 /// Level Settings' rows' names, all of them: the sections' grids share
 /// one names' column, the widest, so their values line up.
-const WORLD_ROWS: [&str; 10] =
-    ["Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "On", "Fog colour", "Fog start / end", "Colour levels", "Dither"];
+const WORLD_ROWS: [&str; 11] =
+    ["Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "On", "Fog colour", "Fog start / end", "Colour levels", "Dither"];
 
 /// A grid of Level Settings, its names' column `names` wide.
 fn world_grid(ui: &mut egui::Ui, name: &str, names: f32, rows: impl FnOnce(&mut egui::Ui)) {
@@ -2536,12 +2541,18 @@ fn world_grid(ui: &mut egui::Ui, name: &str, names: f32, rows: impl FnOnce(&mut 
 }
 
 /// Level Settings' rows in sections, as Properties'.
-fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment) {
+/// Level Settings; `project` is the project's Lighting Method, which the
+/// level's follows unless it has its own.
+fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: LightingMethod) {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let widest = WORLD_ROWS.iter().map(|row| ui.painter().layout_no_wrap((*row).to_owned(), font.clone(), theme::TEXT).size().x);
     let names = widest.fold(NAME_COLUMN, f32::max);
     theme::section(ui, "Light", |ui| {
         world_grid(ui, "world light", names, |ui| {
+            let hint = format!("{LIGHTING_METHOD_HINT} Project Setting follows Project Settings > Rendering.");
+            ui.label("Lighting method").on_hover_text(hint);
+            lighting_method_list(ui, "level lighting method", &mut env.lighting_method, Some(project));
+            ui.end_row();
             color_row(ui, "Ambient", "world_ambient", &mut env.ambient_color);
             world_row(ui, "Ambient intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.ambient_intensity, 0.0..=2.0, ""))));
 

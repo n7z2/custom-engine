@@ -34,7 +34,7 @@ use crate::{
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
     project::ProjectSettings,
-    render::{LightMobility, NosEnvironment, NosMaterial, NosPointLight},
+    render::{lighting::LightingMethod, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
     video::{VideoScreen, VideoSource},
@@ -135,6 +135,10 @@ pub struct EnvironmentData {
     pub fog_end: f32,
     pub color_levels: f32,
     pub dither: bool,
+    /// The level's own Lighting Method; none (and in older files) follows the
+    /// project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lighting_method: Option<LightingMethod>,
     // Older files may still have `screen_widgets` (widget files over the
     // player's view, before roadmap item 16 part 5): skipped.
 }
@@ -162,6 +166,7 @@ impl From<&NosEnvironment> for EnvironmentData {
             fog_end: e.fog_end,
             color_levels: e.color_levels,
             dither: e.dither,
+            lighting_method: e.lighting_method,
         }
     }
 }
@@ -180,6 +185,7 @@ impl From<&EnvironmentData> for NosEnvironment {
             fog_end: d.fog_end,
             color_levels: d.color_levels,
             dither: d.dither,
+            lighting_method: d.lighting_method,
         }
     }
 }
@@ -1554,5 +1560,22 @@ mod tests {
             let light = world.get::<NosPointLight>(id).unwrap();
             assert_eq!(light_to_kind(light, light.intensity), kind);
         }
+    }
+
+    #[test]
+    fn a_level_keeps_its_own_lighting_method() {
+        // Written before levels had one: the project's.
+        let old = "(ambient_color: (0.4, 0.4, 0.4), ambient_intensity: 0.0, sun_direction: (0.0, -1.0, 0.0), \
+                   sun_color: (1.0, 1.0, 1.0), sun_intensity: 0.0, fog_enabled: true, fog_color: (0.0, 0.0, 0.0), \
+                   fog_start: 5.0, fog_end: 20.0, color_levels: 31.0, dither: true)";
+        let data: EnvironmentData = ron::from_str(old).unwrap();
+        assert_eq!(data.lighting_method, None);
+        assert!(!ron::to_string(&data).unwrap().contains("lighting_method"), "not written when it follows the project");
+
+        let own = EnvironmentData { lighting_method: Some(LightingMethod::PerPixel), ..data };
+        let env = NosEnvironment::from(&own);
+        assert_eq!(env.lighting_method, Some(LightingMethod::PerPixel));
+        let text = ron::to_string(&EnvironmentData::from(&env)).unwrap();
+        assert_eq!(ron::from_str::<EnvironmentData>(&text).unwrap(), own, "{text}");
     }
 }

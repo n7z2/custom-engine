@@ -7,6 +7,10 @@
 //! the vertex colour as lighting. This is exactly how a lot of PS2 games
 //! stored their lighting.
 //!
+//! Only for per-vertex lighting ([`crate::render::lighting`]): while the
+//! picture is lit per pixel a bake asked for waits, and runs once it's lit per
+//! vertex again.
+//!
 //! Tip: vertex lighting needs vertices! Subdivide floors / walls in Blender
 //! (or use `.subdivisions()` on primitives) where you want shadow detail.
 
@@ -25,6 +29,7 @@ use bevy::{
 };
 
 use crate::render::{
+    lighting::{self, ActiveLightingMethod},
     linear_rgb, Lamp, LightMobility, NosEnvironment, NosMaterial, NosPointLight,
 };
 
@@ -364,11 +369,18 @@ fn bake_vertex_lighting(
     env: Res<NosEnvironment>,
     settings: Res<BakeSettings>,
     mut report: ResMut<BakeReport>,
+    method: Option<Res<ActiveLightingMethod>>,
+    mut waiting: Local<bool>,
 ) {
-    if requests.is_empty() {
+    if !requests.is_empty() {
+        requests.clear();
+        *waiting = true;
+    }
+    // Lit per pixel, nothing uses baked light: it waits until it does.
+    if !*waiting || lighting::per_pixel(method) {
         return;
     }
-    requests.clear();
+    *waiting = false;
     let start = Instant::now();
     let bias = settings.shadow_bias;
 
@@ -551,6 +563,33 @@ fn bake_vertex_lighting(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bake_waits_while_the_picture_is_lit_per_pixel() {
+        use crate::render::lighting::LightingMethod;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<NosMaterial>()
+            .init_asset::<Image>()
+            .init_resource::<NosEnvironment>()
+            .init_resource::<BakeSettings>()
+            .init_resource::<BakeReport>()
+            .insert_resource(ActiveLightingMethod(LightingMethod::PerPixel))
+            .add_event::<BakeLightingRequest>()
+            .add_systems(Update, bake_vertex_lighting);
+        app.world_mut().send_event(BakeLightingRequest);
+        app.update();
+        app.update();
+        assert!(!app.world().contains_resource::<StaticOccluders>(), "nothing baked per pixel");
+
+        app.world_mut().resource_mut::<ActiveLightingMethod>().0 = LightingMethod::PerVertex;
+        app.update();
+        assert!(app.world().contains_resource::<StaticOccluders>(), "baked once lit per vertex again");
+        app.world_mut().remove_resource::<StaticOccluders>();
+        app.update();
+        assert!(!app.world().contains_resource::<StaticOccluders>(), "only once");
+    }
 
     #[test]
     fn no_light_leaks_where_walls_meet_the_ceiling() {

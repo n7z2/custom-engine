@@ -149,6 +149,7 @@
         ],
     ),
     rendering: (
+        lighting_method: PerVertex,
         render_scale: 1.0,
         force_nearest_textures: true,
         mipmaps: true,
