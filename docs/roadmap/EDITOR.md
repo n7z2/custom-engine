@@ -1302,8 +1302,16 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
         Materials: the engine's `Ps2RenderSettings`, now read from
         `project.ron` and followed when changed), New Levels (Colour Levels,
         Dither, given to the editor's New Level); `--project-settings-row`
-  - [ ] **3b: collision channels and presets** (a level object's Triggered
-        By: what the engine has, Anything / Only Characters)
+  - [x] **3b: collision channels and presets**, scoped to what the engine
+        uses today (volumes): a **Collision** section with **Trigger Filters**
+        (Unreal's presets with Overlap / Ignore per object channel): Anything
+        and Only Characters built in, a game's own in `project.ron`'s
+        `collision`, each counting or ignoring Characters, Physics Objects and
+        Movable Objects (Pawn, PhysicsBody, WorldDynamic; Static never). A
+        volume's Triggered By names one (`triggered_by`, in Rust and C++, C API
+        30; old `only_pawns` still read); Properties lists them. The
+        Apartment's doors use its "Door Sweep" (not other moving parts).
+        Channels for solid objects and rays wait for roadmap item 31
   - [ ] **3c: sound groups** (the volumes of Tools > Sound Volumes); a search
         box over the sections once there are many
 - [ ] **Part 4: Preferences** (Unreal: Editor Preferences), per person in
@@ -1391,3 +1399,12 @@ a game needs them:
 - [ ] Project Settings > Rendering: Resolution chosen from a list of common
       sizes (720p, 1080p, 1440p, 4K) beside its boxes (left out of roadmap
       item 22 part 3a)
+- [ ] Project Settings > Collision: object kinds of a game's own (Unreal's
+      custom Object Channels, an object choosing its kind) and trace channels
+      for `physics.cast_ray` (Trace Channels); Block beside Overlap / Ignore
+      for solid objects' presets: with roadmap item 31 (left out of roadmap
+      item 22 part 3b)
+- [ ] Project Settings > Collision: renaming a trigger filter renames it in
+      the levels' volumes too (Unreal's profile redirects); for now a volume
+      naming a removed or renamed filter shows it in the warning colour and
+      counts anything (left out of roadmap item 22 part 3b)

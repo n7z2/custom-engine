@@ -31,6 +31,7 @@ mod menu;
 mod number_field;
 mod object_picker;
 mod outliner;
+mod project_collision;
 mod project_input;
 mod project_rendering;
 mod project_settings;

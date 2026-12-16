@@ -28,13 +28,13 @@ use crate::{
     player::InputMode,
     render::draw_mode::{DrawMode, ShowFlag},
     settings::WindowMode,
-    volume::CollisionVolume,
+    volume::{CollisionVolume, TriggerFilter},
     widget::{element::Listen, Align, Anchor, Ease, WidgetSays, WidgetType, WidgetValue},
     EngineMode,
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 29;
+pub const PS2_API_VERSION: u32 = 30;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -212,7 +212,8 @@ pub struct Ps2Volume {
     pub radius: f32,
     pub half_height: f32,
     pub offset: Ps2Vec3,
-    pub only_pawns: bool,
+    /// A trigger filter's name; null or "" for Anything.
+    pub triggered_by: *const c_char,
     /// May be null for none.
     pub only_tag: *const c_char,
 }
@@ -227,7 +228,11 @@ impl Ps2Volume {
             _ => return None,
         };
         let only_tag = text(self.only_tag).trim().to_owned();
-        Some(CollisionVolume { only_pawns: self.only_pawns, only_tag, ..volume.at(self.offset.into()) })
+        let triggered_by = match text(self.triggered_by).trim() {
+            "" => TriggerFilter::ANYTHING.to_owned(),
+            name => name.to_owned(),
+        };
+        Some(CollisionVolume { triggered_by, only_tag, ..volume.at(self.offset.into()) })
     }
 }
 

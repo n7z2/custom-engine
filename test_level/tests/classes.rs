@@ -222,9 +222,13 @@ fn door_waits_for_someone_in_its_way() {
     walk(&mut app, 0.6);
     tap(&mut app, KeyCode::KeyE);
     run(&mut app, 1.0);
-    // Something where it swings back through.
-    let mut crate_ = solid(Shape::Cuboid { size: [0.3, 1.0, 0.3] }, Transform::from_xyz(-0.1, 0.5, -2.6));
+    // A physics object where it swings back through, stuck there (one that
+    // can move is pushed aside by the door).
+    let mut crate_ = solid(Shape::Cuboid { size: [0.3, 1.0, 0.3] }, Transform::from_xyz(-0.1, 0.5, -2.6)).with_physics(10.0);
     crate_.name = "Crate".into();
+    if let Some(physics) = &mut crate_.physics {
+        (physics.lock_move, physics.lock_turn) = ([true; 3], [true; 3]);
+    }
     let crate_ = spawn_object(app.world_mut(), &crate_);
     run(&mut app, 0.3);
     // Look right, at the open door, to close it.
@@ -243,9 +247,66 @@ fn door_waits_for_someone_in_its_way() {
     assert!(door.distance(Vec3::new(0.0, 1.1, -2.0)) < 0.01, "shut once it's gone: {door} {me}");
 }
 
+#[test]
+fn door_doesnt_wait_for_other_moving_parts() {
+    // The Apartment's "Door Sweep" filter (Project Settings > Collision):
+    // characters and physics objects stop a door, other movable objects don't
+    // (another door swinging into it would leave both waiting).
+    let project = ProjectSettings::load(&ProjectSettings::file());
+    let sweep = project.collision.trigger_filter("Door Sweep").expect("the Apartment's filter");
+    assert_eq!(ps2_engine::volume::CollisionKind::ALL.map(|k| sweep.counts(k)), [true, true, false]);
+
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), door(&[])]);
+    walk(&mut app, 0.6);
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    // A movable part (not physics) where it swings back through.
+    let mut part = solid(Shape::Cuboid { size: [0.3, 1.0, 0.3] }, Transform::from_xyz(-0.1, 0.5, -2.6));
+    part.name = "Part".into();
+    spawn_object(app.world_mut(), &part);
+    run(&mut app, 0.3);
+    let mut players = app.world_mut().query_filtered::<&mut Pawn, With<PlayerController>>();
+    players.single_mut(app.world_mut()).unwrap().yaw = -0.44;
+    run(&mut app, 0.1);
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.5);
+    let door = position(&mut app, "Door");
+    assert!(door.distance(Vec3::new(0.0, 1.1, -2.0)) < 0.01, "shut, not waiting for it: {door}");
+}
+
+#[test]
+fn nothing_movable_is_in_an_apartment_doors_swing() {
+    // Doors swing through movable objects that don't simulate physics (their
+    // "Door Sweep" filter ignores them), so none may stand where one swings:
+    // the half circle on the door's side of its hinge, out to its width.
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let doors: Vec<&LevelObjectData> =
+        level.objects.iter().filter(|o| o.actor.as_ref().is_some_and(|a| a.class == "Door")).collect();
+    assert_eq!(doors.len(), 2);
+    let solid = |kind: &ObjectKind| matches!(kind, ObjectKind::Primitive { .. } | ObjectKind::Model { .. } | ObjectKind::Tv { .. });
+    for door in doors {
+        let at = Transform::from(&door.transform);
+        let fields = &door.actor.as_ref().unwrap().fields;
+        let hinge: f32 = fields.get("hinge").and_then(|v| v.clone().into_rust().ok()).unwrap_or(0.5);
+        let hinge_at = at.transform_point(Vec3::X * hinge);
+        let toward_door = at.rotation * Vec3::X * -hinge.signum();
+        let reach = hinge.abs() * 2.0 + 0.2;
+        for other in &level.objects {
+            let left_out = other.name == door.name || other.static_geometry || other.physics.is_some() || other.no_collision;
+            if left_out || !solid(&other.kind) {
+                continue;
+            }
+            let offset = Vec3::from(other.transform.translation) - hinge_at;
+            let flat = Vec3::new(offset.x, 0.0, offset.z);
+            let in_swing = flat.length() < reach && flat.dot(toward_door) > -0.1 && offset.y.abs() < 2.0;
+            assert!(!in_swing, "{} stands where {} swings", other.name, door.name);
+        }
+    }
+}
+
 /// The box an EventZone is given in Details: 2 x 3 x 2 m, only characters.
 fn zone_volume() -> CollisionVolume {
-    CollisionVolume { only_pawns: true, ..CollisionVolume::cuboid(Vec3::new(1.0, 1.5, 1.0)) }
+    CollisionVolume { triggered_by: "Only Characters".into(), ..CollisionVolume::cuboid(Vec3::new(1.0, 1.5, 1.0)) }
 }
 
 #[test]
@@ -319,7 +380,7 @@ fn apartment_event_zones_have_volumes() {
     assert_eq!(zones.len(), 2);
     for zone in zones {
         let volume = zone.volume.as_ref().unwrap_or_else(|| panic!("{} has no volume", zone.name));
-        assert!(volume.only_pawns, "{}: only the player and characters", zone.name);
+        assert_eq!(volume.triggered_by, "Only Characters", "{}: only the player and characters", zone.name);
     }
 }
 

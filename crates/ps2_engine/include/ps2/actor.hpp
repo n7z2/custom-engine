@@ -235,10 +235,10 @@ enum class VolumeShape : uint32_t {
 
 /// A space on an object that blocks nothing and tells its class what comes in
 /// and goes out (on_overlap_begin, on_overlap_end): physics.set_volume, or set in
-/// Details. One per object; it moves, turns and sizes with it. Anything solid
-/// but the object itself and Static walls and floors counts (as Unreal's static
-/// meshes, which don't generate overlaps), unless only_pawns or only_tag says
-/// otherwise.
+/// Details. One per object; it moves, turns and sizes with it. What its
+/// triggered_by filter lets in counts, never the object itself or Static walls
+/// and floors (as Unreal's static meshes, which don't generate overlaps), and
+/// only objects tagged only_tag if that's set.
 /// Unreal: UBoxComponent, USphereComponent, UCapsuleComponent.
 struct CollisionVolume {
     VolumeShape shape = VolumeShape::Box;
@@ -250,8 +250,11 @@ struct CollisionVolume {
     float half_height = 1.0f;
     /// Where its middle is, from the object's position in its own directions.
     Vec3 offset;
-    /// Only characters count (Unreal: the preset OverlapOnlyPawn).
-    bool only_pawns = false;
+    /// The trigger filter saying which kinds of object count: "Anything",
+    /// "Only Characters" or one of the game's (Project Settings > Collision);
+    /// a name there's none of counts as Anything. Unreal: the component's
+    /// collision preset, SetCollisionProfileName.
+    std::string triggered_by = "Anything";
     /// Only objects with this tag (or one under it) count; empty for any.
     std::string only_tag;
 
@@ -1051,7 +1054,8 @@ public:
     /// adding a UBoxComponent (USphereComponent, UCapsuleComponent).
     void set_volume(Entity of, const CollisionVolume& volume) {
         Ps2Volume v{static_cast<uint32_t>(volume.shape), detail::c(volume.half_size), volume.radius,
-                    volume.half_height, detail::c(volume.offset), volume.only_pawns, volume.only_tag.c_str()};
+                    volume.half_height, detail::c(volume.offset), volume.triggered_by.c_str(),
+                    volume.only_tag.c_str()};
         api().physics_set_volume(ctx(), of.bits(), &v);
     }
     /// Takes its volume away until play stops; what was in it gets on_overlap_end.

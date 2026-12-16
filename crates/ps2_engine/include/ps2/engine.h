@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 29
+#define PS2_API_VERSION 30
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -48,8 +48,10 @@ typedef struct Ps2Bounds {
    `half_size` for PS2_VOLUME_BOX, `radius` for PS2_VOLUME_SPHERE, `radius` and
    `half_height` (rounded end included) for PS2_VOLUME_CAPSULE; `offset` from the
    object in its own directions; Static objects (walls, floors) never count;
-   only characters count with `only_pawns`, only
-   objects with the tag `only_tag` (NULL or "" for any). */
+   `triggered_by` names the trigger filter saying which kinds of object count
+   ("Anything", "Only Characters" or one of Project Settings > Collision; NULL
+   or "" for Anything); only objects with the tag `only_tag` (NULL or "" for
+   any). */
 enum { PS2_VOLUME_BOX = 0, PS2_VOLUME_SPHERE = 1, PS2_VOLUME_CAPSULE = 2 };
 typedef struct Ps2Volume {
     uint32_t shape;
@@ -57,7 +59,7 @@ typedef struct Ps2Volume {
     float radius;
     float half_height;
     Ps2Vec3 offset;
-    bool only_pawns;
+    const char* triggered_by;
     const char* only_tag;
 } Ps2Volume;
 

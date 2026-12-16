@@ -158,7 +158,7 @@ pub fn actions(bindings: &[ProjectKeyBinding]) -> Vec<(String, Vec<usize>)> {
 }
 
 /// `base`, or `base2`, `base3`... whichever `taken` doesn't have.
-fn unique_name(base: &str, taken: &[&str]) -> String {
+pub(crate) fn unique_name(base: &str, taken: &[&str]) -> String {
     (1..)
         .map(|n| if n == 1 { base.to_owned() } else { format!("{base}{n}") })
         .find(|name| !taken.contains(&name.as_str()))

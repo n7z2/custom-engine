@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::{level::EnvironmentData, settings::WindowMode};
+use crate::{level::EnvironmentData, settings::WindowMode, volume::TriggerFilter};
 
 /// The project file's name, in the folder that holds `assets/`.
 pub const PROJECT_FILE: &str = "project.ron";
@@ -27,6 +27,44 @@ pub struct ProjectSettings {
     pub input: ProjectInput,
     pub rendering: ProjectRendering,
     pub screen: ProjectScreen,
+    pub collision: ProjectCollision,
+}
+
+/// Project Settings > Collision: the game's own trigger filters, which a
+/// collision volume's Triggered By can name beside the built-in Anything and
+/// Only Characters ([`TriggerFilter::built_in`]). Unreal: Project Settings >
+/// Collision's presets (`DefaultEngine.ini`'s `CollisionProfile` section).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectCollision {
+    pub trigger_filters: Vec<TriggerFilter>,
+}
+
+impl ProjectCollision {
+    /// The filter called `name` (spaces around it left out): a built-in one,
+    /// else the project's first of that name; an empty name is Anything. None
+    /// if there's no such filter. Unreal: `UCollisionProfile::GetProfileTemplate`.
+    pub fn trigger_filter(&self, name: &str) -> Option<TriggerFilter> {
+        let name = match name.trim() {
+            "" => TriggerFilter::ANYTHING,
+            name => name,
+        };
+        let built_in = TriggerFilter::built_in().into_iter().find(|f| f.name == name);
+        built_in.or_else(|| self.trigger_filters.iter().find(|f| f.name.trim() == name).cloned())
+    }
+
+    /// Every filter's name a volume can choose, the built-in ones first, each
+    /// once (a nameless one left out).
+    pub fn trigger_filter_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = TriggerFilter::built_in().into_iter().map(|f| f.name).collect();
+        for filter in &self.trigger_filters {
+            let name = filter.name.trim();
+            if !name.is_empty() && !names.iter().any(|n| n == name) {
+                names.push(name.to_owned());
+            }
+        }
+        names
+    }
 }
 
 /// Project Settings > Input: the keys the game ships with, as mapping contexts
@@ -398,6 +436,9 @@ mod tests {
             },
             rendering: ProjectRendering { render_scale: 0.4, mipmaps: false, new_level_color_levels: 0.0, ..default() },
             screen: ProjectScreen { window_mode: WindowMode::Fullscreen, ..default() },
+            collision: ProjectCollision {
+                trigger_filters: vec![TriggerFilter { name: "Props".into(), characters: false, ..default() }],
+            },
         };
         let text = settings.to_ron();
         assert!(text.starts_with("// "), "says what the file is");
@@ -412,6 +453,24 @@ mod tests {
         settings.save(&file).unwrap();
         assert_eq!(ProjectSettings::load(&file), settings);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trigger_filters_are_found_by_name() {
+        use crate::volume::CollisionKind;
+        let text = "(collision: (trigger_filters: [(name: \"Pushable\", movable_objects: false), (name: \"Anything\", characters: false)]))";
+        let project = ProjectSettings::from_ron(text).unwrap();
+        let collision = &project.collision;
+        let sweep = collision.trigger_filter(" Pushable ").unwrap();
+        assert!(sweep.counts(CollisionKind::Character) && sweep.counts(CollisionKind::PhysicsObject));
+        assert!(!sweep.counts(CollisionKind::Movable));
+        let anything = collision.trigger_filter("Anything").unwrap();
+        assert!(anything.counts(CollisionKind::Character), "the built-in one comes first");
+        assert_eq!(collision.trigger_filter(""), Some(anything), "empty is Anything");
+        assert!(collision.trigger_filter("Only Characters").is_some());
+        assert_eq!(collision.trigger_filter("Ghosts"), None);
+        assert_eq!(collision.trigger_filter_names(), ["Anything", "Only Characters", "Pushable"]);
+        assert_eq!(ProjectSettings::from_ron(&project.to_ron()).unwrap(), project, "saved and read back");
     }
 
     #[test]

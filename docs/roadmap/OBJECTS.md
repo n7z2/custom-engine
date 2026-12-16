@@ -37,7 +37,11 @@ one class from game code.
 - [ ] Collision presets as Unreal's: BlockAll, OverlapAll, NoCollision, Pawn,
       PhysicsActor, Trigger, Custom; channels (player, enemies, things, sight,
       camera) each Block, Overlap or Ignore; channels and presets named in Project
-      Settings
+      Settings (begun for volumes: Project Settings > Collision's trigger
+      filters, Overlap or Ignore per characters, physics objects, movable
+      objects, chosen in Triggered By; roadmap item 22 part 3b: grow
+      `TriggerFilter` into the full preset with Block, not a second system beside
+      it, so `triggered_by` and the C API change only once)
 - [ ] Generate overlap events on and off ([Game code](GAME_CODE.md) 3, collision volumes);
       until then Static objects never generate them and everything else does
 - [ ] Show collision in the viewport (Collision view mode, [EDITOR.md](EDITOR.md) 2)

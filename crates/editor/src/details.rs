@@ -12,7 +12,9 @@ use ps2_engine::{
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
     prelude::*,
+    project::ProjectSettings,
     render::screen_effect::{EffectSetting, EffectShaders},
+    volume::TriggerFilter,
 };
 use ron::{Number, Value};
 use serde::{de::DeserializeOwned, Serialize};
@@ -31,6 +33,7 @@ use crate::{
     theme::{self, icons},
     layout::EditorTab,
     number_field,
+    project_collision,
     property_menu,
     ui::EditorState,
 };
@@ -56,6 +59,15 @@ struct Files<'w> {
     library: Library<'w>,
     /// The level's selection and the eyedropper, for object pickers.
     scene: PickerScene,
+    /// The trigger filters a collision volume's Triggered By can choose: the
+    /// built-in ones, then the project's (Project Settings > Collision).
+    trigger_filters: Vec<TriggerFilter>,
+}
+
+/// What Triggered By offers: the built-in filters, then the project's.
+fn trigger_filters(project: Option<&ProjectSettings>) -> Vec<TriggerFilter> {
+    let collision = project.map(|p| p.collision.clone()).unwrap_or_default();
+    collision.trigger_filter_names().iter().filter_map(|name| collision.trigger_filter(name)).collect()
 }
 
 impl Files<'_> {
@@ -170,6 +182,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     files.scene = PickerScene { selected: alive.clone(), editing: main, picking, picked };
     files.cameras = level_objects(world, |kind| matches!(kind, ObjectKind::Camera(_)));
     files.objects = class_objects(world);
+    files.trigger_filters = trigger_filters(world.get_resource::<ProjectSettings>());
     // Thumbnails are drawn while the world is only read.
     let mut thumbs = world.remove_resource::<Thumbnails>();
     let pictures = thumbs.as_mut().zip(world.get_resource::<Assets<Image>>());
@@ -1548,8 +1561,8 @@ impl Panel<'_, '_> {
     /// comes in and goes out: Unreal's Box, Sphere and Capsule Collision
     /// components (until Details gets + Add, one per object).
     fn collision_volume(&mut self, object: &mut LevelObjectData) {
-        let words = "trigger overlap box sphere capsule zone volume extent radius half height begin end pawn preset";
-        self.section("Collision Volume", words, |ui, _| {
+        let words = "triggered by filter overlap box sphere capsule zone volume extent radius half height begin end character pawn preset";
+        self.section("Collision Volume", words, |ui, files| {
             let shapes = [
                 VolumeShape::default(),
                 VolumeShape::Sphere { radius: 1.0 },
@@ -1599,17 +1612,12 @@ impl Panel<'_, '_> {
                 field(ui, "Location", "Its middle, from the object in its own directions", &mut volume.offset, &[0.0; 3], |ui, v| {
                     xyz(ui, v, 0.01, any, " m");
                 });
-                // Unreal's presets OverlapAll and OverlapOnlyPawn.
-                let presets = ["Anything", "Only Characters"];
-                let hint = "What counts: anything solid but Static walls and floors, or only characters (the player and others)";
-                field(ui, "Triggered By", hint, &mut volume.only_pawns, &false, |ui, pawns| {
-                    egui::ComboBox::from_id_salt("volume preset").selected_text(presets[*pawns as usize]).show_ui(ui, |ui| {
-                        for (i, name) in presets.into_iter().enumerate() {
-                            if ui.radio(*pawns as usize == i, name).clicked() {
-                                *pawns = i == 1;
-                            }
-                        }
-                    });
+                // Unreal's collision presets (OverlapAllDynamic, OverlapOnlyPawn and a game's own).
+                let hint = "Which kinds of object set it off: a trigger filter, built in or one of Project Settings > \
+                            Collision. Static walls and floors never do";
+                let anything = TriggerFilter::ANYTHING.to_owned();
+                field(ui, "Triggered By", hint, &mut volume.triggered_by, &anything, |ui, chosen| {
+                    project_collision::triggered_by_list(ui, chosen, &files.trigger_filters);
                 });
                 let hint = "Only objects with this tag count (Item counts Item.Key too). Empty for any";
                 field(ui, "Only Tag", hint, &mut volume.only_tag, &String::new(), |ui, v| {
@@ -1900,7 +1908,7 @@ fn copy_volume_changes(to: &mut Option<CollisionVolume>, before: &Option<Collisi
         }
     }
     axes(&mut to.offset, &before.offset, &after.offset);
-    copy_changes!(to, before, after, only_pawns only_tag);
+    copy_changes!(to, before, after, triggered_by only_tag);
 }
 
 fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKind) {
@@ -2593,12 +2601,12 @@ mod tests {
         let before = zone(1.0);
         let mut after = before.clone();
         let volume = after.volume.as_mut().unwrap();
-        (volume.only_pawns, volume.only_tag) = (true, "Player".into());
+        (volume.triggered_by, volume.only_tag) = ("Only Characters".into(), "Player".into());
         let mut other = zone(3.0);
         copy_changes_to(&mut other, &before, &after, false);
         let edited = other.volume.clone().unwrap();
         assert_eq!((edited.shape, edited.offset), (VolumeShape::Box { half_size: [3.0, 1.0, 2.0] }, [3.0, 0.0, 0.0]), "its own size and place");
-        assert!(edited.only_pawns && edited.only_tag == "Player");
+        assert!(edited.triggered_by == "Only Characters" && edited.only_tag == "Player");
 
         // One axis of the extent: only that axis.
         let mut deeper = before.clone();

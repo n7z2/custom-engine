@@ -162,4 +162,14 @@
         frame_rate_limit: 0.0,
         vsync: true,
     ),
+    collision: (
+        trigger_filters: [
+            (
+                name: "Door Sweep",
+                characters: true,
+                physics_objects: true,
+                movable_objects: false,
+            ),
+        ],
+    ),
 )

@@ -23,7 +23,12 @@ void Door::on_begin() {
         ps2::Vec3 s = closed.scale;
         return ps2::Vec3(s.x != 0.0f ? v.x / s.x : 0.0f, s.y != 0.0f ? v.y / s.y : 0.0f, s.z != 0.0f ? v.z / s.z : 0.0f);
     };
-    physics.set_volume(self, ps2::CollisionVolume::cuboid(unscaled(sweep_half_size)).at(unscaled(sweep_middle)));
+    auto sweep = ps2::CollisionVolume::cuboid(unscaled(sweep_half_size)).at(unscaled(sweep_middle));
+    // People and things that can be pushed, not other moving parts (another
+    // door swinging into this one would leave both waiting): the game's filter
+    // in Project Settings > Collision.
+    sweep.triggered_by = "Door Sweep";
+    physics.set_volume(self, sweep);
 }
 
 ps2::Transform Door::at_angle(float degrees) const {

@@ -6,9 +6,10 @@
 //! writes its `Config/Default*.ini`; the game reads that file when it starts.
 //!
 //! The game's own sections for now: Description (its name), Levels (the level
-//! the game opens first, and the editor), Input (its keys: `project_input`) and
+//! the game opens first, and the editor), Input (its keys: `project_input`),
+//! Collision (the trigger filters volumes choose from: `project_collision`) and
 //! Rendering (the screen's defaults, the PS2 switches: `project_rendering`).
-//! More come with roadmap item 22 (collision, sound:
+//! More come with roadmap item 22 (sound:
 //! [EDITOR.md](../../../docs/roadmap/EDITOR.md) 10). A text row's text counts on
 //! Enter or when it's left, as Unreal's ([`text_box`]).
 
@@ -20,6 +21,7 @@ use ps2_engine::project::{ProjectDescription, ProjectLevels, ProjectSettings};
 use crate::{
     asset_picker::{asset_picker_text, Choice, Library},
     content::ContentKind,
+    project_collision,
     project_input::{self, KeyCapture},
     project_rendering,
     theme::{self, icons},
@@ -35,17 +37,19 @@ pub enum Section {
     Description,
     Levels,
     Input,
+    Collision,
     Rendering,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [Self::Description, Self::Levels, Self::Input, Self::Rendering];
+    pub const ALL: [Self; 5] = [Self::Description, Self::Levels, Self::Input, Self::Collision, Self::Rendering];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Description => "Description",
             Self::Levels => "Levels",
             Self::Input => "Input",
+            Self::Collision => "Collision",
             Self::Rendering => "Rendering",
         }
     }
@@ -55,6 +59,7 @@ impl Section {
             Self::Description => icons::INFO,
             Self::Levels => icons::MAP_TRIFOLD,
             Self::Input => icons::KEYBOARD,
+            Self::Collision => icons::INTERSECT,
             Self::Rendering => icons::MONITOR,
         }
     }
@@ -68,6 +73,7 @@ impl Section {
                 "The keys the game ships with: sets of them (contexts) that game code turns on and off, each \
                  action's keys. Game code reads an action by its name; players can still change its keys."
             }
+            Self::Collision => "What sets collision volumes off: the filters a volume's Triggered By chooses from.",
             Self::Rendering => "The screen a player starts with, how textures and models are drawn, and a new level's colours.",
         }
     }
@@ -203,6 +209,7 @@ fn page(
         Section::Description => description(ui, &mut project.description),
         Section::Levels => start_levels(ui, &mut project.levels, levels, library, commands),
         Section::Input => project_input::input_page(ui, &mut project.input, capture),
+        Section::Collision => project_collision::collision_page(ui, &mut project.collision),
         Section::Rendering => project_rendering::rendering_page(ui, &mut project.rendering, &mut project.screen),
     }
 }
@@ -345,6 +352,7 @@ mod tests {
         assert_eq!(Section::named(" Description "), Some(Section::Description));
         assert_eq!(Section::named("input"), Some(Section::Input));
         assert_eq!(Section::named("Rendering"), Some(Section::Rendering));
+        assert_eq!(Section::named("collision"), Some(Section::Collision));
         assert_eq!(Section::named("Maps"), None);
         assert_eq!(Section::default(), Section::Description, "the first one shows first");
     }
@@ -404,6 +412,11 @@ mod tests {
         project.input.contexts.push(ps2_engine::project::ProjectInputContext { name: "Walking".into(), ..default() });
         let texts = draw(Section::Input, &mut project, &files);
         for row in ["Input", "Add Context", "Walking", "On at Start"] {
+            assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
+        }
+
+        let texts = draw(Section::Collision, &mut project, &files);
+        for row in ["Collision", "Trigger Filters", "Add Filter", "Only Characters"] {
             assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
         }
     }

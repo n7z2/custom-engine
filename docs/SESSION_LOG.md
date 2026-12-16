@@ -5,6 +5,68 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 94, Project Settings > Collision (item 22 part 3b)
+
+**Done** (engine, editor, Apartment)
+- What the engine has for collision: Solid on / off, Static, Simulate
+  Physics, characters, `physics.cast_ray` / `overlap_box` hitting everything
+  solid, and volumes counting Anything or Only Characters plus a tag. No
+  layers or channels. So 3b is scoped to volumes, the only thing that filters
+  today; channels for solid objects and rays wait for item 31 (Later lines).
+- Engine: trigger filters (Unreal's collision presets, Overlap / Ignore per
+  object channel): `TriggerFilter` (name; characters, physics objects,
+  movable objects each count or not; Static never), `CollisionKind`;
+  Anything and Only Characters built in; a game's own in `project.ron`'s
+  `collision` (`ProjectCollision::trigger_filter(name)`). `CollisionVolume`'s
+  `only_pawns` became `triggered_by` (a filter's name; empty or unknown counts
+  anything, an unknown name said once in the log); levels with `only_pawns`
+  still load. C `Ps2Volume::triggered_by`, C++ `CollisionVolume::triggered_by`,
+  `PS2_API_VERSION` 30. `TriggerFilter` and `CollisionKind` stay in
+  `ps2_engine::volume` for the engine and editor (not game code's prelude):
+  game code names a filter by text, as C++ does (Unreal's
+  `SetCollisionProfileName`).
+- Editor (`project_collision.rs`, new): Project Settings > **Collision**,
+  **Trigger Filters**: Add Filter; Anything and Only Characters listed first,
+  greyed, "built in"; each of the game's with Name (an empty name or
+  another filter's is refused, with a line under the box saying why; names
+  match as volumes find them, capitals counting) and a bin, then Characters / Physics Objects / Movable Objects
+  each Ignore or Overlap (radio buttons, reset arrow to Overlap). Properties >
+  Collision Volume > Triggered By is now a dropdown of every filter (radio on
+  the chosen one, each saying what it counts on hover; a missing one in the
+  warning colour). `--properties-picker "triggered by"` opens it.
+- Apartment: `project.ron` has a "Door Sweep" filter (characters and physics
+  objects, not movable objects); `Door` sets its sweep volume to it, so
+  another moving part can't leave two doors waiting on each other. The level's
+  two zones and the Event Zone prefab now say `triggered_by: "Only
+  Characters"`. Tests: door doesn't wait for a movable part; the door's
+  "someone in its way" test uses a physics object that can't move (a free one
+  is pushed aside by the door). As the doors now swing through movable
+  objects that aren't physics, a test checks the Apartment has none where a
+  door swings (the half circle on its side of the hinge): the only things
+  near the doors are Static walls, the Barrel (physics), and the Bedroom
+  Keypad and Storage Notice (panels, not solid, and outside the swing).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 232 + 2
+  (own_look) + 6 (own_names), ps2_engine 212, manual 14, test_level classes
+  59, ps2_derive 2, ps2_header_tool 6, all passing (after the review fixes).
+
+**Checked by eye** (final build, `screenshots/item22p3b-*.png`): the
+Collision page (built-in filters greyed with "built in", no reset arrows on
+them; Door Sweep with Movable Objects on Ignore and its reset arrow), scrolled
+to Door Sweep; Properties of "Zone: wake stalker" with Triggered By's list open
+(Anything, Only Characters chosen, Door Sweep). `project.ron` unchanged by
+the runs.
+
+**Unverified**: by hand: adding, renaming and removing a filter and the file
+changing, and the refused-name line on screen (tests cover the page, the
+line's text, names and saving), choosing a filter in
+Properties and the volume following it while playing (tests cover the
+engine), the warning colour of a missing filter on screen, hover texts.
+
+**Next**: item 22 part 3c, sound groups and a search over the sections.
+
+---
+
 ## 2026-12-15: Session 93, Project Settings > Rendering (item 22 part 3a)
 
 **Done** (engine, editor)

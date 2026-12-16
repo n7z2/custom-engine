@@ -3,10 +3,11 @@
 
 /// Swings open and shut on the event "use" (sent by Hands when the player
 /// presses E on it), away from whoever sent it; also on "open", "close", "lock"
-/// and "unlock". Tagged "Open" while open. Waits while something solid (a
-/// person) is in its way, instead of swinging through them: a collision volume
-/// it gives itself where it sweeps tells it. Attach it to a door-shaped object
-/// tagged "Door".
+/// and "unlock". Tagged "Open" while open. Waits while someone or something
+/// that can be pushed is in its way, instead of swinging through them: a
+/// collision volume it gives itself where it sweeps tells it (triggered by the
+/// game's "Door Sweep" filter: characters and physics objects, not other moving
+/// parts). Attach it to a door-shaped object tagged "Door".
 class Door : public ps2::Actor {
 public:
     /// Degrees it opens.
