@@ -40,10 +40,10 @@ The same level and the same placed lights, lit both ways (Project Settings >
 Rendering > Lighting Method, or the viewport's View Mode to compare):
 **per-vertex** on the left, the PS2 way and the default, with light and
 shadows baked into the vertices; **per-pixel** on the right, real-time lights
-with highlights, the sofa's normal and roughness maps, and a share of each
-lamp's light bounced back from the room. No shadows or effects per pixel yet
-(roadmap items 28 and 29: until then light goes through walls, as on the
-ceilings here). Straight from the editor's viewport, scaled down to 480 px wide.
+with highlights, the sofa's normal and roughness maps, a share of each
+lamp's light bounced back from the room, and real-time shadows (Shadow Quality
+Medium). No effects per pixel yet (roadmap item 29). Straight from the editor's
+viewport, scaled down to 480 px wide.
 
 | Per-vertex | Per-pixel |
 |---|---|

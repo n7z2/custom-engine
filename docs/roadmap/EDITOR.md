@@ -1311,7 +1311,7 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
         volume's Triggered By names one (`triggered_by`, in Rust and C++, C API
         30; old `only_pawns` still read); Properties lists them. The
         Apartment's doors use its "Door Sweep" (not other moving parts).
-        Channels for solid objects and rays wait for roadmap item 31
+        Channels for solid objects and rays wait for the collision presets item
   - [x] **3c: sound groups** (the volumes of Tools > Sound Volumes); a search
         box over the sections once there are many. Done: the engine's five
         fixed groups became the game's, in `project.ron`'s `sound` (Unreal's
@@ -1441,7 +1441,7 @@ a game needs them:
 - [ ] Project Settings > Collision: object kinds of a game's own (Unreal's
       custom Object Channels, an object choosing its kind) and trace channels
       for `physics.cast_ray` (Trace Channels); Block beside Overlap / Ignore
-      for solid objects' presets: with roadmap item 31 (left out of roadmap
+      for solid objects' presets: with the collision presets item (left out of roadmap
       item 22 part 3b)
 - [ ] Project Settings > Collision: renaming a trigger filter renames it in
       the levels' volumes too (Unreal's profile redirects); for now a volume

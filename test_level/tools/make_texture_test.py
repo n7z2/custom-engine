@@ -12,7 +12,7 @@ import re
 import subprocess
 import sys
 
-from make_textures import TEXTURES, scaled, vhs_tape
+from make_textures import TEXTURES, leaf, scaled, vhs_tape
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "assets/texture_test"
@@ -40,7 +40,9 @@ def make_level():
             x, y, z = map(float, position.search(source).groups())
             # One player, and one Hands (the player's E) and Flashlight, each on its own object.
             once = 'kind: Player' in source or 'class: "Hands"' in source or 'class: "Flashlight"' in source
-            if x > 1.05 or "kind: Sound" in source or (i > 0 and once):
+            # No time going by: its light and window have other names here.
+            night = 'class: "NightPassing"' in source
+            if x > 1.05 or "kind: Sound" in source or night or (i > 0 and once):
                 continue
             copy = position.sub(f"translation: ({x + i * SPACING}, {y}, {z})", source)
             copy = re.sub(r'name: "(.*?)"', rf'name: "{density} px: \1"', copy, count=1)
@@ -60,6 +62,7 @@ def main():
     for density in DENSITIES:
         (OUT / str(density)).mkdir(parents=True, exist_ok=True)
         vhs_tape(density).save(OUT / str(density) / "vhs_tape.png")
+        leaf(density).save(OUT / str(density) / "leaf.png")
     for name, draw in TEXTURES.items():
         master = draw()
         for density in DENSITIES:

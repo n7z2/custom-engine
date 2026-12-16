@@ -171,7 +171,7 @@ foliage) is left for later.
         18 lights), a spacing set per light, or our own segment light in
         `NosMaterial` (the closest point on the line, like Unreal's Source
         Length; it would miss Bevy's shadows in item 28)
-- [ ] **Shadows, sun and sky** (item 28): real-time shadows from the sun, lamps and
+- [x] **Shadows, sun and sky** (item 28): real-time shadows from the sun, lamps and
       flashlight with quality settings; a sun light and sky with time of day set
       from code; the per-vertex method keeps its baked shadows. The bounce
       stand-in (`BOUNCED_LIGHT`) isn't stopped by walls: once lights are, it
@@ -180,7 +180,7 @@ foliage) is left for later.
       parts of a tube light cast shadows per pixel (decided, part 2: the
       whole row from its middle, one cube map per tube), and whether tube
       lights get a cap across tubes (decided, part 2: none)
-- [ ] Roadmap item 28 in parts (each builds, passes the tests and leaves the
+- [x] Roadmap item 28 in parts (each builds, passes the tests and leaves the
       Apartment and the editor working both ways):
       - [x] Part 1, real-time shadows per pixel from lamps, spots and the
         flashlight: a light's Shadows switch (saved in the level, on by default
@@ -262,25 +262,68 @@ foliage) is left for later.
           environment maps, irradiance volumes, lightmaps, transmission,
           clearcoat, anisotropy and emissive, none of which `NosMaterial` uses
           today
-      - [ ] Part 4, the Apartment: the window's light changing with the time,
-        the flashlight's shadows looked at in play, and the README's per-pixel
-        pictures retaken with shadows. Measure the frame time with shadows,
-        also with a CCTV camera active (every shadow map is drawn once per
-        active 3D camera), and look at Low (512 px, hard edges) up close for
-        shadow acne. Measure too what tube shadows cost: `tube_shadow_of`
-        looping over the cluster's lights for each tube part per pixel, and
-        the extra cube map per shadowed tube. Measure also a time of day
-        that keeps changing: every material is sent to the graphics card again
-        each frame (per pixel that's new). Left to see in play from part 3b:
-        time passing continuously (the sun's shadows shimmering), Stop putting
-        the time and Sun shadows back, and Sun shadows switched from code. A
-        masked (cut-out) object in the Apartment casting a cut-out shadow (a
-        plant, a fence or a grille), the way item 27 part 3 took the models' maps into the Apartment
+      - [x] Part 4, the Apartment:
+        - The night goes by: the Night Sky has a Time of day, 03:14 as on the
+          storage camera's clock, and the class `NightPassing` (C++, on
+          "Passing Night") moves it on, 6 minutes a minute, until 04:30, so it
+          never dawns. The Moonlight goes round the window with the moon (15°
+          an hour) and ends at 75% of its light: per pixel its patch and the
+          window bar's shadow creep across the floor. Decided: that spot light,
+          not the level's sun, as the sun's light at the moon's 14° would change
+          the opening; it starts exactly as before in both methods (fog and
+          clouds in the level are now their noon colours, which 03:14 turns
+          into the old ones). Per vertex the light in the floor stays as baked
+          (Unreal's Static lights too); the moon and moving objects follow
+        - The plant is a potted palm with cut-out leaves (`leaf.png`, `frond` in
+          `make_furniture.py`), so the flashlight throws a cut-out shadow
+        - The flashlight's shadows, close up at Low and Medium: clean. The
+          kitchen tube's light came through beside two cupboard doors in
+          stripes (Bevy reads a point light's shadow map 8 cm nearer the
+          light): now 4 cm and 1 pixel off the surface
+          (`POINT_SHADOW_DEPTH_BIAS`). That showed the neon sign's own shadow
+          around it, so the sign no longer blocks light, like the neon strips.
+          The stove's front edge has a toothed shadow at Low, as before
+        - Frame times, mean ms of two runs of 6 s each (hidden runs of a dev
+          build at 1920x1080, no vsync or limit, RTX 4070 Laptop, Core Ultra 9
+          185H; compare them only with each other):
+
+          | | Living room | Kitchen |
+          |---|---|---|
+          | Per vertex | 5.2, 5.1 | 5.7, 5.2 |
+          | Per pixel, shadows Off | 5.0, 4.8 | 4.8, 4.3 |
+          | Low | 8.1, 7.4 | 7.6, 7.2 |
+          | Medium | 9.7, 8.6 | 8.8, 8.0 |
+          | High | 10.4, 10.1 | 9.5, 9.4 |
+          | Medium, tube lights' shadows off | 6.1, 5.8 | 6.7, 5.7 |
+          | Medium, no CCTV camera | | 7.7, 7.7 |
+          | Medium, the night going by | 9.4, 9.2 | |
+
+          - Fixed: Medium was 16 to 19 ms. Every pixel looked through all its
+            lights for a tube's shadow light once for each of the tube's parts,
+            also for lights too far to reach it. `tube_shadow_of` now keeps the
+            last tube's answer and `out_of_reach` skips the far ones; the
+            picture is the same
+          - What's left of the cost is mostly the four tubes' shadow maps (2 to
+            4 ms): six pictures each, drawn again every frame even when nothing
+            moves. Later, if needed: keep a map until something in it moves
+            (Unreal caches its shadow maps)
+          - Lit per pixel, the CCTV camera costs about 0.7 ms a frame
+          - A changing time costs nothing measurable in the Apartment; in the
+            small sunlit test level (Medium) 3.7 ms against 2.6
+        - Time passing with the sun's shadows on (at 6 minutes a minute): the
+          edges creep with a faint crawl along them (under 0.1% of pixels, at
+          most 19 of 255 at a step), none when time stands still
 - [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
       occlusion and tone mapping, set in post-process volumes and Level Settings,
       each with an on / off and quality setting for players. Look then at the
       bedroom neon's glowing tube (an unlit glow mesh): per pixel it reads much
-      fainter than per vertex, with the wall around it so much brighter
+      fainter than per vertex, with the wall around it so much brighter.
+      Look too at the flashlight per pixel within a metre or so of a wall: plain
+      white, as Bevy's light grows with 1 / distance² (tone mapping may do).
+      Measure frame times again with the effects on, also those item 28 left:
+      in a visible window, in a release build and with the flashlight on
+- Later: two-sided materials (glTF's `doubleSided`, Unreal's Two Sided): the
+      engine never draws the back of a face, so leaves are made twice in Blender
 - Later: a `StandardMaterial` converted to `NosMaterial` without glTF data
       (one made in code, not from a model) still gets Bevy's roughness 0.5
       (`convert_gltf_materials`, `render/mod.rs`), not `NosMaterial`'s matte

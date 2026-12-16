@@ -315,6 +315,15 @@ pub fn tube_light_part_offset(length: f32, parts: usize, index: usize) -> f32 {
     -length / 2.0 + share * (index as f32 + 0.5)
 }
 
+/// How far towards a point light its shadow map is read, in metres, so a surface
+/// doesn't shadow itself: half of Bevy's own 0.08, which let light through
+/// anything thinner than 8 cm along its way (stripes of light beside a cupboard
+/// door). Unreal: a light's Shadow Bias.
+const POINT_SHADOW_DEPTH_BIAS: f32 = 0.04;
+/// As [`POINT_SHADOW_DEPTH_BIAS`], how far off the surface, in shadow map
+/// pixels: more than Bevy's 0.6, to make up for it. Unreal: Shadow Slope Bias.
+const POINT_SHADOW_NORMAL_BIAS: f32 = 1.0;
+
 /// Whether a light casts real-time shadows: its Shadows are on, it's shown and
 /// `quality` draws any (a light switched off draws no shadow maps).
 fn casts_shadows(light: &NosPointLight, hidden: bool, quality: ShadowQuality) -> bool {
@@ -334,7 +343,16 @@ fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: S
     let shadows = share == 1 && casts_shadows(light, hidden, quality);
     match light.angle {
         None => {
-            let mut point = PointLight { color: light.color, intensity, range: light.range, radius, shadows_enabled: shadows, ..default() };
+            let mut point = PointLight {
+                color: light.color,
+                intensity,
+                range: light.range,
+                radius,
+                shadows_enabled: shadows,
+                shadow_depth_bias: POINT_SHADOW_DEPTH_BIAS,
+                shadow_normal_bias: POINT_SHADOW_NORMAL_BIAS,
+                ..default()
+            };
             if let Some(key) = tube {
                 point.shadow_depth_bias = -key;
             }
@@ -385,6 +403,8 @@ fn tube_shadow_light(light: &NosPointLight, hidden: bool, quality: ShadowQuality
             range,
             radius: key,
             shadows_enabled: true,
+            shadow_depth_bias: POINT_SHADOW_DEPTH_BIAS,
+            shadow_normal_bias: POINT_SHADOW_NORMAL_BIAS,
             ..default()
         }),
         Some(angle) => RealTimeLight::Spot(SpotLight { radius: key, ..spot(Color::BLACK, 0.0, range, angle, true) }),
@@ -1011,6 +1031,9 @@ mod tests {
         };
         assert_eq!(casts(&mut app), [true, false, true, true], "on by default, as Unreal's; off where a light says");
         let world = app.world();
+        let bias = |e: Entity| world.get::<PointLight>(e).map(|l| (l.shadow_depth_bias, l.shadow_normal_bias)).unwrap();
+        let ours = (POINT_SHADOW_DEPTH_BIAS, POINT_SHADOW_NORMAL_BIAS);
+        assert_eq!((bias(bulb), bias(tube)), (ours, ours), "a tube's shadow light too");
         assert!(!world.get::<PointLight>(off).unwrap().shadows_enabled, "switched off: no shadow maps drawn");
         assert!(!world.get::<SpotLight>(torch_off).unwrap().shadows_enabled, "a flashlight switched off neither");
         let world = app.world_mut();
@@ -1034,7 +1057,7 @@ mod tests {
         let world = app.world_mut();
         assert!(world.get::<PointLight>(tube).is_none());
         let biases: Vec<f32> = world.query_filtered::<&PointLight, With<TubeLightPart>>().iter(world).map(|p| p.shadow_depth_bias).collect();
-        assert!(biases.iter().all(|&b| b == PointLight::DEFAULT_SHADOW_DEPTH_BIAS), "{biases:?}");
+        assert!(biases.iter().all(|&b| b == POINT_SHADOW_DEPTH_BIAS), "{biases:?}");
         app.world_mut().get_mut::<NosPointLight>(tube).unwrap().shadows = true;
         app.update();
         assert!(app.world().get::<PointLight>(tube).is_some_and(|p| p.shadows_enabled));

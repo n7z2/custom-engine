@@ -1,7 +1,7 @@
 """Makes the level CutoutTest: a lamp shining through a cut-out fence (a glTF
 material with Alpha Clip, glTF `MASK`) onto a wall, beside the same fence with
 Blocks light switched off, to check per-pixel shadows of cut-outs and of an
-object that casts none. The Apartment has no cut-outs yet.
+object that casts none. In the Apartment, the plant's leaves are cut-outs.
 
     python test_level/tools/make_cutout_test.py
 

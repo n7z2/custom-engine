@@ -65,7 +65,7 @@ impl VolumeShape {
 /// objects), never the object itself or Static ones (the level's walls and
 /// floors don't generate overlaps, as Unreal's static meshes), and only those
 /// with `only_tag` if it's set. Generate overlap events per object, and object
-/// kinds of a game's own, come with collision presets (roadmap item 31).
+/// kinds of a game's own, come with the roadmap's collision presets item.
 /// Unreal: `UBoxComponent`, `USphereComponent`, `UCapsuleComponent` with
 /// Generate Overlap Events.
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Reflect)]

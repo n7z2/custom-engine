@@ -36,9 +36,11 @@ MAX_EDGE = 0.2
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
-def material(name, texture=None, colour=None, glow=None, maps=None):
+def material(name, texture=None, colour=None, glow=None, maps=None, cut_out=False, rough=None):
     """`maps`: normal (or None), roughness and metallic images, seen only when
-    lit per pixel. Without, Blender's own roughness (0.5) and no metal."""
+    lit per pixel. Without, `rough` or Blender's own roughness (0.5) and no
+    metal. `cut_out`: holes where the texture's alpha is below one half (Alpha
+    Clip), as its shadow has when lit per pixel."""
     if name in bpy.data.materials:
         return bpy.data.materials[name]
     mat = bpy.data.materials.new(name)
@@ -53,7 +55,15 @@ def material(name, texture=None, colour=None, glow=None, maps=None):
         return node
 
     if texture:
-        plug(bpy.data.images.load(file(f"{texture}.png"), check_existing=True), shader.inputs["Base Color"])
+        picture = plug(bpy.data.images.load(file(f"{texture}.png"), check_existing=True), shader.inputs["Base Color"])
+        if cut_out:
+            # The exporter writes a Round node before Alpha as Alpha Clip (glTF MASK).
+            clip = nodes.new("ShaderNodeMath")
+            clip.operation = "ROUND"
+            links.new(picture.outputs["Alpha"], clip.inputs[0])
+            links.new(clip.outputs["Value"], shader.inputs["Alpha"])
+    if rough is not None:
+        shader.inputs["Roughness"].default_value = rough
     if colour:
         shader.inputs["Base Color"].default_value = (*colour, 1)
     if glow:
@@ -196,7 +206,8 @@ plaster = material("Plaster", "plaster")
 metal = material("Metal", "metal")
 concrete = material("Counter top", "concrete")
 black = material("Black plastic", colour=(0.02, 0.02, 0.025))
-green = material("Leaves", colour=(0.05, 0.14, 0.04))
+leaves = material("Leaves", "leaf", cut_out=True, rough=0.9)
+leaves.use_backface_culling = True
 shade = material("Lamp shade", glow=(1.0, 0.72, 0.4))
 screen = material("Screen", glow=(0.16, 0.3, 0.5))
 
@@ -291,13 +302,47 @@ def stool():
         box((0.04, 0.04, 0.6), (0.12 * math.cos(a), 0.12 * math.sin(a), 0), metal)
 
 
+def frond(around, lean, mat, size=(0.22, 0.66), rings=6):
+    """A palm leaf on a strip of cut-out squares, growing out of the pot and
+    bending over outwards, its sides a little higher than its middle. Made
+    twice, facing up and down: the engine doesn't draw the back of a face."""
+    out = (math.cos(around), math.sin(around))
+    along, up = 0.03, 0.26
+    vertices, faces, places = [], [], []
+    for ring in range(rings + 1):
+        t = ring / rings
+        for side in (-1, 0, 1):
+            across = side * size[0] / 2
+            vertices.append((out[0] * along - out[1] * across, out[1] * along + out[0] * across, up + abs(side) * 0.03 * t))
+            places.append((0.5 + side / 2, t))
+        bend = lean + (1.6 - lean) * t * t  # from straight up, in radians
+        along += math.sin(bend) * size[1] / rings
+        up += math.cos(bend) * size[1] / rings
+    for ring in range(rings):
+        for left in (0, 1):
+            a = ring * 3 + left
+            faces += [(a, a + 1, a + 4), (a, a + 4, a + 3)]
+    under = len(vertices)
+    faces += [tuple(under + i for i in reversed(face)) for face in faces]
+    vertices, places = vertices * 2, places * 2
+    mesh = bpy.data.meshes.new("Frond")
+    mesh.from_pydata(vertices, [], faces)
+    uv = mesh.uv_layers.new(name="UVMap").data
+    for face in mesh.polygons:
+        face.use_smooth = True
+        for i in face.loop_indices:
+            uv[i].uv = places[mesh.loops[i].vertex_index]
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new("Frond", mesh)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+
+
 def plant():
+    """A potted palm: its leaves are cut-outs, and so are their shadows."""
     cylinder(0.13, 0.28, (0, 0, 0), concrete, top=0.18)
-    for i in range(9):
-        a, lean = i * 2.4, 0.12 + 0.03 * (i % 4)
-        for part in range(3):
-            r = lean * (part + 0.4) * 0.8
-            box((0.07, 0.07, 0.24), (r * math.cos(a), r * math.sin(a), 0.26 + part * 0.2), green)
+    for i in range(10):
+        frond(i * 2.4, 0.06 + 0.11 * (i % 4), leaves)
 
 
 def tube(a, b, mat, radius=0.014):

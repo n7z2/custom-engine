@@ -7,6 +7,7 @@
 #include "Flashlight.h"
 #include "Hands.h"
 #include "Keypad.h"
+#include "NightPassing.h"
 #include "Notice.h"
 #include "PlayerCharacter.h"
 #include "RoomSwitch.h"
@@ -24,6 +25,7 @@ NOS_GAME_CLASSES(
     NOS_CLASS(Flashlight),
     NOS_CLASS(Hands),
     NOS_CLASS(Keypad),
+    NOS_CLASS(NightPassing),
     NOS_CLASS(Notice),
     NOS_CLASS(PlayerCharacter),
     NOS_CLASS(RoomSwitch),

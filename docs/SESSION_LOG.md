@@ -14,6 +14,65 @@ tests pass.
 editor took pictures; 12 of 12 editor runs finished in about 3.5 s.
 **Unverified**: nothing known. **Next**: as Session 112.
 
+## 2026-12-16: Session 112, The Apartment's night (item 28 part 4, item 28 done)
+
+**Done** (the Apartment, the engine's per-pixel shadows, notes; no new game-code
+function)
+- `NightPassing` (C++, on the level's "Passing Night"): the night goes by from
+  the Night Sky's Time of day, 03:14, until 04:30, 6 minutes a minute; the
+  Moonlight goes round the window with the moon and ends at 75% of its light.
+  The level's fog, cloud colours and the Sky's Height and Direction are now
+  noon's, chosen so 03:14 gives the old ones. Per vertex the light in the floor
+  stays as baked.
+- The plant is a potted palm with cut-out leaves, drawn and modelled by the
+  scripts in `test_level/tools` (nothing downloaded).
+- Point lights' shadow bias 4 cm (Bevy: 8) and 1 pixel (0.6): the kitchen
+  tube's light came through in stripes beside two cupboard doors. The neon sign
+  no longer blocks light (as the neon strips): it got a black outline.
+- Per pixel with shadows at Medium: 8 to 10 ms a frame instead of 16 to 19
+  (the shader looked a tube's shadow light up again for each of its parts).
+  Frame times in RENDERING.md 7, part 4; the measuring program isn't kept.
+- The README's four per-pixel pictures retaken with shadows, same spots and
+  size, and its text.
+- "Item 31" in three files now says "the collision presets item".
+- Tests: the night going by, its end, Stop; a whole day from 0 to 24; none
+  without a time, at no speed or at its end already; the Apartment's start as it
+  looked and its end before dawn; the plant's leaves cut out; the shadow bias on
+  point and tube lights.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor
+  276 + 2 (own_look) + 6 (own_names), nos_engine 278, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 71, all
+  passing.
+
+**Checked by eye** (hidden runs, `screenshots/s112*`). An earlier old-against-new
+check of the shadow bias had used one program for both; it and the opening views
+were redone against a separate build of the last commit, taken twice so rain, TV
+and flicker can be told apart:
+- the opening at seven places in both methods: the same but for rain, TV, the
+  plant and thin lines at the edges of shadows
+- the bias at five places at Low, Medium and High: the kitchen's stripes are in
+  every old picture and gone in every new one
+- the final palm per vertex, per pixel, and its cut-out shadow by flashlight; the
+  flashlight at eight places at Low and Medium (before the final bias)
+- in play: the night going by to 04:30 in both methods; Stop putting back the
+  night, the sun's time and Sun shadows (same picture as at the start); Sun
+  shadows switched off from code
+
+**Good to know**: the camcorder's and storage camera's clocks run in real time
+while the night runs 6 times faster, so they agree only at the start. With the
+Night Sky's Time of day unticked the level shows its pale noon fog. Both left so.
+
+**Unverified**: playing it by hand, and Stop with the editor's own button (the
+checks in play stopped it from code); frame times in a visible window, a release
+build, or with the flashlight on. The flashlight within about a metre of a wall
+is plain white per pixel (noted for item 29). No automated test covers the
+shader's quicker look-up of tube shadows (compared in pictures only).
+
+**Next**: item 29, effects (RENDERING.md 7).
+
+---
+
 ## 2026-12-16: Session 111, Time of day (item 28 part 3b, so part 3 is done)
 
 **Done** (engine, editor, C++ API; the Apartment's level and classes unchanged)

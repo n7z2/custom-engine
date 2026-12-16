@@ -7,7 +7,7 @@
         sun_color: (0.5, 0.65, 1.0),
         sun_intensity: 0.0,
         fog_enabled: true,
-        fog_color: (0.03, 0.035, 0.07),
+        fog_color: (0.21, 0.23333, 0.28),
         fog_start: 5.0,
         fog_end: 22.0,
         color_levels: 31.0,
@@ -1364,6 +1364,7 @@
             physics: None,
             footsteps: "",
             actor: None,
+            casts_shadow: Some(false),
         ),
         (
             name: "Neon Sign Light",
@@ -2305,7 +2306,7 @@
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
-            kind: Sky((haze: 0.2, disc_direction: 180.0, disc_height: 14.0)),
+            kind: Sky((time: Some(3.2333333), haze: 0.2, disc_direction: 129.4766, disc_height: 21.41367)),
         ),
         (
             name: "Clouds",
@@ -2315,7 +2316,7 @@
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (1.0, 1.0, 1.0),
             ),
-            kind: Clouds((cover: 0.55)),
+            kind: Clouds((cover: 0.55, color: (1.0, 0.99, 0.96), dark_color: (0.119048, 0.132, 0.171429))),
         ),
         (
             name: "Rain",
@@ -2326,6 +2327,27 @@
                 scale: (1.0, 1.0, 1.0),
             ),
             kind: Particles((rate: 450.0, life: (0.9, 1.0), area: (10.0, 0.5, 10.0), speed: (0.6, -9.0, 0.0), spread: 0.3, gravity: 0.0, drag: 0.0, wander: 0.0, size: (0.012, 0.012), color: (0.65, 0.72, 0.85, 0.35), end_color: (0.65, 0.72, 0.85, 0.35), texture: None, glow: true, add: false, streak: 0.05)),
+        ),
+        (
+            name: "Passing Night",
+            folder: "Outside",
+            transform: (
+                translation: (0.0, 0.0, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Empty,
+            actor: Some((
+                class: "NightPassing",
+                fields: {
+                    "minutes_per_minute": 6.0,
+                    "until": 4.5,
+                    "light_source": "Moonlight",
+                    "window": "Window Bar",
+                    "turn_per_hour": 15.0,
+                    "light_at_end": 0.75,
+                },
+            )),
         ),
         (
             name: "Storage Camera",

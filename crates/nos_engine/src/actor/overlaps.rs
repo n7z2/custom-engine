@@ -42,7 +42,7 @@ struct VolumeSetInPlay;
 /// or Static (the level's walls and floors: Unreal's static meshes have Generate
 /// Overlap Events off), of a kind its `filter` lets in, and with its `only_tag`.
 /// Turning overlap events on and off per object, and kinds of a game's own,
-/// come with collision presets (roadmap item 31).
+/// come with the roadmap's collision presets item.
 fn inside(world: &World, owner: Entity, volume: &CollisionVolume, filter: &TriggerFilter) -> Vec<Entity> {
     let Some(pipeline) = world.get_resource::<SpatialQueryPipeline>() else { return Vec::new() };
     let placed = volume.placed(&world_transform(world, owner));

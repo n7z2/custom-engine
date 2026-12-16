@@ -364,11 +364,15 @@ fn is_tube_shadow(light_id: u32) -> bool {
         && all((*light).color_inverse_square_range.rgb == vec3<f32>(0.0));
 }
 
-// The light whose shadow map shadows light `light_id`: its own if it casts
-// shadows; for a part of a tube light (its tube's key as a negative shadow
-// depth bias, `lighting::tube_shadow_key`), its tube's shadow light, found
-// among the lights `first` to `end` of this part of the screen by that key
-// (its radius), so the whole row is shadowed from its middle; else none.
+// Whether `position` is further from a light than it reaches, where it gives
+// nothing (as Bevy's getDistanceAttenuation): a part of the screen's lights
+// often don't reach its every pixel.
+fn out_of_reach(light_id: u32, position: vec3<f32>) -> bool {
+    let light = &clusterable_objects.data[light_id];
+    let offset = position - (*light).position_radius.xyz;
+    return dot(offset, offset) * (*light).color_inverse_square_range.w >= 1.0;
+}
+
 // Whether `position` is in a spot light's cone, so in its shadow map: Bevy's
 // spot shadow lookup doesn't check, and a tube's end parts light places
 // beside the middle spot's cone (a place outside it reads the map's edge).
@@ -384,7 +388,15 @@ fn in_spot_cone(light_id: u32, position: vec3<f32>) -> bool {
     let offset = position - (*light).position_radius.xyz;
     return dot(spot_dir, normalize(offset)) >= cos_outer;
 }
-fn tube_shadow_of(light_id: u32, first: u32, end: u32) -> u32 {
+
+// The light whose shadow map shadows light `light_id`: its own if it casts
+// shadows; for a part of a tube light (its tube's key as a negative shadow
+// depth bias, `lighting::tube_shadow_key`), its tube's shadow light, found
+// among the lights `first` to `end` of this part of the screen by that key
+// (its radius), so the whole row is shadowed from its middle; else none.
+// `shadow_from` is the last one's answer: the next part of the same tube gets
+// it without searching again, which would cost as much as the light itself.
+fn tube_shadow_of(light_id: u32, first: u32, end: u32, shadow_from: u32) -> u32 {
     let light = &clusterable_objects.data[light_id];
     if ((*light).flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
         return light_id;
@@ -392,6 +404,9 @@ fn tube_shadow_of(light_id: u32, first: u32, end: u32) -> u32 {
     let key = -(*light).shadow_depth_bias;
     if key < 1.0 {
         return NO_SHADOW;
+    }
+    if shadow_from != NO_SHADOW && clusterable_objects.data[shadow_from].position_radius.w == key && is_tube_shadow(shadow_from) {
+        return shadow_from;
     }
     for (var i = first; i < end; i = i + 1u) {
         let other = clustered_forward::get_clusterable_object_id(i);
@@ -457,12 +472,12 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     let first_spot = ranges.first_spot_light_index_offset;
     for (var i = first_point; i < first_spot; i = i + 1u) {
         let light_id = clustered_forward::get_clusterable_object_id(i);
-        if is_tube_shadow(light_id) {
+        if is_tube_shadow(light_id) || out_of_reach(light_id, in.world_position) {
             continue;
         }
         var lit = 1.0;
         if receives {
-            let caster = tube_shadow_of(light_id, first_point, first_spot);
+            let caster = tube_shadow_of(light_id, first_point, first_spot, shadow_from);
             if caster != NO_SHADOW {
                 if caster != shadow_from {
                     shadow = shadows::fetch_point_shadow(caster, world_position, n);
@@ -478,12 +493,12 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     let end_spot = ranges.first_reflection_probe_index_offset;
     for (var i = first_spot; i < end_spot; i = i + 1u) {
         let light_id = clustered_forward::get_clusterable_object_id(i);
-        if is_tube_shadow(light_id) {
+        if is_tube_shadow(light_id) || out_of_reach(light_id, in.world_position) {
             continue;
         }
         var lit = 1.0;
         if receives {
-            var caster = tube_shadow_of(light_id, first_spot, end_spot);
+            var caster = tube_shadow_of(light_id, first_spot, end_spot, shadow_from);
             // A tube's part beside its middle's cone: unshadowed there.
             if caster != NO_SHADOW && caster != light_id && !in_spot_cone(caster, in.world_position) {
                 caster = NO_SHADOW;

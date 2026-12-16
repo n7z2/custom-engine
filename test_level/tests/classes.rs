@@ -1901,6 +1901,135 @@ fn apartment_keypad_and_zones_name_objects_of_the_level() {
     assert!(targets.iter().all(|t| level.objects.iter().any(|o| &o.name == t)), "{targets:?} are in the level");
 }
 
+/// A sky at `hours`, a light 2 m south of a window, and the NightPassing that
+/// moves both.
+fn night(hours: Option<f32>, fields: &[(&str, &str)]) -> Vec<LevelObjectData> {
+    use nos_engine::render::{sky::Sky, LightMobility};
+    let spot = ObjectKind::SpotLight {
+        color: [0.5, 0.65, 1.0],
+        intensity: 2.0,
+        range: 30.0,
+        angle: 18.0,
+        mode: LightMobility::Baked,
+        shadows: true,
+    };
+    let mut all = vec![("light_source", "\"Moonlight\""), ("window", "\"Window\"")];
+    all.extend(fields);
+    vec![
+        LevelObjectData::new("Sky", Transform::IDENTITY, ObjectKind::Sky(Sky { time: hours, ..Sky::night() })),
+        LevelObjectData::new("Window", Transform::from_xyz(1.0, 1.5, 5.0), ObjectKind::Empty),
+        LevelObjectData::new("Moonlight", Transform::from_xyz(1.0, 3.0, 7.0), spot),
+        LevelObjectData::new("Night", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("NightPassing", &all)),
+    ]
+}
+
+fn sky_time(app: &mut App) -> Option<f32> {
+    let mut query = app.world_mut().query::<&LevelObject>();
+    let sky = query.iter(app.world()).find_map(|o| match &o.0 {
+        ObjectKind::Sky(sky) => Some(sky.time),
+        _ => None,
+    });
+    sky.expect("a sky")
+}
+
+fn brightness_of(app: &mut App, name: &str) -> f32 {
+    let mut query = app.world_mut().query::<(&Name, &NosPointLight)>();
+    query.iter(app.world()).find(|(n, _)| n.as_str() == name).unwrap().1.intensity
+}
+
+#[test]
+fn the_night_goes_by_and_the_windows_light_goes_round_with_it() {
+    // An hour of the night in a second and a half of play, past midnight.
+    let fields = [("minutes_per_minute", "2400.0"), ("until", "0.5"), ("turn_per_hour", "90.0"), ("light_at_end", "0.5")];
+    let mut app = app(&night(Some(23.5), &fields));
+    let early = sky_time(&mut app).unwrap();
+    assert!(early > 23.6 && early < 23.9, "0.3 s is 0.2 hours: {early}");
+    let light = position(&mut app, "Moonlight");
+    assert!(light.x < 0.9 && light.z > 6.5, "on its way west: {light}");
+
+    run(&mut app, 2.0);
+    let late = sky_time(&mut app).unwrap();
+    assert!((late - 0.5).abs() < 1e-3, "it stays there: {late}");
+    // A quarter turn round the window, clockwise seen from above, still
+    // shining at it.
+    let light = transform_of(&mut app, "Moonlight");
+    assert!(light.translation.distance(Vec3::new(-1.0, 3.0, 5.0)) < 0.01, "{}", light.translation);
+    assert!(light.forward().distance(Vec3::X) < 0.01, "{:?}", light.forward());
+    assert!((brightness_of(&mut app, "Moonlight") - 1.0).abs() < 1e-3);
+
+    stop(&mut app);
+    assert_eq!(sky_time(&mut app), Some(23.5), "put back");
+    assert_eq!(position(&mut app, "Moonlight"), Vec3::new(1.0, 3.0, 7.0));
+    assert_eq!(brightness_of(&mut app, "Moonlight"), 2.0);
+}
+
+#[test]
+fn no_night_goes_by_without_a_time_of_day_or_at_no_speed() {
+    let mut timeless = app(&night(None, &[]));
+    run(&mut timeless, 0.5);
+    assert_eq!(sky_time(&mut timeless), None);
+    assert_eq!(position(&mut timeless, "Moonlight"), Vec3::new(1.0, 3.0, 7.0));
+
+    // At no speed, or already at the hour it stops at.
+    for field in [("minutes_per_minute", "0.0"), ("until", "3.0")] {
+        let mut still = app(&night(Some(3.0), &[field]));
+        run(&mut still, 0.5);
+        assert_eq!(sky_time(&mut still), Some(3.0), "{field:?}");
+        assert_eq!(position(&mut still, "Moonlight"), Vec3::new(1.0, 3.0, 7.0));
+    }
+}
+
+#[test]
+fn from_midnight_until_24_is_a_whole_day() {
+    let mut app = app(&night(Some(0.0), &[("minutes_per_minute", "3600.0"), ("until", "24.0")]));
+    run(&mut app, 1.7);
+    let hours = sky_time(&mut app).unwrap();
+    assert!(hours > 1.9 && hours < 2.1, "2 s are 2 hours: {hours}");
+}
+
+/// Play starts at the hour on the storage camera's clock, with the sky, fog and
+/// clouds the Apartment had before it had a time of day, and stops before dawn.
+#[test]
+fn the_apartments_night_starts_as_it_looked_and_ends_before_dawn() {
+    use nos_engine::render::{sky::{Clouds, Sky}, time_of_day::{day_at, time_of}, NosEnvironment};
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let kind = |name: &str| &level.objects.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}")).kind;
+    let (ObjectKind::Sky(sky), ObjectKind::Clouds(clouds)) = (kind("Night Sky"), kind("Clouds")) else { panic!() };
+    let hours = time_of(sky).expect("its time of day");
+    assert!((hours - (3.0 + 14.0 / 60.0)).abs() < 1e-3, "03:14: {hours}");
+
+    let env = NosEnvironment::from(&level.environment);
+    let day = day_at(hours, sky, &env);
+    let near = |a: [f32; 3], b: [f32; 3]| Vec3::from(a).distance(Vec3::from(b)) < 1e-3;
+    let fog = day.environment.fog_color.to_srgba();
+    assert!(near([fog.red, fog.green, fog.blue], [0.03, 0.035, 0.07]), "{fog:?}");
+    assert!(near(day.sky.top, Sky::night().top) && near(day.sky.horizon, Sky::night().horizon));
+    assert_eq!(day.disc, 1.0);
+    assert!((day.sky.disc_height - 14.0).abs() < 0.05 && (day.sky.disc_direction - 180.0).abs() < 0.05, "{:?}", day.sky);
+    let tinted = |c: [f32; 3]| [0, 1, 2].map(|i| c[i] * day.clouds[i]);
+    assert!(near(tinted(clouds.color), Clouds::default().color) && near(tinted(clouds.dark_color), Clouds::default().dark_color));
+
+    let passing = level.objects.iter().filter_map(|o| o.actor.as_ref()).find(|a| a.class == "NightPassing").expect("the night goes by");
+    let text = |field: &str| passing.fields[field].clone().into_rust::<String>().unwrap();
+    assert!(matches!(kind(&text("light_source")), ObjectKind::SpotLight { .. }));
+    kind(&text("window"));
+    let until: f32 = passing.fields["until"].clone().into_rust().unwrap();
+    let end = day_at(until, sky, &env);
+    assert_eq!(end.environment.fog_color, day.environment.fog_color, "still full night");
+    assert_eq!((end.sky.top, end.sky.horizon, end.disc), (day.sky.top, day.sky.horizon, 1.0));
+}
+
+/// The plant's leaves are cut-outs (glTF MASK), so their shadows have holes.
+#[test]
+fn the_apartments_plant_has_cut_out_leaves() {
+    let file = asset_root().join("Meshes/Living Room/Living Room Props/plant.glb");
+    let glb = std::fs::read(file).unwrap();
+    // The first part of a .glb is its glTF, as text.
+    let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let gltf = std::str::from_utf8(&glb[20..20 + length]).unwrap();
+    assert!(gltf.contains("\"alphaMode\":\"MASK\""), "{}", &gltf[..200]);
+}
+
 #[test]
 fn the_prompt_and_e_follow_the_key_bound_to_use() {
     use nos_engine::input_actions::InputActions;

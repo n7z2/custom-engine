@@ -178,6 +178,43 @@ def vhs_tape(density):
     return image.resize(size, Image.LANCZOS)
 
 
+def leaf(density):
+    """A palm frond, 20 x 60 cm with its tip at the top, at `density` pixels per
+    cm; see-through round its leaflets (a cut-out: alpha is 0 or 255). Drawn
+    large and scaled down, so every density shows the same leaf."""
+    big, wide, high = 40, 20, 60
+    rng = random.Random(11)
+    green = (44, 84, 38)
+    image = Image.new("RGB", (wide * big, high * big), green)  # green under the holes too: they aren't seen at its edge
+    mask = Image.new("L", image.size, 0)
+    draw, cut = ImageDraw.Draw(image), ImageDraw.Draw(mask)
+    cm = lambda points: [(x * big, y * big) for x, y in points]
+
+    def both(points, tone):
+        draw.polygon(cm(points), fill=tone)
+        cut.polygon(cm(points), fill=255)
+
+    middle = wide / 2
+    for i in range(15):
+        along = i / 14  # 0 at the tip
+        root = 5.5 + along * 41
+        reach = 9.4 * math.sin(math.pi * (0.16 + 0.74 * along)) ** 0.7
+        for side in (-1, 1):
+            tone = shade(green, rng.uniform(0.75, 1.3))
+            length, rise = reach * rng.uniform(0.88, 1.0), rng.uniform(3.6, 4.8)
+            tip = (middle + side * length, root - rise)
+            bow = (middle + side * length * 0.5, root - rise * 0.75)
+            under = (middle + side * length * 0.55, root - rise * 0.2 + 0.9)
+            both([(middle, root - 0.3), bow, tip, under, (middle, root + 1.0)], tone)
+            draw.line(cm([(middle, root + 0.3), tip]), fill=shade(tone, 0.7), width=big // 5)
+    both([(middle - 0.35, 5), (middle, 0.3), (middle + 0.35, 5)], shade(green, 1.2))
+    both([(middle - 0.35, 4), (middle + 0.35, 4), (middle + 0.6, high), (middle - 0.6, high)], shade(green, 0.65))
+    size = (round(wide * density), round(high * density))
+    image, mask = image.resize(size, Image.LANCZOS), mask.resize(size, Image.LANCZOS)
+    image.putalpha(mask.point(lambda a: 255 if a > 127 else 0))
+    return image
+
+
 TEXTURES = {
     "floor_wood": lambda: planks((122, 84, 52), 8),
     "wood_dark": lambda: planks((86, 56, 36), 4),
@@ -204,3 +241,4 @@ if __name__ == "__main__":
     for name, make in TEXTURES.items():
         scaled(make(), WORLD).save(asset(f"{name}.png"))
     vhs_tape(HERO).quantize(256).save(asset("vhs_tape.png"))
+    leaf(WORLD).save(asset("leaf.png"))
