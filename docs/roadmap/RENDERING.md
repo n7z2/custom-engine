@@ -114,7 +114,9 @@ foliage) is left for later.
 - [ ] **Per-pixel lighting and the switch** (roadmap item 27): materials lit per
       pixel with the same textures (sharp filtering kept, PBR maps used when given);
       placed lights and the flashlight as real-time lights; the setting, the Level
-      Settings override and the viewport toggle; the Apartment checked both ways
+      Settings override and the viewport toggle; the Apartment checked both ways,
+      with side-by-side README pictures of the same rooms from the same spots
+      (small, per-vertex left, per-pixel right), retaken after items 28 and 29
 - [ ] **Shadows, sun and sky** (item 28): real-time shadows from the sun, lamps and
       flashlight with quality settings; a sun light and sky with time of day set
       from code; the per-vertex method keeps its baked shadows
