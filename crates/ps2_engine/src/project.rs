@@ -24,8 +24,82 @@ pub const RENDER_SCALE_RANGE: (f32, f32) = (0.1, 1.0);
 pub struct ProjectSettings {
     pub description: ProjectDescription,
     pub levels: ProjectLevels,
+    pub input: ProjectInput,
     pub rendering: ProjectRendering,
     pub screen: ProjectScreen,
+}
+
+/// Project Settings > Input: the keys the game ships with, as mapping contexts
+/// of input actions (Unreal: Input Mapping Context assets, and Enhanced Input's
+/// Default Mapping Contexts in Project Settings). The engine makes them as play
+/// starts, before any class's `on_begin`
+/// ([`InputActions::add_project_input`](crate::input_actions::InputActions::add_project_input));
+/// game code then reads its actions by name, and may still bind, unbind and turn
+/// contexts on and off (`input.bind_key`, `input.add_context`), a players'
+/// options menu rebinding on top of these.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectInput {
+    pub contexts: Vec<ProjectInputContext>,
+}
+
+/// A mapping context of [`ProjectInput`]: a named set of keys bound to actions
+/// (Unreal: `UInputMappingContext`, with its entry in Default Mapping Contexts).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectInputContext {
+    /// What game code calls it (`input.add_context("Player")`).
+    pub name: String,
+    /// Where a key is bound in several contexts that are on, the highest has it.
+    pub priority: i32,
+    /// On as play starts (Unreal: Add Immediately); off, game code turns it on
+    /// with `input.add_context`.
+    pub on_at_start: bool,
+    /// Its keys, in order.
+    pub bindings: Vec<ProjectKeyBinding>,
+}
+
+impl Default for ProjectInputContext {
+    fn default() -> Self {
+        Self { name: String::new(), priority: 0, on_at_start: true, bindings: Vec::new() }
+    }
+}
+
+/// One key of a [`ProjectInputContext`] (Unreal: `FEnhancedActionKeyMapping`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectKeyBinding {
+    /// The input action it's bound to ("Jump"), as game code reads it.
+    pub action: String,
+    /// A key, mouse button or mouse axis by name, as
+    /// [`InputKey::from_name`](crate::input_actions::InputKey::from_name) reads
+    /// it: "E", "Space", "Shift", "MouseLeft", "MouseXY".
+    pub key: String,
+    /// What it adds to the action's value while held, x y z (for a mouse axis,
+    /// times how far it moved). Unreal: the mapping's Negate, Swizzle and Scalar
+    /// modifiers. Left out of the file when it's 1 0 0, a plain press.
+    #[serde(skip_serializing_if = "is_plain_press")]
+    pub value: [f32; 3],
+}
+
+/// A [`ProjectKeyBinding::value`] of a key that's simply pressed.
+pub const PLAIN_PRESS: [f32; 3] = [1.0, 0.0, 0.0];
+
+fn is_plain_press(value: &[f32; 3]) -> bool {
+    *value == PLAIN_PRESS
+}
+
+impl Default for ProjectKeyBinding {
+    fn default() -> Self {
+        Self { action: String::new(), key: String::new(), value: PLAIN_PRESS }
+    }
+}
+
+impl ProjectKeyBinding {
+    /// `key` bound to `action` with `value`.
+    pub fn new(action: &str, key: &str, value: [f32; 3]) -> Self {
+        Self { action: action.into(), key: key.into(), value }
+    }
 }
 
 /// Project Settings > Description.
@@ -186,6 +260,12 @@ mod tests {
         assert_eq!(named.name(), "Apartment");
         assert_eq!(named.screen, ProjectScreen { window_mode: WindowMode::Borderless, ..default() });
         assert!(!ProjectSettings::default().name().is_empty(), "the folder's name without one");
+
+        let keys = ProjectSettings::from_ron("(input: (contexts: [(name: \"Hands\", bindings: [(action: \"Use\", key: \"E\")])]))").unwrap();
+        let hands = &keys.input.contexts[0];
+        assert!(hands.on_at_start && hands.priority == 0, "on at start, priority 0");
+        assert_eq!(hands.bindings, [ProjectKeyBinding::new("Use", "E", PLAIN_PRESS)]);
+        assert!(ProjectSettings::default().input.contexts.is_empty(), "no keys of its own");
     }
 
     #[test]
@@ -219,6 +299,20 @@ mod tests {
         let settings = ProjectSettings {
             description: ProjectDescription { name: "Hall \"One\"".into() },
             levels: ProjectLevels { start_level: "levels/Hall.level.ron".into(), editor_start_level: String::new() },
+            input: ProjectInput {
+                contexts: vec![
+                    ProjectInputContext {
+                        name: "Player".into(),
+                        priority: 1,
+                        on_at_start: true,
+                        bindings: vec![
+                            ProjectKeyBinding::new("Move", "W", [0.0, 1.0, 0.0]),
+                            ProjectKeyBinding::new("Jump", "Space", PLAIN_PRESS),
+                        ],
+                    },
+                    ProjectInputContext { name: "Menu".into(), on_at_start: false, ..default() },
+                ],
+            },
             rendering: ProjectRendering { render_scale: 0.4 },
             screen: ProjectScreen { window_mode: WindowMode::Fullscreen, ..default() },
         };
@@ -226,6 +320,8 @@ mod tests {
         assert!(text.starts_with("// "), "says what the file is");
         assert!(!text.contains('\r'), "the same file on every system");
         assert!(text.contains("start_level: \"levels/Hall.level.ron\""), "{text}");
+        assert!(text.contains("value: (0.0, 1.0, 0.0)"), "{text}");
+        assert_eq!(text.matches("value:").count(), 1, "a plain press has no value line: {text}");
         assert_eq!(ProjectSettings::from_ron(&text).unwrap(), settings);
 
         let dir = std::env::temp_dir().join(format!("ps2_engine_project_{}", std::process::id()));

@@ -14,8 +14,8 @@
 /// - A Panel's widgets (a keypad): the widget pointer is aimed where the player
 ///   looks, and E presses its buttons like a mouse button.
 ///
-/// E is the action "Use", bound to `use_key` in the mapping context "Hands"
-/// (input.bind_key, add_context); the prompt shows the key bound to it now.
+/// E is the action "Use", its key the project's (Project Settings > Input, the
+/// mapping context "Hands"); the prompt shows the key bound to it now.
 ///
 /// Written from general engine functions (input actions, camera.view_point, physics.cast_ray,
 /// tags, camera.object, transform.attach, bounds_of, physics.overlap_box,
@@ -24,8 +24,6 @@
 /// of its own.
 class Hands : public ps2::Actor {
 public:
-    /// The key bound to the action "Use".
-    std::string use_key = "E";
     /// How far away things can be used.
     float reach = 2.5f;
     /// The prompt's height, in pixels of a 480-line picture.
@@ -44,7 +42,6 @@ public:
     std::string put_down_sound;
 
     static void fields(ps2::Fields<Hands>& f) {
-        f.add("use_key", &Hands::use_key);
         f.add("reach", &Hands::reach).units(ps2::Unit::Metres).clamp_min(0);
         f.add("prompt_size", &Hands::prompt_size).units(ps2::Unit::Pixels).clamp_min(1);
         f.add("crosshair_size", &Hands::crosshair_size).units(ps2::Unit::Pixels).clamp_min(0);

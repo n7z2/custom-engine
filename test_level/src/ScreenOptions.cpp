@@ -13,12 +13,9 @@ const ps2::Colour bone{0.95f, 0.95f, 0.9f};
 }
 
 void ScreenOptions::on_begin() {
-    // Its keys are actions in its own mapping context. Alt+Enter stays two keys
-    // read as they are (a chord, which actions don't have yet).
-    input.bind_key("ScreenOptions", "OpenMenu", menu_key);
-    input.bind_key("ScreenOptions", "NextRenderScale", "F10");
-    input.bind_key("ScreenOptions", "NextWindowSize", "F11");
-    input.add_context("ScreenOptions");
+    // Its keys are actions in the project's mapping context "ScreenOptions".
+    // Alt+Enter stays two keys read as they are (a chord, which actions don't
+    // have yet).
     open = false;
     make_menu();
     if (start_open) {

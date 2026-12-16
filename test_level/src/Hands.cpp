@@ -3,10 +3,8 @@
 #include <algorithm>
 
 void Hands::on_begin() {
-    // E is an action, "Use", in the Hands' own mapping context: what reads it
-    // doesn't change when the key does.
-    input.bind_key("Hands", "Use", use_key);
-    input.add_context("Hands");
+    // E is an action, "Use", its key the project's (the mapping context
+    // "Hands"): what reads it doesn't change when the key does.
     make_widget();
     shown.clear();
     held = ps2::Entity();

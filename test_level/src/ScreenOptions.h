@@ -1,8 +1,8 @@
 #pragma once
 #include <ps2/actor.hpp>
 
-/// The Apartment's screen options: a menu over the view, opened with `menu_key`
-/// (Tab), and keys. Each change is applied and saved for the player (engine:
+/// The Apartment's screen options: a menu over the view, opened with the action
+/// "OpenMenu" (Tab), and keys. Each change is applied and saved for the player (engine:
 /// `settings`).
 ///
 /// The menu (made from code, over the player's view): FULL SCREEN and VSYNC
@@ -21,9 +21,10 @@
 /// the waiting line again); a mouse button is chosen by clicking outside the
 /// menu. (In the editor's Play, Esc stops Play, as in Unreal: click to cancel.)
 /// The keys aren't saved between runs yet (no general saved-settings block for
-/// them in the engine): each run starts with the classes' own key fields.
+/// them in the engine): each run starts with the project's keys (Project
+/// Settings > Input, `project.ron`).
 ///
-/// The keys are input actions in the mapping context "ScreenOptions"
+/// Its keys are input actions in the project's mapping context "ScreenOptions"
 /// ("OpenMenu", "NextRenderScale", "NextWindowSize"), except Alt+Enter.
 /// The keys, while the menu is closed:
 /// - Alt+Enter: a window or borderless full screen.
@@ -33,8 +34,6 @@ class ScreenOptions : public ps2::Actor {
 public:
     /// Render scales F10 goes through, in order.
     std::string scales = "1 0.5 0.4 0.25";
-    /// The key bound to the action that opens the menu.
-    std::string menu_key = "Tab";
     /// The menu is open as play starts.
     bool start_open = false;
     /// What CONTROLS lists, separated by commas: the name shown, the mapping
@@ -50,7 +49,6 @@ public:
 
     static void fields(ps2::Fields<ScreenOptions>& f) {
         f.add("scales", &ScreenOptions::scales);
-        f.add("menu_key", &ScreenOptions::menu_key);
         f.add("start_open", &ScreenOptions::start_open);
         f.add("controls", &ScreenOptions::controls);
         f.add("start_rebinding", &ScreenOptions::start_rebinding).edit_condition("start_open").edit_condition_hides();

@@ -2,13 +2,15 @@
 #include <ps2/actor.hpp>
 
 /// The player's controls: looking, walking, running, jumping and the first /
-/// third person view. Put it on the Player. Its keys are input actions in the
-/// mapping context "Player", bound to the key fields below:
+/// third person view. Put it on the Player. It reads these input actions, whose
+/// keys are the project's (Project Settings > Input, `project.ron`: the mapping
+/// context "Player"), so they can change without this code changing:
 ///
 /// - "Look" (the mouse's movement, MouseXY): turns the view, `look_sensitivity`
 ///   radians a pixel, up and down within `pitch_min` and `pitch_max`; with
 ///   `invert_look`, pushing the mouse away looks down.
-/// - "Move" (W, S, D, A): walks the way the view faces, kept level.
+/// - "Move" (W, S, D, A, giving 0 1 0, 0 -1 0, 1 0 0, -1 0 0): walks the way the
+///   view faces, kept level.
 /// - "Run" (Shift): walks at `run_speed` while held, else `walk_speed`.
 /// - "Jump" (Space): jumps when standing.
 /// - "SwitchView" (V): first person, or the view `arm_length` behind the eyes,
@@ -41,26 +43,6 @@ public:
     float pitch_min = -1.45f;
     /// How far up the view turns.
     float pitch_max = 1.45f;
-    /// The key bound to the action "Look".
-    std::string look_key = "MouseXY";
-    /// The key that moves forward (action "Move").
-    std::string forward_key = "W";
-    /// The key that moves back (action "Move").
-    std::string back_key = "S";
-    /// The key that moves left (action "Move").
-    std::string left_key = "A";
-    /// The key that moves right (action "Move").
-    std::string right_key = "D";
-    /// The key bound to the action "Run".
-    std::string run_key = "Shift";
-    /// The key bound to the action "Jump".
-    std::string jump_key = "Space";
-    /// The key bound to the action "SwitchView".
-    std::string view_key = "V";
-    /// The key that frees the mouse.
-    std::string free_mouse_key = "Escape";
-    /// The key (or button) that takes the mouse back.
-    std::string take_mouse_key = "MouseLeft";
 
     static void fields(ps2::Fields<PlayerCharacter>& f) {
         f.add("walk_speed", &PlayerCharacter::walk_speed).units(ps2::Unit::MetresPerSecond).clamp_min(0);
@@ -71,16 +53,6 @@ public:
         f.add("invert_look", &PlayerCharacter::invert_look);
         f.add("pitch_min", &PlayerCharacter::pitch_min).units(ps2::Unit::Radians);
         f.add("pitch_max", &PlayerCharacter::pitch_max).units(ps2::Unit::Radians);
-        f.add("look_key", &PlayerCharacter::look_key);
-        f.add("forward_key", &PlayerCharacter::forward_key);
-        f.add("back_key", &PlayerCharacter::back_key);
-        f.add("left_key", &PlayerCharacter::left_key);
-        f.add("right_key", &PlayerCharacter::right_key);
-        f.add("run_key", &PlayerCharacter::run_key);
-        f.add("jump_key", &PlayerCharacter::jump_key);
-        f.add("view_key", &PlayerCharacter::view_key);
-        f.add("free_mouse_key", &PlayerCharacter::free_mouse_key);
-        f.add("take_mouse_key", &PlayerCharacter::take_mouse_key);
     }
 
     void on_begin() override;

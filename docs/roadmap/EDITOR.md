@@ -1271,11 +1271,26 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
       `--project-settings levels` for screenshots.
 - [ ] **Part 2: input actions and their keys**, a section of Project Settings
       (Unreal: Project Settings > Input and Enhanced Input's mapping assets).
-      Today a game's actions and default keys are made by its code
-      (`input.add_action`, item 18); to decide (rules 1, 13, 14): the keys a
-      game ships with as a file of the project (Unreal's `DefaultInput.ini` /
-      an Input Mapping Context asset) that the engine reads and game code may
-      still add to and rebind, and how the window shows and edits them
+      Decided (2026-12-15): the keys a game ships with are a file of the
+      project (Unreal's `DefaultInput.ini` / Input Mapping Context assets) that
+      the engine reads and game code may still add to and rebind. In two parts:
+  - [x] **2a: the keys in `project.ron`, made as play starts.** Its `input`
+        section: mapping contexts (name, priority, On at Start: Unreal's
+        Default Mapping Contexts with Add Immediately), each with its keys
+        (action, key by name, value: Unreal's Negate / Swizzle / Scalar);
+        `InputActions::add_project_input`, before any class's `on_begin`, so
+        game code's `input.bind_key` / `add_context` and the players' CONTROLS
+        rebinding work on top. The Apartment's keys (mouse look, WASD, Shift,
+        Space, V, Esc, the left button, E, F, Tab, F10, F11, 1 to 9) moved
+        there from its classes, which now only read their actions by name
+        (`RoomSwitch` turns its context, off at start, on itself).
+  - [ ] **2b: the Input section of the window:** contexts listed with their
+        priority and On at Start, each action with its keys under it (+ to add
+        a key or an action, a bin to remove), a key box that waits for a key
+        when clicked (any key, a mouse button; Esc cancels) with a dropdown of
+        every key for the mouse's axes, the value as three numbers; editor
+        shortcuts off while it waits; saved at each change;
+        `--project-settings input` for screenshots
 - [ ] **Part 3: collision channels, rendering and sound groups:** collision
       channels and presets (a level object's Triggered By), Rendering (the
       render scale and screen defaults already in `project.ron`, colour levels,

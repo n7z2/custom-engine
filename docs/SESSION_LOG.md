@@ -5,6 +5,54 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 91, the game's keys in its project file (item 22 part 2a)
+
+**Done** (engine, Apartment)
+- Part 2 split in EDITOR.md: 2a the keys in `project.ron` (done), 2b the
+  window's Input section with key capture.
+- Engine (`project.rs`): `project.ron` gets an `input` section: mapping
+  contexts (`name`, `priority`, `on_at_start`: Unreal's Default Mapping
+  Contexts with Add Immediately), each with its `bindings` (`action`, `key`
+  by name, `value`, left out when it's a plain press: Unreal's Negate /
+  Swizzle / Scalar). `input_actions.rs`: `InputActions::add_project_input`,
+  run as play starts before any class's `on_begin`; bad key names or
+  bindings without an action are left out and logged. Game code's
+  `input.bind_key` / `add_context` and the CONTROLS rebinding work on top;
+  Stop forgets it all and the next Play starts from the file again. No new
+  game-code function (the engine calls it), so no C API change.
+- Apartment: its keys (MouseXY Look, WASD Move with their values, Shift,
+  Space, V, Escape, MouseLeft, E, F, Tab, F10, F11, 1 to 9) are in its
+  `project.ron`; `PlayerCharacter`, `Hands`, `Flashlight`, `ScreenOptions`
+  lost their key fields and `bind_key` calls and only read actions by name.
+  `RoomSwitch`'s context is off at start and turned on by the class.
+  `PlayerCharacter` now multiplies Look by its sensitivity (and invert) in
+  code; the file's Look gives the mouse's movement (1 1 0).
+- Tests: engine (the file's input section read and written, a plain press
+  without a value line; contexts made, on / off, priority, problems; play
+  starting with the project's keys, rebinding on top, the file's keys back
+  after Stop and Play); Apartment (its keys come from `project.ron`: every
+  name a key, W walks and E opens with the file, nothing without it, no key
+  fields left in its classes); its tests now play with its project file.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 212 + 2
+  (own_look) + 6 (own_names), ps2_engine 205, manual 14, test_level classes
+  57, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item22p2a-*.png`): the game
+(`--bin apartment --screenshot`) on a copy of the Apartment with the options
+menu open at start: CONTROLS shows W, S, A, D, SHIFT, SPACE, V, E, F, TAB,
+which can only come from `project.ron` now (no Project Settings > Input
+warnings in the log); the game starting in the Apartment as before.
+
+**Unverified**: by hand: pressing the keys in a real game window (W, E, F,
+Tab, mouse look) and rebinding in CONTROLS; the tests press them without a
+window.
+
+**Next**: item 22 part 2b (the Input section of Project Settings: contexts,
+actions and their keys, a key box that waits for a key).
+
+---
+
 ## 2026-12-15: Session 90, the Project Settings window (item 22 part 1)
 
 **Done** (engine, editor, Apartment)

@@ -271,7 +271,10 @@ roadmap item 16).
 - [ ] Settings for players: volume, brightness, keys, stored apart from saves
       (the keys rebound in the Apartment's CONTROLS, item 18 part 5, are kept
       only until the game quits: save them here, through
-      `input.keys_for_action` / `binding_value`, and bind them again as play starts)
+      `input.keys_for_action` / `binding_value`, and bind them again as play starts,
+      after the project file's keys (item 22 part 2a), looked up by context and
+      action; a saved key whose context or action is gone is dropped and logged, as
+      Unreal's `UEnhancedInputUserSettings` key profiles)
 ## 9. Tools for writing code
 - [ ] `ctx.draw_line`, `draw_sphere`, `log` shown in the editor while playing
       (`Debug.DrawLine`, `DrawDebugSphere`)

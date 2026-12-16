@@ -1,8 +1,6 @@
 #include "Flashlight.h"
 
 void Flashlight::on_begin() {
-    input.bind_key("Flashlight", "Flashlight", key);
-    input.add_context("Flashlight");
     light.add_spot_light(self);
     light.set_intensity(self, intensity);
     light.set_colour(self, ps2::Colour(red, green, blue));

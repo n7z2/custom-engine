@@ -8,8 +8,8 @@
 /// the light and is attached to the root of the player's view arm (the eyes),
 /// so it shines from the player in third person too.
 ///
-/// F is the action "Flashlight", bound to `key` in the mapping context
-/// "Flashlight" (input.bind_key, add_context).
+/// F is the action "Flashlight", its key the project's (Project Settings >
+/// Input, the mapping context "Flashlight").
 ///
 /// Written from general engine functions (input actions, light.add_spot_light,
 /// light.set_intensity / set_colour / set_range / set_cone_angle / set_visible,
@@ -17,8 +17,6 @@
 /// the engine has no flashlight and reads no F itself.
 class Flashlight : public ps2::Actor {
 public:
-    /// The key bound to the action "Flashlight".
-    std::string key = "F";
     /// On as play starts.
     bool starts_on = false;
     /// How bright the beam is.
@@ -41,7 +39,6 @@ public:
     float hand_below = 0.25f;
 
     static void fields(ps2::Fields<Flashlight>& f) {
-        f.add("key", &Flashlight::key);
         f.add("starts_on", &Flashlight::starts_on);
         f.add("intensity", &Flashlight::intensity).clamp_min(0);
         f.add("red", &Flashlight::red).clamp_min(0).clamp_max(1);

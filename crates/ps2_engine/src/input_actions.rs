@@ -7,9 +7,14 @@
 //! `UInputMappingContext`, `UEnhancedInputLocalPlayerSubsystem`); Unity: the
 //! Input System's actions and action maps.
 //!
-//! Game code reaches it through `ctx.input()` ([`InputGroup`](crate::actor::group::InputGroup)),
-//! in C++ `input.bind_key(...)`. The engine binds nothing itself: every action
-//! and context is the game's, made while playing and forgotten when play stops.
+//! The keys a game ships with are in its project file (`project.ron`'s `input`,
+//! [`ProjectInput`]; Unreal: Input Mapping Context assets and Enhanced Input's
+//! Default Mapping Contexts), made as play starts. Game code reaches them through
+//! `ctx.input()` ([`InputGroup`](crate::actor::group::InputGroup)), in C++
+//! `input.action_started("Jump")`, and may bind more, rebind and turn contexts on
+//! and off (`input.bind_key(...)`, `input.add_context(...)`). The engine binds no
+//! key of its own: every action and context is the game's, forgotten when play
+//! stops and made again from the project file when it starts.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,6 +22,7 @@ use bevy::prelude::*;
 
 use crate::{
     player::{InputMode, LookDelta, PlayerInput, PlayerKeysSet},
+    project::{ProjectInput, ProjectSettings},
     widget, EngineMode,
 };
 
@@ -30,6 +36,8 @@ impl Plugin for InputActionsPlugin {
                 // After the keys held through a mode change or typing were let go of.
                 update_actions.run_if(in_state(EngineMode::Playing)).after(PlayerKeysSet),
             )
+            // Before any class's on_begin, which runs in Update.
+            .add_systems(OnEnter(EngineMode::Playing), use_project_input)
             .add_systems(OnExit(EngineMode::Playing), forget_actions);
     }
 }
@@ -287,8 +295,9 @@ pub struct ActionState {
 }
 
 /// The game's mapping contexts and what its actions do this frame, worked out
-/// as each frame starts. Made from game code with `ctx.input()`; empty as play
-/// starts, forgotten when it stops.
+/// as each frame starts. Made from the project's keys as play starts
+/// ([`add_project_input`](Self::add_project_input)) and from game code with
+/// `ctx.input()`; forgotten when play stops.
 #[derive(Resource, Default, Debug)]
 pub struct InputActions {
     contexts: Vec<MappingContext>,
@@ -457,6 +466,39 @@ impl InputActions {
         self.actions.get(action).copied().unwrap_or_default()
     }
 
+    /// Makes the project's mapping contexts (`project.ron`'s `input`): each
+    /// context with its keys bound, turned on with its priority when it's on at
+    /// start. Contexts and keys already made stay, and one in both gets the
+    /// project's keys added. Gives what couldn't be used (a key name it doesn't
+    /// know, a binding without an action, a context without a name), which is
+    /// left out. The engine calls it as play starts; Unreal: the Enhanced Input
+    /// local player subsystem adding the Default Mapping Contexts.
+    pub fn add_project_input(&mut self, input: &ProjectInput) -> Vec<String> {
+        let mut problems = Vec::new();
+        for context in &input.contexts {
+            let name = context.name.trim();
+            if name.is_empty() {
+                problems.push(format!("a mapping context without a name ({} keys) is left out", context.bindings.len()));
+                continue;
+            }
+            self.context_mut(name);
+            for binding in &context.bindings {
+                let action = binding.action.trim();
+                match InputKey::from_name(binding.key.trim()) {
+                    _ if action.is_empty() => {
+                        problems.push(format!("{name}: the key \"{}\" has no action", binding.key));
+                    }
+                    Some(key) => self.bind_key(name, action, key, Vec3::from_array(binding.value)),
+                    None => problems.push(format!("{name}: {action}: no key is called \"{}\"", binding.key)),
+                }
+            }
+            if context.on_at_start {
+                self.add_context(name, context.priority, true);
+            }
+        }
+        problems
+    }
+
     /// The keys bound to `action` in the contexts that are on and that count
     /// (none taken by a context of higher priority), highest priority first.
     /// Unreal: `QueryKeysMappedToAction`.
@@ -491,7 +533,16 @@ fn update_actions(world: &mut World) {
     world.get_resource_or_init::<InputActions>().update(&input);
 }
 
-/// The game makes its actions and contexts again when it plays again.
+/// The project's keys as play starts ([`InputActions::add_project_input`]); what
+/// can't be used is said in the log.
+fn use_project_input(project: Option<Res<ProjectSettings>>, mut actions: ResMut<InputActions>) {
+    let Some(project) = project else { return };
+    for problem in actions.add_project_input(&project.input) {
+        warn!("Project Settings > Input: {problem}");
+    }
+}
+
+/// The project's keys and the game's code make the contexts again when it plays again.
 fn forget_actions(mut actions: ResMut<InputActions>) {
     *actions = InputActions::default();
 }
@@ -758,6 +809,89 @@ mod tests {
         app.world_mut().send_event(MouseMotion { delta: Vec2::new(30.0, 10.0) });
         app.update();
         assert_eq!(look(&app), Vec3::new(30.0, -10.0, 0.0), "the game's mode takes it back");
+    }
+
+    fn project_input() -> ProjectInput {
+        use crate::project::{ProjectInputContext, ProjectKeyBinding, PLAIN_PRESS};
+        let binding = ProjectKeyBinding::new;
+        ProjectInput {
+            contexts: vec![
+                ProjectInputContext {
+                    name: "Walk".into(),
+                    bindings: vec![
+                        binding("Move", "W", [0.0, 1.0, 0.0]),
+                        binding("Move", "s", [0.0, -1.0, 0.0]),
+                        binding("Use", "E", PLAIN_PRESS),
+                        binding("Look", "MouseXY", [1.0, 1.0, 0.0]),
+                        binding("Use", "Elbow", PLAIN_PRESS),
+                        binding(" ", "Space", PLAIN_PRESS),
+                    ],
+                    ..default()
+                },
+                ProjectInputContext {
+                    name: "Menu".into(),
+                    priority: 1,
+                    on_at_start: false,
+                    bindings: vec![binding("Close", "E", PLAIN_PRESS)],
+                },
+                ProjectInputContext { name: " ".into(), bindings: vec![binding("Use", "F", PLAIN_PRESS)], ..default() },
+            ],
+        }
+    }
+
+    #[test]
+    fn the_projects_contexts_are_made_with_their_keys() {
+        let mut actions = InputActions::default();
+        let problems = actions.add_project_input(&project_input());
+        assert_eq!(
+            problems,
+            [
+                "Walk: Use: no key is called \"Elbow\"",
+                "Walk: the key \"Space\" has no action",
+                "a mapping context without a name (1 keys) is left out",
+            ]
+        );
+        assert!(actions.has_context("Walk") && !actions.has_context("Menu"), "Menu waits for game code");
+        assert_eq!(actions.binding_value("Walk", "Move", S), Some(Vec3::NEG_Y), "names in any case");
+        assert_eq!(actions.binding_value("Menu", "Close", E), Some(Vec3::X), "made, off");
+        assert_eq!(actions.keys_for_action("Use"), [E]);
+        assert!(actions.keys_for_action("Close").is_empty());
+        actions.update(&HeldInput { keys: [W, E].into(), mouse_moved: Vec2::new(2.0, 3.0) });
+        assert_eq!(actions.state("Move").value, Vec3::Y);
+        assert_eq!(actions.state("Look").value, Vec3::new(2.0, 3.0, 0.0));
+        assert!(actions.state("Use").started);
+
+        // Game code turns the Menu on: its priority from the file takes E.
+        actions.add_context("Menu", 1, false);
+        actions.update(&keys(&[E]));
+        assert!(actions.state("Close").down && !actions.state("Use").down);
+    }
+
+    #[test]
+    fn play_starts_with_the_projects_keys_and_game_code_rebinds_on_top() {
+        use crate::project::ProjectSettings;
+        let mut app = test_app(60.0);
+        app.insert_resource(ProjectSettings { input: project_input(), ..default() });
+        app.update();
+        assert!(app.world().resource::<InputActions>().has_context("Walk"), "made as play starts");
+        key(&mut app, KeyCode::KeyE, ButtonState::Pressed);
+        app.update();
+        assert!(app.world().resource::<InputActions>().state("Use").started);
+        key(&mut app, KeyCode::KeyE, ButtonState::Released);
+        app.update();
+
+        // An options menu rebinds Use to F while playing.
+        let mut actions = app.world_mut().resource_mut::<InputActions>();
+        assert!(actions.unbind_key("Walk", "Use", E));
+        actions.bind_key("Walk", "Use", KeyCode::KeyF, Vec3::X);
+        assert_eq!(actions.keys_for_action("Use"), [InputKey::Key(KeyCode::KeyF)]);
+
+        // Played again: the project's keys, as they were.
+        stop(&mut app);
+        assert!(!app.world().resource::<InputActions>().has_context("Walk"), "forgotten");
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        app.update();
+        assert_eq!(app.world().resource::<InputActions>().keys_for_action("Use"), [E]);
     }
 
     fn app_with_use() -> App {

@@ -5,11 +5,20 @@ use test_level::GamePlugin;
 use ps2_engine::{
     level::{collect_level, replace_level},
     prelude::*,
+    project::ProjectSettings,
     testing::{check_sounds, floor, key, player_camera, run, solid, stop, test_app_with},
 };
 
+/// A test app with the Apartment's classes and its project settings (its keys:
+/// Project Settings > Input in `project.ron`), as the game starts.
+fn game_app<M>(plugins: impl bevy::app::Plugins<M>) -> App {
+    let mut app = test_app_with(60.0, plugins);
+    app.insert_resource(ProjectSettings::load(&ProjectSettings::file()));
+    app
+}
+
 fn app(objects: &[LevelObjectData]) -> App {
-    let mut app = test_app_with(60.0, GamePlugin);
+    let mut app = game_app(GamePlugin);
     app.world_mut().spawn(player_camera());
     for object in objects {
         spawn_object(app.world_mut(), object);
@@ -349,7 +358,7 @@ fn animations_of(app: &App, element: Entity) -> Vec<ps2_engine::widget::Change> 
 #[test]
 fn keypad_shows_the_code_and_unlocks_its_door() {
     use ps2_engine::widget::{ElementKind, PanelRoot, WidgetEvent, WidgetPlugin, WidgetSays};
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin));
     app.world_mut().spawn(player_camera());
     let keypad = LevelObjectData::new("Keypad", Transform::from_xyz(2.0, 1.0, 0.0), ObjectKind::Panel(default()))
         .with_actor(actor("Keypad", &[("door", "\"Door\""), ("code", "\"1999\"")]));
@@ -402,7 +411,7 @@ fn keypad_shows_the_code_and_unlocks_its_door() {
 #[test]
 fn camcorder_shows_its_widget_and_runs_the_clock() {
     use ps2_engine::widget::{Change, ElementKind, ScreenRoot, WidgetPlugin};
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin));
     let camcorder = LevelObjectData::new("Camcorder", Transform::default(), ObjectKind::Empty)
         .with_actor(actor("Camcorder", &[("start", "\"23:59:58\""), ("label", "\"CAM 3\"")]));
     spawn_object(app.world_mut(), &camcorder);
@@ -429,7 +438,7 @@ fn camcorder_shows_its_widget_and_runs_the_clock() {
 #[test]
 fn notice_writes_itself_on_its_panel() {
     use ps2_engine::widget::{Align, ElementKind, PanelRoot, WidgetPlugin};
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin));
     let fields = [("title", "\"NOTE\""), ("lines", r#"["Keep out.", "", "Please."]"#), ("signed_by", "\"- Me\"")];
     let settings = PlacedWidget { glow: false, ..default() };
     let notice = LevelObjectData::new("Notice", Transform::IDENTITY, ObjectKind::Panel(settings)).with_actor(actor("Notice", &fields));
@@ -461,7 +470,7 @@ fn cctv_overlay_gives_its_camera_the_tape_look_and_writing() {
         cctv::{CctvPlugin, Lens, SecurityCamera},
         widget::{CameraRoot, Change, WidgetPlugin},
     };
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin, CctvPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin, CctvPlugin));
     let fields = [
         ("text", "\"INTRUDER\""),
         ("look", "\"Shaders/VHS.wgsl\""),
@@ -500,7 +509,7 @@ fn cctv_overlay_gives_its_camera_the_tape_look_and_writing() {
     assert!(app.world().get::<ScreenEffects>(camera).is_none(), "the look too");
 
     // Without a look or start: no effect, no clock.
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin, CctvPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin, CctvPlugin));
     let plain = LevelObjectData::new("Cam", Transform::IDENTITY, ObjectKind::Camera(SecurityCamera::default()))
         .with_actor(actor("CctvOverlay", &[("start", "\"\"")]));
     let plain = spawn_object(app.world_mut(), &plain);
@@ -557,7 +566,7 @@ fn the_storage_cameras_tape_look_is_its_own_post_process_material() {
     assert!(!overlay.fields.contains_key("look"), "its writing only: the look isn't put on again from code");
 
     // On the camera and its lens (what a TV shows, in the editor too), and after play.
-    let mut app = test_app_with(60.0, (GamePlugin, ps2_engine::widget::WidgetPlugin, CctvPlugin));
+    let mut app = game_app((GamePlugin, ps2_engine::widget::WidgetPlugin, CctvPlugin));
     let camera = spawn_object(app.world_mut(), camera);
     app.update();
     app.update();
@@ -932,7 +941,7 @@ fn hands_press_a_panels_button_with_e() {
         cctv::{CctvPlugin, Lens, SecurityCamera},
         widget::{CameraRoot, PanelRoot, ShownWidget, WidgetPanel, WidgetPart, WidgetPlugin},
     };
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin, CctvPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin, CctvPlugin));
     app.add_cpp_game(panel_probe_test_classes);
     app.world_mut().spawn(player_camera());
     // 2 m wide and high, 1.5 m in front of the player, from the floor up: the
@@ -1514,7 +1523,6 @@ fn cpp_object_fields_are_shown_and_given_the_objects_they_name() {
 
 #[test]
 fn the_apartment_starts_in_its_project_start_level() {
-    use ps2_engine::project::ProjectSettings;
     let project = ProjectSettings::load(&ProjectSettings::file());
     assert_eq!(project.name(), "Apartment", "Project Settings > Description");
     let start = ps2_engine::level::level_to_start(&project, &["apartment".to_owned()]).expect("a start level");
@@ -1560,6 +1568,55 @@ fn the_prompt_and_e_follow_the_key_bound_to_use() {
     assert_eq!(position(&mut app, "Door"), Vec3::new(0.0, 1.1, -2.0), "E does nothing now");
     tap(&mut app, KeyCode::KeyF);
     assert_eq!(prompt(&mut app), "[F] Close");
+}
+
+/// The Apartment's keys are its project's (Project Settings > Input), not its
+/// classes': without the file, W walks nowhere and E opens nothing.
+#[test]
+fn the_apartments_keys_come_from_its_project() {
+    use ps2_engine::input_actions::{InputActions, InputKey};
+    let project = ProjectSettings::load(&ProjectSettings::file());
+    let contexts: Vec<_> = project.input.contexts.iter().map(|c| (c.name.as_str(), c.on_at_start)).collect();
+    assert_eq!(
+        contexts,
+        [("Player", true), ("Hands", true), ("Flashlight", true), ("ScreenOptions", true), ("RoomSwitch", false)]
+    );
+    let bindings = project.input.contexts.iter().flat_map(|c| &c.bindings);
+    for binding in bindings {
+        assert!(InputKey::from_name(&binding.key).is_some(), "{} is a key", binding.key);
+    }
+    assert!(InputActions::default().add_project_input(&project.input).is_empty(), "every key is used");
+
+    // Played with the file: W walks, E opens.
+    let mut app = app(&[floor(), player(Vec3::ZERO), hands(), door(&[])]);
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    assert!(position(&mut app, "Door").distance(Vec3::new(0.0, 1.1, -2.0)) > 0.1, "E opens");
+    let actions = app.world().resource::<InputActions>();
+    assert_eq!(actions.keys_for_action("Move").len(), 4);
+    assert_eq!(actions.binding_value("Player", "Look", InputKey::from_name("MouseXY").unwrap()), Some(Vec3::new(1.0, 1.0, 0.0)));
+
+    // Without it: the classes bind no key of their own.
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.world_mut().spawn(player_camera());
+    for object in [floor(), player(Vec3::ZERO), hands(), door(&[]), flashlight()] {
+        spawn_object(app.world_mut(), &object);
+    }
+    run(&mut app, 0.3);
+    walk(&mut app, 0.5);
+    tap(&mut app, KeyCode::KeyE);
+    run(&mut app, 1.0);
+    let player = position(&mut app, "Player");
+    assert!(player.distance(Vec3::ZERO) < 0.01, "W walks nowhere: {player}");
+    assert_eq!(position(&mut app, "Door"), Vec3::new(0.0, 1.1, -2.0), "E opens nothing");
+    assert!(app.world().resource::<InputActions>().keys_for_action("Use").is_empty());
+    let registry = app.world().resource::<ActorRegistry>();
+    let key_fields: Vec<_> = ["PlayerCharacter", "Hands", "Flashlight", "ScreenOptions"]
+        .iter()
+        .flat_map(|class| registry.0[*class].defaults.iter().map(move |(f, _)| format!("{class}.{f}")))
+        .filter(|f| f.ends_with("key"))
+        .collect();
+    assert!(key_fields.is_empty(), "keys left in the classes: {key_fields:?}");
 }
 
 #[test]
@@ -1701,7 +1758,7 @@ fn cpp_settings_are_chosen_applied_and_saved() {
 fn apartment_screen_options_change_the_players_settings() {
     use ps2_engine::settings::{ScreenSettings, UserSettings};
     let file = settings_file("options");
-    let mut app = test_app_with(60.0, GamePlugin);
+    let mut app = game_app(GamePlugin);
     app.insert_resource(UserSettings::new(ScreenSettings::default(), Some(file.clone())));
     app.world_mut().spawn(monitor());
     let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
@@ -1746,7 +1803,7 @@ fn mouse(app: &mut App) -> (bool, bool) {
 #[test]
 fn cpp_input_modes_share_the_mouse_and_keys() {
     use bevy::window::PrimaryWindow;
-    let mut app = test_app_with(60.0, GamePlugin);
+    let mut app = game_app(GamePlugin);
     app.add_cpp_game(input_probe_test_classes);
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     app.world_mut().spawn(player_camera());
@@ -1814,7 +1871,7 @@ fn apartment_options_menu_changes_the_players_settings() {
         widget::{ElementKind, TextCommit, WidgetEvent, WidgetPlugin, WidgetSays, WidgetValue},
     };
     let file = settings_file("menu");
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin));
     app.insert_resource(UserSettings::new(ScreenSettings::default(), Some(file.clone())));
     app.world_mut().spawn(monitor());
     app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -1891,7 +1948,7 @@ fn apartment_options_menu_changes_the_players_settings() {
 #[test]
 fn the_players_esc_frees_the_mouse_and_a_click_takes_it_back() {
     use bevy::{input::mouse::MouseButtonInput, window::PrimaryWindow};
-    let mut app = test_app_with(60.0, GamePlugin);
+    let mut app = game_app(GamePlugin);
     let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
     app.world_mut().spawn(player_camera());
     spawn_object(app.world_mut(), &floor());
@@ -1909,7 +1966,7 @@ fn the_players_esc_frees_the_mouse_and_a_click_takes_it_back() {
     assert_eq!(mouse(&mut app), (true, false), "a click takes it back");
 
     // Without the class, nothing frees it.
-    let mut app = test_app_with(60.0, GamePlugin);
+    let mut app = game_app(GamePlugin);
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     spawn_object(app.world_mut(), &floor());
     spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
@@ -1924,7 +1981,7 @@ fn the_players_esc_frees_the_mouse_and_a_click_takes_it_back() {
 fn apartment_options_menu_rebinds_keys() {
     use bevy::window::PrimaryWindow;
     use ps2_engine::widget::{WidgetEvent, WidgetPlugin, WidgetSays};
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin));
     app.world_mut().spawn(monitor());
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     app.world_mut().spawn(player_camera());
@@ -1988,7 +2045,7 @@ fn apartment_options_menu_rebinds_keys() {
 
     // Open as play starts with a line waiting for its key (for a picture): the
     // other lines show the keys the player's class binds after the menu is made.
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin));
     app.world_mut().spawn(monitor());
     app.world_mut().spawn((Window::default(), PrimaryWindow));
     app.world_mut().spawn(player_camera());
@@ -2025,7 +2082,7 @@ fn apartment_options_menu_rebinds_any_key_and_the_mouse() {
         render::Ps2ScreenCamera,
         widget::{PictureCursor, WidgetEvent, WidgetPart, WidgetPlugin, WidgetPointer, WidgetSays},
     };
-    let mut app = test_app_with(60.0, (GamePlugin, WidgetPlugin));
+    let mut app = game_app((GamePlugin, WidgetPlugin));
     app.world_mut().spawn(monitor());
     let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
     app.world_mut().spawn(player_camera());

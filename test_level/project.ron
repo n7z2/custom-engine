@@ -9,6 +9,145 @@
         start_level: "levels/Apartment.level.ron",
         editor_start_level: "",
     ),
+    input: (
+        contexts: [
+            (
+                name: "Player",
+                priority: 0,
+                on_at_start: true,
+                bindings: [
+                    (
+                        action: "Look",
+                        key: "MouseXY",
+                        value: (1.0, 1.0, 0.0),
+                    ),
+                    (
+                        action: "Move",
+                        key: "W",
+                        value: (0.0, 1.0, 0.0),
+                    ),
+                    (
+                        action: "Move",
+                        key: "S",
+                        value: (0.0, -1.0, 0.0),
+                    ),
+                    (
+                        action: "Move",
+                        key: "D",
+                    ),
+                    (
+                        action: "Move",
+                        key: "A",
+                        value: (-1.0, 0.0, 0.0),
+                    ),
+                    (
+                        action: "Run",
+                        key: "Shift",
+                    ),
+                    (
+                        action: "Jump",
+                        key: "Space",
+                    ),
+                    (
+                        action: "SwitchView",
+                        key: "V",
+                    ),
+                    (
+                        action: "FreeMouse",
+                        key: "Escape",
+                    ),
+                    (
+                        action: "TakeMouse",
+                        key: "MouseLeft",
+                    ),
+                ],
+            ),
+            (
+                name: "Hands",
+                priority: 0,
+                on_at_start: true,
+                bindings: [
+                    (
+                        action: "Use",
+                        key: "E",
+                    ),
+                ],
+            ),
+            (
+                name: "Flashlight",
+                priority: 0,
+                on_at_start: true,
+                bindings: [
+                    (
+                        action: "Flashlight",
+                        key: "F",
+                    ),
+                ],
+            ),
+            (
+                name: "ScreenOptions",
+                priority: 0,
+                on_at_start: true,
+                bindings: [
+                    (
+                        action: "OpenMenu",
+                        key: "Tab",
+                    ),
+                    (
+                        action: "NextRenderScale",
+                        key: "F10",
+                    ),
+                    (
+                        action: "NextWindowSize",
+                        key: "F11",
+                    ),
+                ],
+            ),
+            (
+                name: "RoomSwitch",
+                priority: 0,
+                on_at_start: false,
+                bindings: [
+                    (
+                        action: "Room1",
+                        key: "1",
+                    ),
+                    (
+                        action: "Room2",
+                        key: "2",
+                    ),
+                    (
+                        action: "Room3",
+                        key: "3",
+                    ),
+                    (
+                        action: "Room4",
+                        key: "4",
+                    ),
+                    (
+                        action: "Room5",
+                        key: "5",
+                    ),
+                    (
+                        action: "Room6",
+                        key: "6",
+                    ),
+                    (
+                        action: "Room7",
+                        key: "7",
+                    ),
+                    (
+                        action: "Room8",
+                        key: "8",
+                    ),
+                    (
+                        action: "Room9",
+                        key: "9",
+                    ),
+                ],
+            ),
+        ],
+    ),
     rendering: (
         render_scale: 1.0,
     ),

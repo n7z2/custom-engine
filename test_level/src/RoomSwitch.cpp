@@ -3,10 +3,8 @@
 #include <string>
 
 void RoomSwitch::on_begin() {
-    // "Room1" to "Room9", bound to the keys 1 to 9.
-    for (int i = 1; i <= 9; i++) {
-        input.bind_key("RoomSwitch", "Room" + std::to_string(i), std::to_string(i));
-    }
+    // "Room1" to "Room9": the project's mapping context "RoomSwitch" binds the
+    // keys 1 to 9 to them. It's off until there's a RoomSwitch in the level.
     input.add_context("RoomSwitch");
 }
 

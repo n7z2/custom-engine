@@ -3,7 +3,9 @@
 
 /// Keys 1 to 9 move the player to the same spot in another copy of a room, to
 /// compare them. The copies stand next to each other along X. The keys are the
-/// input actions "Room1" to "Room9" in the mapping context "RoomSwitch".
+/// input actions "Room1" to "Room9" in the project's mapping context
+/// "RoomSwitch" (Project Settings > Input), which is off as play starts and
+/// turned on here (input.add_context).
 class RoomSwitch : public ps2::Actor {
 public:
     /// From one copy to the next.
