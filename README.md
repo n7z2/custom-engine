@@ -306,3 +306,9 @@ Useful Bevy crates to add as the project grows: `bevy-inspector-egui` (reflectio
 panel), `egui_dock` (dockable/tabbed panels like UE), `transform-gizmo-bevy`
 (viewport move/rotate/scale gizmo), `bevy_kira_audio` (audio), `leafwing-input-manager`
 (input mapping and gamepads).
+
+## Licence
+
+The code is under the [MIT License](LICENSE). Downloaded assets keep their own
+licences, listed in the `CREDITS.md` in their folder (such as
+[the test level's sounds](test_level/assets/Sounds/CREDITS.md)).
