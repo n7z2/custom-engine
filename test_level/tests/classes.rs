@@ -374,6 +374,48 @@ fn zone_tells_every_object_with_its_tag() {
 }
 
 #[test]
+fn zone_adds_its_prefab_where_it_is_told() {
+    let zone = |name: &str, x: f32, fields: &[(&str, &str)]| {
+        LevelObjectData::new(name, Transform::from_xyz(x, 1.0, 0.0), ObjectKind::Empty)
+            .with_actor(actor("EventZone", fields))
+            .with_volume(zone_volume())
+    };
+    let crate_prefab = ("prefab", "\"Meshes/Storage/Crate.prefab.ron\"");
+    let shelf = LevelObjectData::new("Shelf", Transform::from_xyz(3.0, 0.0, -2.0), ObjectKind::Empty);
+    let objects = [
+        floor(),
+        player(Vec3::ZERO),
+        zone("Zone", 0.0, &[crate_prefab, ("prefab_at", "\"Shelf\""), ("delay", "1.0")]),
+        // Without a place: on the floor under the zone, not in the air at its middle.
+        zone("Lamp Zone", 0.0, &[("prefab", "\"Lights/Standby Lamp.prefab.ron\"")]),
+        // Far from the player: never walked into.
+        zone("Far Zone", 20.0, &[crate_prefab]),
+        shelf,
+    ];
+    let mut app = app(&objects);
+    let crates = |app: &mut App| -> Vec<Vec3> {
+        let mut query = app.world_mut().query::<(&Name, &Transform)>();
+        query.iter(app.world()).filter(|(name, _)| name.as_str() == "Crate").map(|(_, at)| at.translation).collect()
+    };
+    // 0.3 s gone already (`app`).
+    run(&mut app, 0.3);
+    assert!(crates(&mut app).is_empty(), "waits for the delay");
+    run(&mut app, 0.6);
+    let made = crates(&mut app);
+    assert_eq!(made.len(), 1, "{made:?}");
+    // On the shelf's place, the crate's own height above it (it may have begun to settle).
+    assert!(made[0].xz().abs_diff_eq(Vec2::new(3.0, -2.0), 0.05), "{}", made[0]);
+    let lamp = {
+        let mut query = app.world_mut().query::<(&Name, &Transform)>();
+        query.iter(app.world()).find(|(name, _)| name.as_str() == "Standby Lamp").map(|(_, at)| at.translation)
+    };
+    // 2.2 m above the floor in the prefab; the zone's middle is 1 m up.
+    assert!(lamp.is_some_and(|at| at.abs_diff_eq(Vec3::new(0.0, 2.2, 0.0), 0.01)), "{lamp:?}");
+    stop(&mut app);
+    assert!(crates(&mut app).is_empty(), "gone on Stop");
+}
+
+#[test]
 fn apartment_doors_and_things_have_tags() {
     let level = Level::load(&level_path("Apartment")).unwrap();
     let tagged = |tag: &str| -> Vec<String> {
@@ -1513,11 +1555,26 @@ fn cpp_spawns_objects_and_plays_sounds_with_settings() {
     use ps2_engine::sound::{Attenuation, FalloffCurve, SoundPlace, SoundShape, SoundSource, Voice};
     let mut app = test_app_with(60.0, GamePlugin);
     app.add_cpp_game(spawn_probe_test_classes);
-    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("SpawnProbe", &[]));
+    // The prefab as Details sets it: a path in the Apartment's assets/.
+    let fields = [("prefab", "\"Lights/Standby Lamp.prefab.ron\"")];
+    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("SpawnProbe", &fields));
     let probe = spawn_object(app.world_mut(), &probe);
     app.update();
     let tags = |app: &App, e: Entity| app.world().get::<ps2_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
-    assert_eq!(tags(&app, probe), ["Spawned", "Refused", "Plain", "Played", "Silent"]);
+    assert_eq!(tags(&app, probe), ["Spawned", "Refused", "Plain", "NoPrefab", "Played", "Silent"]);
+
+    // The prefab's two objects, its middle at (4, 0, -2) turned a quarter left.
+    let from_prefab: Vec<(Entity, String, Vec3)> = app
+        .world_mut()
+        .query::<(Entity, &Name, &ps2_engine::level::Tags, &Transform)>()
+        .iter(app.world())
+        .filter(|(_, _, tags, _)| tags.0.iter().any(|t| t == "FromPrefab"))
+        .map(|(e, name, _, at)| (e, name.to_string(), at.translation))
+        .collect();
+    assert_eq!(from_prefab.len(), 2, "{from_prefab:?}");
+    let place = |name: &str| from_prefab.iter().find(|(_, n, _)| n == name).unwrap_or_else(|| panic!("{name}: {from_prefab:?}")).2;
+    assert!(place("Standby Lamp").abs_diff_eq(Vec3::new(4.0, 2.2, -2.0), 1e-4), "{}", place("Standby Lamp"));
+    assert!(place("Standby Light").abs_diff_eq(Vec3::new(4.0, 2.2, -1.81), 1e-4), "turned with it: {}", place("Standby Light"));
 
     // The voices, with the settings as given in C++.
     let mut voices: Vec<(SoundSource, SoundPlace)> =
@@ -1558,6 +1615,7 @@ fn cpp_spawns_objects_and_plays_sounds_with_settings() {
     assert_eq!(app.world().get::<Transform>(made).unwrap().translation, Vec3::new(1.0, 2.0, 3.0));
     stop(&mut app);
     assert!(app.world().get_entity(made).is_err(), "what play made goes with Stop");
+    assert!(from_prefab.iter().all(|(e, ..)| app.world().get_entity(*e).is_err()), "the prefab's objects too");
 }
 
 #[test]

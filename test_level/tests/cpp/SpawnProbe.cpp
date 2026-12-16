@@ -6,6 +6,9 @@
 //   its tag; the child tags itself "Child" and its label as it begins;
 // - "Refused" if a class there's none of gives nothing, "Plain" if an object
 //   without a class is made;
+// - spawns the prefab `prefab` (a field, as chosen in Details) at (4, 0, -2)
+//   turned a quarter to the left, tagging what it made "FromPrefab", and
+//   "NoPrefab" if a file that isn't there makes nothing;
 // - plays three sounds: SoundSource::once everywhere, one with every setting
 //   changed at Made, SoundSource::ambient without attenuation on itself; tags
 //   "Played" if each gives a voice, "Silent" if an empty sound gives none.
@@ -16,10 +19,12 @@ public:
     static constexpr bool ticks = false;
     bool child = false;
     std::string label;
+    std::string prefab;
 
     static void fields(ps2::Fields<SpawnProbe>& f) {
         f.add("child", &SpawnProbe::child);
         f.add("label", &SpawnProbe::label);
+        f.add("prefab", &SpawnProbe::prefab).asset(ps2::AssetKind::Prefab);
     }
 
     void on_begin() override {
@@ -40,6 +45,12 @@ public:
         }
         if (!world.spawn(ps2::LevelObjectData("Bad").with_actor(ps2::ActorData("NoSuchClass")))) tags.add(self, "Refused");
         if (world.spawn(ps2::LevelObjectData("Plain"))) tags.add(self, "Plain");
+
+        ps2::Transform there;
+        there.translation = ps2::Vec3(4.0f, 0.0f, -2.0f);
+        there.rotation = ps2::Quat::from_rotation_y(1.5707964f);
+        for (ps2::Entity made_by_prefab : world.spawn_prefab(prefab, there)) tags.add(made_by_prefab, "FromPrefab");
+        if (world.spawn_prefab("Prefabs/Not There.prefab.ron").empty()) tags.add(self, "NoPrefab");
 
         ps2::SoundSource custom;
         custom.sound = "Sounds/Doors/door_unlock.wav";

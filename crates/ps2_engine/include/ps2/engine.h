@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define PS2_API_VERSION 31
+#define PS2_API_VERSION 32
 
 /* An object in the level; 0 means none. */
 typedef uint64_t Ps2Entity;
@@ -221,7 +221,7 @@ enum {
 
 /* Ps2Field::asset: the kind of file of assets/ a text names, so Details shows an
    asset picker (Unreal: a TSoftObjectPtr<USoundBase> property). */
-enum { PS2_ASSET_NONE = 0, PS2_ASSET_SOUND = 1, PS2_ASSET_TEXTURE = 2, PS2_ASSET_VIDEO = 3, PS2_ASSET_MODEL = 4, PS2_ASSET_SHADER = 5 };
+enum { PS2_ASSET_NONE = 0, PS2_ASSET_SOUND = 1, PS2_ASSET_TEXTURE = 2, PS2_ASSET_VIDEO = 3, PS2_ASSET_MODEL = 4, PS2_ASSET_SHADER = 5, PS2_ASSET_PREFAB = 6 };
 
 /* Ps2Field::flags, together: clamp_min is set, clamp_max is set, hidden (not
    greyed out) while its edit condition isn't met. */
@@ -295,6 +295,11 @@ struct Ps2Api {
     /* Adds the object until play stops; its class's on_begin runs next frame.
        0 if its class isn't known. */
     Ps2Entity (*world_spawn)(void*, const Ps2LevelObjectData* data);
+    /* Adds the objects of the prefab file `path` (in assets/) with its middle
+       at `at` and puts them in `out`, if there are no more than `max`; returns
+       how many it made (0 if the file can't be read). With more than `max` it
+       makes none and returns how many there are, to ask again with more room. */
+    uint32_t (*world_spawn_prefab)(void*, const char* path, Ps2Transform at, Ps2Entity* out, uint32_t max);
 
     bool (*input_is_down)(void*, const char* key);
     bool (*input_just_pressed)(void*, const char* key);

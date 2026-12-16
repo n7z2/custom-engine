@@ -204,6 +204,60 @@ pub(crate) fn find_objects(world: &mut World, owner: Entity, data: &ActorData) -
     found
 }
 
+/// Objects made together (a prefab's) keep their links to each other, as
+/// Unity's `Instantiate` and Unreal's Blueprints do: a field of one naming
+/// another of `made` (of the class the field takes) is set to that one now,
+/// so [`find_objects`] leaves it as it is; other names are still looked up in
+/// the level when the actor is created.
+pub(crate) fn link_within(world: &mut World, made: &[Entity]) {
+    let together: Vec<(Entity, String, String)> = made
+        .iter()
+        .filter_map(|e| {
+            let name = world.get::<Name>(*e)?.as_str().to_owned();
+            let class = world.get::<ActorData>(*e).map_or(String::new(), |a| a.class.clone());
+            Some((*e, name, class))
+        })
+        .collect();
+    for &entity in made {
+        let Some(data) = world.get::<ActorData>(entity) else { continue };
+        let Some(objects) = world.resource::<ActorRegistry>().0.get(&data.class).map(|c| c.objects.clone()) else { continue };
+        let mut data = data.clone();
+        let mut changed = false;
+        for (field, wants) in &objects {
+            let link = |name: &str| -> Option<Value> {
+                let found = look_up(&together, name, wants).0?;
+                let mut map = Map::new();
+                map.insert(Value::String(OBJECT.into()), Value::String(name.into()));
+                map.insert(Value::String(ENTITY.into()), Value::Number(Number::Integer(found.to_bits() as i64)));
+                Some(Value::Map(map))
+            };
+            let Some(value) = data.fields.get_mut(field) else { continue };
+            match value {
+                Value::String(name) => {
+                    if let Some(linked) = link(name) {
+                        *value = linked;
+                        changed = true;
+                    }
+                }
+                Value::Seq(items) => {
+                    for item in items.iter_mut() {
+                        if let Value::String(name) = item {
+                            if let Some(linked) = link(name) {
+                                *item = linked;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if changed {
+            world.entity_mut(entity).insert(data);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

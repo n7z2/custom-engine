@@ -833,6 +833,21 @@ impl WorldGroup<'_, '_> {
         Some(entity)
     }
 
+    /// Adds the objects of a prefab file (`path` in `assets/`, chosen in
+    /// Details with a field of [`AssetKind::Prefab`](super::AssetKind::Prefab))
+    /// until play stops, its middle at `at`: each moved, turned and scaled with
+    /// it. Gives them in the prefab's order, its first (main) one first; their
+    /// classes' `on_begin` run next frame, with fields naming another of them
+    /// set to that one (not another copy's). Nothing (and a warning) if the
+    /// file can't be read; an object naming a class there's none of is left
+    /// out (and a warning), so if that's the first one, the first given is the
+    /// next. Unreal: `UWorld::SpawnActor` with a Blueprint class; Unity:
+    /// `Object.Instantiate(prefab, position, rotation)`.
+    pub fn spawn_prefab(self, path: &str, at: Transform) -> Vec<Entity> {
+        let objects = prefab_objects(self.ctx, path, at).unwrap_or_default();
+        spawn_all(self.ctx, &objects)
+    }
+
     /// Removes an object until play stops; its class's `on_end` runs. Unreal:
     /// `AActor::Destroy`.
     pub fn despawn(self, entity: Entity) {
@@ -879,6 +894,27 @@ impl WorldGroup<'_, '_> {
         found.sort();
         found.into_iter().map(|(_, e)| e).collect()
     }
+}
+
+/// What `world.spawn_prefab(path, at)` would add, read from the file; none
+/// (and a warning in the actor's log) if it can't be read.
+pub(super) fn prefab_objects(ctx: &mut ActorContext, path: &str, at: Transform) -> Option<Vec<LevelObjectData>> {
+    match crate::prefab::Prefab::load(&crate::asset_root().join(path)) {
+        Ok(prefab) => Some(prefab.objects_at(at)),
+        Err(e) => {
+            ctx.log().warning(&format!("world.spawn_prefab: {e}"));
+            None
+        }
+    }
+}
+
+/// Spawns each object as `world.spawn` does, leaving out those it can't make;
+/// fields of one naming another of them link to that one, not to an object of
+/// the same name elsewhere (another copy of the prefab).
+pub(super) fn spawn_all(ctx: &mut ActorContext, objects: &[LevelObjectData]) -> Vec<Entity> {
+    let made: Vec<Entity> = objects.iter().filter_map(|object| ctx.world().spawn(object)).collect();
+    super::object_ref::link_within(ctx.ecs, &made);
+    made
 }
 
 impl TagsGroup<'_, '_> {

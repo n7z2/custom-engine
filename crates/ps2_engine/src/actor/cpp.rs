@@ -18,7 +18,7 @@ use bevy::{ecs::entity_disabling::Disabled, prelude::*};
 use ron::{value::Number, Value};
 
 use super::{
-    end_actor_with, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, Begun, Call,
+    end_actor_with, group, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, Begun, Call,
     Driver, FieldInfo, LogLevel, PlaySet, StopSet, TimerHandle, Unit,
 };
 use crate::{
@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// Raised when [`Ps2Api`] changes; `engine.h` has the same number.
-pub const PS2_API_VERSION: u32 = 31;
+pub const PS2_API_VERSION: u32 = 32;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -599,6 +599,11 @@ pub struct Ps2Api {
     pub world_all_with_tag: extern "C" fn(Ctx, Text, *mut u64, u32) -> u32,
     /// Adds an object to the level until play stops; 0 if its class isn't known.
     pub world_spawn: extern "C" fn(Ctx, *const Ps2LevelObjectData) -> u64,
+    /// Adds a prefab's objects (path in `assets/`, its middle at the
+    /// transform) and puts them in `out`, if there are no more than `max`;
+    /// gives how many it made. With more than `max` it makes none and gives how
+    /// many there are, so C++ can ask again with more room.
+    pub world_spawn_prefab: extern "C" fn(Ctx, Text, Ps2Transform, *mut u64, u32) -> u32,
     pub input_is_down: extern "C" fn(Ctx, Text) -> bool,
     pub input_just_pressed: extern "C" fn(Ctx, Text) -> bool,
     /// [`InputMode::index`]; another number is left alone.
@@ -931,6 +936,15 @@ extern "C" fn api_world_spawn(ctx: Ctx, data: *const Ps2LevelObjectData) -> u64 
     with(ctx, |ctx| {
         let data = data.data(ctx);
         bits(ctx.world().spawn(&data))
+    })
+}
+extern "C" fn api_world_spawn_prefab(ctx: Ctx, path: Text, at: Ps2Transform, out: *mut u64, max: u32) -> u32 {
+    with(ctx, |ctx| {
+        let Some(objects) = group::prefab_objects(ctx, text(path), at.into()) else { return 0 };
+        if objects.len() > max as usize {
+            return objects.len() as u32;
+        }
+        put_entities(&group::spawn_all(ctx, &objects), out, max)
     })
 }
 
@@ -1574,6 +1588,7 @@ static API: Ps2Api = Ps2Api {
     world_despawn: api_world_despawn,
     world_all_with_tag: api_world_all_with_tag,
     world_spawn: api_world_spawn,
+    world_spawn_prefab: api_world_spawn_prefab,
     input_is_down: api_input_is_down,
     input_just_pressed: api_input_just_pressed,
     input_set_mode: api_input_set_mode,
@@ -2540,6 +2555,40 @@ mod tests {
         let ctx = &mut actx as *mut ActorContext as Ctx;
         (API.log_write)(ctx, 1, c"a warning with the actor's name".as_ptr());
         assert_eq!((API.self_entity)(ctx), me.to_bits());
+    }
+
+    #[test]
+    fn a_prefab_from_cpp_is_made_only_with_room_for_all_of_it() {
+        let mut app = test_app(60.0);
+        let me = spawn_object(app.world_mut(), &LevelObjectData::new("me", Transform::IDENTITY, ObjectKind::Empty));
+        let folder = std::env::temp_dir().join(format!("ps2_cpp_prefab_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Pair.prefab.ron");
+        let pair = ["a", "b"].map(|name| LevelObjectData::new(name, Transform::IDENTITY, ObjectKind::Empty));
+        crate::prefab::Prefab::new(pair.to_vec()).save(&file).unwrap();
+        let path = CString::new(file.to_str().unwrap()).unwrap();
+        let at = Ps2Transform::from(Transform::IDENTITY);
+        let count = |app: &mut App| app.world_mut().query::<&super::super::SpawnedInPlay>().iter(app.world()).count();
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+
+        // Too little room: nothing made, how many there are given back.
+        assert_eq!((API.world_spawn_prefab)(ctx, path.as_ptr(), at, std::ptr::null_mut(), 0), 2);
+        let mut out = [7u64; 2];
+        assert_eq!((API.world_spawn_prefab)(ctx, path.as_ptr(), at, out.as_mut_ptr(), 1), 2);
+        assert_eq!(out, [7, 7], "untouched");
+        assert_eq!(count(&mut app), 0, "nothing made");
+
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert_eq!((API.world_spawn_prefab)(ctx, path.as_ptr(), at, out.as_mut_ptr(), 2), 2);
+        let missing = CString::new("No/Such.prefab.ron").unwrap();
+        assert_eq!((API.world_spawn_prefab)(ctx, missing.as_ptr(), at, out.as_mut_ptr(), 2), 0);
+        assert_eq!((API.world_spawn_prefab)(ctx, std::ptr::null(), at, out.as_mut_ptr(), 2), 0, "no path: nothing");
+        let names: Vec<_> = out.iter().map(|b| app.world().get::<Name>(Entity::from_bits(*b)).unwrap().as_str().to_owned()).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(count(&mut app), 2, "made once");
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

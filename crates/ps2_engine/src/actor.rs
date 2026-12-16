@@ -892,6 +892,39 @@ mod tests {
     }
 
     #[test]
+    fn prefabs_spawn_where_they_are_put_and_go_on_stop() {
+        let mut app = app();
+        let me = spawn_object(app.world_mut(), &probe("me", &[]));
+        let folder = std::env::temp_dir().join(format!("ps2_spawn_prefab_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Pair.prefab.ron");
+        let mut second = probe("second", &[]);
+        second.transform.translation = [1.0, 2.0, 0.0];
+        let unknown = LevelObjectData::new("bad", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("NoSuchClass"));
+        crate::prefab::Prefab::new(vec![probe("first", &[]), second, unknown]).save(&file).unwrap();
+
+        // A path in assets/ in a game; any path works the same.
+        let at = Transform::from_xyz(5.0, 0.0, 5.0).with_rotation(Quat::from_rotation_y(std::f32::consts::PI));
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: me };
+        let made = ctx.world().spawn_prefab(file.to_str().unwrap(), at);
+        assert_eq!(made.len(), 2, "the one naming a class there's none of is left out");
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: me };
+        assert!(ctx.world().spawn_prefab("No/Such.prefab.ron", at).is_empty());
+        let place = |app: &App, e: Entity| app.world().get::<Transform>(e).unwrap().translation;
+        assert_eq!(place(&app, made[0]), Vec3::new(5.0, 0.0, 5.0));
+        assert!(place(&app, made[1]).abs_diff_eq(Vec3::new(4.0, 2.0, 5.0), 1e-5), "turned with it: {}", place(&app, made[1]));
+        assert_eq!(app.world().get::<Name>(made[1]).unwrap().as_str(), "second");
+
+        // Their classes begin next frame; everything made goes on Stop.
+        run(&mut app, 0.1);
+        let log = app.world().resource::<Log>().0.clone();
+        assert!(log.iter().any(|l| l.starts_with("begin first")) && log.iter().any(|l| l.starts_with("begin second")), "{log:?}");
+        stop(&mut app);
+        assert!(made.iter().all(|e| app.world().get_entity(*e).is_err()));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn stop_undoes_destroying_and_spawning() {
         let mut app = app();
         let a = probe("a", &[("destroys", Value::String("b".into()))]);
@@ -1104,6 +1137,40 @@ mod tests {
         assert_eq!(tv.object_names_mut(registry).len(), 8);
     }
 
+    #[test]
+    fn a_spawned_prefabs_objects_name_each_other_not_another_copy() {
+        let mut app = app();
+        app.add_actor::<Pointer>();
+        let mut actor = ActorData::new("Pointer");
+        // Names of others in the prefab, and one of the level's.
+        for (field, value) in [("target", r#""Lamp""#), ("others", r#"["Lamp", "Outside"]"#), ("probes", r#"["Partner"]"#)] {
+            actor.set(field, value).unwrap();
+        }
+        let folder = std::env::temp_dir().join(format!("ps2_prefab_links_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("Linked.prefab.ron");
+        let pointer = LevelObjectData::new("pointer", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor);
+        let lamp = LevelObjectData::new("Lamp", Transform::IDENTITY, ObjectKind::Empty);
+        crate::prefab::Prefab::new(vec![pointer, lamp, probe("Partner", &[])]).save(&file).unwrap();
+        let me = spawn_object(app.world_mut(), &probe("me", &[]));
+        let outside = spawn_object(app.world_mut(), &LevelObjectData::new("Outside", Transform::IDENTITY, ObjectKind::Empty));
+
+        let mut copies = Vec::new();
+        for x in [0.0, 5.0] {
+            let mut ctx = ActorContext { ecs: app.world_mut(), entity: me };
+            copies.push(ctx.world().spawn_prefab(file.to_str().unwrap(), Transform::from_xyz(x, 0.0, 0.0)));
+        }
+        run(&mut app, 0.1);
+        for made in &copies {
+            let pointer = app.world().get::<Pointer>(made[0]).expect("begun");
+            assert_eq!(pointer.target.get(), Some(made[1]), "its own copy's lamp");
+            let others: Vec<_> = pointer.others.iter().map(ObjectRef::get).collect();
+            assert_eq!(others, [Some(made[1]), Some(outside)], "a name not in the prefab is the level's");
+            assert_eq!(pointer.probes[0].get(), Some(made[2]));
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// A class that says more about its fields (Unreal's `UPROPERTY` meta).
     #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
     #[serde(default)]
@@ -1194,7 +1261,7 @@ mod tests {
         assert!(class.can_edit("on", &lamp) && class.can_edit("anything", &lamp));
         assert_eq!(Unit::Metres.symbol(), "m");
         assert_eq!((Unit::from_c(1), Unit::from_c(9), Unit::from_c(0), Unit::from_c(10)), (Some(Unit::Metres), Some(Unit::Pixels), None, None));
-        assert_eq!((AssetKind::from_c(1), AssetKind::from_c(4), AssetKind::from_c(5), AssetKind::from_c(6)), (Some(AssetKind::Sound), Some(AssetKind::Model), Some(AssetKind::Shader), None));
+        assert_eq!((AssetKind::from_c(1), AssetKind::from_c(4), AssetKind::from_c(5), AssetKind::from_c(6), AssetKind::from_c(7)), (Some(AssetKind::Sound), Some(AssetKind::Model), Some(AssetKind::Shader), Some(AssetKind::Prefab), None));
     }
 
     #[test]

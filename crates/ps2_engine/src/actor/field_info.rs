@@ -88,11 +88,15 @@ pub enum AssetKind {
     /// A screen effect's shader (`.wgsl`), for `screen.add_effect`. Unreal: a
     /// `TSoftObjectPtr<UMaterialInterface>` used as a post-process material.
     Shader,
+    /// A prefab (`.prefab.ron`), for `world.spawn_prefab`. Unreal: a
+    /// `TSubclassOf<AActor>` (a Blueprint class) to spawn; Unity: a prefab field.
+    Prefab,
 }
 
 impl AssetKind {
     /// Every kind, in the order of their C numbers (`PS2_ASSET_SOUND` is 1).
-    pub const ALL: [AssetKind; 5] = [AssetKind::Sound, AssetKind::Texture, AssetKind::Video, AssetKind::Model, AssetKind::Shader];
+    pub const ALL: [AssetKind; 6] =
+        [AssetKind::Sound, AssetKind::Texture, AssetKind::Video, AssetKind::Model, AssetKind::Shader, AssetKind::Prefab];
 
     pub(crate) fn from_c(number: u32) -> Option<AssetKind> {
         Self::ALL.get((number as usize).checked_sub(1)?).copied()

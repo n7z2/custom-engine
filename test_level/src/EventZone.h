@@ -2,7 +2,8 @@
 #include <ps2/actor.hpp>
 
 /// Sends an event to another object when the player walks into its collision
-/// volume: slam a door, wake a monster. Attach it to an Empty and give that a
+/// volume: slam a door, wake a monster; or adds a prefab: a thing that falls,
+/// a figure standing at the end of the hall. Attach it to an Empty and give that a
 /// volume in Properties (Collision Volume: a Box, Triggered By: Only Characters).
 class EventZone : public ps2::Actor {
 public:
@@ -14,6 +15,11 @@ public:
     std::string tag;
     /// What to tell it, e.g. "close" for a Door.
     std::string event = "open";
+    /// A prefab to add then, e.g. something that falls from a shelf.
+    std::string prefab;
+    /// Where the prefab goes, turned as it is (an Empty placed for it); none
+    /// puts it on the floor under the zone, turned as the zone is.
+    ps2::Entity prefab_at;
     /// How long to wait first.
     float delay = 0.0f;
     /// Only the first time the player walks in.
@@ -23,6 +29,8 @@ public:
         f.add("target", &EventZone::target);
         f.add("tag", &EventZone::tag);
         f.add("event", &EventZone::event);
+        f.add("prefab", &EventZone::prefab).asset(ps2::AssetKind::Prefab);
+        f.add("prefab_at", &EventZone::prefab_at);
         f.add("delay", &EventZone::delay).units(ps2::Unit::Seconds).clamp_min(0);
         f.add("once", &EventZone::once);
     }
@@ -30,8 +38,8 @@ public:
     void on_overlap_begin(ps2::Entity other) override;
 
 private:
-    /// Tells the target and the tagged objects, `delay` seconds after the player
-    /// walked in.
+    /// Tells the target and the tagged objects and adds the prefab, `delay`
+    /// seconds after the player walked in.
     void fire();
 
     bool done = false;

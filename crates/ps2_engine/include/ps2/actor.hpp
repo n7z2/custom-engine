@@ -1159,6 +1159,25 @@ public:
         }
         return Entity(api().world_spawn(ctx(), &d));
     }
+    /// Adds the objects of a prefab file (`path` in assets/, chosen in
+    /// Details with a field of AssetKind::Prefab) until play stops, its middle
+    /// at `at`: each moved, turned and scaled with it. Gives them in the
+    /// prefab's order, its first (main) one first; their classes' on_begin run
+    /// next frame, with fields naming another of them set to that one (not
+    /// another copy's). None if the file can't be read; an object naming a
+    /// class there's none of is left out (if it's the first, the next is
+    /// first). Unreal: UWorld::SpawnActor with a Blueprint
+    /// class; Unity: Instantiate.
+    std::vector<Entity> spawn_prefab(const std::string& path, const ps2::Transform& at = {}) {
+        std::vector<Ps2Entity> made(16);
+        uint32_t count = 0;
+        // With more objects than room, nothing is made: ask again with room for all.
+        while ((count = api().world_spawn_prefab(ctx(), path.c_str(), detail::c(at), made.data(),
+                                                 static_cast<uint32_t>(made.size()))) > made.size()) {
+            made.resize(count);
+        }
+        return std::vector<Entity>(made.begin(), made.begin() + count);
+    }
     /// Removes an object until play stops. Unreal: Destroy.
     void despawn(Entity what) { api().world_despawn(ctx(), what.bits()); }
     /// The first object in the Outliner with `tag` (or one under it).
@@ -1712,6 +1731,8 @@ enum class AssetKind : uint32_t {
     Model = PS2_ASSET_MODEL,
     /// A screen effect's shader (.wgsl), for screen.add_effect.
     Shader = PS2_ASSET_SHADER,
+    /// A prefab (.prefab.ron), for world.spawn_prefab. Unreal: a TSubclassOf<AActor>.
+    Prefab = PS2_ASSET_PREFAB,
 };
 
 /// The /// comment above a field in a game's header, as ps2_header_tool reads

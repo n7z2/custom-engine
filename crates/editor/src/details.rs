@@ -47,6 +47,8 @@ struct Files<'w> {
     models: Vec<String>,
     /// Screen effects' shaders (`.wgsl`), for Post Process Materials.
     shaders: Vec<String>,
+    /// Prefabs (`.prefab.ron`), for class fields that name one.
+    prefabs: Vec<String>,
     /// The shaders' settings, as read when they're loaded (by the engine, for
     /// the cameras that have them).
     effects: Option<&'w EffectShaders>,
@@ -80,6 +82,7 @@ impl Files<'_> {
             ContentKind::Video => &self.videos,
             ContentKind::Model => &self.models,
             ContentKind::Shader => &self.shaders,
+            ContentKind::Prefab => &self.prefabs,
             _ => &self.sounds,
         }
     }
@@ -106,6 +109,7 @@ impl Files<'_> {
             AssetKind::Video => ContentKind::Video,
             AssetKind::Model => ContentKind::Model,
             AssetKind::Shader => ContentKind::Shader,
+            AssetKind::Prefab => ContentKind::Prefab,
         };
         let choice = Choice { kind, none: "None", files: self.of_kind(kind), required: false };
         asset_picker_text(ui, &format!("{} {id}", kind.label().to_lowercase()), path, choice, &self.library, commands)
@@ -166,6 +170,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         videos: content.files_of(ContentKind::Video),
         models: content.files_of(ContentKind::Model),
         shaders: content.files_of(ContentKind::Shader),
+        prefabs: content.files_of(ContentKind::Prefab),
         ..default()
     };
     let in_browser = content.selected().map(str::to_owned);

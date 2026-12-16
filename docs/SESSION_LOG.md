@@ -5,6 +5,63 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 99, prefabs from code (item 26 part 1 of 4)
+
+**Done** (engine, C API, `actor.hpp`, editor picker, test level)
+- Item 26 (numbered 24 when this session began; the ps2 to nos rename came
+  in before it) split into parts in [GAME_CODE.md](roadmap/GAME_CODE.md) 3: 1
+  prefabs from code, 2 sequences (on the timers there are), 3 forces (props
+  already have avian's `ExternalImpulse`), 4 hit callbacks (from the collisions
+  hit sounds already hear).
+- `world.spawn_prefab(path, at)`: a prefab file's objects added until Stop,
+  its middle at `at`, each moved, turned and scaled with it, given back in the
+  prefab's order (main one first); none and a warning for a file that can't be
+  read, an object of a class there's none of left out (if it's the first, the
+  next is first; said in the `///` comments) (Unreal `SpawnActor` with a
+  Blueprint class, Unity `Instantiate`). After the review, the objects of one
+  spawn keep their links to each other: a class field naming another object
+  of the same spawn is set to that one (`object_ref::link_within`), not to an
+  object of that name in another copy; other names still go to the level's,
+  as Unity's `Instantiate` and Unreal's Blueprints keep links inside the copy.
+  `Prefab::objects_at(at)` does the placing. C `world_spawn_prefab` (makes nothing when there are more objects
+  than room and says how many, so C++ asks again; never spawns twice),
+  `PS2_API_VERSION` 32. `AssetKind::Prefab` (`PS2_ASSET_PREFAB`): a class field
+  picks a prefab in Properties (`.prefab.ron` files, "Search prefabs").
+- The Apartment's `EventZone` has `prefab` and `prefab_at` (an Empty where it
+  goes; none: after the review, on the floor under the zone, found with a ray
+  down from its middle leaving out the player, as the zone's place is its
+  volume's middle); none set in the level, so it plays the same.
+- Tests: `objects_go_where_the_prefab_is_put`,
+  `prefabs_spawn_where_they_are_put_and_go_on_stop`,
+  `a_spawned_prefabs_objects_name_each_other_not_another_copy` (two copies,
+  each pointer at its own partner, a level name still the level's) (Rust);
+  `a_prefab_from_cpp_is_made_only_with_room_for_all_of_it` (the C function:
+  too little room makes nothing and gives the count, `out` untouched; enough
+  fills it; a missing file or no path gives 0);
+  `SpawnProbe.cpp` spawns "Lights/Standby Lamp" turned a quarter and a missing
+  file (`cpp_spawns_objects_and_plays_sounds_with_settings`);
+  `zone_adds_its_prefab_where_it_is_told` (EventZone, after its delay, at an
+  Empty or on the floor under the zone, gone on Stop).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 266 + 2
+  (own_look) + 6 (own_names), ps2_engine 221, cpp_parity 2, manual 14,
+  test_level classes 62, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye**: Properties of "Zone: wake stalker" shows Prefab as an
+asset picker, and its list opens with the game's 36 prefabs and "Search
+prefabs" (`screenshots/prefab_field.png`, `prefab_picker.png`).
+
+**Unverified**: choosing a prefab with the mouse and playing it in the
+Apartment (no zone sets one yet); a spawned prefab's objects keep the
+prefab's names, so `world.find` finds the first of several copies; the C++
+wrapper's own retry past 16 objects is run by no test (the C function's side
+is); while playing, a spawned object's object fields linked within its prefab
+may show as None in Properties (they're stored resolved on the component; to
+revisit with item 28's keeping changes made while playing).
+
+**Next**: item 24 (the rename) and 25 come first in the roadmap now; then
+item 26 part 2, sequences.
+
 ## 2026-12-15: Session 98, C++ 2: `world.spawn` and `sound.play_with` in C++ (item 23 done)
 
 **Done** (engine C API, `actor.hpp`, test level)

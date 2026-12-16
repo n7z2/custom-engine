@@ -24,8 +24,9 @@ does, notes) are written by the game from these, never added to the engine.
       `tag_of(e, i)` to list them) (now `tags.has`, `tags.all`, `tags.count` / `at`,
       `world.first_with_tag`, `world.all_with_tag`: 10). *Wanted for choosing what
       E does by the tag of what the player looks at (see 3)*
-- [ ] `spawn_prefab("Characters/Rat", at)`, like `Instantiate` / `SpawnActor`,
-      with the prefab chosen in Details, not written in code
+- [x] `spawn_prefab("Characters/Rat", at)`, like `Instantiate` / `SpawnActor`,
+      with the prefab chosen in Details, not written in code (now
+      `world.spawn_prefab(path, at)` and `AssetKind::Prefab`: item 26 part 1)
 - [x] `set_solid(e, bool)`; `add_tag`, `remove_tag` while playing (now
       `physics.set_collision_enabled`, `tags.add`, `tags.remove`: 10)
 - [ ] `destroy_after(e, seconds)`, `set_visible(e, bool)`
@@ -90,6 +91,27 @@ does, notes) are written by the game from these, never added to the engine.
       `physics.overlapping()`) use them
 - [ ] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`)
 - [ ] Callbacks for solid things: `on_hit(other, speed)` (`OnCollisionEnter`, `OnHit`)
+- [ ] Roadmap item 26 in parts (prefabs, sequences, forces, hits; each in Rust,
+      the C API and C++ with a test across the border):
+      - [x] Part 1, prefabs from code: `world.spawn_prefab(path, at)` (Unreal
+        `UWorld::SpawnActor` with a Blueprint class, Unity `Instantiate`), the
+        prefab's objects moved, turned and scaled with `at`, given back first
+        (main) one first, gone on Stop; a class field of `AssetKind::Prefab`
+        picks the file in Details. C `world_spawn_prefab`, `PS2_ASSET_PREFAB`,
+        `PS2_API_VERSION` 32. The Apartment's `EventZone` can add a prefab
+        (`prefab`, `prefab_at`), none set in the level yet
+      - [ ] Part 2, sequences: `ctx.wait(1.0).then("lights_off")` above, built on
+        the timers there are (`timers.after` / `every` / `cancel`), like Unreal's
+        latent `Delay` and Unity's coroutines, kept simple
+      - [ ] Part 3, forces: `physics.add_force`, `add_impulse`, `add_torque`,
+        `set_velocity` / `velocity` on objects with Simulate Physics
+        (`UPrimitiveComponent::AddForce` / `AddImpulse` / `AddTorqueInRadians` /
+        `SetPhysicsLinearVelocity`), on avian's `ExternalForce` /
+        `ExternalImpulse` that props have already
+      - [ ] Part 4, hit callbacks: `on_hit(other, point, normal, impulse)` for
+        solid things touching (`UPrimitiveComponent::OnComponentHit`,
+        `AActor::NotifyHit`, Unity `OnCollisionEnter`), from the collisions
+        `physics.rs` already hears for hit sounds
 ## 4. Input
 - [x] `key_pressed(key)`, `key_just_pressed(key)`
 - [x] Actions instead of keys (Next up 18 part 1): input actions bound to keys and

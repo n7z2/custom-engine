@@ -22,4 +22,18 @@ void EventZone::fire() {
             log.warning("there is no object tagged \"" + tag + "\"");
         }
     }
+    if (!prefab.empty()) {
+        std::optional<ps2::Transform> at = transform.get_of(prefab_at ? prefab_at : self);
+        if (at) {
+            at->scale = ps2::Vec3::one();
+            if (!prefab_at) {
+                // The zone's place is the middle of its volume: down to the floor under it.
+                ps2::Vec3 below = at->translation - ps2::Vec3::unit_y() * 20.0f;
+                if (std::optional<ps2::Hit> floor = physics.cast_ray(at->translation, below, {world.player_pawn()})) {
+                    at->translation = floor->point;
+                }
+            }
+            world.spawn_prefab(prefab, *at);
+        }
+    }
 }
