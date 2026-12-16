@@ -643,7 +643,7 @@ mod tests {
         use egui::PointerButton::{Primary, Secondary};
         let (ctx, mut v) = context();
         let first = (0..2).map(|_| frame(&ctx, &mut v, vec![], "")).last().unwrap();
-        let menu = click(&ctx, &mut v, at(&first, "Physics"), Secondary, "");
+        let menu = click(&ctx, &mut v, at(&first, "PHYSICS"), Secondary, "");
         assert!(shown(&menu, "Copy All") && shown(&menu, "Paste All"), "{:?}", menu.texts);
         assert!(!shown(&menu, "Reset to Default"), "the section's own menu, not a row's");
         let copied = click(&ctx, &mut v, at(&menu, "Copy All"), Primary, "");
@@ -652,11 +652,11 @@ mod tests {
 
         // Into another object's: by name, the greyed-out row left alone.
         v = Values { mass: 9.0, place: [3.0; 3], name: "Box".to_owned() };
-        let menu = click(&ctx, &mut v, at(&first, "Physics"), Secondary, "");
+        let menu = click(&ctx, &mut v, at(&first, "PHYSICS"), Secondary, "");
         let pasted = click(&ctx, &mut v, at(&menu, "Paste All"), Primary, "Location=(7.0,7.0,7.0)\nName=Lid\nMass=2.0");
         assert_eq!((v.mass, v.place, v.name.as_str(), pasted.failed), (2.0, [3.0; 3], "Lid", None));
         // Nothing that fits: a toast.
-        let menu = click(&ctx, &mut v, at(&first, "Physics"), Secondary, "");
+        let menu = click(&ctx, &mut v, at(&first, "PHYSICS"), Secondary, "");
         let refused = click(&ctx, &mut v, at(&menu, "Paste All"), Primary, "Colour=red");
         assert_eq!(refused.failed.as_deref(), Some("Can't paste \"Colour=red\" into Physics"));
         assert_eq!(v.mass, 2.0);

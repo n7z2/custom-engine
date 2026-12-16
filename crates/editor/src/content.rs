@@ -863,10 +863,14 @@ fn tile(
     let top = egui::Rect::from_min_size(rect.min, egui::vec2(size, size)).shrink(4.0);
     if kind.is_some() {
         painter.rect_filled(top, 4.0, theme::BG_THUMB);
-        let line = egui::Rect::from_min_max(top.left_bottom() - egui::vec2(0.0, 2.0), top.right_bottom());
-        painter.rect_filled(line, 1.0, color);
     }
     crate::thumbs::paint(painter, top, &picture, size * if kind.is_some() { 0.42 } else { 0.72 });
+    // What kind it is: its small icon in the picture's corner (a picture
+    // drawn as the kind's icon already says it).
+    if let Some(kind) = kind.filter(|_| !matches!(picture, Picture::Icon(..))) {
+        let at = top.right_bottom() - egui::vec2(4.0, 3.0);
+        painter.text(at, egui::Align2::RIGHT_BOTTOM, kind.icon(), egui::FontId::proportional(13.0), color);
+    }
     let font = egui::FontId::proportional(12.0);
     let galley = theme::fitted(ui, &name, font, theme::TEXT, size - 10.0, 2);
     let at = rect.left_top() + egui::vec2(6.0, size + 2.0);

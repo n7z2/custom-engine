@@ -15,7 +15,7 @@ The goal: short first-person horror games in the style of *Alternate Watch* and
 
 ## The test level
 
-![The editor with the test level open](docs/images/editor-2026-12b.png)
+![The editor with the test level open](docs/images/editor-2026-12c.png)
 
 The editor: Scene with the level's objects in folders, the level with the
 lights, sounds and the security camera shown as lines, Properties of the

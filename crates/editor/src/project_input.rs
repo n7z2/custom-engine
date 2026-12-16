@@ -270,7 +270,7 @@ pub fn input_page(ui: &mut egui::Ui, input: &mut ProjectInput, capture: &mut Key
     for (c, context) in input.contexts.iter_mut().enumerate() {
         let title = if context.name.trim().is_empty() { "(no name)" } else { context.name.as_str() };
         let title = egui::RichText::new(format!("{}  {title}", icons::KEYBOARD)).font(theme::bold(12.5));
-        egui::CollapsingHeader::new(title).id_salt(("project input context", c)).default_open(true).show(ui, |ui| {
+        egui::CollapsingHeader::new(title).id_salt(("project input context", c)).default_open(true).icon(theme::tree_arrow).show(ui, |ui| {
             if context_rows(ui, c, context) {
                 remove = Some(c);
             }

@@ -458,7 +458,8 @@ fn number<'a>(ui: &egui::Ui, value: &'a mut f32, speed: f64, range: std::ops::Ra
 /// Width of one box of a vector, the same in every row so they line up; boxes
 /// give way down to [`AXIS_BOX_LEAST`] in a narrow panel.
 pub(crate) const AXIS_BOX_WIDTH: f32 = 70.0;
-const AXIS_BOX_LEAST: f32 = 48.0;
+/// The least: room for "-180.0°" (its letter then left out).
+const AXIS_BOX_LEAST: f32 = 56.0;
 /// Between two boxes of a vector.
 const AXIS_GAP: f32 = 3.0;
 /// Room kept at a row's end for its reset arrow.
@@ -477,20 +478,22 @@ fn axis_box_width(left: f32, count: usize) -> f32 {
     ((left - RESET_ROOM - AXIS_GAP * (boxes - 1.0)) / boxes).clamp(AXIS_BOX_LEAST, AXIS_BOX_WIDTH)
 }
 
-/// X, Y and Z (and W) as Unreal's vector fields: a box each, its axis's colour on its
-/// left edge, the unit after the number (`" m"`, `"°"`, or none). As every number
-/// box, what's typed counts once Enter is pressed or the box is left, not at each
-/// key (Unreal's; Scale's padlock needs it, so "0.5" doesn't pass through "0").
+/// The letters of a vector's boxes, in order.
+const AXIS_LETTERS: [&str; 4] = ["X", "Y", "Z", "W"];
+
+/// X, Y and Z (and W) as Unreal's vector fields, in our look: a plain box each
+/// with its letter small and grey inside on the left (`theme::axis_box`), the
+/// unit after the number (`" m"`, `"°"`, or none). As every number box, what's
+/// typed counts once Enter is pressed or the box is left, not at each key
+/// (Unreal's; Scale's padlock needs it, so "0.5" doesn't pass through "0").
 pub(crate) fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>, unit: &'static str) {
     ui.spacing_mut().item_spacing.x = AXIS_GAP;
-    // Room for "-9.0 m/s" in a box.
-    ui.spacing_mut().button_padding.x = 4.0;
-    let height = ui.spacing().interact_size.y;
-    let width = axis_box_width(theme::width_left(ui), v.len());
-    for (value, colour) in v.iter_mut().zip(theme::AXIS) {
-        let field = ui.add_sized([width, height], number(ui, value, speed, range.clone(), unit).max_decimals(2));
-        let edge = egui::Rect::from_min_max(field.rect.left_top(), egui::pos2(field.rect.left() + 3.0, field.rect.bottom()));
-        ui.painter().rect_filled(edge, egui::CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, colour);
+    let size = egui::vec2(axis_box_width(theme::width_left(ui), v.len()), ui.spacing().interact_size.y);
+    let shown = |value: &f32| format!("{}{}", number_field::shown(f64::from(*value), 0..=2), number_field::shown_unit(ui, unit));
+    let widest = v.iter().map(shown).max_by_key(String::len).unwrap_or_default();
+    for (value, letter) in v.iter_mut().zip(AXIS_LETTERS) {
+        let field = number(ui, value, speed, range.clone(), unit).max_decimals(2);
+        theme::axis_box(ui, size, letter, &widest, field);
     }
 }
 
@@ -2522,40 +2525,62 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
     ui.end_row();
 }
 
+/// Level Settings' rows' names, all of them: the sections' grids share
+/// one names' column, the widest, so their values line up.
+const WORLD_ROWS: [&str; 10] =
+    ["Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "On", "Fog colour", "Fog start / end", "Colour levels", "Dither"];
+
+/// A grid of Level Settings, its names' column `names` wide.
+fn world_grid(ui: &mut egui::Ui, name: &str, names: f32, rows: impl FnOnce(&mut egui::Ui)) {
+    egui::Grid::new(name).num_columns(2).min_col_width(names).spacing([COLUMN_GAP, 5.0]).show(ui, rows);
+}
+
+/// Level Settings' rows in sections, as Properties'.
 fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment) {
-    egui::Grid::new("world_grid").num_columns(2).show(ui, |ui| {
-        color_row(ui, "Ambient", "world_ambient", &mut env.ambient_color);
-        world_row(ui, "Ambient intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.ambient_intensity, 0.0..=2.0, ""))));
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let widest = WORLD_ROWS.iter().map(|row| ui.painter().layout_no_wrap((*row).to_owned(), font.clone(), theme::TEXT).size().x);
+    let names = widest.fold(NAME_COLUMN, f32::max);
+    theme::section(ui, "Light", |ui| {
+        world_grid(ui, "world light", names, |ui| {
+            color_row(ui, "Ambient", "world_ambient", &mut env.ambient_color);
+            world_row(ui, "Ambient intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.ambient_intensity, 0.0..=2.0, ""))));
 
-        color_row(ui, "Sun", "world_sun", &mut env.sun_color);
-        world_row(ui, "Sun intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.sun_intensity, 0.0..=3.0, ""))));
-        let mut dir = env.sun_direction;
-        if vec3_row(ui, "Sun direction", &mut dir, 0.01) {
-            env.sun_direction = dir;
-        }
-
-        ui.label("Fog");
-        ui.checkbox(&mut env.fog_enabled, "enabled");
-        ui.end_row();
-        color_row(ui, "Fog colour", "world_fog", &mut env.fog_color);
-        world_row(ui, "Fog start / end", |ui| {
-            ui.horizontal(|ui| {
-                let any = f32::NEG_INFINITY..=f32::INFINITY;
-                ui.add(number(ui, &mut env.fog_start, 0.2, any.clone(), " m"));
-                ui.add(number(ui, &mut env.fog_end, 0.2, any, " m"));
+            color_row(ui, "Sun", "world_sun", &mut env.sun_color);
+            world_row(ui, "Sun intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.sun_intensity, 0.0..=3.0, ""))));
+            let mut dir = env.sun_direction;
+            if vec3_row(ui, "Sun direction", &mut dir, 0.01) {
+                env.sun_direction = dir;
+            }
+        });
+        ui.small("Sun and ambient light everything at once. For full control set both to 0 and place lights.");
+        ui.small("Changes affect baked meshes after a re-bake.");
+    });
+    theme::section(ui, "Fog", |ui| {
+        world_grid(ui, "world fog", names, |ui| {
+            ui.label("On");
+            ui.checkbox(&mut env.fog_enabled, "");
+            ui.end_row();
+            color_row(ui, "Fog colour", "world_fog", &mut env.fog_color);
+            world_row(ui, "Fog start / end", |ui| {
+                ui.horizontal(|ui| {
+                    let any = f32::NEG_INFINITY..=f32::INFINITY;
+                    ui.add(number(ui, &mut env.fog_start, 0.2, any.clone(), " m"));
+                    ui.add(number(ui, &mut env.fog_end, 0.2, any, " m"));
+                });
             });
         });
-
-        world_row(ui, "Colour levels", |ui| {
-            ui.add(number_field::slider(ui, &mut env.color_levels, 0.0..=255.0, ""))
-                .on_hover_text("31 = 16-bit RGB555 like the PS2 framebuffer, 0 = off");
-        });
-        ui.label("Dither");
-        ui.checkbox(&mut env.dither, "4x4 ordered");
-        ui.end_row();
     });
-    ui.small("Sun and ambient light everything at once. For full control set both to 0 and place lights.");
-    ui.small("Changes affect baked meshes after a re-bake.");
+    theme::section(ui, "Picture", |ui| {
+        world_grid(ui, "world picture", names, |ui| {
+            world_row(ui, "Colour levels", |ui| {
+                ui.add(number_field::slider(ui, &mut env.color_levels, 0.0..=255.0, ""))
+                    .on_hover_text("31 = 16-bit RGB555 like the PS2 framebuffer, 0 = off");
+            });
+            ui.label("Dither");
+            ui.checkbox(&mut env.dither, "4x4 ordered");
+            ui.end_row();
+        });
+    });
 }
 
 #[cfg(test)]
@@ -2567,12 +2592,12 @@ mod tests {
         // Room for three full boxes and the reset arrow: full width.
         assert_eq!(axis_box_width(400.0, 3), AXIS_BOX_WIDTH);
         // Less: they share what's left, but never get smaller than the least.
-        let narrow = axis_box_width(200.0, 3);
+        let narrow = axis_box_width(210.0, 3);
         assert!(narrow < AXIS_BOX_WIDTH && narrow > AXIS_BOX_LEAST, "{narrow}");
         assert_eq!(axis_box_width(100.0, 3), AXIS_BOX_LEAST);
         // Two boxes (Tiling) line up with three (Location); four get smaller.
-        assert_eq!(axis_box_width(200.0, 2), narrow);
-        assert!(axis_box_width(200.0, 4) < narrow);
+        assert_eq!(axis_box_width(210.0, 2), narrow);
+        assert!(axis_box_width(210.0, 4) < narrow);
 
         // Drawn in a 250 px panel: the boxes end before the reset arrow's room.
         let ctx = egui::Context::default();
@@ -3343,18 +3368,18 @@ mod tests {
         let texts = only_modified_texts(&ctx, draw);
         let has = |text: &str| texts.iter().any(|t| t == text);
         // Location (1, 0, 0) differs; Rotation and Scale don't.
-        assert!(has("Transform") && has("Location") && !has("Rotation") && !has("Scale"), "{texts:?}");
+        assert!(has("TRANSFORM") && has("Location") && !has("Rotation") && !has("Scale"), "{texts:?}");
         // Brightness 3 differs (1.5), Reach 6 m doesn't; Colour white differs.
         assert!(has("Brightness") && !has("Reach") && has("Colour") && !has("Flickers"), "{texts:?}");
         // Nothing of Rendering differs: no title either.
-        assert!(!has("Rendering") && !has("Hidden in game"), "{texts:?}");
+        assert!(!has("RENDERING") && !has("Hidden in game"), "{texts:?}");
         // Arrays and class fields alike.
         assert!(has("Tags") && has("1 item"), "{texts:?}");
-        assert!(has("Game Class") && has("Class") && has("Note") && !has("Range") && !has("Hum Sound"), "{texts:?}");
+        assert!(has("GAME CLASS") && has("Class") && has("Note") && !has("Range") && !has("Hum Sound"), "{texts:?}");
         // Off, all of them again.
         let all = panel_frame_with(&ctx, "", vec![], draw).2;
         let all = panel_frame_with(&ctx, "", vec![], draw).2.into_iter().chain(all).map(|(t, _)| t).collect::<Vec<_>>();
-        assert!(["Rotation", "Reach", "Rendering", "Hidden in game", "Range"].iter().all(|t| all.iter().any(|a| a == t)), "{all:?}");
+        assert!(["Rotation", "Reach", "RENDERING", "Hidden in game", "Range"].iter().all(|t| all.iter().any(|a| a == t)), "{all:?}");
 
         // Reset to Default on a shown row: it goes.
         property_menu::open_menu_of(&ctx, "Brightness");
@@ -3459,7 +3484,7 @@ mod tests {
         };
 
         let texts = frames(&mut options, vec![]);
-        let (favourites, transform) = (all(&texts, "Pinned"), all(&texts, "Transform"));
+        let (favourites, transform) = (all(&texts, "PINNED"), all(&texts, "TRANSFORM"));
         assert_eq!(favourites.len(), 1, "{texts:?}");
         // At the top, the favourite rows; again in their own sections.
         let reach = all(&texts, "Reach");
@@ -4130,7 +4155,7 @@ mod tests {
         let frame = |clipboard: &str| panel_frame_input(&ctx, clipboard, default(), &files, draw).2;
         frame("");
         let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
-        for shown in ["Screen Effects", "Effects", "1 item", "[0]", "Tape.wgsl", "Weight", "Noise", "Speed", "Tint", "Centre", "Glow"] {
+        for shown in ["SCREEN EFFECTS", "Effects", "1 item", "[0]", "Tape.wgsl", "Weight", "Noise", "Speed", "Tint", "Centre", "Glow"] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
         }
         // Tint's three boxes, Centre's two (0.5 each), Glow a swatch (no boxes).
@@ -4272,9 +4297,9 @@ mod tests {
         frame("");
         let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
         for shown in [
-            "Screen Effects", "Effects", "Grey.wgsl", "Weight", "Amount",
-            "Effect Volume", "Priority", "Blend Radius", "Blend Weight", "Enabled", "Everywhere",
-            "Box", "Size",
+            "SCREEN EFFECTS", "Effects", "Grey.wgsl", "Weight", "Amount",
+            "EFFECT VOLUME", "Priority", "Blend Radius", "Blend Weight", "Enabled", "Everywhere",
+            "BOX", "Size",
         ] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
         }

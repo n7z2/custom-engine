@@ -147,7 +147,7 @@ pub fn sound_page(ui: &mut egui::Ui, sound: &mut ProjectSound) {
                 let dim = egui::TextFormat { font_id: egui::FontId::proportional(11.0), color: theme::TEXT_DIM, ..Default::default() };
                 title.append("default", 8.0, dim);
             }
-            egui::CollapsingHeader::new(title).id_salt(("sound group", i)).default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new(title).id_salt(("sound group", i)).default_open(true).icon(theme::tree_arrow).show(ui, |ui| {
                 rows(ui, &format!("sound group name {i}"), |ui| {
                     ui.label("Name").on_hover_text(
                         "What a sound's Group calls it. Not one another group has; sounds that named the old \
@@ -309,7 +309,7 @@ mod tests {
         project.groups[1].reverb = false;
         let before = project.clone();
         let shown = texts(|ui| sound_page(ui, &mut project));
-        for text in ["Groups", "Default Group", "Sound Groups", "Add Group", "Effects", "Music", "default", "Name", "Volume", "Reverb", "Outdoors"] {
+        for text in ["GROUPS", "Default Group", "SOUND GROUPS", "Add Group", "Effects", "Music", "default", "Name", "Volume", "Reverb", "Outdoors"] {
             assert!(shown.iter().any(|t| t.contains(text)), "{text} in {shown:?}");
         }
         assert_eq!(project, before, "drawing changes nothing");

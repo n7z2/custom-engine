@@ -487,13 +487,13 @@ mod tests {
         }
 
         let texts = draw(Section::Collision, &mut project, &files);
-        for row in ["Collision", "Trigger Filters", "Add Filter", "Only Characters"] {
+        for row in ["Collision", "TRIGGER FILTERS", "Add Filter", "Only Characters"] {
             assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
         }
 
         project.sound.groups.push(nos_engine::project::ProjectSoundGroup { name: "Ambience".into(), ..default() });
         let texts = draw(Section::Sound, &mut project, &files);
-        for row in ["Sound", "Default Group", "Sound Groups", "Ambience", "Volume"] {
+        for row in ["Sound", "Default Group", "SOUND GROUPS", "Ambience", "Volume"] {
             assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
         }
     }

@@ -46,13 +46,11 @@ const BG_RAIL: Color32 = Color32::from_rgb(66, 64, 60);
 const LINE: Color32 = Color32::from_rgb(46, 45, 42);
 const BORDER: Color32 = Color32::from_rgb(9, 9, 8);
 
-/// X, Y and Z (and a grey for W), the colours every 3D tool gives them.
-pub const AXIS: [Color32; 4] = [
-    Color32::from_rgb(206, 68, 58),
-    Color32::from_rgb(106, 176, 62),
-    Color32::from_rgb(62, 122, 228),
-    Color32::from_rgb(150, 150, 150),
-];
+/// The chosen one of a few buttons side by side ([`segmented`]): a lighter
+/// grey, not the amber of a selection.
+pub const CHOSEN: Color32 = Color32::from_rgb(88, 85, 80);
+/// A section's title strip ([`section`]), darker than the panel.
+pub const BG_SECTION: Color32 = Color32::from_rgb(19, 19, 18);
 
 /// The squares behind a see-through colour.
 pub const CHECKER: [Color32; 2] = [Color32::from_gray(200), Color32::from_gray(120)];
@@ -198,6 +196,8 @@ pub fn visuals() -> egui::Visuals {
     v.warn_fg_color = WARNING;
     v.error_fg_color = STOP;
 
+    // A section's rows are indented without a line beside them.
+    v.indent_has_left_vline = false;
     v.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.5 };
     v.slider_trailing_fill = true;
 
@@ -261,14 +261,43 @@ pub fn panel_bar(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(2.0);
 }
 
-/// A section of a panel that can be folded away; gives its title (for a right-click menu).
+/// How tall a section's title strip is.
+pub const SECTION_HEIGHT: f32 = 24.0;
+
+/// A section of a panel that can be folded away (Unreal's category): its title
+/// a full-width strip darker than the panel, the title in small grey capitals,
+/// the arrow on the right; a click on the strip folds or opens it. Its rows
+/// are indented, without a line beside them. Gives the strip (for a
+/// right-click menu). Open or folded is kept as egui's own header kept it.
 pub fn section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::Response {
-    let text = egui::RichText::new(title).font(bold(12.5));
+    // The id egui's own header kept it under (while the editor runs).
+    let id = ui.make_persistent_id(egui::Id::new(title));
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
     ui.add_space(2.0);
-    let shown = egui::CollapsingHeader::new(text).id_salt(title).default_open(true).show(ui, add);
+    let size = egui::vec2(ui.available_width(), SECTION_HEIGHT);
+    let (rect, header) = ui.allocate_exact_size(size, egui::Sense::click());
+    header.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::CollapsingHeader, true, title));
+    if header.clicked() {
+        state.toggle(ui);
+    }
+    if ui.is_rect_visible(rect) {
+        let colour = if header.hovered() { TEXT } else { TEXT_DIM };
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(WIDGET_RADIUS), BG_SECTION);
+        let mut job = egui::text::LayoutJob::default();
+        let format = egui::TextFormat { font_id: bold(11.0), color: colour, extra_letter_spacing: 0.6, ..Default::default() };
+        job.append(&title.to_uppercase(), 0.0, format);
+        let galley = ui.fonts(|fonts| fonts.layout_job(job));
+        let at = egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0);
+        painter.galley(at, galley, colour);
+        let arrow = if state.is_open() { icons::CARET_DOWN } else { icons::CARET_RIGHT };
+        let arrow_at = egui::pos2(rect.right() - 8.0, rect.center().y);
+        painter.text(arrow_at, egui::Align2::RIGHT_CENTER, arrow, FontId::proportional(12.0), colour);
+    }
     ui.add_space(2.0);
-    ui.separator();
-    shown.header_response
+    state.show_body_indented(&header, ui, add);
+    ui.add_space(4.0);
+    header
 }
 
 /// A button that is only an icon.
@@ -309,9 +338,9 @@ pub fn toggle(
     if hint.is_empty() { response } else { response.on_hover_text(hint) }
 }
 
-/// Buttons side by side of which one is chosen, the chosen one lit: Unreal's
-/// segmented control (Details > Transform > Mobility). Gives true if another
-/// was chosen.
+/// Buttons side by side of which one is chosen, plain grey, the chosen one a
+/// lighter grey with white text: Unreal's segmented control (Details >
+/// Transform > Mobility). Gives true if another was chosen.
 pub fn segmented<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, choices: &[(T, &str, &str)]) -> bool {
     let before = *value;
     ui.horizontal(|ui| {
@@ -323,7 +352,7 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, choices:
             let corners = egui::CornerRadius { nw: round(i == 0), sw: round(i == 0), ne: round(i == last), se: round(i == last) };
             let label = egui::RichText::new(*text).size(12.5).color(if on { Color32::WHITE } else { TEXT_DIM });
             let button = egui::Button::new(label)
-                .fill(if on { SELECTED } else { BG_WIDGET })
+                .fill(if on { CHOSEN } else { BG_WIDGET })
                 .corner_radius(corners)
                 .min_size(egui::vec2(70.0, 22.0));
             let response = ui.add(button);
@@ -334,6 +363,66 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, choices:
         }
     });
     *value != before
+}
+
+/// The arrow of an entry inside a section (a trigger filter, a sound group),
+/// for egui's `CollapsingHeader::icon`: on the left, as a tree's, the same
+/// caret as the Scene's rows and the sections' strips.
+pub fn tree_arrow(ui: &mut egui::Ui, openness: f32, response: &egui::Response) {
+    let arrow = if openness > 0.5 { icons::CARET_DOWN } else { icons::CARET_RIGHT };
+    let colour = if response.hovered() { TEXT } else { TEXT_DIM };
+    ui.painter().text(response.rect.center(), egui::Align2::CENTER_CENTER, arrow, FontId::proportional(12.0), colour);
+}
+
+/// Room at a vector box's left for its letter ([`axis_box`]).
+pub const AXIS_LETTER_ROOM: f32 = 11.0;
+/// Room inside a vector box, left and right of its number.
+const AXIS_BOX_PADDING: f32 = 4.0;
+
+/// One box of a vector (Location's X, Y or Z): a plain box, `letter` small and
+/// grey inside it on the left, the number (`number`, a number box) at its
+/// right. The whole box is the number box, dragged or clicked anywhere, the
+/// letter included; its frame is drawn here (egui's own left out) so the
+/// letter sits inside it: lit when hovered, dark and outlined while typed in.
+/// Where the box is too narrow for both the letter and `widest` (the widest
+/// number shown in its row, so a row's letters show or go together), the
+/// number keeps the room.
+pub fn axis_box(ui: &mut egui::Ui, size: egui::Vec2, letter: &str, widest: &str, number: impl egui::Widget) -> egui::Response {
+    let rect = ui.allocate_space(size).1;
+    let behind = ui.painter().add(egui::Shape::Noop);
+    // The number at the right, the letter's room left of it.
+    let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_justify(true).with_main_align(egui::Align::Max);
+    let mut boxed = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+    {
+        let v = boxed.visuals_mut();
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+            w.bg_fill = Color32::TRANSPARENT;
+            w.weak_bg_fill = Color32::TRANSPARENT;
+            w.bg_stroke = Stroke::NONE;
+        }
+        v.extreme_bg_color = Color32::TRANSPARENT;
+        v.selection.stroke = Stroke::NONE;
+        let spacing = boxed.spacing_mut();
+        spacing.interact_size = rect.size();
+        spacing.button_padding.x = AXIS_BOX_PADDING;
+    }
+    let font = TextStyle::Button.resolve(ui.style());
+    let wide = ui.painter().layout_no_wrap(widest.to_owned(), font, TEXT).size().x;
+    let letter_fits = wide + 2.0 * AXIS_BOX_PADDING + AXIS_LETTER_ROOM <= rect.width();
+    let response = boxed.add(number);
+    let corners = CornerRadius::same(WIDGET_RADIUS);
+    let (fill, stroke) = if response.has_focus() {
+        (BG_DARKEST, ui.visuals().selection.stroke)
+    } else {
+        (ui.style().interact(&response).weak_bg_fill, Stroke::NONE)
+    };
+    let shape = egui::epaint::RectShape::new(rect, corners, fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().set(behind, shape);
+    if letter_fits {
+        let at = egui::pos2(rect.left() + AXIS_LETTER_ROOM / 2.0 + 0.5, rect.center().y);
+        ui.painter().text(at, egui::Align2::CENTER_CENTER, letter, FontId::proportional(10.5), TEXT_DIM);
+    }
+    response
 }
 
 /// A line in a tree of folders.
@@ -616,8 +705,8 @@ mod tests {
         (d(a.r(), b.r()) + d(a.g(), b.g()) + d(a.b(), b.b())).sqrt()
     }
 
-    const GREYS: [Color32; 10] =
-        [BG_DARKEST, BG_BAR, BG_PANEL, BG_THUMB, BG_WIDGET, BG_HOVER, BG_ACTIVE, BG_FAINT, BG_RAIL, BORDER];
+    const GREYS: [Color32; 12] =
+        [BG_DARKEST, BG_BAR, BG_PANEL, BG_THUMB, BG_WIDGET, BG_HOVER, BG_ACTIVE, BG_FAINT, BG_RAIL, BORDER, CHOSEN, BG_SECTION];
 
     #[test]
     fn the_greys_are_charcoal_not_blue_grey() {
@@ -656,6 +745,8 @@ mod tests {
             }
             assert!(contrast(c, BG_WIDGET) >= 3.5, "{c:?} on a button");
         }
+        // A vector box's letter and a choice not chosen, on a box, hovered too.
+        assert!(contrast(TEXT_DIM, BG_WIDGET) >= 4.5 && contrast(TEXT_DIM, BG_HOVER) >= 3.5);
         assert!(contrast(Color32::WHITE, SELECTED) >= 7.0);
         assert!(contrast(ACCENT_LIGHT, SELECTED) >= 4.5);
         assert!(contrast(TEXT, SELECTED) >= 4.5);
@@ -663,18 +754,161 @@ mod tests {
     }
 
     #[test]
-    fn kinds_and_axes_stand_out_and_apart() {
-        // A kind's icon is also drawn on a selected row.
-        for c in kind::ALL {
-            assert!(contrast(c, SELECTED) >= 2.0, "{c:?} on a selected row");
-        }
-        for colours in [&kind::ALL[..], &AXIS[..]] {
-            for (i, &a) in colours.iter().enumerate() {
-                assert!(contrast(a, BG_PANEL) >= 3.0, "{a:?} on the panel");
-                for &b in &colours[i + 1..] {
-                    assert!(distance(a, b) >= 30.0, "{a:?} and {b:?} look alike");
-                }
+    fn kinds_stand_out_and_apart() {
+        for (i, &a) in kind::ALL.iter().enumerate() {
+            // A kind's icon is also drawn on a selected row.
+            assert!(contrast(a, SELECTED) >= 2.0, "{a:?} on a selected row");
+            assert!(contrast(a, BG_PANEL) >= 3.0, "{a:?} on the panel");
+            for &b in &kind::ALL[i + 1..] {
+                assert!(distance(a, b) >= 30.0, "{a:?} and {b:?} look alike");
             }
         }
+    }
+
+    #[test]
+    fn a_chosen_button_and_a_section_strip_are_grey_and_readable() {
+        // The chosen one lighter than the others, white on it, and not amber.
+        assert!(contrast(Color32::WHITE, CHOSEN) >= 4.5);
+        assert!(distance(CHOSEN, BG_WIDGET) > 50.0 && distance(CHOSEN, SELECTED) > 30.0);
+        // The strip darker than the panel, its grey title readable.
+        assert!(BG_SECTION.r() < BG_PANEL.r() && contrast(TEXT_DIM, BG_SECTION) >= 4.5);
+    }
+
+    /// The shapes `add` paints in a panel 400 wide, the second frame (fonts
+    /// arrive after the first), with `events` in it.
+    fn painted(ctx: &egui::Context, events: Vec<egui::Event>, add: &mut dyn FnMut(&mut egui::Ui)) -> Vec<egui::Shape> {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+        let input = egui::RawInput { events, screen_rect: Some(screen), ..Default::default() };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| add(ui));
+        });
+        output.shapes.into_iter().map(|clipped| clipped.shape).collect()
+    }
+
+    fn themed() -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        ctx.set_visuals(visuals());
+        ctx.style_mut(spacing);
+        ctx
+    }
+
+    fn texts(shapes: &[egui::Shape]) -> Vec<(String, egui::Rect, Color32)> {
+        shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(t) => {
+                    let colour = t.galley.job.sections.first().map_or(t.fallback_color, |s| s.format.color);
+                    Some((t.galley.text().to_owned(), egui::Rect::from_min_size(t.pos, t.galley.size()), colour))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn rects(shapes: &[egui::Shape]) -> Vec<(egui::Rect, Color32)> {
+        shapes.iter().filter_map(|shape| match shape {
+            egui::Shape::Rect(r) => Some((r.rect, r.fill)),
+            _ => None,
+        }).collect()
+    }
+
+    #[test]
+    fn a_section_title_is_a_dark_strip_in_grey_capitals_with_the_arrow_on_the_right() {
+        let ctx = themed();
+        let mut draw = |ui: &mut egui::Ui| {
+            section(ui, "Transform", |ui| ui.label("Location"));
+        };
+        painted(&ctx, vec![], &mut draw);
+        let shapes = painted(&ctx, vec![], &mut draw);
+        let texts = texts(&shapes);
+        let strip = rects(&shapes).into_iter().find(|(_, fill)| *fill == BG_SECTION).expect("a strip").0;
+        let width = ctx.available_rect().width() - 2.0 * ctx.style().spacing.window_margin.left as f32;
+        assert!(strip.width() >= width - 1.0, "full width: {strip:?}");
+        let find = |text: &str| texts.iter().find(|(t, ..)| t == text).unwrap_or_else(|| panic!("{text} in {texts:?}")).clone();
+        let (_, title, colour) = find("TRANSFORM");
+        assert!(strip.contains_rect(title) && colour == TEXT_DIM, "{title:?} {colour:?}");
+        let (_, arrow, _) = find(icons::CARET_DOWN);
+        assert!(arrow.left() > strip.center().x, "the arrow on the right");
+        let (_, row, _) = find("Location");
+        assert!(row.left() >= strip.left() + INDENT && row.top() >= strip.bottom(), "indented under it");
+        // No line beside the rows.
+        assert!(!shapes.iter().any(|s| matches!(s, egui::Shape::LineSegment { .. })), "a line drawn");
+
+        // A click on the strip folds it.
+        let at = strip.center();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        painted(&ctx, vec![egui::Event::PointerMoved(at)], &mut draw);
+        painted(&ctx, vec![button(true)], &mut draw);
+        painted(&ctx, vec![button(false)], &mut draw);
+        for _ in 0..30 {
+            painted(&ctx, vec![], &mut draw);
+        }
+        let shapes = painted(&ctx, vec![], &mut draw);
+        let folded = self::texts(&shapes);
+        assert!(folded.iter().any(|(t, ..)| t == icons::CARET_RIGHT), "folded: {folded:?}");
+        assert!(!folded.iter().any(|(t, ..)| t == "Location"), "its rows gone: {folded:?}");
+    }
+
+    #[test]
+    fn the_chosen_button_is_lighter_grey_not_amber() {
+        let ctx = themed();
+        let mut chosen = 1;
+        let mut draw = |ui: &mut egui::Ui| {
+            segmented(ui, &mut chosen, &[(0, "Static", ""), (1, "Movable", "")]);
+        };
+        painted(&ctx, vec![], &mut draw);
+        let shapes = painted(&ctx, vec![], &mut draw);
+        let fills: Vec<Color32> = rects(&shapes).into_iter().map(|(_, fill)| fill).collect();
+        assert!(fills.contains(&CHOSEN) && fills.contains(&BG_WIDGET), "{fills:?}");
+        assert!(!fills.contains(&SELECTED) && !fills.contains(&ACCENT_FILL), "amber: {fills:?}");
+        let texts = texts(&shapes);
+        let colour = |text: &str| texts.iter().find(|(t, ..)| t == text).unwrap().2;
+        assert_eq!((colour("Movable"), colour("Static")), (Color32::WHITE, TEXT_DIM));
+    }
+
+    #[test]
+    fn a_vector_box_is_plain_with_its_grey_letter_inside_on_the_left() {
+        let ctx = themed();
+        let mut value = 1.5_f32;
+        let mut draw = |ui: &mut egui::Ui| {
+            ui.horizontal(|ui| axis_box(ui, egui::vec2(70.0, 24.0), "Y", "1.5", egui::DragValue::new(&mut value)));
+        };
+        painted(&ctx, vec![], &mut draw);
+        let shapes = painted(&ctx, vec![], &mut draw);
+        let boxes: Vec<egui::Rect> = rects(&shapes).into_iter().filter(|(_, fill)| *fill == BG_WIDGET).map(|(r, _)| r).collect();
+        assert_eq!(boxes.len(), 1, "one box, no frame of egui's in it: {boxes:?}");
+        // Nothing coloured on its edge.
+        assert!(rects(&shapes).iter().all(|(_, fill)| *fill == BG_WIDGET || *fill == Color32::TRANSPARENT || *fill == BG_PANEL));
+        let texts = texts(&shapes);
+        let find = |text: &str| texts.iter().find(|(t, ..)| t == text).unwrap_or_else(|| panic!("{text} in {texts:?}")).clone();
+        let ((_, letter, colour), (_, number, _)) = (find("Y"), find("1.5"));
+        assert!(boxes[0].contains_rect(letter) && boxes[0].contains_rect(number), "{letter:?} {number:?} in {:?}", boxes[0]);
+        assert!(letter.right() < number.left() && colour == TEXT_DIM, "{letter:?} left of {number:?}");
+
+        // Dragged from its letter, as from anywhere on it.
+        let at = letter.center();
+        let button = |pressed, pos| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        painted(&ctx, vec![egui::Event::PointerMoved(at)], &mut draw);
+        painted(&ctx, vec![button(true, at)], &mut draw);
+        for step in 1..=5 {
+            painted(&ctx, vec![egui::Event::PointerMoved(at + egui::vec2(8.0 * step as f32, 0.0))], &mut draw);
+        }
+        let end = at + egui::vec2(40.0, 0.0);
+        painted(&ctx, vec![button(false, end)], &mut draw);
+        assert!(value > 1.5, "dragged from the letter: {value}");
+    }
+
+    #[test]
+    fn a_narrow_vector_box_keeps_its_room_for_the_number() {
+        let ctx = themed();
+        let mut value = -180.0_f32;
+        let mut draw = |ui: &mut egui::Ui| {
+            let number = egui::DragValue::new(&mut value).suffix("°");
+            ui.horizontal(|ui| axis_box(ui, egui::vec2(56.0, 24.0), "X", "-180.0°", number));
+        };
+        painted(&ctx, vec![], &mut draw);
+        let texts = texts(&painted(&ctx, vec![], &mut draw));
+        assert!(texts.iter().any(|(t, ..)| t == "-180°") && !texts.iter().any(|(t, ..)| t == "X"), "{texts:?}");
     }
 }

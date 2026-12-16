@@ -97,7 +97,7 @@ pub fn collision_page(ui: &mut egui::Ui, collision: &mut ProjectCollision) {
             let format = |colour| egui::TextFormat { font_id: theme::bold(12.5), color: colour, ..Default::default() };
             title.append(&format!("{}  {}", icons::FUNNEL, filter.name), 0.0, format(theme::TEXT));
             title.append("built in", 8.0, egui::TextFormat { font_id: egui::FontId::proportional(11.0), color: theme::TEXT_DIM, ..Default::default() });
-            egui::CollapsingHeader::new(title).id_salt(("built-in trigger filter", i)).default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new(title).id_salt(("built-in trigger filter", i)).default_open(true).icon(theme::tree_arrow).show(ui, |ui| {
                 ui.add_enabled_ui(false, |ui| kind_rows(ui, &format!("built-in trigger filter rows {i}"), &mut filter, false))
                     .response
                     .on_disabled_hover_text("Built in: every game has it, as it is.");
@@ -108,7 +108,7 @@ pub fn collision_page(ui: &mut egui::Ui, collision: &mut ProjectCollision) {
             let name = collision.trigger_filters[i].name.clone();
             let shown = if name.trim().is_empty() { "(no name)" } else { name.as_str() };
             let title = egui::RichText::new(format!("{}  {shown}", icons::FUNNEL)).font(theme::bold(12.5));
-            egui::CollapsingHeader::new(title).id_salt(("trigger filter", i)).default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new(title).id_salt(("trigger filter", i)).default_open(true).icon(theme::tree_arrow).show(ui, |ui| {
                 rows(ui, &format!("trigger filter name {i}"), |ui| {
                     ui.label("Name").on_hover_text(
                         "What a volume's Triggered By calls it, and game code: volume.triggered_by = \"Name\". \
@@ -267,7 +267,7 @@ mod tests {
         project.trigger_filters[0].movable_objects = false;
         let before = project.clone();
         let shown = texts(|ui| collision_page(ui, &mut project));
-        for text in ["Trigger Filters", "Add Filter", "Anything", "Only Characters", "Pushable", "Name", "Characters", "Physics Objects", "Movable Objects", "Ignore", "Overlap"] {
+        for text in ["TRIGGER FILTERS", "Add Filter", "Anything", "Only Characters", "Pushable", "Name", "Characters", "Physics Objects", "Movable Objects", "Ignore", "Overlap"] {
             assert!(shown.iter().any(|t| t.contains(text)), "{text} in {shown:?}");
         }
         let at = |name: &str| shown.iter().position(|t| t.contains(name)).unwrap();

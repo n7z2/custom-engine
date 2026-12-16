@@ -256,7 +256,7 @@ mod tests {
         let (mut rendering, mut screen) = (ProjectRendering::default(), ProjectScreen { window_mode: WindowMode::Borderless, ..Default::default() });
         let texts = page_texts(&mut rendering, &mut screen);
         for row in [
-            "Screen",
+            "SCREEN",
             "Resolution",
             "Window Mode",
             "Borderless",
@@ -264,11 +264,11 @@ mod tests {
             "No limit",
             "VSync",
             "Render Scale",
-            "Textures and Models",
+            "TEXTURES AND MODELS",
             "Sharp Textures",
             "Mipmaps",
             "PS2 Materials",
-            "New Levels",
+            "NEW LEVELS",
             "Colour Levels",
             "Dither",
         ] {

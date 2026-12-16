@@ -5,6 +5,61 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 101, Properties in its own style (item 25)
+
+**Done** (editor only; each piece in one place in `theme.rs`, every page follows)
+- Vector boxes (`theme::axis_box`, used by `details::xyz`): plain grey boxes,
+  a small grey X / Y / Z / W inside on the left, the number at the right, no
+  red / green / blue edge (`theme::AXIS` gone; the gizmo's own axis colours
+  in the viewport stay). The whole box drags and clicks, the letter too. In
+  a box too narrow for the letter and its row's widest number, the row's
+  letters are left out (the number keeps the room). Boxes still give way, to
+  56 px at least (was 48, where "-180.0°" clipped).
+- Choices of two or three (`theme::segmented`, Mobility): plain grey, the
+  chosen one lighter grey (`theme::CHOSEN`) with white text, no amber.
+- Section titles (`theme::section`): a full-width strip darker than the panel
+  (`theme::BG_SECTION`), the title in small grey capitals, the arrow on the
+  right, a click folds it; open / folded under the id egui's own header used,
+  kept while the editor runs, as before (not saved). No indent line beside
+  rows anywhere (`indent_has_left_vline` off). Entries inside a section in
+  Project Settings (a trigger filter, an input context, a sound group) keep
+  their arrow on the left, as a tree, now the same caret as the Scene's rows
+  (`theme::tree_arrow`).
+- No coloured line under thumbnails: an asset picker's in Properties, and the
+  Asset Tray's tiles, which show their kind's small icon in the picture's
+  corner instead (not when the picture is that icon already).
+- Level Settings, which had no sections, now has three: Light, Fog, Picture,
+  their values lined up in one column; Fog's on/off row is "On".
+- Tests: the strip (full width, grey capitals, arrow right, rows indented, no
+  line, a click folds it), the chosen button (lighter grey, not amber), the
+  vector box (one plain box, grey letter left of the number, dragged from its
+  letter), a narrow box keeping its room for the number, the greys' contrast
+  (dim text on a box and a hovered box too); tests that found section titles
+  by text now look for capitals.
+- README's editor picture retaken as `docs/images/editor-2026-12c.png` (the
+  old `-12b` removed), camera on the sofa with `--camera -3.2,1.7,1.6,-90,-10`.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 271 + 2
+  (own_look) + 6 (own_names), nos_engine 222, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 62, all
+  passing.
+
+**Checked by eye** (final build, `screenshots/item25-*.png`): the sofa
+selected (Transform boxes, Static chosen, Model with its thumbnail, Material,
+Physics), the tape (Movable chosen), the tape in a 1100 x 700 window (narrow
+boxes, letters left out), Level Settings, Project Settings > Rendering, >
+Collision and > Input (the inner entries' carets), Preferences > Camera and
+Mouse, the README picture with the Asset Tray's tiles.
+
+**Unverified**: hands on the mouse: folding a section by clicking its strip
+(tested, not clicked), typing in and dragging a vector box (dragging from the
+letter tested; the dark outlined look while typing not seen in a picture), a
+locked object's greyed boxes. Found, not changed: in a 1100 x 700 window
+Properties is narrower than a name and three boxes, so it scrolls sideways
+(as before).
+
+**Next**: item 26 part 2 (sequences).
+
 ## 2026-12-16: Session 100, ps2 renamed nos in code and file names (item 24)
 
 **Done** (one rename, nothing else changed)

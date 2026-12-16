@@ -280,8 +280,6 @@ fn thumbnail(ui: &mut egui::Ui, id: &str, chosen: Option<&str>, choice: Choice, 
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect_filled(rect, 3.0, theme::BG_THUMB);
-        let line = egui::Rect::from_min_max(rect.left_bottom() - egui::vec2(0.0, 2.0), rect.right_bottom());
-        painter.rect_filled(line, 1.0, choice.kind.color());
         let inner = rect.shrink(2.0);
         let picture = match chosen {
             None => Picture::Icon(choice.kind.icon(), theme::TEXT_DIM.gamma_multiply(0.5)),

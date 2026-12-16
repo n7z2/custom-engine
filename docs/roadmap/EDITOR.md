@@ -1393,6 +1393,10 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
       display scale of 1.25) the viewport toolbar's right group (transform
       tools, snapping, camera speed) is drawn over its left group (Options,
       Perspective, Lit, Show) instead of giving way (found in item 21 part 5)
+- [ ] Properties' X / Y / Z letters left out by the box width alone (a fixed
+      reference such as "-180.0°"), not by each row's widest number, so every
+      vector row agrees in a narrow panel (found in item 25: Location and
+      Rotation drop them while Scale keeps its X)
 
 ## Later
 Extras left out by rule 15 (Unreal-like, core first), one line each, built when
