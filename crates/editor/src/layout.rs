@@ -607,6 +607,18 @@ pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
         let area = ctx.available_rect();
         // The dark gaps between and around the rounded panels.
         ctx.layer_painter(egui::LayerId::background()).rect_filled(area, 0.0, theme::BG_DARKEST);
+        // The panels end where the Asset Tray starts (and scroll), instead of
+        // going on under it.
+        let tray = ctx.animate_bool_with_time(egui::Id::new("content_drawer_up"), layout.is_drawer_open(), 0.12);
+        if tray > 0.0 {
+            let height = tray_space(area, &layout.drawer_settings, tray);
+            egui::TopBottomPanel::bottom("asset_tray_space")
+                .exact_height(height)
+                .frame(egui::Frame::NONE)
+                .show_separator_line(false)
+                .resizable(false)
+                .show(&ctx, |_| {});
+        }
         let mut tabs = Tabs { world, shown: Vec::new() };
         DockArea::new(&mut layout.bypass_change_detection().dock)
             .id(egui::Id::new("editor_dock"))
@@ -743,6 +755,12 @@ fn drawer_rect(area: egui::Rect, settings: &DrawerSettings, shown: f32) -> egui:
     let size = drawer_size(area, settings);
     let top = area.bottom() - size.y * shown.clamp(0.0, 1.0);
     egui::Rect::from_min_size(egui::pos2(area.left(), top), size)
+}
+
+/// How much of the bottom of `area` the tray takes when `shown` (0 down, 1 up)
+/// of it is up: the panels above end there.
+fn tray_space(area: egui::Rect, settings: &DrawerSettings, shown: f32) -> f32 {
+    area.bottom() - drawer_rect(area, settings, shown).top()
 }
 
 /// The part of the drawer that's drawn, and the only part that takes clicks:
@@ -1021,6 +1039,15 @@ pub fn save_layout(layout: Res<EditorLayout>, mut frames: Local<u32>, mut writte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panels_end_where_the_asset_tray_starts() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 40.0), egui::vec2(1000.0, 600.0));
+        let settings = DrawerSettings { height: Some(200.0), ..Default::default() };
+        assert_eq!(tray_space(area, &settings, 1.0), 200.0, "up: its whole height");
+        assert_eq!(tray_space(area, &settings, 0.5), 100.0, "sliding: what's up so far");
+        assert_eq!(tray_space(area, &settings, 0.0), 0.0, "down: none");
+    }
 
     fn where_is(layout: &EditorLayout, tab: EditorTab) -> Option<(SurfaceIndex, NodeIndex)> {
         layout.dock.find_tab(&tab).map(|(s, n, _)| (s, n))

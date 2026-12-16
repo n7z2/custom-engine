@@ -16,8 +16,8 @@ use bevy::{
 use bevy_egui::egui;
 use ps2_engine::{prelude::*, volume::VOLUME_COLOR};
 use transform_gizmo_egui::{
-    math::{DMat4, DQuat, DVec3, Transform as GizmoTransform},
-    config::GizmoModeKind, Gizmo, GizmoConfig, GizmoExt, GizmoMode, GizmoOrientation,
+    math::{DMat4, DQuat, DVec3, DVec4, Transform as GizmoTransform},
+    config::{GizmoModeKind, GizmoVisuals}, Gizmo, GizmoConfig, GizmoExt, GizmoMode, GizmoOrientation,
 };
 
 use crate::{
@@ -47,6 +47,28 @@ impl Default for GizmoSettings {
 fn to_dmat4(m: Mat4) -> DMat4 {
     DMat4::from_cols_array(&m.to_cols_array().map(f64::from))
 }
+
+/// Where `point` is drawn in `viewport`, or None behind the camera.
+fn on_screen(view_projection: DMat4, viewport: egui::Rect, point: DVec3) -> Option<egui::Pos2> {
+    let clip = view_projection * DVec4::new(point.x, point.y, point.z, 1.0);
+    if clip.w <= 0.0 {
+        return None;
+    }
+    let (x, y) = (clip.x / clip.w, clip.y / clip.w);
+    Some(egui::pos2(
+        viewport.left() + ((x + 1.0) * 0.5) as f32 * viewport.width(),
+        viewport.top() + ((1.0 - y) * 0.5) as f32 * viewport.height(),
+    ))
+}
+
+/// The move gizmo's middle: a small white dot with a dark edge, grabbed to move
+/// freely (the handle around it, bigger than the dot, takes the mouse).
+fn free_move_dot(ui: &egui::Ui, viewport: egui::Rect, at: egui::Pos2) {
+    ui.painter_at(viewport).circle(at, FREE_MOVE_DOT, egui::Color32::WHITE, egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(160)));
+}
+
+/// The radius of the move gizmo's middle dot, in points.
+const FREE_MOVE_DOT: f32 = 4.0;
 
 /// What moving the selection moves: not the locked ones, and not the parts of a
 /// selected object, which follow it anyway.
@@ -82,6 +104,7 @@ pub fn viewport_gizmo(
         return false;
     }
     let (cam, cam_global) = camera;
+    let moving = settings.kind == GizmoModeKind::Translate;
 
     gizmo.update_config(GizmoConfig {
         view_matrix: to_dmat4(cam_global.compute_matrix().inverse()).into(),
@@ -96,6 +119,13 @@ pub fn viewport_gizmo(
         snap_angle: snapping.rotate_step.to_radians(),
         snap_distance: snapping.move_step,
         snap_scale: snapping.scale_step,
+        // The move gizmo's "move freely" handle stays grabbable but isn't drawn
+        // as the library's big ring: a small dot is drawn instead (below).
+        visuals: GizmoVisuals {
+            // (the library's own colour type: see-through clears it.)
+            s_color: GizmoVisuals::default().s_color.linear_multiply(if moving { 0.0 } else { 1.0 }),
+            ..gizmo.config().visuals
+        },
         ..*gizmo.config()
     });
 
@@ -108,6 +138,13 @@ pub fn viewport_gizmo(
         )
     };
     let current: Vec<GizmoTransform> = objects.iter().map(current).collect();
+    if moving {
+        let middle = current.iter().map(|t| DVec3::from(t.translation)).sum::<DVec3>() / current.len() as f64;
+        let view_projection = to_dmat4(cam.clip_from_view()) * to_dmat4(cam_global.compute_matrix().inverse());
+        if let Some(at) = on_screen(view_projection, viewport, middle) {
+            free_move_dot(ui, viewport, at);
+        }
+    }
 
     if let Some((_, moved)) = gizmo.interact(ui, &current) {
         for ((entity, _), new) in objects.iter().zip(moved) {
@@ -580,6 +617,19 @@ pub fn draw_selection_bounds(
 mod tests {
     use super::*;
     use bevy::render::mesh::MeshAabb;
+
+    #[test]
+    fn free_move_dot_is_where_the_object_is_seen() {
+        let viewport = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 400.0));
+        let projection = Mat4::perspective_rh(1.0, 2.0, 0.1, 100.0);
+        let view = Mat4::look_at_rh(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, Vec3::Y);
+        let view_projection = to_dmat4(projection) * to_dmat4(view);
+        let middle = on_screen(view_projection, viewport, DVec3::ZERO).unwrap();
+        assert!(middle.distance(viewport.center()) < 0.01, "straight ahead: the middle, got {middle:?}");
+        let up = on_screen(view_projection, viewport, DVec3::new(0.0, 1.0, 0.0)).unwrap();
+        assert!(up.y < middle.y, "up in the world is up on screen");
+        assert_eq!(on_screen(view_projection, viewport, DVec3::new(0.0, 0.0, 10.0)), None, "behind the camera");
+    }
 
     #[test]
     fn drops_to_the_floor_together() {

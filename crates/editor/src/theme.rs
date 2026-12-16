@@ -235,6 +235,9 @@ pub fn visuals() -> egui::Visuals {
 /// The editor's spacing and type sizes.
 pub fn spacing(style: &mut egui::Style) {
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    // A scroll bar always shown at the right of a panel whose contents don't
+    // fit (egui's default only shows a thin one under the mouse).
+    style.spacing.scroll = egui::style::ScrollStyle::solid();
     style.spacing.button_padding = egui::vec2(10.0, 4.0);
     style.spacing.interact_size.y = 24.0;
     style.spacing.indent = INDENT;
