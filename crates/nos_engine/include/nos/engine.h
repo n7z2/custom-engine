@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 34
+#define NOS_API_VERSION 35
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -510,6 +510,23 @@ struct NosApi {
     uint32_t (*physics_overlapping_of)(void*, NosEntity of, NosEntity* out, uint32_t max);
     /* `other` is in the volume of `of`. Unreal: IsOverlappingActor. */
     bool (*physics_is_overlapping_of)(void*, NosEntity of, NosEntity other);
+    /* Pushes an object that simulates physics, in the world's directions;
+       each returns false (and warns once) for one that doesn't. A force
+       (newtons; an acceleration with accel_change) and a torque (newton-metres)
+       last this frame; an impulse (newton-seconds; a change of speed with
+       velocity_change) is given once. Unreal: UPrimitiveComponent::AddForce,
+       AddForceAtLocation, AddImpulse, AddImpulseAtLocation, AddTorqueInRadians. */
+    bool (*physics_add_force)(void*, NosEntity of, NosVec3 force, bool accel_change);
+    bool (*physics_add_force_at)(void*, NosEntity of, NosVec3 force, NosVec3 at);
+    bool (*physics_add_impulse)(void*, NosEntity of, NosVec3 impulse, bool velocity_change);
+    bool (*physics_add_impulse_at)(void*, NosEntity of, NosVec3 impulse, NosVec3 at);
+    bool (*physics_add_torque)(void*, NosEntity of, NosVec3 torque, bool accel_change);
+    /* Metres per second. Unreal: SetPhysicsLinearVelocity. */
+    bool (*physics_set_velocity)(void*, NosEntity of, NosVec3 velocity);
+    /* 0 for one that doesn't simulate physics. Unreal: GetPhysicsLinearVelocity. */
+    NosVec3 (*physics_velocity)(void*, NosEntity of);
+    /* Unreal: IsSimulatingPhysics. */
+    bool (*physics_is_simulating)(void*, NosEntity of);
 
     /* Where the player's view is and the way it faces. */
     NosTransform (*camera_view_point)(void*);

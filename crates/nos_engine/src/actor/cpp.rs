@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 34;
+pub const NOS_API_VERSION: u32 = 35;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -778,6 +778,20 @@ pub struct NosApi {
     pub physics_overlapping_of: extern "C" fn(Ctx, u64, *mut u64, u32) -> u32,
     /// Of, other.
     pub physics_is_overlapping_of: extern "C" fn(Ctx, u64, u64) -> bool,
+    /// Of, newtons, as an acceleration; false if it doesn't simulate physics.
+    pub physics_add_force: extern "C" fn(Ctx, u64, NosVec3, bool) -> bool,
+    /// Of, newtons, the point of the world.
+    pub physics_add_force_at: extern "C" fn(Ctx, u64, NosVec3, NosVec3) -> bool,
+    /// Of, newton-seconds, as a change of speed.
+    pub physics_add_impulse: extern "C" fn(Ctx, u64, NosVec3, bool) -> bool,
+    /// Of, newton-seconds, the point of the world.
+    pub physics_add_impulse_at: extern "C" fn(Ctx, u64, NosVec3, NosVec3) -> bool,
+    /// Of, newton-metres, as an acceleration.
+    pub physics_add_torque: extern "C" fn(Ctx, u64, NosVec3, bool) -> bool,
+    /// Of, metres per second.
+    pub physics_set_velocity: extern "C" fn(Ctx, u64, NosVec3) -> bool,
+    pub physics_velocity: extern "C" fn(Ctx, u64) -> NosVec3,
+    pub physics_is_simulating: extern "C" fn(Ctx, u64) -> bool,
     pub camera_view_point: extern "C" fn(Ctx) -> NosTransform,
     /// 0 without a player camera.
     pub camera_object: extern "C" fn(Ctx) -> u64,
@@ -1383,6 +1397,30 @@ extern "C" fn api_physics_is_overlapping_of(ctx: Ctx, of: u64, other: u64) -> bo
     let (Some(of), Some(other)) = (entity(of), entity(other)) else { return false };
     with(ctx, |ctx| ctx.physics().overlapping_of(of).contains(&other))
 }
+extern "C" fn api_physics_add_force(ctx: Ctx, of: u64, force: NosVec3, accel_change: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().add_force(e, force.into(), accel_change)))
+}
+extern "C" fn api_physics_add_force_at(ctx: Ctx, of: u64, force: NosVec3, at: NosVec3) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().add_force_at(e, force.into(), at.into())))
+}
+extern "C" fn api_physics_add_impulse(ctx: Ctx, of: u64, impulse: NosVec3, velocity_change: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().add_impulse(e, impulse.into(), velocity_change)))
+}
+extern "C" fn api_physics_add_impulse_at(ctx: Ctx, of: u64, impulse: NosVec3, at: NosVec3) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().add_impulse_at(e, impulse.into(), at.into())))
+}
+extern "C" fn api_physics_add_torque(ctx: Ctx, of: u64, torque: NosVec3, accel_change: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().add_torque(e, torque.into(), accel_change)))
+}
+extern "C" fn api_physics_set_velocity(ctx: Ctx, of: u64, velocity: NosVec3) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().set_velocity(e, velocity.into())))
+}
+extern "C" fn api_physics_velocity(ctx: Ctx, of: u64) -> NosVec3 {
+    with(ctx, |ctx| entity(of).map_or(Vec3::ZERO, |e| ctx.physics().velocity(e))).into()
+}
+extern "C" fn api_physics_is_simulating(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().is_simulating(e)))
+}
 
 // camera
 extern "C" fn api_camera_view_point(ctx: Ctx) -> NosTransform {
@@ -1746,6 +1784,14 @@ static API: NosApi = NosApi {
     physics_remove_volume: api_physics_remove_volume,
     physics_overlapping_of: api_physics_overlapping_of,
     physics_is_overlapping_of: api_physics_is_overlapping_of,
+    physics_add_force: api_physics_add_force,
+    physics_add_force_at: api_physics_add_force_at,
+    physics_add_impulse: api_physics_add_impulse,
+    physics_add_impulse_at: api_physics_add_impulse_at,
+    physics_add_torque: api_physics_add_torque,
+    physics_set_velocity: api_physics_set_velocity,
+    physics_velocity: api_physics_velocity,
+    physics_is_simulating: api_physics_is_simulating,
     camera_view_point: api_camera_view_point,
     camera_object: api_camera_object,
     camera_arm_object: api_camera_arm_object,

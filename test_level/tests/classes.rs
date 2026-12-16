@@ -74,6 +74,11 @@ fn position(app: &mut App, name: &str) -> Vec3 {
 }
 
 /// Where it is in the world, also when it's attached to something.
+fn transform_of(app: &mut App, name: &str) -> Transform {
+    let mut query = app.world_mut().query::<(&Name, &Transform)>();
+    *query.iter(app.world()).find(|(n, _)| n.as_str() == name).unwrap_or_else(|| panic!("no {name}")).1
+}
+
 fn world_position(app: &mut App, name: &str) -> Vec3 {
     let mut query = app.world_mut().query_filtered::<(&Name, &GlobalTransform), With<LevelObject>>();
     let found = query.iter(app.world()).find(|(n, _)| n.as_str() == name);
@@ -413,6 +418,26 @@ fn zone_adds_its_prefab_where_it_is_told() {
     assert!(lamp.is_some_and(|at| at.abs_diff_eq(Vec3::new(0.0, 2.2, 0.0), 0.01)), "{lamp:?}");
     stop(&mut app);
     assert!(crates(&mut app).is_empty(), "gone on Stop");
+}
+
+#[test]
+fn zone_throws_its_push_at_the_player() {
+    let mut thrown = ball("Crate", 4.0);
+    thrown.transform.translation = [4.0, 0.25, 0.0];
+    thrown.physics.as_mut().unwrap().gravity = 1.0;
+    let objects = [
+        floor(),
+        player(Vec3::ZERO),
+        thrown,
+        LevelObjectData::new("Zone", Transform::from_xyz(0.0, 1.0, 0.0), ObjectKind::Empty)
+            .with_actor(actor("EventZone", &[("push", "\"Crate\""), ("push_speed", "3.0")]))
+            .with_volume(zone_volume()),
+    ];
+    let mut app = app(&objects);
+    run(&mut app, 0.3);
+    // Thrown toward the player, who stood in the zone from the start.
+    let at = transform_of(&mut app, "Crate").translation;
+    assert!(at.x < 3.3 && at.z.abs() < 0.05, "{at}");
 }
 
 #[test]
@@ -834,6 +859,8 @@ extern "C" {
     fn spawn_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Stagehand.cpp.
     fn stagehand_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
+    /// And in tests/cpp/Pusher.cpp.
+    fn pusher_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
 }
 
 /// A C++ `nos::Character` that walks to a place and back, with what it tagged
@@ -992,6 +1019,58 @@ fn cpp_routines_call_wait_and_go_on_in_order() {
     quiet.push("Quiet");
     quiet.sort();
     assert_eq!(tags(&mut app), quiet, "no Late, no AfterThrow, no Cancelled");
+}
+
+/// A weightless 30 kg ball that simulates physics.
+fn ball(name: &str, x: f32) -> LevelObjectData {
+    let mut ball = solid(Shape::Sphere { radius: 0.25 }, Transform::from_xyz(x, 2.0, 0.0));
+    ball.name = name.into();
+    ball.physics = Some(nos_engine::physics::PhysicsProp { gravity: 0.0, mass: 30.0, ..default() });
+    ball
+}
+
+#[test]
+fn cpp_forces_push_what_simulates_physics() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(pusher_test_classes);
+    let names = ["Kicked", "Aside", "Pushed", "Spun", "Set"];
+    for (i, name) in names.iter().enumerate() {
+        spawn_object(app.world_mut(), &ball(name, i as f32 * 3.0));
+    }
+    let statue = LevelObjectData { name: "Statue".into(), ..solid(Shape::Cuboid { size: [0.5; 3] }, Transform::from_xyz(0.0, 2.0, 5.0)) };
+    spawn_object(app.world_mut(), &statue);
+    let fields: Vec<_> = names.iter().map(|n| (n.to_lowercase(), format!("\"{n}\""))).chain([("statue".into(), "\"Statue\"".into())]).collect();
+    let fields: Vec<_> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let pusher = LevelObjectData::new("Pusher", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Pusher", &fields));
+    let pusher = spawn_object(app.world_mut(), &pusher);
+    // Its pushes are over after 70 frames.
+    run(&mut app, 1.5);
+    let mut tags = app.world().get::<nos_engine::level::Tags>(pusher).map(|t| t.0.clone()).unwrap_or_default();
+    tags.sort();
+    assert_eq!(tags, ["Simulates", "StatueDoesnt", "StatueRefused", "VelocityRead"]);
+
+    // How fast each goes now, from where it is half a second apart.
+    let placed = |app: &mut App| -> Vec<Transform> { names.iter().map(|n| transform_of(app, n)).collect() };
+    let before = placed(&mut app);
+    run(&mut app, 0.5);
+    let after = placed(&mut app);
+    let speed = |i: usize| (after[i].translation - before[i].translation) / 0.5;
+    let close = |a: Vec3, b: Vec3| a.abs_diff_eq(b, 0.05);
+    assert!(close(speed(0), Vec3::new(2.0, 0.0, 0.0)), "60 N s on 30 kg: {}", speed(0));
+    assert!(close(speed(1), Vec3::new(0.0, 0.0, -1.0)), "{}", speed(1));
+    assert!(close(speed(2), Vec3::new(1.0, 0.0, 0.0)), "30 N for a second on 30 kg: {}", speed(2));
+    assert!(close(speed(3), Vec3::ZERO), "torque only turns: {}", speed(3));
+    assert!(close(speed(4), Vec3::new(0.0, 1.0, 0.0)), "{}", speed(4));
+    // Turned 1.5 rad in the half second (3 rad/s about +Y); the one hit aside
+    // about +Y too (its +X side pushed to -Z).
+    let (axis, angle) = (after[3].rotation * before[3].rotation.inverse()).to_axis_angle();
+    assert!(axis.abs_diff_eq(Vec3::Y, 0.01) && (angle - 1.5).abs() < 0.08, "{axis} {angle}");
+    // Spinning fast (10 rad/s): over one frame, not to go round more than half a turn.
+    let before = transform_of(&mut app, "Aside").rotation;
+    app.update();
+    let (axis, _) = (transform_of(&mut app, "Aside").rotation * before.inverse()).to_axis_angle();
+    assert!(axis.abs_diff_eq(Vec3::Y, 0.01), "{axis}");
+    assert_eq!(transform_of(&mut app, "Statue").translation, Vec3::new(0.0, 2.0, 5.0), "didn't move");
 }
 
 #[test]

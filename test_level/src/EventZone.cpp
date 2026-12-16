@@ -37,4 +37,22 @@ void EventZone::fire() {
             world.spawn_prefab(prefab, *at);
         }
     }
+    if (push) {
+        throw_at_player();
+    }
+}
+
+void EventZone::throw_at_player() {
+    std::optional<nos::Vec3> from = transform.location_of(push);
+    std::optional<nos::Vec3> to = transform.location_of(world.player_pawn());
+    if (!from || !to) {
+        return;
+    }
+    nos::Vec3 toward = *to - *from;
+    toward.y = 0.0f;
+    // A little up, so it leaves what it stands on rather than scraping it.
+    nos::Vec3 throw_velocity = (toward.normalized() + nos::Vec3::unit_y() * 0.3f) * push_speed;
+    // A change of speed, so a heavy crate flies as far as a light one; warns
+    // by itself if `push` doesn't simulate physics.
+    physics.add_impulse(push, throw_velocity, true);
 }

@@ -25,6 +25,7 @@ mod attach;
 pub mod class_fields;
 pub mod cpp;
 mod field_info;
+mod forces;
 pub mod group;
 mod light;
 mod looking;

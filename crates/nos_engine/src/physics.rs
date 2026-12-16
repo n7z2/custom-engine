@@ -42,6 +42,7 @@ impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(PhysicsPlugins::default())
             .init_resource::<CollisionReady>()
+            .init_resource::<NotSimulatingWarned>()
             .add_systems(OnEnter(EngineMode::Playing), start_physics)
             .add_systems(OnExit(EngineMode::Playing), stop_physics.in_set(StopSet::Cleanup))
             .add_systems(FixedLast, count_physics_steps)
@@ -208,14 +209,34 @@ pub struct PropBody {
     pub start: Transform,
 }
 
+/// Impulses and velocities game code gave a [`PhysicsProp`] object before its
+/// body was made (its meshes still loading, or it was spawned this frame):
+/// given to the body as it starts. Forces given then are lost, as they only
+/// last a frame.
+#[derive(Component, Default, Debug)]
+pub(crate) struct EarlyPushes {
+    /// Newton-seconds, each at a point of the world or at the middle.
+    pub impulses: Vec<(Vec3, Option<Vec3>)>,
+    /// Metres per second, added to its speed.
+    pub speed_change: Vec3,
+    /// Its speed instead of `start_speed`.
+    pub velocity: Option<Vec3>,
+}
+
+/// The objects game code was warned about pushing this play, though they don't
+/// simulate physics: each once, so a force given every frame doesn't fill the log.
+#[derive(Resource, Default)]
+pub(crate) struct NotSimulatingWarned(pub std::collections::HashSet<Entity>);
+
 /// On meshes that need no more attention: they got a collider, or never will.
 #[derive(Component)]
 struct ColliderBuilt;
 
 /// On [`PhysicsProp`] objects once their meshes are loaded.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
-enum PropState {
-    Simulated,
+pub(crate) enum PropState {
+    /// Moved by its [`PropBody`], this entity.
+    Simulated(Entity),
     /// Can't be simulated (flat, so no volume): stays solid like the rest of
     /// the level.
     Solid,
@@ -242,9 +263,14 @@ impl CollisionReady {
 /// Play anyway after this long, in case something never loads.
 const MAX_LOADING_SECONDS: f32 = 10.0;
 
-fn start_physics(mut time: ResMut<Time<Physics>>, mut ready: ResMut<CollisionReady>) {
+fn start_physics(
+    mut time: ResMut<Time<Physics>>,
+    mut ready: ResMut<CollisionReady>,
+    mut warned: ResMut<NotSimulatingWarned>,
+) {
     time.unpause();
     *ready = CollisionReady::default();
+    warned.0.clear();
 }
 
 fn stop_physics(
@@ -253,7 +279,7 @@ fn stop_physics(
     colliders: Query<Entity, Or<(With<WorldCollider>, With<PropBody>)>>,
     props: Query<&PropBody>,
     mut transforms: Query<&mut Transform>,
-    built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>)>>,
+    built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>, With<EarlyPushes>)>>,
     not_solid: Query<Entity, With<NotSolid>>,
 ) {
     time.pause();
@@ -269,7 +295,7 @@ fn stop_physics(
         commands.entity(e).despawn();
     }
     for e in &built {
-        commands.entity(e).remove::<(ColliderBuilt, PropState)>();
+        commands.entity(e).remove::<(ColliderBuilt, PropState, EarlyPushes)>();
     }
 }
 
@@ -331,7 +357,7 @@ fn build_colliders(
         }
         if !level_objects.contains(root)
             || players.contains(root)
-            || prop == Ok(Some(&PropState::Simulated))
+            || matches!(prop, Ok(Some(PropState::Simulated(_))))
             || no_collision.contains(root)
         {
             commands.entity(source).insert(ColliderBuilt);
@@ -430,7 +456,7 @@ fn build_props(
     ready: Res<CollisionReady>,
     meshes: Res<Assets<Mesh>>,
     new: Query<
-        (Entity, &PhysicsProp, &LevelObject, &Transform, &GlobalTransform),
+        (Entity, &PhysicsProp, &LevelObject, &Transform, &GlobalTransform, Option<&EarlyPushes>),
         (Without<PropState>, Without<ChildOf>),
     >,
     parts: Query<(&Mesh3d, &GlobalTransform)>,
@@ -440,7 +466,7 @@ fn build_props(
     if !ready.loaded {
         return;
     }
-    for (source, prop, object, start, global) in &new {
+    for (source, prop, object, start, global, early) in &new {
         // The body has no scale; it's applied to the collider's points.
         let (scale, rotation, translation) = global.to_scale_rotation_translation();
         let body = Transform::from_translation(translation).with_rotation(rotation);
@@ -497,10 +523,10 @@ fn build_props(
         let volume = collider.as_ref().map_or(0.0, |c| c.mass(1.0));
         let Some(collider) = collider.filter(|_| volume > 0.0) else {
             warn!("No physics for {source}: its meshes have no volume, so it stays fixed");
-            commands.entity(source).insert(PropState::Solid);
+            commands.entity(source).insert(PropState::Solid).remove::<EarlyPushes>();
             continue;
         };
-        commands.entity(source).insert(PropState::Simulated);
+        let collider_center = collider.center_of_mass();
         let mut spawned = commands.spawn((
             PropBody {
                 source,
@@ -524,7 +550,8 @@ fn build_props(
                 prop.locked_axes(),
             ),
         ));
-        if prop.waits {
+        // Given a push before it started, something moved it already.
+        if prop.waits && early.is_none() {
             // Weightless, until something moves it.
             let waiting = Waiting { gravity: prop.gravity, start_speed: prop.start_speed.into() };
             spawned.insert((waiting, GravityScale(0.0), LinearVelocity::ZERO));
@@ -536,6 +563,23 @@ fn build_props(
             let speed = Vec3::from(prop.start_speed);
             spawned.insert(HitSound { sound: prop.hit_sound.clone(), speed, wait: 0.0 });
         }
+        if let Some(early) = early {
+            // Given before it started: its speed from now, then the pushes.
+            let mut speed = early.velocity.unwrap_or(prop.start_speed.into()) + early.speed_change;
+            for (axis, locked) in prop.lock_move.iter().enumerate() {
+                if *locked {
+                    speed[axis] = 0.0;
+                }
+            }
+            let center = body.transform_point(collider_center);
+            let mut impulse = ExternalImpulse::default().with_persistence(false);
+            for (push, at) in &early.impulses {
+                impulse.apply_impulse_at_point(*push, at.unwrap_or(center), center);
+            }
+            spawned.insert((LinearVelocity(speed), impulse));
+        }
+        let body = spawned.id();
+        commands.entity(source).insert(PropState::Simulated(body)).remove::<EarlyPushes>();
     }
 }
 

@@ -5,6 +5,56 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 103, forces (item 26 part 3)
+
+**Done** (engine + C API + C++ header + the Apartment's EventZone)
+- Forces on objects that simulate physics, like Unreal's
+  `UPrimitiveComponent::AddForce` / `AddForceAtLocation` / `AddImpulse` /
+  `AddImpulseAtLocation` / `AddTorqueInRadians` / `SetPhysicsLinearVelocity` /
+  `GetPhysicsLinearVelocity` / `IsSimulatingPhysics` and Unity's `ForceMode`s:
+  `physics.add_force(of, newtons, accel_change)`, `add_force_at(of, newtons,
+  at)`, `add_impulse(of, newton_seconds, velocity_change)`,
+  `add_impulse_at`, `add_torque(of, newton_metres, accel_change)`,
+  `set_velocity`, `velocity`, `is_simulating`; world directions. A force
+  lasts this frame: given as an impulse of force × the frame's time, so
+  called every tick it pushes steadily at any frame rate (avian's own
+  `ExternalForce` would add up over frames with no physics step). Locked
+  axes stay still.
+- Only on objects with Simulate physics: others give false and a warning in
+  the actor's log, once per object and play. Impulses and velocity given
+  before the body is made (spawned this frame, or the level still loading)
+  wait for it (`EarlyPushes`, given as the body starts); forces then are
+  lost. The prop's body is now found through `PropState::Simulated(body)`.
+- `crates/nos_engine/src/actor/forces.rs` (new), `physics.rs`. C API:
+  `physics_add_force` ... `physics_is_simulating`, `NOS_API_VERSION` 35;
+  `actor.hpp` `PhysicsGroup` methods of the same names (`accel_change` /
+  `velocity_change` default false).
+- The Apartment: there was no hand-made impulse path to move (the Hands
+  have no throw; the character's own push of props is engine movement).
+  `EventZone` gets `push` and `push_speed`: throws a thing at the player
+  (`add_impulse` with `velocity_change`, level and a little up). No zone
+  in the level uses it yet: the Apartment plays as before (throwing Crate 3
+  at the storage door's slam is parked as an idea for the user).
+- Tests: Rust (impulse = J/m, velocity change, force for a second = F/m,
+  acceleration, torque, off-centre impulse spins, set_velocity, locked
+  axes, pushes before the body exists, a non-simulating object stays and
+  warns once per object, again after Stop and Play); a real C++ class
+  across the border (`test_level/tests/cpp/Pusher.cpp`,
+  `cpp_forces_push_what_simulates_physics`); `zone_throws_its_push_at_the_player`
+  (a zone of its own).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 271 + 2
+  (own_look) + 6 (own_names), nos_engine 230, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 65, all
+  passing.
+
+**Checked by eye**: nothing; nothing drawn changed (no editor or HUD change).
+
+**Unverified**: a zone's throw seen in play (covered by
+`zone_throws_its_push_at_the_player` only); no zone in the Apartment uses it.
+
+**Next**: item 26 part 4 (hit callbacks).
+
 ## 2026-12-16: Session 102, routines (item 26 part 2)
 
 **Done** (engine + C API + C++ header + the Apartment's EventZone)

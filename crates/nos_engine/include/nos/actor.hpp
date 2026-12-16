@@ -1351,6 +1351,52 @@ public:
     bool is_overlapping(Entity other) const {
         return api().physics_is_overlapping_of(ctx(), self().bits(), other.bits());
     }
+
+    // Pushing objects that simulate physics (Simulate physics in their
+    // Properties), in the world's directions. For any other object these do
+    // nothing, return false and warn once in the log.
+
+    /// Pushes `of` with `force` (newtons) through its centre of mass for this
+    /// frame: called every tick, it pushes steadily, the same at any frame rate.
+    /// With `accel_change` it's an acceleration (m/s²) whatever it weighs.
+    /// Nothing before its body is made (the frame it's spawned). Unreal:
+    /// UPrimitiveComponent::AddForce; Unity: AddForce with ForceMode.Force.
+    bool add_force(Entity of, Vec3 force, bool accel_change = false) {
+        return api().physics_add_force(ctx(), of.bits(), detail::c(force), accel_change);
+    }
+    /// add_force at `at`, a point of the world: off its centre it turns too.
+    /// Unreal: AddForceAtLocation.
+    bool add_force_at(Entity of, Vec3 force, Vec3 at) {
+        return api().physics_add_force_at(ctx(), of.bits(), detail::c(force), detail::c(at));
+    }
+    /// A sudden push, once: `impulse` in newton-seconds, so its speed changes
+    /// by impulse / mass; with `velocity_change` a change of speed (m/s)
+    /// whatever it weighs. Given the frame it's spawned, it gets it as it
+    /// starts. Unreal: AddImpulse; Unity: AddForce with ForceMode.Impulse.
+    bool add_impulse(Entity of, Vec3 impulse, bool velocity_change = false) {
+        return api().physics_add_impulse(ctx(), of.bits(), detail::c(impulse), velocity_change);
+    }
+    /// add_impulse at `at`, a point of the world: off its centre it spins too.
+    /// Unreal: AddImpulseAtLocation.
+    bool add_impulse_at(Entity of, Vec3 impulse, Vec3 at) {
+        return api().physics_add_impulse_at(ctx(), of.bits(), detail::c(impulse), detail::c(at));
+    }
+    /// Turns `of` with `torque` (newton-metres around the world's axes) for
+    /// this frame; with `accel_change` an angular acceleration (rad/s²).
+    /// Unreal: AddTorqueInRadians; Unity: AddTorque.
+    bool add_torque(Entity of, Vec3 torque, bool accel_change = false) {
+        return api().physics_add_torque(ctx(), of.bits(), detail::c(torque), accel_change);
+    }
+    /// How fast and which way it moves, m/s, at once; its spin stays. Unreal:
+    /// SetPhysicsLinearVelocity; Unity: Rigidbody.linearVelocity.
+    bool set_velocity(Entity of, Vec3 velocity) {
+        return api().physics_set_velocity(ctx(), of.bits(), detail::c(velocity));
+    }
+    /// How fast and which way it moves, m/s; 0 for an object that doesn't
+    /// simulate physics. Unreal: GetPhysicsLinearVelocity.
+    Vec3 velocity(Entity of) const { return detail::cpp(api().physics_velocity(ctx(), of.bits())); }
+    /// It falls, tumbles and can be pushed. Unreal: IsSimulatingPhysics.
+    bool is_simulating(Entity of) const { return api().physics_is_simulating(ctx(), of.bits()); }
 };
 
 /// `camera`: the player's view and the arm it's on. Unreal:

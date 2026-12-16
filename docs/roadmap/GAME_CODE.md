@@ -90,7 +90,8 @@ does, notes) are written by the game from these, never added to the engine.
       forgotten on Stop. The Apartment's `EventZone` (a volume set in Details,
       `on_overlap_begin`) and doors (a volume each gives itself where it sweeps,
       `physics.overlapping()`) use them
-- [ ] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`)
+- [x] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`):
+      item 26 part 3
 - [ ] Callbacks for solid things: `on_hit(other, speed)` (`OnCollisionEnter`, `OnHit`)
 - [ ] Roadmap item 26 in parts (prefabs, sequences, forces, hits; each in Rust,
       the C API and C++ with a test across the border):
@@ -109,15 +110,26 @@ does, notes) are written by the game from these, never added to the engine.
         a timer of the actor; gone on Stop and with the actor. C
         `routines_*`, `NosRoutineStep`, the class's `on_routine_step`,
         `NOS_API_VERSION` 34. The Apartment's `EventZone` waits its delay with one
-      - [ ] Part 3, forces: `physics.add_force`, `add_impulse`, `add_torque`,
-        `set_velocity` / `velocity` on objects with Simulate Physics
-        (`UPrimitiveComponent::AddForce` / `AddImpulse` / `AddTorqueInRadians` /
-        `SetPhysicsLinearVelocity`), on avian's `ExternalForce` /
-        `ExternalImpulse` that props have already
+      - [x] Part 3, forces: `physics.add_force` / `add_force_at` (newtons, this
+        frame, as an impulse of force × frame time so it's the same at any
+        frame rate), `add_impulse` / `add_impulse_at` (newton-seconds, once),
+        `add_torque`, `set_velocity` / `velocity`, `is_simulating`, with
+        `accel_change` / `velocity_change` (`UPrimitiveComponent::AddForce` /
+        `AddImpulse` / `AddTorqueInRadians` / `SetPhysicsLinearVelocity`,
+        Unity's `ForceMode`s). Only on objects with Simulate physics (others:
+        false and a warning once); impulses and velocity given before the body
+        is made wait for it. C `physics_add_force` ..., `NOS_API_VERSION` 35.
+        The Apartment's `EventZone` throws a thing at the player (`push`,
+        `push_speed`), no zone in the level uses it yet
       - [ ] Part 4, hit callbacks: `on_hit(other, point, normal, impulse)` for
         solid things touching (`UPrimitiveComponent::OnComponentHit`,
         `AActor::NotifyHit`, Unity `OnCollisionEnter`), from the collisions
-        `physics.rs` already hears for hit sounds
+        `physics.rs` already hears for hit sounds; then hit sounds from real
+        contacts too (today `play_hits` plays on any speed change of 1.2 m/s or
+        more, so `set_velocity`, `velocity_change` and big impulses on a prop
+        with a hit sound make a false "hit", and one spawned and kicked the same
+        frame thuds as it spawns; found in part 3); a test pushing a body that has
+        gone to sleep
 ## 4. Input
 - [x] `key_pressed(key)`, `key_just_pressed(key)`
 - [x] Actions instead of keys (Next up 18 part 1): input actions bound to keys and
