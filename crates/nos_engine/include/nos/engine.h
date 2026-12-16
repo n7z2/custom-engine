@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 36
+#define NOS_API_VERSION 37
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -570,6 +570,12 @@ struct NosApi {
        for any other light. Unreal: SetOuterConeAngle. */
     bool (*light_set_cone_angle)(void*, NosEntity of, float degrees);
     float (*light_cone_angle)(void*, NosEntity of);
+    /* Whether things cast shadows in its light (every light does unless set
+       otherwise): in real time when lit per pixel, a tube light's not yet; lit
+       per vertex, baked shadows stay as baked. The getter gives false if it
+       isn't a light. Unreal: SetCastShadows. */
+    bool (*light_set_cast_shadows)(void*, NosEntity of, bool on);
+    bool (*light_casts_shadows)(void*, NosEntity of);
 
     /* How surfaces are drawn (0 lit, 1 unlit, 2 wireframe, 3 lit wireframe,
        4 lighting only, 5 light complexity, 6 collision, 7 vertex colours,

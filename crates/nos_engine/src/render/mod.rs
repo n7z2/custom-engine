@@ -65,11 +65,13 @@ impl Plugin for NosRenderPlugin {
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
         app.add_plugins((sky::SkyPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
-            // We don't use Bevy's shadow maps or prepasses: shadows are
-            // baked into vertex colours or drawn as blobs (per-pixel
-            // lighting's real-time shadows are roadmap item 28).
+            // No prepasses. Lit per vertex, shadows are baked into vertex
+            // colours or drawn as blobs, and there are no Bevy lights, so
+            // no shadow maps are drawn; per pixel, the real-time lights whose
+            // Shadows are on draw our surfaces into their shadow maps
+            // (`lighting`).
             prepass_enabled: false,
-            shadows_enabled: false,
+            shadows_enabled: true,
             ..default()
         })
         .init_resource::<NosEnvironment>()
@@ -211,8 +213,9 @@ pub struct NosPointLight {
     /// A spot light shines along the object's forward direction (-Z). Degrees
     /// from the middle of the cone to its edge; `None` shines all around.
     pub angle: Option<f32>,
-    /// Whether things cast shadows in it. Only for baked lights: dynamic ones
-    /// never do.
+    /// Whether things cast shadows in it (Properties' Shadows, on by
+    /// default). Per vertex, baked into the walls: dynamic lights never cast
+    /// any. Per pixel, in real time whatever its mobility, except a tube's.
     pub shadows: bool,
 }
 
@@ -279,8 +282,8 @@ impl Default for NosPointLight {
 /// cone of light along the object's forward direction (-Z), such as a game's
 /// flashlight. Game code adds it with `light.add_spot_light`; lamps placed in a
 /// level are [`NosPointLight`]s (a Spot Light object is one with an angle). Only
-/// one is drawn at a time, the first shown. Like the dynamic point lights it
-/// shines through walls.
+/// one is drawn at a time, the first shown. Lit per vertex, like the dynamic
+/// point lights it shines through walls; per pixel it casts shadows.
 #[derive(Component, Clone, Debug, Reflect)]
 #[require(Transform, Visibility)]
 pub struct NosSpotLight {
@@ -289,6 +292,10 @@ pub struct NosSpotLight {
     pub range: f32,
     /// Degrees from the middle of the cone to its edge.
     pub angle: f32,
+    /// Whether things cast shadows in it, in real time when lit per pixel
+    /// (none per vertex). On unless game code says otherwise
+    /// (`light.set_cast_shadows`).
+    pub shadows: bool,
 }
 
 impl Default for NosSpotLight {
@@ -298,6 +305,7 @@ impl Default for NosSpotLight {
             intensity: 1.8,
             range: 14.0,
             angle: 24.0,
+            shadows: true,
         }
     }
 }

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::{level::EnvironmentData, render::lighting::LightingMethod, settings::WindowMode, volume::TriggerFilter};
+use crate::{level::EnvironmentData, render::lighting::{LightingMethod, ShadowQuality}, settings::WindowMode, volume::TriggerFilter};
 
 /// The project file's name, in the folder that holds `assets/`.
 pub const PROJECT_FILE: &str = "project.ron";
@@ -285,6 +285,10 @@ pub struct ProjectRendering {
     /// lighting methods): per vertex, the PS2 way and the default, or per pixel
     /// as real-time lights. A level may choose otherwise in Level Settings.
     pub lighting_method: LightingMethod,
+    /// How real-time shadows are drawn when lit per pixel (Unreal: the shadow
+    /// quality scalability group): Off, Low, Medium (the default) or High.
+    /// Which lights cast them is each light's own Shadows switch.
+    pub shadow_quality: ShadowQuality,
     /// The 3D picture's size as a share of the screen's, 0.1 to 1 (Unreal: Manual
     /// Screen Percentage, `r.ScreenPercentage`, divided by 100). 1, the default,
     /// draws at the screen's own size; less gives the PS2's big pixels, sharp
@@ -312,6 +316,7 @@ impl Default for ProjectRendering {
         let level = crate::render::NosEnvironment::default();
         Self {
             lighting_method: LightingMethod::PerVertex,
+            shadow_quality: ShadowQuality::Medium,
             render_scale: 1.0,
             force_nearest_textures: true,
             mipmaps: true,
@@ -475,6 +480,8 @@ mod tests {
         let read = |text: &str| ProjectSettings::from_ron(&format!("(rendering: ({text}))")).unwrap().rendering;
         assert!(!read("force_nearest_textures: false").force_nearest_textures);
         assert_eq!(read("lighting_method: PerPixel").lighting_method, LightingMethod::PerPixel);
+        assert_eq!(rendering.shadow_quality, ShadowQuality::Medium, "Bevy's own shadow maps by default");
+        assert_eq!(read("shadow_quality: Off").shadow_quality, ShadowQuality::Off);
         assert_eq!(read("new_level_color_levels: 900.0").new_level_color_levels, COLOR_LEVELS_MAX);
         assert_eq!(read("new_level_color_levels: -3.0").new_level_color_levels, 0.0);
         assert_eq!(read("new_level_color_levels: 15.4").new_level_color_levels, 15.0, "whole levels");
@@ -529,6 +536,7 @@ mod tests {
             },
             rendering: ProjectRendering {
                 lighting_method: LightingMethod::PerPixel,
+                shadow_quality: ShadowQuality::High,
                 render_scale: 0.4,
                 mipmaps: false,
                 new_level_color_levels: 0.0,

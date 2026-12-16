@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 36;
+pub const NOS_API_VERSION: u32 = 37;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -823,6 +823,8 @@ pub struct NosApi {
     /// Degrees from the middle to the edge.
     pub light_set_cone_angle: extern "C" fn(Ctx, u64, f32) -> bool,
     pub light_cone_angle: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_cast_shadows: extern "C" fn(Ctx, u64, bool) -> bool,
+    pub light_casts_shadows: extern "C" fn(Ctx, u64) -> bool,
     /// [`DrawMode::index`]; one it doesn't know is left alone.
     pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
     pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
@@ -1486,6 +1488,12 @@ extern "C" fn api_light_set_cone_angle(ctx: Ctx, of: u64, degrees: f32) -> bool 
 extern "C" fn api_light_cone_angle(ctx: Ctx, of: u64) -> f32 {
     with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().cone_angle(e)))
 }
+extern "C" fn api_light_set_cast_shadows(ctx: Ctx, of: u64, on: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_cast_shadows(e, on)))
+}
+extern "C" fn api_light_casts_shadows(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().casts_shadows(e)))
+}
 
 // screen
 extern "C" fn api_screen_set_draw_mode(ctx: Ctx, mode: u32) {
@@ -1815,6 +1823,8 @@ static API: NosApi = NosApi {
     light_range: api_light_range,
     light_set_cone_angle: api_light_set_cone_angle,
     light_cone_angle: api_light_cone_angle,
+    light_set_cast_shadows: api_light_set_cast_shadows,
+    light_casts_shadows: api_light_casts_shadows,
     screen_set_draw_mode: api_screen_set_draw_mode,
     screen_draw_mode: api_screen_draw_mode,
     screen_set_show_flag: api_screen_set_show_flag,
@@ -2636,6 +2646,10 @@ mod tests {
         assert!((API.light_set_visible)(ctx, t, false));
         assert!(!(API.light_is_visible)(ctx, t));
         assert!(!(API.light_set_visible)(ctx, 0, false), "nothing");
+        assert!((API.light_casts_shadows)(ctx, t));
+        assert!((API.light_set_cast_shadows)(ctx, t, false));
+        assert!(!(API.light_casts_shadows)(ctx, t));
+        assert!(!(API.light_set_cast_shadows)(ctx, 0, true) && !(API.light_casts_shadows)(ctx, 0), "nothing");
 
         assert_eq!((API.camera_arm_object)(ctx), 0, "no player, no arm");
         (API.transform_attach)(ctx, t, (API.camera_object)(ctx), Transform::IDENTITY.into());

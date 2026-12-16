@@ -192,6 +192,30 @@ impl LightGroup<'_, '_> {
         })
         .unwrap_or(0.0)
     }
+
+    /// Whether things cast shadows in its light, until play stops. Every light
+    /// does unless set otherwise (a placed light: its Shadows in Properties).
+    /// Lit per pixel they're drawn in real time, as the project's Shadow
+    /// Quality says (a tube light's not yet); lit per vertex, a baked light's
+    /// shadows stay in the walls as they were baked and dynamic lights cast
+    /// none. False if `of` isn't a light. Unreal:
+    /// `ULightComponent::SetCastShadows`.
+    pub fn set_cast_shadows(self, of: Entity, on: bool) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.shadows = on,
+            AnyLight::Spot(mut l) => l.shadows = on,
+        })
+        .is_some()
+    }
+
+    /// False if it isn't a light. Unreal: `ULightComponent::CastShadows`.
+    pub fn casts_shadows(self, of: Entity) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.shadows,
+            AnyLight::Spot(l) => l.shadows,
+        })
+        .unwrap_or(false)
+    }
 }
 
 #[cfg(test)]
@@ -245,6 +269,11 @@ mod tests {
         assert!(ctx.light().is_visible(torch));
         ctx.light().set_visible(torch, false);
 
+        assert!(ctx.light().casts_shadows(torch), "on, as every light");
+        assert!(ctx.light().set_cast_shadows(torch, false));
+        assert!(!ctx.light().casts_shadows(torch));
+        assert!(!ctx.components().get::<NosSpotLight>(torch).unwrap().shadows);
+
         stop(&mut app);
         assert!(spot_query(&mut app).is_empty(), "taken away on Stop");
         assert!(app.world().get::<LightHidden>(torch).is_none());
@@ -271,10 +300,16 @@ mod tests {
         assert!(!ctx.light().is_visible(lamp));
         assert_eq!(ctx.components().get::<DemoFlicker>(lamp).unwrap().base_intensity, 0.5, "flickers around it");
         assert_eq!(ctx.light().intensity(lamp), 0.5);
+        assert!(!ctx.light().casts_shadows(spot), "as placed");
+        assert!(ctx.light().set_cast_shadows(lamp, true) && ctx.light().set_cast_shadows(spot, true));
+        assert!(ctx.light().casts_shadows(lamp) && ctx.light().casts_shadows(spot));
+        let nothing = Entity::from_raw(9999);
+        assert!(!ctx.light().set_cast_shadows(nothing, true) && !ctx.light().casts_shadows(nothing), "not a light");
 
         stop(&mut app);
         let light = app.world().get::<NosPointLight>(lamp).unwrap();
         assert_eq!((light.intensity, light.color), (1.0, Color::srgb(1.0, 1.0, 1.0)), "as placed again");
+        assert!(!light.shadows, "its Shadows as placed");
         assert_eq!(app.world().get::<NosPointLight>(spot).unwrap().angle, Some(30.0));
         assert!(app.world().get::<LightHidden>(lamp).is_none());
     }

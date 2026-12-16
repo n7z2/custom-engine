@@ -14,7 +14,8 @@
 //   (only Baked Lighting and Vertex Colors still show the per-vertex data).
 //   Fog is worked out per pixel too; textures, colour levels and dither stay. A
 //   model's normal map (NOS_NORMAL_MAP) and roughness / metal map are read
-//   only then.
+//   only then. Lights that cast shadows darken what's in their shadow, their
+//   bounced light too, so neither goes through walls.
 
 #import bevy_pbr::{
     mesh_functions,
@@ -32,7 +33,11 @@
     pbr_functions,
     pbr_types,
     clustered_forward,
+    mesh_bindings,
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    mesh_view_types::POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     mesh_view_bindings::clusterable_objects,
+    shadows,
 }
 #endif
 
@@ -136,6 +141,8 @@ struct NosVertexOutput {
     @location(6) tangent: vec4<f32>,
 #endif
 #endif
+    // Bevy's flags for the mesh: whether shadows fall on it.
+    @location(7) @interpolate(flat) mesh_flags: u32,
 #endif
 };
 
@@ -284,6 +291,7 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
     out.world_position = world_position.xyz;
     out.normal = n;
 #ifdef PER_PIXEL
+    out.mesh_flags = mesh_bindings::mesh[vertex.instance_index].flags;
     out.tint = vec3<f32>(1.0);
 #ifdef VERTEX_COLORS
     if (material.flags & FLAG_VCOL_IS_LIGHTING) == 0u {
@@ -350,6 +358,8 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     pbr.material.perceptual_roughness = material.surface.x * rough_metal.g;
     pbr.material.metallic = material.surface.y * rough_metal.b;
     pbr.frag_coord = in.clip_position;
+    // Shadows fall on it unless the mesh says otherwise.
+    pbr.flags = in.mesh_flags;
     pbr.world_position = vec4<f32>(in.world_position, 1.0);
     let n = normalize(in.normal);
     pbr.world_normal = n;
@@ -393,20 +403,27 @@ fn lights_here(in: NosVertexOutput) -> u32 {
 // surface (of diffuse colour `diffuse`) faces: a share (material.surface.z) of
 // what a surface facing one of ours gets, fading as ours do, (1 - d / range)².
 // Stands in for the bounce per-vertex lighting bakes. Mirrors
-// `lighting::bounced_light`.
+// `lighting::bounced_light`. A light that casts shadows bounces only where it
+// shines, so its light stays in its room (in its shadow there's none either).
 fn bounced_light(in: NosVertexOutput, diffuse: vec3<f32>) -> vec3<f32> {
     let share = material.surface.z;
     if share <= 0.0 {
         return vec3<f32>(0.0);
     }
     let ranges = lights_near(in);
+    let receives = (in.mesh_flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
     var sum = vec3<f32>(0.0);
     for (var i = ranges.first_point_light_index_offset; i < ranges.first_spot_light_index_offset; i = i + 1u) {
-        let light = &clusterable_objects.data[clustered_forward::get_clusterable_object_id(i)];
+        let light_id = clustered_forward::get_clusterable_object_id(i);
+        let light = &clusterable_objects.data[light_id];
         let inverse_square_range = (*light).color_inverse_square_range.w;
         let distance = length((*light).position_radius.xyz - in.world_position);
         let fade = max(1.0 - distance * sqrt(inverse_square_range), 0.0);
-        sum = sum + (*light).color_inverse_square_range.rgb * fade * fade * inverse_square_range;
+        var lit = 1.0;
+        if receives && ((*light).flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && fade > 0.0 {
+            lit = shadows::fetch_point_shadow(light_id, vec4<f32>(in.world_position, 1.0), normalize(in.normal));
+        }
+        sum = sum + (*light).color_inverse_square_range.rgb * fade * fade * inverse_square_range * lit;
     }
     // Ours a third of the way out is 4/9 of its intensity; Bevy's there is
     // colour / (π (range / 3)²) through the exposure: 81/4.

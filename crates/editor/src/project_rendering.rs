@@ -1,4 +1,5 @@
-//! Project Settings > Rendering: how levels are lit (the Lighting Method), what
+//! Project Settings > Rendering: how levels are lit (the Lighting Method and,
+//! lit per pixel, the Shadow Quality), what
 //! a player's screen starts with (`project.ron`'s
 //! `screen` and its render scale, until they choose otherwise in the game's
 //! options), how textures and models are made ready (the PS2 switches, the
@@ -13,7 +14,7 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use nos_engine::{
     project::{ProjectRendering, ProjectScreen, ProjectSettings, COLOR_LEVELS_MAX, RENDER_SCALE_RANGE},
-    render::lighting::LightingMethod,
+    render::lighting::{LightingMethod, ShadowQuality},
     settings::{clamp_frame_rate_limit, ScreenSettings, UserSettings, WindowMode, FRAME_RATE_LIMIT_RANGE, RESOLUTION_RANGE},
 };
 
@@ -103,6 +104,7 @@ pub fn rendering_page(ui: &mut egui::Ui, rendering: &mut ProjectRendering, scree
                 lighting_method_list(ui, "project lighting method", &mut chosen, None);
                 *method = chosen.unwrap_or_default();
             });
+            setting(ui, "Shadow Quality", SHADOW_QUALITY_HINT, &mut rendering.shadow_quality, &default.shadow_quality, shadow_quality_list);
         });
     });
     theme::section(ui, "Screen", |ui| {
@@ -223,6 +225,31 @@ pub fn rendering_page(ui: &mut egui::Ui, rendering: &mut ProjectRendering, scree
     });
 }
 
+/// What the Shadow Quality's row says about it.
+const SHADOW_QUALITY_HINT: &str = "How real-time shadows are drawn when lit per pixel. Off: none, light goes \
+     through walls. Low: small shadow maps, hard edges. Medium: soft edges. High: twice Medium's detail, four \
+     times its memory. Which lights cast them is each light's Shadows. Per-vertex lighting's baked shadows stay \
+     as they are.";
+
+/// Shadow Quality: a dropdown of the qualities, the chosen one's radio button
+/// on.
+fn shadow_quality_list(ui: &mut egui::Ui, quality: &mut ShadowQuality) {
+    let popup = egui::Id::new("project shadow quality");
+    if is_asked_row(ui, "Shadow Quality") {
+        ui.memory_mut(|m| m.open_popup(popup));
+    }
+    let button = dropdown_button(ui, popup, quality.name(), theme::TEXT, DROPDOWN_WIDTH);
+    dropdown_menu(ui, popup, &button, |ui| {
+        ui.set_min_width(DROPDOWN_WIDTH);
+        for each in ShadowQuality::ALL {
+            if ui.radio(*quality == each, each.name()).clicked() {
+                *quality = each;
+                ui.memory_mut(|m| m.close_popup());
+            }
+        }
+    });
+}
+
 /// Window Mode: a dropdown of the modes, the chosen one's radio button on.
 fn window_mode_list(ui: &mut egui::Ui, mode: &mut WindowMode) {
     let popup = egui::Id::new("project window mode");
@@ -313,6 +340,8 @@ mod tests {
             "LIGHTING",
             "Lighting Method",
             "Per-vertex lighting",
+            "Shadow Quality",
+            "Medium",
             "SCREEN",
             "Resolution",
             "Window Mode",
@@ -333,8 +362,10 @@ mod tests {
         }
         assert_eq!((rendering, screen.window_mode), (ProjectRendering::default(), WindowMode::Borderless), "drawing changes nothing");
 
-        let mut rendering = ProjectRendering { lighting_method: LightingMethod::PerPixel, ..Default::default() };
+        let mut rendering =
+            ProjectRendering { lighting_method: LightingMethod::PerPixel, shadow_quality: ShadowQuality::High, ..Default::default() };
         let texts = page_texts(&mut rendering, &mut screen);
         assert!(texts.iter().any(|t| t == "Per-pixel lighting"), "the chosen method: {texts:?}");
+        assert!(texts.iter().any(|t| t == "High"), "the chosen shadow quality: {texts:?}");
     }
 }

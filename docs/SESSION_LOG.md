@@ -5,6 +5,75 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 108, Shadows per pixel from lamps, spots and the flashlight (item 28 part 1)
+
+**Done** (engine, editor, C++ API; the Apartment's `project.ron` gets the new line, `shadow_quality: Medium`, as the editor saves it; its level and classes unchanged)
+- Item 28 split into 4 parts in RENDERING.md 7: 1 shadows from lamps, spots
+  and the flashlight (this); 2 tube lights' shadows and cut-outs; 3 the sun
+  and sky; 4 the Apartment and the README pictures.
+- Per pixel, a light whose Shadows are on (Properties, saved in the level, on
+  by default as Unreal's Cast Shadows) casts real-time shadows, whatever its
+  mobility; `NosMaterial` now draws into Bevy's shadow maps (none are drawn per
+  vertex: no Bevy lights there) and receives them (the mesh's flags passed to
+  the per-pixel shader). The flashlight (`NosSpotLight::shadows`) too.
+- Project Settings > Rendering > Lighting > **Shadow Quality** (dropdown with
+  radio buttons): Off, Low (512 px cube maps, hard edges), Medium (Bevy's
+  1024, soft; default), High (2048); spot maps twice that.
+  `project.ron` `rendering.shadow_quality`.
+- Game code: `light.set_cast_shadows(of, on)` / `casts_shadows(of)` in Rust,
+  C (`NOS_API_VERSION` 37) and C++ (Unreal `SetCastShadows`).
+- See-through surfaces (any `NosMaterial` not opaque: glass, glows,
+  particles, blob shadows; cut-outs too for now) cast none. The Player's
+  stand-in capsule casts none: the view and the flashlight are inside it
+  (Bevy's shadow pass draws both sides, so it hid the whole beam).
+- A light switched off (`LightHidden`: the flashlight off, a lamp switched
+  off by game code) casts no shadows, so its shadow maps aren't drawn (Bevy
+  draws them for a light of zero brightness too).
+- Each point light's bounce stand-in is weighed by its own shadow, so it no
+  longer lights the next room (nor its own shadows).
+- Decided: tube lights cast no shadows per pixel yet (a cube map per part
+  won't do; the middle part alone would shadow a sliver: part 2, from the
+  middle for the whole row, needs our own light loop); no cap across tubes yet.
+- Cost in the Apartment at Medium: 3 shadowed point lights (TV, bedside lamp,
+  standby) = 18 shadow pictures of 1024 px, 2 spots (moonlight, flashlight)
+  of 2048 px, about 100 MB; fill lights and tubes none. Frame time not measured.
+- Tests: shadow quality sizes and names, which lights cast (per light, tube
+  parts never, quality Off none, followed when changed), cameras' filtering,
+  see-through surfaces, the Player's body, `set_cast_shadows` in Rust and C,
+  the project setting read and saved, the Rendering page's row.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes, no warnings. `cargo.exe test --workspace --lib --bins --tests`:
+  editor 274 + 2 (own_look) + 6 (own_names), nos_engine 255, cpp_parity 2,
+  manual 14, old_name 2, nos_header_tool 6, nos_derive 2, test_level classes
+  66, all passing.
+
+**Checked by eye** (`screenshots/s108-*.png`, not committed): per pixel from
+the README spots: living room (the coffee table now shadows the TV's light off
+the sofa and floor), kitchen (as before: its lights are tubes), bedroom (the
+nightstand and lamp shadow the wall and floor; the bedroom neon's glow mesh
+shadows the lamp's light above it), neon sign (as before, a tube); Low and High
+beside Medium on the bedside lamp (hard vs soft edges); Play per pixel with the
+flashlight on (`s108-flashlight-per-pixel.png`, `-near-per-pixel.png`: the
+beam on the bar with the bar's shadow behind it); Project Settings > Rendering
+with the Shadow Quality dropdown open. Per vertex against session 107's shots
+(`p3-*-per-vertex.png`, the last commit's code): neon identical. Bedroom: 2
+pixels differ from session 107 in both new runs and 1 between the two new runs,
+one colour level each, in one 30x6 px patch; the per-vertex shader source is
+unchanged (all shader changes are inside `#ifdef PER_PIXEL`), so this is taken
+as noise; the old code was not run twice to confirm. (A first neon shot had the
+editor's hover outline on the sign, from the mouse; retaken.)
+
+**Unverified**: by hand (the dropdown clicked, the Shadows box switched while
+looking); frame time with shadows; a second graphics card; masked cut-outs
+(none in the Apartment). The neon sign's pink still goes through the bedroom
+wall (a tube: part 2). Shadows from glow meshes (the bedroom neon's tube
+shadows the bedside lamp's light on the wall) are as Unreal would draw them.
+
+**Next**: item 28 part 2 (tube lights' shadows from their middle, cut-out
+shadows, a per-object Cast Shadows).
+
+---
+
 ## 2026-12-16: Session 107, Lighting Method: the Apartment both ways (item 27 part 3, item 27 done)
 
 **Done** (engine, editor, the Apartment's sofa; no game-code function)

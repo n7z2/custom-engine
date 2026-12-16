@@ -1149,10 +1149,14 @@ impl Panel<'_, '_> {
                 field(ui, "Flickers", "Only dynamic light can: choose Dynamic or Both", flicker, &false, |ui, v| {
                     ui.checkbox(v, "");
                 });
-                field(ui, "Shadows", "Baked only. Off: a soft fill light that goes through everything", shadows, &true, |ui, v| {
+                let hint = "Things cast shadows in its light: baked when lit per vertex (dynamic light never casts any), \
+                    in real time when lit per pixel (not a tube's yet; Project Settings > Rendering > Shadow Quality). \
+                    Off: a fill light that goes through everything";
+                field(ui, "Shadows", hint, shadows, &true, |ui, v| {
                     ui.checkbox(v, "");
                 });
-                let hint = "Baked: soft shadows, can't change while playing. Dynamic: can move, flicker and be switched, no shadows";
+                let hint = "Baked: soft shadows, can't change while playing. Dynamic: can move, flicker and be switched, no shadows \
+                    lit per vertex";
                 field(ui, "Mobility", hint, mode, &LightMobility::Baked, |ui, mode| {
                     egui::ComboBox::from_id_salt("mobility").selected_text(format!("{mode:?}")).show_ui(ui, |ui| {
                         for choice in [LightMobility::Baked, LightMobility::Dynamic, LightMobility::Both] {

@@ -13,7 +13,9 @@
 //!   lights each pixel with them (Bevy's physically based lighting), with the
 //!   same textures, their sharp filtering, fog and colour levels, and a model's
 //!   normal and roughness / metal maps. A tube light is a row of lights along
-//!   its length ([`TubeLightPart`]).
+//!   its length ([`TubeLightPart`]). Lights whose Shadows are on cast real-time
+//!   shadows, drawn as the project's [`ShadowQuality`] says (tube lights not
+//!   yet: see [`real_time_light`]).
 //!
 //! The method in use ([`ActiveLightingMethod`]) is the project's
 //! ([`ProjectRendering::lighting_method`](crate::project::ProjectRendering)),
@@ -26,10 +28,14 @@
 
 use std::f32::consts::PI;
 
-use bevy::{prelude::*, render::camera::Exposure};
+use bevy::{
+    pbr::{DirectionalLightShadowMap, NotShadowCaster, PointLightShadowMap, ShadowFilteringMethod},
+    prelude::*,
+    render::camera::Exposure,
+};
 use serde::{Deserialize, Serialize};
 
-use super::{LightHidden, NosEnvironment, NosPointLight, NosSpotLight};
+use super::{LightHidden, NosEnvironment, NosMaterial, NosPointLight, NosSpotLight};
 use crate::{project::ProjectSettings, shadows::Effect};
 
 /// How placed lights light surfaces (rule 6). Unreal: Project Settings >
@@ -65,6 +71,68 @@ impl LightingMethod {
             "pervertex" | "vertex" => Some(LightingMethod::PerVertex),
             "perpixel" | "pixel" => Some(LightingMethod::PerPixel),
             _ => None,
+        }
+    }
+}
+
+/// How real-time shadows are drawn when lit per pixel: Project Settings >
+/// Rendering > Shadow Quality (Unreal: the shadow quality scalability group and
+/// `r.Shadow.MaxResolution`; Unity: Quality > Shadow Resolution). Which lights
+/// cast them is each light's own Shadows switch. Per-vertex lighting's baked
+/// shadows don't change with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Reflect)]
+pub enum ShadowQuality {
+    /// No real-time shadows: light goes through walls, the cheapest.
+    Off,
+    /// Small shadow maps with hard edges.
+    Low,
+    /// Bevy's own sizes, soft edges.
+    #[default]
+    Medium,
+    /// Twice the detail of Medium, four times the memory.
+    High,
+}
+
+impl ShadowQuality {
+    pub const ALL: [ShadowQuality; 4] = [ShadowQuality::Off, ShadowQuality::Low, ShadowQuality::Medium, ShadowQuality::High];
+
+    /// The name shown in the editor.
+    pub fn name(self) -> &'static str {
+        match self {
+            ShadowQuality::Off => "Off",
+            ShadowQuality::Low => "Low",
+            ShadowQuality::Medium => "Medium",
+            ShadowQuality::High => "High",
+        }
+    }
+
+    /// Whether lights cast real-time shadows at all.
+    pub fn casts(self) -> bool {
+        self != ShadowQuality::Off
+    }
+
+    /// Pixels along each side of the six pictures of a point light's shadow
+    /// map (a cube map): 512, 1024 (Bevy's default) or 2048.
+    pub fn point_map_size(self) -> usize {
+        match self {
+            ShadowQuality::Off | ShadowQuality::Low => 512,
+            ShadowQuality::Medium => 1024,
+            ShadowQuality::High => 2048,
+        }
+    }
+
+    /// Pixels along each side of a spot light's shadow map (Bevy's spot lights
+    /// use its directional lights' size): 1024, 2048 (Bevy's default) or 4096.
+    pub fn spot_map_size(self) -> usize {
+        self.point_map_size() * 2
+    }
+
+    /// How a shadow's edge is smoothed: Low reads the shadow map once
+    /// (hard, stair-stepped edges), the others blur it (Bevy's default).
+    pub fn filtering(self) -> ShadowFilteringMethod {
+        match self {
+            ShadowQuality::Off | ShadowQuality::Low => ShadowFilteringMethod::Hardware2x2,
+            ShadowQuality::Medium | ShadowQuality::High => ShadowFilteringMethod::Gaussian,
         }
     }
 }
@@ -109,11 +177,13 @@ impl Plugin for LightingMethodPlugin {
             .insert_resource(ActiveLightingMethod(project))
             .init_resource::<AmbientBefore>()
             .register_type::<LightingMethod>()
+            .register_type::<ShadowQuality>()
             .add_systems(
                 Update,
                 (
                     choose_lighting_method,
-                    (light_per_pixel, light_tubes_per_pixel).run_if(per_pixel),
+                    (light_per_pixel, light_tubes_per_pixel, follow_shadow_quality, see_through_casts_no_shadow)
+                        .run_if(per_pixel),
                     end_per_pixel_lights.run_if(per_vertex),
                 )
                     .chain(),
@@ -214,21 +284,36 @@ pub fn tube_light_part_offset(length: f32, parts: usize, index: usize) -> f32 {
 
 /// Ours as Bevy's: a spot if it has an angle, else a point; `share` of its
 /// light (a part of a tube light), as big as that part's piece of the tube.
-fn real_time_light(light: &NosPointLight, hidden: bool, share: usize) -> RealTimeLight {
-    let share = share.max(1) as f32;
-    let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) / share };
-    let radius = light.length / share / 2.0;
+/// It casts shadows when its Shadows are on, it's shown and `quality` draws
+/// any (a light switched off draws no shadow maps), except a
+/// part of a tube light: a shadow map for each of its up to
+/// [`MAX_TUBE_LIGHT_PARTS`] lights would cost six pictures apiece, and one
+/// for the middle part alone would shadow only its share. (Unreal shadows a
+/// tube from its middle for all of it; that needs our own light loop in the
+/// per-pixel shader, roadmap item 28.)
+fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: ShadowQuality) -> RealTimeLight {
+    let share = share.max(1);
+    let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) / share as f32 };
+    let radius = light.length / share as f32 / 2.0;
+    let shadows = light.shadows && !hidden && quality.casts() && share == 1;
     match light.angle {
-        None => RealTimeLight::Point(PointLight { color: light.color, intensity, range: light.range, radius, ..default() }),
-        Some(angle) => RealTimeLight::Spot(spot(light.color, intensity, light.range, angle)),
+        None => RealTimeLight::Point(PointLight {
+            color: light.color,
+            intensity,
+            range: light.range,
+            radius,
+            shadows_enabled: shadows,
+            ..default()
+        }),
+        Some(angle) => RealTimeLight::Spot(spot(light.color, intensity, light.range, angle, shadows)),
     }
 }
 
 /// A Bevy spot light with a soft edge, as ours: full from the middle to about
 /// half its angle.
-fn spot(color: Color, intensity: f32, range: f32, angle: f32) -> SpotLight {
+fn spot(color: Color, intensity: f32, range: f32, angle: f32, shadows: bool) -> SpotLight {
     let outer = angle.to_radians().clamp(0.0, PI / 2.0);
-    SpotLight { color, intensity, range, outer_angle: outer, inner_angle: outer * 0.5, ..default() }
+    SpotLight { color, intensity, range, outer_angle: outer, inner_angle: outer * 0.5, shadows_enabled: shadows, ..default() }
 }
 
 enum RealTimeLight {
@@ -237,7 +322,11 @@ enum RealTimeLight {
 }
 
 fn same_point(a: &PointLight, b: &PointLight) -> bool {
-    a.color == b.color && a.intensity == b.intensity && a.range == b.range && a.radius == b.radius
+    a.color == b.color
+        && a.intensity == b.intensity
+        && a.range == b.range
+        && a.radius == b.radius
+        && a.shadows_enabled == b.shadows_enabled
 }
 
 fn same_spot(a: &SpotLight, b: &SpotLight) -> bool {
@@ -246,6 +335,12 @@ fn same_spot(a: &SpotLight, b: &SpotLight) -> bool {
         && a.range == b.range
         && a.outer_angle == b.outer_angle
         && a.inner_angle == b.inner_angle
+        && a.shadows_enabled == b.shadows_enabled
+}
+
+/// The project's shadow quality (Medium without a project).
+fn shadow_quality(project: Option<&ProjectSettings>) -> ShadowQuality {
+    project.map_or_else(default, |p| p.rendering.shadow_quality)
 }
 
 /// The level's sun as a real-time light, made while lighting per pixel.
@@ -281,12 +376,14 @@ fn sun_transform(direction: Vec3) -> Transform {
 fn light_per_pixel(
     mut commands: Commands,
     env: Res<NosEnvironment>,
+    project: Option<Res<ProjectSettings>>,
     lamps: Query<(Entity, &NosPointLight, Has<LightHidden>, Option<&PointLight>, Option<&SpotLight>)>,
     spots: Query<(Entity, &NosSpotLight, Has<LightHidden>, Option<&SpotLight>), Without<NosPointLight>>,
     mut suns: Query<(Entity, &mut DirectionalLight, &mut Transform), With<PerPixelSun>>,
     ambient: Option<ResMut<AmbientLight>>,
     mut before: ResMut<AmbientBefore>,
 ) {
+    let quality = shadow_quality(project.as_deref());
     for (entity, light, hidden, point, spot_now) in &lamps {
         if tube_light_parts(light.length) > 1 {
             // A row of lights instead ([`light_tubes_per_pixel`]).
@@ -298,7 +395,7 @@ fn light_per_pixel(
             }
             continue;
         }
-        match real_time_light(light, hidden, 1) {
+        match real_time_light(light, hidden, 1, quality) {
             RealTimeLight::Point(wanted) => {
                 if !point.is_some_and(|p| same_point(p, &wanted)) {
                     commands.entity(entity).insert(wanted);
@@ -319,7 +416,7 @@ fn light_per_pixel(
     }
     for (entity, light, hidden, now) in &spots {
         let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) };
-        let wanted = spot(light.color, intensity, light.range, light.angle);
+        let wanted = spot(light.color, intensity, light.range, light.angle, light.shadows && !hidden && quality.casts());
         if !now.is_some_and(|s| same_spot(s, &wanted)) {
             commands.entity(entity).insert(wanted);
         }
@@ -364,6 +461,7 @@ fn light_per_pixel(
 #[allow(clippy::type_complexity)]
 fn light_tubes_per_pixel(
     mut commands: Commands,
+    project: Option<Res<ProjectSettings>>,
     tubes: Query<(Entity, &NosPointLight, Has<LightHidden>, &GlobalTransform, &InheritedVisibility)>,
     mut parts: Query<(
         Entity,
@@ -386,7 +484,7 @@ fn light_tubes_per_pixel(
         for index in 0..count {
             let offset = tube_light_part_offset(light.length, count, index);
             let place = Transform { translation: middle + rotation * Vec3::X * offset, rotation, ..default() };
-            let wanted = real_time_light(light, hidden, count);
+            let wanted = real_time_light(light, hidden, count, shadow_quality(project.as_deref()));
             let Some(part_entity) = have.remove(&(light_entity, index)) else {
                 let part = TubeLightPart { light: light_entity, index };
                 let mut made = commands.spawn((Name::new("Tube light part (per-pixel lighting)"), part, place, shown));
@@ -420,6 +518,57 @@ fn light_tubes_per_pixel(
     // Lights gone, shorter, or no longer tubes.
     for entity in have.into_values() {
         commands.entity(entity).despawn();
+    }
+}
+
+/// Per-pixel lighting: shadow maps as big, and their edges as smooth, as the
+/// project's [`ShadowQuality`] says, for every 3D camera.
+fn follow_shadow_quality(
+    mut commands: Commands,
+    project: Option<Res<ProjectSettings>>,
+    point_maps: Option<ResMut<PointLightShadowMap>>,
+    spot_maps: Option<ResMut<DirectionalLightShadowMap>>,
+    cameras: Query<(Entity, Option<&ShadowFilteringMethod>), With<Camera3d>>,
+) {
+    let quality = shadow_quality(project.as_deref());
+    if let Some(mut maps) = point_maps.filter(|m| m.size != quality.point_map_size()) {
+        maps.size = quality.point_map_size();
+    }
+    if let Some(mut maps) = spot_maps.filter(|m| m.size != quality.spot_map_size()) {
+        maps.size = quality.spot_map_size();
+    }
+    for (camera, filtering) in &cameras {
+        if filtering != Some(&quality.filtering()) {
+            commands.entity(camera).insert(quality.filtering());
+        }
+    }
+}
+
+/// A see-through surface (any [`NosMaterial`] that isn't opaque: glass, glows,
+/// particles, blob shadows, fading things) given [`NotShadowCaster`] by
+/// [`see_through_casts_no_shadow`], so it's taken away again if it turns
+/// opaque. One given `NotShadowCaster` by anything else keeps it.
+#[derive(Component)]
+pub struct SeeThroughCastsNoShadow;
+
+/// Per-pixel lighting: see-through surfaces cast no shadows (Bevy would draw
+/// them solid into the shadow maps). Masked ones (cut-outs) neither, until a
+/// shadow shader reads their texture.
+#[allow(clippy::type_complexity)]
+fn see_through_casts_no_shadow(
+    mut commands: Commands,
+    materials: Option<Res<Assets<NosMaterial>>>,
+    surfaces: Query<(Entity, &MeshMaterial3d<NosMaterial>, Has<NotShadowCaster>, Has<SeeThroughCastsNoShadow>)>,
+) {
+    let Some(materials) = materials else { return };
+    for (entity, material, casts_none, ours) in &surfaces {
+        let Some(material) = materials.get(&material.0) else { continue };
+        let see_through = material.alpha_mode != AlphaMode::Opaque;
+        if see_through && !casts_none {
+            commands.entity(entity).insert((NotShadowCaster, SeeThroughCastsNoShadow));
+        } else if !see_through && ours {
+            commands.entity(entity).remove::<(NotShadowCaster, SeeThroughCastsNoShadow)>();
+        }
     }
 }
 
@@ -640,6 +789,93 @@ mod tests {
         app.world_mut().resource_mut::<NosEnvironment>().lighting_method = Some(LightingMethod::PerVertex);
         app.update();
         assert!(parts(&mut app).is_empty() && app.world().get::<PointLight>(tube).is_none());
+    }
+
+    #[test]
+    fn shadow_quality_sets_the_shadow_maps() {
+        use ShadowQuality::*;
+        assert_eq!(ShadowQuality::default(), Medium);
+        assert_eq!((Medium.point_map_size(), Medium.spot_map_size()), (1024, 2048), "Bevy's own sizes");
+        assert_eq!(Medium.filtering(), ShadowFilteringMethod::default(), "and its own soft edges");
+        assert!(Low.point_map_size() < Medium.point_map_size() && Medium.point_map_size() < High.point_map_size());
+        assert_eq!(Low.filtering(), ShadowFilteringMethod::Hardware2x2, "hard edges");
+        assert!(!Off.casts() && ShadowQuality::ALL[1..].iter().all(|q| q.casts()));
+        let names: Vec<&str> = ShadowQuality::ALL.iter().map(|q| q.name()).collect();
+        assert_eq!(names, ["Off", "Low", "Medium", "High"]);
+    }
+
+    #[test]
+    fn lights_cast_shadows_per_pixel_when_theirs_are_on() {
+        let mut app = app(LightingMethod::PerPixel);
+        app.insert_resource(PointLightShadowMap::default()).insert_resource(DirectionalLightShadowMap::default());
+        let world = app.world_mut();
+        let bulb = world.spawn(NosPointLight::default()).id();
+        let fill = world.spawn(NosPointLight { shadows: false, ..default() }).id();
+        let spot_lamp = world.spawn(NosPointLight { angle: Some(30.0), ..default() }).id();
+        let torch = world.spawn(NosSpotLight::default()).id();
+        let tube = world.spawn((NosPointLight { length: 2.6, ..default() }, GlobalTransform::IDENTITY, InheritedVisibility::VISIBLE)).id();
+        let off = world.spawn((NosPointLight::default(), LightHidden)).id();
+        let torch_off = world.spawn((NosSpotLight::default(), LightHidden)).id();
+        let camera = world.spawn(Camera3d::default()).id();
+        app.update();
+
+        let casts = |app: &mut App| {
+            let world = app.world_mut();
+            let point = |e: Entity| world.get::<PointLight>(e).unwrap().shadows_enabled;
+            let spot = |e: Entity| world.get::<SpotLight>(e).unwrap().shadows_enabled;
+            [point(bulb), point(fill), spot(spot_lamp), spot(torch)]
+        };
+        assert_eq!(casts(&mut app), [true, false, true, true], "on by default, as Unreal's; off where a light says");
+        let world = app.world();
+        assert!(!world.get::<PointLight>(off).unwrap().shadows_enabled, "switched off: no shadow maps drawn");
+        assert!(!world.get::<SpotLight>(torch_off).unwrap().shadows_enabled, "a flashlight switched off neither");
+        let world = app.world_mut();
+        let parts: Vec<bool> = world.query_filtered::<&PointLight, With<TubeLightPart>>().iter(world).map(|p| p.shadows_enabled).collect();
+        assert_eq!(parts.len(), 11);
+        assert!(parts.iter().all(|on| !on), "a tube's row casts none");
+        assert_eq!(world.resource::<PointLightShadowMap>().size, 1024);
+        assert_eq!(world.get::<ShadowFilteringMethod>(camera), Some(&ShadowFilteringMethod::Gaussian));
+        let _ = tube;
+
+        // Switched by game code, then the project's quality changes.
+        app.world_mut().get_mut::<NosSpotLight>(torch).unwrap().shadows = false;
+        app.update();
+        assert_eq!(casts(&mut app), [true, false, true, false]);
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::High;
+        app.update();
+        let world = app.world();
+        assert_eq!(world.resource::<PointLightShadowMap>().size, 2048);
+        assert_eq!(world.resource::<DirectionalLightShadowMap>().size, 4096, "spot lights' maps");
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::Low;
+        app.update();
+        assert_eq!(app.world().get::<ShadowFilteringMethod>(camera), Some(&ShadowFilteringMethod::Hardware2x2));
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::Off;
+        app.update();
+        assert_eq!(casts(&mut app), [false; 4], "none at all");
+    }
+
+    #[test]
+    fn see_through_surfaces_cast_no_shadows() {
+        let mut app = app(LightingMethod::PerPixel);
+        let mut materials = Assets::<NosMaterial>::default();
+        let solid = materials.add(NosMaterial::default());
+        let glass = materials.add(NosMaterial { alpha_mode: AlphaMode::Blend, ..default() });
+        app.insert_resource(materials);
+        let world = app.world_mut();
+        let wall = world.spawn(MeshMaterial3d(solid.clone())).id();
+        let window = world.spawn(MeshMaterial3d(glass.clone())).id();
+        let kept = world.spawn((MeshMaterial3d(solid.clone()), NotShadowCaster)).id();
+        app.update();
+        let casts_none = |app: &App, e: Entity| app.world().get::<NotShadowCaster>(e).is_some();
+        assert!(!casts_none(&app, wall));
+        assert!(casts_none(&app, window), "glass casts none");
+        assert!(casts_none(&app, kept), "one told so elsewhere keeps it");
+
+        // Glass made solid (a fade ends) casts again; the other stays as told.
+        app.world_mut().resource_mut::<Assets<NosMaterial>>().get_mut(&glass).unwrap().alpha_mode = AlphaMode::Opaque;
+        app.update();
+        assert!(!casts_none(&app, window));
+        assert!(casts_none(&app, kept));
     }
 
     #[test]

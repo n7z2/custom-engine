@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::{
     asset::RenderAssetUsages,
+    pbr::NotShadowCaster,
     prelude::*,
     render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
 };
@@ -936,13 +937,20 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
         }
         ObjectKind::Tv { video, camera } => build_tv(world, id, video.as_deref(), camera.as_deref()),
         ObjectKind::Player => {
-            build_mannequin(world, id, Color::srgb(0.85, 0.75, 0.3));
+            let body = build_mannequin(world, id, Color::srgb(0.85, 0.75, 0.3));
+            // A stand-in for the game's own model, with the view and anything
+            // held at the eyes (a flashlight) inside it: it would shadow all
+            // they light per pixel. Unreal's Character has no body of its own
+            // (its capsule is hidden in game).
+            world.entity_mut(body).insert(NotShadowCaster);
             // Faces the way it looks, as Unreal's characters do by default
             // (`bUseControllerRotationYaw`); game code can change it.
             let character = Character { face_movement: false, ..default() };
             world.entity_mut(id).insert((character, PlayerController::default()));
         }
-        ObjectKind::Mannequin => build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65)),
+        ObjectKind::Mannequin => {
+            build_mannequin(world, id, Color::srgb(0.6, 0.6, 0.65));
+        }
         // `render::sky`, `particles`, `sound::zone` and `render::post_process_volume` look at the kind.
         // `widget::world` builds its panel.
         ObjectKind::Empty | ObjectKind::Camera(_) | ObjectKind::Panel(_) | ObjectKind::SoundZone(_) | ObjectKind::PostProcessVolume(_) | ObjectKind::Sky(_) | ObjectKind::Clouds(_) | ObjectKind::Particles(_) => {}
@@ -1014,8 +1022,8 @@ pub(crate) fn primitive_material(
     })
 }
 
-/// A person-sized capsule standing on the object's position.
-fn build_mannequin(world: &mut World, id: Entity, color: Color) {
+/// A person-sized capsule standing on the object's position: its body.
+fn build_mannequin(world: &mut World, id: Entity, color: Color) -> Entity {
     let material = world.resource_mut::<Assets<NosMaterial>>().add(NosMaterial {
         base_color: color,
         vertex_color_is_lighting: false,
@@ -1024,14 +1032,11 @@ fn build_mannequin(world: &mut World, id: Entity, color: Color) {
     let capsule = world
         .resource_mut::<Assets<Mesh>>()
         .add(Capsule3d::new(0.4, 1.0));
-    world.entity_mut(id).with_children(|p| {
-        p.spawn((
-            Name::new("Body"),
-            Mesh3d(capsule),
-            MeshMaterial3d(material),
-            Transform::from_xyz(0.0, 0.9, 0.0),
-        ));
-    });
+    let body = world
+        .spawn((Name::new("Body"), Mesh3d(capsule), MeshMaterial3d(material), Transform::from_xyz(0.0, 0.9, 0.0)))
+        .id();
+    world.entity_mut(id).add_child(body);
+    body
 }
 
 fn build_tv(world: &mut World, id: Entity, video: Option<&str>, camera: Option<&str>) {
@@ -1560,6 +1565,17 @@ mod tests {
             let light = world.get::<NosPointLight>(id).unwrap();
             assert_eq!(light_to_kind(light, light.intensity), kind);
         }
+    }
+
+    #[test]
+    fn the_players_stand_in_body_casts_no_shadow() {
+        let mut app = crate::testing::test_app(60.0);
+        let player = spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+        let other = spawn_object(app.world_mut(), &LevelObjectData::new("Guard", Transform::IDENTITY, ObjectKind::Mannequin));
+        let body = |of: Entity| app.world().get::<Children>(of).unwrap().iter().find(|c| app.world().get::<Mesh3d>(*c).is_some()).unwrap();
+        let (mine, theirs) = (body(player), body(other));
+        assert!(app.world().get::<bevy::pbr::NotShadowCaster>(mine).is_some(), "the view and a flashlight are inside it");
+        assert!(app.world().get::<bevy::pbr::NotShadowCaster>(theirs).is_none(), "anyone else's casts one");
     }
 
     #[test]

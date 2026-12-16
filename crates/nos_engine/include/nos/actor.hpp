@@ -1462,6 +1462,12 @@ public:
     bool set_cone_angle(Entity of, float degrees) { return api().light_set_cone_angle(ctx(), of.bits(), degrees); }
     /// 0 if it isn't a spot light. Unreal: OuterConeAngle.
     float cone_angle(Entity of) const { return api().light_cone_angle(ctx(), of.bits()); }
+    /// Whether things cast shadows in its light (every light does unless set
+    /// otherwise): in real time when lit per pixel, a tube light's not yet;
+    /// lit per vertex, baked shadows stay as baked. Unreal: SetCastShadows.
+    bool set_cast_shadows(Entity of, bool on) { return api().light_set_cast_shadows(ctx(), of.bits(), on); }
+    /// False if it isn't a light. Unreal: CastShadows.
+    bool casts_shadows(Entity of) const { return api().light_casts_shadows(ctx(), of.bits()); }
 };
 
 /// `screen`: how the picture is drawn, and screen effects over a camera's

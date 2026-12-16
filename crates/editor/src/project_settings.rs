@@ -94,7 +94,7 @@ impl Section {
             Self::Input => &["Add Context", "Name", "Priority", "On at Start", "Actions", "Add Action", "Value"],
             Self::Collision => &["Trigger Filters", "Add Filter", "Characters", "Physics Objects", "Movable Objects", "Ignore", "Overlap"],
             Self::Rendering => &[
-                "Lighting", "Lighting Method", "Screen", "Resolution", "Window Mode", "Frame Rate Limit", "VSync", "Render Scale", "Textures and Models",
+                "Lighting", "Lighting Method", "Shadow Quality", "Screen", "Resolution", "Window Mode", "Frame Rate Limit", "VSync", "Render Scale", "Textures and Models",
                 "Sharp Textures", "Mipmaps", "PS2 Materials", "New Levels", "Colour Levels", "Dither",
             ],
             Self::Sound => &["Groups", "Default Group", "Sound Groups", "Add Group", "Volume", "Reverb", "Outdoors"],
