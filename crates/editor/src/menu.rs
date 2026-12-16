@@ -436,7 +436,7 @@ pub fn shortcut_command(keys: &ButtonInput<KeyCode>, now: &MenuContext) -> Optio
 }
 
 /// Opens the dropdown of `button` (drawn in the `Ui` whose id is `parent`) as
-/// a click on it would: for the screenshot flags `--menu` and `--toolbar-menu`.
+/// a click on it would: for the screenshot flags `--menu` and `--top-bar-menu`.
 pub fn force_open(ctx: &egui::Context, parent: egui::Id, button: &egui::Response) {
     // Where egui puts a menu opened by its button.
     let at = button.rect.left_bottom()

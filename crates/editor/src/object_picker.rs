@@ -149,7 +149,7 @@ fn eyedropper_request() -> egui::Id {
 }
 
 /// Turns on the eyedropper of the picker called `id` the next time it's drawn,
-/// as a click on it would (screenshots, `--details-eyedropper`).
+/// as a click on it would (screenshots, `--properties-eyedropper`).
 pub fn start_eyedropper_of(ctx: &egui::Context, id: &str) {
     ctx.data_mut(|d| d.insert_temp(eyedropper_request(), id.to_owned()));
 }

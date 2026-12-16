@@ -93,8 +93,8 @@ each build, pass the tests and leave the Apartment and the editor working:
       Options > Preview Game Resolution (the game window's shape with black bars,
       its render scale) and Options > Screen Percentage (current value and mode,
       a Custom Override 10 to 100%), kept in `.editor/viewport.ron`; editor only,
-      no game-code function. `--preview-game`, `--screen-percentage N` and
-      `--viewport-menu options|screen-percentage` for screenshots
+      no game-code function. `--preview-game`, `--render-scale N` and
+      `--viewport-menu options|render-scale` for screenshots
 - Decided by the user (2026-12-13, roadmap item 16): screen widgets are drawn at
       the screen's own size, as Unreal draws its UI whatever the screen percentage;
       a low render scale makes only the 3D picture's pixels big. Built in item 16's

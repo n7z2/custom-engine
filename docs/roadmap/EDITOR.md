@@ -108,8 +108,8 @@ does it, as far as we know it (where unsure, it says so):
       survive Load Layout > Default Editor Layout. Differences: the drawer has its
       own title row with Auto-hide and Dock in Layout (Unreal puts Dock in Layout
       at the right of the Content Browser's toolbar); it doesn't take the keyboard
-      focus to its search box on opening. Screenshot flags `--content-drawer`,
-      `--drawer-size WxH`, `--drawer-auto-hide` (`--folder`, `--asset-menu`,
+      focus to its search box on opening. Screenshot flags `--asset-tray`,
+      `--tray-size WxH`, `--tray-auto-hide` (`--folder`, `--asset-menu`,
       `--delete-asset` open it too).
 - [x] **Part 3: the menu bar as Unreal's.** File, Edit, Window, Tools, Build,
       Select, Actor, Help, in Unreal's order (`crates/editor/src/menu.rs`). Only
@@ -193,7 +193,7 @@ does it, as far as we know it (where unsure, it says so):
       as in Unreal; a game's own text box keeps its Esc too. The old
       toolbar's **Bake lighting** is gone: UE5's toolbar has no Build button, it's
       **Build > Build Lighting Only** (Ctrl+Shift+;). Screenshot flag
-      `--toolbar-menu mode` (`add`, `play-options`) opens a dropdown as a click
+      `--top-bar-menu select` (`create`, `play-options`) opens a dropdown as a click
       does. **Left out until the editor can do them:** Unreal's other modes
       (Landscape, Foliage, Mesh Paint, Modeling...: [World building](WORLD.md) 6)
       and their Shift+1.. keys (Selection's Shift+1 would do nothing yet); the
@@ -254,7 +254,7 @@ does it, as far as we know it (where unsure, it says so):
       egui's **Tooltip** layer with no widgets, so they take no clicks and no
       keys (the viewport and panels under them work as usual) and never count as
       an open menu (`menu::menus_open` looks at the Foreground layer). Screenshot
-      flags `--toasts` (one of each kind) and `--build-lighting` (runs Build
+      flags `--toasts` (one of each kind) and `--bake-lighting` (runs Build
       Lighting Only at frame 60). **Left out until the editor can do them:** the
       Output Log and Cmd (the console line) on the left ([Logs](#11-logs-console-and-performance),
       none yet); Unreal's progress area for long work (our bake takes a frame;
@@ -336,9 +336,24 @@ saves changes.
       in a narrow Properties, which is wider in the default layout; tests for
       contrast and amber, and `tests/own_look.rs` keeps colours out of the
       other files.
-- [ ] **Part 5: flags and pictures.** The editor's command-line flags and
+- [x] **Part 5: flags and pictures.** The editor's command-line flags and
       screenshot names follow the names (`--content-drawer`, `--details-*`,
-      `--details-favourite`...); the README's editor picture retaken
+      `--details-favourite`...); the README's editor picture retaken. Done:
+      `--content-drawer` → `--asset-tray`, `--drawer-size` → `--tray-size`,
+      `--drawer-auto-hide` → `--tray-auto-hide`, `--details-menu` /
+      `-section-menu` / `-search` / `-settings` / `-picker` / `-eyedropper` /
+      `-colour` → `--properties-...`, `--details-only-modified` →
+      `--properties-only-changed`, `--details-favourite` → `--properties-pin`,
+      `--details-element-menu` → `--properties-item-menu`, `--toolbar-menu
+      mode` → `--top-bar-menu select`, `--screen-percentage` (and
+      `--viewport-menu screen-percentage`) → `--render-scale`,
+      `--build-lighting` → `--bake-lighting`. The old names still work for a
+      while, with a warning (`screenshot::OLD_FLAGS`); every flag is read
+      through `screenshot::args()`. The files the editor writes by itself
+      (`game-<time>.png`) had no Unreal name. `tests/own_names.rs` checks
+      every flag's words too. The `--ui-screenshot` picture follows the
+      window's real size and display scale (no more editor in the corner of a
+      bigger black picture). README's picture and its caption retaken.
 
 - [x] One theme: font, icons, a colour per kind of thing
 - [x] Pictures of the whole window from a terminal (`--ui-screenshot`)
@@ -522,8 +537,8 @@ it, as far as we know it (where unsure, it says so):
    boxes: Paste, Reset to Default and the reset arrow set the value as it is, as
    Unreal's. Paste All is greyed out on a folded section, like Copy All. World
    Settings (its own tab) has no menu; Tags (a list) has its own since part 7a. Screenshot flags
-   `--details-menu "Mass"` (a row's menu), `--details-section-menu "Transform"`
-   (a section title's) and `--details-search`. Where we differ or weren't sure: no **Copy Property Path**
+   `--properties-menu "Mass"` (a row's menu), `--properties-section-menu "Transform"`
+   (a section title's) and `--properties-search`. Where we differ or weren't sure: no **Copy Property Path**
    (our settings have no property paths yet; with part 8's per-field metadata);
    Unreal's exact names of a category's entries ("Copy All" / "Paste All" here)
    and whether its row menu has Reset to Default weren't checked in 5.8; Unreal's
@@ -599,7 +614,7 @@ it, as far as we know it (where unsure, it says so):
    when it's of the right kind (otherwise the arrow is greyed out and says why);
    Browse to selects the asset there and shows the Content Browser (or its
    drawer). A picker fits its row: a long name ends in `…` (the Sound row ran
-   past the panel, part 2's review). Screenshot flags `--details-picker texture`
+   past the panel, part 2's review). Screenshot flags `--properties-picker texture`
    (or `model`, `video`, `sky_picture`, `particle_picture`, `sound placed`...)
    opens a dropdown and `--hover X,Y` puts the mouse somewhere (tooltips). Where
    we differ or weren't sure: no **Edit** in the menu, and a double-click on the
@@ -641,8 +656,8 @@ it, as far as we know it (where unsure, it says so):
      so it's never left on unseen and a pick is never applied later. The pick is an edit like any other (undone with
      Ctrl+Z, copied to other selected TVs). A paste into the row takes only the
      name of such an object (or none): `Storage Camera`, `"Storage Camera"` or
-     `Some("Storage Camera")`. Screenshot flags `--details-picker tv_camera` (the
-     dropdown) and `--details-eyedropper tv_camera` (the eyedropper on; with
+     `Some("Storage Camera")`. Screenshot flags `--properties-picker tv_camera` (the
+     dropdown) and `--properties-eyedropper tv_camera` (the eyedropper on; with
      `--hover X,Y` over the viewport, its hint). Also: an asset picker's paste is
      stored as the check read it, as its row keeps it (a typed `"Textures/x.png"`
      into a texture is stored without its quotes; `Some("Sounds/x.ogg")` into
@@ -777,7 +792,7 @@ it, as far as we know it (where unsure, it says so):
    Esc, turns it off; while it's on, a click anywhere is its own (an area over
    the panels and under the window takes it), so nothing is selected or clicked
    by it. Rows are told apart by their own ids (`light_colour`,
-   `world_fog`...), not by where they're drawn. Screenshot flag `--details-colour
+   `world_fog`...), not by where they're drawn. Screenshot flag `--properties-colour
    light_colour` opens a row's picker. Where we differ or weren't sure: values are
    kept as sRGB (as the level always has), so R G B and H S V are sRGB numbers where
    Unreal's `FLinearColor` shows linear ones (Hex Linear gives the linear colour),
@@ -836,7 +851,7 @@ it, as far as we know it (where unsure, it says so):
      (Details' number boxes of part 3 don't yet: their ids come from where they're
      drawn; giving them the object's would also make each section's folding and
      each grid's measuring per object, so it's left).
-     Screenshot flag `--details-element-menu "tags,1"`. Where we differ or weren't
+     Screenshot flag `--properties-item-menu "tags,1"`. Where we differ or weren't
      sure: the tooltips of **+** and the bin are "Adds Element" / "Removes All
      Elements" as remembered of Unreal's `PropertyCustomizationHelpers`, and those
      of the Insert / Delete / Duplicate entries, weren't checked in 5.8; whether an array
@@ -888,7 +903,7 @@ it, as far as we know it (where unsure, it says so):
      whole array, the others' other fields untouched). The array's id is
      `class.<field>`, apart from Details > Tags. The Apartment's `Notice` has
      its `lines` as an array (was `text` with `\n` in it): a row per line, an
-     empty one for a gap. Screenshot flag `--details-element-menu
+     empty one for a gap. Screenshot flag `--properties-item-menu
      "class.lines,3"`. Where we differ: names are shown as the field's
      (`lines`, `signed by`), not Unreal's "Lines"; no arrays of vectors,
      colours or structs (those field kinds don't exist yet; arrays of object
@@ -1035,8 +1050,8 @@ it, as far as we know it (where unsure, it says so):
      section's notes, presets) stay under a shown title; Copy All / Paste All
      only take the rows shown (what Unreal does there wasn't checked); the
      button's tooltip "View Options" is the name Unreal's code gives it, not
-     checked in 5.8 itself. `details_view.rs`; `--details-only-modified`,
-     `--details-settings` for screenshots.
+     checked in 5.8 itself. `details_view.rs`; `--properties-only-changed`,
+     `--properties-settings` for screenshots.
    - 9b. [x] **Favourites.** Unreal (its Details page: "click the star icon
      next to a property", "listed under the Favorites section of the panel";
      its row menu's Add to Favorites / Remove from Favorites): here a star left
@@ -1061,7 +1076,7 @@ it, as far as we know it (where unsure, it says so):
      light's Colour and a material's Colour) are two lines of that name in
      the Favorites title's Copy All, filled in that order by Paste All; whether 5.8 still shows the star when not hovered, and where
      its menu puts the entries, wasn't checked in 5.8 itself.
-     `details_view.rs`, `property_menu.rs`; `--details-favourite
+     `details_view.rs`, `property_menu.rs`; `--properties-pin
      "Transform/Location,Actor class > Door/Locked"` for screenshots.
 - [x] Sections, name, sound picker, fields of game classes
 - [x] Material: texture, tint, tiling, glow
@@ -1262,13 +1277,19 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 - [ ] Version control (git) in the status bar: what's changed, commit from the editor
 - [ ] Editor tools written by a game: a panel or button added from the game's code
       (Unreal's Editor Utility widgets), later
-- [ ] Bug: `--ui-screenshot` with `--window` saves a garbled picture at display
+- [x] Bug: `--ui-screenshot` with `--window` saves a garbled picture at display
       scales other than 1: `set_up_mirror` (`crates/editor/src/screenshot.rs`) makes
       the mirror at Startup at the window's physical size, the window is then
       resized to `--window`'s real pixels, so `save_pixels` reads rows at the wrong
       width (without `--window`, at a display scale of 1.5, the picture is 1.5 times
       the editor's size with the editor in its top-left corner, probably the same
-      cause). The mirror should follow the window's size (found in item 16 part 2)
+      cause). The mirror should follow the window's size (found in item 16 part 2).
+      Fixed in item 21 part 5: the mirror follows the window's real size and
+      draws at its display scale
+- [ ] Bug: in a narrow viewport (about 760 points, `--window 1280x720` at a
+      display scale of 1.25) the viewport toolbar's right group (transform
+      tools, snapping, camera speed) is drawn over its left group (Options,
+      Perspective, Lit, Show) instead of giving way (found in item 21 part 5)
 
 ## Later
 Extras left out by rule 15 (Unreal-like, core first), one line each, built when

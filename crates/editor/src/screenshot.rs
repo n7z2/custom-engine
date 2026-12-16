@@ -1,77 +1,71 @@
-//! Screenshots.
+//! Screenshots, and the flags that set the editor up for one.
 //!
 //! * **F12** saves the game view (the screen: the game camera's picture and,
 //!   while playing, the screen widgets over it) to `screenshots/game-<time>.png`.
 //! * `cargo run -p editor -- --screenshot out.png [--frames N]` waits N frames
 //!   (default 90, so baking and the scene can settle), saves, and quits.
 //!   Handy for checking visuals from a terminal or in CI.
+//! * `--ui-screenshot out.png [--frames N]` saves the whole editor window
+//!   instead, panels included, at the window's size in real pixels.
 //! * `--save-level FILE` saves the current level at frame 60 (testing).
 //! * `--pick X,Y` simulates a viewport click at render-target pixel X,Y
 //!   (at frame 60), to test selection without a mouse.
-//!
 //! * `--light-shapes` keeps the shapes of lights in the picture.
+//! * `--hover X,Y` puts the mouse there in the window (logical pixels, from
+//!   frame 60), to see what hovering shows (a tooltip: take the picture at
+//!   `--frames 150`).
 //!
-//! * `--ui-screenshot out.png [--frames N]` saves the whole editor window
-//!   instead, panels included.
+//! The flags below act at frame 60 and are named after the editor's own names
+//! (rule 15). Menus and dropdowns they open stay open until a click.
 //!
-//! * `--folder "Meshes/Props"` opens a folder in the Content Browser, and
-//!   `--select "Lamp"` selects an object by name, `--open "Lights,Props"`
-//!   opens folders in the Outliner (all at frame 60). `--scale-lock` turns on
-//!   the padlock of Details > Transform > Scale (Keep Proportions), and
-//!   `--details-menu "Mass"` shows the right-click menu of the first row of
-//!   Details with that name, `--details-section-menu "Transform"` that of a
-//!   section's title, until a click;
-//!   `--details-search "actor"` types that into Details' Search settings,
-//!   `--details-only-modified` turns on its Only Changed Settings,
-//!   `--details-settings` opens its settings dropdown (until a click),
-//!   `--details-favourite "Transform/Location,Game Class > Lamp/Range"`
-//!   pins those rows (section/name) for the run, and
-//!   `--details-picker "texture"` opens the dropdown of that asset picker
-//!   (`texture`, `model`, `video`, `sky_picture`, `particle_picture`, `sound
-//!   placed`, `sound hit`, `sound footsteps`; an object picker's: `tv_camera`)
-//!   until a click, and `--details-eyedropper "tv_camera"` turns on that object
-//!   picker's eyedropper (Pick in the viewport); `--details-colour
-//!   "light_colour"` opens the colour picker of that colour row (`material_colour`,
+//! * **Scene:** `--select "Lamp"` selects objects by name (several: "Fridge,Sofa"),
+//!   `--open "Lights,Props"` opens those folders.
+//! * **Properties:** `--scale-lock` turns on Transform > Scale's padlock (Keep
+//!   Proportions); `--properties-menu "Mass"` shows the right-click menu of the
+//!   first row with that name, `--properties-section-menu "Transform"` that of a
+//!   section's title; `--properties-search "object"` types that into Search
+//!   settings, `--properties-only-changed` turns on Only Changed Settings,
+//!   `--properties-settings` opens its settings dropdown;
+//!   `--properties-pin "Transform/Location,Game Class > Lamp/Range"` pins those
+//!   rows (section/name) for the run; `--properties-picker "texture"` opens that
+//!   asset picker's dropdown (`texture`, `model`, `video`, `sky_picture`,
+//!   `particle_picture`, `sound placed`, `sound hit`, `sound footsteps`; an
+//!   object picker's: `tv_camera`), `--properties-eyedropper "tv_camera"` turns
+//!   on that object picker's Pick in the viewport; `--properties-colour
+//!   "light_colour"` opens that colour row's picker (`material_colour`,
 //!   `sky_above`, `particles_first`, `world_fog`..., the ids in `details`);
-//!   `--details-element-menu "tags,1"` opens the dropdown (Insert, Delete,
-//!   Duplicate) of that array's element (`array_field`; a class field's array
-//!   is `class.<field>`: `"class.lines,3"`).
-//!   `--hover X,Y`
-//!   puts the mouse there in the window (logical pixels, from frame 60), to see
-//!   what hovering shows (a tooltip: take the picture at `--frames 150`).
+//!   `--properties-item-menu "tags,1"` opens the dropdown (Insert, Delete,
+//!   Duplicate) of that list's item (`array_field`; a class field's list is
+//!   `class.<field>`: `"class.lines,3"`).
+//! * **Assets / Asset Tray:** `--folder "Meshes/Props"` opens a folder,
+//!   `--asset-menu "Meshes/sofa.glb"` shows the right-click menu of a file or
+//!   folder and `--delete-asset "Meshes/sofa.glb"` its Delete from Assets
+//!   window, with what uses it (nothing is deleted unless a button is
+//!   clicked); `--asset-tray` opens the Asset Tray (so do those three when
+//!   Assets isn't docked, until a click elsewhere); `--tray-size 900x320` gives
+//!   it that size and `--tray-auto-hide` ticks its Auto-hide (for this run).
+//! * **Tabs and the top bar:** `--float-tab "Properties"` floats tabs in windows
+//!   of their own, `--close-tab "Scene"` closes them and `--open-tab "Assets"`
+//!   opens them as the Window menu does (several: "Properties,Timeline");
+//!   `--menu file` (edit, window, tools, build, select, object, help) opens that
+//!   menu as a click would (`--window-menu`: Window); `--top-bar-menu select`
+//!   (create, play-options) opens that dropdown of the top bar. Screenshot runs
+//!   start from the default layout and don't save it (`layout`).
+//! * **Viewport:** `--preview-game` turns on Preview Game Resolution and
+//!   `--render-scale 50` Options > Render Scale > Custom, for this run only;
+//!   `--viewport-menu options` (or `render-scale`, with its submenu) shows the
+//!   Options menu open (`viewport`).
+//! * `--play` presses Play, to see the game's own classes at work: its widgets
+//!   over the view, what they say. `--bake-lighting` runs Build > Bake
+//!   Lighting, and `--toasts` shows one toast of each kind (information,
+//!   pending, success, fail) with texts the editor uses (`toast`).
 //!
-//! * `--play` presses Play (at frame 60), to see the game's own classes at work:
-//!   its widgets over the view, what they say.
-//!
-//! * `--asset-menu "Meshes/sofa.glb"` shows the right-click menu of a file or
-//!   folder in the Content Browser (opening its folder), and
-//!   `--delete-asset "Meshes/sofa.glb"` its Delete from Assets window, with what uses
-//!   it (at frame 60). Nothing is deleted unless a button is clicked.
-//!
-//! * `--preview-game` turns on the viewport's Preview Game Resolution and
-//!   `--screen-percentage 50` its Render Scale override (Options > Render Scale > Custom), for this run only;
-//!   `--viewport-menu options` (or `screen-percentage`, with its submenu) shows
-//!   the viewport's Options menu open, until a click.
-//!
-//! * `--float-tab "Properties"` floats tabs in windows of their own,
-//!   `--close-tab "Scene"` closes them and `--open-tab "Assets"` opens them as
-//!   the Window menu does (several: "Properties,Timeline"; at frame 60);
-//!   `--menu file` (edit, window, tools, build, select, object, help) opens
-//!   that menu of the top bar as a click would (`--window-menu`: Window);
-//!   `--toolbar-menu mode` (create, play-options) opens that dropdown of the top
-//!   bar the same way;
-//!   `--content-drawer` opens the Content Drawer (so do `--folder`,
-//!   `--asset-menu` and `--delete-asset` when the Content Browser isn't docked,
-//!   until a click elsewhere); `--drawer-size 900x320` gives it that size and
-//!   `--drawer-auto-hide` ticks its Auto-hide (for this run). Screenshot
-//!   runs start from the default layout and don't save it (`layout`).
-//!
-//! * `--build-lighting` runs Build > Bake Lighting (at frame 60), and
-//!   `--toasts` shows one toast of each kind (information, pending, success,
-//!   fail) with texts the editor uses, to see how they look (`toast`).
+//! The flags' names before the editor had its own (`--details-menu`,
+//! `--content-drawer`...) still work for a while, with a warning: [`OLD_FLAGS`].
 //!
 //! Bevy captures a frame before egui draws the panels. So for the whole window,
 //! what egui is about to draw is copied to a second target, which is captured.
+//! It follows the window's size in real pixels and draws at its display scale.
 
 use std::path::{Path, PathBuf};
 
@@ -86,14 +80,54 @@ use bevy::{
     window::PrimaryWindow,
 };
 use bevy_egui::{
-    EguiContexts, EguiPostUpdateSet, EguiRenderOutput, EguiRenderToImage,
+    EguiContextSettings, EguiContexts, EguiPostUpdateSet, EguiRenderOutput, EguiRenderToImage,
 };
 use ps2_engine::prelude::Ps2RenderTarget;
 
 pub struct ScreenshotPlugin;
 
+/// The flags' names before the editor had its own (rule 15, roadmap item 21),
+/// each with the name it has now. The old ones still work for a while: they
+/// are read as the new, with a warning.
+pub(crate) const OLD_FLAGS: [(&str, &str); 16] = [
+    ("--content-drawer", "--asset-tray"), // old name
+    ("--drawer-size", "--tray-size"), // old name
+    ("--drawer-auto-hide", "--tray-auto-hide"), // old name
+    ("--details-menu", "--properties-menu"), // old name
+    ("--details-section-menu", "--properties-section-menu"), // old name
+    ("--details-search", "--properties-search"), // old name
+    ("--details-only-modified", "--properties-only-changed"), // old name
+    ("--details-settings", "--properties-settings"), // old name
+    ("--details-favourite", "--properties-pin"), // old name
+    ("--details-picker", "--properties-picker"), // old name
+    ("--details-eyedropper", "--properties-eyedropper"), // old name
+    ("--details-colour", "--properties-colour"), // old name
+    ("--details-element-menu", "--properties-item-menu"), // old name
+    ("--toolbar-menu", "--top-bar-menu"), // old name
+    ("--screen-percentage", "--render-scale"), // old name
+    ("--build-lighting", "--bake-lighting"), // old name
+];
+
+/// The editor's command line, with the old flag names ([`OLD_FLAGS`]) read as
+/// the new. Every editor flag is read from this.
+pub(crate) fn args() -> Vec<String> {
+    renamed(std::env::args())
+}
+
+/// `args` with each old flag name given its new one; values are left alone.
+fn renamed(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    args.into_iter()
+        .map(|arg| OLD_FLAGS.iter().find(|(old, _)| *old == arg).map_or(arg, |(_, new)| (*new).to_owned()))
+        .collect()
+}
+
 impl Plugin for ScreenshotPlugin {
     fn build(&self, app: &mut App) {
+        for arg in std::env::args() {
+            if let Some((old, new)) = OLD_FLAGS.iter().find(|(old, _)| *old == arg) {
+                warn!("{old} is now called {new}; the old name will stop working");
+            }
+        }
         app.insert_resource(AutoScreenshot::from_args())
             .add_systems(Update, (screenshot_hotkey, auto_screenshot));
         if std::env::args().any(|a| a == "--ui-screenshot") {
@@ -131,15 +165,32 @@ fn set_up_mirror(
     );
     image.texture_descriptor.usage =
         TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::RENDER_ATTACHMENT;
-    commands.spawn((Mirror, EguiRenderToImage::new(images.add(image))));
+    let scale = EguiContextSettings { scale_factor: window.scale_factor(), ..default() };
+    commands.spawn((Mirror, EguiRenderToImage::new(images.add(image)), scale));
 }
 
+/// Copies what egui is about to draw in the window to the mirror, which keeps
+/// the window's size in real pixels and its display scale (the window is
+/// resized after startup by `--window`, and at a display scale other than 1
+/// egui draws in points, not pixels).
 fn mirror_panels(
-    window: Query<&EguiRenderOutput, (With<PrimaryWindow>, Without<Mirror>)>,
-    mut mirror: Query<&mut EguiRenderOutput, With<Mirror>>,
+    window: Query<(&Window, &EguiRenderOutput), (With<PrimaryWindow>, Without<Mirror>)>,
+    mut mirror: Query<(&mut EguiRenderOutput, &mut EguiContextSettings, &EguiRenderToImage), With<Mirror>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
-    if let (Ok(window), Ok(mut mirror)) = (window.single(), mirror.single_mut()) {
-        *mirror = window.clone();
+    let (Ok((window, output)), Ok((mut copy, mut settings, target))) = (window.single(), mirror.single_mut()) else {
+        return;
+    };
+    *copy = output.clone();
+    if settings.scale_factor != window.scale_factor() {
+        settings.scale_factor = window.scale_factor();
+    }
+    // A minimised window has no size; the mirror keeps the last one.
+    let size = window.physical_size();
+    if size.min_element() > 0 && images.get(&target.handle).is_some_and(|image| image.size() != size) {
+        if let Some(image) = images.get_mut(&target.handle) {
+            image.resize(Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 });
+        }
     }
 }
 
@@ -175,29 +226,29 @@ struct AutoScreenshot {
     float_tab: Option<String>,
     close_tab: Option<String>,
     open_tab: Option<String>,
-    content_drawer: bool,
-    drawer_size: Option<String>,
-    drawer_auto_hide: bool,
+    asset_tray: bool,
+    tray_size: Option<String>,
+    tray_auto_hide: bool,
     play: bool,
-    build_lighting: bool,
+    bake_lighting: bool,
     toasts: bool,
     scale_lock: bool,
-    details_menu: Option<String>,
-    details_section_menu: Option<String>,
-    details_search: Option<String>,
-    details_only_modified: bool,
-    details_settings: bool,
-    details_favourites: Option<String>,
-    details_picker: Option<String>,
-    details_eyedropper: Option<String>,
-    details_colour: Option<String>,
-    details_element_menu: Option<String>,
+    properties_menu: Option<String>,
+    properties_section_menu: Option<String>,
+    properties_search: Option<String>,
+    properties_only_changed: bool,
+    properties_settings: bool,
+    properties_pins: Option<String>,
+    properties_picker: Option<String>,
+    properties_eyedropper: Option<String>,
+    properties_colour: Option<String>,
+    properties_item_menu: Option<String>,
     hover: Option<Vec2>,
 }
 
 impl AutoScreenshot {
     fn from_args() -> Self {
-        let args: Vec<String> = std::env::args().collect();
+        let args = args();
         let value_after = |flag: &str| {
             args.iter()
                 .position(|a| a == flag)
@@ -215,26 +266,26 @@ impl AutoScreenshot {
             close_tab: value_after("--close-tab"),
             open_tab: value_after("--open-tab"),
             play: args.iter().any(|a| a == "--play"),
-            build_lighting: args.iter().any(|a| a == "--build-lighting"),
+            bake_lighting: args.iter().any(|a| a == "--bake-lighting"),
             toasts: args.iter().any(|a| a == "--toasts"),
             scale_lock: args.iter().any(|a| a == "--scale-lock"),
-            details_menu: value_after("--details-menu"),
-            details_section_menu: value_after("--details-section-menu"),
-            details_search: value_after("--details-search"),
-            details_only_modified: args.iter().any(|a| a == "--details-only-modified"),
-            details_settings: args.iter().any(|a| a == "--details-settings"),
-            details_favourites: value_after("--details-favourite"),
-            details_picker: value_after("--details-picker"),
-            details_eyedropper: value_after("--details-eyedropper"),
-            details_colour: value_after("--details-colour"),
-            details_element_menu: value_after("--details-element-menu"),
+            properties_menu: value_after("--properties-menu"),
+            properties_section_menu: value_after("--properties-section-menu"),
+            properties_search: value_after("--properties-search"),
+            properties_only_changed: args.iter().any(|a| a == "--properties-only-changed"),
+            properties_settings: args.iter().any(|a| a == "--properties-settings"),
+            properties_pins: value_after("--properties-pin"),
+            properties_picker: value_after("--properties-picker"),
+            properties_eyedropper: value_after("--properties-eyedropper"),
+            properties_colour: value_after("--properties-colour"),
+            properties_item_menu: value_after("--properties-item-menu"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
             }),
-            content_drawer: args.iter().any(|a| a == "--content-drawer"),
-            drawer_size: value_after("--drawer-size"),
-            drawer_auto_hide: args.iter().any(|a| a == "--drawer-auto-hide"),
+            asset_tray: args.iter().any(|a| a == "--asset-tray"),
+            tray_size: value_after("--tray-size"),
+            tray_auto_hide: args.iter().any(|a| a == "--tray-auto-hide"),
             save_level: value_after("--save-level").map(PathBuf::from),
             pick: value_after("--pick").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
@@ -305,29 +356,29 @@ fn auto_screenshot(
             let id = bevy_egui::egui::Id::new(crate::details::PRESERVE_SCALE_RATIO);
             ctx.data_mut(|d| d.insert_temp(id, true));
         }
-        if let (Some(ctx), Some(name)) = (contexts.try_ctx_mut(), &auto.details_menu) {
+        if let (Some(ctx), Some(name)) = (contexts.try_ctx_mut(), &auto.properties_menu) {
             crate::property_menu::open_menu_of(ctx, name);
         }
-        if let (Some(ctx), Some(title)) = (contexts.try_ctx_mut(), &auto.details_section_menu) {
+        if let (Some(ctx), Some(title)) = (contexts.try_ctx_mut(), &auto.properties_section_menu) {
             crate::property_menu::open_section_menu_of(ctx, title);
         }
-        if let Some(ctx) = contexts.try_ctx_mut().filter(|_| auto.details_settings) {
+        if let Some(ctx) = contexts.try_ctx_mut().filter(|_| auto.properties_settings) {
             crate::details_view::open_settings(ctx);
         }
-        if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.details_picker) {
+        if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.properties_picker) {
             crate::asset_picker::open_picker_of(ctx, id);
         }
-        if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.details_eyedropper) {
+        if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.properties_eyedropper) {
             crate::object_picker::start_eyedropper_of(ctx, id);
         }
-        if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.details_colour) {
+        if let (Some(ctx), Some(id)) = (contexts.try_ctx_mut(), &auto.properties_colour) {
             crate::colour_picker::open_of(ctx, id);
         }
-        let element = auto.details_element_menu.as_deref().and_then(|v| v.split_once(','));
+        let element = auto.properties_item_menu.as_deref().and_then(|v| v.split_once(','));
         if let (Some(ctx), Some((array, index))) = (contexts.try_ctx_mut(), element) {
             match index.trim().parse() {
                 Ok(index) => crate::array_field::open_element_menu_of(ctx, array.trim(), index),
-                Err(_) => warn!("--details-element-menu wants an array and an index: \"tags,1\""),
+                Err(_) => warn!("--properties-item-menu wants a list and an index: \"tags,1\""),
             }
         }
         let tabs = |names: &Option<String>| {
@@ -350,26 +401,26 @@ fn auto_screenshot(
             layout.open(tab);
         }
         let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
-        if auto.content_drawer || browsing {
+        if auto.asset_tray || browsing {
             layout.show_content_browser();
         }
-        if let Some((w, h)) = auto.drawer_size.as_deref().and_then(|s| s.split_once('x')) {
+        if let Some((w, h)) = auto.tray_size.as_deref().and_then(|s| s.split_once('x')) {
             layout.drawer_settings.width = w.trim().parse().ok();
             layout.drawer_settings.height = h.trim().parse().ok();
         }
-        if auto.drawer_auto_hide {
+        if auto.tray_auto_hide {
             layout.drawer_settings.auto_hide = true;
         }
         if auto.play {
             mode.set(ps2_engine::EngineMode::Playing);
         }
-        if let Some(find) = &auto.details_search {
+        if let Some(find) = &auto.properties_search {
             state.details_search = find.clone();
         }
-        if auto.details_only_modified {
+        if auto.properties_only_changed {
             details.only_modified = true;
         }
-        for row in auto.details_favourites.iter().flat_map(|f| f.split(',')) {
+        for row in auto.properties_pins.iter().flat_map(|f| f.split(',')) {
             if let Some((section, name)) = row.split_once('/') {
                 details.favourites.insert(crate::details_view::Favourite::new(section.trim(), name.trim()));
             }
@@ -396,7 +447,7 @@ fn auto_screenshot(
         if let Some(path) = auto.save_level.clone() {
             levels.write(ps2_engine::prelude::LevelCommand::Save(path));
         }
-        if auto.build_lighting {
+        if auto.bake_lighting {
             commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BakeLighting));
         }
         if auto.toasts {
@@ -451,4 +502,29 @@ fn auto_screenshot(
         .observe(|_: Trigger<ScreenshotCaptured>, mut exit: EventWriter<AppExit>| {
             exit.write(AppExit::Success);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(args: &[&str]) -> Vec<String> {
+        args.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    #[test]
+    fn old_flag_names_are_read_as_the_new() {
+        let given = line(&["editor", "--details-menu", "Mass", "--content-drawer", "--frames", "90", "--properties-search", "lamp"]);
+        let read = line(&["editor", "--properties-menu", "Mass", "--asset-tray", "--frames", "90", "--properties-search", "lamp"]);
+        assert_eq!(renamed(given), read);
+    }
+
+    #[test]
+    fn every_old_flag_has_a_new_name_of_its_own() {
+        for (i, (old, new)) in OLD_FLAGS.iter().enumerate() {
+            assert!(old.starts_with("--") && new.starts_with("--") && old != new, "{old} → {new}");
+            assert!(!OLD_FLAGS.iter().any(|(o, _)| o == new), "{new} is an old name too");
+            assert!(!OLD_FLAGS[i + 1..].iter().any(|(o, _)| o == old), "{old} twice");
+        }
+    }
 }

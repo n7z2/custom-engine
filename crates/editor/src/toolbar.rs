@@ -44,10 +44,10 @@ impl Tool {
         }
     }
 
-    /// `--toolbar-menu mode` (add, play-options): a dropdown by name.
+    /// `--top-bar-menu select` (create, play-options): a dropdown by name.
     pub fn named(name: &str) -> Option<Self> {
         match name.to_ascii_lowercase().as_str() {
-            "mode" => Some(Self::Mode),
+            "select" | "mode" => Some(Self::Mode),
             "create" | "add" => Some(Self::Create),
             "play-options" | "play" => Some(Self::PlayOptions),
             _ => None,
@@ -175,7 +175,7 @@ const GAP: f32 = 2.0;
 /// Draws the top bar at the top of the window; gives the command of a button
 /// clicked. `menus` draws the menus (File, Edit...) on its left, in a `Ui` of
 /// their own (the menus' bar: one open at a time). `quick_add` draws the Create
-/// menu. `forced` opens a dropdown once, for `--toolbar-menu`.
+/// menu. `forced` opens a dropdown once, for `--top-bar-menu`.
 pub fn draw(
     ctx: &egui::Context,
     now: &MenuContext,
@@ -350,7 +350,8 @@ mod tests {
         assert_eq!(tools(true), [Stop, PlayOptions, Save, Create, Mode]);
         assert_eq!(Tool::named("create"), Some(Create));
         assert_eq!(Tool::named("play-options"), Some(PlayOptions));
-        assert_eq!(Tool::named("mode"), Some(Mode));
+        assert_eq!(Tool::named("select"), Some(Mode));
+        assert_eq!(Tool::named("mode"), Some(Mode), "its old name still works");
     }
 
     #[test]

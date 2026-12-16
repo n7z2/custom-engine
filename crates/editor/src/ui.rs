@@ -335,15 +335,15 @@ pub fn ui_menu_bar(
     let playing = *mode.get() == EngineMode::Playing;
 
     // The top bar (`toolbar`): the menus (`menu`) on its left, the buttons in
-    // the middle and on the right. `--toolbar-menu <name>` opens one of its
+    // the middle and on the right. `--top-bar-menu <name>` opens one of its
     // dropdowns, for screenshots.
     let now = MenuContext::new(playing, &state, &history);
     let mut clicked = None;
     let mut buttons = Vec::new();
     let mut bar_id = None;
     let forced_tool = forced_tool.get_or_insert_with(|| {
-        let args: Vec<String> = std::env::args().collect();
-        args.iter().position(|a| a == "--toolbar-menu").and_then(|i| args.get(i + 1)).and_then(|n| Tool::named(n))
+        let args = crate::screenshot::args();
+        args.iter().position(|a| a == "--top-bar-menu").and_then(|i| args.get(i + 1)).and_then(|n| Tool::named(n))
     });
     let mut choices = state.toolbar;
     // The menus and Create both put commands in: one at a time, never both at once.
@@ -372,7 +372,7 @@ pub fn ui_menu_bar(
     // `--menu <name>` (`--window-menu`: Window): that menu opened as by a click,
     // for screenshots; it closes as usual.
     let wanted = forced_menu.get_or_insert_with(|| {
-        let args: Vec<String> = std::env::args().collect();
+        let args = crate::screenshot::args();
         let named = args.iter().position(|a| a == "--menu").and_then(|i| args.get(i + 1));
         let window = args.iter().any(|a| a == "--window-menu").then_some(Menu::Window);
         named.and_then(|name| Menu::named(name)).or(window)

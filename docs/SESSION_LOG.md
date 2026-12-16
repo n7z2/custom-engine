@@ -5,6 +5,55 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 89, the editor's flags and the README picture (item 21 part 5; item 21 done)
+
+**Done** (editor only)
+- The editor's command-line flags follow its own names: `--asset-tray`,
+  `--tray-size`, `--tray-auto-hide` (were `--content-drawer`, `--drawer-*`);
+  `--properties-menu`, `-section-menu`, `-search`, `-settings`, `-picker`,
+  `-eyedropper`, `-colour` (were `--details-*`), `--properties-only-changed`,
+  `--properties-pin`, `--properties-item-menu` (were `--details-only-modified`,
+  `-favourite`, `-element-menu`); `--top-bar-menu select` (was `--toolbar-menu
+  mode`); `--render-scale` and `--viewport-menu render-scale` (were
+  `--screen-percentage`); `--bake-lighting` (was `--build-lighting`). The old
+  names still work for a while, with a warning (`screenshot::OLD_FLAGS`; every
+  flag read through `screenshot::args()`). The files the editor writes itself
+  (`game-<time>.png`) had no Unreal name, so they stay.
+- `--ui-screenshot`: the mirror follows the window's real size and draws at its
+  display scale, so the picture is the whole window (no more editor in the
+  corner of a bigger black picture, nor garbled with `--window`).
+- README's editor picture retaken (2000 x 1125, the window at a display scale
+  of 1.25) and its caption in the new names; a DOCS_TODO line for the rest of
+  the README's and CODING.md's old names.
+- Tests: old flags read as the new, the old-to-new table sane;
+  `own_names.rs` checks every flag's words against Unreal's names (and
+  Drawer, Favourite, Element, Toolbar, Only Modified); `Tool::named("select")`.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 209 + 2
+  (own_look) + 6 (own_names), ps2_engine 200, manual 14, test_level classes
+  55, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item21p5-*.png`): the README
+picture (Scene, Viewport on the sofa, Properties, Level Settings, Asset Tray,
+top bar; no black border); `--properties-pin` / `--properties-search` /
+`--top-bar-menu select`; `--viewport-menu render-scale` with `--render-scale
+50`; the old `--details-menu`, `--content-drawer`, `--drawer-size`,
+`--toolbar-menu mode` (same result, four warnings in the log);
+`--bake-lighting` with `--toasts`; `--window 1280x720` (a clean 1280 x 720
+picture).
+
+**Unverified**: `--properties-colour`, `--properties-item-menu`,
+`--properties-eyedropper`, `--properties-picker`, `--properties-settings`,
+`--properties-only-changed`, `--tray-auto-hide` not run (renamed only, same code); a
+picture at display scale 1 (this machine is at 1.25).
+
+**Found**: in a narrow viewport (`--window 1280x720`) the viewport toolbar's
+right group draws over its left one; a bug line in EDITOR.md section 13.
+
+**Next**: the next unticked item in ROADMAP.md.
+
+---
+
 ## 2026-12-15: Session 88, the editor's own look (item 21 part 4)
 
 **Done** (editor only)

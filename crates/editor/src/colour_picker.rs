@@ -393,7 +393,7 @@ pub fn is_open(ctx: &egui::Context) -> bool {
 }
 
 /// Opens the picker of the swatch called `id` the next time it's drawn, as a
-/// click on it would (screenshots, `--details-colour`).
+/// click on it would (screenshots, `--properties-colour`).
 pub fn open_of(ctx: &egui::Context, id: &str) {
     ctx.data_mut(|d| d.insert_temp(open_request(), id.to_owned()));
 }

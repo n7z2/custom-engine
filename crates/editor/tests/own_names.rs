@@ -7,6 +7,7 @@
 //! used as ids (`egui::Id::new`, `.with`, `id_salt`) and a section's search
 //! words. Comments may name Unreal (they say what a part is modelled on); a
 //! line that has to read an old name (an older file's) is marked `// old name`.
+//! The editor's command-line flags follow its names too (`--properties-menu`).
 
 use std::path::Path;
 
@@ -217,6 +218,61 @@ fn the_editor_shows_no_unreal_names() {
     }
     assert!(files > 20, "the editor's sources in {}", src.display());
     assert!(wrong.is_empty(), "Unreal's names in the editor (rule 15):\n{}", wrong.join("\n"));
+}
+
+/// Words of Unreal's names that a flag can carry though the editor's text
+/// doesn't: its Content Drawer, Favorites, array elements, toolbar and Show
+/// Only Modified (the table's names are checked too, as flags write them).
+const UNREAL_IN_FLAGS: [&str; 6] = ["drawer", "favourite", "favorite", "element", "toolbar", "only-modified"];
+
+/// The Unreal names `flag` carries (`--details-menu`: Details), as words of a
+/// flag: lowercase, joined by `-`.
+fn unreal_in_flag(flag: &str) -> Vec<String> {
+    let parts = format!("-{}-", flag.trim_start_matches('-').to_lowercase());
+    let table = UNREAL.iter().map(|(unreal, _)| unreal.to_lowercase().replace(' ', "-"));
+    table
+        .chain(UNREAL_IN_FLAGS.iter().map(|w| (*w).to_owned()))
+        .filter(|word| parts.contains(&format!("-{word}-")))
+        .collect()
+}
+
+#[test]
+fn the_editor_flags_carry_no_unreal_names() {
+    // Every command-line flag the editor reads (a text starting with `--`)
+    // follows its own names: `--properties-menu`, not `--details-menu`. The old
+    // names still read are marked `// old name` (`screenshot::OLD_FLAGS`).
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut flags, mut wrong) = (0, Vec::new());
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        for (line, text) in texts(&source) {
+            let Some(flag) = text.strip_prefix("--").and_then(|t| t.split_whitespace().next()) else { continue };
+            flags += 1;
+            for unreal in unreal_in_flag(flag) {
+                let file = path.file_name().unwrap().to_string_lossy();
+                wrong.push(format!("{file}:{line}: --{flag} says {unreal}"));
+            }
+        }
+    }
+    assert!(flags > 30, "the editor's flags in {}: {flags}", src.display());
+    assert!(wrong.is_empty(), "Unreal's names in the editor's flags (rule 15):\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_flag_check_finds_unreal_words() {
+    assert_eq!(unreal_in_flag("--details-menu"), ["details"]);
+    assert_eq!(unreal_in_flag("--content-drawer"), ["content-drawer", "drawer"]);
+    assert_eq!(unreal_in_flag("--world-settings"), ["world-settings"]);
+    assert_eq!(unreal_in_flag("--screen-percentage"), ["screen-percentage"]);
+    assert_eq!(unreal_in_flag("--details-element-menu"), ["details", "element"]);
+    assert_eq!(unreal_in_flag("--toolbar-menu"), ["toolbar"]);
+    for ours in ["--properties-menu", "--asset-tray", "--render-scale", "--top-bar-menu", "--bake-lighting", "--select", "--properties-pin"] {
+        assert!(unreal_in_flag(ours).is_empty(), "{ours}: {:?}", unreal_in_flag(ours));
+    }
 }
 
 #[test]

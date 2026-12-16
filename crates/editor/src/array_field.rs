@@ -64,7 +64,7 @@ pub(crate) fn apply<T: Clone>(items: &mut Vec<T>, edit: Edit, new: &T) -> bool {
 
 /// An array's row in Details.
 pub(crate) struct Array<'a, T> {
-    /// Tells arrays apart (their ids, `--details-element-menu`).
+    /// Tells arrays apart (their ids, `--properties-item-menu`).
     pub id: &'a str,
     /// Whose array it is (the object shown), in its rows' ids: what's typed into
     /// one object's element never lands on another's.
@@ -317,7 +317,7 @@ fn menus() -> egui::Id {
 }
 
 /// Opens the dropdown of element `index` of the array called `id` the next time
-/// it's drawn, as a click on it would (screenshots, `--details-element-menu`).
+/// it's drawn, as a click on it would (screenshots, `--properties-item-menu`).
 pub fn open_element_menu_of(ctx: &egui::Context, id: &str, index: usize) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Menus>(menus()).asked = Some((id.to_owned(), index)));
 }

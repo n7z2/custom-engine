@@ -266,7 +266,7 @@ pub fn load_settings(mut commands: Commands) {
         .ok()
         .and_then(|text| ron::from_str(&text).ok())
         .unwrap_or_default();
-    let args: Vec<String> = std::env::args().collect();
+    let args = crate::screenshot::args();
     let value_after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
     let mut keep = true;
     if let Some(mode) = value_after("--view-mode") {
@@ -276,19 +276,19 @@ pub fn load_settings(mut commands: Commands) {
         }
         keep = false;
     }
-    // For screenshots: `--preview-game`, `--screen-percentage 50`.
+    // For screenshots: `--preview-game`, `--render-scale 50`.
     if args.iter().any(|a| a == "--preview-game") {
         settings.preview_game = true;
         keep = false;
     }
-    if let Some(value) = value_after("--screen-percentage") {
+    if let Some(value) = value_after("--render-scale") {
         match value.parse::<f32>() {
             Ok(percent) => {
                 settings.screen_percentage_override = true;
                 settings.screen_percentage = percent;
                 keep = false;
             }
-            Err(_) => warn!("--screen-percentage {value}: expected a number from 10 to 100"),
+            Err(_) => warn!("--render-scale {value}: expected a number from 10 to 100"),
         }
     }
     if let Some(view) = value_after("--viewport") {
@@ -859,7 +859,7 @@ pub fn ui_viewport_toolbar(
     let mut edited = settings.clone();
     let mut edited_gizmo = *gizmo;
     let forced = forced.get_or_insert_with(|| {
-        let args: Vec<String> = std::env::args().collect();
+        let args = crate::screenshot::args();
         args.iter().position(|a| a == "--viewport-menu").and_then(|i| args.get(i + 1)).cloned()
     });
     let screen = user.map(|u| u.applied().clone()).unwrap_or_default();
@@ -984,7 +984,7 @@ pub fn ui_viewport_toolbar(
             options_menu(ui, &mut game_view, &mut take_screenshot, &mut edited, &game, true)
         });
         let mut over = shown.response.hovered();
-        if menu == "screen-percentage" {
+        if menu == "render-scale" || menu == "screen-percentage" { // old name
             let at = egui::pos2(shown.response.rect.right() + 2.0, shown.inner.top() - 6.0);
             let sub = forced_menu(ctx, "forced_viewport_percentage", at, |ui| screen_percentage_menu(ui, &mut edited, &game));
             over |= sub.response.hovered();

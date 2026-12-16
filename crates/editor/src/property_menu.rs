@@ -96,13 +96,13 @@ pub fn end_frame(ctx: &egui::Context) -> Option<String> {
 }
 
 /// Opens the menu of the first row called `name` the next time it's drawn, as a
-/// right-click would (screenshots, `--details-menu`).
+/// right-click would (screenshots, `--properties-menu`).
 pub fn open_menu_of(ctx: &egui::Context, name: &str) {
     with(ctx, |s| s.open_named = Some((name.to_owned(), false)));
 }
 
 /// Opens the menu of the section called `title`, as a right-click on its title
-/// would (screenshots, `--details-section-menu`).
+/// would (screenshots, `--properties-section-menu`).
 pub fn open_section_menu_of(ctx: &egui::Context, title: &str) {
     with(ctx, |s| s.open_named = Some((title.to_owned(), true)));
 }

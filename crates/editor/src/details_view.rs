@@ -299,7 +299,7 @@ pub fn shows_row(ui: &egui::Ui, name: &str, modified: bool) -> bool {
 }
 
 /// Opens the settings dropdown, as a click on its button would, until a click
-/// elsewhere (screenshots, `--details-settings`).
+/// elsewhere (screenshots, `--properties-settings`).
 pub fn open_settings(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(forced_id(), true));
 }

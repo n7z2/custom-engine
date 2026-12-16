@@ -2296,7 +2296,7 @@ struct ClassArray<'a> {
     object_class: &'a str,
 }
 
-/// The id of a class field's array (`--details-element-menu "class.lines,0"`),
+/// The id of a class field's array (`--properties-item-menu "class.lines,0"`),
 /// apart from Tags' even where a class has a field called `tags`.
 fn class_array_id(name: &str) -> String {
     format!("class.{name}")

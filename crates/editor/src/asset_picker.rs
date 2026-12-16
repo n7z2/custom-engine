@@ -114,7 +114,7 @@ pub fn found_by(path: &str, search: &str) -> bool {
 }
 
 /// Opens the dropdown of the picker called `id` the next time it's drawn, as a
-/// click on it would (screenshots, `--details-picker`).
+/// click on it would (screenshots, `--properties-picker`).
 pub fn open_picker_of(ctx: &egui::Context, id: &str) {
     ctx.data_mut(|d| d.insert_temp(open_request(), id.to_owned()));
 }
