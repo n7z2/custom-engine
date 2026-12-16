@@ -19,7 +19,7 @@ use ron::{value::Number, Value};
 
 use super::{
     end_actor_with, group, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, Begun, Call,
-    Driver, FieldInfo, LogLevel, PlaySet, StopSet, TimerHandle, Unit,
+    routines::StepKind, Driver, FieldInfo, LogLevel, PlaySet, RoutineHandle, StopSet, TimerHandle, Unit,
 };
 use crate::{
     character::{Character, Pawn},
@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 33;
+pub const NOS_API_VERSION: u32 = 34;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -347,6 +347,36 @@ impl NosSoundPlace {
     }
 }
 
+/// What a routine's step does (`NosRoutineStep::kind`): waits `seconds`; calls
+/// the class's `on_routine_step`; asks it once a frame until it gives true;
+/// waits for the event `event`.
+pub const NOS_ROUTINE_WAIT: u32 = 0;
+pub const NOS_ROUTINE_CALL: u32 = 1;
+pub const NOS_ROUTINE_WAIT_UNTIL: u32 = 2;
+pub const NOS_ROUTINE_WAIT_FOR_EVENT: u32 = 3;
+
+/// One step of a routine for `routines_start`: `kind` is a `NOS_ROUTINE_*`,
+/// `seconds` for a wait, `event` for a wait for an event (else unused).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct NosRoutineStep {
+    pub kind: u32,
+    pub seconds: f32,
+    pub event: *const c_char,
+}
+
+impl NosRoutineStep {
+    fn kind(&self) -> Option<StepKind> {
+        Some(match self.kind {
+            NOS_ROUTINE_WAIT => StepKind::Wait(if self.seconds.is_nan() { 0.0 } else { self.seconds.max(0.0) }),
+            NOS_ROUTINE_CALL => StepKind::Call,
+            NOS_ROUTINE_WAIT_UNTIL => StepKind::WaitUntil,
+            NOS_ROUTINE_WAIT_FOR_EVENT => StepKind::WaitForEvent(text(self.event).to_owned()),
+            _ => return None,
+        })
+    }
+}
+
 /// A field's value as written in code (`2.5`, `true`, `"text"`), for
 /// [`ActorData::set`].
 #[repr(C)]
@@ -566,6 +596,10 @@ pub struct NosClass {
     /// number, the writing (empty for the first two), and for 3 how it was
     /// done with ([`TextCommit`](crate::widget::TextCommit) as a number, `NOS_TEXT_COMMIT_*`; else 0).
     pub on_changed: extern "C" fn(*mut c_void, *mut NosContext, u64, u32, f32, *const c_char, u32),
+    /// A routine it started is at a step of `NOS_ROUTINE_CALL` (do it, give
+    /// true) or `NOS_ROUTINE_WAIT_UNTIL` (true: go on): the routine's handle and
+    /// the step's number, counted from 0.
+    pub on_routine_step: extern "C" fn(*mut c_void, *mut NosContext, u64, u32) -> bool,
 }
 
 // SAFETY: class and field tables are constant data and functions, never
@@ -825,6 +859,12 @@ pub struct NosApi {
     pub timers_is_active: extern "C" fn(Ctx, u64) -> bool,
     /// Seconds until it's called; -1 if it isn't active.
     pub timers_remaining: extern "C" fn(Ctx, u64) -> f32,
+    /// `count` steps; gives the handle, which the class's `on_routine_step`
+    /// gets with a step's number, or 0 (no steps, or a kind it doesn't know).
+    pub routines_start: extern "C" fn(Ctx, *const NosRoutineStep, u32) -> u64,
+    pub routines_cancel: extern "C" fn(Ctx, u64),
+    pub routines_cancel_all: extern "C" fn(Ctx),
+    pub routines_is_active: extern "C" fn(Ctx, u64) -> bool,
     pub settings_set_screen_resolution: extern "C" fn(Ctx, NosUVec2),
     pub settings_screen_resolution: extern "C" fn(Ctx) -> NosUVec2,
     pub settings_desktop_resolution: extern "C" fn(Ctx) -> NosUVec2,
@@ -1522,6 +1562,30 @@ extern "C" fn api_timers_remaining(ctx: Ctx, handle: u64) -> f32 {
     with(ctx, |ctx| ctx.timers().remaining(TimerHandle(handle)).unwrap_or(-1.0))
 }
 
+// routines: the C++ header keeps each step's function and is told the
+// routine's handle and the step's number in the class's `on_routine_step`.
+extern "C" fn api_routines_start(ctx: Ctx, steps: *const NosRoutineStep, count: u32) -> u64 {
+    with(ctx, |ctx| {
+        let kinds: Option<Vec<StepKind>> = slice(steps, count).iter().map(NosRoutineStep::kind).collect();
+        match kinds {
+            Some(kinds) => ctx.routines().start_steps(kinds, None).0,
+            None => {
+                ctx.log().warning("routines.start: a step of a kind there's none of; not started");
+                0
+            }
+        }
+    })
+}
+extern "C" fn api_routines_cancel(ctx: Ctx, handle: u64) {
+    with(ctx, |ctx| ctx.routines().cancel(RoutineHandle(handle)))
+}
+extern "C" fn api_routines_cancel_all(ctx: Ctx) {
+    with(ctx, |ctx| ctx.routines().cancel_all())
+}
+extern "C" fn api_routines_is_active(ctx: Ctx, handle: u64) -> bool {
+    with(ctx, |ctx| ctx.routines().is_active(RoutineHandle(handle)))
+}
+
 // settings
 extern "C" fn api_settings_set_screen_resolution(ctx: Ctx, size: NosUVec2) {
     with(ctx, |ctx| ctx.settings().set_screen_resolution(size.into()))
@@ -1733,6 +1797,10 @@ static API: NosApi = NosApi {
     timers_cancel: api_timers_cancel,
     timers_is_active: api_timers_is_active,
     timers_remaining: api_timers_remaining,
+    routines_start: api_routines_start,
+    routines_cancel: api_routines_cancel,
+    routines_cancel_all: api_routines_cancel_all,
+    routines_is_active: api_routines_is_active,
     settings_set_screen_resolution: api_settings_set_screen_resolution,
     settings_screen_resolution: api_settings_screen_resolution,
     settings_desktop_resolution: api_settings_desktop_resolution,
@@ -1816,6 +1884,7 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
         Call::OverlapBegin(other) => (class.on_overlap_begin)(ptr, ctx, other.to_bits()),
         Call::OverlapEnd(other) => (class.on_overlap_end)(ptr, ctx, other.to_bits()),
         Call::Clicked(button, _) => (class.on_clicked)(ptr, ctx, button.to_bits()),
+        Call::RoutineStep(handle, index, _, done) => done.set((class.on_routine_step)(ptr, ctx, handle.0, index as u32)),
         Call::Changed(control, says, _) => {
             let (what, number, words, how) = match says {
                 WidgetSays::Changed(WidgetValue::Checked(checked)) => (0, if *checked { 1.0 } else { 0.0 }, "", 0),
@@ -2159,6 +2228,36 @@ mod tests {
         assert!(!(api.timers_is_active)(ctx, never) && (api.timers_remaining)(ctx, never) == -1.0);
         assert_eq!((api.timers_every)(ctx, 0.0), 0, "every frame is on_tick's job");
         assert!(!(api.timers_is_active)(ctx, 0));
+
+        // A routine: step 0 called at once, then until "poke" comes, then step
+        // 2 asked each frame until its third time, then step 3.
+        let step = |kind, event: &CStr| NosRoutineStep { kind, seconds: 0.0, event: event.as_ptr() };
+        let steps = [
+            step(NOS_ROUTINE_CALL, c""),
+            step(NOS_ROUTINE_WAIT_FOR_EVENT, c"poke"),
+            step(NOS_ROUTINE_WAIT_UNTIL, c""),
+            step(NOS_ROUTINE_CALL, c""),
+        ];
+        let routine = (api.routines_start)(ctx, steps.as_ptr(), steps.len() as u32);
+        assert!(routine != 0 && (api.routines_is_active)(ctx, routine));
+        let never = (api.routines_start)(ctx, steps.as_ptr(), 1);
+        (api.routines_cancel)(ctx, never);
+        assert!(!(api.routines_is_active)(ctx, never));
+        assert_eq!((api.routines_start)(ctx, steps.as_ptr(), 0), 0, "no steps");
+        assert_eq!((api.routines_start)(ctx, std::ptr::null(), 3), 0, "none given");
+        let odd = [step(NOS_ROUTINE_CALL, c""), step(7, c"")];
+        assert_eq!((api.routines_start)(ctx, odd.as_ptr(), 2), 0, "a kind there's none of");
+    }
+    /// How often the routine's condition was asked.
+    static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    extern "C" fn on_routine_step(_: *mut c_void, c: *mut NosContext, routine: u64, step: u32) -> bool {
+        let (api, ctx) = api(c);
+        assert!((api.routines_is_active)(ctx, routine));
+        if step == 2 {
+            return ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 >= 3;
+        }
+        log(format!("routine {routine} step {step}"));
+        true
     }
     extern "C" fn on_tick(o: *mut c_void, c: *mut NosContext, dt: f32) {
         let (api, ctx) = api(c);
@@ -2206,6 +2305,7 @@ mod tests {
         on_overlap_end: on_other,
         on_clicked: on_other,
         on_changed,
+        on_routine_step,
     };
 
     /// The same class built on Pawn instead.
@@ -2262,7 +2362,8 @@ mod tests {
         assert!(app.world().get::<CppActor>(a).is_none());
         assert!(app.world().get::<Character>(a).is_none(), "Stop takes off what came with it");
         let log = LOG.lock().unwrap().clone();
-        assert_eq!(log, ["begin a 2 3 false", "event poke", "timer 1", "end"]);
+        assert_eq!(log, ["begin a 2 3 false", "routine 1 step 0", "event poke", "routine 1 step 3", "timer 1", "end"]);
+        assert_eq!(ASKED.load(std::sync::atomic::Ordering::Relaxed), 3, "asked once a frame until true");
 
         // A value of the wrong kind is refused, as for Rust classes.
         let mut wrong = ActorData::new("Fake");

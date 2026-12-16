@@ -5,6 +5,61 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 102, routines (item 26 part 2)
+
+**Done** (engine + C API + C++ header + the Apartment's EventZone)
+- Routines, steps of an actor run one after another with waits between them,
+  like Unreal's latent actions (`Delay`, `FLatentActionManager`) and Unity's
+  coroutines: `routines.start(Routine)` with steps `wait(seconds)`,
+  `then(fn)`, `wait_until(fn)` (asked once a frame), `wait_for_event(name)`
+  (an event that arrives while it waits; events arrive the frame after
+  they're sent, and the one whose `on_event` started the routine doesn't count), giving a `RoutineHandle`;
+  `routines.cancel`, `cancel_all`, `is_active`. Named routines, not
+  sequences: `Sequence` is already the Timeline's asset (`anim::sequence`,
+  `.sequence.ron`, cutscenes played from code later).
+- Built on the timers: a wait is a timer of the actor that wakes the routine
+  instead of calling the class, so `wait(d).then(f)` runs exactly when
+  `timers.after(d, f)` would (`wait(0)`: the next frame). Steps run in the
+  actor's turn after its timers, before `on_tick`: a routine started from
+  `on_begin`, `on_event` or a timer starts that frame, from `on_tick` or a
+  routine's step the next. An event reaches waiting routines before
+  `on_event`, so one started there doesn't hear the event that started it. Gone on Stop, when the actor ends or is removed (with
+  their timers).
+- `crates/nos_engine/src/actor/routines.rs` (new), `actor.rs` (run, hear
+  events, clear), `group.rs` (`routines` group, cleared on despawn), prelude
+  (`Routine`, `RoutineHandle`). C API: `routines_start` (`NosRoutineStep`
+  array, `NOS_ROUTINE_*`), `_cancel`, `_cancel_all`, `_is_active`, the class
+  table's `on_routine_step` (a call, or a condition giving true to go on);
+  `NOS_API_VERSION` 34. `actor.hpp`: `nos::Routine`, `nos::RoutineHandle`,
+  `RoutinesGroup routines` on `nos::Actor`; a C++ step that throws is logged
+  and ends its routine.
+- The Apartment's `EventZone` waits its delay with a routine
+  (`wait(delay).then(fire)`) instead of `timers.after`: plays the same. There
+  was no hand-written chain of timers in a C++ class to replace (the level's
+  two zones at the storage door, 0.6 s and 3 s, are its only chain, kept).
+- Tests: Rust (call / wait / wait_until / wait_for_event in order and on
+  time, an event arriving before the wait or starting the routine not
+  counted, `wait(0)` the frame `timers.after(0)` runs, cancel, cancel_all,
+  gone on Stop and with the actor and their wait's timer), the C table with a fake C++ class in `cpp.rs`, and a real C++ class
+  across the border (`test_level/tests/cpp/Stagehand.cpp`,
+  `cpp_routines_call_wait_and_go_on_in_order`: every step kind, the same
+  early and starting events not counted, `wait(0)`, cancel, cancel_all, an
+  empty routine, a step that throws). Review fix: `wait_for_event` heard the
+  event whose `on_event` started it; now heard before `on_event`, and the
+  docs say an event counts if it arrives while the routine waits.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 271 + 2
+  (own_look) + 6 (own_names), nos_engine 226, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 63, all
+  passing.
+
+**Checked by eye**: nothing; nothing on screen changed.
+
+**Unverified**: the Apartment played by hand (the storage door zone's 0.6 s
+slam and 3 s wake are covered by tests of EventZone, not walked through).
+
+**Next**: item 26 part 3 (forces).
+
 ## 2026-12-16: Session 101, Properties in its own style (item 25)
 
 **Done** (editor only; each piece in one place in `theme.rs`, every page follows)

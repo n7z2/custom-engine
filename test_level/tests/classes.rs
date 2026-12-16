@@ -832,6 +832,8 @@ extern "C" {
     fn comment_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/SpawnProbe.cpp.
     fn spawn_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
+    /// And in tests/cpp/Stagehand.cpp.
+    fn stagehand_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
 }
 
 /// A C++ `nos::Character` that walks to a place and back, with what it tagged
@@ -934,6 +936,62 @@ fn cpp_timers_call_back_and_rays_hit() {
     run(&mut app, 1.5);
     assert_eq!(tags(&mut app, keeper), ["After", "Beat3", "CancelledAtOnce", "EveryZeroRefused", "Waiting"]);
 
+}
+
+#[test]
+fn cpp_routines_call_wait_and_go_on_in_order() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(stagehand_test_classes);
+    let hand = LevelObjectData::new("Stagehand", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Stagehand", &[]));
+    let hand = spawn_object(app.world_mut(), &hand);
+    let tags = |app: &mut App| {
+        let mut tags = app.world().get::<nos_engine::level::Tags>(hand).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    let tag = |app: &mut App, tag: &str| app.world_mut().get_mut::<nos_engine::level::Tags>(hand).unwrap().0.push(tag.into());
+    let without = |tags: Vec<String>| tags.into_iter().filter(|t| t != "ZeroNextFrame").collect::<Vec<_>>();
+    run(&mut app, 0.1);
+    assert_eq!(tags(&mut app), ["CancelledAtOnce", "Dark", "EmptyRefused", "ZeroNextFrame"]);
+
+    // After the wait; then it waits until it's tagged "Open", asking each frame.
+    run(&mut app, 0.3);
+    assert_eq!(without(tags(&mut app)), ["CancelledAtOnce", "Dark", "EmptyRefused", "Scream"]);
+    // "go" arriving now, before it waits for "go", doesn't count.
+    tag(&mut app, "Go");
+    run(&mut app, 0.5);
+    assert_eq!(without(tags(&mut app)), ["CancelledAtOnce", "Dark", "EmptyRefused", "Scream"]);
+    tag(&mut app, "Open");
+    run(&mut app, 0.1);
+    assert_eq!(without(tags(&mut app)), ["CancelledAtOnce", "Dark", "EmptyRefused", "Open", "Opened", "Scream"]);
+
+    // Then the event "go", which it sends itself when tagged "Go"; the step
+    // that threw ended its routine.
+    run(&mut app, 0.5);
+    assert!(!tags(&mut app).contains(&"Bow".to_owned()), "waits for the event; the early go didn't count");
+    tag(&mut app, "Go");
+    run(&mut app, 0.1);
+    let done = ["Bow", "CancelledAtOnce", "Dark", "EmptyRefused", "Open", "Opened", "Scream", "ThrowEnded", "ZeroNextFrame"];
+    assert_eq!(tags(&mut app), done);
+
+    // A routine started from on_event("again") doesn't hear that "again", only the next.
+    tag(&mut app, "Again");
+    run(&mut app, 0.2);
+    assert!(!tags(&mut app).contains(&"Encore".to_owned()));
+    tag(&mut app, "Again");
+    run(&mut app, 0.1);
+    let mut done = done.to_vec();
+    done.push("Encore");
+    done.sort();
+    assert_eq!(tags(&mut app), done);
+
+    // cancel_all stops the one still waiting 5 s.
+    tag(&mut app, "Quiet");
+    run(&mut app, 5.0);
+    let mut quiet = done.to_vec();
+    quiet.push("Quiet");
+    quiet.sort();
+    assert_eq!(tags(&mut app), quiet, "no Late, no AfterThrow, no Cancelled");
 }
 
 #[test]

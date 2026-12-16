@@ -5,7 +5,8 @@ void EventZone::on_overlap_begin(nos::Entity other) {
         return;
     }
     done = true;
-    timers.after(delay, [this] { fire(); });
+    // Waits, then tells: a routine of its own, gone if the zone is removed.
+    routines.start(nos::Routine().wait(delay).then([this] { fire(); }));
 }
 
 void EventZone::fire() {

@@ -30,6 +30,7 @@ mod light;
 mod looking;
 mod object_ref;
 mod overlaps;
+mod routines;
 mod senses;
 mod timers;
 
@@ -41,6 +42,7 @@ pub use field_info::{display_name, AssetKind, FieldInfo, Fields, Unit};
 pub use looking::{Bounds, Hit};
 pub use object_ref::{AnyObject, ObjectRef};
 pub(crate) use looking::{cast, world_transform};
+pub use routines::{ConditionFunction, Routine, RoutineHandle};
 pub use timers::{TimerFunction, TimerHandle};
 
 pub use group::LogLevel;
@@ -60,6 +62,7 @@ impl Plugin for ActorPlugin {
         attach::build(app);
         light::build(app);
         overlaps::build(app);
+        routines::build(app);
         senses::build(app);
         timers::build(app);
         app.init_resource::<ActorRegistry>()
@@ -571,6 +574,10 @@ pub(crate) enum Call<'a> {
     /// with `widgets.on_check_changed`, `on_value_changed`, `on_text_changed` or
     /// `on_text_committed`: how, with that Rust function (none for C++).
     Changed(Entity, &'a crate::widget::WidgetSays, Option<&'a (dyn std::any::Any + Send + Sync)>),
+    /// A routine of its own is at a step that calls the class or asks it
+    /// whether to go on: which routine, the step's number, the Rust class's
+    /// `Routine` (none for C++), and where to say whether it goes on.
+    RoutineStep(RoutineHandle, usize, Option<&'a (dyn std::any::Any + Send + Sync)>, &'a std::cell::Cell<bool>),
 }
 
 /// Runs an event of the actor on `e`, from outside its own events (the engine's
@@ -608,6 +615,11 @@ fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
         Call::Timer(_, function) => {
             if let Some(function) = function.and_then(|f| f.downcast_ref::<TimerFunction<T>>()) {
                 function(actor, ctx);
+            }
+        }
+        Call::RoutineStep(_, index, steps, done) => {
+            if let Some(steps) = steps {
+                done.set(routines::run_rust_step(actor, ctx, steps, index));
             }
         }
         Call::Clicked(button, function) => {
@@ -664,7 +676,7 @@ fn run_actors<T: Actor>(world: &mut World, actors: &mut QueryState<(Entity, Has<
 }
 
 /// One frame of one actor: `on_begin` the first time, then events, its timers
-/// that ran out and `on_tick`.
+/// that ran out, its routines and `on_tick`.
 pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &Driver) {
     if !has_begun {
         let Ok(mut entity) = world.get_entity_mut(e) else {
@@ -681,14 +693,22 @@ pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &
         .map(|event| (event.name.clone(), event.from))
         .collect();
     for (name, from) in events {
+        // Before `on_event`: a routine it starts there doesn't hear this one.
+        world.resource_mut::<routines::Routines>().hear(e, &name);
         (driver.call)(world, e, Call::Event(&name, from));
     }
     let due = world.resource::<timers::Timers>().due_for(e);
     for handle in due {
         // Cancelled by an earlier call this frame: nothing.
         let Some(callback) = world.resource_mut::<timers::Timers>().start_call(handle) else { continue };
+        // A routine's wait: the routine goes on below.
+        if let Some(wake) = routines::as_wake(callback.as_deref()) {
+            world.resource_mut::<routines::Routines>().wake(wake);
+            continue;
+        }
         (driver.call)(world, e, Call::Timer(handle, callback.as_deref()));
     }
+    routines::run_routines(world, e, driver);
     if (driver.ticks)(world, e) {
         let dt = world.resource::<Time>().delta_secs();
         (driver.call)(world, e, Call::Tick(dt));
@@ -699,13 +719,14 @@ fn end_actor<T: Actor>(world: &mut World, entity: Entity) {
     end_actor_with(world, entity, &rust_driver::<T>());
 }
 
-/// `on_end`, then clears its timers (as Unreal's `AActor::EndPlay`) and takes
-/// off what came with the class.
+/// `on_end`, then clears its timers and routines (as Unreal's `AActor::EndPlay`)
+/// and takes off what came with the class.
 pub(crate) fn end_actor_with(world: &mut World, entity: Entity, driver: &Driver) {
     if world.get::<Begun>(entity).is_some() {
         (driver.call)(world, entity, Call::End);
     }
     world.resource_mut::<timers::Timers>().clear_for(entity);
+    world.resource_mut::<routines::Routines>().clear_for(entity);
     if let Some(mut clicks) = world.get_resource_mut::<crate::widget::element::WidgetClicks>() {
         clicks.clear_for(entity);
     }

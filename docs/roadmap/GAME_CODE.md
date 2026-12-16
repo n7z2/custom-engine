@@ -38,8 +38,9 @@ does, notes) are written by the game from these, never added to the engine.
 - [x] Timers you can stop, repeating: `timers.after(seconds, fn)` /
       `timers.every(seconds, fn)` give a `TimerHandle`, `timers.cancel(handle)`,
       `is_active`, `remaining` (10, part 4)
-- [ ] Sequences without callbacks, like coroutines or Unreal's Delay node:
-      `ctx.wait(1.0).then("lights_off").wait(0.5).then("scream")`
+- [x] Sequences without callbacks, like coroutines or Unreal's Delay node:
+      `ctx.wait(1.0).then("lights_off").wait(0.5).then("scream")` (now
+      routines: `routines.start(Routine::new().then(..).wait(0.5)..)`, item 26 part 2)
 - [ ] Tick order: tick groups and prerequisites, so one actor can tick after
       another (Unreal: `FActorTickFunction::TickGroup`,
       `AActor::AddTickPrerequisiteActor`). Until then, a class that ticks before
@@ -100,9 +101,14 @@ does, notes) are written by the game from these, never added to the engine.
         picks the file in Details. C `world_spawn_prefab`, `NOS_ASSET_PREFAB`,
         `NOS_API_VERSION` 32. The Apartment's `EventZone` can add a prefab
         (`prefab`, `prefab_at`), none set in the level yet
-      - [ ] Part 2, sequences: `ctx.wait(1.0).then("lights_off")` above, built on
-        the timers there are (`timers.after` / `every` / `cancel`), like Unreal's
-        latent `Delay` and Unity's coroutines, kept simple
+      - [x] Part 2, sequences, named routines (a sequence is the Timeline's
+        asset): `routines.start(Routine)` with steps `wait(seconds)`,
+        `then(fn)`, `wait_until(fn)`, `wait_for_event(name)`, giving a
+        `RoutineHandle`; `routines.cancel`, `cancel_all`, `is_active` (Unreal's
+        latent `Delay` / `FLatentActionManager`, Unity's coroutines). A wait is
+        a timer of the actor; gone on Stop and with the actor. C
+        `routines_*`, `NosRoutineStep`, the class's `on_routine_step`,
+        `NOS_API_VERSION` 34. The Apartment's `EventZone` waits its delay with one
       - [ ] Part 3, forces: `physics.add_force`, `add_impulse`, `add_torque`,
         `set_velocity` / `velocity` on objects with Simulate Physics
         (`UPrimitiveComponent::AddForce` / `AddImpulse` / `AddTorqueInRadians` /

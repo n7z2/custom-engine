@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 33
+#define NOS_API_VERSION 34
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -108,6 +108,22 @@ typedef struct NosSoundPlace {
     NosVec3 at;
     NosEntity on;
 } NosSoundPlace;
+
+/* One step of a routine for routines_start: NOS_ROUTINE_WAIT waits `seconds`;
+   NOS_ROUTINE_CALL calls the class's on_routine_step with the step's number,
+   then goes on; NOS_ROUTINE_WAIT_UNTIL calls it once a frame until it gives
+   true; NOS_ROUTINE_WAIT_FOR_EVENT waits until the actor is sent `event`. */
+enum {
+    NOS_ROUTINE_WAIT = 0,
+    NOS_ROUTINE_CALL = 1,
+    NOS_ROUTINE_WAIT_UNTIL = 2,
+    NOS_ROUTINE_WAIT_FOR_EVENT = 3
+};
+typedef struct NosRoutineStep {
+    uint32_t kind;
+    float seconds;
+    const char* event;
+} NosRoutineStep;
 
 /* A field's value written as in code ("2.5", "true", "\"text\"", another
    object by its name in quotes), for NosLevelObjectData. */
@@ -616,6 +632,17 @@ struct NosApi {
     bool (*timers_is_active)(void*, uint64_t timer);
     /* Seconds until it's called; -1 if it isn't active. Unreal: GetTimerRemaining. */
     float (*timers_remaining)(void*, uint64_t timer);
+    /* Steps run one after another with waits between them: the class's
+       on_routine_step gets the handle returned here (0: no steps, or a kind
+       there's none of) with a step's number. Unreal: a latent action (Delay);
+       Unity: StartCoroutine. */
+    uint64_t (*routines_start)(void*, const NosRoutineStep* steps, uint32_t count);
+    /* Unity: StopCoroutine. */
+    void (*routines_cancel)(void*, uint64_t routine);
+    /* Every routine of this actor. Unreal: RemoveActionsForObject; Unity: StopAllCoroutines. */
+    void (*routines_cancel_all)(void*);
+    /* Its last step isn't done yet. Unreal: FindExistingAction. */
+    bool (*routines_is_active)(void*, uint64_t routine);
 
     /* The player's screen settings (Unreal: UGameUserSettings). The setters
        choose; nothing is used until settings_apply, which also saves them in the
@@ -684,6 +711,10 @@ typedef struct NosClass {
        NOS_COMMITTED_TEXT, how (NOS_TEXT_COMMIT_*; else 0). */
     void (*on_changed)(void* object, NosContext* ctx, NosEntity control, uint32_t what, float number,
                        const char* text, uint32_t how);
+    /* A routine it started is at a step of NOS_ROUTINE_CALL (do it, return
+       true) or NOS_ROUTINE_WAIT_UNTIL (return true to go on): the handle
+       routines_start gave and the step's number, from 0. */
+    bool (*on_routine_step)(void* object, NosContext* ctx, uint64_t routine, uint32_t step);
 } NosClass;
 
 #ifdef __cplusplus

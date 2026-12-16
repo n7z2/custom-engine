@@ -220,6 +220,72 @@ private:
     uint64_t bits_ = 0;
 };
 
+/// Which routine: what routines.start gives, for routines.cancel. False if it
+/// names none. Unity: Coroutine (Unreal has no handle for a latent action).
+class RoutineHandle {
+public:
+    constexpr RoutineHandle() = default;
+    constexpr explicit RoutineHandle(uint64_t bits) : bits_(bits) {}
+    constexpr explicit operator bool() const { return bits_ != 0; }
+    constexpr bool operator==(RoutineHandle o) const { return bits_ == o.bits_; }
+    constexpr bool operator!=(RoutineHandle o) const { return bits_ != o.bits_; }
+    constexpr uint64_t bits() const { return bits_; }
+
+private:
+    uint64_t bits_ = 0;
+};
+
+/// The steps of a routine, for routines.start, written one after another:
+/// `nos::Routine().then([this] { lights_off(); }).wait(0.5f).then([this] { scream(); })`.
+/// A step that throws ends its routine (the exception is logged). Unreal:
+/// latent nodes chained in a Blueprint (Delay); Unity: an IEnumerator with
+/// yield return.
+class Routine {
+public:
+    /// Waits `seconds` (0 or less: until the next frame), as a timer does.
+    /// Unreal: Delay; Unity: WaitForSeconds.
+    Routine& wait(float seconds) {
+        steps_.push_back({NOS_ROUTINE_WAIT, seconds, {}, {}});
+        return *this;
+    }
+    /// Calls `function`, then goes on at once. Unreal: the node after a latent
+    /// one; Unity: the code after a yield.
+    Routine& then(std::function<void()> function) {
+        steps_.push_back({NOS_ROUTINE_CALL, 0.0f, {}, [f = std::move(function)] {
+                              if (f) f();
+                              return true;
+                          }});
+        return *this;
+    }
+    /// Asks `condition` once a frame, the first time at once, and goes on when
+    /// it gives true. Unity: WaitUntil (Unreal has none: a looping timer that checks).
+    Routine& wait_until(std::function<bool()> condition) {
+        steps_.push_back({NOS_ROUTINE_WAIT_UNTIL, 0.0f, {}, [c = std::move(condition)] { return !c || c(); }});
+        return *this;
+    }
+    /// Waits until this actor is sent the event `name` (events.send); its
+    /// on_event still gets it. Only an event that arrives while the routine
+    /// waits here counts; events arrive the frame after they're sent, so one
+    /// sent just before the wait (by this actor too) can count, and the event
+    /// whose on_event started the routine doesn't. Unreal: a gameplay
+    /// ability's WaitGameplayEvent.
+    Routine& wait_for_event(std::string name) {
+        steps_.push_back({NOS_ROUTINE_WAIT_FOR_EVENT, 0.0f, std::move(name), {}});
+        return *this;
+    }
+
+private:
+    friend class RoutinesGroup;
+    struct Step {
+        uint32_t kind;
+        float seconds;
+        std::string event;
+        /// What a call or a wait_until does: true to go on.
+        std::function<bool()> function;
+    };
+    std::vector<Step> steps_;
+};
+
 /// A box lined up with the world's axes: transform.bounds_of.
 struct Bounds {
     Vec3 center;
@@ -1567,6 +1633,70 @@ private:
     std::map<uint64_t, std::function<void()>> functions_;
 };
 
+/// `routines`: this actor's steps run one after another with waits between
+/// them: `routines.start(nos::Routine().wait(2.0f).then([this] { close(); }))`.
+/// Removed or play stopped, its routines are gone. Unreal: latent actions
+/// (FLatentActionManager); Unity: coroutines.
+class RoutinesGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// Starts `routine`: its steps up to the first wait run in this actor's
+    /// turn, after its timers and before its on_tick: the same frame if it's
+    /// started from on_begin, on_event or a timer, the next frame if from
+    /// on_tick or a step of a routine. Gives its handle, for cancel; none if it has no steps. Unreal:
+    /// calling a latent function (Delay); Unity: StartCoroutine.
+    RoutineHandle start(Routine routine) {
+        // Forget those that ended.
+        for (auto it = functions_.begin(); it != functions_.end();) {
+            it = api().routines_is_active(ctx(), it->first) ? std::next(it) : functions_.erase(it);
+        }
+        std::vector<NosRoutineStep> steps;
+        steps.reserve(routine.steps_.size());
+        for (const auto& step : routine.steps_) steps.push_back({step.kind, step.seconds, step.event.c_str()});
+        uint64_t bits = api().routines_start(ctx(), steps.data(), static_cast<uint32_t>(steps.size()));
+        if (bits != 0) {
+            std::vector<std::function<bool()>> functions;
+            for (auto& step : routine.steps_) functions.push_back(std::move(step.function));
+            functions_[bits] = std::move(functions);
+        }
+        return RoutineHandle(bits);
+    }
+    /// None of its steps run any more. Nothing if it's done. Unity: StopCoroutine.
+    void cancel(RoutineHandle routine) {
+        functions_.erase(routine.bits());
+        api().routines_cancel(ctx(), routine.bits());
+    }
+    /// Stops every routine of this actor. Unreal: RemoveActionsForObject;
+    /// Unity: StopAllCoroutines.
+    void cancel_all() {
+        functions_.clear();
+        api().routines_cancel_all(ctx());
+    }
+    /// It still runs: false once its last step is done (true while that step
+    /// runs) or it was cancelled. Unreal: FindExistingAction.
+    bool is_active(RoutineHandle routine) const { return api().routines_is_active(ctx(), routine.bits()); }
+
+private:
+    template <class>
+    friend struct detail::Class;
+
+    /// The engine says the routine is at step `index` (a call or a
+    /// wait_until): true to go on.
+    bool step(uint64_t bits, uint32_t index) {
+        auto found = functions_.find(bits);
+        if (found == functions_.end() || index >= found->second.size()) return true;
+        // A copy: the step may cancel or start routines while it runs.
+        std::function<bool()> function = found->second[index];
+        bool done = !function || function();
+        // Its last step done: forgotten (one ending with a wait is, at the next start).
+        auto again = functions_.find(bits);
+        if (done && again != functions_.end() && index + 1 == again->second.size()) functions_.erase(again);
+        return done;
+    }
+
+    std::map<uint64_t, std::vector<std::function<bool()>>> functions_;
+};
+
 /// `settings`: the player's screen settings, kept in their own file over the
 /// project's defaults. The setters choose; apply() uses what's chosen and saves
 /// it. The getters give what's chosen. Unreal: UGameUserSettings.
@@ -1672,6 +1802,7 @@ protected:
     LogGroup log{link_};
     RenderingGroup rendering{link_};
     TimersGroup timers{link_};
+    RoutinesGroup routines{link_};
     SettingsGroup settings{link_};
 };
 
@@ -2059,6 +2190,16 @@ struct Class {
                            uint32_t how) {
         event(o, c, [&](Actor& a) { a.widgets.changed(control, what, number, text, how); });
     }
+    static bool on_routine_step(void* o, NosContext* c, uint64_t routine, uint32_t step) {
+        bool done = false, ran = false;
+        event(o, c, [&](Actor& a) {
+            done = a.routines.step(routine, step);
+            ran = true;
+        });
+        // It threw (logged): the routine ends, as the step would throw again.
+        if (!ran) c->api->routines_cancel(c->inner, routine);
+        return done;
+    }
 
     static const NosClass* table(const char* name, FieldComments comments) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from nos::Actor");
@@ -2072,7 +2213,7 @@ struct Class {
             T::base,
             create, destroy, get_field, set_field,
             on_begin, on_tick, on_event, on_end, on_move_done, on_timer,
-            on_overlap_begin, on_overlap_end, on_clicked, on_changed,
+            on_overlap_begin, on_overlap_end, on_clicked, on_changed, on_routine_step,
         };
         return &t;
     }

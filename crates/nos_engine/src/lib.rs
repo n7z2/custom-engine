@@ -173,7 +173,7 @@ pub fn window_plugin(title: &str) -> WindowPlugin {
 pub mod prelude {
     pub use crate::actor::{
         Actor, ActorAppExt, ActorContext, ActorData, ActorRegistry, AnyObject, AssetKind, Bounds, ClassFields, FieldInfo, Fields, Hit,
-        ObjectRef, TimerHandle, Unit,
+        ObjectRef, Routine, RoutineHandle, TimerHandle, Unit,
     };
     pub use crate::actor::cpp::{CppActor, CppAppExt};
     pub use crate::character::{Character, Pawn};

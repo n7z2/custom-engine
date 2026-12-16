@@ -99,6 +99,9 @@ groups! {
     /// This actor's functions called later, once or again and again, like
     /// Unreal's `FTimerManager` (`GetWorldTimerManager()`).
     timers -> TimersGroup;
+    /// This actor's routines: steps run one after another with waits between
+    /// them, like Unreal's latent actions (`Delay`) and Unity's coroutines.
+    routines -> RoutinesGroup;
     /// The player's screen settings, kept per player, like Unreal's
     /// `UGameUserSettings` (`GEngine->GetGameUserSettings()`).
     settings -> SettingsGroup;
@@ -862,13 +865,15 @@ impl WorldGroup<'_, '_> {
             }
         }
         // Hidden from everything rather than despawned, so Stop can bring it back.
-        // Its timers go (also this actor's own, whose `on_end` waits for Stop).
+        // Its timers and routines go (also this actor's own, whose `on_end`
+        // waits for Stop).
         let mut stack = vec![entity];
         while let Some(e) = stack.pop() {
             if let Some(children) = world.get::<Children>(e) {
                 stack.extend(children.iter());
             }
             world.resource_mut::<super::timers::Timers>().clear_for(e);
+            world.resource_mut::<super::routines::Routines>().clear_for(e);
             if let Ok(mut e) = world.get_entity_mut(e) {
                 e.insert(bevy::ecs::entity_disabling::Disabled);
             }

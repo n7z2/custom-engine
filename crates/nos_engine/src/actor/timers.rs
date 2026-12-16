@@ -99,6 +99,12 @@ impl Timers {
     pub(crate) fn clear_for(&mut self, owner: Entity) {
         self.list.retain(|t| t.owner != owner);
     }
+
+    /// No timer is set (for tests).
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
 }
 
 fn count_down(time: Res<Time>, mut timers: ResMut<Timers>) {
