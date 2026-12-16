@@ -75,3 +75,14 @@ They are made from the collision volumes of [GAME_CODE.md](GAME_CODE.md) 3.
       search, drag into the level
 - [ ] Quick Add (+) in the main toolbar with the same lists
 - [ ] Right-click in the viewport to add there
+
+## Outdoors from Blender (roadmap item 30)
+Terrain and plants are made in Blender, not with in-editor sculpting and foliage
+tools (decided 2026-12-16; modelling stays in Blender, EDITOR.md "Left to
+Blender"). The engine shows them well:
+- [ ] Ground textures blended by vertex colours or a mask painted in Blender
+- [ ] Many copies of a model (grass, plants, trees scattered in Blender) drawn in
+      batches; small ones hidden with distance
+- [ ] Wind sway as a material option
+- [ ] Cut-out leaves and grass sorted and lit right in both lighting methods
+- [ ] Big areas split into chunks in Blender so far parts can be skipped
