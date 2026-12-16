@@ -79,14 +79,14 @@ pub enum MenuCommand {
     Redo,
     Duplicate,
     Delete,
-    BuildLighting,
+    BakeLighting,
     SelectAll,
-    UnselectAll,
+    DeselectAll,
     InvertSelection,
     Rename,
     HideSelected,
     ShowAll,
-    SnapToFloor,
+    DropToFloor,
     /// The toolbar's Play (Alt+P): play in the viewport.
     Play,
     /// The toolbar's Stop while playing (Esc).
@@ -159,38 +159,38 @@ impl MenuCommand {
         Self::Redo,
         Self::Duplicate,
         Self::Delete,
-        Self::BuildLighting,
+        Self::BakeLighting,
         Self::SelectAll,
-        Self::UnselectAll,
+        Self::DeselectAll,
         Self::InvertSelection,
         Self::Rename,
         Self::HideSelected,
         Self::ShowAll,
-        Self::SnapToFloor,
+        Self::DropToFloor,
         Self::Play,
         Self::Stop,
     ];
 
-    /// Its words in the menu, as Unreal's.
+    /// Its words in the menu (Unreal's lines, in our own words: rule 15).
     pub fn label(self) -> &'static str {
         match self {
             Self::NewLevel(Template::Empty) => "Empty Level",
             Self::NewLevel(Template::Demo) => "Demo Level",
-            Self::SaveLevel => "Save Current Level",
-            Self::SaveLevelAs => "Save Current Level As...",
+            Self::SaveLevel => "Save Level",
+            Self::SaveLevelAs => "Save Level As...",
             Self::Exit => "Exit",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::Duplicate => "Duplicate",
             Self::Delete => "Delete",
-            Self::BuildLighting => "Build Lighting Only",
+            Self::BakeLighting => "Bake Lighting",
             Self::SelectAll => "Select All",
-            Self::UnselectAll => "Unselect All",
+            Self::DeselectAll => "Deselect All",
             Self::InvertSelection => "Invert Selection",
             Self::Rename => "Rename",
             Self::HideSelected => "Hide Selected",
             Self::ShowAll => "Show All",
-            Self::SnapToFloor => "Snap to Floor",
+            Self::DropToFloor => "Drop to Floor",
             Self::Play => "Play",
             Self::Stop => "Stop",
         }
@@ -206,14 +206,14 @@ impl MenuCommand {
             Self::Redo => icons::ARROW_U_UP_RIGHT,
             Self::Duplicate => icons::COPY,
             Self::Delete => icons::TRASH,
-            Self::BuildLighting => icons::LIGHTBULB,
+            Self::BakeLighting => icons::LIGHTBULB,
             Self::SelectAll => icons::SELECTION_ALL,
-            Self::UnselectAll => icons::SELECTION_SLASH,
+            Self::DeselectAll => icons::SELECTION_SLASH,
             Self::InvertSelection => icons::SELECTION_INVERSE,
             Self::Rename => icons::PENCIL_SIMPLE,
             Self::HideSelected => icons::EYE_SLASH,
             Self::ShowAll => icons::EYE,
-            Self::SnapToFloor => icons::ARROW_LINE_DOWN,
+            Self::DropToFloor => icons::ARROW_LINE_DOWN,
             Self::Play => icons::PLAY,
             Self::Stop => icons::STOP,
         }
@@ -230,14 +230,14 @@ impl MenuCommand {
             Self::Redo => vec![Shortcut::ctrl(KeyY), Shortcut::ctrl(KeyZ).shift()],
             Self::Duplicate => vec![Shortcut::ctrl(KeyD)],
             Self::Delete => vec![Shortcut::key(Delete)],
-            Self::BuildLighting => vec![Shortcut::ctrl(Semicolon).shift()],
+            Self::BakeLighting => vec![Shortcut::ctrl(Semicolon).shift()],
             Self::SelectAll => vec![Shortcut::ctrl(KeyA)],
-            Self::UnselectAll => vec![Shortcut::key(Escape)],
+            Self::DeselectAll => vec![Shortcut::key(Escape)],
             Self::InvertSelection => vec![Shortcut::ctrl(KeyI)],
             Self::Rename => vec![Shortcut::key(F2)],
             Self::HideSelected => vec![Shortcut::key(KeyH)],
             Self::ShowAll => vec![Shortcut::ctrl(KeyH)],
-            Self::SnapToFloor => vec![Shortcut::key(End)],
+            Self::DropToFloor => vec![Shortcut::key(End)],
             Self::Play => vec![Shortcut::key(KeyP).alt()],
             // While playing only, so not Unselect All's.
             Self::Stop => vec![Shortcut::key(Escape)],
@@ -251,7 +251,7 @@ impl MenuCommand {
         use MenuCommand::*;
         matches!(
             self,
-            Duplicate | Delete | Rename | HideSelected | ShowAll | SnapToFloor | SelectAll | UnselectAll | InvertSelection
+            Duplicate | Delete | Rename | HideSelected | ShowAll | DropToFloor | SelectAll | DeselectAll | InvertSelection
         )
     }
 
@@ -261,7 +261,7 @@ impl MenuCommand {
     }
 
     /// A toolbar button's tooltip, as Unreal's: its name and shortcut, e.g.
-    /// "Save Current Level (Ctrl+S)"; if it can't run now, why.
+    /// "Save Level (Ctrl+S)"; if it can't run now, why.
     pub fn tooltip(self, now: &MenuContext) -> String {
         let keys = self.shortcut_text();
         let name = if keys.is_empty() { self.label().to_owned() } else { format!("{} ({keys})", self.label()) };
@@ -283,7 +283,7 @@ impl MenuCommand {
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
             Redo if now.colour_changed => Some("A colour is being picked"),
-            Duplicate | Delete | Rename | HideSelected | SnapToFloor | UnselectAll if now.selected == 0 => {
+            Duplicate | Delete | Rename | HideSelected | DropToFloor | DeselectAll if now.selected == 0 => {
                 Some("Nothing is selected")
             }
             _ => None,
@@ -356,7 +356,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
     use MenuCommand as C;
     match menu {
         Menu::File => vec![
-            Heading("LOAD AND SAVE"),
+            Heading("LEVEL"),
             Submenu(
                 icons::FILE_PLUS,
                 "New Level",
@@ -379,11 +379,11 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
         ],
         Menu::Window => vec![Panels],
         Menu::Tools => vec![Heading("AUDIO"), Submenu(icons::SPEAKER_HIGH, "Sound Volumes", vec![SoundVolumes])],
-        Menu::Build => vec![Heading("LIGHTING"), Command(C::BuildLighting)],
+        Menu::Build => vec![Heading("LIGHTING"), Command(C::BakeLighting)],
         Menu::Select => vec![
             Heading("SELECTION"),
             Command(C::SelectAll),
-            Command(C::UnselectAll),
+            Command(C::DeselectAll),
             Command(C::InvertSelection),
         ],
         Menu::Object => vec![
@@ -394,7 +394,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
                 vec![Command(C::Duplicate), Command(C::Delete), Command(C::Rename)],
             ),
             Submenu(icons::EYE, "Visibility", vec![Command(C::HideSelected), Command(C::ShowAll)]),
-            Submenu(icons::ARROWS_OUT_CARDINAL, "Transform", vec![Command(C::SnapToFloor)]),
+            Submenu(icons::ARROWS_OUT_CARDINAL, "Transform", vec![Command(C::DropToFloor)]),
         ],
         Menu::Help => vec![Heading("HELP"), Submenu(icons::KEYBOARD, "Editor Controls", vec![Controls])],
     }
@@ -533,11 +533,11 @@ pub fn draw(ui: &mut egui::Ui, entries: &[Entry], now: &MenuContext, parts: &mut
 const CONTROLS: &str = "Viewport: hold RMB + WASD / Q E to fly, wheel while flying = speed, Shift = fast\n\
      Wheel: forward and back (top, front… views: zoom)   RMB drag in top, front… views: pan\n\
      Click: select (Alt+click: exact mesh)   W/E/R: move/rotate/scale   Ctrl+`: world/local\n\
-     Alt+2 wireframe, Alt+3 unlit, Alt+4 lit, Alt+5 lit wireframe, Alt+6 lighting only, Alt+7 light complexity\n\
+     Alt+2 wireframe, Alt+3 unlit, Alt+4 lit, Alt+5 lit wireframe, Alt+6 lighting only, Alt+7 light count\n\
      Alt+G perspective, Alt+J top, Alt+H front, Alt+K left (Shift: bottom, back, right)\n\
      Ctrl or Shift+click: several   Drag over the view: everything in the box   Ctrl+A: all   Esc: none\n\
-     H: hide   Ctrl+H: show all hidden   F: focus selected   End: snap to the floor\n\
-     G: Game View (hides the grid and the shapes of lights and sounds)   F12: screenshot\n\
+     H: hide   Ctrl+H: show all hidden   F: focus selected   End: drop to the floor\n\
+     G: hide editor shapes (the grid and the shapes of lights and sounds)   F12: screenshot\n\
      F2: rename   Ctrl+D: duplicate   Delete: delete   Ctrl+Space: Asset Tray on / off\n\
      Ctrl+Z: undo   Ctrl+Y / Ctrl+Shift+Z: redo   Ctrl+S: save   Ctrl+N: new level\n\
      Alt+P: play   Play: the game's own keys (its input actions), Esc stop, Shift+F1 free the mouse (click the view to take it back)";
@@ -578,12 +578,12 @@ pub fn run(world: &mut World, command: MenuCommand) {
         Redo => world.resource_mut::<EditorHistory>().request = Some(HistoryRequest::Redo),
         Duplicate => crate::outliner::duplicate(world, &selected),
         Delete => crate::outliner::delete(world, &selected),
-        BuildLighting => {
+        BakeLighting => {
             world.send_event(BakeLightingRequest);
-            // Unreal's "Building lighting" toast, until the bake reports (`toast`).
+            // A pending toast (Unreal's "Building lighting"), until the bake reports (`toast`).
             let mut state = world.resource_mut::<EditorState>();
             if state.lighting_build.is_none() {
-                state.lighting_build = Some(state.toasts.pending("Building lighting"));
+                state.lighting_build = Some(state.toasts.pending("Baking lighting"));
             }
         }
         SelectAll | InvertSelection => {
@@ -595,7 +595,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
             }
             world.resource_mut::<EditorState>().selected.set(all);
         }
-        UnselectAll => world.resource_mut::<EditorState>().selected.clear(),
+        DeselectAll => world.resource_mut::<EditorState>().selected.clear(),
         Rename => {
             let Some(main) = world.resource::<EditorState>().selected.main() else { return };
             if world.get::<LevelObject>(main).is_none() {
@@ -608,7 +608,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
         }
         HideSelected => selection::set_hidden(world, &selected, true),
         ShowAll => selection::show_all(world),
-        SnapToFloor => world.resource_mut::<EditorState>().drop_to_floor = true,
+        DropToFloor => world.resource_mut::<EditorState>().drop_to_floor = true,
         Play => {
             world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
         }
@@ -710,9 +710,9 @@ mod tests {
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
         assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete]);
-        assert_eq!(lines(Menu::Build), [C::BuildLighting]);
-        assert_eq!(lines(Menu::Select), [C::SelectAll, C::UnselectAll, C::InvertSelection]);
-        assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::SnapToFloor]);
+        assert_eq!(lines(Menu::Build), [C::BakeLighting]);
+        assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
+        assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
         assert!(entries(Menu::File).contains(&Entry::Submenu(icons::FOLDER_OPEN, "Open Level", vec![Entry::LevelList])));
         assert_eq!(entries(Menu::Window), [Entry::Panels]);
         assert!(commands_in(&entries(Menu::Tools)).is_empty());
@@ -725,7 +725,7 @@ mod tests {
             assert!(all.contains(&command), "{command:?} in a menu or on the toolbar");
         }
         // Sections named as Unreal's, in grey capitals.
-        assert_eq!(entries(Menu::File)[0], Entry::Heading("LOAD AND SAVE"));
+        assert_eq!(entries(Menu::File)[0], Entry::Heading("LEVEL"));
         assert_eq!(entries(Menu::Edit)[0], Entry::Heading("HISTORY"));
     }
 
@@ -741,14 +741,14 @@ mod tests {
         assert_eq!(text(C::Redo), "Ctrl+Y");
         assert_eq!(text(C::Duplicate), "Ctrl+D");
         assert_eq!(text(C::Delete), "Delete");
-        assert_eq!(text(C::BuildLighting), "Ctrl+Shift+;");
+        assert_eq!(text(C::BakeLighting), "Ctrl+Shift+;");
         assert_eq!(text(C::SelectAll), "Ctrl+A");
-        assert_eq!(text(C::UnselectAll), "Esc");
+        assert_eq!(text(C::DeselectAll), "Esc");
         assert_eq!(text(C::InvertSelection), "Ctrl+I");
         assert_eq!(text(C::Rename), "F2");
         assert_eq!(text(C::HideSelected), "H");
         assert_eq!(text(C::ShowAll), "Ctrl+H");
-        assert_eq!(text(C::SnapToFloor), "End");
+        assert_eq!(text(C::DropToFloor), "End");
         assert_eq!(text(C::Play), "Alt+P");
         assert_eq!(text(C::Stop), "Esc");
         assert_eq!(text(C::Exit), "");
@@ -794,7 +794,7 @@ mod tests {
         assert_eq!(shortcut_command(&keys(&[KeyCode::ControlLeft], KeyCode::KeyZ), &nothing), None);
         assert_eq!(shortcut_command(&keys(&[KeyCode::ControlLeft], KeyCode::KeyS), &playing), None);
         // Esc: Unselect All while editing, Stop while playing; Alt+P plays.
-        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &now), Some(MenuCommand::UnselectAll));
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &now), Some(MenuCommand::DeselectAll));
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &playing), Some(MenuCommand::Stop));
         assert_eq!(shortcut_command(&keys(&[KeyCode::AltLeft], KeyCode::KeyP), &playing), None);
     }
@@ -809,7 +809,7 @@ mod tests {
         assert_eq!(shortcut_command(&ctrl(KeyCode::KeyS), &browser), Some(C::SaveLevel));
         assert_eq!(shortcut_command(&ctrl(KeyCode::KeyN), &browser), Some(C::NewLevel(Template::Empty)));
         let build = keys(&[KeyCode::ControlLeft, KeyCode::ShiftLeft], KeyCode::Semicolon);
-        assert_eq!(shortcut_command(&build, &browser), Some(C::BuildLighting));
+        assert_eq!(shortcut_command(&build, &browser), Some(C::BakeLighting));
         // ...the keys of its own files don't touch the level's selection.
         for (held, key) in [(&[][..], KeyCode::Delete), (&[KeyCode::ControlLeft][..], KeyCode::KeyD), (&[][..], KeyCode::F2), (&[KeyCode::ControlLeft][..], KeyCode::KeyA), (&[][..], KeyCode::Escape)] {
             assert_eq!(shortcut_command(&keys(held, key), &browser), None, "{key:?}");
@@ -818,7 +818,7 @@ mod tests {
         let menu = MenuContext { selected: 1, menu_open: true, ..default() };
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &menu), None);
         let closed = MenuContext { menu_open: false, ..menu };
-        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &closed), Some(C::UnselectAll));
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &closed), Some(C::DeselectAll));
         // With the eyedropper on, Esc is its own; Undo and the rest still work.
         let picking = MenuContext { picking: true, undo: Some("Move".into()), ..closed.clone() };
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &picking), None);
@@ -831,7 +831,7 @@ mod tests {
         assert_eq!(shortcut_command(&ctrl(KeyCode::KeyZ), &colour), Some(C::Undo));
         assert_eq!(shortcut_command(&ctrl(KeyCode::KeyS), &colour), Some(C::SaveLevel));
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Delete), &colour), Some(C::Delete));
-        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &colour), Some(C::UnselectAll));
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &colour), Some(C::DeselectAll));
         let focused = MenuContext { picking: true, ..colour.clone() };
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &focused), None);
         // Redo waits once the pick has changed the colour.
@@ -913,10 +913,10 @@ mod tests {
     fn lines_are_greyed_out_when_they_cant_run() {
         use MenuCommand as C;
         let nothing = MenuContext::default();
-        for command in [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::SnapToFloor, C::UnselectAll, C::Undo, C::Redo] {
+        for command in [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::DropToFloor, C::DeselectAll, C::Undo, C::Redo] {
             assert!(command.why_not(&nothing).is_some(), "{command:?}");
         }
-        for command in [C::SaveLevel, C::SelectAll, C::ShowAll, C::BuildLighting, C::Exit, C::NewLevel(Template::Empty), C::Play] {
+        for command in [C::SaveLevel, C::SelectAll, C::ShowAll, C::BakeLighting, C::Exit, C::NewLevel(Template::Empty), C::Play] {
             assert_eq!(command.why_not(&nothing), None, "{command:?}");
         }
         assert_eq!(C::Stop.why_not(&nothing), Some("Not playing"));
@@ -940,7 +940,7 @@ mod tests {
         let mut inverted = selected(&world);
         inverted.sort();
         assert_eq!(inverted, { let mut v = vec![b, c]; v.sort(); v });
-        run(&mut world, C::UnselectAll);
+        run(&mut world, C::DeselectAll);
         assert!(selected(&world).is_empty());
 
         select(&mut world, &[a]);
@@ -962,7 +962,7 @@ mod tests {
         let state = world.resource::<EditorState>();
         assert_eq!(state.outliner.renaming_object(), Some((c, "TV")));
         assert_eq!(state.open_tab, Some(EditorTab::Scene));
-        run(&mut world, C::SnapToFloor);
+        run(&mut world, C::DropToFloor);
         assert!(world.resource::<EditorState>().drop_to_floor);
 
         run(&mut world, C::Undo);
@@ -970,13 +970,13 @@ mod tests {
         run(&mut world, C::Redo);
         assert_eq!(world.resource::<EditorHistory>().request, Some(HistoryRequest::Redo));
 
-        run(&mut world, C::BuildLighting);
+        run(&mut world, C::BakeLighting);
         assert_eq!(world.resource::<Events<BakeLightingRequest>>().len(), 1);
         // Unreal's pending toast, until the bake reports (`toast::report_work`).
         let state = world.resource::<EditorState>();
         let building = state.lighting_build.and_then(|id| state.toasts.get(id)).expect("a toast");
-        assert_eq!((building.kind, building.text.as_str()), (crate::toast::ToastKind::Pending, "Building lighting"));
-        run(&mut world, C::BuildLighting);
+        assert_eq!((building.kind, building.text.as_str()), (crate::toast::ToastKind::Pending, "Baking lighting"));
+        run(&mut world, C::BakeLighting);
         let pending = |world: &World| {
             let toasts = world.resource::<EditorState>().toasts.list().iter();
             toasts.filter(|t| t.kind == crate::toast::ToastKind::Pending).count()

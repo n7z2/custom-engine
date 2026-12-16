@@ -67,7 +67,7 @@ struct MenuState {
 #[derive(Clone)]
 struct PasteCheck(std::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>);
 
-const STATE: &str = "details property menu";
+const STATE: &str = "properties row menu";
 
 fn with<R>(ctx: &egui::Context, f: impl FnOnce(&mut MenuState) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default::<MenuState>(egui::Id::new(STATE))))
@@ -191,7 +191,7 @@ pub fn row<T: Serialize + DeserializeOwned + Clone + PartialEq>(
 }
 
 /// [`row`] with its own `id` (rows of one name in one grid: an array's
-/// `Index [ 0 ]`). `in_section`: whether it takes part in its section's Copy
+/// `[0]`). `in_section`: whether it takes part in its section's Copy
 /// All and Paste All (an array's element doesn't: its array does, whole).
 #[allow(clippy::too_many_arguments)]
 pub fn row_with_id<T: Serialize + DeserializeOwned + Clone + PartialEq>(

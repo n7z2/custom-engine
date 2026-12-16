@@ -5,6 +5,52 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 86, the rest of Unreal's wording (item 21 part 2)
+
+**Done** (editor, one engine name, test level comment)
+- Unreal's menu lines and windows in our own words, meaning and shortcuts
+  kept: File (LEVEL, Save Level, Save Level As...), Build > Bake Lighting
+  (toasts "Baking lighting" / "Lighting baked"), Select > Deselect All, Object
+  > Transform > Drop to Floor; the asset menu (USE, EDIT, ON DISK with Show
+  in Folder and Copy Path, FIND with Where It's Used... / Sizes..., Open in
+  Timeline); Delete from Assets (TO DELETE, USED BY, Nothing uses it., Delete
+  Anyway, Replace and Delete); arrays "N items" / "[0]" and their tooltips;
+  the colour picker's Linear Hex / Hex and "Drag a colour here to keep it"; the
+  pickers' CHOSEN and IN ASSETS / IN THE LEVEL; the viewport's Options (Hide
+  Editor Shapes, Render Scale with NOW / Set by / Custom), Show (Back to
+  Defaults, EDITING), camera speed's MULTIPLIER, Play options' PLAY IN; the
+  view mode Light Count (engine `DrawMode::name`; the old name still read by
+  `--view-mode`); Scale's Keep Proportions; a collision volume's Half Size,
+  Radius, Half Height, Triggered By (Anything / Only Characters), with rows pinned
+  under the old names still pinned; the status bar's "1 to save"; Help >
+  Editor Controls follows.
+- `own_names.rs`: 36 more of Unreal's phrases, and every text read in any
+  case now (lowercase fragments and "actor" too): ids (`Id::new`, `.with`,
+  `id_salt`) and a section's search words are left out by use.
+- Tests: own_names (lowercase, ids, search words), array count text, the old
+  view mode name, old pinned collision rows; existing tests to the new words.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 199 + 4
+  (own_names), ps2_engine 200, manual 14, test_level classes 55, ps2_derive 2,
+  ps2_header_tool 6, all passing.
+- Kept on purpose as plain words: Reset to Default, Copy All / Paste All,
+  Load Layout, Mobility, Simulate physics, Hidden in game, Colour Picker, Old /
+  New, the Effect Volume's Priority / Blend Radius / Blend Weight / Enabled
+  (part 1's choice).
+
+**Checked by eye** (final build, `screenshots/item21p2-*.png`): file, build,
+select, object, help (Editor Controls' text), asset-menu, delete, array,
+colour, asset-picker, object-picker, options, resolution, play-options,
+volume, toast, viewmode. Still the known `--ui-screenshot` scale bug.
+
+**Unverified**: the Show and camera speed dropdowns (no flag opens them;
+changed text only); tooltips on hover (array +, bin, Keep Proportions,
+Where It's Used...).
+
+**Next**: item 21 part 3 (the layout).
+
+---
+
 ## 2026-12-15: Session 85, the editor's own names (item 21 part 1)
 
 **Done** (editor, test level)

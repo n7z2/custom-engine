@@ -1,7 +1,8 @@
 //! The viewport toolbar, as Unreal 5.8's: along the top of the viewport.
 //!
-//! Left: the Options menu (Game View, FPS, Screen Percentage, Preview Game
-//! Resolution, screenshot), the view type
+//! Left: the Options menu (Hide Editor Shapes, FPS, Render Scale, Preview Game
+//! Resolution, screenshot: Unreal's Game View and Screen Percentage in our
+//! own words), the view type
 //! (Perspective, Top, Bottom, Left, Right, Front, Back), the view mode (Lit,
 //! Unlit, Wireframe…) and Show (what's drawn). Right: Move / Rotate / Scale,
 //! World / Local, snapping for each with its step, and the camera's speed.
@@ -47,7 +48,7 @@ pub const ORTHO_BACK: f32 = 500.0;
 /// The field of view the game sees through (`ps2_camera`).
 const GAME_FOV: f32 = 60.0;
 /// The viewport's own screen percentage while editing, smallest and largest
-/// (Unreal: Options > Screen Percentage, its override).
+/// (Options > Render Scale, Unreal's Screen Percentage, its override).
 pub const SCREEN_PERCENTAGE_RANGE: (f32, f32) = (10.0, 100.0);
 
 /// Moving, turning and scaling in steps: each on or off, with its step.
@@ -202,7 +203,7 @@ pub struct ViewportSettings {
     /// (bars around it) and at the game's render scale, as the game will show it
     /// (Unreal: the Play window's size and the game's screen percentage).
     pub preview_game: bool,
-    /// Options > Screen Percentage > Custom Override: draw at
+    /// Options > Render Scale > Custom (Unreal's Custom Override): draw at
     /// `screen_percentage` while editing, not sharp.
     pub screen_percentage_override: bool,
     /// The override's share of the viewport's pixels, 10 to 100 percent.
@@ -364,7 +365,7 @@ pub fn fit_picture(
 pub enum ScaleFrom {
     /// Sharp, at the viewport's own size (rule 15).
     Editor,
-    /// Screen Percentage > Custom Override.
+    /// Render Scale > Custom.
     Override,
     /// Preview Game Resolution: the game's render scale.
     GamePreview,
@@ -376,7 +377,7 @@ impl ScaleFrom {
     pub fn name(self) -> &'static str {
         match self {
             ScaleFrom::Editor => "Editor (sharp)",
-            ScaleFrom::Override => "Custom Override",
+            ScaleFrom::Override => "Custom",
             ScaleFrom::GamePreview => "Game Preview",
             ScaleFrom::Playing => "Playing (the game's)",
         }
@@ -690,7 +691,7 @@ fn value_row(ui: &mut egui::Ui, text: &str, value: &str) {
     });
 }
 
-/// The Options menu's width, and its Screen Percentage submenu's.
+/// The Options menu's width, and its Render Scale submenu's.
 const OPTIONS_WIDTH: f32 = 230.0;
 const PERCENTAGE_WIDTH: f32 = 270.0;
 
@@ -708,7 +709,7 @@ fn options_menu(
     ui.set_min_width(OPTIONS_WIDTH);
     ui.set_max_width(OPTIONS_WIDTH);
     ui.horizontal(|ui| {
-        ui.checkbox(game_view, "Game View");
+        ui.checkbox(game_view, "Hide Editor Shapes");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(egui::RichText::new("G").small().color(theme::TEXT_DIM));
         });
@@ -718,13 +719,13 @@ fn options_menu(
     let line = if forced {
         // As egui draws a submenu's line: its arrow at the right.
         ui.horizontal(|ui| {
-            ui.label("Screen Percentage");
+            ui.label("Render Scale");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label("⏵"));
         })
         .response
         .rect
     } else {
-        ui.menu_button("Screen Percentage", |ui| screen_percentage_menu(ui, edited, game))
+        ui.menu_button("Render Scale", |ui| screen_percentage_menu(ui, edited, game))
             .response
             .on_hover_text("How many of the viewport's pixels are drawn")
             .rect
@@ -748,24 +749,24 @@ fn options_menu(
     line
 }
 
-/// Options > Screen Percentage, as Unreal's: what it is now and why, and the
+/// Options > Render Scale, as Unreal's Screen Percentage: what it is now and why, and the
 /// viewport's own override.
 fn screen_percentage_menu(ui: &mut egui::Ui, edited: &mut ViewportSettings, game: &GameScreen) {
     ui.set_min_width(PERCENTAGE_WIDTH);
     ui.set_max_width(PERCENTAGE_WIDTH);
     let mode = if game.playing { EngineMode::Playing } else { EngineMode::Editing };
     let (now, from) = picture_scale(mode, game.scale, edited);
-    heading(ui, "SUMMARY");
-    value_row(ui, "Current Screen Percentage", &percent_text(now));
-    value_row(ui, "Current Mode", from.name());
+    heading(ui, "NOW");
+    value_row(ui, "Render Scale", &percent_text(now));
+    value_row(ui, "Set by", from.name());
     ui.separator();
     heading(ui, "VIEWPORT");
     let free = !game.playing && !edited.preview_game;
     ui.add_enabled_ui(free, |ui| {
-        ui.checkbox(&mut edited.screen_percentage_override, "Custom Override");
+        ui.checkbox(&mut edited.screen_percentage_override, "Custom");
         ui.add_enabled_ui(edited.screen_percentage_override, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Screen Percentage");
+                ui.label("Render Scale");
                 let (low, high) = SCREEN_PERCENTAGE_RANGE;
                 ui.add(egui::Slider::new(&mut edited.screen_percentage, low..=high).suffix("%").max_decimals(0));
             });
@@ -911,12 +912,12 @@ pub fn ui_viewport_toolbar(
                 });
 
                 dropdown(ui, format!("{}  Show", icons::EYE), "What's drawn", |ui| {
-                    if ui.button("Use Defaults").clicked() {
+                    if ui.button("Back to Defaults").clicked() {
                         edited.show = EditorShow::default();
                         edited.engine_show = ShowFlags::default();
                     }
                     ui.separator();
-                    heading(ui, "COMMON");
+                    heading(ui, "EDITING");
                     let show = &mut edited.show;
                     check_row(ui, &mut show.grid, "Grid");
                     check_row(ui, &mut show.selection, "Selection");
@@ -940,7 +941,7 @@ pub fn ui_viewport_toolbar(
                     dropdown(ui, speed, "Camera speed (mouse wheel while flying)", |ui| {
                         heading(ui, "CAMERA SPEED");
                         ui.add(egui::Slider::new(&mut edited.camera_speed, 1..=8));
-                        heading(ui, "SPEED SCALAR");
+                        heading(ui, "MULTIPLIER");
                         ui.add(egui::Slider::new(&mut edited.speed_scale, 0.1..=10.0).logarithmic(true).max_decimals(2));
                         ui.label(
                             egui::RichText::new(format!("{:.1} m/s", edited.fly_speed()))

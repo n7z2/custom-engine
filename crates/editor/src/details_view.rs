@@ -83,9 +83,14 @@ const RENAMED: [(&str, &str); 4] = [
 const OLD_CLASS_GROUP: &str = "Actor class > "; // old name
 
 /// Rows renamed by rule 15, by their section's new name.
-const RENAMED_ROWS: [(&str, &str, &str); 2] = [
+const RENAMED_ROWS: [(&str, &str, &str); 7] = [
     ("Screen Effects", "Post Process Materials", "Effects"),        // old name
     ("Effect Volume", "Infinite Extent (Unbound)", "Everywhere"),   // old name
+    ("Collision Volume", "Box Extent", "Half Size"),                // old name
+    ("Collision Volume", "Sphere Radius", "Radius"),                // old name
+    ("Collision Volume", "Capsule Half Height", "Half Height"),     // old name
+    ("Collision Volume", "Capsule Radius", "Radius"),               // old name
+    ("Collision Volume", "Collision Presets", "Triggered By"),      // old name
 ];
 
 /// Properties' view options, the user's own (Unreal keeps them in its per-user
@@ -159,7 +164,7 @@ struct Filter {
     shown_before: HashSet<(String, String)>,
 }
 
-const STATE: &str = "details view filter";
+const STATE: &str = "properties view filter";
 
 fn with<R>(ctx: &egui::Context, f: impl FnOnce(&mut Filter) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default::<Filter>(egui::Id::new(STATE))))
@@ -443,7 +448,7 @@ mod tests {
             shows
         };
         let mut seen = vec![row(true)];
-        // Picked back to its default (Hex sRGB FFFFFF and Enter: no box has
+        // Picked back to its default (Hex FFFFFF and Enter: no box has
         // the focus any more), the picker still open: the row and its swatch
         // stay, so the picker doesn't end as Cancel.
         let pick = ColourPick::new(egui::Id::new("light_colour"), &[1.0, 0.85, 0.6], false, egui::Pos2::ZERO);
@@ -559,6 +564,8 @@ mod tests {
             (section: "Actor class", name: "Class"),
             (section: "Actor class > Door", name: "Hinge Offset"),
             (section: "Light", name: "Reach"),
+            (section: "Collision Volume", name: "Box Extent"),
+            (section: "Collision Volume", name: "Collision Presets"),
         ])"#;
         let options = DetailsViewOptions::from_ron(old).unwrap();
         assert!(options.only_modified);
@@ -571,6 +578,8 @@ mod tests {
             ("Game Class", "Class"),
             ("Game Class > Door", "Hinge Offset"),
             ("Light", "Reach"),
+            ("Collision Volume", "Half Size"),
+            ("Collision Volume", "Triggered By"),
         ];
         expected.sort();
         assert_eq!(pinned, expected);

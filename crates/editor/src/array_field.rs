@@ -1,10 +1,11 @@
 //! Arrays in Details, as Unreal 5.8's (`SPropertyEditorArray` and its element
-//! rows): the array's row says how many there are (**N Array elements**) with
-//! **+** (add one at the end) and a bin (remove all), and folds open to a row per
-//! element, **Index [ 0 ]**, **Index [ 1 ]**..., each with its own value, a
+//! rows), in our own words (rule 15): the array's row says how many there are
+//! (**N items**, Unreal's "N Array elements") with **+** (add one at the end)
+//! and a bin (remove all), and folds open to a row per element, **[0]**,
+//! **[1]**... (Unreal's "[0]"), each with its own value, a
 //! dropdown (**Insert**, **Delete**, **Duplicate**) and a handle to drag it to
 //! another place. Right-click on the array's row or an element's is Details' own
-//! menu (`property_menu`: Copy, Paste, Copy Display Name, Reset to Default); the
+//! menu (`property_menu`: Copy, Paste, Copy Name, Reset to Default); the
 //! array takes part in its section's Copy All and Paste All as one value.
 //!
 //! An array is edited like any value of Details: the edit is undone with Ctrl+Z
@@ -102,9 +103,17 @@ pub(crate) fn array_id(name: &str, of: egui::Id) -> egui::Id {
     egui::Id::new(("details array", name, of))
 }
 
-/// The name of element `i`, as Unreal's.
+/// The name of element `i`, its index as game code counts (Unreal's "[0]").
 pub(crate) fn element_name(i: usize) -> String {
-    format!("Index [ {i} ]")
+    format!("[{i}]")
+}
+
+/// How many elements an array has, as its row says it: "3 items", "1 item".
+pub(crate) fn count_text(count: usize) -> String {
+    match count {
+        1 => "1 item".to_owned(),
+        n => format!("{n} items"),
+    }
 }
 
 /// The array `items` as rows of a two-column grid (`details::grid`): its own row,
@@ -144,7 +153,7 @@ where
     let enabled = array.enabled;
     let mut edits = Vec::new();
 
-    // The array's row: ▾ Name | N Array elements  +  bin  ↺
+    // The array's row: ▾ Name | N items  +  bin  ↺
     // The fold arrow works where it's greyed out too.
     let name = cell(ui, true, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -163,7 +172,7 @@ where
     }).response;
     let cells = cell(ui, enabled, |ui| {
         // Cut short with … where the panel is narrow, so its buttons stay on it.
-        let count = format!("{} Array elements", items.len());
+        let count = count_text(items.len());
         let reset = if items.as_slice() != array.default { RESET_WIDTH } else { 0.0 };
         let buttons = 2.0 * 18.0 + reset + 3.0 * ui.spacing().item_spacing.x;
         let room = ui.clip_rect().right() - ui.cursor().min.x - buttons;
@@ -174,11 +183,11 @@ where
         if cut {
             label.on_hover_text(count);
         }
-        if small_icon(ui, id.with("add"), icons::PLUS, "Adds Element", true).clicked() {
+        if small_icon(ui, id.with("add"), icons::PLUS, "Add an item at the end", true).clicked() {
             edits.push(Edit::Add);
             open = true;
         }
-        if small_icon(ui, id.with("empty"), icons::TRASH, "Removes All Elements", !items.is_empty()).clicked() {
+        if small_icon(ui, id.with("empty"), icons::TRASH, "Remove all items", !items.is_empty()).clicked() {
             edits.push(Edit::Empty);
         }
         if items.as_slice() != array.default {
@@ -217,7 +226,7 @@ where
                 let font = egui::FontId::proportional(12.0);
                 ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, icons::DOTS_SIX_VERTICAL, font, colour);
                 if editable {
-                    let handle = handle.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag to move this element");
+                    let handle = handle.on_hover_cursor(egui::CursorIcon::Grab).on_hover_text("Drag to move this item");
                     handle.dnd_set_drag_payload(Dragged { array: id, from: i });
                     if handle.dragged() && dragged.is_some() {
                         theme::drag_label(ui, icons::DOTS_SIX_VERTICAL, &shown);
@@ -339,7 +348,7 @@ fn element_menu(ui: &mut egui::Ui, row: egui::Id, array: &str, index: usize, edi
     let button = egui::Button::new(caret).selected(open);
     let size = egui::vec2(ELEMENT_MENU_WIDTH, ui.spacing().interact_size.y);
     let button = ui.add_enabled_ui(editable, |ui| ui.add_sized(size, button)).inner;
-    let button = button.on_hover_text("Insert, Delete or Duplicate this element");
+    let button = button.on_hover_text("Insert, delete or duplicate this item");
     if button.clicked() {
         ui.memory_mut(|m| m.toggle_popup(popup));
     }
@@ -351,9 +360,9 @@ fn element_menu(ui: &mut egui::Ui, row: egui::Id, array: &str, index: usize, edi
         let layout = egui::Layout::top_down_justified(egui::Align::LEFT);
         ui.with_layout(layout, |ui| {
             let entries = [
-                (icons::PLUS, "Insert", "Insert a new element before this one", Edit::Insert(index)),
-                (icons::TRASH, "Delete", "Delete this element", Edit::Delete(index)),
-                (icons::COPY, "Duplicate", "Insert a copy of this element after it", Edit::Duplicate(index)),
+                (icons::PLUS, "Insert", "Insert a new item before this one", Edit::Insert(index)),
+                (icons::TRASH, "Delete", "Delete this item", Edit::Delete(index)),
+                (icons::COPY, "Duplicate", "Insert a copy of this item after it", Edit::Duplicate(index)),
             ];
             for (icon, label, hint, edit) in entries {
                 if theme::menu_line(ui, icon, label, "", true, "").on_hover_text(hint).clicked() {
@@ -460,7 +469,8 @@ mod tests {
         assert!(apply(&mut tags, Edit::Empty, &new));
         assert!(tags.is_empty() && !apply(&mut tags, Edit::Empty, &new));
         assert!(apply(&mut tags, Edit::Insert(0), &new), "into an empty array");
-        assert_eq!(element_name(12), "Index [ 12 ]");
+        assert_eq!(element_name(12), "[12]");
+        assert_eq!((count_text(0), count_text(1), count_text(3)), ("0 items".into(), "1 item".into(), "3 items".into()));
     }
 
     /// Draws a Tags array in a grid as Details does; gives each element row's
@@ -611,10 +621,10 @@ mod tests {
         choose(&mut tags, "Tags", Paste, Some(r#"["Pickup","Item.Tape"]"#));
         assert_eq!(tags, words(&["Pickup", "Item.Tape"]));
         // One element, as words.
-        choose(&mut tags, "Index [ 1 ]", Paste, Some("Item.Key"));
+        choose(&mut tags, "[1]", Paste, Some("Item.Key"));
         assert_eq!(tags, words(&["Pickup", "Item.Key"]));
         // An element's default is an empty one; the array's, none.
-        choose(&mut tags, "Index [ 0 ]", Reset, None);
+        choose(&mut tags, "[0]", Reset, None);
         assert_eq!(tags, words(&["", "Item.Key"]));
         choose(&mut tags, "Tags", Reset, None);
         assert!(tags.is_empty());

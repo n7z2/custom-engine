@@ -301,12 +301,18 @@ saves changes.
       the old section names stay pinned. A test reads every text in the
       editor's code for Unreal's names (`crates/editor/tests/own_names.rs`).
       The Apartment's volume is "Effect Volume: Storage".
-- [ ] **Part 2: the rest of Unreal's wording**, menu lines and windows copied
+- [x] **Part 2: the rest of Unreal's wording**, menu lines and windows copied
       word for word: Save Current Level, Build Lighting Only, the asset menu's
       headings and Reference Viewer... / Size Map..., the Delete Assets window
       (Pending Deleted Assets, Asset Referencers, Force Delete), N Array
       elements / Index [ 0 ], the colour picker's Hex Linear / Hex sRGB, the
-      object and asset pickers' headings; Help > Editor Controls' text
+      object and asset pickers' headings; Help > Editor Controls' text.
+      Done in our words (Save Level, Bake Lighting, Delete from Assets with
+      Delete Anyway, N items / [0], Linear Hex / Hex, CHOSEN...), also the
+      viewport's Options (Hide Editor Shapes, Render Scale), Show, camera speed,
+      Light Count, Keep Proportions, a collision volume's rows and the status
+      bar's "1 to save"; `own_names.rs` now reads lowercase texts too (ids and
+      search words left out by use) and knows these phrases.
 - [ ] **Part 3: the layout.** One top bar (the menus left, Play / Simulate /
       Stop in the middle, Save, Create, Select and Export right); Scene left,
       full height beside the viewport; Properties right with Level Settings as

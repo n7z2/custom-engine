@@ -297,13 +297,14 @@ fn dropdown(ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, choice: Ob
     dropdown_menu(ui, popup, &button, |ui| menu(ui, popup, chosen, choice));
 }
 
-/// Unreal's actor menu: the current object's Copy, Paste and Clear, then a
+/// Unreal's actor menu (our headings CHOSEN and IN THE LEVEL): the chosen
+/// object's Copy, Paste and Clear, then a
 /// search box and the level's objects of the kind.
 fn menu(ui: &mut egui::Ui, popup: egui::Id, chosen: &mut Option<String>, choice: ObjectChoice) {
     ui.set_min_width(LIST_WIDTH);
     let ctx = ui.ctx().clone();
     let close = || ctx.memory_mut(|m| m.close_popup());
-    theme::menu_heading(ui, "CURRENT OBJECT");
+    theme::menu_heading(ui, "CHOSEN");
     if theme::menu_row(ui, icons::COPY, "Copy", "", chosen.is_some()).on_hover_text("Copy this object's name").clicked() {
         property_menu::choose_for_this_row(ui.ctx(), property_menu::Action::Copy);
         close();
@@ -318,7 +319,7 @@ fn menu(ui: &mut egui::Ui, popup: egui::Id, chosen: &mut Option<String>, choice:
         close();
     }
     ui.add_space(2.0);
-    theme::menu_heading(ui, "BROWSE");
+    theme::menu_heading(ui, "IN THE LEVEL");
     let (search, fresh) = search_box(ui, popup, &format!("Search {}s", choice.kind));
     let found: Vec<&Candidate> = choice.objects.iter().filter(|c| found_by(&c.name, &search)).collect();
     egui::ScrollArea::vertical().max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
@@ -461,7 +462,7 @@ mod tests {
         crate::asset_picker::open_picker_of(&ctx, "tv_camera");
         frame(&ctx, &mut chosen, &scene, vec![]);
         let (texts, _) = frame(&ctx, &mut chosen, &scene, vec![]);
-        find(&texts, "CURRENT OBJECT");
+        find(&texts, "CHOSEN");
         find(&texts, "3 items");
         // The search box has the keys: typing narrows the list.
         frame(&ctx, &mut chosen, &scene, vec![egui::Event::Text("stor".into())]);
@@ -471,7 +472,7 @@ mod tests {
         click(&ctx, &mut chosen, &scene, storage);
         assert_eq!(chosen.as_deref(), Some("Storage Camera"));
         let (texts, _) = frame(&ctx, &mut chosen, &scene, vec![]);
-        assert!(!texts.iter().any(|(t, _)| t == "CURRENT OBJECT"), "closed once chosen");
+        assert!(!texts.iter().any(|(t, _)| t == "CHOSEN"), "closed once chosen");
         // Opened again, Clear goes back to none.
         crate::asset_picker::open_picker_of(&ctx, "tv_camera");
         let texts = (0..2).map(|_| frame(&ctx, &mut chosen, &scene, vec![]).0).last().unwrap();

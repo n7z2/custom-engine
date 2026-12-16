@@ -56,7 +56,7 @@ pub struct EditorState {
     pub content: Content,
     /// Notifications in the bottom right corner, as Unreal's toasts (`toast`).
     pub toasts: Toasts,
-    /// The toast of Build Lighting, until the bake reports.
+    /// The toast of Bake Lighting, until the bake reports.
     pub lighting_build: Option<ToastId>,
     /// The toast of a clip being baked to the Sequencer, the clip's name and the
     /// animation player it's baked from.
@@ -262,7 +262,7 @@ pub fn remember_last_level(current: Res<CurrentLevel>) {
     }
 }
 
-/// File > Save Current Level (Ctrl+S): what to send to save it to its file, or
+/// File > Save Level (Ctrl+S): what to send to save it to its file, or
 /// none when it has none yet and Save Level As asks for a name.
 pub fn save_level(state: &mut EditorState, current: &CurrentLevel) -> Option<LevelCommand> {
     match &current.path {

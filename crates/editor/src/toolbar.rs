@@ -17,7 +17,7 @@ use crate::{
 /// A button or dropdown of the main toolbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
-    /// Save Current Level.
+    /// Save Level.
     Save,
     /// The mode selector (Unreal's "Selection Mode"; ours is Select).
     Mode,
@@ -124,7 +124,7 @@ pub fn dropdown(tool: Tool) -> Vec<Line> {
     match tool {
         Tool::Mode => EditorMode::ALL.map(|m| Line::Radio(Choice::Mode(m))).to_vec(),
         Tool::PlayOptions => {
-            let mut lines = vec![Line::Heading("MODES")];
+            let mut lines = vec![Line::Heading("PLAY IN")];
             lines.extend(PlayMode::ALL.map(|m| Line::Radio(Choice::Play(m))));
             lines
         }
@@ -350,17 +350,17 @@ mod tests {
     #[test]
     fn tooltips_give_the_name_and_shortcut() {
         let editing = MenuContext::default();
-        assert_eq!(MenuCommand::SaveLevel.tooltip(&editing), "Save Current Level (Ctrl+S)");
+        assert_eq!(MenuCommand::SaveLevel.tooltip(&editing), "Save Level (Ctrl+S)");
         assert_eq!(MenuCommand::Play.tooltip(&editing), "Play (Alt+P)");
         let playing = MenuContext { playing: true, ..default() };
         assert_eq!(MenuCommand::Stop.tooltip(&playing), "Stop (Esc)");
-        assert_eq!(MenuCommand::SaveLevel.tooltip(&playing), "Save Current Level (Ctrl+S)\nNot while playing");
+        assert_eq!(MenuCommand::SaveLevel.tooltip(&playing), "Save Level (Ctrl+S)\nNot while playing");
     }
 
     #[test]
     fn play_modes_and_editor_modes_are_radio_buttons() {
         let play = dropdown(Tool::PlayOptions);
-        assert_eq!(play[0], Line::Heading("MODES"));
+        assert_eq!(play[0], Line::Heading("PLAY IN"));
         for mode in PlayMode::ALL {
             assert!(play.contains(&Line::Radio(Choice::Play(mode))), "{mode:?}");
         }

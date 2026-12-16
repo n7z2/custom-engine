@@ -37,7 +37,7 @@ pub enum Referencer {
 }
 
 impl Referencer {
-    /// Replace References changes it.
+    /// Replace and Delete changes it.
     pub fn can_replace(&self) -> bool {
         !matches!(self, Self::ClassDefault { .. })
     }

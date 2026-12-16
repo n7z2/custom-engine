@@ -3,7 +3,7 @@
 
 /// Sends an event to another object when the player walks into its collision
 /// volume: slam a door, wake a monster. Attach it to an Empty and give that a
-/// volume in Details (Collision Volume: a Box, OverlapOnlyPawn).
+/// volume in Properties (Collision Volume: a Box, Triggered By: Only Characters).
 class EventZone : public ps2::Actor {
 public:
     static constexpr bool ticks = false;

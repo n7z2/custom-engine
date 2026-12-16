@@ -2,8 +2,9 @@
 //! Picker (`SColorPicker`, opened by a colour property's swatch): a colour
 //! wheel (hue round it, saturation out from the middle) with a Saturation and
 //! a Value bar beside it, the **Old** and **New** colours, the eyedropper,
-//! R / G / B (/ A) and H / S / V as gradient sliders with number boxes, **Hex
-//! Linear** and **Hex sRGB**, the saved colours of the theme bar on top, and
+//! R / G / B (/ A) and H / S / V as gradient sliders with number boxes, **Linear
+//! Hex** and **Hex** (Unreal's Hex Linear and Hex sRGB), the saved colours of the
+//! theme bar on top, and
 //! **OK** / **Cancel**.
 //!
 //! What's chosen shows at once in the level (Unreal's live preview); Cancel
@@ -28,8 +29,8 @@
 //! another level opened ends it with nothing put back. Another swatch clicked
 //! keeps this one's colour (as OK) and opens its own.
 //!
-//! Colours are kept as the level keeps them: sRGB from 0 to 1 (`Hex sRGB` is
-//! that as bytes, `Hex Linear` the same colour as linear light).
+//! Colours are kept as the level keeps them: sRGB from 0 to 1 (Hex is that as
+//! bytes, Linear Hex the same colour as linear light).
 
 use std::path::PathBuf;
 
@@ -759,9 +760,9 @@ fn contents(ui: &mut egui::Ui, pick: &mut ColourPick, saved: &mut SavedColours, 
     ui.add_space(8.0);
 
     ui.horizontal(|ui| {
-        hex_box(ui, pick, 0, "Hex Linear", "The colour as linear light, RRGGBBAA");
+        hex_box(ui, pick, 0, "Linear Hex", "The colour as linear light, RRGGBBAA, as shaders see it");
         ui.add_space(10.0);
-        hex_box(ui, pick, 1, "Hex sRGB", "The colour as sRGB, RRGGBBAA, as image editors write it");
+        hex_box(ui, pick, 1, "Hex", "The colour as image editors write it (sRGB), RRGGBBAA");
     });
     ui.add_space(10.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -787,7 +788,7 @@ fn theme_bar(ui: &mut egui::Ui, pick: &mut ColourPick, saved: &mut SavedColours)
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
                 if saved.colours.is_empty() {
-                    ui.weak("Drag & drop colours here to save");
+                    ui.weak("Drag a colour here to keep it");
                 }
                 for (index, colour) in saved.colours.clone().into_iter().enumerate() {
                     let id = egui::Id::new(("saved colour", index));
@@ -796,7 +797,7 @@ fn theme_bar(ui: &mut egui::Ui, pick: &mut ColourPick, saved: &mut SavedColours)
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(SAVED, SAVED), egui::Sense::hover());
                         let use_it = ui.interact(rect, id.with("use"), egui::Sense::click());
                         paint_swatch(ui.painter(), rect, colour, colour[3] < 1.0, true);
-                        let words = format!("{}\nHex sRGB {}\nDouble-click to use it", describe(colour), hex(colour, false));
+                        let words = format!("{}\nHex {}\nDouble-click to use it", describe(colour), hex(colour, false));
                         if use_it.on_hover_text(words).double_clicked() {
                             pick.set_colour(colour);
                         }
@@ -950,7 +951,7 @@ fn old_and_new(ui: &mut egui::Ui, pick: &ColourPick) {
     }
 }
 
-/// Hex Linear (`which` 0) or Hex sRGB (1): shows the colour, takes a typed one
+/// Linear Hex (`which` 0) or Hex (sRGB, 1): shows the colour, takes a typed one
 /// on Enter or when left; Esc, or anything that isn't a colour, goes back.
 fn hex_box(ui: &mut egui::Ui, pick: &mut ColourPick, which: usize, label: &str, hint: &str) {
     let linear = which == 0;
@@ -1387,7 +1388,7 @@ mod tests {
         assert_eq!(sample, Some(egui::vec2(0.25, 0.75)));
         assert_eq!(pick.dropper, Dropper::Sampling);
 
-        // Typed into Hex sRGB: Enter takes it, Esc keeps the colour.
+        // Typed into Hex: Enter takes it, Esc keeps the colour.
         pick.dropper = Dropper::Off;
         let hex_id = egui::Id::new(("colour picker hex", 1));
         let mut typed = |pick: &mut ColourPick, text: &str, end: egui::Key| {

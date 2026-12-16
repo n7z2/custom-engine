@@ -413,13 +413,14 @@ pub(crate) fn item_count(ui: &mut egui::Ui, count: usize) {
     ui.weak(if count == 1 { "1 item".to_owned() } else { format!("{count} items") });
 }
 
-/// Unreal's asset menu: the current asset's Copy, Paste and Clear, then a
+/// Unreal's asset menu (its CURRENT ASSET and BROWSE are our CHOSEN and IN
+/// ASSETS): the chosen asset's Copy, Paste and Clear, then a
 /// search box and the assets to choose from.
 fn menu(ui: &mut egui::Ui, popup: egui::Id, chosen: &mut Option<String>, choice: Choice, library: &Library) {
     ui.set_min_width(LIST_WIDTH);
     let ctx = ui.ctx().clone();
     let close = || ctx.memory_mut(|m| m.close_popup());
-    theme::menu_heading(ui, "CURRENT ASSET");
+    theme::menu_heading(ui, "CHOSEN");
     if theme::menu_row(ui, icons::COPY, "Copy", "", chosen.is_some()).on_hover_text("Copy this asset's path").clicked() {
         property_menu::choose_for_this_row(ui.ctx(), property_menu::Action::Copy);
         close();
@@ -435,7 +436,7 @@ fn menu(ui: &mut egui::Ui, popup: egui::Id, chosen: &mut Option<String>, choice:
         close();
     }
     ui.add_space(2.0);
-    theme::menu_heading(ui, "BROWSE");
+    theme::menu_heading(ui, "IN ASSETS");
     let (search, fresh) = search_box(ui, popup, &format!("Search {}", plural(choice.kind)));
     let found: Vec<&String> = choice.files.iter().filter(|p| found_by(p, &search)).collect();
     egui::ScrollArea::vertical().max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
@@ -668,7 +669,7 @@ mod tests {
         open_picker_of(&ctx, "texture");
         frame(&ctx, &mut chosen, None, 400.0, vec![]);
         let (texts, _) = frame(&ctx, &mut chosen, None, 400.0, vec![]);
-        find(&texts, "CURRENT ASSET");
+        find(&texts, "CHOSEN");
         find(&texts, "3 items");
         // The search box has the keys: typing narrows the list.
         frame(&ctx, &mut chosen, None, 400.0, vec![egui::Event::Text("til".into())]);
@@ -678,7 +679,7 @@ mod tests {
         click(&ctx, &mut chosen, None, tile);
         assert_eq!(chosen.as_deref(), Some("Textures/tile.png"));
         let (texts, _) = frame(&ctx, &mut chosen, None, 400.0, vec![]);
-        assert!(!texts.iter().any(|(t, _)| t == "CURRENT ASSET"), "closed once chosen");
+        assert!(!texts.iter().any(|(t, _)| t == "CHOSEN"), "closed once chosen");
         // Opened again, the search is empty and Clear goes back to None.
         open_picker_of(&ctx, "texture");
         let texts = (0..2).map(|_| frame(&ctx, &mut chosen, None, 400.0, vec![]).0).last().unwrap();

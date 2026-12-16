@@ -1,6 +1,6 @@
 //! The status bar along the bottom, as Unreal 5.8's level editor's: on the left
-//! the Content Drawer button (Ctrl+Space); on the right the unsaved count
-//! ("1 Unsaved"), which saves the level. Only what this editor can do is on it
+//! the Asset Tray button (Ctrl+Space); on the right the unsaved count ("1 to
+//! save", Unreal's "1 Unsaved"), which saves the level. Only what this editor can do is on it
 //! (what Unreal has and we don't yet, such as the Output Log and the Cmd line:
 //! [EDITOR.md](../../../docs/roadmap/EDITOR.md) 1). What it used to say in
 //! passing (saved, baked, errors) is now said by toasts (`toast`).
@@ -8,7 +8,7 @@
 //! What it showed and Unreal's doesn't moved: the open level's name to the
 //! window's title (with a `*` while it has unsaved changes), the frame rate to
 //! the viewport's Options > Show FPS (as Unreal's), the time the light took to
-//! the Build Lighting toast; Playing / Editing is the toolbar's Play or Stop.
+//! the Bake Lighting toast; Playing / Editing is the toolbar's Play or Stop.
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use bevy_egui::egui;
@@ -75,7 +75,7 @@ pub fn draw(ctx: &egui::Context, layout: &mut EditorLayout, now: &MenuContext, b
                     // Unreal's unsaved count, at the right end.
                     let (count, tooltip) = unsaved_item(bar.level, bar.unsaved, now);
                     let color = if count > 0 { theme::kind::LEVEL } else { theme::TEXT_DIM };
-                    let text = egui::RichText::new(format!("{}  {count} Unsaved", icons::FLOPPY_DISK)).size(12.0).color(color);
+                    let text = egui::RichText::new(format!("{}  {count} to save", icons::FLOPPY_DISK)).size(12.0).color(color);
                     let enabled = count > 0 && MenuCommand::SaveLevel.why_not(now).is_none();
                     let button = egui::Button::new(text).fill(egui::Color32::TRANSPARENT);
                     let response = ui.add_enabled(enabled, button);
@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(unsaved_item("Apartment", false, &editing), (0, "Nothing unsaved".into()));
         assert_eq!(
             unsaved_item("Apartment", true, &editing),
-            (1, "Apartment (level)\nClick to save it: Save Current Level (Ctrl+S)".into())
+            (1, "Apartment (level)\nClick to save it: Save Level (Ctrl+S)".into())
         );
         let playing = MenuContext { playing: true, ..default() };
         assert_eq!(unsaved_item("", true, &playing), (1, "Untitled (level)\nNot while playing".into()));

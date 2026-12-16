@@ -222,7 +222,7 @@ pub fn report_work(
     if report.is_changed() && state.lighting_build.is_some() {
         let id = state.lighting_build.take().expect("checked");
         let sub = format!("{} meshes, {} vertices in {:.0} ms", report.meshes, report.vertices, report.millis);
-        state.toasts.finish(id, ToastKind::Success, "Lighting build completed", sub);
+        state.toasts.finish(id, ToastKind::Success, "Lighting baked", sub);
     }
     if clip_job.is_none() && state.clip_bake.is_some() {
         // The job also ends when its model goes away (deleted, undone, another
@@ -336,7 +336,7 @@ mod tests {
         let info = toasts.info("Undo: Move Sofa");
         let ok = toasts.success("Saved Apartment");
         let bad = toasts.fail("Save failed: disk full");
-        let busy = toasts.pending("Building lighting");
+        let busy = toasts.pending("Baking lighting");
         let kinds: Vec<_> = toasts.list().iter().map(|t| (t.id, t.kind)).collect();
         assert_eq!(
             kinds,
@@ -392,14 +392,14 @@ mod tests {
     fn a_pending_toast_stays_until_it_turns_into_success_or_fail() {
         let mut toasts = Toasts::default();
         toasts.tick(0.0);
-        let build = toasts.pending("Building lighting");
+        let build = toasts.pending("Baking lighting");
         let bake = toasts.pending("Baking Walk");
         toasts.tick(1000.0);
         assert_eq!(toasts.get(build).unwrap().opacity(1000.0), 1.0, "a spinner as long as it works");
 
-        toasts.finish(build, ToastKind::Success, "Lighting build completed", "12 meshes, 3400 vertices in 15 ms");
+        toasts.finish(build, ToastKind::Success, "Lighting baked", "12 meshes, 3400 vertices in 15 ms");
         let done = toasts.get(build).unwrap();
-        assert_eq!((done.kind, done.text.as_str()), (ToastKind::Success, "Lighting build completed"));
+        assert_eq!((done.kind, done.text.as_str()), (ToastKind::Success, "Lighting baked"));
         assert_eq!(done.sub_text, "12 meshes, 3400 vertices in 15 ms");
         assert_eq!(done.opacity(1000.0 + EXPIRE), 1.0);
         toasts.tick(1000.0 + EXPIRE + FADE_OUT);
@@ -452,8 +452,8 @@ mod tests {
         run(&mut world);
         assert_eq!(toasts(&world).len(), 2);
 
-        // Building lighting: pending until the bake reports.
-        let id = world.resource_mut::<EditorState>().toasts.pending("Building lighting");
+        // Baking lighting: pending until the bake reports.
+        let id = world.resource_mut::<EditorState>().toasts.pending("Baking lighting");
         world.resource_mut::<EditorState>().lighting_build = Some(id);
         run(&mut world);
         assert_eq!(toasts(&world)[2].0, ToastKind::Pending, "no bake yet");
@@ -461,7 +461,7 @@ mod tests {
         run(&mut world);
         assert_eq!(
             toasts(&world)[2],
-            (ToastKind::Success, "Lighting build completed".into(), "3 meshes, 120 vertices in 4 ms".into())
+            (ToastKind::Success, "Lighting baked".into(), "3 meshes, 120 vertices in 4 ms".into())
         );
         assert!(world.resource::<EditorState>().lighting_build.is_none());
 

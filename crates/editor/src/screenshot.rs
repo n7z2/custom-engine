@@ -17,7 +17,7 @@
 //! * `--folder "Meshes/Props"` opens a folder in the Content Browser, and
 //!   `--select "Lamp"` selects an object by name, `--open "Lights,Props"`
 //!   opens folders in the Outliner (all at frame 60). `--scale-lock` turns on
-//!   the padlock of Details > Transform > Scale (Preserve Scale Ratio), and
+//!   the padlock of Details > Transform > Scale (Keep Proportions), and
 //!   `--details-menu "Mass"` shows the right-click menu of the first row of
 //!   Details with that name, `--details-section-menu "Transform"` that of a
 //!   section's title, until a click;
@@ -45,11 +45,11 @@
 //!
 //! * `--asset-menu "Meshes/sofa.glb"` shows the right-click menu of a file or
 //!   folder in the Content Browser (opening its folder), and
-//!   `--delete-asset "Meshes/sofa.glb"` its Delete Assets window, with what uses
+//!   `--delete-asset "Meshes/sofa.glb"` its Delete from Assets window, with what uses
 //!   it (at frame 60). Nothing is deleted unless a button is clicked.
 //!
 //! * `--preview-game` turns on the viewport's Preview Game Resolution and
-//!   `--screen-percentage 50` its Screen Percentage override, for this run only;
+//!   `--screen-percentage 50` its Render Scale override (Options > Render Scale > Custom), for this run only;
 //!   `--viewport-menu options` (or `screen-percentage`, with its submenu) shows
 //!   the viewport's Options menu open, until a click.
 //!
@@ -65,7 +65,7 @@
 //!   `--drawer-auto-hide` ticks its Auto-hide (for this run). Screenshot
 //!   runs start from the default layout and don't save it (`layout`).
 //!
-//! * `--build-lighting` runs Build > Build Lighting Only (at frame 60), and
+//! * `--build-lighting` runs Build > Bake Lighting (at frame 60), and
 //!   `--toasts` shows one toast of each kind (information, pending, success,
 //!   fail) with texts the editor uses, to see how they look (`toast`).
 //!
@@ -391,7 +391,7 @@ fn auto_screenshot(
             levels.write(ps2_engine::prelude::LevelCommand::Save(path));
         }
         if auto.build_lighting {
-            commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BuildLighting));
+            commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BakeLighting));
         }
         if auto.toasts {
             use crate::toast::ToastKind;

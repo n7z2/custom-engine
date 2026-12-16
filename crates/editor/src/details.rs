@@ -497,7 +497,7 @@ fn effect_row(ui: &mut egui::Ui, id: egui::Id, effect: &mut ScreenEffect, files:
     }
 }
 
-/// How far an element's rows are indented, under its `Index [ 0 ]`.
+/// How far an element's rows are indented, under its `[0]`.
 const SETTING_INDENT: f32 = 30.0;
 
 /// A number row under an element of an array: indented, its name dragging it,
@@ -662,7 +662,7 @@ fn grid(ui: &mut egui::Ui, name: &str, rows: impl FnOnce(&mut egui::Ui)) {
 }
 
 /// Unreal's Transform rows: Location in metres, Rotation in degrees, Scale with
-/// its lock (Preserve Scale Ratio, kept while the editor runs). `locked` (the
+/// its lock (Keep Proportions, Unreal's Preserve Scale Ratio, kept while the editor runs). `locked` (the
 /// Outliner's lock) greys out the values; `mobility` adds the Mobility row.
 ///
 /// Gives true if the padlock changed the scale's other axes in proportion, so
@@ -696,9 +696,9 @@ fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform, locked: bool, mobility:
         let name = |ui: &mut egui::Ui| {
             ui.label("Scale");
             let (icon, hint) = if ratio {
-                (icons::LOCK_SIMPLE, "Preserve Scale Ratio is on: changing one axis changes the others in proportion. Click to unlock")
+                (icons::LOCK_SIMPLE, "Keep Proportions is on: changing one axis changes the others in proportion. Click to unlock")
             } else {
-                (icons::LOCK_SIMPLE_OPEN, "Preserve Scale Ratio: lock to keep the scale's proportions when one axis changes")
+                (icons::LOCK_SIMPLE_OPEN, "Keep Proportions: lock to keep the scale's proportions when one axis changes")
             };
             let colour = if ratio { theme::TEXT } else { theme::TEXT_DIM };
             let lock = egui::Button::new(egui::RichText::new(icon).size(13.0).color(colour)).frame(false);
@@ -724,7 +724,7 @@ fn transform_rows(ui: &mut egui::Ui, tf: &mut Transform, locked: bool, mobility:
 }
 
 /// The egui memory id of Scale's padlock (a `bool`), kept while the editor runs.
-pub(crate) const PRESERVE_SCALE_RATIO: &str = "details preserve scale ratio";
+pub(crate) const PRESERVE_SCALE_RATIO: &str = "properties keep proportions";
 
 /// Unreal's Preserve Scale Ratio: when one axis went from `old` to `new`, the
 /// others change by as much. `None` (taken as typed, the others left alone) when
@@ -773,7 +773,7 @@ fn mobility_row(ui: &mut egui::Ui, object: &mut LevelObjectData) {
     let name = ui.label("Mobility").on_hover_text("Whether it can move while playing, and so how it's lit");
     let mut chosen = mobility_of(object);
     theme::segmented(ui, &mut chosen, &[
-        (Mobility::Static, "Static", "Never moves while playing: baked light and shadows (Build Lighting). Turns off Simulate physics"),
+        (Mobility::Static, "Static", "Never moves while playing: baked light and shadows (Build > Bake Lighting). Turns off Simulate physics"),
         (Mobility::Movable, "Movable", "Can move while playing and simulate physics: lit live, per vertex, no baked shadows"),
     ]);
     ui.end_row();
@@ -1133,7 +1133,7 @@ impl Panel<'_, '_> {
                     _ => {}
                 }
             });
-            note(ui, "After changing a baked light: Bake lighting in the toolbar.");
+            note(ui, "After changing a baked light: Build > Bake Lighting.");
         });
     }
 
@@ -1571,26 +1571,27 @@ impl Panel<'_, '_> {
                 };
                 match &mut volume.shape {
                     VolumeShape::Box { half_size } => {
-                        field(ui, "Box Extent", "From the middle to each side: half the size", half_size, &[1.0; 3], |ui, v| {
+                        field(ui, "Half Size", "From the middle to each side", half_size, &[1.0; 3], |ui, v| {
                             xyz(ui, v, 0.01, 0.0..=1000.0, " m");
                         });
                     }
                     VolumeShape::Sphere { radius } => {
-                        field(ui, "Sphere Radius", "", radius, &1.0, metres);
+                        field(ui, "Radius", "", radius, &1.0, metres);
                     }
                     VolumeShape::Capsule { radius, half_height } => {
                         let hint = "From the middle to the top, the rounded end included";
-                        field(ui, "Capsule Half Height", hint, half_height, &1.0, metres);
-                        field(ui, "Capsule Radius", "", radius, &0.5, metres);
+                        field(ui, "Half Height", hint, half_height, &1.0, metres);
+                        field(ui, "Radius", "", radius, &0.5, metres);
                     }
                 }
                 let any = f32::NEG_INFINITY..=f32::INFINITY;
                 field(ui, "Location", "Its middle, from the object in its own directions", &mut volume.offset, &[0.0; 3], |ui, v| {
                     xyz(ui, v, 0.01, any, " m");
                 });
-                let presets = ["OverlapAll", "OverlapOnlyPawn"];
+                // Unreal's presets OverlapAll and OverlapOnlyPawn.
+                let presets = ["Anything", "Only Characters"];
                 let hint = "What counts: anything solid but Static walls and floors, or only characters (the player and others)";
-                field(ui, "Collision Presets", hint, &mut volume.only_pawns, &false, |ui, pawns| {
+                field(ui, "Triggered By", hint, &mut volume.only_pawns, &false, |ui, pawns| {
                     egui::ComboBox::from_id_salt("volume preset").selected_text(presets[*pawns as usize]).show_ui(ui, |ui| {
                         for (i, name) in presets.into_iter().enumerate() {
                             if ui.radio(*pawns as usize == i, name).clicked() {
@@ -3163,7 +3164,7 @@ mod tests {
         draw(world, vec![]);
         draw(world, vec![]);
 
-        // Index [ 0 ]'s dropdown, Duplicate: on both, the other keeping its own codes.
+        // [0]'s dropdown, Duplicate: on both, the other keeping its own codes.
         array_field::open_element_menu_of(&ctx, "class.names", 0);
         // The first frame measures the dropdown.
         draw(world, vec![]);
@@ -3293,7 +3294,7 @@ mod tests {
         // Nothing of Rendering differs: no title either.
         assert!(!has("Rendering") && !has("Hidden in game"), "{texts:?}");
         // Arrays and class fields alike.
-        assert!(has("Tags") && has("1 Array elements"), "{texts:?}");
+        assert!(has("Tags") && has("1 item"), "{texts:?}");
         assert!(has("Game Class") && has("Class") && has("Note") && !has("Range") && !has("Hum Sound"), "{texts:?}");
         // Off, all of them again.
         let all = panel_frame_with(&ctx, "", vec![], draw).2;
@@ -3534,7 +3535,7 @@ mod tests {
         let seq = |text: &str| ron::from_str::<Value>(text).unwrap();
         on_menu(&ctx, &files, ("Delays", false), Paste, "[-5, 50]", lists);
         assert_eq!(fields(&listed)["delays"], seq("[0.0, 50.0]"));
-        on_menu(&ctx, &files, ("Index [ 1 ]", false), Paste, "-3", lists);
+        on_menu(&ctx, &files, ("[1]", false), Paste, "-3", lists);
         assert_eq!(fields(&listed)["delays"], seq("[0.0, 0.0]"));
         // Whole numbers: the least rounded up, the most down.
         on_menu(&ctx, &files, ("Counts", false), Paste, "[0, 20, 4]", lists);
@@ -3564,7 +3565,7 @@ mod tests {
         let draw = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut greyed.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
         texts(&greyed);
         on_menu(&ctx, &files, ("Delays", false), Paste, "[2.0]", draw);
-        on_menu(&ctx, &files, ("Index [ 0 ]", false), Paste, "2.0", draw);
+        on_menu(&ctx, &files, ("[0]", false), Paste, "2.0", draw);
         assert_eq!(fields(&greyed)["delays"], seq("[0.5]"));
         let array = array_field::array_id("class.delays", egui::Id::new(Entity::PLACEHOLDER));
         click(&greyed, ctx.read_response(array.with("add")).expect("its + button").rect.center());
@@ -3806,7 +3807,7 @@ mod tests {
         assert_eq!((source.volume, source.attenuation, source.bus), (0.5, None, SoundBus::Music));
 
         let volume = |panel: &mut Panel, _: &mut Commands| panel.collision_volume(&mut object.borrow_mut());
-        on_section(&ctx, "Collision Volume", PasteAll, "Shape=Sphere\nSphere Radius=3.0", volume);
+        on_section(&ctx, "Collision Volume", PasteAll, "Shape=Sphere\nRadius=3.0", volume);
         assert_eq!(object.borrow().volume.as_ref().map(|v| v.shape.clone()), Some(VolumeShape::Sphere { radius: 3.0 }));
     }
 
@@ -4074,7 +4075,7 @@ mod tests {
         let frame = |clipboard: &str| panel_frame_input(&ctx, clipboard, default(), &files, draw).2;
         frame("");
         let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
-        for shown in ["Screen Effects", "Effects", "1 Array elements", "Index [ 0 ]", "Tape.wgsl", "Weight", "Noise", "Speed", "Tint", "Centre", "Glow"] {
+        for shown in ["Screen Effects", "Effects", "1 item", "[0]", "Tape.wgsl", "Weight", "Noise", "Speed", "Tint", "Centre", "Glow"] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
         }
         // Tint's three boxes, Centre's two (0.5 each), Glow a swatch (no boxes).
@@ -4137,7 +4138,7 @@ mod tests {
         assert!(texts.iter().any(|t| t == "Reading its settings..."), "not loaded: {texts:?}");
 
         // One that can't be read says why.
-        choose("Index [ 0 ]", Paste, r#"(shader: "Shaders/Bad.wgsl", weight: 0.5)"#);
+        choose("[0]", Paste, r#"(shader: "Shaders/Bad.wgsl", weight: 0.5)"#);
         assert_eq!(effects()[0].weight, 0.5);
         let texts: Vec<String> = frame("").into_iter().map(|(t, _)| t).collect();
         assert!(texts.iter().any(|t| t.contains("Not drawn") && t.contains("isn't f32")), "{texts:?}");

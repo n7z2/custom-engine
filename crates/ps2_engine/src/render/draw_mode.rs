@@ -64,7 +64,8 @@ impl DrawMode {
         DrawMode::BakedLighting,
     ];
 
-    /// The name the editor shows, as Unreal's.
+    /// The name the editor shows (Unreal's view modes, in our own words where
+    /// they're Unreal's own: Light Count for its Light Complexity).
     pub fn name(self) -> &'static str {
         match self {
             DrawMode::Lit => "Lit",
@@ -72,16 +73,20 @@ impl DrawMode {
             DrawMode::Wireframe => "Wireframe",
             DrawMode::LitWireframe => "Lit Wireframe",
             DrawMode::LightingOnly => "Lighting Only",
-            DrawMode::LightComplexity => "Light Complexity",
+            DrawMode::LightComplexity => "Light Count",
             DrawMode::Collision => "Collision",
             DrawMode::VertexColors => "Vertex Colors",
             DrawMode::BakedLighting => "Baked Lighting",
         }
     }
 
-    /// From its name, case and spaces ignored: "lighting only", "LitWireframe".
+    /// From its name, case and spaces ignored: "lighting only", "LitWireframe"
+    /// (and "light complexity", Light Count's name before).
     pub fn from_name(name: &str) -> Option<Self> {
         let plain = |s: &str| s.chars().filter(|c| !c.is_whitespace() && *c != '_').collect::<String>().to_lowercase();
+        if plain(name) == "lightcomplexity" {
+            return Some(DrawMode::LightComplexity);
+        }
         Self::ALL.into_iter().find(|mode| plain(mode.name()) == plain(name))
     }
 
@@ -271,6 +276,7 @@ mod tests {
         }
         assert_eq!(DrawMode::from_name("lighting_only"), Some(DrawMode::LightingOnly));
         assert_eq!(DrawMode::from_name("litwireframe"), Some(DrawMode::LitWireframe));
+        assert_eq!(DrawMode::from_name("light complexity"), Some(DrawMode::LightComplexity));
         assert_eq!(DrawMode::from_name("shiny"), None);
     }
 
