@@ -5,6 +5,65 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 92, Project Settings > Input (item 22 part 2b; part 2 done)
+
+**Done** (editor, engine)
+- Editor (`project_input.rs`, new): Project Settings gets an **Input** section
+  editing `project.ron`'s `input`: Add Context; each context a fold with Name
+  (and a bin), Priority (greyed out while On at Start is off, as Unreal's
+  Priority beside Add Immediately) and On at Start; ACTIONS: each action's
+  name box with + (add a key) and a bin, its keys under it: a key box, the
+  arrow of its list (None, MOUSE: MouseXY, MouseX, MouseY and the buttons,
+  KEYBOARD: every key, the chosen one's radio on), Value X Y Z with a reset
+  arrow to 1 0 0, a bin (an action's last key becomes None, the action stays);
+  Add Action. A clicked key box waits ("Press a key...", amber): the next key
+  or mouse button pressed is its key (read from Bevy's keys, so Shift, Ctrl,
+  Tab count), Esc keeps the old one; while it waits it holds egui's keyboard
+  focus (the editor's shortcuts are off) and a click anywhere is the key's.
+  It stops waiting when the editor's window loses or gets back the focus, so
+  the click that brings the window back isn't taken as its key (Unreal's key
+  selector ends on losing focus). Saved at each change as before; a dragged
+  number (Priority, Value) once it's let go of, not at every frame.
+- Text rows (Name, context and action names) count on Enter or when left,
+  Esc puts the old text back (`project_settings::text_box`).
+- Engine: a binding with an empty key (an action without a key yet) binds
+  nothing and isn't a problem; `add_project_input`'s messages print the
+  trimmed key; `ProjectInputContext::priority`'s `///` says it only counts
+  with On at Start; the engine test's comment fixed.
+- `own_names.rs` keeps Enhanced Input, Mapping Context, Action Mappings, Axis
+  Mappings, Add Immediately out. Flags: `--project-settings input`,
+  `--project-settings-listen Context/Action` (that action's first key box
+  waits, brought into view; use `--frames 200` so the scroll has ended).
+- Later lines: search in the key list and over actions, a key used twice
+  shown in a warning colour, Export / Import of keys, the mouse wheel and
+  gamepad as keys, a warning when an action is renamed to another's name or
+  to nothing.
+- Found while testing: a deadlock (asking egui's pass number inside
+  `data_mut`), fixed before any screenshot.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 222 + 2
+  (own_look) + 6 (own_names), ps2_engine 205, manual 14, test_level classes
+  57, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item22p2b-*.png`): the Input
+page on the Apartment (Player: Name, Priority 0, On at Start, Look with
+MouseXY and its 1 1 0, Move with W S D A and their values, reset arrows where
+the value isn't 1 0 0, bins lined up); RoomSwitch with Room2's key box
+waiting ("Press a key...", amber outline), its Priority greyed out and On at
+Start off with its reset arrow. `project.ron` unchanged by the runs.
+
+**Unverified**: by hand: clicking a key box and pressing keys and mouse
+buttons, Esc, the shortcuts staying off while it waits (a test covers egui
+holding the keyboard), the key list open and choosing from it, typing names,
+adding and removing, the file changing, switching to another window and
+back while a box waits; all are covered by tests without a window except the
+key list.
+
+**Next**: item 22 part 3 (collision channels, rendering and sound groups in
+Project Settings).
+
+---
+
 ## 2026-12-15: Session 91, the game's keys in its project file (item 22 part 2a)
 
 **Done** (engine, Apartment)

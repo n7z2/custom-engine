@@ -12,7 +12,7 @@
 use std::path::Path;
 
 /// Unreal's names and wording, and what ours are.
-const UNREAL: [(&str, &str); 64] = [
+const UNREAL: [(&str, &str); 69] = [
     ("Outliner", "Scene"),
     ("Details", "Properties"),
     ("World Settings", "Level Settings"),
@@ -79,6 +79,11 @@ const UNREAL: [(&str, &str); 64] = [
     ("Maps & Modes", "Levels"),
     ("Game Default Map", "Start Level"),
     ("Editor Startup Map", "Editor Start Level"),
+    ("Enhanced Input", "Input"),
+    ("Mapping Context", "Context"),
+    ("Action Mappings", "Actions"),
+    ("Axis Mappings", "Actions"),
+    ("Add Immediately", "On at Start"),
 ];
 
 /// The string literals of `source` before its tests, each with the line it

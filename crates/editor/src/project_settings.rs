@@ -5,9 +5,12 @@
 //! to the game's `project.ron` at once ([`ProjectSettings::save`]), as Unreal
 //! writes its `Config/Default*.ini`; the game reads that file when it starts.
 //!
-//! The game's own sections for now: Description (its name) and Levels (the
-//! level the game opens first, and the editor). More come with roadmap item 22
-//! (input, collision, rendering, sound: [EDITOR.md](../../../docs/roadmap/EDITOR.md) 10).
+//! The game's own sections for now: Description (its name), Levels (the level
+//! the game opens first, and the editor) and Input (its keys: `project_input`).
+//! More come with roadmap item 22 (collision, rendering, sound:
+//! [EDITOR.md](../../../docs/roadmap/EDITOR.md) 10). A text row's text counts on
+//! Enter or when it's left, as Unreal's ([`text_box`]).
+
 
 use bevy::{ecs::system::InMut, prelude::*};
 use bevy_egui::egui;
@@ -16,6 +19,7 @@ use ps2_engine::project::{ProjectDescription, ProjectLevels, ProjectSettings};
 use crate::{
     asset_picker::{asset_picker_text, Choice, Library},
     content::ContentKind,
+    project_input::{self, KeyCapture},
     theme::{self, icons},
     thumbs::Thumbnails,
     ui::EditorState,
@@ -28,15 +32,17 @@ pub enum Section {
     #[default]
     Description,
     Levels,
+    Input,
 }
 
 impl Section {
-    pub const ALL: [Self; 2] = [Self::Description, Self::Levels];
+    pub const ALL: [Self; 3] = [Self::Description, Self::Levels, Self::Input];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Description => "Description",
             Self::Levels => "Levels",
+            Self::Input => "Input",
         }
     }
 
@@ -44,6 +50,7 @@ impl Section {
         match self {
             Self::Description => icons::INFO,
             Self::Levels => icons::MAP_TRIFOLD,
+            Self::Input => icons::KEYBOARD,
         }
     }
 
@@ -52,6 +59,10 @@ impl Section {
         match self {
             Self::Description => "What the game is called.",
             Self::Levels => "Which level opens first, in the game and in the editor.",
+            Self::Input => {
+                "The keys the game ships with: sets of them (contexts) that game code turns on and off, each \
+                 action's keys. Game code reads an action by its name; players can still change its keys."
+            }
         }
     }
 
@@ -78,9 +89,13 @@ pub fn show_section(ctx: &egui::Context, section: Section) {
 /// Width of the list of sections.
 const LIST_WIDTH: f32 = 180.0;
 /// Width of a row's name.
-const NAME_WIDTH: f32 = 150.0;
+pub(crate) const NAME_WIDTH: f32 = 150.0;
 
-/// The Project Settings tab: draws it, and saves what changed.
+/// The Project Settings tab: draws it, and saves what changed (a number being
+/// dragged once it's let go of). A key box of Input that waits takes the key or
+/// mouse button pressed this frame, and stops waiting when the editor's window
+/// loses or gets back the focus (the click that brings it back isn't a key).
+#[allow(clippy::too_many_arguments)]
 pub fn ui_project_settings(
     InMut(ui): InMut<egui::Ui>,
     mut project: ResMut<ProjectSettings>,
@@ -88,6 +103,9 @@ pub fn ui_project_settings(
     mut commands: Commands,
     mut thumbs: Option<ResMut<Thumbnails>>,
     images: Option<Res<Assets<Image>>>,
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    mut window_focus: EventReader<bevy::window::WindowFocused>,
 ) {
     let levels = state.content.files_of(ContentKind::Level);
     let in_browser = state.content.selected().map(str::to_owned);
@@ -96,6 +114,11 @@ pub fn ui_project_settings(
     let mut edited = project.clone();
     let ctx = ui.ctx().clone();
     let mut section = chosen(&ctx);
+    let mut capture = KeyCapture::load(&ctx);
+    capture.follow_focus(&ctx, window_focus.read().count() > 0);
+    if capture.waiting.is_some() {
+        capture.heard = keys.zip(buttons).and_then(|(keys, buttons)| project_input::heard(&keys, &buttons));
+    }
     egui::SidePanel::left("project settings list")
         .resizable(false)
         .exact_width(LIST_WIDTH)
@@ -103,16 +126,36 @@ pub fn ui_project_settings(
         .show_inside(ui, |ui| section_list(ui, &mut section));
     egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 10, ..default() })).show_inside(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            page(ui, section, &mut edited, &levels, &library, &mut commands);
+            page(ui, section, &mut edited, &levels, &library, &mut commands, &mut capture);
         });
     });
+    capture.store(&ctx);
     show_section(&ctx, section);
-    if edited != *project {
-        if let Err(e) = edited.save(&ProjectSettings::file()) {
-            state.toasts.fail(format!("Project Settings not saved: {e}"));
-        }
+    let changed = edited != *project;
+    if changed {
         *project = edited;
     }
+    let waiting = ctx.data(|d| d.get_temp::<bool>(unsaved_id())).unwrap_or(false);
+    let (save, unsaved) = when_to_save(changed, waiting, ctx.dragged_id().is_some());
+    ctx.data_mut(|d| d.insert_temp(unsaved_id(), unsaved));
+    if save {
+        if let Err(e) = project.save(&ProjectSettings::file()) {
+            state.toasts.fail(format!("Project Settings not saved: {e}"));
+        }
+    }
+}
+
+fn unsaved_id() -> egui::Id {
+    egui::Id::new("project settings unsaved")
+}
+
+/// Whether to write the file now, and whether a change is left to write: a
+/// change is written at once, but while something is dragged (a number, its
+/// row's name) only once it's let go of, not at every frame of the drag (as
+/// Unreal sets a setting when its value is set).
+fn when_to_save(changed: bool, unsaved: bool, dragging: bool) -> (bool, bool) {
+    let due = changed || unsaved;
+    (due && !dragging, due && dragging)
 }
 
 /// The list on the left: the sections under the GAME heading.
@@ -139,6 +182,7 @@ fn page(
     levels: &[String],
     library: &Library,
     commands: &mut Commands,
+    capture: &mut KeyCapture,
 ) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(section.title()).font(theme::bold(16.0)));
@@ -152,6 +196,7 @@ fn page(
     match section {
         Section::Description => description(ui, &mut project.description),
         Section::Levels => start_levels(ui, &mut project.levels, levels, library, commands),
+        Section::Input => project_input::input_page(ui, &mut project.input, capture),
     }
 }
 
@@ -168,8 +213,7 @@ fn description(ui: &mut egui::Ui, description: &mut ProjectDescription) {
                 &mut description.name,
                 &default.name,
                 |ui, name| {
-                    let edit = egui::TextEdit::singleline(name).hint_text(folder).desired_width(220.0);
-                    ui.add(edit);
+                    text_box(ui, egui::Id::new("project name"), name, &folder, 220.0);
                 },
             );
         });
@@ -206,14 +250,37 @@ fn start_levels(ui: &mut egui::Ui, levels: &mut ProjectLevels, files: &[String],
     });
 }
 
+/// A one-line text box whose text counts on Enter or when it's left, not at
+/// each key (Unreal's text rows); Esc gives the old text back. `id` stays the
+/// same from frame to frame. Gives true when `value` changed.
+pub(crate) fn text_box(ui: &mut egui::Ui, id: egui::Id, value: &mut String, hint: &str, width: f32) -> bool {
+    let draft = id.with("draft");
+    let typing = ui.memory(|m| m.has_focus(id));
+    let mut text = match typing {
+        true => ui.data(|d| d.get_temp::<String>(draft)).unwrap_or_else(|| value.clone()),
+        false => value.clone(),
+    };
+    let field = ui.add(egui::TextEdit::singleline(&mut text).id(id).hint_text(hint).desired_width(width));
+    if field.has_focus() {
+        ui.data_mut(|d| d.insert_temp(draft, text));
+        return false;
+    }
+    ui.data_mut(|d| d.remove::<String>(draft));
+    let kept = field.lost_focus() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) && text != *value;
+    if kept {
+        *value = text;
+    }
+    kept
+}
+
 /// A grid of settings, names in a column of their own.
-fn rows(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn rows(ui: &mut egui::Ui, id: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(id).num_columns(2).min_col_width(NAME_WIDTH).spacing(egui::vec2(12.0, 6.0)).show(ui, add);
 }
 
 /// A row: its name (its hint on hover), its value, and an arrow back to the
 /// default when it isn't that, as Properties' rows.
-fn setting<T: Clone + PartialEq>(
+pub(crate) fn setting<T: Clone + PartialEq>(
     ui: &mut egui::Ui,
     name: &str,
     hint: &str,
@@ -239,9 +306,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_drag_is_saved_once_let_go_of() {
+        assert_eq!(when_to_save(true, false, false), (true, false), "a click or a typed value: at once");
+        assert_eq!(when_to_save(true, false, true), (false, true), "dragging: waits");
+        assert_eq!(when_to_save(false, true, true), (false, true), "still dragging");
+        assert_eq!(when_to_save(false, true, false), (true, false), "let go of: saved");
+        assert_eq!(when_to_save(false, false, true), (false, false), "nothing changed");
+    }
+
+    #[test]
     fn sections_are_found_by_name() {
         assert_eq!(Section::named("levels"), Some(Section::Levels));
         assert_eq!(Section::named(" Description "), Some(Section::Description));
+        assert_eq!(Section::named("input"), Some(Section::Input));
         assert_eq!(Section::named("Maps"), None);
         assert_eq!(Section::default(), Section::Description, "the first one shows first");
     }
@@ -257,7 +334,7 @@ mod tests {
         let library = Library::default();
         for _ in 0..2 {
             let output = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| page(ui, section, project, files, &library, &mut commands));
+                egui::CentralPanel::default().show(ctx, |ui| page(ui, section, project, files, &library, &mut commands, &mut KeyCapture::default()));
             });
             texts = output
                 .shapes
@@ -285,5 +362,11 @@ mod tests {
             assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
         }
         assert_eq!(project.levels.start_level, "levels/Hall.level.ron", "drawing changes nothing");
+
+        project.input.contexts.push(ps2_engine::project::ProjectInputContext { name: "Walking".into(), ..default() });
+        let texts = draw(Section::Input, &mut project, &files);
+        for row in ["Input", "Add Context", "Walking", "On at Start"] {
+            assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
+        }
     }
 }

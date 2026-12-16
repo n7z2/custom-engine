@@ -460,7 +460,7 @@ fn axis_box_width(left: f32, count: usize) -> f32 {
 /// left edge, the unit after the number (`" m"`, `"°"`, or none). As every number
 /// box, what's typed counts once Enter is pressed or the box is left, not at each
 /// key (Unreal's; Scale's padlock needs it, so "0.5" doesn't pass through "0").
-fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>, unit: &'static str) {
+pub(crate) fn xyz(ui: &mut egui::Ui, v: &mut [f32], speed: f64, range: std::ops::RangeInclusive<f32>, unit: &'static str) {
     ui.spacing_mut().item_spacing.x = AXIS_GAP;
     // Room for "-9.0 m/s" in a box.
     ui.spacing_mut().button_padding.x = 4.0;

@@ -51,8 +51,9 @@
 //!   menu as a click would (`--window-menu`: Window); `--top-bar-menu select`
 //!   (create, play-options) opens that dropdown of the top bar. Screenshot runs
 //!   start from the default layout and don't save it (`layout`).
-//!   `--project-settings levels` (or `description`) opens Edit > Project
-//!   Settings at that section.
+//!   `--project-settings levels` (or `description`, `input`) opens Edit > Project
+//!   Settings at that section; `--project-settings-listen Player/Jump` has the
+//!   first key box of that context's action wait for a key, as a click would.
 //! * **Viewport:** `--preview-game` turns on Preview Game Resolution and
 //!   `--render-scale 50` Options > Render Scale > Custom, for this run only;
 //!   `--viewport-menu options` (or `render-scale`, with its submenu) shows the
@@ -246,6 +247,7 @@ struct AutoScreenshot {
     properties_colour: Option<String>,
     properties_item_menu: Option<String>,
     project_settings: Option<String>,
+    project_settings_listen: Option<String>,
     hover: Option<Vec2>,
 }
 
@@ -283,6 +285,7 @@ impl AutoScreenshot {
             properties_colour: value_after("--properties-colour"),
             properties_item_menu: value_after("--properties-item-menu"),
             project_settings: value_after("--project-settings"),
+            project_settings_listen: value_after("--project-settings-listen"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -412,6 +415,9 @@ fn auto_screenshot(
                 (None, _) => warn!("No Project Settings section called {name}"),
                 _ => {}
             }
+        }
+        if let (Some(place), Some(ctx)) = (&auto.project_settings_listen, contexts.try_ctx_mut()) {
+            crate::project_input::ask_to_wait(ctx, place);
         }
         let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
         if auto.asset_tray || browsing {

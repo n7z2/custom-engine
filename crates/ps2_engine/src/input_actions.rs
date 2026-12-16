@@ -469,9 +469,10 @@ impl InputActions {
     /// Makes the project's mapping contexts (`project.ron`'s `input`): each
     /// context with its keys bound, turned on with its priority when it's on at
     /// start. Contexts and keys already made stay, and one in both gets the
-    /// project's keys added. Gives what couldn't be used (a key name it doesn't
-    /// know, a binding without an action, a context without a name), which is
-    /// left out. The engine calls it as play starts; Unreal: the Enhanced Input
+    /// project's keys added. A binding with no key (an action listed without
+    /// one yet) binds nothing. Gives what couldn't be used (a key name it
+    /// doesn't know, a binding without an action, a context without a name),
+    /// which is left out. The engine calls it as play starts; Unreal: the Enhanced Input
     /// local player subsystem adding the Default Mapping Contexts.
     pub fn add_project_input(&mut self, input: &ProjectInput) -> Vec<String> {
         let mut problems = Vec::new();
@@ -483,13 +484,12 @@ impl InputActions {
             }
             self.context_mut(name);
             for binding in &context.bindings {
-                let action = binding.action.trim();
-                match InputKey::from_name(binding.key.trim()) {
-                    _ if action.is_empty() => {
-                        problems.push(format!("{name}: the key \"{}\" has no action", binding.key));
-                    }
-                    Some(key) => self.bind_key(name, action, key, Vec3::from_array(binding.value)),
-                    None => problems.push(format!("{name}: {action}: no key is called \"{}\"", binding.key)),
+                let (action, key) = (binding.action.trim(), binding.key.trim());
+                match InputKey::from_name(key) {
+                    _ if action.is_empty() => problems.push(format!("{name}: the key \"{key}\" has no action")),
+                    _ if key.is_empty() => {} // listed without a key yet
+                    Some(found) => self.bind_key(name, action, found, Vec3::from_array(binding.value)),
+                    None => problems.push(format!("{name}: {action}: no key is called \"{key}\"")),
                 }
             }
             if context.on_at_start {
@@ -823,8 +823,9 @@ mod tests {
                         binding("Move", "s", [0.0, -1.0, 0.0]),
                         binding("Use", "E", PLAIN_PRESS),
                         binding("Look", "MouseXY", [1.0, 1.0, 0.0]),
-                        binding("Use", "Elbow", PLAIN_PRESS),
+                        binding("Use", " Elbow ", PLAIN_PRESS),
                         binding(" ", "Space", PLAIN_PRESS),
+                        binding("Jump", " ", PLAIN_PRESS),
                     ],
                     ..default()
                 },
@@ -856,12 +857,14 @@ mod tests {
         assert_eq!(actions.binding_value("Menu", "Close", E), Some(Vec3::X), "made, off");
         assert_eq!(actions.keys_for_action("Use"), [E]);
         assert!(actions.keys_for_action("Close").is_empty());
+        assert!(actions.keys_for_action("Jump").is_empty(), "listed without a key: nothing, and no problem");
         actions.update(&HeldInput { keys: [W, E].into(), mouse_moved: Vec2::new(2.0, 3.0) });
         assert_eq!(actions.state("Move").value, Vec3::Y);
         assert_eq!(actions.state("Look").value, Vec3::new(2.0, 3.0, 0.0));
         assert!(actions.state("Use").started);
 
-        // Game code turns the Menu on: its priority from the file takes E.
+        // Game code turns the Menu on with a priority of its own (the file's
+        // counts only with On at Start): 1 takes E from Walk's 0.
         actions.add_context("Menu", 1, false);
         actions.update(&keys(&[E]));
         assert!(actions.state("Close").down && !actions.state("Use").down);

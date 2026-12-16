@@ -51,6 +51,10 @@ pub struct ProjectInputContext {
     /// What game code calls it (`input.add_context("Player")`).
     pub name: String,
     /// Where a key is bound in several contexts that are on, the highest has it.
+    /// Only counts with [`on_at_start`](Self::on_at_start) (Unreal: Priority
+    /// beside Add Immediately): game code turning a context on later gives its
+    /// own priority (`input.add_context(name, priority)`), so the editor greys
+    /// it out when On at Start is off.
     pub priority: i32,
     /// On as play starts (Unreal: Add Immediately); off, game code turns it on
     /// with `input.add_context`.
@@ -73,7 +77,8 @@ pub struct ProjectKeyBinding {
     pub action: String,
     /// A key, mouse button or mouse axis by name, as
     /// [`InputKey::from_name`](crate::input_actions::InputKey::from_name) reads
-    /// it: "E", "Space", "Shift", "MouseLeft", "MouseXY".
+    /// it: "E", "Space", "Shift", "MouseLeft", "MouseXY". Empty: none yet (an
+    /// action listed without a key, Unreal's None key), which binds nothing.
     pub key: String,
     /// What it adds to the action's value while held, x y z (for a mouse axis,
     /// times how far it moved). Unreal: the mapping's Negate, Swizzle and Scalar

@@ -1269,7 +1269,7 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
       level when there's no last level. The Apartment's `project.ron` names
       its start level; its launcher no longer names a level.
       `--project-settings levels` for screenshots.
-- [ ] **Part 2: input actions and their keys**, a section of Project Settings
+- [x] **Part 2: input actions and their keys**, a section of Project Settings
       (Unreal: Project Settings > Input and Enhanced Input's mapping assets).
       Decided (2026-12-15): the keys a game ships with are a file of the
       project (Unreal's `DefaultInput.ini` / Input Mapping Context assets) that
@@ -1284,13 +1284,17 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
         Space, V, Esc, the left button, E, F, Tab, F10, F11, 1 to 9) moved
         there from its classes, which now only read their actions by name
         (`RoomSwitch` turns its context, off at start, on itself).
-  - [ ] **2b: the Input section of the window:** contexts listed with their
+  - [x] **2b: the Input section of the window:** contexts listed with their
         priority and On at Start, each action with its keys under it (+ to add
         a key or an action, a bin to remove), a key box that waits for a key
         when clicked (any key, a mouse button; Esc cancels) with a dropdown of
         every key for the mouse's axes, the value as three numbers; editor
         shortcuts off while it waits; saved at each change;
-        `--project-settings input` for screenshots
+        `--project-settings input` for screenshots. Done: Priority greyed out
+        without On at Start (Unreal's), an action's last key removed leaves it
+        with None, an empty key binds nothing; text rows (Name, context and
+        action names) count on Enter or when left, Esc puts the old text back;
+        `--project-settings-listen Context/Action`
 - [ ] **Part 3: collision channels, rendering and sound groups:** collision
       channels and presets (a level object's Triggered By), Rendering (the
       render scale and screen defaults already in `project.ron`, colour levels,
@@ -1362,3 +1366,12 @@ a game needs them:
       of roadmap item 22 part 1)
 - [ ] Project Settings: a right-click menu on its rows (Copy, Paste, Reset to
       Default) as Properties' (left out of roadmap item 22 part 1)
+- [ ] Project Settings > Input: a search box in a key box's list of keys, and
+      over the actions (left out of roadmap item 22 part 2b)
+- [ ] Project Settings > Input: a key used twice in contexts that are on
+      together shown in a warning colour (left out of roadmap item 22 part 2b)
+- [ ] Project Settings > Input: Export... / Import... of the keys, and the
+      mouse wheel and gamepad as keys (left out of roadmap item 22 part 2b)
+- [ ] Project Settings > Input: a warning when an action is renamed to another
+      action's name (their keys merge) or to nothing (left out of roadmap item
+      22 part 2b)
