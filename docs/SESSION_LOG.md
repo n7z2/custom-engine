@@ -5,6 +5,57 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 106, Lighting Method: maps and tube lights per pixel (item 27 part 2)
+
+**Done** (engine only; no game-code function, nothing in the editor or the Apartment's level changed)
+- `NosMaterial::normal_map` and `metallic_roughness_map` (bindings 103 to
+  106), taken from a model's glTF material as it's converted. Read only per
+  pixel: the normal map with `NOS_NORMAL_MAP` (a `NosMaterialKey` switch, set
+  only with `PER_PIXEL`) through Bevy's mikktspace functions; roughness and
+  metalness are the material's times the map's green and blue (glTF's rule,
+  so Blender's `metallicFactor` 1.0 with an image in Metallic is metal only
+  where the image is white). A mesh with a normal map and no tangents gets
+  them as its material is converted (Bevy's glTF loader makes them too).
+  Linear textures (the maps) now get mipmaps of the numbers they hold; every
+  map is sharp up close, as base colour.
+- Tube lights per pixel: a row of real-time lights along the tube
+  (`tube_light_parts`: one every 0.25 m, at most 12, a short one stays one
+  light; `TubeLightPart` helpers, an `Effect` so Scene doesn't list them),
+  sharing its light equally, following it, off and hidden with it, gone with
+  it and when lit per vertex. Unreal's reference is a point light's Source
+  Length (one capsule light); Bevy has none. Per vertex tubes are as before.
+- None of the Apartment's models has maps. `test_level/tools/make_maps_test.py`
+  (run with Blender 5.0) makes `assets/maps_test/` and the level `MapsTest`
+  (not in git, drawn in the script, nothing downloaded): a brick panel (normal
+  + roughness maps), a metal plate and box (normal, roughness and Metallic
+  images: exported with no `metallicFactor`, glTF's 1.0, and no tangents),
+  a tube light and a lamp.
+- Tests: maps kept from glTF, tangents made, per-vertex shaders without
+  switches whatever the maps; mipmaps of a linear map; the tube's row (count,
+  places along its turned axis, light shared, off, hidden, shorter, gone,
+  nothing re-set when nothing changed, none per vertex).
+- Built and tested with the Windows `cargo.exe` (from WSL): see TESTS below.
+
+**Checked by eye** (`screenshots/`, not committed): `maps-per-pixel.png` (bumps
+on bricks and rivets, the plate shiny where it's bare metal and not on its
+painted stripe, sharp texels), `maps-per-vertex.png` (flat, as before);
+`tube-bedroom-per-pixel.png` (the purple neon now lights the wall along its
+length, but as 11 clearly separate bright spots above it: the tube is about
+0.2 m from the wall and its lights about 0.24 m apart; part 3 decides the
+fix),
+`tube-bedroom-per-vertex.png`. Per vertex is unchanged pixel for pixel: both
+per-vertex shots match ones taken with the last commit's engine
+(`head-*.png`, no differing pixel).
+
+**Unverified**: by hand; maps far away (mipmaps) and at a low render scale;
+a skinned model with a normal map; spot lights with a length per pixel (made,
+tested, not looked at); a second graphics card. Any linear texture a game
+loads (`is_srgb` false, e.g. a noise or lookup image for a screen shader) now
+gets mipmaps and smooth filtering far away too, not only maps (no Rust code in the repo asks for one today).
+
+**Next**: item 27 part 3 (the Apartment both ways, lights tuned, README
+pictures).
+
 ## 2026-12-16: Session 105, Lighting Method: the setting and per-pixel lighting (item 27 part 1)
 
 **Done** (engine + editor; nothing in the Apartment changed, no game-code function)

@@ -390,6 +390,20 @@ pub struct NosMaterial {
     pub roughness: f32,
     /// How much like metal it is when lit per pixel, 0 to 1: a model's own.
     pub metallic: f32,
+    /// Which way the surface faces at each texel, in the tangent space of the
+    /// mesh (glTF's `normalTexture`, Blender's Normal Map node): bumps and
+    /// grooves that catch the light. Read only when lit per pixel, on meshes
+    /// with tangents (made when a model has none, [`convert_gltf_materials`]).
+    #[texture(103)]
+    #[sampler(104)]
+    pub normal_map: Option<Handle<Image>>,
+    /// Roughness in green and metalness in blue at each texel, times
+    /// `roughness` and `metallic` (glTF's `metallicRoughnessTexture`: Blender
+    /// puts the images plugged into Roughness and Metallic together into it).
+    /// Read only when lit per pixel.
+    #[texture(105)]
+    #[sampler(106)]
+    pub metallic_roughness_map: Option<Handle<Image>>,
     /// Lit per pixel: set every frame by the engine from the Lighting Method in
     /// use ([`lighting::ActiveLightingMethod`]), not by hand.
     pub per_pixel: bool,
@@ -399,11 +413,12 @@ pub struct NosMaterial {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NosMaterialKey {
     per_pixel: bool,
+    normal_map: bool,
 }
 
 impl From<&NosMaterial> for NosMaterialKey {
     fn from(material: &NosMaterial) -> Self {
-        Self { per_pixel: material.per_pixel }
+        Self { per_pixel: material.per_pixel, normal_map: material.normal_map.is_some() }
     }
 }
 
@@ -421,6 +436,8 @@ impl Default for NosMaterial {
             // As Bevy's and Blender's own default.
             roughness: 0.5,
             metallic: 0.0,
+            normal_map: None,
+            metallic_roughness_map: None,
             per_pixel: false,
         }
     }
@@ -440,20 +457,31 @@ impl Material for NosMaterial {
     }
 
     /// Per-pixel lighting is its own shader (`PER_PIXEL`): only the Lighting
-    /// Method in use is compiled and run.
+    /// Method in use is compiled and run. A normal map is read only then
+    /// (`NOS_NORMAL_MAP`).
     fn specialize(
         _pipeline: &MaterialPipeline<Self>,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        if key.bind_group_data.per_pixel {
-            descriptor.vertex.shader_defs.push("PER_PIXEL".into());
+        for def in shader_defs(key.bind_group_data) {
+            descriptor.vertex.shader_defs.push(def.into());
             if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader_defs.push("PER_PIXEL".into());
+                fragment.shader_defs.push(def.into());
             }
         }
         Ok(())
+    }
+}
+
+/// The shader's switches for a material: per-vertex materials get none, so
+/// their shader is the PS2 one whatever maps they have.
+fn shader_defs(key: NosMaterialKey) -> Vec<&'static str> {
+    match (key.per_pixel, key.normal_map) {
+        (false, _) => vec![],
+        (true, false) => vec!["PER_PIXEL"],
+        (true, true) => vec!["PER_PIXEL", "NOS_NORMAL_MAP"],
     }
 }
 
@@ -607,11 +635,17 @@ fn sync_material_uniforms(
 #[derive(Component, Default, Clone, Copy)]
 pub struct KeepStandardMaterial;
 
+/// Models' `StandardMaterial`s (from glTF) as [`NosMaterial`]s: their texture,
+/// colour, glow, transparency, roughness and metalness, and their normal and
+/// roughness / metal maps for per-pixel lighting. A mesh with a normal map but
+/// no tangents gets them (Bevy's glTF loader makes them too; this covers
+/// meshes it couldn't).
+#[allow(clippy::type_complexity)]
 fn convert_gltf_materials(
     mut commands: Commands,
     settings: Res<NosRenderSettings>,
     query: Query<
-        (Entity, &MeshMaterial3d<StandardMaterial>),
+        (Entity, &MeshMaterial3d<StandardMaterial>, Option<&Mesh3d>),
         (
             Added<MeshMaterial3d<StandardMaterial>>,
             Without<KeepStandardMaterial>,
@@ -619,12 +653,13 @@ fn convert_gltf_materials(
     >,
     std_materials: Res<Assets<StandardMaterial>>,
     mut nos_materials: ResMut<Assets<NosMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<NosMaterial>>>,
 ) {
     if !settings.convert_gltf_materials {
         return;
     }
-    for (entity, std_handle) in &query {
+    for (entity, std_handle, mesh) in &query {
         let id = std_handle.0.id();
         let handle = if let Some(h) = cache.get(&id) {
             h.clone()
@@ -645,15 +680,35 @@ fn convert_gltf_materials(
                 alpha_mode: std.alpha_mode,
                 roughness: std.perceptual_roughness,
                 metallic: std.metallic,
+                normal_map: std.normal_map_texture.clone(),
+                metallic_roughness_map: std.metallic_roughness_texture.clone(),
                 ..default()
             });
             cache.insert(id, h.clone());
             h
         };
+        let normal_mapped = nos_materials.get(&handle).is_some_and(|m| m.normal_map.is_some());
+        if let Some(mesh) = mesh.filter(|_| normal_mapped) {
+            add_tangents(&mut meshes, &mesh.0);
+        }
         commands
             .entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()
             .insert(MeshMaterial3d(handle));
+    }
+}
+
+/// Gives a mesh tangents (the mikktspace way, as Blender's) if it has none,
+/// so a normal map can be read on it. Looked at first: `get_mut` alone marks
+/// the mesh changed, which uploads it again.
+fn add_tangents(meshes: &mut Assets<Mesh>, mesh: &Handle<Mesh>) {
+    if !meshes.get(mesh).is_some_and(|m| m.attribute(Mesh::ATTRIBUTE_TANGENT).is_none()) {
+        return;
+    }
+    if let Some(mesh) = meshes.get_mut(mesh) {
+        if let Err(error) = mesh.generate_tangents() {
+            warn!("A model's normal map isn't used: its mesh has no tangents and none could be made ({error})");
+        }
     }
 }
 
@@ -1032,6 +1087,59 @@ mod tests {
         app.world_mut().resource_mut::<ActiveLightingMethod>().0 = LightingMethod::PerVertex;
         app.update();
         assert!(!get(&app).per_pixel && get(&app).uniform.light_count == 1, "and back");
+    }
+
+    #[test]
+    fn models_maps_are_kept_and_read_only_per_pixel() {
+        use bevy::render::mesh::{Indices, PrimitiveTopology};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<NosMaterial>()
+            .insert_resource(NosRenderSettings::default())
+            .add_systems(Update, convert_gltf_materials);
+        let world = app.world_mut();
+        let mut images = world.resource_mut::<Assets<Image>>();
+        let (normal, rough_metal) = (images.add(Image::default()), images.add(Image::default()));
+        // As Blender exports a material with images plugged into Roughness and
+        // Metallic: factors of 1, the numbers in the map.
+        let std = StandardMaterial {
+            normal_map_texture: Some(normal.clone()),
+            metallic_roughness_texture: Some(rough_metal.clone()),
+            perceptual_roughness: 1.0,
+            metallic: 1.0,
+            ..default()
+        };
+        let std = world.resource_mut::<Assets<StandardMaterial>>().add(std);
+        // A square without tangents.
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 0.0, 1.0]; 4])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]])
+            .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
+        let model = world.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(std))).id();
+        app.update();
+
+        let world = app.world();
+        let handle = world.get::<MeshMaterial3d<NosMaterial>>(model).expect("converted").0.clone();
+        let material = world.resource::<Assets<NosMaterial>>().get(&handle).unwrap();
+        assert_eq!(material.normal_map.as_ref(), Some(&normal));
+        assert_eq!(material.metallic_roughness_map.as_ref(), Some(&rough_metal));
+        assert_eq!((material.roughness, material.metallic), (1.0, 1.0), "times the map's, in the shader");
+        let tangents = world.resource::<Assets<Mesh>>().get(&mesh).unwrap().attribute(Mesh::ATTRIBUTE_TANGENT);
+        assert!(tangents.is_some(), "made for its normal map");
+
+        // Per vertex the PS2 shader, maps or not; per pixel they're read.
+        let mut key = NosMaterialKey::from(material);
+        assert!(key.normal_map && !key.per_pixel);
+        assert!(shader_defs(key).is_empty());
+        key.per_pixel = true;
+        assert_eq!(shader_defs(key), ["PER_PIXEL", "NOS_NORMAL_MAP"]);
+        key.normal_map = false;
+        assert_eq!(shader_defs(key), ["PER_PIXEL"]);
     }
 
     #[test]

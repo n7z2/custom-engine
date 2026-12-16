@@ -7,4 +7,7 @@
 # Made by test_level/tools/make_texture_test.py
 /test_level/assets/texture_test
 /test_level/assets/levels/TextureTest.level.ron
+# Made by test_level/tools/make_maps_test.py
+/test_level/assets/maps_test
+/test_level/assets/levels/MapsTest.level.ron
 __pycache__/

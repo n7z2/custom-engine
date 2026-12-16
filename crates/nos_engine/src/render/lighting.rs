@@ -11,7 +11,9 @@
 //!   its ambient light become Bevy's own lights (`PointLight`, `SpotLight`,
 //!   `DirectionalLight`, `AmbientLight`), and [`NosMaterial`](super::NosMaterial)
 //!   lights each pixel with them (Bevy's physically based lighting), with the
-//!   same textures, their sharp filtering, fog and colour levels.
+//!   same textures, their sharp filtering, fog and colour levels, and a model's
+//!   normal and roughness / metal maps. A tube light is a row of lights along
+//!   its length ([`TubeLightPart`]).
 //!
 //! The method in use ([`ActiveLightingMethod`]) is the project's
 //! ([`ProjectRendering::lighting_method`](crate::project::ProjectRendering)),
@@ -28,7 +30,7 @@ use bevy::{prelude::*, render::camera::Exposure};
 use serde::{Deserialize, Serialize};
 
 use super::{LightHidden, NosEnvironment, NosPointLight, NosSpotLight};
-use crate::project::ProjectSettings;
+use crate::{project::ProjectSettings, shadows::Effect};
 
 /// How placed lights light surfaces (rule 6). Unreal: Project Settings >
 /// Rendering's lighting methods, overridden per level.
@@ -109,7 +111,11 @@ impl Plugin for LightingMethodPlugin {
             .register_type::<LightingMethod>()
             .add_systems(
                 Update,
-                (choose_lighting_method, light_per_pixel.run_if(per_pixel), end_per_pixel_lights.run_if(per_vertex))
+                (
+                    choose_lighting_method,
+                    (light_per_pixel, light_tubes_per_pixel).run_if(per_pixel),
+                    end_per_pixel_lights.run_if(per_vertex),
+                )
                     .chain(),
             );
     }
@@ -160,11 +166,33 @@ pub fn ambient_brightness(intensity: f32) -> f32 {
     intensity / (AMBIENT_SHARE * exposure())
 }
 
-/// Ours as Bevy's: a spot if it has an angle, else a point (a tube light, for
-/// now, as a light at its middle as big as half its length).
-fn real_time_light(light: &NosPointLight, hidden: bool) -> RealTimeLight {
-    let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) };
-    let radius = light.length / 2.0;
+/// How far apart the lights of a tube light are, about, when lit per pixel.
+pub const TUBE_LIGHT_SPACING: f32 = 0.25;
+/// The most lights a tube light is made of when lit per pixel.
+pub const MAX_TUBE_LIGHT_PARTS: usize = 12;
+
+/// How many real-time lights stand in for a tube light `length` metres long:
+/// one every [`TUBE_LIGHT_SPACING`] or so, at least one, at most
+/// [`MAX_TUBE_LIGHT_PARTS`]. Unreal lights a point light with a Source Length
+/// as one capsule-shaped light; Bevy has none, so a row of them.
+pub fn tube_light_parts(length: f32) -> usize {
+    let count = (length.max(0.0) / TUBE_LIGHT_SPACING).ceil();
+    (count as usize).clamp(1, MAX_TUBE_LIGHT_PARTS)
+}
+
+/// Where part `index` of `parts` sits along a tube `length` long, from its
+/// middle: in the middle of its share of the tube.
+pub fn tube_light_part_offset(length: f32, parts: usize, index: usize) -> f32 {
+    let share = length / parts.max(1) as f32;
+    -length / 2.0 + share * (index as f32 + 0.5)
+}
+
+/// Ours as Bevy's: a spot if it has an angle, else a point; `share` of its
+/// light (a part of a tube light), as big as that part's piece of the tube.
+fn real_time_light(light: &NosPointLight, hidden: bool, share: usize) -> RealTimeLight {
+    let share = share.max(1) as f32;
+    let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) / share };
+    let radius = light.length / share / 2.0;
     match light.angle {
         None => RealTimeLight::Point(PointLight { color: light.color, intensity, range: light.range, radius, ..default() }),
         Some(angle) => RealTimeLight::Spot(spot(light.color, intensity, light.range, angle)),
@@ -199,6 +227,17 @@ fn same_spot(a: &SpotLight, b: &SpotLight) -> bool {
 #[derive(Component)]
 pub struct PerPixelSun;
 
+/// One of the row of real-time lights a tube light ([`NosPointLight`] with a
+/// `length`) is made of while lit per pixel: it follows `light`, `index` from
+/// one end. Not an object of the level ([`Effect`]); gone with the light, or
+/// when lit per vertex.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[require(Effect)]
+pub struct TubeLightPart {
+    pub light: Entity,
+    pub index: usize,
+}
+
 /// Bevy's ambient light from before per-pixel lighting, put back after.
 #[derive(Resource, Default)]
 struct AmbientBefore(Option<AmbientLight>);
@@ -224,7 +263,17 @@ fn light_per_pixel(
     mut before: ResMut<AmbientBefore>,
 ) {
     for (entity, light, hidden, point, spot_now) in &lamps {
-        match real_time_light(light, hidden) {
+        if tube_light_parts(light.length) > 1 {
+            // A row of lights instead ([`light_tubes_per_pixel`]).
+            if point.is_some() {
+                commands.entity(entity).remove::<PointLight>();
+            }
+            if spot_now.is_some() {
+                commands.entity(entity).remove::<SpotLight>();
+            }
+            continue;
+        }
+        match real_time_light(light, hidden, 1) {
             RealTimeLight::Point(wanted) => {
                 if !point.is_some_and(|p| same_point(p, &wanted)) {
                     commands.entity(entity).insert(wanted);
@@ -285,20 +334,84 @@ fn light_per_pixel(
     }
 }
 
+/// Per-pixel lighting: a tube light as a row of lights along its length
+/// ([`tube_light_parts`]), sharing its light, each following it.
+#[allow(clippy::type_complexity)]
+fn light_tubes_per_pixel(
+    mut commands: Commands,
+    tubes: Query<(Entity, &NosPointLight, Has<LightHidden>, &GlobalTransform, &InheritedVisibility)>,
+    mut parts: Query<(
+        Entity,
+        &TubeLightPart,
+        Option<&mut PointLight>,
+        Option<&mut SpotLight>,
+        &mut Transform,
+        &mut Visibility,
+    )>,
+) {
+    let mut have: std::collections::HashMap<(Entity, usize), Entity> =
+        parts.iter().map(|(entity, part, ..)| ((part.light, part.index), entity)).collect();
+    for (light_entity, light, hidden, global, visible) in &tubes {
+        let count = tube_light_parts(light.length);
+        if count < 2 {
+            continue;
+        }
+        let (_, rotation, middle) = global.to_scale_rotation_translation();
+        let shown = if visible.get() { Visibility::Inherited } else { Visibility::Hidden };
+        for index in 0..count {
+            let offset = tube_light_part_offset(light.length, count, index);
+            let place = Transform { translation: middle + rotation * Vec3::X * offset, rotation, ..default() };
+            let wanted = real_time_light(light, hidden, count);
+            let Some(part_entity) = have.remove(&(light_entity, index)) else {
+                let part = TubeLightPart { light: light_entity, index };
+                let mut made = commands.spawn((Name::new("Tube light part (per-pixel lighting)"), part, place, shown));
+                match wanted {
+                    RealTimeLight::Point(point) => made.insert(point),
+                    RealTimeLight::Spot(spot) => made.insert(spot),
+                };
+                continue;
+            };
+            let Ok((_, _, point, spot_now, mut transform, mut visibility)) = parts.get_mut(part_entity) else { continue };
+            transform.set_if_neq(place);
+            visibility.set_if_neq(shown);
+            match wanted {
+                RealTimeLight::Point(wanted) => match point {
+                    Some(point) if same_point(&point, &wanted) => {}
+                    Some(mut point) => *point = wanted,
+                    None => {
+                        commands.entity(part_entity).remove::<SpotLight>().insert(wanted);
+                    }
+                },
+                RealTimeLight::Spot(wanted) => match spot_now {
+                    Some(spot_now) if same_spot(&spot_now, &wanted) => {}
+                    Some(mut spot_now) => *spot_now = wanted,
+                    None => {
+                        commands.entity(part_entity).remove::<PointLight>().insert(wanted);
+                    }
+                },
+            }
+        }
+    }
+    // Lights gone, shorter, or no longer tubes.
+    for entity in have.into_values() {
+        commands.entity(entity).despawn();
+    }
+}
+
 /// Per-vertex lighting: no real-time lights left, Bevy's ambient light as it
 /// was.
 #[allow(clippy::type_complexity)]
 fn end_per_pixel_lights(
     mut commands: Commands,
     lights: Query<Entity, (Or<(With<PointLight>, With<SpotLight>)>, Or<(With<NosPointLight>, With<NosSpotLight>)>)>,
-    suns: Query<Entity, With<PerPixelSun>>,
+    made: Query<Entity, Or<(With<PerPixelSun>, With<TubeLightPart>)>>,
     ambient: Option<ResMut<AmbientLight>>,
     mut before: ResMut<AmbientBefore>,
 ) {
     for entity in &lights {
         commands.entity(entity).remove::<(PointLight, SpotLight)>();
     }
-    for entity in &suns {
+    for entity in &made {
         commands.entity(entity).despawn();
     }
     if let (Some(mut ambient), Some(was)) = (ambient, before.0.take()) {
@@ -365,7 +478,7 @@ mod tests {
         let mut app = app(LightingMethod::PerPixel);
         let world = app.world_mut();
         let bulb = world.spawn(NosPointLight { intensity: 2.0, range: 6.0, ..default() }).id();
-        let tube = world.spawn(NosPointLight { length: 1.2, ..default() }).id();
+        let tube = world.spawn(NosPointLight { length: 0.2, ..default() }).id();
         let spot_lamp = world.spawn(NosPointLight { angle: Some(30.0), ..default() }).id();
         let off = world.spawn((NosPointLight::default(), LightHidden)).id();
         let torch = world.spawn(NosSpotLight::default()).id();
@@ -375,7 +488,7 @@ mod tests {
         assert_eq!(world.resource::<ActiveLightingMethod>().0, LightingMethod::PerPixel);
         let point = world.get::<PointLight>(bulb).expect("a placed light, lit in real time");
         assert_eq!((point.intensity, point.range), (lumens(2.0, 6.0), 6.0));
-        assert_eq!(world.get::<PointLight>(tube).unwrap().radius, 0.6, "a tube's middle, half its length big");
+        assert_eq!(world.get::<PointLight>(tube).unwrap().radius, 0.1, "a short tube: one light, half its length big");
         let spot_light = world.get::<SpotLight>(spot_lamp).expect("a placed spot light");
         assert!((spot_light.outer_angle - 30f32.to_radians()).abs() < 1e-5);
         assert!(world.get::<PointLight>(spot_lamp).is_none());
@@ -406,6 +519,76 @@ mod tests {
         assert_eq!(world.query::<&PerPixelSun>().iter(world).count(), 0);
         assert_eq!(world.resource::<AmbientLight>().brightness, AmbientLight::default().brightness);
         assert!(world.get::<NosPointLight>(bulb).is_some(), "our lights stay");
+    }
+
+    #[test]
+    fn a_tube_light_is_a_row_of_lights_sharing_its_light() {
+        assert_eq!(tube_light_parts(0.0), 1, "a bulb");
+        assert_eq!(tube_light_parts(0.2), 1, "too short to split");
+        assert_eq!(tube_light_parts(1.2), 5);
+        assert_eq!(tube_light_parts(2.6), 11, "the length of a bedroom wall's neon");
+        assert_eq!(tube_light_parts(20.0), MAX_TUBE_LIGHT_PARTS);
+        let offsets: Vec<f32> = (0..3).map(|i| tube_light_part_offset(1.2, 3, i)).collect();
+        assert!(offsets.iter().zip([-0.4, 0.0, 0.4]).all(|(a, b)| (a - b).abs() < 1e-6), "{offsets:?}");
+
+        let mut app = app(LightingMethod::PerPixel);
+        let turned = Transform::from_xyz(1.0, 2.0, 3.0).with_rotation(Quat::from_rotation_y(PI / 2.0));
+        let shown = (GlobalTransform::from(turned), InheritedVisibility::VISIBLE);
+        let light = NosPointLight { intensity: 3.0, range: 4.2, length: 2.6, ..default() };
+        let tube = app.world_mut().spawn((light, turned, shown)).id();
+        app.update();
+
+        let parts = |app: &mut App| {
+            let world = app.world_mut();
+            let mut parts: Vec<_> = world
+                .query::<(&TubeLightPart, &PointLight, &Transform, &Visibility)>()
+                .iter(world)
+                .map(|(part, point, place, shown)| (*part, point.clone(), *place, *shown))
+                .collect();
+            parts.sort_by_key(|(part, ..)| part.index);
+            parts
+        };
+        let row = parts(&mut app);
+        assert!(app.world().get::<PointLight>(tube).is_none(), "not one light at its middle");
+        assert_eq!(row.len(), 11);
+        assert!(row.iter().all(|(part, ..)| part.light == tube));
+        let total: f32 = row.iter().map(|(_, point, ..)| point.intensity).sum();
+        assert!((total - lumens(3.0, 4.2)).abs() < 1e-2, "the same light in all, split: {total}");
+        assert!(row.iter().all(|(_, point, ..)| point.range == 4.2 && (point.radius - 2.6 / 22.0).abs() < 1e-6));
+        // Along the light's own X axis, turned with it: the world's -Z here.
+        let ends = (row[0].2.translation, row[10].2.translation);
+        let half = tube_light_part_offset(2.6, 11, 10);
+        assert!(ends.0.abs_diff_eq(Vec3::new(1.0, 2.0, 3.0 + half), 1e-4), "{ends:?}");
+        assert!(ends.1.abs_diff_eq(Vec3::new(1.0, 2.0, 3.0 - half), 1e-4), "{ends:?}");
+        assert!(row.iter().all(|(.., shown)| *shown == Visibility::Inherited));
+
+        // Switched off by game code, hidden, then shorter: the row follows.
+        app.world_mut().entity_mut(tube).insert(LightHidden);
+        app.update();
+        assert!(parts(&mut app).iter().all(|(_, point, ..)| point.intensity == 0.0));
+        app.world_mut().entity_mut(tube).remove::<LightHidden>().insert(InheritedVisibility::HIDDEN);
+        app.update();
+        assert!(parts(&mut app).iter().all(|(.., shown)| *shown == Visibility::Hidden));
+        app.world_mut().get_mut::<NosPointLight>(tube).unwrap().length = 1.2;
+        app.update();
+        assert_eq!(parts(&mut app).len(), 5);
+
+        // Nothing changes when nothing did.
+        let first = app.world_mut().query_filtered::<Entity, With<TubeLightPart>>().iter(app.world()).next().unwrap();
+        let changed = app.world().entity(first).get_ref::<PointLight>().unwrap().last_changed();
+        app.update();
+        assert_eq!(app.world().entity(first).get_ref::<PointLight>().unwrap().last_changed(), changed);
+
+        // Gone with the light; none per vertex.
+        app.world_mut().despawn(tube);
+        app.update();
+        assert!(parts(&mut app).is_empty());
+        let tube = app.world_mut().spawn((NosPointLight { length: 2.6, ..default() }, turned, shown)).id();
+        app.update();
+        assert_eq!(parts(&mut app).len(), 11);
+        app.world_mut().resource_mut::<NosEnvironment>().lighting_method = Some(LightingMethod::PerVertex);
+        app.update();
+        assert!(parts(&mut app).is_empty() && app.world().get::<PointLight>(tube).is_none());
     }
 
     #[test]

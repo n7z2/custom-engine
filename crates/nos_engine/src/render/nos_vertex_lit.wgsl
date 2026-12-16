@@ -10,7 +10,9 @@
 // * With PER_PIXEL (the Lighting Method set to per-pixel), surfaces are lit at
 //   each pixel by Bevy's real-time lights instead, with Bevy's physically
 //   based lighting; baked light and the per-vertex lights aren't used. Fog is
-//   worked out per pixel too; textures, colour levels and dither stay.
+//   worked out per pixel too; textures, colour levels and dither stay. A
+//   model's normal map (NOS_NORMAL_MAP) and roughness / metal map are read
+//   only then.
 
 #import bevy_pbr::{
     mesh_functions,
@@ -105,6 +107,15 @@ struct NosMaterial {
 @group(2) @binding(100) var<uniform> material: NosMaterial;
 @group(2) @binding(101) var base_texture: texture_2d<f32>;
 @group(2) @binding(102) var base_sampler: sampler;
+#ifdef PER_PIXEL
+// glTF's: which way the surface faces, in the mesh's tangent space.
+@group(2) @binding(103) var normal_texture: texture_2d<f32>;
+@group(2) @binding(104) var normal_sampler: sampler;
+// glTF's: roughness in green, metalness in blue, times the material's own
+// (white when there's none, so the material's own).
+@group(2) @binding(105) var metallic_roughness_texture: texture_2d<f32>;
+@group(2) @binding(106) var metallic_roughness_sampler: sampler;
+#endif
 
 struct NosVertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -116,6 +127,11 @@ struct NosVertexOutput {
 #ifdef PER_PIXEL
     // The vertex colour when it tints the surface (not when it's baked light).
     @location(5) tint: vec3<f32>,
+#ifdef NOS_NORMAL_MAP
+#ifdef VERTEX_TANGENTS
+    @location(6) tangent: vec4<f32>,
+#endif
+#endif
 #endif
 };
 
@@ -256,6 +272,11 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
         out.tint = vcol.rgb;
     }
 #endif
+#ifdef NOS_NORMAL_MAP
+#ifdef VERTEX_TANGENTS
+    out.tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
+#endif
+#endif
 #endif
 
     // Per-vertex linear fog.
@@ -305,13 +326,25 @@ fn spot_light(in: NosVertexOutput) -> vec3<f32> {
 fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     var pbr = pbr_types::pbr_input_new();
     pbr.material.base_color = vec4<f32>(surface, 1.0);
-    pbr.material.perceptual_roughness = material.surface.x;
-    pbr.material.metallic = material.surface.y;
+    // glTF: the material's own times its map's (Blender writes a factor of 1
+    // when a map is plugged in).
+    let rough_metal = textureSample(metallic_roughness_texture, metallic_roughness_sampler, in.uv);
+    pbr.material.perceptual_roughness = material.surface.x * rough_metal.g;
+    pbr.material.metallic = material.surface.y * rough_metal.b;
     pbr.frag_coord = in.clip_position;
     pbr.world_position = vec4<f32>(in.world_position, 1.0);
     let n = normalize(in.normal);
     pbr.world_normal = n;
     pbr.N = n;
+#ifdef NOS_NORMAL_MAP
+#ifdef VERTEX_TANGENTS
+    // As Bevy's own: the mikktspace way, the exact inverse of how Blender bakes
+    // them, so the normal isn't normalised again before.
+    let tbn = pbr_functions::calculate_tbn_mikktspace(in.normal, in.tangent);
+    let facing = textureSample(normal_texture, normal_sampler, in.uv).rgb;
+    pbr.N = pbr_functions::apply_normal_mapping(0u, tbn, false, true, facing);
+#endif
+#endif
     pbr.is_orthographic = view.clip_from_view[3].w == 1.0;
     pbr.V = pbr_functions::calculate_view(pbr.world_position, pbr.is_orthographic);
     return pbr_functions::apply_pbr_lighting(pbr).rgb;

@@ -42,11 +42,14 @@ pub(super) fn prepare_textures(
     }
 }
 
-/// Appends copies of half the size, down to 1x1.
+/// Appends copies of half the size, down to 1x1. Colour textures (sRGB) are
+/// averaged as light; data such as normal and roughness / metal maps
+/// (linear) as the numbers they hold.
 fn add_mipmaps(image: &mut Image) -> bool {
     let descriptor = &mut image.texture_descriptor;
     let (mut width, mut height) = (descriptor.size.width as usize, descriptor.size.height as usize);
-    let supported = descriptor.format == TextureFormat::Rgba8UnormSrgb
+    let srgb = descriptor.format == TextureFormat::Rgba8UnormSrgb;
+    let supported = (srgb || descriptor.format == TextureFormat::Rgba8Unorm)
         && descriptor.dimension == TextureDimension::D2
         && descriptor.size.depth_or_array_layers == 1
         && descriptor.mip_level_count == 1;
@@ -56,9 +59,10 @@ fn add_mipmaps(image: &mut Image) -> bool {
     };
 
     // Average light, not sRGB values, or fine patterns get darker far away.
-    let to_linear: Vec<f32> = (0..256).map(|v| (v as f32 / 255.0).powf(2.2)).collect();
+    let gamma = if srgb { 2.2 } else { 1.0 };
+    let to_linear: Vec<f32> = (0..256).map(|v| (v as f32 / 255.0).powf(gamma)).collect();
     let to_srgb: Vec<u8> = (0..=4095)
-        .map(|v| ((v as f32 / 4095.0).powf(1.0 / 2.2) * 255.0).round() as u8)
+        .map(|v| ((v as f32 / 4095.0).powf(1.0 / gamma) * 255.0).round() as u8)
         .collect();
     let mut from = 0;
     while width > 1 || height > 1 {
@@ -115,5 +119,19 @@ mod tests {
         // Half the light is 186 in sRGB, not 127.
         assert!((185..=187).contains(&data[18 * 4]), "{}", data[18 * 4]);
         assert_eq!(data[18 * 4 + 3], 255);
+    }
+
+    #[test]
+    fn maps_get_mipmaps_of_the_numbers_they_hold() {
+        // A normal map's flat blue beside a tilted one: half way is half way.
+        let pixels = [[128u8, 128, 255, 255], [255, 128, 128, 255]].repeat(2).concat();
+        let size = Extent3d { width: 2, height: 2, depth_or_array_layers: 1 };
+        let mut image =
+            Image::new(size, TextureDimension::D2, pixels, TextureFormat::Rgba8Unorm, RenderAssetUsages::default());
+        assert!(add_mipmaps(&mut image));
+        let data = image.data.as_ref().unwrap();
+        let small = &data[4 * 4..];
+        assert!((191..=192).contains(&small[0]) && (191..=192).contains(&small[2]), "{small:?}");
+        assert!((127..=128).contains(&small[1]), "{small:?}");
     }
 }

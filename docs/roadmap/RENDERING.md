@@ -137,12 +137,17 @@ foliage) is left for later.
         and Light Count work per pixel. Only the chosen method runs: no bake
         (it waits), no per-vertex lights or moving-object light per pixel; no
         real-time lights per vertex. No game-code function yet
-      - [ ] Part 2, surfaces and tubes per pixel: normal, roughness and metal
-        maps from Blender used when given (tangents); tube lights as a row of
-        real-time lights, not one at the middle. Watch out: Blender writes
-        `metallicFactor` 1.0 when a map is plugged into Metallic (and glTF's
-        default is 1.0), so such a model is bare black metal until maps are read
-        (none of the Apartment's .glb files do this today)
+      - [x] Part 2, surfaces and tubes per pixel: a model's normal map and
+        roughness / metal map (glTF's, from Blender) on `NosMaterial`, read only
+        per pixel (`NOS_NORMAL_MAP`), sharp and mipmapped as base colour;
+        roughness and metalness are the material's times the map's (glTF's
+        rule, so Blender's `metallicFactor` 1.0 with a Metallic image is metal
+        only where the image is); tangents made when a mesh has none. Tube
+        lights per pixel as a row of real-time lights along them (one every
+        0.25 m, at most 12, sharing the light; Unreal: a point light's Source
+        Length). None of the Apartment's models has maps: checked on
+        `test_level/tools/make_maps_test.py`'s level (made in Blender, not in
+        git)
       - [ ] Part 3, the Apartment checked both ways (lights tuned where per
         pixel is far off), and the README's **Per-vertex vs per-pixel**
         section: the living room, kitchen, bedroom and neon sign from the same
@@ -151,10 +156,22 @@ foliage) is left for later.
         flashlight on per pixel; the sofa much darker per pixel (no bounced or
         ambient fill; `AMBIENT_SHARE` 0.5 is a guess); Baked Lighting and Vertex
         Colors view modes labelled as per-vertex data when lit per pixel; the
-        vertex stage skipping ambient + sun per pixel (`#ifdef PER_PIXEL`)
+        vertex stage skipping ambient + sun per pixel (`#ifdef PER_PIXEL`).
+        From part 2's review: one of the Apartment's models gets normal /
+        roughness / metal maps from Blender, so maps are used and compared in
+        the Apartment (rules 4, 6); the bedroom neon's row of lights (11 separate
+        bright spots on the wall 0.2 m behind it, about 0.24 m apart) judged and
+        tuned before the README pictures: closer spacing (about 0.15 m, about
+        18 lights), a spacing set per light, or our own segment light in
+        `NosMaterial` (the closest point on the line, like Unreal's Source
+        Length; it would miss Bevy's shadows in item 28)
 - [ ] **Shadows, sun and sky** (item 28): real-time shadows from the sun, lamps and
       flashlight with quality settings; a sun light and sky with time of day set
-      from code; the per-vertex method keeps its baked shadows
+      from code; the per-vertex method keeps its baked shadows. Decide which
+      parts of a tube light cast shadows per pixel (one or none: a cube shadow
+      map for each of its up to 12 lights won't do), and whether tube lights
+      get a cap across tubes (none today: four long tubes are about 48 lights
+      per pixel)
 - [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
       occlusion and tone mapping, set in post-process volumes and Level Settings,
       each with an on / off and quality setting for players
