@@ -28,6 +28,89 @@ pub struct ProjectSettings {
     pub rendering: ProjectRendering,
     pub screen: ProjectScreen,
     pub collision: ProjectCollision,
+    pub sound: ProjectSound,
+}
+
+/// Project Settings > Sound: the game's sound groups, each with its own
+/// volume, which a sound names in its Group (`SoundSource::group`), and the
+/// group of a sound that names none. Unreal: Sound Class assets (Volume,
+/// Reverb, Apply Ambient Volumes) and Project Settings > Audio's Default Sound
+/// Class. A game without groups plays every sound as it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectSound {
+    /// The group of a sound whose Group is empty (Unreal: Default Sound Class).
+    pub default_group: String,
+    pub groups: Vec<ProjectSoundGroup>,
+}
+
+/// A sound group of [`ProjectSound`] (Unreal: `USoundClass`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectSoundGroup {
+    /// What sounds and game code call it ("Ambience").
+    pub name: String,
+    /// Its sounds' volume, 0 to 1, before what's set while playing
+    /// ([`SoundVolumes`](crate::sound::SoundVolumes)). Unreal: the Sound
+    /// Class's Volume.
+    pub volume: f32,
+    /// Its sounds echo in a sound zone's room (off for music and the
+    /// interface). Unreal: the Sound Class's Reverb.
+    pub reverb: bool,
+    /// Its sounds that play everywhere (wind, rain) are outside: a sound
+    /// zone's Outside quiets them while the player is in it. Sounds placed
+    /// in the level follow where they are anyway. Unreal: Apply Ambient
+    /// Volumes.
+    pub outdoors: bool,
+}
+
+impl Default for ProjectSoundGroup {
+    fn default() -> Self {
+        Self { name: String::new(), volume: 1.0, reverb: true, outdoors: false }
+    }
+}
+
+impl ProjectSound {
+    /// The name of the group a sound naming `name` plays in: `name` (spaces
+    /// around it left out), or the default group when it's empty.
+    pub fn group_name<'a>(&'a self, name: &'a str) -> &'a str {
+        match name.trim() {
+            "" => self.default_group.trim(),
+            name => name,
+        }
+    }
+
+    /// The group called `name` (empty: the default group), if the game lists
+    /// one. Unreal: a sound's `GetSoundClass`, else the Default Sound Class.
+    pub fn find_group(&self, name: &str) -> Option<&ProjectSoundGroup> {
+        let name = self.group_name(name);
+        self.groups.iter().find(|g| g.name.trim() == name)
+    }
+
+    /// The settings a sound naming `name` plays with: its group's, or for a
+    /// group the game doesn't list, full volume with reverb (as a sound in no
+    /// group, its name kept).
+    pub fn group(&self, name: &str) -> ProjectSoundGroup {
+        let found = self.find_group(name).cloned();
+        found.unwrap_or_else(|| ProjectSoundGroup { name: self.group_name(name).to_owned(), ..default() })
+    }
+
+    /// Every group's name, in order, each once (a nameless one left out).
+    pub fn group_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for group in &self.groups {
+            let name = group.name.trim();
+            if !name.is_empty() && !names.iter().any(|n| n == name) {
+                names.push(name.to_owned());
+            }
+        }
+        names
+    }
+}
+
+/// A group's volume kept between 0 and 1; nonsense becomes 1.
+pub fn clamp_group_volume(volume: f32) -> f32 {
+    if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 }
 }
 
 /// Project Settings > Collision: the game's own trigger filters, which a
@@ -296,6 +379,9 @@ impl ProjectSettings {
         let rendering = &mut settings.rendering;
         rendering.render_scale = clamp_render_scale(rendering.render_scale);
         rendering.new_level_color_levels = clamp_color_levels(rendering.new_level_color_levels);
+        for group in &mut settings.sound.groups {
+            group.volume = clamp_group_volume(group.volume);
+        }
         Ok(settings)
     }
 
@@ -439,6 +525,10 @@ mod tests {
             collision: ProjectCollision {
                 trigger_filters: vec![TriggerFilter { name: "Props".into(), characters: false, ..default() }],
             },
+            sound: ProjectSound {
+                default_group: "Effects".into(),
+                groups: vec![ProjectSoundGroup { name: "Music".into(), volume: 0.5, reverb: false, outdoors: false }],
+            },
         };
         let text = settings.to_ron();
         assert!(text.starts_with("// "), "says what the file is");
@@ -471,6 +561,24 @@ mod tests {
         assert_eq!(collision.trigger_filter("Ghosts"), None);
         assert_eq!(collision.trigger_filter_names(), ["Anything", "Only Characters", "Pushable"]);
         assert_eq!(ProjectSettings::from_ron(&project.to_ron()).unwrap(), project, "saved and read back");
+    }
+
+    #[test]
+    fn sound_groups_are_found_by_name() {
+        let text = "(sound: (default_group: \"Effects\", groups: [(name: \"Effects\"), (name: \"Wind\", volume: 3.0, outdoors: true), (name: \"Music\", reverb: false)]))";
+        let sound = ProjectSettings::from_ron(text).unwrap().sound;
+        let wind = sound.group(" Wind ");
+        assert_eq!((wind.volume, wind.reverb, wind.outdoors), (1.0, true, true), "kept at most 1, reverb on by default");
+        assert!(!sound.group("Music").reverb);
+        assert_eq!(sound.group("").name, "Effects", "empty is the default group");
+        assert_eq!(sound.find_group(""), sound.groups.first());
+        assert_eq!(sound.find_group("Voices"), None);
+        let unlisted = sound.group("Voices");
+        assert_eq!((unlisted.name.as_str(), unlisted.volume, unlisted.reverb, unlisted.outdoors), ("Voices", 1.0, true, false));
+        assert_eq!(sound.group_names(), ["Effects", "Wind", "Music"]);
+        assert_eq!(ProjectSound::default().group("").name, "", "no groups: none");
+        assert_eq!(clamp_group_volume(f32::NAN), 1.0);
+        assert_eq!(clamp_group_volume(-1.0), 0.0);
     }
 
     #[test]

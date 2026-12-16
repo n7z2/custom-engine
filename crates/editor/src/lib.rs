@@ -35,6 +35,7 @@ mod project_collision;
 mod project_input;
 mod project_rendering;
 mod project_settings;
+mod project_sound;
 mod property_menu;
 mod references;
 mod screenshot;

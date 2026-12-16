@@ -5,6 +5,64 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-15: Session 95, Project Settings > Sound and the search box (item 22 part 3c)
+
+**Done** (engine, editor, Apartment)
+- What the engine had: a fixed `SoundBus` enum (Effects, Ambience, Music,
+  Voice, Interface) with behaviour tied to the names (no reverb for Music
+  and Interface; Ambience playing everywhere quieted indoors), a sound's
+  `bus` chosen from it, and Tools > Sound Volumes' sliders (`SoundVolumes`,
+  editor only). Game code had no volume functions.
+- Engine: the groups are the game's, in `project.ron`'s `sound` (Unreal's
+  Sound Classes and Default Sound Class): `ProjectSound` (`default_group`,
+  `groups`; `group`, `find_group`, `group_names`), `ProjectSoundGroup`
+  (`name`, `volume`, `reverb`, `outdoors`: Unreal's Volume, Reverb, Apply
+  Ambient Volumes). `SoundSource::bus` became `group` (a name; empty: the
+  default group; a level's `bus: Ambience` still read). The mixer makes a
+  track per group as a sound first plays in it, at the group's volume times
+  `SoundVolumes` (now `master` and a volume per group's name); a group the
+  game doesn't list plays at full volume with reverb (said once in the log).
+  `SoundBus` is gone and `SoundVolumes` left the prelude (C++ has no volume
+  functions yet).
+- Editor (`project_sound.rs`, new): Project Settings > **Sound**: Groups >
+  Default Group (dropdown, None or a group); Sound Groups: Add Group, each
+  with Name (empty or taken names refused with the warning line, the default
+  following a rename), a bin, Volume (%), Reverb, Outdoors. Properties >
+  Sound > Group is a dropdown with Default (its group named) first, then the
+  groups (radio; a missing one in the warning colour); `--properties-picker
+  group`. Tools > Sound Volumes: Everything and a slider per group. A
+  **search box** over the sections' list keeps the sections whose title,
+  description or rows have every word typed (any case); the page shows the
+  chosen one if found, else the first; `--project-settings-search`.
+  own_names bans "Sound Class" and "Sound Mix".
+- Apartment: `project.ron` lists Effects (default), Ambience (outdoors),
+  Music and Interface (no reverb), Voice: as the engine behaved before. A test
+  checks every sound in its level and prefabs plays in one of them.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 239 + 2
+  (own_look) + 6 (own_names), ps2_engine 216, manual 14, test_level classes
+  60, ps2_derive 2, ps2_header_tool 6, all passing.
+
+**Checked by eye** (final build, `screenshots/item22p3c-*.png`): the Sound
+page (Default Group Effects with its reset arrow, Effects marked "default",
+Name, Volume 100%, Reverb, Outdoors, bins); the search box with "reverb"
+typed while Rendering was chosen (only Sound left in the list, its page
+shown); Properties of "Sound: Rain" with Group's list open (Default (Effects),
+the five groups, Ambience chosen: its old `bus: Ambience` read); Tools > Sound
+Volumes with Everything and a slider per group. `project.ron` and the level
+unchanged by the runs.
+
+**Unverified**: hearing it (no sound checked by ear: group volumes, reverb
+off, outdoors quieting are covered by the mixer tests with a recording
+backend); by hand: adding, renaming, removing a group and the file changing,
+typing in the search box and clicking a found section, a slider in Tools >
+Sound Volumes while a sound plays, choosing a group in Properties.
+
+**Next**: item 22 part 4, Preferences. Later (SOUND.md 1): game code setting a
+group's volume (an options menu's sliders), in Rust and C++.
+
+---
+
 ## 2026-12-15: Session 94, Project Settings > Collision (item 22 part 3b)
 
 **Done** (engine, editor, Apartment)

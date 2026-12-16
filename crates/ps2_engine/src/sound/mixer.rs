@@ -1,6 +1,7 @@
 //! Plays [`Voice`]s on the sound card, with the `kira` library.
 //!
-//! Master > one track per [`SoundBus`] > one track per voice, with a filter.
+//! Master > one track per sound group (Project Settings > Sound), made when a
+//! sound first plays in it > one track per voice, with a filter.
 
 use std::collections::HashMap;
 
@@ -16,7 +17,8 @@ use kira::{
     AudioManager, AudioManagerSettings, Decibels, DefaultBackend, Mix, Tween,
 };
 
-use super::{zone::Acoustics, update_voices, SoundBus, SoundFile, SoundVolumes, Voice};
+use super::{zone::Acoustics, update_voices, SoundFile, SoundVolumes, Voice};
+use crate::project::{ProjectSettings, ProjectSound};
 
 /// More than this at once can't be told apart.
 const MAX_AUDIBLE: usize = 32;
@@ -38,9 +40,11 @@ impl Plugin for MixerPlugin {
 
 pub(super) struct Mixer<B: Backend> {
     pub manager: AudioManager<B>,
-    buses: Vec<TrackHandle>,
+    /// By the group's name ("" for sounds in none).
+    groups: HashMap<String, TrackHandle>,
     playing: HashMap<Entity, Playing>,
-    volumes: Option<SoundVolumes>,
+    /// What the volumes were last set from.
+    volumes: Option<(SoundVolumes, ProjectSound)>,
     /// Only the echo of what's sent to it.
     echo: SendTrackHandle,
     room: ReverbHandle,
@@ -55,6 +59,8 @@ struct Playing {
     track: TrackHandle,
     /// Last sent to the echo.
     reverb: f32,
+    /// The group whose track it's on.
+    group: String,
 }
 
 impl<B: Backend> Mixer<B> {
@@ -63,16 +69,11 @@ impl<B: Backend> Mixer<B> {
         B::Error: std::fmt::Debug,
     {
         let mut manager = AudioManager::new(settings).map_err(|e| format!("{e:?}"))?;
-        let mut buses = Vec::new();
-        for _ in SoundBus::ALL {
-            let track = manager.add_sub_track(TrackBuilder::new()).map_err(|e| e.to_string())?;
-            buses.push(track);
-        }
         let mut echo = SendTrackBuilder::new();
         let room = echo.add_effect(ReverbBuilder::new().mix(Mix::WET));
         let echo = manager.add_send_track(echo).map_err(|e| e.to_string())?;
         let (playing, acoustics) = (default(), default());
-        Ok(Self { manager, buses, playing, volumes: None, echo, room, acoustics })
+        Ok(Self { manager, groups: HashMap::new(), playing, volumes: None, echo, room, acoustics })
     }
 }
 
@@ -82,6 +83,11 @@ fn decibels(gain: f32) -> Decibels {
     } else {
         Decibels(20.0 * gain.log10())
     }
+}
+
+/// A group's volume: its own in the project, times what's set while playing.
+fn group_volume(project: &ProjectSound, volumes: &SoundVolumes, name: &str) -> f32 {
+    project.group(name).volume * volumes.group(name)
 }
 
 /// Long enough to hide the steps between frames.
@@ -95,14 +101,17 @@ pub(super) fn mix<B: Backend>(
     voices: Query<(Entity, &Voice)>,
     files: Res<Assets<SoundFile>>,
     acoustics: Res<Acoustics>,
+    project: Option<Res<ProjectSettings>>,
 ) {
     let mixer = &mut *mixer;
-    if mixer.volumes.as_ref() != Some(&*volumes) {
+    let project = project.map(|p| p.sound.clone()).unwrap_or_default();
+    let volumes = &*volumes;
+    if mixer.volumes.as_ref().is_none_or(|(v, p)| v != volumes || *p != project) {
         mixer.manager.main_track().set_volume(decibels(volumes.master), smooth());
-        for (track, volume) in mixer.buses.iter_mut().zip(volumes.buses) {
-            track.set_volume(decibels(volume), smooth());
+        for (name, track) in &mut mixer.groups {
+            track.set_volume(decibels(group_volume(&project, volumes, name)), smooth());
         }
-        mixer.volumes = Some(volumes.clone());
+        mixer.volumes = Some((volumes.clone(), project.clone()));
     }
 
     if mixer.acoustics != *acoustics {
@@ -132,10 +141,14 @@ pub(super) fn mix<B: Backend>(
 
     for (entity, voice, SoundFile(data)) in audible {
         let heard = voice.heard;
-        let reverb = match voice.sound.bus {
-            SoundBus::Effects | SoundBus::Ambience | SoundBus::Voice => acoustics.reverb,
-            SoundBus::Music | SoundBus::Interface => 0.0,
-        };
+        let group = project.group(&voice.sound.group);
+        let reverb = if group.reverb { acoustics.reverb } else { 0.0 };
+        // Moved to another group: on again, in that one's track.
+        if mixer.playing.get(&entity).is_some_and(|p| p.group != group.name) {
+            if let Some(mut moved) = mixer.playing.remove(&entity) {
+                moved.sound.stop(smooth());
+            }
+        }
         if let Some(playing) = mixer.playing.get_mut(&entity) {
             playing.sound.set_volume(decibels(heard.gain), smooth());
             playing.sound.set_panning(heard.pan, smooth());
@@ -151,10 +164,23 @@ pub(super) fn mix<B: Backend>(
         // New, or it came back within earshot: then not from the beginning.
         let mut builder = TrackBuilder::new().persist_until_sounds_finish(true).with_send(&mixer.echo, decibels(reverb));
         let filter = builder.add_effect(FilterBuilder::new().cutoff(f64::from(heard.cutoff)));
-        let bus = SoundBus::ALL.iter().position(|b| *b == voice.sound.bus).unwrap_or(0);
-        let Ok(mut track) = mixer.buses[bus].add_sub_track(builder) else {
+        let group_track = match mixer.groups.entry(group.name.clone()) {
+            std::collections::hash_map::Entry::Occupied(track) => track.into_mut(),
+            std::collections::hash_map::Entry::Vacant(new) => {
+                let volume = decibels(group_volume(&project, volumes, &group.name));
+                let Ok(track) = mixer.manager.add_sub_track(TrackBuilder::new().volume(volume)) else {
+                    continue;
+                };
+                if !group.name.is_empty() && !project.groups.is_empty() && project.find_group(&group.name).is_none() {
+                    warn!("No sound group called \"{}\" in Project Settings > Sound: played at full volume", group.name);
+                }
+                new.insert(track)
+            }
+        };
+        let Ok(mut track) = group_track.add_sub_track(builder) else {
             continue;
         };
+        // Not from the beginning if it came back (or changed group) after a while.
         let mut data = data
             .volume(decibels(heard.gain))
             .panning(heard.pan)
@@ -168,7 +194,7 @@ pub(super) fn mix<B: Backend>(
         if let Ok(sound) = track.play(data) {
             mixer.playing.insert(
                 entity,
-                Playing { round: voice.round, sound, filter, track, reverb },
+                Playing { round: voice.round, sound, filter, track, reverb, group: group.name },
             );
         }
     }

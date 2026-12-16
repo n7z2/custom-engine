@@ -53,7 +53,8 @@
 //!   start from the default layout and don't save it (`layout`).
 //!   `--project-settings levels` (or `description`, `input`) opens Edit > Project
 //!   Settings at that section; `--project-settings-listen Player/Jump` has the
-//!   first key box of that context's action wait for a key, as a click would.
+//!   first key box of that context's action wait for a key, as a click would;
+//!   `--project-settings-search vsync` types that in its search box.
 //! * **Viewport:** `--preview-game` turns on Preview Game Resolution and
 //!   `--render-scale 50` Options > Render Scale > Custom, for this run only;
 //!   `--viewport-menu options` (or `render-scale`, with its submenu) shows the
@@ -249,6 +250,7 @@ struct AutoScreenshot {
     project_settings: Option<String>,
     project_settings_listen: Option<String>,
     project_settings_row: Option<String>,
+    project_settings_search: Option<String>,
     hover: Option<Vec2>,
 }
 
@@ -288,6 +290,7 @@ impl AutoScreenshot {
             project_settings: value_after("--project-settings"),
             project_settings_listen: value_after("--project-settings-listen"),
             project_settings_row: value_after("--project-settings-row"),
+            project_settings_search: value_after("--project-settings-search"),
             hover: value_after("--hover").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -423,6 +426,9 @@ fn auto_screenshot(
         }
         if let (Some(row), Some(ctx)) = (&auto.project_settings_row, contexts.try_ctx_mut()) {
             crate::project_settings::ask_for_row(ctx, row);
+        }
+        if let (Some(text), Some(ctx)) = (&auto.project_settings_search, contexts.try_ctx_mut()) {
+            crate::project_settings::search_for(ctx, text);
         }
         let browsing = auto.folder.is_some() || auto.asset_menu.is_some() || auto.delete_asset.is_some();
         if auto.asset_tray || browsing {

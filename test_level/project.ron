@@ -172,4 +172,39 @@
             ),
         ],
     ),
+    sound: (
+        default_group: "Effects",
+        groups: [
+            (
+                name: "Effects",
+                volume: 1.0,
+                reverb: true,
+                outdoors: false,
+            ),
+            (
+                name: "Ambience",
+                volume: 1.0,
+                reverb: true,
+                outdoors: true,
+            ),
+            (
+                name: "Music",
+                volume: 1.0,
+                reverb: false,
+                outdoors: false,
+            ),
+            (
+                name: "Voice",
+                volume: 1.0,
+                reverb: true,
+                outdoors: false,
+            ),
+            (
+                name: "Interface",
+                volume: 1.0,
+                reverb: false,
+                outdoors: false,
+            ),
+        ],
+    ),
 )

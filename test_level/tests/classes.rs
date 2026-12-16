@@ -1734,6 +1734,44 @@ fn every_prefab_can_be_placed() {
 }
 
 #[test]
+fn every_apartment_sound_plays_in_one_of_its_groups() {
+    // Project Settings > Sound: the Apartment's groups, Effects the default.
+    let project = ProjectSettings::load(&ProjectSettings::file()).sound;
+    assert_eq!(project.group_names(), ["Effects", "Ambience", "Music", "Voice", "Interface"]);
+    assert_eq!(project.find_group("").map(|g| g.name.as_str()), Some("Effects"), "a sound in none plays in Effects");
+    let ambience = project.group("Ambience");
+    assert!(ambience.reverb && ambience.outdoors, "wind and rain heard as outside, as before groups were the game's");
+    assert!(!project.group("Music").reverb && !project.group("Interface").reverb, "no echo on music and the interface");
+
+    fn files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for path in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                files(&path, found);
+            } else if path.to_string_lossy().ends_with(&format!(".{PREFAB_EXTENSION}")) {
+                found.push(path);
+            }
+        }
+    }
+    let mut prefabs = Vec::new();
+    files(&asset_root(), &mut prefabs);
+    let mut objects: Vec<LevelObjectData> = prefabs.iter().flat_map(|file| Prefab::load(file).unwrap().objects).collect();
+    objects.extend(Level::load(&level_path("Apartment")).unwrap().objects);
+    let mut sounds = 0;
+    for object in &objects {
+        if let ObjectKind::Sound(source) = &object.kind {
+            assert!(project.find_group(&source.group).is_some(), "{} plays in \"{}\", not a group of the Apartment", object.name, source.group);
+            sounds += 1;
+        }
+    }
+    assert!(sounds > 10, "{sounds} sounds");
+    let rain = objects.iter().find_map(|o| match &o.kind {
+        ObjectKind::Sound(source) if o.name == "Sound: Rain" => Some(source.group.clone()),
+        _ => None,
+    });
+    assert_eq!(rain.as_deref(), Some("Ambience"), "saved before groups were the game's (bus: Ambience), still read");
+}
+
+#[test]
 fn apartment_widgets_are_made_from_code() {
     // The engine reads no widget files any more (roadmap item 16, part 5).
     fn widget_files(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {

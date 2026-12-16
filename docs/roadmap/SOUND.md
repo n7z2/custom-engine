@@ -13,7 +13,7 @@ placed sound, on a floor, or in a field of a class.
 | Ambient Sound | a placed **Sound** |
 | Sound Attenuation | shape, falloff, curve, through walls |
 | Sound Cue with Random node | choosing a folder |
-| Sound Class / Mix | group (Effects, Ambience, Music, Voice, Interface) and the Sound menu |
+| Sound Class / Mix | the game's sound groups (Project Settings > Sound) and Tools > Sound Volumes |
 | Occlusion | through walls |
 | Physical Material footsteps | Footsteps on an object |
 | Audio Volume (reverb) | step 3 |
@@ -26,6 +26,9 @@ placed sound, on a floor, or in a field of a class.
 - [x] Walls and closed doors make it quieter and duller
 - [x] Folders as random sounds that never repeat twice in a row
 - [x] Groups with their own volume
+- [x] The groups are the game's, in Project Settings > Sound (editor item 10)
+- [ ] From game code: a group's volume while playing (a players' options
+      menu's sliders), in Rust and C++ (Unreal `SetSoundMixClassOverride`)
 - [x] From code: `play_sound`, `play_sound_with`, `start_sound`, `stop_sound`
 - [x] Events `play` and `stop`, so an EventZone can start a sound
 - [x] Door: open, close and locked sounds

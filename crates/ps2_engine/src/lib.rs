@@ -208,7 +208,7 @@ pub mod prelude {
     pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};
     pub use crate::settings::WindowMode;
     pub use crate::sound::{
-        zone::SoundZone, Attenuation, FalloffCurve, Footsteps, SoundBus, SoundPlace, SoundShape, SoundSource, SoundVolumes,
+        zone::SoundZone, Attenuation, FalloffCurve, Footsteps, SoundPlace, SoundShape, SoundSource,
     };
     pub use crate::video::{VideoScreen, VideoSource};
     pub use crate::volume::{CollisionVolume, VolumeShape};

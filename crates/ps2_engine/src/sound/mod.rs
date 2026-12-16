@@ -32,6 +32,7 @@ use crate::{
     character::{Character, CharacterMotion},
     physics::ColliderOwner,
     player::PlayerCamera,
+    project::ProjectSettings,
     EngineMode,
 };
 
@@ -198,10 +199,10 @@ fn forget_folders(mut picker: ResMut<SoundPicker>) {
 // What a sound is
 // ---------------------------------------------------------------------------
 
-/// Groups with their own volume (Unreal: Sound Class).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SoundBus {
-    #[default]
+/// The groups sounds named before a game listed its own (Project Settings >
+/// Sound), read from older levels' `bus` and kept as the group's name.
+#[derive(Clone, Copy, Debug, Deserialize)]
+enum OldGroup {
     Effects,
     Ambience,
     Music,
@@ -209,22 +210,31 @@ pub enum SoundBus {
     Interface,
 }
 
-impl SoundBus {
-    pub const ALL: [Self; 5] =
-        [Self::Effects, Self::Ambience, Self::Music, Self::Voice, Self::Interface];
-}
-
-/// The player's volume settings, 0 to 1.
+/// The volumes set while the game runs, 0 to 1, on top of each group's own in
+/// Project Settings > Sound: everything, and each group by its name (the
+/// editor's Tools > Sound Volumes; a players' options menu). A group not listed
+/// is at 1. Unreal: a Sound Mix's class adjusters.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct SoundVolumes {
     pub master: f32,
-    /// In the order of [`SoundBus::ALL`].
-    pub buses: [f32; 5],
+    pub groups: HashMap<String, f32>,
 }
 
 impl Default for SoundVolumes {
     fn default() -> Self {
-        Self { master: 1.0, buses: [1.0; 5] }
+        Self { master: 1.0, groups: HashMap::new() }
+    }
+}
+
+impl SoundVolumes {
+    /// The volume set for the group called `name`, 1 if none was.
+    pub fn group(&self, name: &str) -> f32 {
+        self.groups.get(name.trim()).copied().unwrap_or(1.0)
+    }
+
+    /// Sets the group `name`'s volume, kept between 0 and 1.
+    pub fn set_group(&mut self, name: &str, volume: f32) {
+        self.groups.insert(name.trim().to_owned(), crate::project::clamp_group_volume(volume));
     }
 }
 
@@ -300,7 +310,7 @@ impl Attenuation {
 /// A sound and how it plays. On a level object it starts with the game, and
 /// the events "play" and "stop" control it.
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, from = "SavedSound")]
 pub struct SoundSource {
     /// A file in `assets/`, or a folder: then a random one from it each time.
     pub sound: String,
@@ -318,9 +328,76 @@ pub struct SoundSource {
     pub auto_play: bool,
     /// Seconds to fade in and out.
     pub fade: f32,
-    pub bus: SoundBus,
+    /// The sound group it plays in, by its name (Project Settings > Sound):
+    /// its volume, reverb, and whether it's outdoors. Empty: the project's
+    /// Default Group. Unreal: a sound's Sound Class.
+    pub group: String,
     /// `None` is equally loud everywhere: music, wind outside.
     pub attenuation: Option<Attenuation>,
+}
+
+/// A [`SoundSource`] as levels save it, also as they did before a game listed
+/// its own groups (`bus: Ambience` is the group "Ambience").
+#[derive(Deserialize)]
+#[serde(default)]
+struct SavedSound {
+    sound: String,
+    volume: f32,
+    pitch: f32,
+    vary_volume: f32,
+    vary_pitch: f32,
+    looping: bool,
+    pause: [f32; 2],
+    auto_play: bool,
+    fade: f32,
+    group: String,
+    /// Before: one of the engine's five groups (written without `Some`).
+    #[serde(deserialize_with = "old_group")]
+    bus: Option<OldGroup>,
+    attenuation: Option<Attenuation>,
+}
+
+impl Default for SavedSound {
+    fn default() -> Self {
+        let s = SoundSource::default();
+        Self {
+            sound: s.sound,
+            volume: s.volume,
+            pitch: s.pitch,
+            vary_volume: s.vary_volume,
+            vary_pitch: s.vary_pitch,
+            looping: s.looping,
+            pause: s.pause,
+            auto_play: s.auto_play,
+            fade: s.fade,
+            group: s.group,
+            bus: None,
+            attenuation: s.attenuation,
+        }
+    }
+}
+
+fn old_group<'de, D: serde::Deserializer<'de>>(read: D) -> Result<Option<OldGroup>, D::Error> {
+    OldGroup::deserialize(read).map(Some)
+}
+
+impl From<SavedSound> for SoundSource {
+    fn from(saved: SavedSound) -> Self {
+        let old = saved.bus.map(|bus| format!("{bus:?}")).unwrap_or_default();
+        Self {
+            sound: saved.sound,
+            volume: saved.volume,
+            pitch: saved.pitch,
+            vary_volume: saved.vary_volume,
+            vary_pitch: saved.vary_pitch,
+            looping: saved.looping,
+            pause: saved.pause,
+            auto_play: saved.auto_play,
+            fade: saved.fade,
+            group: if saved.group.is_empty() { old } else { saved.group },
+            attenuation: saved.attenuation,
+        }
+    }
 }
 
 impl Default for SoundSource {
@@ -335,7 +412,7 @@ impl Default for SoundSource {
             pause: [0.0; 2],
             auto_play: true,
             fade: 0.0,
-            bus: SoundBus::Effects,
+            group: String::new(),
             attenuation: Some(Attenuation::default()),
         }
     }
@@ -347,15 +424,10 @@ impl SoundSource {
         Self { sound: sound.into(), vary_volume: 0.1, vary_pitch: 0.05, ..default() }
     }
 
-    /// All the time, for placing in a level.
+    /// All the time, for placing in a level (in the project's Default Group,
+    /// until another is chosen).
     pub fn ambient(sound: impl Into<String>) -> Self {
-        Self {
-            sound: sound.into(),
-            looping: true,
-            fade: 0.5,
-            bus: SoundBus::Ambience,
-            ..default()
-        }
+        Self { sound: sound.into(), looping: true, fade: 0.5, ..default() }
     }
 
     /// One file, over and over without a gap.
@@ -557,6 +629,7 @@ fn update_voices(
     characters: Query<&CharacterMotion>,
     solid: SpatialQuery,
     acoustics: Res<Acoustics>,
+    project: Option<Res<ProjectSettings>>,
 ) {
     let dt = time.delta_secs();
     let ears = listeners.iter().next().copied().unwrap_or_default();
@@ -661,10 +734,11 @@ fn update_voices(
                 heard.cutoff = ALL_TONES * (BEHIND_WALL / ALL_TONES).powf(walls);
             }
         }
-        // Music and the like aren't in the world.
-        heard.gain *= match (voice.place, voice.sound.bus) {
-            (SoundPlace::Everywhere, SoundBus::Ambience) => acoustics.from_outside(None),
-            (SoundPlace::Everywhere, _) => 1.0,
+        // Music and the like aren't in the world; wind and rain are outside.
+        let outdoors = || project.as_ref().is_some_and(|p| p.sound.group(&voice.sound.group).outdoors);
+        heard.gain *= match voice.place {
+            SoundPlace::Everywhere if outdoors() => acoustics.from_outside(None),
+            SoundPlace::Everywhere => 1.0,
             _ => acoustics.from_outside(Some(voice.last_place.translation.into())),
         };
         voice.heard = heard;

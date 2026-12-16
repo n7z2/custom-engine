@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use bevy::{ecs::system::InMut, prelude::*, window::WindowCloseRequested};
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::prelude::*;
+use ps2_engine::{prelude::*, project::ProjectSettings, sound::SoundVolumes};
 use transform_gizmo_egui::Gizmo;
 
 use crate::{
@@ -322,6 +322,7 @@ pub fn ui_menu_bar(
     pose: Res<EditorCameraPose>,
     history: Res<EditorHistory>,
     mut volumes: ResMut<SoundVolumes>,
+    project: Option<Res<ProjectSettings>>,
     classes: Res<ActorRegistry>,
     (mut layout, mut forced_menu, mut forced_tool): (
         ResMut<EditorLayout>,
@@ -347,7 +348,8 @@ pub fn ui_menu_bar(
     });
     let mut choices = state.toolbar;
     // The menus and Create both put commands in: one at a time, never both at once.
-    let parts = std::cell::RefCell::new(MenuParts { layout: &mut layout, volumes: &mut volumes, commands: &mut commands, open: None });
+    let sound_groups = project.map(|p| p.sound.group_names()).unwrap_or_default();
+    let parts = std::cell::RefCell::new(MenuParts { layout: &mut layout, volumes: &mut volumes, sound_groups, commands: &mut commands, open: None });
     let mut menus = |ui: &mut egui::Ui| {
         bar_id = Some(ui.id());
         for menu in Menu::ALL {

@@ -1295,7 +1295,7 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
         with None, an empty key binds nothing; text rows (Name, context and
         action names) count on Enter or when left, Esc puts the old text back;
         `--project-settings-listen Context/Action`
-- [ ] **Part 3: collision channels, rendering and sound groups**, in three:
+- [x] **Part 3: collision channels, rendering and sound groups**, in three:
   - [x] **3a: Rendering:** the screen a player starts with (Resolution, Window
         Mode, Frame Rate Limit, VSync, Render Scale: `project.ron`'s `screen`
         and render scale), Textures and Models (Sharp Textures, Mipmaps, PS2
@@ -1312,8 +1312,18 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
         30; old `only_pawns` still read); Properties lists them. The
         Apartment's doors use its "Door Sweep" (not other moving parts).
         Channels for solid objects and rays wait for roadmap item 31
-  - [ ] **3c: sound groups** (the volumes of Tools > Sound Volumes); a search
-        box over the sections once there are many
+  - [x] **3c: sound groups** (the volumes of Tools > Sound Volumes); a search
+        box over the sections once there are many. Done: the engine's five
+        fixed groups became the game's, in `project.ron`'s `sound` (Unreal's
+        Sound Classes and Default Sound Class): a **Sound** section with
+        Default Group and Sound Groups (Add Group; each Name, bin, Volume,
+        Reverb, Outdoors). A sound's Group (`SoundSource::group`, empty: the
+        default; old `bus: Ambience` still read) chooses one in Properties;
+        Tools > Sound Volumes has a slider per group. The Apartment lists its
+        five (Effects the default). A **search box** over the sections keeps
+        those whose title, description or rows have the words typed;
+        `--project-settings-search`. Game code setting a group's volume (an
+        options menu's sliders) waits ([Sound](SOUND.md) 1)
 - [ ] **Part 4: Preferences** (Unreal: Editor Preferences), per person in
       `.editor/`: keyboard shortcuts (all changeable, searched), camera speed
       and mouse, autosave (how often, on or off), interface size, units shown,
@@ -1408,3 +1418,13 @@ a game needs them:
       the levels' volumes too (Unreal's profile redirects); for now a volume
       naming a removed or renamed filter shows it in the warning colour and
       counts anything (left out of roadmap item 22 part 3b)
+- [ ] Project Settings > Sound: groups inside groups (Unreal's parent Sound
+      Class, a parent's volume counting for its children) and a group's own
+      pitch (left out of roadmap item 22 part 3c)
+- [ ] Project Settings > Sound: renaming a group renames it in the levels'
+      sounds too; for now a sound naming a removed or renamed group shows it in
+      the warning colour and plays at full volume (left out of roadmap item 22
+      part 3c)
+- [ ] Project Settings: the search box also hiding the rows of a page that
+      don't match and lighting the words found, as Unreal's (for now it keeps
+      the sections that have them; left out of roadmap item 22 part 3c)

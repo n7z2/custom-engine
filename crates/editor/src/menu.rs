@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use ps2_engine::prelude::*;
+use ps2_engine::{prelude::*, sound::SoundVolumes};
 
 use crate::{
     history::{EditorHistory, HistoryRequest},
@@ -473,6 +473,8 @@ pub fn menus_open(ctx: &egui::Context) -> bool {
 pub struct MenuParts<'a, 'l, 'v, 'w, 's> {
     pub layout: &'a mut ResMut<'l, EditorLayout>,
     pub volumes: &'a mut ResMut<'v, SoundVolumes>,
+    /// The project's sound groups, a slider each under Tools > Sound Volumes.
+    pub sound_groups: Vec<String>,
     pub commands: &'a mut Commands<'w, 's>,
     /// A level chosen under File > Open Level.
     pub open: Option<PathBuf>,
@@ -527,7 +529,7 @@ pub fn draw(ui: &mut egui::Ui, entries: &[Entry], now: &MenuContext, parts: &mut
             Entry::Panels => window_menu(ui, parts.layout),
             Entry::SoundVolumes => {
                 let mut edited = parts.volumes.clone();
-                volume_menu(ui, &mut edited, parts.commands);
+                volume_menu(ui, &mut edited, &parts.sound_groups, parts.commands);
                 parts.volumes.set_if_neq(edited);
             }
             Entry::Controls => {

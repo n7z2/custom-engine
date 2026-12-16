@@ -268,7 +268,7 @@ impl Example {
         }
         let mut sound = SoundSource::once(&self.whisper);
         sound.volume = 0.5;
-        sound.bus = SoundBus::Voice;
+        sound.group = "Voice".into();
         ctx.sound().play_with(sound, SoundPlace::Everywhere);
 
         // ActorContext.md: screen.set_draw_mode, screen.set_show_flag

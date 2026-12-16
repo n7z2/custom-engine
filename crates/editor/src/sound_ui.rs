@@ -6,7 +6,8 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use ps2_engine::{
     prelude::*,
-    sound::{self, Voice},
+    project::ProjectSound,
+    sound::{self, SoundVolumes, Voice},
 };
 
 use crate::{
@@ -15,6 +16,7 @@ use crate::{
     details::field,
     gizmo::LightShapes,
     number_field::{number, slider},
+    project_sound::group_list,
     theme::{self, icons},
     ui::EditorState,
 };
@@ -53,11 +55,14 @@ pub fn sound_picker(
     asset_picker_text(ui, &format!("sound {id}"), sound, choice, library, commands)
 }
 
-/// The settings of a placed sound.
+/// The settings of a placed sound; its Group chooses from `groups` (Project
+/// Settings > Sound).
+#[allow(clippy::too_many_arguments)]
 pub fn sound_settings(
     ui: &mut egui::Ui,
     source: &mut SoundSource,
     sounds: &[String],
+    groups: &ProjectSound,
     library: &Library,
     entity: Entity,
     commands: &mut Commands,
@@ -101,13 +106,8 @@ pub fn sound_settings(
         field(ui, "Fade", "In and out", &mut source.fade, &normal.fade, |ui, v| {
             ui.add(number(ui, v, 0.05, 0.0..=60.0, " s"));
         });
-        field(ui, "Group", "Has its own volume in the Sound menu", &mut source.bus, &normal.bus, |ui, bus| {
-            egui::ComboBox::from_id_salt("sound_bus").selected_text(format!("{bus:?}")).show_ui(ui, |ui| {
-                for each in SoundBus::ALL {
-                    ui.selectable_value(bus, each, format!("{each:?}"));
-                }
-            });
-        });
+        let hint = "Its sound group (Project Settings > Sound): its volume, reverb, and whether it's outdoors";
+        field(ui, "Group", hint, &mut source.group, &normal.group, |ui, group| group_list(ui, group, groups));
         let mut everywhere = source.attenuation.is_none();
         let hint = "Equally loud in the whole level: music, wind";
         field(ui, "Everywhere", hint, &mut everywhere, &normal.attenuation.is_none(), |ui, v| drop(ui.checkbox(v, "")));
@@ -176,18 +176,25 @@ fn percent_field(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut f32, de
     }
 }
 
-/// The Sound menu: volumes while working. Not saved with the level.
-pub fn volume_menu(ui: &mut egui::Ui, volumes: &mut SoundVolumes, commands: &mut Commands) {
+/// Tools > Sound Volumes: everything, and each of the project's sound
+/// `groups`, while working (on top of the groups' own volumes). Not saved.
+pub fn volume_menu(ui: &mut egui::Ui, volumes: &mut SoundVolumes, groups: &[String], commands: &mut Commands) {
     egui::Grid::new("volumes").num_columns(2).show(ui, |ui| {
         ui.label("Everything");
         ui.add(egui::Slider::new(&mut volumes.master, 0.0..=1.0));
         ui.end_row();
-        for (bus, volume) in SoundBus::ALL.iter().zip(&mut volumes.buses) {
-            ui.label(format!("{bus:?}"));
-            ui.add(egui::Slider::new(volume, 0.0..=1.0));
+        for group in groups {
+            ui.label(group.as_str());
+            let mut volume = volumes.group(group);
+            if ui.add(egui::Slider::new(&mut volume, 0.0..=1.0)).changed() {
+                volumes.set_group(group, volume);
+            }
             ui.end_row();
         }
     });
+    if groups.is_empty() {
+        ui.label(egui::RichText::new("Sound groups: Edit > Project Settings > Sound").small().color(theme::TEXT_DIM));
+    }
     if ui.button(format!("{}  Stop all sounds", icons::STOP)).clicked() {
         commands.queue(hush);
     }

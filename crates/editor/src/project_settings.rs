@@ -5,13 +5,14 @@
 //! to the game's `project.ron` at once ([`ProjectSettings::save`]), as Unreal
 //! writes its `Config/Default*.ini`; the game reads that file when it starts.
 //!
-//! The game's own sections for now: Description (its name), Levels (the level
-//! the game opens first, and the editor), Input (its keys: `project_input`),
-//! Collision (the trigger filters volumes choose from: `project_collision`) and
-//! Rendering (the screen's defaults, the PS2 switches: `project_rendering`).
-//! More come with roadmap item 22 (sound:
-//! [EDITOR.md](../../../docs/roadmap/EDITOR.md) 10). A text row's text counts on
-//! Enter or when it's left, as Unreal's ([`text_box`]).
+//! The game's own sections: Description (its name), Levels (the level the game
+//! opens first, and the editor), Input (its keys: `project_input`), Collision
+//! (the trigger filters volumes choose from: `project_collision`), Rendering
+//! (the screen's defaults, the PS2 switches: `project_rendering`) and Sound (its
+//! sound groups: `project_sound`). A search box over the list keeps the
+//! sections whose title, description or rows have what's typed, as Unreal's
+//! search over its categories. A text row's text counts on Enter or when it's
+//! left, as Unreal's ([`text_box`]).
 
 
 use bevy::{ecs::system::InMut, prelude::*};
@@ -23,7 +24,7 @@ use crate::{
     content::ContentKind,
     project_collision,
     project_input::{self, KeyCapture},
-    project_rendering,
+    project_rendering, project_sound,
     theme::{self, icons},
     thumbs::Thumbnails,
     ui::EditorState,
@@ -39,10 +40,11 @@ pub enum Section {
     Input,
     Collision,
     Rendering,
+    Sound,
 }
 
 impl Section {
-    pub const ALL: [Self; 5] = [Self::Description, Self::Levels, Self::Input, Self::Collision, Self::Rendering];
+    pub const ALL: [Self; 6] = [Self::Description, Self::Levels, Self::Input, Self::Collision, Self::Rendering, Self::Sound];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -51,6 +53,7 @@ impl Section {
             Self::Input => "Input",
             Self::Collision => "Collision",
             Self::Rendering => "Rendering",
+            Self::Sound => "Sound",
         }
     }
 
@@ -61,6 +64,7 @@ impl Section {
             Self::Input => icons::KEYBOARD,
             Self::Collision => icons::INTERSECT,
             Self::Rendering => icons::MONITOR,
+            Self::Sound => icons::SPEAKER_HIGH,
         }
     }
 
@@ -75,7 +79,32 @@ impl Section {
             }
             Self::Collision => "What sets collision volumes off: the filters a volume's Triggered By chooses from.",
             Self::Rendering => "The screen a player starts with, how textures and models are drawn, and a new level's colours.",
+            Self::Sound => "The game's sound groups, each with its own volume, and the group of a sound that names none.",
         }
+    }
+
+    /// The names of its rows and headings, which the search box finds.
+    fn rows(self) -> &'static [&'static str] {
+        match self {
+            Self::Description => &["Game", "Name"],
+            Self::Levels => &["Start Levels", "Start Level", "Editor Start Level"],
+            Self::Input => &["Add Context", "Name", "Priority", "On at Start", "Actions", "Add Action", "Value"],
+            Self::Collision => &["Trigger Filters", "Add Filter", "Characters", "Physics Objects", "Movable Objects", "Ignore", "Overlap"],
+            Self::Rendering => &[
+                "Screen", "Resolution", "Window Mode", "Frame Rate Limit", "VSync", "Render Scale", "Textures and Models",
+                "Sharp Textures", "Mipmaps", "PS2 Materials", "New Levels", "Colour Levels", "Dither",
+            ],
+            Self::Sound => &["Groups", "Default Group", "Sound Groups", "Add Group", "Volume", "Reverb", "Outdoors"],
+        }
+    }
+
+    /// Whether the search box's `search` finds it: each of its words in the
+    /// section's title, what it's for, or a row's name, any case.
+    pub fn matches(self, search: &str) -> bool {
+        let mut words = vec![self.title(), self.about()];
+        words.extend(self.rows());
+        let text = words.join(" ").to_lowercase();
+        search.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
     }
 
     /// `--project-settings levels`: a section by its title, any case.
@@ -96,6 +125,25 @@ fn chosen(ctx: &egui::Context) -> Section {
 /// Shows `section` in the window (the list's click, and `--project-settings`).
 pub fn show_section(ctx: &egui::Context, section: Section) {
     ctx.data_mut(|d| d.insert_temp(chosen_id(), section));
+}
+
+fn search_id() -> egui::Id {
+    egui::Id::new("project settings search")
+}
+
+/// `--project-settings-search vsync`: types `text` in the search box over the
+/// list of sections.
+pub fn search_for(ctx: &egui::Context, text: &str) {
+    ctx.data_mut(|d| d.insert_temp(search_id(), text.to_owned()));
+}
+
+/// The section to show while `search` is typed: `chosen` if the search finds
+/// it, else the first it finds; none if it finds none.
+fn shown_section(chosen: Section, search: &str) -> Option<Section> {
+    if chosen.matches(search) {
+        return Some(chosen);
+    }
+    Section::ALL.into_iter().find(|s| s.matches(search))
 }
 
 /// Width of the list of sections.
@@ -136,9 +184,15 @@ pub fn ui_project_settings(
         .exact_width(LIST_WIDTH)
         .frame(egui::Frame::NONE.inner_margin(egui::Margin { right: 8, ..default() }))
         .show_inside(ui, |ui| section_list(ui, &mut section));
+    let search: String = ctx.data(|d| d.get_temp(search_id())).unwrap_or_default();
+    let shown = shown_section(section, &search);
     egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 10, ..default() })).show_inside(ui, |ui| {
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            page(ui, section, &mut edited, &levels, &library, &mut commands, &mut capture);
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match shown {
+            Some(section) => page(ui, section, &mut edited, &levels, &library, &mut commands, &mut capture),
+            None => {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(format!("No settings match \"{}\".", search.trim())).color(theme::TEXT_DIM));
+            }
         });
     });
     capture.store(&ctx);
@@ -170,18 +224,27 @@ fn when_to_save(changed: bool, unsaved: bool, dragging: bool) -> (bool, bool) {
     (due && !dragging, due && dragging)
 }
 
-/// The list on the left: the sections under the GAME heading.
+/// The list on the left: a search box, then the sections it finds under the
+/// GAME heading, the one shown lit.
 fn section_list(ui: &mut egui::Ui, section: &mut Section) {
     ui.add_space(4.0);
+    let mut search: String = ui.data(|d| d.get_temp(search_id())).unwrap_or_default();
+    theme::search_field(ui, &mut search, "Search", ui.available_width());
+    ui.data_mut(|d| d.insert_temp(search_id(), search.clone()));
+    ui.add_space(4.0);
     theme::menu_heading(ui, "GAME");
+    let shown = shown_section(*section, &search);
     // Each row the list's whole width, its words on the left.
     ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
         ui.spacing_mut().button_padding = egui::vec2(8.0, 5.0);
-        for each in Section::ALL {
+        for each in Section::ALL.into_iter().filter(|s| s.matches(&search)) {
             let text = egui::RichText::new(format!("{}  {}", each.icon(), each.title()));
-            if ui.selectable_label(*section == each, text).clicked() {
+            if ui.selectable_label(shown == Some(each), text).clicked() {
                 *section = each;
             }
+        }
+        if shown.is_none() {
+            ui.label(egui::RichText::new("No section matches").small().color(theme::TEXT_DIM));
         }
     });
 }
@@ -211,6 +274,7 @@ fn page(
         Section::Input => project_input::input_page(ui, &mut project.input, capture),
         Section::Collision => project_collision::collision_page(ui, &mut project.collision),
         Section::Rendering => project_rendering::rendering_page(ui, &mut project.rendering, &mut project.screen),
+        Section::Sound => project_sound::sound_page(ui, &mut project.sound),
     }
 }
 
@@ -353,6 +417,7 @@ mod tests {
         assert_eq!(Section::named("input"), Some(Section::Input));
         assert_eq!(Section::named("Rendering"), Some(Section::Rendering));
         assert_eq!(Section::named("collision"), Some(Section::Collision));
+        assert_eq!(Section::named("sound"), Some(Section::Sound));
         assert_eq!(Section::named("Maps"), None);
         assert_eq!(Section::default(), Section::Description, "the first one shows first");
     }
@@ -418,6 +483,40 @@ mod tests {
         let texts = draw(Section::Collision, &mut project, &files);
         for row in ["Collision", "Trigger Filters", "Add Filter", "Only Characters"] {
             assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
+        }
+
+        project.sound.groups.push(ps2_engine::project::ProjectSoundGroup { name: "Ambience".into(), ..default() });
+        let texts = draw(Section::Sound, &mut project, &files);
+        for row in ["Sound", "Default Group", "Sound Groups", "Ambience", "Volume"] {
+            assert!(texts.iter().any(|t| t.contains(row)), "{row} in {texts:?}");
+        }
+    }
+
+    #[test]
+    fn search_finds_sections_by_their_rows() {
+        let found = |search: &str| Section::ALL.into_iter().filter(|s| s.matches(search)).collect::<Vec<_>>();
+        assert_eq!(found("vsync"), [Section::Rendering]);
+        assert_eq!(found("REVERB"), [Section::Sound], "any case");
+        assert_eq!(found("editor start"), [Section::Levels], "every word");
+        assert_eq!(found(""), Section::ALL, "nothing typed: all of them");
+        assert!(found("teleport").is_empty());
+        assert_eq!(shown_section(Section::Input, "vsync"), Some(Section::Rendering), "the first found when the chosen isn't");
+        assert_eq!(shown_section(Section::Rendering, "screen"), Some(Section::Rendering), "the chosen one if it's found");
+        assert_eq!(shown_section(Section::Input, "teleport"), None);
+    }
+
+    #[test]
+    fn every_search_word_is_on_its_page() {
+        use ps2_engine::project::{ProjectInputContext, ProjectKeyBinding, ProjectSoundGroup, PLAIN_PRESS};
+        let mut project = ProjectSettings::default();
+        let binding = ProjectKeyBinding::new("Jump", "Space", PLAIN_PRESS);
+        project.input.contexts.push(ProjectInputContext { name: "Walking".into(), bindings: vec![binding], ..default() });
+        project.sound.groups.push(ProjectSoundGroup { name: "Ambience".into(), ..default() });
+        for section in Section::ALL {
+            let texts = draw(section, &mut project, &[]).join("\n").to_lowercase();
+            for row in section.rows() {
+                assert!(texts.contains(&row.to_lowercase()), "{row} on the {} page: {texts}", section.title());
+            }
         }
     }
 }

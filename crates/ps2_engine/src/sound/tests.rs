@@ -128,9 +128,86 @@ fn speakers_get_the_right_side_and_volume() {
     let (_, far) = record(&mut app, 20);
     assert!(far < right * 0.5 && far > 0.0, "{far} {right}");
 
-    app.world_mut().resource_mut::<SoundVolumes>().buses[1] = 0.0;
+    app.world_mut().get_mut::<SoundSource>(source).unwrap().group = "Ambience".into();
+    app.world_mut().resource_mut::<SoundVolumes>().set_group("Ambience", 0.0);
     record(&mut app, 10);
-    assert!(record(&mut app, 20).1 < 1e-3, "ambience is turned off");
+    assert!(record(&mut app, 20).1 < 1e-3, "its group is turned off");
+}
+
+/// The project's sound groups: Effects (the default), Music (no reverb, at
+/// `music`), Wind (outdoors).
+fn with_groups(app: &mut App, music: f32) {
+    use crate::project::{ProjectSettings, ProjectSound, ProjectSoundGroup};
+    let group = |name: &str| ProjectSoundGroup { name: name.into(), ..default() };
+    let groups = vec![
+        group("Effects"),
+        ProjectSoundGroup { volume: music, reverb: false, ..group("Music") },
+        ProjectSoundGroup { outdoors: true, ..group("Wind") },
+    ];
+    app.insert_resource(ProjectSettings { sound: ProjectSound { default_group: "Effects".into(), groups }, ..default() });
+}
+
+#[test]
+fn groups_have_their_own_volume() {
+    let mut app = listening();
+    with_speakers(&mut app);
+    with_groups(&mut app, 0.0);
+    let effect = place(&mut app, SoundSource { fade: 0.0, ..SoundSource::ambient("tone.wav") }, Vec3::ZERO);
+    record(&mut app, 10);
+    let full = record(&mut app, 20).0;
+    assert!(full > 0.05, "{full}");
+
+    app.world_mut().resource_mut::<SoundVolumes>().set_group("Effects", 0.5);
+    record(&mut app, 10);
+    let half = record(&mut app, 20).0;
+    assert!((half / full - 0.5).abs() < 0.1, "the default group's volume set while playing: {half} {full}");
+
+    app.world_mut().get_mut::<SoundSource>(effect).unwrap().group = "Music".into();
+    record(&mut app, 10);
+    assert!(record(&mut app, 20).0 < 1e-3, "moved to Music, at 0 in the project");
+
+    with_groups(&mut app, 1.0);
+    record(&mut app, 10);
+    let music = record(&mut app, 20).0;
+    assert!((music / full - 1.0).abs() < 0.1, "the project's volume followed: {music} {full}");
+}
+
+#[test]
+fn outdoor_groups_are_quieter_indoors() {
+    let mut app = listening();
+    with_groups(&mut app, 1.0);
+    let cellar = LevelObjectData::new("Z", Transform::IDENTITY, ObjectKind::SoundZone(SoundZone::cellar()));
+    spawn_object(app.world_mut(), &cellar);
+    // Play has started (which stops what was playing).
+    run(&mut app, 0.1);
+    for group in ["Wind", "Music"] {
+        let wind = SoundSource { sound: "tone.wav".into(), looping: true, group: group.into(), attenuation: None, ..default() };
+        play(app.world_mut(), wind, SoundPlace::Everywhere);
+    }
+    run(&mut app, 0.2);
+    let mut heard: Vec<(String, f32)> = app
+        .world_mut()
+        .query::<&Voice>()
+        .iter(app.world())
+        .map(|v| (v.sound.group.clone(), v.heard.gain))
+        .collect();
+    heard.sort_by(|a, b| a.0.cmp(&b.0));
+    let outside = SoundZone::cellar().outside;
+    let groups: Vec<&str> = heard.iter().map(|(g, _)| g.as_str()).collect();
+    assert_eq!(groups, ["Music", "Wind"]);
+    assert!((heard[0].1 - 1.0).abs() < 1e-4 && (heard[1].1 - outside).abs() < 1e-4, "only the outdoor group is muffled: {heard:?}");
+}
+
+#[test]
+fn levels_saved_with_the_old_groups_still_load() {
+    let old: SoundSource = ron::from_str("(sound: \"rain.ogg\", bus: Ambience)").unwrap();
+    assert_eq!(old.group, "Ambience");
+    let old: SoundSource = ron::from_str("(bus: Effects)").unwrap();
+    assert_eq!(old.group, "Effects");
+    let new: SoundSource = ron::from_str("(group: \"Wind\", bus: Music)").unwrap();
+    assert_eq!(new.group, "Wind", "the group's name comes first");
+    assert!(!ron::to_string(&new).unwrap().contains("bus"), "saved by the group's name only");
+    assert_eq!(ron::from_str::<SoundSource>("()").unwrap().group, "", "the project's default group");
 }
 
 #[test]
@@ -261,21 +338,25 @@ fn settings_survive_saving() {
 
 #[test]
 fn rooms_echo() {
-    let tail = |zone: Option<SoundZone>| {
+    let tail = |zone: Option<SoundZone>, group: &str| {
         let mut app = listening();
         with_speakers(&mut app);
+        with_groups(&mut app, 1.0);
         if let Some(zone) = zone {
             let data = LevelObjectData::new("Z", Transform::IDENTITY, ObjectKind::SoundZone(zone));
             spawn_object(app.world_mut(), &data);
         }
-        place(&mut app, SoundSource { looping: false, fade: 0.0, ..SoundSource::ambient("tone.wav") }, Vec3::ZERO);
+        let source = SoundSource { looping: false, fade: 0.0, group: group.into(), ..SoundSource::ambient("tone.wav") };
+        place(&mut app, source, Vec3::ZERO);
         let (during, _) = record(&mut app, 30);
         assert!(during > 0.05, "{during}");
         // The tone lasts half a second.
         record(&mut app, 6);
         record(&mut app, 20).0
     };
-    let (none, bathroom, hall) = (tail(None), tail(Some(SoundZone::bathroom())), tail(Some(SoundZone::hall())));
+    let (none, bathroom, hall) = (tail(None, ""), tail(Some(SoundZone::bathroom()), ""), tail(Some(SoundZone::hall()), ""));
     assert!(none < 1e-4, "{none}");
     assert!(bathroom > 1e-4 && hall > bathroom * 1.5, "{bathroom} {hall}");
+    let music = tail(Some(SoundZone::hall()), "Music");
+    assert!(music < 1e-4, "a group without reverb doesn't echo: {music}");
 }

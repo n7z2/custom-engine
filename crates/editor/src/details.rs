@@ -12,7 +12,7 @@ use ps2_engine::{
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
     prelude::*,
-    project::ProjectSettings,
+    project::{ProjectSettings, ProjectSound},
     render::screen_effect::{EffectSetting, EffectShaders},
     volume::TriggerFilter,
 };
@@ -62,6 +62,8 @@ struct Files<'w> {
     /// The trigger filters a collision volume's Triggered By can choose: the
     /// built-in ones, then the project's (Project Settings > Collision).
     trigger_filters: Vec<TriggerFilter>,
+    /// The sound groups a sound's Group can choose (Project Settings > Sound).
+    sound_groups: ProjectSound,
 }
 
 /// What Triggered By offers: the built-in filters, then the project's.
@@ -183,6 +185,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     files.cameras = level_objects(world, |kind| matches!(kind, ObjectKind::Camera(_)));
     files.objects = class_objects(world);
     files.trigger_filters = trigger_filters(world.get_resource::<ProjectSettings>());
+    files.sound_groups = world.get_resource::<ProjectSettings>().map(|p| p.sound.clone()).unwrap_or_default();
     // Thumbnails are drawn while the world is only read.
     let mut thumbs = world.remove_resource::<Thumbnails>();
     let pictures = thumbs.as_mut().zip(world.get_resource::<Assets<Image>>());
@@ -1164,7 +1167,7 @@ impl Panel<'_, '_> {
     fn sound(&mut self, object: &mut LevelObjectData, entity: Entity, commands: &mut Commands) {
         let ObjectKind::Sound(source) = &mut object.kind else { return };
         self.section("Sound", "volume pitch loop attenuation fade group", |ui, files| {
-            sound_settings(ui, source, &files.sounds, &files.library, entity, commands);
+            sound_settings(ui, source, &files.sounds, &files.sound_groups, &files.library, entity, commands);
         });
     }
 
@@ -1939,7 +1942,7 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         }
         (Sound(to), Sound(before), Sound(after)) => copy_changes!(
             to, before, after,
-            sound volume pitch vary_volume vary_pitch looping pause auto_play fade bus attenuation
+            sound volume pitch vary_volume vary_pitch looping pause auto_play fade group attenuation
         ),
         (
             Primitive { shape: s, color: c, texture: t, glow: g, .. },
@@ -3851,7 +3854,7 @@ mod tests {
         assert!(copied.contains("Everywhere=false\nShape=\"Sphere\"\nRadius=1.0\nFalloff=12.0\nCurve=Natural\nThrough walls=35.0"), "{copied}");
         on_section(&ctx, "Sound", PasteAll, "Volume=50\nEverywhere=true\nGroup=Music", sound);
         let ObjectKind::Sound(source) = hum.borrow().kind.clone() else { panic!() };
-        assert_eq!((source.volume, source.attenuation, source.bus), (0.5, None, SoundBus::Music));
+        assert_eq!((source.volume, source.attenuation, source.group.as_str()), (0.5, None, "Music"));
 
         let volume = |panel: &mut Panel, _: &mut Commands| panel.collision_volume(&mut object.borrow_mut());
         on_section(&ctx, "Collision Volume", PasteAll, "Shape=Sphere\nRadius=3.0", volume);
