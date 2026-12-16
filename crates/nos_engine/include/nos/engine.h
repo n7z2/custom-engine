@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 35
+#define NOS_API_VERSION 36
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -732,6 +732,11 @@ typedef struct NosClass {
        true) or NOS_ROUTINE_WAIT_UNTIL (return true to go on): the handle
        routines_start gave and the step's number, from 0. */
     bool (*on_routine_step)(void* object, NosContext* ctx, uint64_t routine, uint32_t step);
+    /* Its object and a solid thing started touching (both are told, once per
+       contact): that object, where in the world, the way it pushed this one
+       (away from its surface, length 1) and how hard, in newton-seconds (0 when
+       a character's walking was stopped: it's moved, not pushed). */
+    void (*on_hit)(void* object, NosContext* ctx, NosEntity other, NosVec3 point, NosVec3 normal, float impulse);
 } NosClass;
 
 #ifdef __cplusplus

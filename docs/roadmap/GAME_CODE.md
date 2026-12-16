@@ -92,8 +92,9 @@ does, notes) are written by the game from these, never added to the engine.
       `physics.overlapping()`) use them
 - [x] Forces: `add_force`, `add_impulse`, `set_velocity` on props (`AddForce`):
       item 26 part 3
-- [ ] Callbacks for solid things: `on_hit(other, speed)` (`OnCollisionEnter`, `OnHit`)
-- [ ] Roadmap item 26 in parts (prefabs, sequences, forces, hits; each in Rust,
+- [x] Callbacks for solid things: `on_hit(other, point, normal, impulse)`
+      (`OnCollisionEnter`, `NotifyHit`): item 26 part 4
+- [x] Roadmap item 26 in parts (prefabs, sequences, forces, hits; each in Rust,
       the C API and C++ with a test across the border):
       - [x] Part 1, prefabs from code: `world.spawn_prefab(path, at)` (Unreal
         `UWorld::SpawnActor` with a Blueprint class, Unity `Instantiate`), the
@@ -121,15 +122,16 @@ does, notes) are written by the game from these, never added to the engine.
         is made wait for it. C `physics_add_force` ..., `NOS_API_VERSION` 35.
         The Apartment's `EventZone` throws a thing at the player (`push`,
         `push_speed`), no zone in the level uses it yet
-      - [ ] Part 4, hit callbacks: `on_hit(other, point, normal, impulse)` for
+      - [x] Part 4, hit callbacks: `on_hit(other, point, normal, impulse)` for
         solid things touching (`UPrimitiveComponent::OnComponentHit`,
-        `AActor::NotifyHit`, Unity `OnCollisionEnter`), from the collisions
-        `physics.rs` already hears for hit sounds; then hit sounds from real
-        contacts too (today `play_hits` plays on any speed change of 1.2 m/s or
-        more, so `set_velocity`, `velocity_change` and big impulses on a prop
-        with a hit sound make a false "hit", and one spawned and kicked the same
-        frame thuds as it spawns; found in part 3); a test pushing a body that has
-        gone to sleep
+        `AActor::NotifyHit`, Unity `OnCollisionEnter`): once per contact, both
+        told, `impulse` in N·s from the speed they met at, 0 for a character's
+        own walking (from its movement's sweeps: walls, landing, bumping);
+        level walls as `other`. C class table `on_hit`, `NOS_API_VERSION` 36.
+        Hit sounds now from real contacts (no false hit on `set_velocity`,
+        `velocity_change`, spawn-and-kick); a sleeping body wakes when pushed
+        (tested). No per-object switch yet ([Object settings](OBJECTS.md) 2);
+        nothing in the Apartment uses `on_hit` yet
 ## 4. Input
 - [x] `key_pressed(key)`, `key_just_pressed(key)`
 - [x] Actions instead of keys (Next up 18 part 1): input actions bound to keys and

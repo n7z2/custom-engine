@@ -27,6 +27,7 @@ pub mod cpp;
 mod field_info;
 mod forces;
 pub mod group;
+mod hits;
 mod light;
 mod looking;
 mod object_ref;
@@ -61,6 +62,7 @@ pub struct ActorPlugin;
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         attach::build(app);
+        hits::build(app);
         light::build(app);
         overlaps::build(app);
         routines::build(app);
@@ -75,6 +77,7 @@ impl Plugin for ActorPlugin {
                     PlaySet::Input,
                     PlaySet::Actors,
                     PlaySet::Movement,
+                    PlaySet::Hits,
                     PlaySet::Overlaps,
                     PlaySet::Camera,
                 )
@@ -132,6 +135,9 @@ pub enum PlaySet {
     Actors,
     /// Characters walk.
     Movement,
+    /// Solid things that started touching, this frame's physics steps and
+    /// movement: `on_hit`.
+    Hits,
     /// What is in each collision volume: `on_overlap_begin` and `on_overlap_end`.
     Overlaps,
     Camera,
@@ -196,6 +202,15 @@ pub trait Actor:
     /// Something left the volume, or was removed while in it. Unreal:
     /// `AActor::NotifyActorEndOverlap`.
     fn on_overlap_end(&mut self, ctx: &mut ActorContext, other: Entity) {}
+    /// This actor's object and a solid thing hit each other (both are told),
+    /// once as they start touching, not every frame they touch: `other` is
+    /// that object (a wall or floor of the level too), `point` where they
+    /// touched, `normal` the way `other` pushed this one (away from its
+    /// surface, length 1), and `impulse` how hard, in newton-seconds (0 when
+    /// a character's own walking is stopped: it's moved, not pushed). For
+    /// objects that simulate physics and characters, and what they hit.
+    /// Unreal: `AActor::NotifyHit`, `UPrimitiveComponent::OnComponentHit`.
+    fn on_hit(&mut self, ctx: &mut ActorContext, other: Entity, point: Vec3, normal: Vec3, impulse: f32) {}
 }
 
 /// The class attached to a level object, and the fields that differ from the
@@ -566,6 +581,9 @@ pub(crate) enum Call<'a> {
     OverlapBegin(Entity),
     /// Something left its collision volume.
     OverlapEnd(Entity),
+    /// It and a solid thing started touching: that object, where, the way it
+    /// was pushed, how hard (newton-seconds).
+    Hit { other: Entity, point: Vec3, normal: Vec3, impulse: f32 },
     /// A timer of its own ran out, with the Rust function it calls (none for C++).
     Timer(TimerHandle, Option<&'a (dyn std::any::Any + Send + Sync)>),
     /// A button it gave a function with `widgets.on_clicked` was clicked, with
@@ -613,6 +631,7 @@ fn call_rust<T: Actor>(world: &mut World, entity: Entity, call: Call) {
         Call::MoveDone(how) => actor.on_move_done(ctx, how),
         Call::OverlapBegin(other) => actor.on_overlap_begin(ctx, other),
         Call::OverlapEnd(other) => actor.on_overlap_end(ctx, other),
+        Call::Hit { other, point, normal, impulse } => actor.on_hit(ctx, other, point, normal, impulse),
         Call::Timer(_, function) => {
             if let Some(function) = function.and_then(|f| f.downcast_ref::<TimerFunction<T>>()) {
                 function(actor, ctx);

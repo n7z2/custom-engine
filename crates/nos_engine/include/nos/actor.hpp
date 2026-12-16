@@ -1821,6 +1821,14 @@ public:
     /// Something left the volume, or was removed while in it. Unreal:
     /// NotifyActorEndOverlap.
     virtual void on_overlap_end(Entity /*other*/) {}
+    /// This actor's object and a solid thing hit each other (both are told),
+    /// once as they start touching, not every frame they touch: `other` is that
+    /// object (a wall or floor of the level too), `point` where they touched,
+    /// `normal` the way `other` pushed this one (away from its surface, length
+    /// 1), and `impulse` how hard, in newton-seconds (0 when a character's own
+    /// walking is stopped: it's moved, not pushed). For objects that simulate
+    /// physics and characters, and what they hit. Unreal: NotifyHit.
+    virtual void on_hit(Entity /*other*/, Vec3 /*point*/, Vec3 /*normal*/, float /*impulse*/) {}
 
 private:
     template <class>
@@ -2246,6 +2254,9 @@ struct Class {
         if (!ran) c->api->routines_cancel(c->inner, routine);
         return done;
     }
+    static void on_hit(void* o, NosContext* c, NosEntity other, NosVec3 point, NosVec3 normal, float impulse) {
+        event(o, c, [&](Actor& a) { a.on_hit(Entity(other), cpp(point), cpp(normal), impulse); });
+    }
 
     static const NosClass* table(const char* name, FieldComments comments) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from nos::Actor");
@@ -2259,7 +2270,7 @@ struct Class {
             T::base,
             create, destroy, get_field, set_field,
             on_begin, on_tick, on_event, on_end, on_move_done, on_timer,
-            on_overlap_begin, on_overlap_end, on_clicked, on_changed, on_routine_step,
+            on_overlap_begin, on_overlap_end, on_clicked, on_changed, on_routine_step, on_hit,
         };
         return &t;
     }

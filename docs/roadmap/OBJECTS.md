@@ -44,6 +44,15 @@ one class from game code.
       it, so `triggered_by` and the C API change only once)
 - [ ] Generate overlap events on and off ([Game code](GAME_CODE.md) 3, collision volumes);
       until then Static objects never generate them and everything else does
+- [ ] Generate hit events on and off (Unreal's Simulation Generates Hit Events;
+      [Game code](GAME_CODE.md) 3, hit callbacks). Unreal's is off by default;
+      ours is on for everything until the switch exists: every object with a
+      class hears its `on_hit`
+- [ ] Hits, finer (found in item 26 part 4's review): a ball landing in a
+      floor / wall corner of one model is told only the floor (a pair told in the
+      last 3 physics steps is skipped; keep the hardest in that window instead);
+      `impulse` comes from the speed when the contact started, so a part met many
+      steps later (a tilted box settling) is told a little too hard
 - [ ] Show collision in the viewport (Collision view mode, [EDITOR.md](EDITOR.md) 2)
 - [ ] Camera collision: what the third-person camera doesn't go through
 

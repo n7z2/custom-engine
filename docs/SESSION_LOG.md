@@ -5,6 +5,63 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 104, hit callbacks (item 26 part 4, item 26 done)
+
+**Done** (engine + C API + C++ header; nothing in the Apartment changed)
+- `on_hit(other, point, normal, impulse)`, an event of every class, like
+  Unreal's `AActor::NotifyHit` / `UPrimitiveComponent::OnComponentHit` and
+  Unity's `OnCollisionEnter`: once per contact as two solid things start
+  touching (not every frame), both objects told, each with the other and
+  opposite normals; `normal` the way `other` pushed it; `impulse` in N·s from
+  the speed they met at (closing speed × (1 + bounciness) × reduced mass, walls,
+  floors and characters endless; avian's stored impulse is only its last
+  substep's, so it can't be used). Level walls and floors are `other` too.
+  Characters: from their movement's sweeps (walls, landing, bumping a crate),
+  impulse 0, again only after 0.2 s apart; a thing thrown at a character is
+  told by physics, with its impulse, and isn't told again by the sweep. Each
+  part (mesh) of a model is hit on its own, as Unity's colliders (a wall of
+  the floor's own model is a new hit); a part slid onto while touching another
+  of the same object (closing under 0.25 m/s: a seam), or parts meeting within
+  3 steps of each other in one landing, aren't; parts arriving together give
+  the hardest part's impulse, not the sum. Another face of the same mesh while
+  still touching isn't a new hit (as Unity per collider). Where and which way are read as the two
+  meet, not a step early. On for every object with a class; no per-object
+  switch yet (OBJECTS.md 2; Unreal's Simulation Generates Hit Events is off by
+  default).
+- `physics.rs`: `SolidHit` events from avian's `CollisionStarted` (prop bodies
+  get `CollisionEventsEnabled`), told the step the two meet (within 5 mm) or
+  push; `character.rs` sends its own. `actor/hits.rs` (new) tells the classes
+  in `PlaySet::Hits` (after Movement). C: the class table's `on_hit`,
+  `NOS_API_VERSION` 36; `actor.hpp` `virtual void on_hit(...)`.
+- Hit sounds now from real contacts: played when a hit changes the object's
+  speed by 1.2 m/s or more (impulse / mass), so no more false thuds on
+  `set_velocity`, `velocity_change` impulses or a thing thrown as it spawns.
+  Only the start of a contact sounds now: a body rolling onto another face
+  while still touching, or a character shoving a crate along, is silent. The
+  Apartment has no prop with a hit sound, so nothing there changes.
+- Tests: Rust (a falling ball and the floor told once with m·v, point and
+  normals; a thrown ball and a wall, a bouncy one twice as hard; a ball
+  bouncing on a floor, each bounce softer; a floor of two meshes hit once
+  with one m·v; a wall of the floor's own model hit as a new hit; a character walking into a wall
+  told once, a ball thrown at it told once with its impulse; a removed object
+  told no more; only real hits heard; a body gone to sleep wakes when pushed);
+  a C++ class across the border (`test_level/tests/cpp/HitProbe.cpp`,
+  `cpp_hits_tell_both_sides_once`). `transform_of`'s comment in
+  `test_level/tests/classes.rs` fixed (part 3's review).
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor 271 + 2
+  (own_look) + 6 (own_names), nos_engine 239, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 66, all
+  passing.
+
+**Checked by eye**: nothing; nothing drawn changed.
+
+**Unverified**: hit sounds by ear (no prop in the Apartment has one; tested
+by count only); `on_hit` in play in the Apartment (no class uses it).
+
+**Next**: the next unticked item in Next up. Whether the Apartment should use
+`on_hit` (new behaviour) is the user's call.
+
 ## 2026-12-16: Session 103, forces (item 26 part 3)
 
 **Done** (engine + C API + C++ header + the Apartment's EventZone)

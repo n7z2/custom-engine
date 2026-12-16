@@ -13,10 +13,10 @@
 //! `SpatialQuery`, once [`CollisionReady::is_ready`].
 
 use avian3d::prelude::{
-    AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderDensity, ColliderDisabled, ComputeMassProperties3d,
-    ExternalImpulse, Friction, GravityScale, LinearDamping, LinearVelocity, LockedAxes, Physics,
-    PhysicsPlugins, PhysicsTime, Position, Restitution, RigidBody, Rotation, SweptCcd,
-    TransformInterpolation, TrimeshFlags,
+    AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderDensity, ColliderDisabled,
+    CollisionEventsEnabled, CollisionStarted, Collisions, ContactPair, ComputeMassProperties3d, ComputedMass, ExternalImpulse,
+    Friction, GravityScale, LinearDamping, LinearVelocity, LockedAxes, Physics, PhysicsPlugins, PhysicsSet,
+    PhysicsTime, Position, Restitution, RigidBody, Rotation, SweptCcd, TransformInterpolation, TrimeshFlags,
 };
 use bevy::{
     asset::UntypedAssetId,
@@ -43,7 +43,19 @@ impl Plugin for PhysicsPlugin {
         app.add_plugins(PhysicsPlugins::default())
             .init_resource::<CollisionReady>()
             .init_resource::<NotSimulatingWarned>()
+            .init_resource::<StartedContacts>()
+            .init_resource::<ToldContacts>()
+            .init_resource::<CharacterHitsFromPhysics>()
+            .add_event::<SolidHit>()
             .add_systems(OnEnter(EngineMode::Playing), start_physics)
+            .add_systems(
+                FixedPostUpdate,
+                (
+                    remember_velocities.before(PhysicsSet::StepSimulation),
+                    hear_contacts.after(PhysicsSet::StepSimulation),
+                )
+                    .run_if(in_state(EngineMode::Playing)),
+            )
             .add_systems(OnExit(EngineMode::Playing), stop_physics.in_set(StopSet::Cleanup))
             .add_systems(FixedLast, count_physics_steps)
             .add_systems(
@@ -167,37 +179,235 @@ fn end_waiting(
     }
 }
 
-/// How hard something has to hit to be heard, in metres per second.
+/// Two solid things that started touching: once per contact, not every step
+/// they touch (Unreal's hit events, Unity's
+/// `OnCollisionEnter`). Heard here for hit sounds, and given to both objects'
+/// classes as `on_hit` (`actor::hits`). Also sent by a character whose own
+/// movement was stopped by something it wasn't touching a moment before
+/// ([`crate::character`]), with no impulse: it's moved, not pushed.
+#[derive(Event, Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SolidHit {
+    /// The two colliders: a physics object's body, a character's capsule or a
+    /// level mesh's collider.
+    pub first: Entity,
+    pub second: Entity,
+    /// Where they touched, in the world.
+    pub point: Vec3,
+    /// The way `second` pushed `first`: away from its surface, length 1.
+    pub normal: Vec3,
+    /// How hard, in newton-seconds along `normal`: the push it takes to stop
+    /// them going into each other and bounce them apart, from the speed they
+    /// met at (`closing speed × (1 + bounciness) × m₁m₂ / (m₁ + m₂)`, with a
+    /// wall, floor or character as an endless mass), turning left out.
+    pub impulse: f32,
+}
+
+/// Steps a new contact may stay near without the two meeting before it doesn't
+/// count: things that come close or pass by each other aren't a hit.
+const IDLE_STEPS: u32 = 30;
+
+/// How close, in metres, two things must come to have met: avian's contacts
+/// start a little before they touch, to stop fast things in time.
+const MEET_GAP: f32 = 0.005;
+
+/// A contact that started and whose two things haven't met yet.
+struct StartedContact {
+    colliders: (Entity, Entity),
+    /// Steps it was near without meeting.
+    idle: u32,
+    hit: SolidHit,
+    /// A character's capsule and what hit it, if one of the two is one.
+    on_character: Option<(Entity, Entity)>,
+}
+
+/// The contacts that started and are waited on to meet.
+#[derive(Resource, Default)]
+struct StartedContacts(Vec<StartedContact>);
+
+/// Closing speed, in metres per second, under which a new contact with an
+/// object already touched through another part is that same contact.
+const SLIDE_SPEED: f32 = 0.25;
+
+/// Steps after a hit between two objects in which another of their parts
+/// meeting is the same hit.
+const TOLD_STEPS: u32 = 3;
+
+/// The pairs of objects told hitting in the last [`TOLD_STEPS`] steps, with
+/// the steps left.
+#[derive(Resource, Default)]
+struct ToldContacts(Vec<((Entity, Entity), u32)>);
+
+/// Characters' capsules and the colliders physics just told hitting them (a
+/// thing thrown at one): the character's own movement running into those now
+/// is the same hit, not another ([`crate::character`] takes them).
+#[derive(Resource, Default)]
+pub(crate) struct CharacterHitsFromPhysics(pub Vec<(Entity, Entity)>);
+
+/// A body's velocity as the physics step began: how fast things met, after
+/// the step that stopped them.
+#[derive(Component, Default)]
+struct VelocityBeforeStep(Vec3);
+
+fn remember_velocities(mut bodies: Query<(&mut VelocityBeforeStep, &LinearVelocity)>) {
+    for (mut before, now) in &mut bodies {
+        before.0 = now.0;
+    }
+}
+
+/// Where two colliders touch (their deepest point), the normal there (avian's,
+/// from the first collider to the second, length 1) and how bouncy the
+/// surfaces are together.
+fn where_and_which_way(pair: &ContactPair, places: &Query<(&Position, &Rotation)>) -> Option<(Vec3, Vec3, f32)> {
+    let points = pair.manifolds.iter().flat_map(|m| m.points.iter().map(move |p| (m, p)));
+    let (manifold, deepest) = points.max_by(|(_, p), (_, q)| p.penetration.total_cmp(&q.penetration))?;
+    let point = places.get(pair.collider1).map_or(Vec3::ZERO, |(at, turn)| deepest.global_point1(at, turn));
+    Some((point, manifold.normal.normalize_or_zero(), manifold.restitution))
+}
+
+/// After each physics step: the contacts that started this step, each part of
+/// a model on its own but not one slid onto while touching another part of
+/// the same object. Each is told as a [`SolidHit`] the step the two meet (at
+/// once, or a step later for things caught just before they meet) or push
+/// each other, once for two objects whose parts meet a step or two apart;
+/// forgotten if they never do.
+fn hear_contacts(
+    mut started: EventReader<CollisionStarted>,
+    collisions: Collisions,
+    places: Query<(&Position, &Rotation)>,
+    bodies: Query<(&RigidBody, Option<&ComputedMass>, Option<&VelocityBeforeStep>, Option<&LinearVelocity>)>,
+    mut contacts: ResMut<StartedContacts>,
+    mut hits: EventWriter<SolidHit>,
+    mut on_characters: ResMut<CharacterHitsFromPhysics>,
+    (owners, parents, objects): (Query<&ColliderOwner>, Query<&ChildOf>, Query<(), With<LevelObject>>),
+    mut told: ResMut<ToldContacts>,
+) {
+    let object = |collider: Entity| {
+        let owner = owners.get(collider).map_or(collider, |owner| owner.0);
+        object_of(owner, |e| parents.get(e).ok().map(ChildOf::parent), |e| objects.contains(e))
+    };
+    let started: Vec<(Entity, Entity)> = started.read().map(|CollisionStarted(a, b)| (*a, *b)).collect();
+    let new = |x: Entity, y: Entity| started.contains(&(x, y)) || started.contains(&(y, x));
+    for &(a, b) in &started {
+        let same = |c: &StartedContact| c.colliders == (a, b) || c.colliders == (b, a);
+        if contacts.0.iter().any(same) {
+            continue;
+        }
+        let Some(pair) = collisions.get(a, b).filter(|pair| !pair.is_sensor()) else { continue };
+        let Some((point, normal, bounciness)) = where_and_which_way(pair, &places) else { continue };
+        // How hard: the speed they met at, times the mass they met with.
+        let body = |collider: Entity, body: Option<Entity>| {
+            let (kind, mass, before, now) = bodies.get(body.unwrap_or(collider)).ok()?;
+            let velocity = before.map(|v| v.0).or(now.map(|v| v.0)).unwrap_or(Vec3::ZERO);
+            let inverse_mass = match (kind, mass) {
+                (RigidBody::Dynamic, Some(mass)) if mass.value() > 0.0 => 1.0 / mass.value(),
+                _ => 0.0,
+            };
+            Some((velocity, inverse_mass, kind.is_kinematic()))
+        };
+        let (Some((v1, w1, kinematic1)), Some((v2, w2, kinematic2))) =
+            (body(pair.collider1, pair.body1), body(pair.collider2, pair.body2))
+        else {
+            continue;
+        };
+        let on_character = match (kinematic1, kinematic2) {
+            (true, _) => Some((pair.collider1, pair.collider2)),
+            (_, true) => Some((pair.collider2, pair.collider1)),
+            _ => None,
+        };
+        let closing = (v1 - v2).dot(normal).max(0.0);
+        // Already touching another part of the same object and not moving into
+        // this one (a floor's seam slid over, resting across two meshes): the
+        // same contact. A wall of the same model, moved into, is a new one.
+        let touching_already = |me: Entity, other: Entity| {
+            let other = object(other);
+            collisions.entities_colliding_with(me).any(|e| !new(me, e) && object(e) == other)
+        };
+        if closing < SLIDE_SPEED && (touching_already(a, b) || touching_already(b, a)) {
+            continue;
+        }
+        let impulse = if w1 + w2 > 0.0 { closing * (1.0 + bounciness) / (w1 + w2) } else { 0.0 };
+        // A character walking into something tells it itself (`crate::character`).
+        if on_character.is_some() && impulse <= 0.0 {
+            continue;
+        }
+        let hit = SolidHit { first: pair.collider1, second: pair.collider2, point, normal: -normal, impulse };
+        contacts.0.push(StartedContact { colliders: (pair.collider1, pair.collider2), idle: 0, hit, on_character });
+    }
+    told.0.retain_mut(|(_, steps)| {
+        *steps -= 1;
+        *steps > 0
+    });
+    contacts.0.retain_mut(|contact| {
+        let (a, b) = contact.colliders;
+        let Some(pair) = collisions.get(a, b).filter(|pair| pair.is_touching()) else {
+            return false; // went apart without meeting
+        };
+        let deepest = pair.manifolds.iter().flat_map(|m| m.points.iter()).map(|p| p.penetration).fold(f32::MIN, f32::max);
+        // Met, or pushed (resting on each other with a gap the solver keeps).
+        if deepest > -MEET_GAP || pair.total_normal_impulse_magnitude() > 0.0 {
+            // Where and which way as they meet: when it started, a fast thing
+            // could still be a step's travel away.
+            if let Some((point, normal, _)) = where_and_which_way(pair, &places) {
+                let flip = if pair.collider1 == contact.hit.first { -1.0 } else { 1.0 };
+                (contact.hit.point, contact.hit.normal) = (point, normal * flip);
+            }
+            // Another part of the same two objects was told a moment ago: the
+            // same landing (a floor of two meshes, met a step apart).
+            let objects = (object(a), object(b));
+            let swapped = (objects.1, objects.0);
+            if told.0.iter().any(|(pair, _)| *pair == objects || *pair == swapped) {
+                return false;
+            }
+            told.0.push((objects, TOLD_STEPS));
+            hits.write(contact.hit);
+            on_characters.0.extend(contact.on_character);
+            return false;
+        }
+        contact.idle += 1;
+        contact.idle < IDLE_STEPS
+    });
+}
+
+/// How hard something has to hit to be heard: the metres per second its speed
+/// changes by.
 const HIT_SPEED: f32 = 1.2;
 
-/// Hears when a body suddenly moves differently.
+/// Plays its sound when the body hits something.
 #[derive(Component)]
 struct HitSound {
     sound: String,
-    speed: Vec3,
     /// Seconds until it can sound again: it rattles when it lands.
     wait: f32,
 }
 
+/// Plays the hit sounds of bodies that hit something hard enough: when their
+/// speed changed by [`HIT_SPEED`] or more in the hit (its impulse over their
+/// mass). Only real hits: pushes, speeds set by game code and the start of a
+/// thrown thing aren't heard.
 fn play_hits(
     mut commands: Commands,
     time: Res<Time>,
-    mut bodies: Query<(&mut HitSound, &LinearVelocity, &Transform)>,
+    mut solid_hits: EventReader<SolidHit>,
+    mut bodies: Query<(&mut HitSound, &ComputedMass, &Transform)>,
 ) {
-    for (mut hit, speed, at) in &mut bodies {
-        let change = (speed.0 - hit.speed).length();
-        hit.speed = speed.0;
-        hit.wait -= time.delta_secs();
-        if change < HIT_SPEED || hit.wait > 0.0 {
-            continue;
+    for (mut sound, ..) in &mut bodies {
+        sound.wait -= time.delta_secs();
+    }
+    for hit in solid_hits.read() {
+        for body in [hit.first, hit.second] {
+            let Ok((mut sound, mass, at)) = bodies.get_mut(body) else { continue };
+            let change = hit.impulse / mass.value().max(0.01);
+            if change < HIT_SPEED || sound.wait > 0.0 {
+                continue;
+            }
+            sound.wait = 0.15;
+            let volume = (change / 6.0).clamp(0.15, 1.0);
+            let source = SoundSource { volume, vary_pitch: 0.1, ..SoundSource::once(sound.sound.clone()) };
+            let at = at.translation;
+            commands.queue(move |world: &mut World| {
+                sound::play(world, source, SoundPlace::At(at));
+            });
         }
-        hit.wait = 0.15;
-        let volume = (change / 6.0).clamp(0.15, 1.0);
-        let sound = SoundSource { volume, vary_pitch: 0.1, ..SoundSource::once(hit.sound.clone()) };
-        let at = at.translation;
-        commands.queue(move |world: &mut World| {
-            sound::play(world, sound, SoundPlace::At(at));
-        });
     }
 }
 
@@ -281,8 +491,14 @@ fn stop_physics(
     mut transforms: Query<&mut Transform>,
     built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>, With<EarlyPushes>)>>,
     not_solid: Query<Entity, With<NotSolid>>,
+    mut contacts: ResMut<StartedContacts>,
+    mut on_characters: ResMut<CharacterHitsFromPhysics>,
+    mut told: ResMut<ToldContacts>,
 ) {
     time.pause();
+    contacts.0.clear();
+    told.0.clear();
+    on_characters.0.clear();
     for e in &not_solid {
         commands.entity(e).remove::<NotSolid>();
     }
@@ -538,6 +754,9 @@ fn build_props(
             ColliderDensity(prop.mass.max(0.01) / volume),
             ExternalImpulse::default().with_persistence(false),
             TransformInterpolation,
+            // Its hits are heard ([`hear_contacts`]).
+            CollisionEventsEnabled,
+            VelocityBeforeStep::default(),
             body,
             (
                 GravityScale(prop.gravity),
@@ -560,8 +779,7 @@ fn build_props(
             spawned.insert(SweptCcd::default());
         }
         if !prop.hit_sound.is_empty() {
-            let speed = Vec3::from(prop.start_speed);
-            spawned.insert(HitSound { sound: prop.hit_sound.clone(), speed, wait: 0.0 });
+            spawned.insert(HitSound { sound: prop.hit_sound.clone(), wait: 0.0 });
         }
         if let Some(early) = early {
             // Given before it started: its speed from now, then the pushes.
@@ -684,6 +902,54 @@ mod tests {
             hits += bodies.iter(app.world()).filter(|h| h.wait == 0.15).count();
         }
         assert_eq!(hits, 1);
+    }
+
+    /// Frames a hit sound played in, over `seconds`.
+    fn sounds_in(app: &mut App, seconds: f32) -> usize {
+        let mut sounds = 0;
+        for _ in 0..(seconds * 60.0) as u32 {
+            app.update();
+            let mut bodies = app.world_mut().query::<&HitSound>();
+            sounds += bodies.iter(app.world()).filter(|h| h.wait == 0.15).count();
+        }
+        sounds
+    }
+
+    #[test]
+    fn only_real_hits_are_heard() {
+        let mut app = test_app(60.0);
+        spawn_object(app.world_mut(), &floor());
+        let sound = sound_prop();
+        let [set, kicked] = [0.0, 3.0].map(|x| spawn_object(app.world_mut(), &ball(x, 2.0, sound.clone())));
+        assert_eq!(sounds_in(&mut app, 0.5), 0);
+
+        // Its speed set, or a sudden push, by game code: nothing hit.
+        let body = |app: &App, e| match app.world().get::<PropState>(e) {
+            Some(PropState::Simulated(body)) => *body,
+            _ => panic!("{e} has no body"),
+        };
+        let set_body = body(&app, set);
+        app.world_mut().get_mut::<LinearVelocity>(set_body).unwrap().0 = Vec3::new(0.0, 0.0, 6.0);
+        let kicked_body = body(&app, kicked);
+        app.world_mut().get_mut::<ExternalImpulse>(kicked_body).unwrap().apply_impulse(Vec3::new(0.0, 0.0, -180.0));
+        // One spawned and thrown the same frame, before its body is made.
+        let thrown = spawn_object(app.world_mut(), &ball(6.0, 2.0, sound));
+        let early = EarlyPushes { velocity: Some(Vec3::new(0.0, 0.0, 6.0)), ..default() };
+        app.world_mut().entity_mut(thrown).insert(early);
+        assert_eq!(sounds_in(&mut app, 1.0), 0);
+        assert!(place(&app, thrown).z > 3.0 && place(&app, kicked).z < -3.0, "they moved");
+
+        // A real hit is: one weightless ball thrown at another.
+        let target = spawn_object(app.world_mut(), &ball(10.0, 2.0, sound_prop()));
+        let mut thrower = ball(12.0, 2.0, sound_prop());
+        thrower.physics.as_mut().unwrap().start_speed = [-4.0, 0.0, 0.0];
+        spawn_object(app.world_mut(), &thrower);
+        assert_eq!(sounds_in(&mut app, 1.0), 2, "both hear it");
+        assert!(place(&app, target).x < 10.0, "pushed");
+    }
+
+    fn sound_prop() -> PhysicsProp {
+        PhysicsProp { hit_sound: "tone.wav".into(), gravity: 0.0, ..default() }
     }
 
     #[test]

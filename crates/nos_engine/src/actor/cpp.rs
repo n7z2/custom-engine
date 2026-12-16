@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 35;
+pub const NOS_API_VERSION: u32 = 36;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -600,6 +600,10 @@ pub struct NosClass {
     /// true) or `NOS_ROUTINE_WAIT_UNTIL` (true: go on): the routine's handle and
     /// the step's number, counted from 0.
     pub on_routine_step: extern "C" fn(*mut c_void, *mut NosContext, u64, u32) -> bool,
+    /// Its object and a solid thing started touching (both are told): that
+    /// object, where in the world, the way it pushed this one (length 1) and
+    /// how hard, in newton-seconds (0 when a character's walking was stopped).
+    pub on_hit: extern "C" fn(*mut c_void, *mut NosContext, u64, NosVec3, NosVec3, f32),
 }
 
 // SAFETY: class and field tables are constant data and functions, never
@@ -1929,6 +1933,9 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
         Call::Timer(handle, _) => (class.on_timer)(ptr, ctx, handle.0),
         Call::OverlapBegin(other) => (class.on_overlap_begin)(ptr, ctx, other.to_bits()),
         Call::OverlapEnd(other) => (class.on_overlap_end)(ptr, ctx, other.to_bits()),
+        Call::Hit { other, point, normal, impulse } => {
+            (class.on_hit)(ptr, ctx, other.to_bits(), point.into(), normal.into(), impulse)
+        }
         Call::Clicked(button, _) => (class.on_clicked)(ptr, ctx, button.to_bits()),
         Call::RoutineStep(handle, index, _, done) => done.set((class.on_routine_step)(ptr, ctx, handle.0, index as u32)),
         Call::Changed(control, says, _) => {
@@ -2324,6 +2331,7 @@ mod tests {
         log(format!("move done {how}"));
     }
     extern "C" fn on_other(_: *mut c_void, _: *mut NosContext, _: u64) {}
+    extern "C" fn on_hit(_: *mut c_void, _: *mut NosContext, _: u64, _: NosVec3, _: NosVec3, _: f32) {}
     extern "C" fn on_changed(_: *mut c_void, _: *mut NosContext, _: u64, _: u32, _: f32, _: *const c_char, _: u32) {}
     extern "C" fn on_timer(_: *mut c_void, c: *mut NosContext, handle: u64) {
         let (api, ctx) = api(c);
@@ -2352,6 +2360,7 @@ mod tests {
         on_clicked: on_other,
         on_changed,
         on_routine_step,
+        on_hit,
     };
 
     /// The same class built on Pawn instead.

@@ -20,7 +20,7 @@ use bevy::prelude::*;
 
 use crate::{
     actor::{PlaySet, StopSet},
-    physics::{ColliderOwner, CollisionReady, PropBody, FALL_LIMIT},
+    physics::{CharacterHitsFromPhysics, ColliderOwner, CollisionReady, PropBody, SolidHit, FALL_LIMIT},
     EngineMode,
 };
 
@@ -128,6 +128,9 @@ pub struct CharacterMotion {
     placed: bool,
     /// The capsule other things collide with.
     pub(crate) body: Entity,
+    /// The colliders its movement ran into lately, with when (`Time`'s
+    /// seconds): a hit is told once, not every frame it walks into a wall.
+    touching: Vec<(Entity, f32)>,
 }
 
 /// What physics props bump into: a capsule that follows the character. Separate
@@ -160,6 +163,7 @@ fn begin_motion(
             grounded: false,
             placed: false,
             body,
+            touching: Vec::new(),
         });
     }
 }
@@ -232,13 +236,48 @@ fn push_props(props: &mut PropQuery, touched: &[Hit], velocity: Vec3, force: f32
     }
 }
 
+/// How long, in seconds, something the character's movement ran into counts as
+/// still touched: running into it again within that is the same hit.
+const TOUCH_MEMORY: f32 = 0.2;
+
+/// Tells what the character's movement ran into this frame ([`SolidHit`]), if
+/// it wasn't touching it a moment before: once as it walks into a wall, lands
+/// on a floor or bumps a crate, not every frame it keeps pushing. What physics
+/// just told hitting it (`from_physics`, a thing thrown at it) counts as touched.
+fn tell_hits(
+    motion: &mut CharacterMotion,
+    touched: Vec<Hit>,
+    from_physics: &[(Entity, Entity)],
+    now: f32,
+    hits: &mut EventWriter<SolidHit>,
+) {
+    motion.touching.retain(|(_, when)| now - when < TOUCH_MEMORY);
+    for &(_, other) in from_physics.iter().filter(|(body, _)| *body == motion.body) {
+        match motion.touching.iter_mut().find(|(e, _)| *e == other) {
+            Some(touching) => touching.1 = now,
+            None => motion.touching.push((other, now)),
+        }
+    }
+    for hit in touched {
+        if let Some(touching) = motion.touching.iter_mut().find(|(e, _)| *e == hit.entity) {
+            touching.1 = now;
+            continue;
+        }
+        motion.touching.push((hit.entity, now));
+        hits.write(SolidHit { first: motion.body, second: hit.entity, point: hit.point, normal: hit.normal, impulse: 0.0 });
+    }
+}
+
 pub(crate) fn move_characters(
     time: Res<Time>,
     ready: Res<CollisionReady>,
     query: SpatialQuery,
     mut characters: Query<(&mut Transform, &Character, &mut Pawn, &mut CharacterMotion)>,
     mut props: PropQuery,
+    mut hits: EventWriter<SolidHit>,
+    mut from_physics: ResMut<CharacterHitsFromPhysics>,
 ) {
+    let from_physics = std::mem::take(&mut from_physics.0);
     if !ready.is_ready() {
         return;
     }
@@ -262,10 +301,14 @@ pub(crate) fn move_characters(
             motion.placed = true;
         }
         let walking = Vec3::new(motion.velocity.x, 0.0, motion.velocity.z);
+        let mut touched = Vec::new();
         for _ in 0..steps as u32 {
             transform.translation = body.step(transform.translation, &mut motion, dt);
-            push_props(&mut props, &body.touched.take(), walking, p.push_force, dt);
+            let step_touched = body.touched.take();
+            push_props(&mut props, &step_touched, walking, p.push_force, dt);
+            touched.extend(step_touched);
         }
+        tell_hits(&mut motion, touched, &from_physics, time.elapsed_secs(), &mut hits);
 
         // Fell out of the level.
         if transform.translation.y < motion.start.translation.y - FALL_LIMIT {
@@ -461,6 +504,8 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
                         feet.y -= hit.distance;
                         motion.velocity.y = 0.0;
                         motion.grounded = true;
+                        // Landed on it.
+                        self.touched.borrow_mut().push(hit);
                     }
                 }
             }

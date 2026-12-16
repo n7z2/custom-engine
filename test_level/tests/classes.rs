@@ -73,12 +73,13 @@ fn position(app: &mut App, name: &str) -> Vec3 {
     found.unwrap().1.translation
 }
 
-/// Where it is in the world, also when it's attached to something.
+/// Its own transform (from its parent, if attached), whatever kind of object it is.
 fn transform_of(app: &mut App, name: &str) -> Transform {
     let mut query = app.world_mut().query::<(&Name, &Transform)>();
     *query.iter(app.world()).find(|(n, _)| n.as_str() == name).unwrap_or_else(|| panic!("no {name}")).1
 }
 
+/// Where it is in the world, also when it's attached to something.
 fn world_position(app: &mut App, name: &str) -> Vec3 {
     let mut query = app.world_mut().query_filtered::<(&Name, &GlobalTransform), With<LevelObject>>();
     let found = query.iter(app.world()).find(|(n, _)| n.as_str() == name);
@@ -861,6 +862,8 @@ extern "C" {
     fn stagehand_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Pusher.cpp.
     fn pusher_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
+    /// And in tests/cpp/HitProbe.cpp.
+    fn hit_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
 }
 
 /// A C++ `nos::Character` that walks to a place and back, with what it tagged
@@ -1071,6 +1074,28 @@ fn cpp_forces_push_what_simulates_physics() {
     let (axis, _) = (transform_of(&mut app, "Aside").rotation * before.inverse()).to_axis_angle();
     assert!(axis.abs_diff_eq(Vec3::Y, 0.01), "{axis}");
     assert_eq!(transform_of(&mut app, "Statue").translation, Vec3::new(0.0, 2.0, 5.0), "didn't move");
+}
+
+#[test]
+fn cpp_hits_tell_both_sides_once() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(hit_probe_test_classes);
+    // A 10 kg ball dropped from 1 m (its bottom) lands at 4.43 m/s: about 44 N s.
+    let probe = |expected: &str| actor("HitProbe", &[("expected", expected), ("min_impulse", "38.0"), ("max_impulse", "51.0")]);
+    let floor = LevelObjectData { name: "Floor".into(), ..floor() }.with_actor(probe("\"Ball\""));
+    let floor = spawn_object(app.world_mut(), &floor);
+    let mut ball = solid(Shape::Sphere { radius: 0.25 }, Transform::from_xyz(0.0, 1.25, 0.0));
+    ball.name = "Ball".into();
+    ball.physics = Some(nos_engine::physics::PhysicsProp { mass: 10.0, ..default() });
+    let ball = spawn_object(app.world_mut(), &ball.with_actor(probe("\"Floor\"")));
+    run(&mut app, 2.0);
+    let tags = |app: &App, e: Entity| {
+        let mut tags = app.world().get::<nos_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    assert_eq!(tags(&app, ball), ["AtGround", "Expected", "Hard", "Hit", "Up"]);
+    assert_eq!(tags(&app, floor), ["AtGround", "Down", "Expected", "Hard", "Hit"]);
 }
 
 #[test]

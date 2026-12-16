@@ -339,6 +339,32 @@ mod tests {
     }
 
     #[test]
+    fn a_body_gone_to_sleep_wakes_when_pushed() {
+        let mut app = test_app(60.0);
+        let me = me(&mut app);
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        let mut data = ball(0.0);
+        data.physics.as_mut().unwrap().gravity = 1.0;
+        let resting = spawn_object(app.world_mut(), &data);
+        let asleep = |app: &App| {
+            let Body::Moving(body) = body_of(app.world(), resting) else { return false };
+            app.world().get::<avian3d::prelude::Sleeping>(body).is_some()
+        };
+        for _ in 0..600 {
+            app.update();
+            if asleep(&app) {
+                break;
+            }
+        }
+        assert!(asleep(&app), "lying still, it went to sleep");
+
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: me };
+        assert!(ctx.physics().add_impulse(resting, Vec3::new(30.0, 0.0, 0.0), false));
+        run(&mut app, 0.5);
+        assert!(place(&app, resting).x > 0.2, "woke and rolled: {}", place(&app, resting));
+    }
+
+    #[test]
     fn locked_axes_stay_still() {
         let mut app = test_app(60.0);
         let me = me(&mut app);
