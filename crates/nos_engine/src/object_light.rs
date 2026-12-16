@@ -16,7 +16,7 @@ use bevy::{
 use crate::{
     bake::{StaticGeometry, StaticOccluders},
     level::LevelObject,
-    render::{linear_rgb, Lamp, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
+    render::{linear_rgb, time_of_day::EnvironmentNow, Lamp, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
     EngineMode,
 };
 
@@ -142,7 +142,7 @@ fn light_moving_objects(
     time: Res<Time>,
     mode: Res<State<EngineMode>>,
     occluders: Res<StaticOccluders>,
-    env: Res<NosEnvironment>,
+    env: EnvironmentNow,
     lights: Query<(&NosPointLight, &GlobalTransform), Without<Mesh3d>>,
     mut meshes: Query<
         (Entity, &mut GlobalTransform, Option<&Aabb>, Option<&mut MeshTag>),

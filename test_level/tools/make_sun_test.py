@@ -4,7 +4,11 @@ row of posts going off to 110 m (how far the shadows reach), a spot lamp in a
 closed shed (its shadow map is kept beside the sun's). The Apartment has no sun
 yet.
 
-    python test_level/tools/make_sun_test.py
+    python test_level/tools/make_sun_test.py [--time HOURS] [--fog] [--clouds]
+
+`--time 18.5` gives the sky that time of day (the sun, moon, colours, light and
+fog follow it; at 12 the sun is where it is without), `--fog` turns the fog on,
+`--clouds` adds clouds.
 
 Writes `assets/cutout_test/` (the fence, make_cutout_test.py's) and
 `assets/levels/SunTest.level.ron`, not kept in git. Open the level in the
@@ -13,6 +17,7 @@ editor, per pixel (View Mode > Lighting Method), or:
     cargo run -p test_level --bin apartment-editor -- --lighting per-pixel
         --level test_level/assets/levels/SunTest.level.ron --camera 0,2.2,9,0,-8 --screenshot screenshots/sun.png
 """
+import argparse
 import json
 import math
 
@@ -62,27 +67,44 @@ def shed():
     )
 
 
-def sky():
+def sky(time):
     to_sun = [-c / math.dist(SUN, (0, 0, 0)) for c in SUN]
     height = math.degrees(math.asin(to_sun[1]))
     around = math.degrees(math.atan2(to_sun[0], -to_sun[2]))
+    hours = "" if time is None else f"time: Some({time}), "
     return f"""        (
             name: "Sky",
             transform: (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
-            kind: Sky((top: (0.20, 0.42, 0.75), horizon: (0.70, 0.80, 0.88), ground: (0.30, 0.30, 0.28), stars: 0.0,
+            kind: Sky(({hours}top: (0.20, 0.42, 0.75), horizon: (0.70, 0.80, 0.88), ground: (0.30, 0.30, 0.28), stars: 0.0,
                 disc_color: (1.0, 0.96, 0.82), disc_height: {height:.2f}, disc_direction: {around:.2f})),
         ),
 """
 
 
+def clouds():
+    return """        (
+            name: "Clouds",
+            transform: (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+            kind: Clouds((color: (1.0, 0.99, 0.96), dark_color: (0.50, 0.56, 0.66))),
+        ),
+"""
+
+
 def main():
+    arguments = argparse.ArgumentParser()
+    arguments.add_argument("--time", type=float)
+    arguments.add_argument("--fog", action="store_true")
+    arguments.add_argument("--clouds", action="store_true")
+    options = arguments.parse_args()
     cutout.OUT.mkdir(parents=True, exist_ok=True)
     (cutout.OUT / "fence.gltf").write_text(json.dumps(cutout.fence_gltf(cutout.fence_texture())))
     posts = "".join(
         box(f"Post {i}", (0.4, 2.0, 0.4), (-1.5 if i % 2 else 0.5, 1.0, -5.0 * i), PLASTER) for i in range(1, 23)
     )
     objects = box("Ground", (240.0, 0.1, 240.0), (0.0, -0.05, -60.0), GRASS) + room() + shed() + posts
-    objects += cutout.fence("Fence", -1.0, True) + sky()
+    objects += cutout.fence("Fence", -1.0, True) + sky(options.time)
+    if options.clouds:
+        objects += clouds()
     LEVEL.write_text(f"""(
     name: "SunTest",
     environment: (
@@ -91,7 +113,7 @@ def main():
         sun_direction: {SUN},
         sun_color: (1.0, 0.95, 0.85),
         sun_intensity: 0.9,
-        fog_enabled: false,
+        fog_enabled: {str(options.fog).lower()},
         fog_color: (0.70, 0.80, 0.88),
         fog_start: 10.0,
         fog_end: 60.0,

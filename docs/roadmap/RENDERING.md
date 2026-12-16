@@ -237,21 +237,26 @@ foliage) is left for later.
         Spot and sun maps are at most 2048 px (they share one size in Bevy), so
         High no longer makes spot lights' sharper than Medium's. Checked on
         `test_level/tools/make_sun_test.py`'s level: the Apartment has no sun
-      - [ ] Part 3b, time of day: the sun and the sky change together (WORLD.md
-        2), set and read from game code in Rust, C and C++ (a group of its own;
-        Unreal: turning the directional light, which its sky follows).
-        - A time in hours on the existing Sky object, off unless set: a level
-          without one looks exactly as now, no second sky
-        - It moves the sky's disc and Level Settings' sun direction together,
-          and blends the sky's colours (its night / dusk / day), stars, the
-          sun's and ambient light's colour and brightness, and the fog's
-        - The same group switches and reads Level Settings' Sun shadows
-          (Unreal: `SetCastShadows` on the directional light), in Rust, C and
-          C++, until play stops: there's no game code function for it yet
-        - How fast time passes is the game's: no clock in the engine
-        - Put back when play stops. Per vertex only what isn't baked follows it
-          (the sky, fog, moving objects' light; check which): say so in the tooltip
-        - If the sky is to light surfaces through an environment map,
+      - [x] Part 3b, time of day (WORLD.md 2): Properties > Sky > **Time of day**
+        in hours (`Sky::time`, off and not saved unless set; without one nothing
+        changes), and a group of its own in game code, `sky.set_time_of_day` /
+        `time_of_day` / `set_sun_shadows` / `sun_shadows` (C API 39; Unreal:
+        turning the directional light, which its sky follows), until play stops.
+        No clock in the engine. Worked out beside the saved settings each frame
+        (`render/time_of_day.rs`, `EnvironmentNow`), so saving and undo never
+        see it. Decided:
+        - Noon is the light set in Level Settings, from the Sky's Height and
+          Direction; the sun is up from 6 to 18 (no seasons or places on Earth)
+        - Its light fades to none at the horizon; from about 18:35 to 5:25 the
+          disc is the moon, across from it, with 0.12 of the sun's light. In
+          between (18:00 to 18:35, 5:25 to 6:00) there's no sun light and no
+          shadow map. Sun shadows switches the moon's too
+        - The sky's colours are its Night / Dusk / Day buttons' (its own rows
+          greyed out; a picture keeps its colours, darker at night); the fog
+          follows the horizon's, clouds change too
+        - Per vertex the bake uses the time there is when it runs and stays so;
+          the sky, fog, moving objects and what isn't baked follow
+        - The sky doesn't light surfaces through an environment map. If it's to,
           `lit_per_pixel` needs Bevy's
           `environment_map::environment_map_light` added: it leaves out
           environment maps, irradiance volumes, lightmaps, transmission,
@@ -264,9 +269,13 @@ foliage) is left for later.
         active 3D camera), and look at Low (512 px, hard edges) up close for
         shadow acne. Measure too what tube shadows cost: `tube_shadow_of`
         looping over the cluster's lights for each tube part per pixel, and
-        the extra cube map per shadowed tube. A masked (cut-out) object in the
-        Apartment casting a cut-out shadow (a plant, a fence or a grille),
-        the way item 27 part 3 took the models' maps into the Apartment
+        the extra cube map per shadowed tube. Measure also a time of day
+        that keeps changing: every material is sent to the graphics card again
+        each frame (per pixel that's new). Left to see in play from part 3b:
+        time passing continuously (the sun's shadows shimmering), Stop putting
+        the time and Sun shadows back, and Sun shadows switched from code. A
+        masked (cut-out) object in the Apartment casting a cut-out shadow (a
+        plant, a fence or a grille), the way item 27 part 3 took the models' maps into the Apartment
 - [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
       occlusion and tone mapping, set in post-process volumes and Level Settings,
       each with an on / off and quality setting for players. Look then at the

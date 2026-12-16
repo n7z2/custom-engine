@@ -43,7 +43,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     draw_mode::{DrawMode, ShowFlags},
-    fog_shown, LightHidden, NosEnvironment, NosMaterial, NosPointLight, NosSpotLight,
+    fog_shown,
+    time_of_day::EnvironmentNow,
+    LightHidden, NosEnvironment, NosMaterial, NosPointLight, NosSpotLight,
 };
 use crate::{project::ProjectSettings, shadows::Effect};
 
@@ -483,7 +485,7 @@ fn sun_transform(direction: Vec3) -> Transform {
 #[allow(clippy::type_complexity)]
 fn light_per_pixel(
     mut commands: Commands,
-    env: Res<NosEnvironment>,
+    env: EnvironmentNow,
     (draw, show): (Option<Res<DrawMode>>, Option<Res<ShowFlags>>),
     project: Option<Res<ProjectSettings>>,
     lamps: Query<(Entity, &NosPointLight, Has<LightHidden>, Option<&PointLight>, Option<&SpotLight>)>,
@@ -1115,6 +1117,30 @@ mod tests {
         app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::Off;
         app.update();
         assert!(!sun(&mut app).0, "no real-time shadows at all");
+    }
+
+    #[test]
+    fn the_sun_follows_the_time_of_day_and_is_gone_when_it_gives_no_light() {
+        use crate::render::{sky::Sky, time_of_day::{day_at, DayNow}};
+        let mut app = app(LightingMethod::PerPixel);
+        app.update();
+        let mut sun = |hours: f32| {
+            let level = app.world().resource::<NosEnvironment>().clone();
+            app.insert_resource(DayNow(Some(day_at(hours, &Sky::day(), &level))));
+            app.update();
+            let world = app.world_mut();
+            let found = world.query_filtered::<(&DirectionalLight, &Transform), With<PerPixelSun>>().single(world).ok();
+            (found.map(|(light, place)| (light.illuminance, light.shadows_enabled, *place.forward())), world.resource::<AmbientLight>().brightness)
+        };
+        let (noon, day_ambient) = sun(12.0);
+        let (lux, shadows, along) = noon.unwrap();
+        assert!((lux - sun_lux(0.6)).abs() < 1.0 && shadows);
+        assert!(along.distance(-Sky::day().disc_dir()) < 1e-3, "from the sky's sun, not Level Settings' direction");
+        let (evening, _) = sun(16.0);
+        assert!(evening.unwrap().2.distance(along) > 0.5, "it moved");
+        assert_eq!(sun(18.25).0, None, "below the horizon: no light, so no shadow maps");
+        let (moon, night_ambient) = sun(0.0);
+        assert!(moon.unwrap().0 < lux * 0.2 && night_ambient < day_ambient * 0.5);
     }
 
     #[test]

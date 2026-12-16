@@ -1470,6 +1470,41 @@ public:
     bool casts_shadows(Entity of) const { return api().light_casts_shadows(ctx(), of.bits()); }
 };
 
+/// `sky`: the level's time of day and its sun's shadows, until play stops:
+/// `sky.set_time_of_day(18.5f)`. Unreal: a directional light turned from code
+/// with the sky following it.
+class SkyGroup : public detail::Group {
+public:
+    using Group::Group;
+
+    /// Hours, 0 to 24 (18.5 is half past six in the evening; more or less goes
+    /// round: 25 is 1): the sky's sun or moon, colours and stars, and the
+    /// level's sun, ambient light, fog and clouds are those of that time from
+    /// the next frame. How fast time goes by is the game's: call it as often as
+    /// it should change. Lit per vertex, the light baked into static objects
+    /// stays as it was baked; the sky, the fog, moving objects and what isn't
+    /// baked follow. False if the level has no Sky, or `hours` isn't a number.
+    /// Unreal: the directional light's SetActorRotation, or the Sun and Sky
+    /// actor's Solar Time.
+    bool set_time_of_day(float hours) { return api().sky_set_time_of_day(ctx(), hours); }
+    /// Hours, 0 up to 24; none if the sky has no time of day (Properties), or
+    /// the level has no Sky. Unreal: the Sun and Sky actor's Solar Time.
+    std::optional<float> time_of_day() const {
+        float hours = api().sky_time_of_day(ctx());
+        if (hours < 0.0f) {
+            return std::nullopt;
+        }
+        return hours;
+    }
+    /// Whether things cast shadows in the sun's (or moon's) light (Level
+    /// Settings > Sun shadows): in real time when lit per pixel; lit per vertex,
+    /// baked shadows stay as baked and moving objects follow. Unreal:
+    /// SetCastShadows on the directional light.
+    void set_sun_shadows(bool on) { api().sky_set_sun_shadows(ctx(), on); }
+    /// Unreal: CastShadows of the directional light.
+    bool sun_shadows() const { return api().sky_sun_shadows(ctx()); }
+};
+
 /// `screen`: how the picture is drawn, and screen effects over a camera's
 /// picture. Unreal: view modes, show flags, post-process materials.
 class ScreenGroup : public detail::Group {
@@ -1868,6 +1903,7 @@ protected:
     PhysicsGroup physics{link_};
     CameraGroup camera{link_};
     LightGroup light{link_};
+    SkyGroup sky{link_};
     ScreenGroup screen{link_};
     LogGroup log{link_};
     RenderingGroup rendering{link_};

@@ -36,7 +36,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 38;
+pub const NOS_API_VERSION: u32 = 39;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -825,6 +825,12 @@ pub struct NosApi {
     pub light_cone_angle: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_cast_shadows: extern "C" fn(Ctx, u64, bool) -> bool,
     pub light_casts_shadows: extern "C" fn(Ctx, u64) -> bool,
+    /// Hours; false if the level has no Sky.
+    pub sky_set_time_of_day: extern "C" fn(Ctx, f32) -> bool,
+    /// Hours; -1 without one.
+    pub sky_time_of_day: extern "C" fn(Ctx) -> f32,
+    pub sky_set_sun_shadows: extern "C" fn(Ctx, bool),
+    pub sky_sun_shadows: extern "C" fn(Ctx) -> bool,
     /// [`DrawMode::index`]; one it doesn't know is left alone.
     pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
     pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
@@ -1498,6 +1504,20 @@ extern "C" fn api_light_casts_shadows(ctx: Ctx, of: u64) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().casts_shadows(e)))
 }
 
+// sky
+extern "C" fn api_sky_set_time_of_day(ctx: Ctx, hours: f32) -> bool {
+    with(ctx, |ctx| ctx.sky().set_time_of_day(hours))
+}
+extern "C" fn api_sky_time_of_day(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.sky().time_of_day().unwrap_or(-1.0))
+}
+extern "C" fn api_sky_set_sun_shadows(ctx: Ctx, on: bool) {
+    with(ctx, |ctx| ctx.sky().set_sun_shadows(on))
+}
+extern "C" fn api_sky_sun_shadows(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.sky().sun_shadows())
+}
+
 // screen
 extern "C" fn api_screen_set_draw_mode(ctx: Ctx, mode: u32) {
     if let Some(mode) = DrawMode::from_index(mode) {
@@ -1834,6 +1854,10 @@ static API: NosApi = NosApi {
     light_cone_angle: api_light_cone_angle,
     light_set_cast_shadows: api_light_set_cast_shadows,
     light_casts_shadows: api_light_casts_shadows,
+    sky_set_time_of_day: api_sky_set_time_of_day,
+    sky_time_of_day: api_sky_time_of_day,
+    sky_set_sun_shadows: api_sky_set_sun_shadows,
+    sky_sun_shadows: api_sky_sun_shadows,
     screen_set_draw_mode: api_screen_set_draw_mode,
     screen_draw_mode: api_screen_draw_mode,
     screen_set_show_flag: api_screen_set_show_flag,
@@ -2946,6 +2970,26 @@ mod tests {
         assert!(!(API.screen_remove_effect)(ctx, v, shader));
         assert!(!(API.screen_set_effect_value)(ctx, v, shader, noise, 1.0), "not on any more");
         assert!(!(API.screen_set_effect_vector)(ctx, v, shader, tint, red), "not on any more");
+    }
+
+    #[test]
+    fn the_skys_time_and_the_suns_shadows_from_cpp() {
+        let mut app = test_app(60.0);
+        let sky = LevelObjectData::new("Sky", Transform::IDENTITY, ObjectKind::Sky(default()));
+        let thing = LevelObjectData::new("Thing", Transform::IDENTITY, ObjectKind::Empty);
+        let me = spawn_object(app.world_mut(), &thing);
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert!(!(API.sky_set_time_of_day)(ctx, 7.0), "no sky");
+        spawn_object(app.world_mut(), &sky);
+        let mut actx = ActorContext { ecs: app.world_mut(), entity: me };
+        let ctx = &mut actx as *mut ActorContext as Ctx;
+        assert_eq!((API.sky_time_of_day)(ctx), -1.0, "none set");
+        assert!((API.sky_set_time_of_day)(ctx, 18.5));
+        assert_eq!((API.sky_time_of_day)(ctx), 18.5);
+        assert!((API.sky_sun_shadows)(ctx));
+        (API.sky_set_sun_shadows)(ctx, false);
+        assert!(!(API.sky_sun_shadows)(ctx));
     }
 
     #[test]

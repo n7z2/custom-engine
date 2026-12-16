@@ -79,6 +79,9 @@ groups! {
     /// Lights: a spot light added to an object, and any light's settings, like
     /// Unreal's `USpotLightComponent` and `ULightComponent` setters.
     light -> LightGroup;
+    /// The sky's time of day and its sun's shadows, like Unreal's directional
+    /// light turned from code with the sky following it.
+    sky -> SkyGroup;
     /// How the picture is drawn, and screen effects over a camera's picture,
     /// like Unreal's view modes, show flags and post-process materials.
     screen -> ScreenGroup;

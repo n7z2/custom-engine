@@ -5,6 +5,73 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 111, Time of day (item 28 part 3b, so part 3 is done)
+
+**Done** (engine, editor, C++ API; the Apartment's level and classes unchanged)
+- Properties > Sky > **Time of day** (hours; a tick box, off unless set and only
+  then saved: `Sky::time`). It moves the sky's sun and moon and the level's sun
+  together, and changes the sky's colours and stars, the sun's and ambient
+  light, the fog and the clouds. What it decides is greyed out (the Sky's
+  colours, stars and glow; Level Settings' Sun direction).
+- Game code, a group of its own in Rust, C (`NOS_API_VERSION` 39) and C++:
+  `sky.set_time_of_day(hours)`, `time_of_day()`, `set_sun_shadows(on)`,
+  `sun_shadows()`, until play stops. No clock in the engine.
+- Worked out each frame beside the saved settings (`render/time_of_day.rs`:
+  `DayNow`; what draws reads `EnvironmentNow`, the level's own where no sky has
+  a time), so saving and undo only see what was set.
+- Decided: noon is Level Settings' light from the Sky's Height and Direction;
+  the sun is up from 6 to 18 whatever the Height. Its light fades to none at the
+  horizon. From about 18:35 to 5:25 the disc is the moon, across from it, with
+  0.12 of the sun's light (none if Sun intensity is 0); in between there's no
+  sun light and no shadow map. The sky's colours are those of its Night / Dusk /
+  Day buttons; a picture keeps its colours and gets darker. The time goes on
+  every Sky of the level; the one shown counts, and a hidden one does nothing.
+  A time that isn't a number (written by hand in a file) counts as none.
+- The Sky's Night / Dusk / Day / Storm buttons fill in the whole Sky, so they
+  also switch Time of day off.
+- **Per vertex**, the light baked into static objects stays as it was baked (at
+  the time there was then) until the next bake. The sky, fog, clouds, moving
+  objects and what isn't baked follow at once. The tooltip says so.
+- `make_sun_test.py` takes `--time 18.5`, `--fog` and `--clouds`.
+- Tests: noon as set, the sun's path, nothing jumping from minute to minute,
+  night and dusk, a picture, the level's settings untouched, no sun light entity
+  below the horizon, the bake, old files and saving, game code in Rust and from
+  C put back on Stop, the editor's copy to other selected skies.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes, no warnings. `cargo.exe test --workspace --lib --bins --tests`:
+  editor 276 + 2 (own_look) + 6 (own_names), nos_engine 276, cpp_parity 2,
+  manual 14, old_name 2, nos_header_tool 6, nos_derive 2, test_level classes
+  66, all passing.
+
+**Checked by eye** (`screenshots/s111-*`, the editor on SunTest): per pixel
+without a time, at 12 (the same light), 16:30, 17:30, 17:45, 18:00, 18:18,
+18:48, 20:00, 22:00 (the moon) and 0:00; fog with clouds at 12 and 18; per vertex
+at 17, and at 0 also with fog and clouds; the Sky's rows with and without a
+time, the tooltip, Level Settings. A C++ class made for the check (taken out
+again) set 18 in play on a level at 12, both methods: per vertex the baked walls
+stayed lit as at noon while the sky, fog and a box that isn't baked changed. A
+level saved at 17:30 kept its own colours and light. The Apartment from four
+places (three in both methods) and SunTest without a time, against a build of the
+last commit: the same but for what differs between two runs anyway (rain, TV,
+flicker). One of the four only shows a wall.
+
+**Unverified**: the row and undo by hand; time going by smoothly in play (the sun's
+shadows shimmering as it moves; every material is sent to the graphics card
+again each frame the time changes: frame time not measured); Stop putting it
+back seen on screen (tested only); switching Sun shadows from code seen in
+play; a sky picture with a time; the standalone game.
+
+**Known limits**: a Sky with a low Height (the Dusk one's 4°) has its sun that
+low at noon too. A level load, an undo or Stop can draw one frame with the
+old time: `DayNow` is worked out in `PreUpdate`, at the frame's start. To compare
+with an older build, use another target folder or touch the files: two copies of
+the repo sharing one `target` run each other's program.
+
+**Next**: item 28 part 4, the Apartment (the window's light changing with the
+time, the flashlight, README pictures, frame times).
+
+---
+
 ## 2026-12-16: Session 110, The sun's shadows (item 28 part 3a)
 
 **Done** (engine, editor; finished from a session that was cut off)

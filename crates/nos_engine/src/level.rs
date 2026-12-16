@@ -21,7 +21,7 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actor::{ActorData, ActorRegistry},
+    actor::{sky::SunShadowsBefore, ActorData, ActorRegistry},
     cctv::{CameraFeed, SecurityCamera},
     character::Character,
     anim::AnimatedModel,
@@ -1119,6 +1119,8 @@ pub fn replace_level(world: &mut World, level: &Level) {
         }
     }
     *world.resource_mut::<NosEnvironment>() = (&level.environment).into();
+    // What game code switched belonged to the level before.
+    world.remove_resource::<SunShadowsBefore>();
     world.insert_resource(LevelFolders(level.folders.clone()));
     for object in &level.objects {
         spawn_object(world, object);
@@ -1646,5 +1648,19 @@ mod tests {
         assert!(!env.sun_shadows);
         let text = ron::to_string(&EnvironmentData::from(&env)).unwrap();
         assert_eq!(ron::from_str::<EnvironmentData>(&text).unwrap(), own, "{text}");
+    }
+
+    #[test]
+    fn a_skys_time_of_day_is_saved_only_when_set() {
+        // As in files from before there was a time.
+        let old = "Sky((top: (0.2, 0.4, 0.7), stars: 0.0, disc_height: 50.0))";
+        let kind: ObjectKind = ron::from_str(old).unwrap();
+        let ObjectKind::Sky(sky) = &kind else { panic!("{kind:?}") };
+        assert_eq!((sky.time, sky.disc_height), (None, 50.0));
+        assert!(!ron::to_string(&kind).unwrap().contains("time"), "not written without one");
+
+        let evening = ObjectKind::Sky(Sky { time: Some(18.5), ..sky.clone() });
+        let text = ron::to_string(&evening).unwrap();
+        assert_eq!(ron::from_str::<ObjectKind>(&text).unwrap(), evening, "{text}");
     }
 }

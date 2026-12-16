@@ -1466,3 +1466,6 @@ a game needs them:
       4a)
 - [ ] Preferences: Export... / Import... and Set as Default, as Project
       Settings' (left out of roadmap item 22 part 4a)
+- [ ] Sky > Time of day: shown and typed as a clock (18:30), and the sun moved
+      in the viewport with Ctrl+L and the mouse, as Unreal's (left out of
+      roadmap item 28 part 3b)

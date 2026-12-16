@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 38
+#define NOS_API_VERSION 39
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -576,6 +576,21 @@ struct NosApi {
        false if it isn't a light. Unreal: SetCastShadows. */
     bool (*light_set_cast_shadows)(void*, NosEntity of, bool on);
     bool (*light_casts_shadows)(void*, NosEntity of);
+
+    /* The time of day in hours, 0 to 24 (more or less goes round), until play
+       stops: the sky, sun or moon, ambient light, fog and clouds of that time.
+       Lit per vertex, baked light stays as baked. False if the level has no Sky
+       or it isn't a number. How fast time goes by is the game's. Unreal: the
+       directional light's SetActorRotation with the sky following it. */
+    bool (*sky_set_time_of_day)(void*, float hours);
+    /* -1 if the sky has none, or there's no Sky. */
+    float (*sky_time_of_day)(void*);
+    /* Whether things cast shadows in the sun's (or moon's) light, until play
+       stops (Level Settings > Sun shadows): in real time when lit per pixel;
+       lit per vertex, baked shadows stay as baked. Unreal: SetCastShadows on
+       the directional light. */
+    void (*sky_set_sun_shadows)(void*, bool on);
+    bool (*sky_sun_shadows)(void*);
 
     /* How surfaces are drawn (0 lit, 1 unlit, 2 wireframe, 3 lit wireframe,
        4 lighting only, 5 light complexity, 6 collision, 7 vertex colours,

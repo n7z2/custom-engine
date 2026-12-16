@@ -20,6 +20,7 @@ mod mipmap;
 pub mod post_process_volume;
 pub mod screen_effect;
 pub mod sky;
+pub mod time_of_day;
 
 use std::collections::HashMap;
 
@@ -67,7 +68,7 @@ impl Plugin for NosRenderPlugin {
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
-        app.add_plugins((sky::SkyPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
             // No prepasses. Lit per vertex, shadows are baked into vertex
             // colours or drawn as blobs, and there are no Bevy lights, so
             // no shadow maps are drawn; per pixel, the real-time lights whose
@@ -148,8 +149,10 @@ fn follow_project_rendering(project: Res<ProjectSettings>, mut settings: ResMut<
     settings.set_if_neq(NosRenderSettings::from_project(&project.rendering));
 }
 
-/// World lighting / fog / colour depth. Think "World Settings" in Unreal.
-#[derive(Resource, Clone, Debug)]
+/// World lighting / fog / colour depth, as set and saved in the level. Think
+/// "World Settings" in Unreal. What draws with it reads
+/// [`time_of_day::EnvironmentNow`]: it as it is at the sky's time of day.
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct NosEnvironment {
     pub ambient_color: Color,
     pub ambient_intensity: f32,
@@ -583,7 +586,7 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
 /// docs/ROADMAP.md.
 #[allow(clippy::too_many_arguments)]
 fn sync_material_uniforms(
-    env: Res<NosEnvironment>,
+    env: time_of_day::EnvironmentNow,
     draw: Option<Res<draw_mode::DrawMode>>,
     show: Option<Res<draw_mode::ShowFlags>>,
     method: Option<Res<lighting::ActiveLightingMethod>>,
@@ -912,7 +915,7 @@ pub const EDITOR_LAYER: usize = 2;
 
 /// Behind everything: the fog's colour, black when drawing wireframes or such.
 fn sync_clear_color(
-    env: Res<NosEnvironment>,
+    env: time_of_day::EnvironmentNow,
     draw: Res<draw_mode::DrawMode>,
     mut cameras: Query<&mut Camera, With<NosCamera>>,
 ) {

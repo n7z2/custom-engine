@@ -1,6 +1,7 @@
 //! The sky, as objects in the level: [`Sky`] (colours or a picture, stars, moon
 //! or sun, lightning) and [`Clouds`] (a layer with a height and thickness). The
-//! first visible one of each counts.
+//! first visible one of each counts. A sky with a time of day looks as it does
+//! then ([`time_of_day`](super::time_of_day)).
 
 use bevy::{
     asset::embedded_asset,
@@ -16,7 +17,11 @@ use bevy::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{linear_rgb, NosEnvironment};
+use super::{
+    linear_rgb,
+    time_of_day::{Day, DayNow, EnvironmentNow},
+    NosEnvironment,
+};
 use crate::{
     level::{LevelObject, ObjectKind},
     shadows::Effect,
@@ -45,6 +50,13 @@ impl Plugin for SkyPlugin {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sky {
+    /// The time of day in hours, 0 to 24 (18.5 is half past six in the
+    /// evening): the sky's colours, stars, sun and moon, and the level's
+    /// light and fog, are then those of that time
+    /// ([`time_of_day`](super::time_of_day)), `disc_height` and
+    /// `disc_direction` being where the sun is at noon. `None`: as set here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<f32>,
     pub top: [f32; 3],
     pub horizon: [f32; 3],
     /// Below the horizon.
@@ -81,6 +93,7 @@ impl Default for Sky {
 impl Sky {
     pub fn night() -> Self {
         Self {
+            time: None,
             top: [0.02, 0.03, 0.08],
             horizon: [0.10, 0.12, 0.22],
             ground: [0.02, 0.02, 0.03],
@@ -263,7 +276,14 @@ fn color(c: [f32; 3]) -> Vec3 {
     linear_rgb(Color::srgb_from_array(c))
 }
 
-fn build_uniform(sky: Option<&Sky>, clouds: Option<&Clouds>, env: &NosEnvironment, time: f32) -> SkyUniform {
+/// `day`: the sky's time of day, if it has one; `sky` is then its sky.
+fn build_uniform(
+    sky: Option<&Sky>,
+    clouds: Option<&Clouds>,
+    env: &NosEnvironment,
+    day: Option<&Day>,
+    time: f32,
+) -> SkyUniform {
     let fog = linear_rgb(env.fog_color);
     let plain;
     let sky = match sky {
@@ -291,7 +311,13 @@ fn build_uniform(sky: Option<&Sky>, clouds: Option<&Clouds>, env: &NosEnvironmen
             f32::from(u8::from(sky.texture.is_some())),
             (time * sky.turn_speed / 360.0).fract(),
         ),
-        screen: Vec4::new(env.color_levels, f32::from(u8::from(env.dither)), 0.0, 0.0),
+        screen: Vec4::new(
+            env.color_levels,
+            f32::from(u8::from(env.dither)),
+            // Without a time of day, the disc is drawn as set, below the horizon too.
+            f32::from(u8::from(day.is_some())),
+            day.map_or(0.0, |day| 1.0 - day.disc),
+        ),
         ..default()
     };
     if let Some(clouds) = clouds {
@@ -303,8 +329,10 @@ fn build_uniform(sky: Option<&Sky>, clouds: Option<&Clouds>, env: &NosEnvironmen
         );
         let [x, z] = clouds.wind;
         uniform.cloud_move = Vec4::new(x, z, clouds.size.max(1.0), clouds.steps.clamp(2, 64) as f32);
-        uniform.cloud_light = color(clouds.color).extend(0.0);
-        uniform.cloud_dark = color(clouds.dark_color).extend(0.0);
+        let lit = day.map_or([1.0; 3], |day| day.clouds);
+        let lit = |c: [f32; 3]| color([c[0] * lit[0], c[1] * lit[1], c[2] * lit[2]]);
+        uniform.cloud_light = lit(clouds.color).extend(0.0);
+        uniform.cloud_dark = lit(clouds.dark_color).extend(0.0);
     }
     uniform
 }
@@ -333,7 +361,7 @@ fn lightning(time: f32, per_minute: f32) -> f32 {
 fn update_sky(
     mut commands: Commands,
     objects: Query<(&LevelObject, &InheritedVisibility)>,
-    env: Res<NosEnvironment>,
+    (env, day): (EnvironmentNow, Option<Res<DayNow>>),
     time: Res<Time>,
     server: Res<AssetServer>,
     draw: Option<Res<super::draw_mode::DrawMode>>,
@@ -358,7 +386,10 @@ fn update_sky(
         }
         return;
     }
-    let uniform = build_uniform(sky, clouds, &env, time.elapsed_secs());
+    // A sky with a time of day as it is then.
+    let day = day.as_ref().and_then(|day| day.0.as_ref()).filter(|_| sky.is_some_and(|sky| sky.time.is_some()));
+    let sky = day.map(|day| &day.sky).or(sky);
+    let uniform = build_uniform(sky, clouds, &env, day, time.elapsed_secs());
     let texture = sky.and_then(|s| s.texture.clone()).map(|path| server.load(path));
     let Some((_, material)) = ball else {
         commands.spawn((

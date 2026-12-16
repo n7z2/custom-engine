@@ -11,6 +11,9 @@
 //! picture is lit per pixel a bake asked for waits, and runs once it's lit per
 //! vertex again.
 //!
+//! The sun and ambient light are baked as they are at the sky's time of day, if
+//! it has one ([`crate::render::time_of_day`]), and stay so until the next bake.
+//!
 //! Tip: vertex lighting needs vertices! Subdivide floors / walls in Blender
 //! (or use `.subdivisions()` on primitives) where you want shadow detail.
 
@@ -30,7 +33,9 @@ use bevy::{
 
 use crate::render::{
     lighting::{self, casts_shadow, ActiveLightingMethod, CastsNoShadow},
-    linear_rgb, Lamp, LightMobility, NosEnvironment, NosMaterial, NosPointLight,
+    linear_rgb,
+    time_of_day::EnvironmentNow,
+    Lamp, LightMobility, NosMaterial, NosPointLight,
 };
 
 pub struct BakePlugin;
@@ -385,7 +390,7 @@ fn bake_vertex_lighting(
         With<StaticGeometry>,
     >,
     lights: Query<(&NosPointLight, &GlobalTransform)>,
-    env: Res<NosEnvironment>,
+    env: EnvironmentNow,
     settings: Res<BakeSettings>,
     mut report: ResMut<BakeReport>,
     method: Option<Res<ActiveLightingMethod>>,
@@ -585,6 +590,7 @@ fn bake_vertex_lighting(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::NosEnvironment;
 
     #[test]
     fn a_bake_waits_while_the_picture_is_lit_per_pixel() {
@@ -630,7 +636,7 @@ mod tests {
         let roof = meshes.add(Cuboid::new(8.0, 0.2, 8.0));
         let floor = app.world_mut().spawn((StaticGeometry, Mesh3d(ground), GlobalTransform::IDENTITY)).id();
         app.world_mut().spawn((StaticGeometry, Mesh3d(roof), GlobalTransform::from_xyz(0.0, 3.0, 0.0)));
-        let mut baked = |shadows: bool| {
+        let baked = |app: &mut App, shadows: bool| {
             app.world_mut().resource_mut::<NosEnvironment>().sun_shadows = shadows;
             app.world_mut().send_event(BakeLightingRequest);
             app.update();
@@ -639,9 +645,18 @@ mod tests {
             let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!() };
             colors[0][0]
         };
-        let under_roof = baked(true);
-        let through = baked(false);
+        let under_roof = baked(&mut app, true);
+        let through = baked(&mut app, false);
         assert!(under_roof < 0.1 && through > 0.8, "{under_roof} under the roof, {through} with no shadows");
+        // With a time of day, the sun as it is then.
+        let level = app.world().resource::<NosEnvironment>().clone();
+        let mut at = |hours| {
+            let day = crate::render::time_of_day::day_at(hours, &default(), &level);
+            app.insert_resource(crate::render::time_of_day::DayNow(Some(day)));
+            baked(&mut app, false)
+        };
+        let (noon, night) = (at(12.0), at(0.0));
+        assert!(noon > 0.2 && night < noon * 0.3, "{noon} at noon, {night} at midnight");
     }
 
     #[test]

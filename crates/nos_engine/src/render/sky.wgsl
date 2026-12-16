@@ -27,7 +27,8 @@ struct Sky {
     cloud_move: vec4<f32>,
     cloud_light: vec4<f32>,
     cloud_dark: vec4<f32>,
-    // x: colour levels, y: dither
+    // x: colour levels, y: dither, z: 1 if the moon or sun sets behind the
+    // horizon (a sky with a time of day), w: how see-through it is
     screen: vec4<f32>,
 };
 
@@ -131,9 +132,11 @@ fn fragment(in: SkyVertex) -> @location(0) vec4<f32> {
     let toward = dot(dir, sky.disc_dir.xyz);
     let edge = sky.disc_dir.w;
     let soft = max((1.0 - edge) * 0.08, 0.00002);
-    color = mix(color, sky.disc_color.rgb, smoothstep(edge - soft, edge + soft, toward));
+    // How much of it shows here: all, or faded out and cut off at the horizon.
+    let shows = (1.0 - sky.screen.w) * mix(1.0, smoothstep(-0.004, 0.004, dir.y), sky.screen.z);
+    color = mix(color, sky.disc_color.rgb, smoothstep(edge - soft, edge + soft, toward) * shows);
     let glow = pow(clamp(toward, 0.0, 1.0), mix(400.0, 6.0, sqrt(sky.disc_color.a))) * sky.disc_color.a;
-    color += sky.disc_color.rgb * glow * 0.6;
+    color += sky.disc_color.rgb * glow * 0.6 * shows;
     color += vec3<f32>(0.5, 0.55, 0.7) * flash * 0.25;
 
     // Through the cloud layer.
@@ -155,7 +158,7 @@ fn fragment(in: SkyVertex) -> @location(0) vec4<f32> {
                 let here = cloud(p);
                 if here > 0.01 {
                     // How much cloud is between here and the light.
-                    let cover = cloud(p + sky.disc_dir.xyz * sky.cloud_shape.y * 0.25);
+                    let cover = cloud(p + sky.disc_dir.xyz * sky.cloud_shape.y * 0.25 * (1.0 - sky.screen.w));
                     let lit = exp(-cover * 2.2) * (1.0 - here * 0.35);
                     var tone = mix(sky.cloud_dark.rgb, sky.cloud_light.rgb, lit);
                     tone += vec3<f32>(0.75, 0.8, 1.0) * flash * (0.4 + 0.6 * here);

@@ -16,6 +16,7 @@ use nos_engine::{
     render::{
         lighting::LightingMethod,
         screen_effect::{EffectSetting, EffectShaders},
+        time_of_day::DayNow,
     },
     volume::TriggerFilter,
 };
@@ -140,7 +141,8 @@ pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
     let environment = world.resource::<NosEnvironment>().clone();
     let mut edited = environment.clone();
     let project = world.get_resource::<ProjectSettings>().map_or_else(default, |p| p.rendering.lighting_method);
-    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| world_settings(ui, &mut edited, project));
+    let timed = world.get_resource::<DayNow>().is_some_and(|day| day.0.is_some());
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| world_settings(ui, &mut edited, project, timed));
     // A colour picker opened here puts these settings back on Cancel.
     colour_picker::claim(ui.ctx(), colour_picker::Owner::World, || colour_picker::Restore::World(Box::new(environment.clone())));
     if EnvironmentData::from(&environment) != EnvironmentData::from(&edited) {
@@ -1340,23 +1342,42 @@ impl Panel<'_, '_> {
 
     fn sky(&mut self, object: &mut LevelObjectData, commands: &mut Commands) {
         let ObjectKind::Sky(sky) = &mut object.kind else { return };
-        let words = "colour color horizon stars moon sun lightning haze fog picture texture skybox";
+        let words = "time of day hours night dusk dawn colour color horizon stars moon sun lightning haze fog picture texture skybox";
         self.section("Sky", words, |ui, files| {
             presets(ui, sky, &[
                 ("Night", Sky::night), ("Dusk", Sky::dusk), ("Day", Sky::day), ("Storm", Sky::storm),
             ]);
             let normal = Sky::default();
+            // What the time decides can't be set (the picture's colour can).
+            let timed = sky.time.is_some();
+            let at_time = |ui: &mut egui::Ui| if timed { ui.disable() };
             grid(ui, "sky", |ui| {
-                field(ui, "Above", "Multiplied with the picture, if there is one", &mut sky.top, &normal.top, |ui, c| rgb(ui, "sky_above", c));
-                field(ui, "Horizon", "", &mut sky.horizon, &normal.horizon, |ui, c| rgb(ui, "sky_horizon", c));
-                field(ui, "Below", "", &mut sky.ground, &normal.ground, |ui, c| rgb(ui, "sky_below", c));
+                field(ui, "Time of day", TIME_OF_DAY_HINT, &mut sky.time, &None, time_of_day);
+                let picture = sky.texture.is_some();
+                field(ui, "Above", "Multiplied with the picture, if there is one", &mut sky.top, &normal.top, |ui, c| {
+                    if !picture {
+                        at_time(ui);
+                    }
+                    rgb(ui, "sky_above", c);
+                });
+                field(ui, "Horizon", "", &mut sky.horizon, &normal.horizon, |ui, c| {
+                    at_time(ui);
+                    rgb(ui, "sky_horizon", c);
+                });
+                field(ui, "Below", "", &mut sky.ground, &normal.ground, |ui, c| {
+                    at_time(ui);
+                    rgb(ui, "sky_below", c);
+                });
                 field(ui, "Picture", "A panorama, twice as wide as high, instead of the colours", &mut sky.texture, &None, |ui, t| {
                     files.picker(ui, "sky_picture", t, ContentKind::Image, "None", commands);
                 });
                 field(ui, "Turns", "The picture, in degrees per second", &mut sky.turn_speed, &0.0, |ui, v| {
                     ui.add(number(ui, v, 0.02, -90.0..=90.0, "°/s"));
                 });
-                field(ui, "Stars", "", &mut sky.stars, &normal.stars, part);
+                field(ui, "Stars", "", &mut sky.stars, &normal.stars, |ui, v| {
+                    at_time(ui);
+                    part(ui, v);
+                });
                 field(ui, "Haze", "How much of the level's fog covers the horizon", &mut sky.haze, &normal.haze, part);
                 field(ui, "Lightning", "Flashes per minute", &mut sky.lightning, &normal.lightning, |ui, v| {
                     ui.add(number(ui, v, 0.1, 0.0..=60.0, " /min"));
@@ -1367,19 +1388,34 @@ impl Panel<'_, '_> {
                 ui.strong("Moon or sun");
             }
             grid(ui, "disc", |ui| {
-                field(ui, "Colour", "", &mut sky.disc_color, &normal.disc_color, |ui, c| rgb(ui, "sky_disc", c));
+                field(ui, "Colour", "", &mut sky.disc_color, &normal.disc_color, |ui, c| {
+                    at_time(ui);
+                    rgb(ui, "sky_disc", c);
+                });
                 field(ui, "Size", "The real moon has 0.5°. 0 for none", &mut sky.disc_size, &normal.disc_size, |ui, v| {
                     ui.add(number(ui, v, 0.05, 0.0..=90.0, "°"));
                 });
-                field(ui, "Glow", "", &mut sky.disc_glow, &normal.disc_glow, part);
-                field(ui, "Height", "Above the horizon", &mut sky.disc_height, &normal.disc_height, |ui, v| {
+                field(ui, "Glow", "", &mut sky.disc_glow, &normal.disc_glow, |ui, v| {
+                    at_time(ui);
+                    part(ui, v);
+                });
+                let (height, direction) = if timed {
+                    ("The sun's above the horizon at noon; the moon's at midnight", "Where the sun is at noon, the moon at midnight")
+                } else {
+                    ("Above the horizon", "")
+                };
+                field(ui, "Height", height, &mut sky.disc_height, &normal.disc_height, |ui, v| {
                     ui.add(number(ui, v, 0.3, -90.0..=90.0, "°"));
                 });
-                field(ui, "Direction", "", &mut sky.disc_direction, &normal.disc_direction, |ui, v| {
+                field(ui, "Direction", direction, &mut sky.disc_direction, &normal.disc_direction, |ui, v| {
                     ui.add(number(ui, v, 0.5, -360.0..=360.0, "°"));
                 });
             });
-            note(ui, "This is only the picture of it. The light it gives is the Sun in Level Settings: deselect everything.");
+            note(ui, if timed {
+                "The light it gives is the Sun in Level Settings, coming from here. Colours set there are noon's."
+            } else {
+                "This is only the picture of it. The light it gives is the Sun in Level Settings: deselect everything."
+            });
         });
     }
 
@@ -1987,7 +2023,7 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         (Sky(to), Sky(before), Sky(after)) => copy_changes!(
             to, before, after,
             top horizon ground texture turn_speed stars disc_color disc_size disc_glow disc_height disc_direction
-            haze lightning
+            haze lightning time
         ),
         (Clouds(to), Clouds(before), Clouds(after)) => copy_changes!(
             to, before, after,
@@ -2517,10 +2553,13 @@ fn class_field_menu(ui: &egui::Ui, label: &str, rect: egui::Rect, current: &Valu
     }
 }
 
-fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64) -> bool {
+fn vec3_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64, enabled: bool) -> bool {
     let before = *v;
     ui.label(label);
     ui.horizontal(|ui| {
+        if !enabled {
+            ui.disable();
+        }
         let mut axes = v.to_array();
         xyz(ui, &mut axes, speed, f32::NEG_INFINITY..=f32::INFINITY, "");
         *v = axes.into();
@@ -2559,6 +2598,23 @@ fn world_grid(ui: &mut egui::Ui, name: &str, names: f32, rows: impl FnOnce(&mut 
     egui::Grid::new(name).num_columns(2).min_col_width(names).spacing([COLUMN_GAP, 5.0]).show(ui, rows);
 }
 
+/// What a Sky's Time of day says about itself.
+const TIME_OF_DAY_HINT: &str = "Moves the sun and moon and changes the sky, the sun's and ambient light, the fog and \
+     the clouds together: 12 is noon, with the light set in Level Settings; the sun is up from 6 to 18, the moon at \
+     night. Off: all as set. Lit per vertex, baked surfaces change with the next bake; the sky, fog and moving \
+     objects at once. Game code moves it while playing: sky.set_time_of_day.";
+
+/// A Sky's time of day: a tick box, and the hours when it has one.
+fn time_of_day(ui: &mut egui::Ui, time: &mut Option<f32>) {
+    let mut on = time.is_some();
+    if ui.checkbox(&mut on, "").changed() {
+        *time = on.then_some(12.0);
+    }
+    if let Some(hours) = time {
+        ui.add(number(ui, hours, 0.05, 0.0..=24.0, " h").max_decimals(2));
+    }
+}
+
 /// What Sun shadows says about itself.
 const SUN_SHADOWS_HINT: &str = "Things cast shadows in the sun's light: in real time when lit per pixel (how far and \
      how sharp: Project Settings > Rendering > Shadow Quality). Lit per vertex, baked surfaces change with the next \
@@ -2566,8 +2622,9 @@ const SUN_SHADOWS_HINT: &str = "Things cast shadows in the sun's light: in real 
 
 /// Level Settings' rows in sections, as Properties'.
 /// Level Settings; `project` is the project's Lighting Method, which the
-/// level's follows unless it has its own.
-fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: LightingMethod) {
+/// level's follows unless it has its own; `timed`: the level's sky has a time
+/// of day, which moves the sun.
+fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: LightingMethod, timed: bool) {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let widest = WORLD_ROWS.iter().map(|row| ui.painter().layout_no_wrap((*row).to_owned(), font.clone(), theme::TEXT).size().x);
     let names = widest.fold(NAME_COLUMN, f32::max);
@@ -2583,7 +2640,7 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
             color_row(ui, "Sun", "world_sun", &mut env.sun_color);
             world_row(ui, "Sun intensity", |ui| drop(ui.add(number_field::slider(ui, &mut env.sun_intensity, 0.0..=3.0, ""))));
             let mut dir = env.sun_direction;
-            if vec3_row(ui, "Sun direction", &mut dir, 0.01) {
+            if vec3_row(ui, "Sun direction", &mut dir, 0.01, !timed) {
                 env.sun_direction = dir;
             }
             ui.label("Sun shadows").on_hover_text(SUN_SHADOWS_HINT);
@@ -2592,6 +2649,9 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
         });
         ui.small("Sun and ambient light everything at once. For full control set both to 0 and place lights.");
         ui.small("Changes affect baked meshes after a re-bake.");
+        if timed {
+            ui.small("The Sky's Time of day moves the sun. Its light, the ambient light and the fog are set here as at noon.");
+        }
     });
     theme::section(ui, "Fog", |ui| {
         world_grid(ui, "world fog", names, |ui| {
@@ -2664,6 +2724,18 @@ mod tests {
         let (color, texture) = ([1.0; 4], None);
         let kind = ObjectKind::Primitive { shape, color, texture, vertex_color_is_lighting: true, glow: false };
         LevelObjectData::new("Cube", Transform::from_xyz(5.0, 1.0, 0.0), kind)
+    }
+
+    #[test]
+    fn a_skys_time_of_day_goes_over_to_other_skies() {
+        let sky = |sky| LevelObjectData::new("Sky", Transform::IDENTITY, ObjectKind::Sky(sky));
+        let before = sky(Sky::day());
+        let evening = sky(Sky { time: Some(18.5), ..Sky::day() });
+        let mut other = sky(Sky::dusk());
+        copy_changes_to(&mut other, &before, &evening, false);
+        assert_eq!(other, sky(Sky { time: Some(18.5), ..Sky::dusk() }), "only the time");
+        copy_changes_to(&mut other, &evening, &before, false);
+        assert_eq!(other, sky(Sky::dusk()), "and off again");
     }
 
     #[test]

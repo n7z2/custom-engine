@@ -34,6 +34,7 @@ mod object_ref;
 mod overlaps;
 mod routines;
 mod senses;
+pub(crate) mod sky;
 mod timers;
 
 pub use class_fields::{ClassField, ClassFields, FieldType, FieldValue};
@@ -67,6 +68,7 @@ impl Plugin for ActorPlugin {
         overlaps::build(app);
         routines::build(app);
         senses::build(app);
+        sky::build(app);
         timers::build(app);
         app.init_resource::<ActorRegistry>()
             .init_resource::<ActorEvents>()
