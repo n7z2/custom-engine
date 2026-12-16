@@ -190,7 +190,7 @@ foliage) is left for later.
         (Rust and C++, C API 37). Project Settings > Rendering > Lighting >
         **Shadow Quality**: Off, Low (512 px cube maps, hard edges), Medium
         (Bevy's 1024, soft, the default), High (2048); spot maps twice the
-        size. See-through surfaces (glass, glows, particles, blob shadows,
+        size (since part 3a at most 2048). See-through surfaces (glass, glows, particles, blob shadows,
         cut-outs for now) cast none, nor does the Player's stand-in capsule
         (the view and the flashlight are inside it). Each point light's
         bounce is weighed by its own shadow, so it stays in its room (and is
@@ -226,17 +226,37 @@ foliage) is left for later.
         length) leaves places beside its middle's cone unshadowed, as its
         shadow map doesn't reach them. The key rides on Bevy 0.16's insides
         (a light's radius only used for soft shadows): recheck on upgrade
-      - [ ] Part 3, the sun and sky: the level's sun with cascaded shadow maps
-        (Unreal: a movable directional light's cascades), its quality from
-        Shadow Quality; a sky and time of day set from code (Rust and C++).
-        Cap the spot and sun shadow size at 2048: Bevy's spot maps share the
-        sun's size, so High would make 4096 px cascades (Unreal's highest is
-        2048). If the sky is to light surfaces through an environment map,
-        the per-pixel light loop (`lit_per_pixel`) needs Bevy's
-        `environment_map::environment_map_light` added: it leaves out
-        environment maps, irradiance volumes, lightmaps, transmission,
-        clearcoat, anisotropy and emissive, none of which `NosMaterial` uses
-        today
+      - [x] Part 3a, the sun's shadows: the level's sun casts real-time shadows
+        per pixel with cascaded shadow maps (Unreal: a movable directional
+        light's), each reaching 3 times further than the one before. Low: 2 of
+        1024 px up to 40 m, hard edges; Medium: 3 of 2048 up to 80 m; High: 4
+        up to 150 m. They fade out over the last tenth, and end where the fog
+        hides everything. Level Settings > **Sun shadows**
+        (`NosEnvironment::sun_shadows`, on by default, saved only when off),
+        which the per-vertex bake and the light on moving objects follow too.
+        Spot and sun maps are at most 2048 px (they share one size in Bevy), so
+        High no longer makes spot lights' sharper than Medium's. Checked on
+        `test_level/tools/make_sun_test.py`'s level: the Apartment has no sun
+      - [ ] Part 3b, time of day: the sun and the sky change together (WORLD.md
+        2), set and read from game code in Rust, C and C++ (a group of its own;
+        Unreal: turning the directional light, which its sky follows).
+        - A time in hours on the existing Sky object, off unless set: a level
+          without one looks exactly as now, no second sky
+        - It moves the sky's disc and Level Settings' sun direction together,
+          and blends the sky's colours (its night / dusk / day), stars, the
+          sun's and ambient light's colour and brightness, and the fog's
+        - The same group switches and reads Level Settings' Sun shadows
+          (Unreal: `SetCastShadows` on the directional light), in Rust, C and
+          C++, until play stops: there's no game code function for it yet
+        - How fast time passes is the game's: no clock in the engine
+        - Put back when play stops. Per vertex only what isn't baked follows it
+          (the sky, fog, moving objects' light; check which): say so in the tooltip
+        - If the sky is to light surfaces through an environment map,
+          `lit_per_pixel` needs Bevy's
+          `environment_map::environment_map_light` added: it leaves out
+          environment maps, irradiance volumes, lightmaps, transmission,
+          clearcoat, anisotropy and emissive, none of which `NosMaterial` uses
+          today
       - [ ] Part 4, the Apartment: the window's light changing with the time,
         the flashlight's shadows looked at in play, and the README's per-pixel
         pictures retaken with shadows. Measure the frame time with shadows,

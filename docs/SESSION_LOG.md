@@ -5,6 +5,59 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-16: Session 110, The sun's shadows (item 28 part 3a)
+
+**Done** (engine, editor; finished from a session that was cut off)
+- Part 3 split in RENDERING.md 7: 3a the sun's shadows (this), 3b time of day
+  (its plan is there). Together they'd be too many files for one change.
+- Per pixel, the level's sun casts real-time shadows with cascaded shadow
+  maps. Shadow Quality says how far: Low 40 m (2 maps of 1024 px, hard edges),
+  Medium 80 m (3 of 2048), High 150 m (4 of 2048). They fade out over the last
+  tenth, and stop where the fog hides everything (nearer, so sharper).
+- Level Settings > **Sun shadows** (on by default as Unreal's Cast Shadows,
+  saved only when off). Per vertex the bake follows it, and so does the light
+  on moving objects.
+- **What changes in an existing level:** one with a sun, lit per pixel, now
+  has its shadows (before, the sun shone through roofs). Lit per vertex
+  nothing changes: the bake always shadowed the sun. The Apartment's sun is 0.
+- Spot lights' and the sun's maps are at most 2048 px (one size for both in
+  Bevy), so at High spot lights' shadows are now as at Medium (were 4096).
+- `test_level/tools/make_sun_test.py` makes `SunTest.level.ron` (gitignored).
+  It and `make_cutout_test.py` named a `--level` path that opens nothing: it
+  starts with `test_level/`, as it's read from the folder the editor is run in.
+- Tests: the cascades for each quality and fog, the sun's light following the
+  quality, fog and switch, the bake and moving objects' light with and
+  without, the level's field.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes, no warnings. `cargo.exe test --workspace --lib --bins --tests`:
+  editor 275 + 2 (own_look) + 6 (own_names), nos_engine 264, cpp_parity 2,
+  manual 14, old_name 2, nos_header_tool 6, nos_derive 2, test_level classes
+  66, all passing.
+
+**Checked by eye** (`screenshots/s110-*`, the editor on SunTest): per
+pixel the roofs, walls, posts and the cut-out fence cast shadows, the sun comes
+in through the window and door, the shed's spot lamp keeps its own shadow; Low
+(jagged edges, no acne), Medium and High, and where each one's shadows end;
+fog; Sun shadows off both ways; per vertex (the bake's own blurry shadows);
+the Level Settings row and its tooltip. The Apartment from three places, both
+lighting methods, against a build of the last commit: they differ no more than
+two runs of the same build do (rain, TV, flickering lights).
+
+**Unverified**: switching Sun shadows and Shadow Quality by hand; the shadows
+while the camera moves (shimmer at the edges, the steps between maps); moving
+objects (a character) in the sun; frame time, also with CCTV cameras (each
+draws the maps again).
+
+**Known limits**: the viewport's Top, Front and other side views never show the
+sun's shadows (seen in Top and Front): their cameras sit 500 m back
+(`ORTHO_BACK`), past every quality's reach. By the code the maps are still
+drawn there for nothing (not measured). No game code function for the sun's
+shadows yet: part 3b brings it.
+
+**Next**: item 28 part 3b, time of day.
+
+---
+
 ## 2026-12-16: Session 109, Tube light shadows, cut-out shadows and Blocks light (item 28 part 2)
 
 **Done** (engine, editor, C++ API; the Apartment's three glowing strips get Blocks light off)

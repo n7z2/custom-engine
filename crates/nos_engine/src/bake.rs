@@ -482,8 +482,11 @@ fn bake_vertex_lighting(
                 let mut light = Vec3::ZERO;
                 let facing = normal.dot(to_sun);
                 if facing > 0.0 && sun != Vec3::ZERO {
-                    let blocked =
-                        starts.iter().filter(|s| occluders.hit_within(**s, to_sun, 1.0e4)).count();
+                    let blocked = if env.sun_shadows {
+                        starts.iter().filter(|s| occluders.hit_within(**s, to_sun, 1.0e4)).count()
+                    } else {
+                        0
+                    };
                     light += sun * facing * (1.0 - blocked as f32 / samples);
                 }
                 for lamp in &lamps {
@@ -608,6 +611,37 @@ mod tests {
         app.world_mut().remove_resource::<StaticOccluders>();
         app.update();
         assert!(!app.world().contains_resource::<StaticOccluders>(), "only once");
+    }
+
+    #[test]
+    fn the_sun_is_baked_with_shadows_unless_the_level_says_not() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<NosMaterial>()
+            .init_asset::<Image>()
+            .insert_resource(NosEnvironment { sun_direction: Vec3::NEG_Y, ambient_intensity: 0.0, ..default() })
+            .init_resource::<BakeSettings>()
+            .init_resource::<BakeReport>()
+            .add_event::<BakeLightingRequest>()
+            .add_systems(Update, bake_vertex_lighting);
+        let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+        let ground = meshes.add(Plane3d::default().mesh().size(2.0, 2.0));
+        let roof = meshes.add(Cuboid::new(8.0, 0.2, 8.0));
+        let floor = app.world_mut().spawn((StaticGeometry, Mesh3d(ground), GlobalTransform::IDENTITY)).id();
+        app.world_mut().spawn((StaticGeometry, Mesh3d(roof), GlobalTransform::from_xyz(0.0, 3.0, 0.0)));
+        let mut baked = |shadows: bool| {
+            app.world_mut().resource_mut::<NosEnvironment>().sun_shadows = shadows;
+            app.world_mut().send_event(BakeLightingRequest);
+            app.update();
+            let mesh = app.world().get::<Mesh3d>(floor).unwrap();
+            let mesh = app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+            let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!() };
+            colors[0][0]
+        };
+        let under_roof = baked(true);
+        let through = baked(false);
+        assert!(under_roof < 0.1 && through > 0.8, "{under_roof} under the roof, {through} with no shadows");
     }
 
     #[test]

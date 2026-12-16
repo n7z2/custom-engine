@@ -107,7 +107,7 @@ fn sample(
 
     let mut arriving: Vec<(Vec3, Vec3)> = Vec::new(); // colour, direction
     let to_sun = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
-    if env.sun_intensity > 0.0 && !occluders.hit_within(at, to_sun, 1.0e4) {
+    if env.sun_intensity > 0.0 && !(env.sun_shadows && occluders.hit_within(at, to_sun, 1.0e4)) {
         arriving.push((linear_rgb(env.sun_color) * env.sun_intensity, to_sun));
     }
     for lamp in lamps {
@@ -219,5 +219,15 @@ mod tests {
         let behind = sample(Vec3::X * 3.0, &occluders, &env, &red);
         assert_eq!(behind.color, Vec3::ZERO);
         assert_ne!(behind.pack(), 0, "0 means no light was worked out");
+    }
+
+    #[test]
+    fn the_sun_is_kept_out_by_a_roof_unless_it_casts_no_shadows() {
+        let roof = Mesh::from(Cuboid::new(8.0, 0.2, 8.0));
+        let occluders = StaticOccluders::new([(&roof, Affine3A::from_translation(Vec3::Y * 3.0))].into_iter());
+        let env = NosEnvironment { sun_direction: Vec3::NEG_Y, ambient_intensity: 0.0, ..default() };
+        assert_eq!(sample(Vec3::Y, &occluders, &env, &[]).color, Vec3::ZERO);
+        let through = NosEnvironment { sun_shadows: false, ..env };
+        assert!(sample(Vec3::Y, &occluders, &through, &[]).color.x > 0.5);
     }
 }

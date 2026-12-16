@@ -2551,13 +2551,18 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
 
 /// Level Settings' rows' names, all of them: the sections' grids share
 /// one names' column, the widest, so their values line up.
-const WORLD_ROWS: [&str; 11] =
-    ["Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "On", "Fog colour", "Fog start / end", "Colour levels", "Dither"];
+const WORLD_ROWS: [&str; 12] =
+    ["Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "Sun shadows", "On", "Fog colour", "Fog start / end", "Colour levels", "Dither"];
 
 /// A grid of Level Settings, its names' column `names` wide.
 fn world_grid(ui: &mut egui::Ui, name: &str, names: f32, rows: impl FnOnce(&mut egui::Ui)) {
     egui::Grid::new(name).num_columns(2).min_col_width(names).spacing([COLUMN_GAP, 5.0]).show(ui, rows);
 }
+
+/// What Sun shadows says about itself.
+const SUN_SHADOWS_HINT: &str = "Things cast shadows in the sun's light: in real time when lit per pixel (how far and \
+     how sharp: Project Settings > Rendering > Shadow Quality). Lit per vertex, baked surfaces change with the next \
+     bake, moving objects at once. Off, the sun shines through roofs and walls.";
 
 /// Level Settings' rows in sections, as Properties'.
 /// Level Settings; `project` is the project's Lighting Method, which the
@@ -2581,6 +2586,9 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
             if vec3_row(ui, "Sun direction", &mut dir, 0.01) {
                 env.sun_direction = dir;
             }
+            ui.label("Sun shadows").on_hover_text(SUN_SHADOWS_HINT);
+            ui.checkbox(&mut env.sun_shadows, "").on_hover_text(SUN_SHADOWS_HINT);
+            ui.end_row();
         });
         ui.small("Sun and ambient light everything at once. For full control set both to 0 and place lights.");
         ui.small("Changes affect baked meshes after a re-bake.");

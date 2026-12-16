@@ -9,7 +9,7 @@ Writes `assets/cutout_test/` and `assets/levels/CutoutTest.level.ron` (not kept
 in git; everything is drawn here, no Blender needed). Open the level in the
 editor, per pixel (View Mode > Lighting Method), or:
 
-    cargo run -p test_level --bin apartment-editor -- --level assets/levels/CutoutTest.level.ron
+    cargo run -p test_level --bin apartment-editor -- --level test_level/assets/levels/CutoutTest.level.ron
         --lighting per-pixel --camera 0,1.4,4.2,0,-8 --screenshot screenshots/cutout.png
 """
 import base64

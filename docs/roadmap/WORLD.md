@@ -26,7 +26,7 @@ Unreal 5 lights a level with placed actors, not World Settings; we move to the s
 - [ ] Sky Light: the light from the sky, also baked
 - [ ] Height fog as an object: thicker lower down, its colour from the sky
 - [ ] Skyboxes of six pictures
-- [ ] Time of day: sky and light change together
+- [ ] Time of day: sky and light change together (roadmap item 28 part 3b, [Rendering](RENDERING.md) 7)
 
 ## 3. Clouds
 - [x] Volumetric: height, thickness, cover, density, wind, colours

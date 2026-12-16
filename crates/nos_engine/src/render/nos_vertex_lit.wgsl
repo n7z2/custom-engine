@@ -502,13 +502,22 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     for (var i = 0u; i < lights.n_directional_lights; i = i + 1u) {
         var lit = 1.0;
         if receives && (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
-            lit = shadows::fetch_directional_shadow(i, world_position, n, view_z);
+            lit = mix(shadows::fetch_directional_shadow(i, world_position, n, view_z), 1.0, past_shadows(i, view_z));
         }
         direct = direct + lighting::directional_light(i, &input, true) * lit;
     }
     let indirect = pbr_ambient::ambient_light(world_position, N, V, NdotV, diffuse_color, F0, perceptual_roughness, vec3<f32>(1.0));
     let diffuse = surface * (1.0 - metallic);
     return view.exposure * (direct + indirect) + diffuse * bounced * (material.surface.z * 81.0 / 4.0 / 3.14159265) * view.exposure;
+}
+
+// How far a pixel is past the sun's shadows: 0 up to nine tenths of the way to
+// where its last shadow map ends, 1 there, so they fade out instead of being
+// cut off along a line (Unreal: Distance Fadeout Fraction).
+fn past_shadows(light_id: u32, view_z: f32) -> f32 {
+    let light = &lights.directional_lights[light_id];
+    let end = (*light).cascades[(*light).num_cascades - 1u].far_bound;
+    return smoothstep(0.9 * end, end, -view_z);
 }
 
 // How far in front of the camera this pixel is, as Bevy's clusters count it.

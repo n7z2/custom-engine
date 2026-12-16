@@ -129,6 +129,9 @@ pub struct EnvironmentData {
     pub sun_direction: [f32; 3],
     pub sun_color: [f32; 3],
     pub sun_intensity: f32,
+    /// Whether the sun casts shadows; on in older files, written only when off.
+    #[serde(default = "default_true", skip_serializing_if = "is_on")]
+    pub sun_shadows: bool,
     pub fog_enabled: bool,
     pub fog_color: [f32; 3],
     pub fog_start: f32,
@@ -141,6 +144,10 @@ pub struct EnvironmentData {
     pub lighting_method: Option<LightingMethod>,
     // Older files may still have `screen_widgets` (widget files over the
     // player's view, before roadmap item 16 part 5): skipped.
+}
+
+fn is_on(switch: &bool) -> bool {
+    *switch
 }
 
 fn srgb3(c: Color) -> [f32; 3] {
@@ -160,6 +167,7 @@ impl From<&NosEnvironment> for EnvironmentData {
             sun_direction: e.sun_direction.to_array(),
             sun_color: srgb3(e.sun_color),
             sun_intensity: e.sun_intensity,
+            sun_shadows: e.sun_shadows,
             fog_enabled: e.fog_enabled,
             fog_color: srgb3(e.fog_color),
             fog_start: e.fog_start,
@@ -179,6 +187,7 @@ impl From<&EnvironmentData> for NosEnvironment {
             sun_direction: Vec3::from_array(d.sun_direction),
             sun_color: from_srgb3(d.sun_color),
             sun_intensity: d.sun_intensity,
+            sun_shadows: d.sun_shadows,
             fog_enabled: d.fog_enabled,
             fog_color: from_srgb3(d.fog_color),
             fog_start: d.fog_start,
@@ -1618,7 +1627,7 @@ mod tests {
     }
 
     #[test]
-    fn a_level_keeps_its_own_lighting_method() {
+    fn a_level_keeps_its_own_lighting_method_and_sun_shadows() {
         // Written before levels had one: the project's.
         let old = "(ambient_color: (0.4, 0.4, 0.4), ambient_intensity: 0.0, sun_direction: (0.0, -1.0, 0.0), \
                    sun_color: (1.0, 1.0, 1.0), sun_intensity: 0.0, fog_enabled: true, fog_color: (0.0, 0.0, 0.0), \
@@ -1627,9 +1636,14 @@ mod tests {
         assert_eq!(data.lighting_method, None);
         assert!(!ron::to_string(&data).unwrap().contains("lighting_method"), "not written when it follows the project");
 
-        let own = EnvironmentData { lighting_method: Some(LightingMethod::PerPixel), ..data };
+        // The sun's shadows, the same way.
+        assert!(data.sun_shadows);
+        assert!(!ron::to_string(&data).unwrap().contains("sun_shadows"), "not written when on");
+
+        let own = EnvironmentData { lighting_method: Some(LightingMethod::PerPixel), sun_shadows: false, ..data };
         let env = NosEnvironment::from(&own);
         assert_eq!(env.lighting_method, Some(LightingMethod::PerPixel));
+        assert!(!env.sun_shadows);
         let text = ron::to_string(&EnvironmentData::from(&env)).unwrap();
         assert_eq!(ron::from_str::<EnvironmentData>(&text).unwrap(), own, "{text}");
     }

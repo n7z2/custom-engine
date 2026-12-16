@@ -227,9 +227,10 @@ pub fn rendering_page(ui: &mut egui::Ui, rendering: &mut ProjectRendering, scree
 
 /// What the Shadow Quality's row says about it.
 const SHADOW_QUALITY_HINT: &str = "How real-time shadows are drawn when lit per pixel. Off: none, light goes \
-     through walls. Low: small shadow maps, hard edges. Medium: soft edges. High: twice Medium's detail, four \
-     times its memory. Which lights cast them is each light's Shadows. Per-vertex lighting's baked shadows stay \
-     as they are.";
+     through walls. Low: small shadow maps, hard edges, the sun's shadows up to 40 m away. Medium: soft edges, the \
+     sun's up to 80 m. High: point lights' shadows at twice Medium's detail for four times the memory, the sun's up \
+     to 150 m. The sun's also end where the fog hides everything. Which lights cast shadows is each light's Shadows \
+     box, and Sun shadows in Level Settings. Per-vertex lighting's baked shadows stay as they are.";
 
 /// Shadow Quality: a dropdown of the qualities, the chosen one's radio button
 /// on.

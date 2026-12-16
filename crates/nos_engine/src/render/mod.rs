@@ -157,6 +157,10 @@ pub struct NosEnvironment {
     pub sun_direction: Vec3,
     pub sun_color: Color,
     pub sun_intensity: f32,
+    /// Whether things cast shadows in the sun's light (on by default, as
+    /// Unreal's Cast Shadows on a Directional Light): in real time per pixel,
+    /// baked per vertex.
+    pub sun_shadows: bool,
     pub fog_enabled: bool,
     pub fog_color: Color,
     pub fog_start: f32,
@@ -177,6 +181,7 @@ impl Default for NosEnvironment {
             sun_direction: Vec3::new(-0.4, -1.0, -0.3),
             sun_color: Color::srgb(1.0, 0.9, 0.75),
             sun_intensity: 0.9,
+            sun_shadows: true,
             fog_enabled: true,
             fog_color: Color::srgb(0.32, 0.36, 0.45),
             fog_start: 12.0,
@@ -186,6 +191,12 @@ impl Default for NosEnvironment {
             lighting_method: None,
         }
     }
+}
+
+/// Whether the level's fog is drawn: it's on, and neither the view mode nor the
+/// viewport's switches leave it out.
+pub(crate) fn fog_shown(env: &NosEnvironment, draw: Option<&draw_mode::DrawMode>, show: Option<&draw_mode::ShowFlags>) -> bool {
+    env.fog_enabled && draw.is_none_or(|d| d.shows_fog()) && show.is_none_or(|s| s.fog)
 }
 
 /// Is a light used at runtime, by the baker, or both
@@ -609,8 +620,8 @@ fn sync_material_uniforms(
         count += 1;
     }
 
+    let fog_shown = fog_shown(&env, draw.as_deref(), show.as_deref());
     let draw = draw.map_or_else(default, |d| *d);
-    let fog_shown = env.fog_enabled && draw.shows_fog() && show.is_none_or(|s| s.fog);
     let sun_dir = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
     let frame = FrameLighting {
         ambient: (linear_rgb(env.ambient_color) * env.ambient_intensity).extend(1.0),

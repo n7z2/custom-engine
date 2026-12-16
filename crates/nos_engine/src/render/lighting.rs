@@ -14,7 +14,8 @@
 //!   same textures, their sharp filtering, fog and colour levels, and a model's
 //!   normal and roughness / metal maps. A tube light is a row of lights along
 //!   its length ([`TubeLightPart`]), shadowed from its middle
-//!   ([`tube_shadow_light`]). Lights whose Shadows are on cast real-time
+//!   ([`tube_shadow_light`]). Lights whose Shadows are on, the sun too
+//!   ([`NosEnvironment::sun_shadows`]: cascaded shadow maps), cast real-time
 //!   shadows, drawn as the project's [`ShadowQuality`] says, from every object
 //!   that doesn't say otherwise ([`CastsNoShadow`]); cut-outs cast cut-out
 //!   shadows (`nos_cutout_shadow.wgsl`).
@@ -31,13 +32,19 @@
 use std::f32::consts::PI;
 
 use bevy::{
-    pbr::{DirectionalLightShadowMap, NotShadowCaster, PointLightShadowMap, ShadowFilteringMethod},
+    pbr::{
+        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, PointLightShadowMap,
+        ShadowFilteringMethod,
+    },
     prelude::*,
     render::camera::Exposure,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{LightHidden, NosEnvironment, NosMaterial, NosPointLight, NosSpotLight};
+use super::{
+    draw_mode::{DrawMode, ShowFlags},
+    fog_shown, LightHidden, NosEnvironment, NosMaterial, NosPointLight, NosSpotLight,
+};
 use crate::{project::ProjectSettings, shadows::Effect};
 
 /// How placed lights light surfaces (rule 6). Unreal: Project Settings >
@@ -86,12 +93,13 @@ impl LightingMethod {
 pub enum ShadowQuality {
     /// No real-time shadows: light goes through walls, the cheapest.
     Off,
-    /// Small shadow maps with hard edges.
+    /// Small shadow maps with hard edges, the sun's only near the camera.
     Low,
     /// Bevy's own sizes, soft edges.
     #[default]
     Medium,
-    /// Twice the detail of Medium, four times the memory.
+    /// Point lights' twice the detail of Medium (four times the memory), the
+    /// sun's reaching furthest.
     High,
 }
 
@@ -123,10 +131,31 @@ impl ShadowQuality {
         }
     }
 
-    /// Pixels along each side of a spot light's shadow map (Bevy's spot lights
-    /// use its directional lights' size): 1024, 2048 (Bevy's default) or 4096.
+    /// Pixels along each side of a spot light's shadow map and of each of the
+    /// sun's cascades (Bevy has one size for both): 1024, or 2048 (Bevy's
+    /// default, and Unreal's highest) from Medium up.
     pub fn spot_map_size(self) -> usize {
-        self.point_map_size() * 2
+        (self.point_map_size() * 2).min(2048)
+    }
+
+    /// How many shadow maps the sun has, each reaching [`SUN_CASCADE_STEP`]
+    /// times further than the one before (Unreal: `r.Shadow.CSM.MaxCascades`).
+    pub fn sun_cascades(self) -> usize {
+        match self {
+            ShadowQuality::Off | ShadowQuality::Low => 2,
+            ShadowQuality::Medium => 3,
+            ShadowQuality::High => 4,
+        }
+    }
+
+    /// How far from the camera the sun's shadows reach, in metres (Unreal: the
+    /// sun's Dynamic Shadow Distance × `r.Shadow.DistanceScale`).
+    pub fn sun_distance(self) -> f32 {
+        match self {
+            ShadowQuality::Off | ShadowQuality::Low => 40.0,
+            ShadowQuality::Medium => 80.0,
+            ShadowQuality::High => 150.0,
+        }
     }
 
     /// How a shadow's edge is smoothed: Low reads the shadow map once
@@ -416,6 +445,31 @@ pub struct TubeLightPart {
 #[derive(Resource, Default)]
 struct AmbientBefore(Option<AmbientLight>);
 
+/// How many times further each of the sun's shadow maps reaches than the one
+/// before (Unreal: Cascade Distribution Exponent, also 3).
+pub const SUN_CASCADE_STEP: f32 = 3.0;
+
+/// The least the sun's shadows reach, however near the fog closes in: its first
+/// shadow map has to end past the camera's near edge.
+const LEAST_SUN_DISTANCE: f32 = 10.0;
+
+/// Where each of the sun's shadow maps ends, in metres from the camera. They
+/// reach as far as `quality` says, but not past where the fog hides everything
+/// (`fog_end`, when fog shows): there they'd be drawn for nothing, and nearer
+/// they're sharper.
+fn sun_cascades(quality: ShadowQuality, fog_end: Option<f32>) -> CascadeShadowConfig {
+    let reach = quality.sun_distance();
+    let distance = fog_end.map_or(reach, |fog| reach.min(fog)).max(LEAST_SUN_DISTANCE);
+    let count = quality.sun_cascades();
+    CascadeShadowConfigBuilder {
+        num_cascades: count,
+        maximum_distance: distance,
+        first_cascade_far_bound: distance / SUN_CASCADE_STEP.powi(count as i32 - 1),
+        ..default()
+    }
+    .build()
+}
+
 /// The sun shining along `direction`.
 fn sun_transform(direction: Vec3) -> Transform {
     let direction = direction.try_normalize().unwrap_or(Vec3::NEG_Y);
@@ -430,10 +484,11 @@ fn sun_transform(direction: Vec3) -> Transform {
 fn light_per_pixel(
     mut commands: Commands,
     env: Res<NosEnvironment>,
+    (draw, show): (Option<Res<DrawMode>>, Option<Res<ShowFlags>>),
     project: Option<Res<ProjectSettings>>,
     lamps: Query<(Entity, &NosPointLight, Has<LightHidden>, Option<&PointLight>, Option<&SpotLight>)>,
     spots: Query<(Entity, &NosSpotLight, Has<LightHidden>, Option<&SpotLight>), Without<NosPointLight>>,
-    mut suns: Query<(Entity, &mut DirectionalLight, &mut Transform), With<PerPixelSun>>,
+    mut suns: Query<(Entity, &mut DirectionalLight, &mut Transform, &mut CascadeShadowConfig), With<PerPixelSun>>,
     ambient: Option<ResMut<AmbientLight>>,
     mut before: ResMut<AmbientBefore>,
 ) {
@@ -482,19 +537,31 @@ fn light_per_pixel(
     }
 
     let sun = (env.sun_intensity > 0.0).then(|| {
-        let light = DirectionalLight { color: env.sun_color, illuminance: sun_lux(env.sun_intensity), ..default() };
+        let light = DirectionalLight {
+            color: env.sun_color,
+            illuminance: sun_lux(env.sun_intensity),
+            shadows_enabled: env.sun_shadows && quality.casts(),
+            ..default()
+        };
         (light, sun_transform(env.sun_direction))
     });
+    let cascades = sun_cascades(quality, fog_shown(&env, draw.as_deref(), show.as_deref()).then_some(env.fog_end));
     let mut have = suns.iter_mut();
     match (have.next(), sun) {
-        (Some((_, mut light, mut transform)), Some((wanted, place))) => {
-            if light.color != wanted.color || light.illuminance != wanted.illuminance {
+        (Some((_, mut light, mut transform, mut now)), Some((wanted, place))) => {
+            if light.color != wanted.color
+                || light.illuminance != wanted.illuminance
+                || light.shadows_enabled != wanted.shadows_enabled
+            {
                 *light = wanted;
+            }
+            if now.bounds != cascades.bounds {
+                *now = cascades;
             }
             transform.set_if_neq(place);
         }
         (None, Some((wanted, place))) => {
-            commands.spawn((Name::new("Sun (per-pixel lighting)"), PerPixelSun, wanted, place));
+            commands.spawn((Name::new("Sun (per-pixel lighting)"), PerPixelSun, wanted, place, cascades));
         }
         (Some((entity, ..)), None) => commands.entity(entity).despawn(),
         (None, None) => {}
@@ -889,6 +956,7 @@ mod tests {
         assert_eq!(Medium.filtering(), ShadowFilteringMethod::default(), "and its own soft edges");
         assert!(Low.point_map_size() < Medium.point_map_size() && Medium.point_map_size() < High.point_map_size());
         assert_eq!(Low.filtering(), ShadowFilteringMethod::Hardware2x2, "hard edges");
+        assert_eq!((Low.spot_map_size(), High.spot_map_size()), (1024, 2048), "the sun shares it: no 4096 px cascades");
         assert!(!Off.casts() && ShadowQuality::ALL[1..].iter().all(|q| q.casts()));
         let names: Vec<&str> = ShadowQuality::ALL.iter().map(|q| q.name()).collect();
         assert_eq!(names, ["Off", "Low", "Medium", "High"]);
@@ -977,13 +1045,76 @@ mod tests {
         app.update();
         let world = app.world();
         assert_eq!(world.resource::<PointLightShadowMap>().size, 2048);
-        assert_eq!(world.resource::<DirectionalLightShadowMap>().size, 4096, "spot lights' maps");
+        assert_eq!(world.resource::<DirectionalLightShadowMap>().size, 2048, "spot lights' and the sun's maps");
         app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::Low;
         app.update();
         assert_eq!(app.world().get::<ShadowFilteringMethod>(camera), Some(&ShadowFilteringMethod::Hardware2x2));
         app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::Off;
         app.update();
         assert_eq!(casts(&mut app), [false; 4], "none at all");
+    }
+
+    #[test]
+    fn the_suns_shadows_reach_as_far_as_the_quality_and_the_fog_say() {
+        use ShadowQuality::*;
+        for quality in [Low, Medium, High] {
+            for fog in [None, Some(500.0), Some(22.0), Some(0.0), Some(-3.0), Some(f32::NAN)] {
+                let cascades = sun_cascades(quality, fog);
+                assert_eq!(cascades.bounds.len(), quality.sun_cascades());
+                assert!(cascades.bounds[0] > cascades.minimum_distance && cascades.bounds.is_sorted(), "{:?}", cascades.bounds);
+            }
+        }
+        let reach = |quality, fog| *sun_cascades(quality, fog).bounds.last().unwrap();
+        assert!((reach(Medium, None) - 80.0).abs() < 1e-3);
+        assert!((reach(Medium, Some(22.0)) - 22.0).abs() < 1e-3, "none drawn where the fog hides everything");
+        assert!((reach(Medium, Some(500.0)) - 80.0).abs() < 1e-3, "nor past the quality's");
+        assert!((reach(High, Some(1.0)) - LEAST_SUN_DISTANCE).abs() < 1e-3);
+        assert!(reach(Low, None) < reach(Medium, None) && reach(Medium, None) < reach(High, None));
+        let bounds = sun_cascades(Medium, None).bounds;
+        assert!((bounds[1] / bounds[0] - SUN_CASCADE_STEP).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_sun_casts_shadows_per_pixel_unless_the_level_says_not() {
+        let mut app = app(LightingMethod::PerPixel);
+        app.world_mut().resource_mut::<NosEnvironment>().fog_enabled = false;
+        app.update();
+        let sun = |app: &mut App| {
+            let world = app.world_mut();
+            let (light, cascades) = world.query_filtered::<(&DirectionalLight, &CascadeShadowConfig), With<PerPixelSun>>().single(world).unwrap();
+            (light.shadows_enabled, cascades.bounds.len(), cascades.bounds.last().unwrap().round())
+        };
+        assert_eq!(sun(&mut app), (true, 3, 80.0), "on by default, as Unreal's sun");
+
+        // Fog comes in, and the editor's viewport hides it again.
+        let mut env = app.world_mut().resource_mut::<NosEnvironment>();
+        (env.fog_enabled, env.fog_end) = (true, 30.0);
+        app.update();
+        assert_eq!(sun(&mut app), (true, 3, 30.0));
+        app.insert_resource(ShowFlags { fog: false, ..default() });
+        app.update();
+        assert_eq!(sun(&mut app), (true, 3, 80.0));
+
+        // The same sun, left alone when nothing changed.
+        let made = app.world_mut().query_filtered::<Entity, With<PerPixelSun>>().single(app.world()).unwrap();
+        let ticks = |app: &App| {
+            let sun = app.world().entity(made);
+            (sun.get_ref::<DirectionalLight>().unwrap().last_changed(), sun.get_ref::<CascadeShadowConfig>().unwrap().last_changed())
+        };
+        let before = ticks(&app);
+        app.update();
+        assert_eq!(ticks(&app), before);
+
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::High;
+        app.update();
+        assert_eq!(sun(&mut app), (true, 4, 150.0));
+        app.world_mut().resource_mut::<NosEnvironment>().sun_shadows = false;
+        app.update();
+        assert!(!sun(&mut app).0, "the level's switch");
+        app.world_mut().resource_mut::<NosEnvironment>().sun_shadows = true;
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::Off;
+        app.update();
+        assert!(!sun(&mut app).0, "no real-time shadows at all");
     }
 
     #[test]
