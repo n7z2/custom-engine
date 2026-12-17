@@ -686,6 +686,7 @@ impl LevelObjectData {
         let mut paths = self.kind.asset_paths_mut();
         paths.push(&mut self.footsteps);
         paths.extend(self.look.texture.as_mut());
+        paths.extend(self.look.layers.files_mut());
         paths.extend(self.physics.as_mut().map(|prop| &mut prop.hit_sound));
         if let Some(actor) = &mut self.actor {
             paths.extend(actor.texts_mut());

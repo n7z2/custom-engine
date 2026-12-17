@@ -5,6 +5,65 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 118, ground textures blended in Blender (item 30 part 1)
+
+**Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts": the plan,
+what was decided, and what the later parts need to know)
+- Properties > Texture Layers: up to three textures blended over a model's or
+  shape's own where red, green and blue are painted on it in Blender (a Color
+  Attribute, or a Mask image), each with its own tiling. Both lighting methods, baked
+  light takes their colours. A red message when nothing is painted.
+- `ModelLoader` (`models.rs`) reads the painted colours however Blender's exporter
+  writes them; its settings stay at their defaults.
+- A model exported again while the editor runs is built anew, its light baked again,
+  and its textures get their smaller copies and sharp pixels again (they lost them).
+- At most 15 of 16 textures in the per-pixel surface shader (was 13); without
+  layers the two new ones aren't read.
+- `test_level/tools/make_layers_test.py` makes the level LayersTest (gitignored, its
+  textures drawn by the script). The Apartment isn't touched.
+- Fixed in review: the layers were gone for a frame when a look changed (they're now
+  put together after it, in the same frame), and a model read twice at once could
+  lose its textures' smaller copies. Left for later: "Known" in World building.
+- No game-code functions: game code can't change an object's textures or tint either,
+  and what's painted is made in Blender. C API still 43.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor
+  280 + 2 (own_look) + 6 (own_names), nos_engine 315, cpp_parity 2, manual 14,
+  old_name 2, picture 3, texture_layers 3 (new, drawn on the graphics card),
+  volumetric_fog 5, nos_header_tool 6, nos_derive 2, test_level classes 73, all
+  passing.
+
+**Checked by eye** (hidden runs, `screenshots/s118/`, the old a separate build of
+788c8e4 with its own assets)
+- LayersTest in both lighting methods from above and near, in fog, in Vertex Colors,
+  Baked Lighting, Lighting Only and Unlit, and in the game
+- the Properties section, with nothing painted and with a texture missing
+- a model exported again with the editor open (`reload-sheet.png`): per pixel the
+  same to the pixel as after a restart; per vertex 104 pixels are a shade off (its
+  light is baked a second time). Taken before the review's fixes and not again
+- sixteen pictures of existing levels (a still Apartment, MapsTest, SunTest,
+  CutoutTest; both methods): the same to the pixel, but for one row of 214 pixels
+  seen from above the Apartment, where two faces touch at the same depth. The old
+  build draws that row either way too, when the level's objects are in another order
+
+**Found, not fixed** (older)
+- Per vertex, a texture that loads in the frame its material is made is drawn without
+  its smaller copies, so it sparkles far away (MapsTest's floor). Preparing textures
+  at `LoadedWithDependencies` alone (`mipmap.rs`) fixes it, but changes how such a
+  level looks
+- Properties: a row under a file picker covers the bottom of its thumbnail
+  ([Editor](roadmap/EDITOR.md), "Later")
+
+**Unverified**
+- Choosing layers with the mouse, undo, and painting by hand in Blender's window (the
+  test's ground is painted by a script)
+- Other graphics cards: that 15 textures fit in 16 is counted by a test, not tried on
+  a card that has no more. Frame times weren't measured
+
+**Next**: item 30 part 2, many copies of a model in batches, hidden with distance.
+
+---
+
 ## 2026-12-17: Session 117, the Apartment with the effects (item 29 part 4b, item 29 done)
 
 **Done** ([Rendering](roadmap/RENDERING.md) 7, with what was decided, why, and the

@@ -33,6 +33,7 @@ pub mod demo;
 pub mod input_actions;
 pub mod level;
 pub mod look;
+pub mod models;
 pub mod nav;
 pub mod object_light;
 pub mod particles;
@@ -96,7 +97,7 @@ impl Plugin for NosEnginePlugin {
             player::PlayerPlugin,
             input_actions::InputActionsPlugin,
             object_light::ObjectLightPlugin,
-            (level::LevelPlugin, look::LookPlugin, particles::ParticlesPlugin, cctv::CctvPlugin, volume::VolumePlugin),
+            (level::LevelPlugin, look::LookPlugin, models::ModelsPlugin, particles::ParticlesPlugin, cctv::CctvPlugin, volume::VolumePlugin),
         ))
         .add_plugins((sound::SoundPlugin::default(), widget::WidgetPlugin));
         // A game started on its own opens its start level (the editor opens
@@ -128,6 +129,8 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
     DefaultPlugins
         .build()
         .disable::<bevy::audio::AudioPlugin>() // see `sound`
+        .disable::<bevy::gltf::GltfPlugin>()
+        .add(models::ModelLoaderPlugin)
         .set(ImagePlugin {
             // Textures repeat, so walls and floors can tile them.
             default_sampler: ImageSamplerDescriptor {
@@ -209,7 +212,7 @@ pub mod prelude {
     pub use crate::widget::{Align, Anchor, PlacedWidget, WidgetType};
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
-    pub use crate::look::Look;
+    pub use crate::look::{Look, TextureLayer, TextureLayers};
     pub use crate::prefab::{Prefab, PREFAB_EXTENSION};
     pub use crate::level::{
         Folder, HiddenInEditor, HiddenInGame, LevelFolders, ListOrder, Locked, NoCollision,

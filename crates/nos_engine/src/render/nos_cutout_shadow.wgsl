@@ -47,6 +47,8 @@ struct NosMaterial {
     flags: u32,
     color_levels: f32,
     dither: f32,
+    // Texture layers: xy how often each repeats, z 1 if it has a texture
+    layer_tiling: array<vec4<f32>, 3>,
 };
 
 @group(2) @binding(100) var<uniform> material: NosMaterial;

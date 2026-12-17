@@ -2,23 +2,38 @@
 
 use bevy::{
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
+    platform::collections::HashSet,
     prelude::*,
     render::render_resource::{TextureDimension, TextureFormat},
 };
 
 use super::NosRenderSettings;
 
-/// Runs once per loaded texture. Ones made in code (videos, the screen) are
-/// left alone.
+/// Runs once each time a texture is loaded: also again, when its file or its
+/// model's changes while the editor runs. Ones made in code (videos, the screen)
+/// are left alone.
 pub(super) fn prepare_textures(
     mut events: EventReader<AssetEvent<Image>>,
     settings: Res<NosRenderSettings>,
     server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
+    mut prepared: Local<HashSet<AssetId<Image>>>,
 ) {
     for event in events.read() {
-        let AssetEvent::Added { id } = event else { continue };
-        if server.get_path(*id).is_none() {
+        let id = match event {
+            AssetEvent::Added { id } => {
+                prepared.insert(*id);
+                id
+            }
+            // Comes with each load, the first time before `Added`.
+            AssetEvent::LoadedWithDependencies { id } if prepared.contains(id) => id,
+            AssetEvent::Removed { id } => {
+                prepared.remove(id);
+                continue;
+            }
+            _ => continue,
+        };
+        if server.get_path(*id).is_none() || images.get(*id).is_none_or(is_prepared) {
             continue;
         }
         let Some(image) = images.get_mut(*id) else { continue };
@@ -42,10 +57,21 @@ pub(super) fn prepare_textures(
     }
 }
 
+/// [`prepare_textures`] has made its smaller copies: again, it would find none
+/// to make and leave them unused. Two loads close together give two events for
+/// the last one's picture.
+fn is_prepared(image: &Image) -> bool {
+    let smooth_far_away = |sampler: &ImageSamplerDescriptor| {
+        matches!((&sampler.mag_filter, &sampler.min_filter), (ImageFilterMode::Nearest, ImageFilterMode::Linear))
+    };
+    image.texture_descriptor.mip_level_count > 1
+        && matches!(&image.sampler, ImageSampler::Descriptor(sampler) if smooth_far_away(sampler))
+}
+
 /// Appends copies of half the size, down to 1x1. Colour textures (sRGB) are
 /// averaged as light; data such as normal and roughness / metal maps
 /// (linear) as the numbers they hold.
-fn add_mipmaps(image: &mut Image) -> bool {
+pub(super) fn add_mipmaps(image: &mut Image) -> bool {
     let descriptor = &mut image.texture_descriptor;
     let (mut width, mut height) = (descriptor.size.width as usize, descriptor.size.height as usize);
     let srgb = descriptor.format == TextureFormat::Rgba8UnormSrgb;
@@ -133,5 +159,68 @@ mod tests {
         let small = &data[4 * 4..];
         assert!((191..=192).contains(&small[0]) && (191..=192).contains(&small[2]), "{small:?}");
         assert!((127..=128).contains(&small[1]), "{small:?}");
+    }
+
+    #[test]
+    fn a_texture_loaded_again_is_prepared_again() {
+        use bevy::image::{CompressedImageFormats, ImageLoader};
+        let folder = std::env::temp_dir().join(format!("nos_mipmap_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        const SMALL: Extent3d = Extent3d { width: 4, height: 4, depth_or_array_layers: 1 };
+        const FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+        let write = |red: u8| {
+            let image = Image::new_fill(SMALL, TextureDimension::D2, &[red, 0, 0, 255], FORMAT, RenderAssetUsages::default());
+            image.try_into_dynamic().unwrap().save(folder.join("grass.png")).unwrap();
+        };
+        write(50);
+        let mut app = App::new();
+        let files = AssetPlugin { file_path: folder.to_string_lossy().into_owned(), watch_for_changes_override: Some(false), ..default() };
+        app.add_plugins((MinimalPlugins, files))
+            .init_asset::<Image>()
+            .register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE))
+            .init_resource::<NosRenderSettings>()
+            .add_systems(Update, prepare_textures);
+        let server = app.world().resource::<AssetServer>().clone();
+        let texture = server.load::<Image>("grass.png");
+        // How many sizes it has, and if its pixels are sharp up close and smooth
+        // far away.
+        let mut shown_once = |red: u8| {
+            for _ in 0..400 {
+                app.update();
+                let image = app.world().resource::<Assets<Image>>().get(&texture);
+                if image.is_some_and(|i| i.data.as_ref().unwrap()[0] == red) {
+                    // What follows the load comes a little later.
+                    (0..5).for_each(|_| app.update());
+                    let image = app.world().resource::<Assets<Image>>().get(&texture).unwrap();
+                    let ImageSampler::Descriptor(sampler) = &image.sampler else { panic!("not prepared") };
+                    let nearest = [sampler.mag_filter, sampler.min_filter].map(|f| matches!(f, ImageFilterMode::Nearest));
+                    return (image.texture_descriptor.mip_level_count, nearest);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("not loaded");
+        };
+        assert_eq!(shown_once(50), (3, [true, false]));
+        write(200);
+        server.reload("grass.png");
+        assert_eq!(shown_once(200), (3, [true, false]), "loaded again");
+
+        // Loaded twice within two frames, both events come at once; and for one
+        // that's prepared already they change nothing.
+        let fresh = || Image::new_fill(SMALL, TextureDimension::D2, &[90, 0, 0, 255], FORMAT, RenderAssetUsages::default());
+        for (image, why) in [(Some(fresh()), "both at once"), (None, "prepared already")] {
+            if let Some(image) = image {
+                app.world_mut().resource_mut::<Assets<Image>>().insert(&texture, image);
+            }
+            let id = texture.id();
+            app.world_mut().send_event(AssetEvent::Added { id });
+            app.world_mut().send_event(AssetEvent::LoadedWithDependencies { id });
+            app.update();
+            let image = app.world().resource::<Assets<Image>>().get(&texture).unwrap();
+            let ImageSampler::Descriptor(sampler) = &image.sampler else { panic!("not prepared") };
+            assert_eq!(image.texture_descriptor.mip_level_count, 3, "{why}");
+            assert!(matches!(sampler.min_filter, ImageFilterMode::Linear), "{why}");
+        }
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

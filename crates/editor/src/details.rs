@@ -11,6 +11,7 @@ use nos_engine::{
     actor::{display_name, FieldKind},
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
+    look::TextureLayersProblem,
     prelude::*,
     project::{ProjectSettings, ProjectSound},
     render::{
@@ -903,6 +904,7 @@ fn all_sections(panel: &mut Panel, object: &mut LevelObjectData, entity: Entity,
     panel.shape(object);
     panel.model(object, commands);
     panel.material(object, commands);
+    panel.texture_layers(object, world.get::<TextureLayersProblem>(entity), commands);
     panel.light(object);
     panel.sound(object, entity, commands);
     panel.sound_zone(object);
@@ -1135,6 +1137,45 @@ impl Panel<'_, '_> {
                     ui.add(number(ui, v, 0.02, 0.0..=MOST_GLOW_BRIGHTNESS, ""));
                 });
             });
+        });
+    }
+
+    /// Textures blended over a shape's or model's own where they're painted in
+    /// Blender (Unreal: the layers of a landscape material).
+    fn texture_layers(&mut self, object: &mut LevelObjectData, problem: Option<&TextureLayersProblem>, commands: &mut Commands) {
+        if !matches!(object.kind, ObjectKind::Primitive { .. } | ObjectKind::Model { .. }) {
+            return;
+        }
+        let layers = &mut object.look.layers;
+        self.section("Texture Layers", "material texture layers blend paint painted red green blue mask weights ground terrain landscape grass dirt tiling", |ui, files| {
+            grid(ui, "texture_layers", |ui| {
+                let rows = [
+                    ("Painted red", "Red tiling", &mut layers.red),
+                    ("Painted green", "Green tiling", &mut layers.green),
+                    ("Painted blue", "Blue tiling", &mut layers.blue),
+                ];
+                for (name, tiling_name, layer) in rows {
+                    let hint = "The texture shown where this colour is painted in Blender, in the mesh's Color Attribute or in the Mask \
+                        below; black shows the object's own (Material > Texture)";
+                    field(ui, name, hint, &mut layer.texture, &None, |ui, t| {
+                        files.picker(ui, name, t, ContentKind::Image, "None", commands);
+                    });
+                    if layer.texture.is_some() {
+                        field(ui, tiling_name, "How often it repeats, times the mesh's UV map", &mut layer.tiling, &[1.0; 2], |ui, t| {
+                            xyz(ui, t, 0.02, 0.01..=200.0, "");
+                        });
+                    }
+                }
+                let hint = "An image painted in red, green and blue, stretched once over the mesh's UV map. None reads the mesh's own \
+                    painted colours";
+                field(ui, "Mask", hint, &mut layers.mask, &None, |ui, m| {
+                    files.picker(ui, "mask", m, ContentKind::Image, "Vertex colours", commands);
+                });
+            });
+            if let Some(TextureLayersProblem(problem)) = problem.filter(|_| details_view::shows_extras(ui)) {
+                let text = format!("{}  Can't be shown: {problem}", icons::WARNING);
+                ui.add(egui::Label::new(egui::RichText::new(text).color(theme::STOP)).wrap());
+            }
         });
     }
 
@@ -1946,6 +1987,11 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
             to.static_geometry = false;
         }
         copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow glow_brightness);
+        let (to, before, after) = (&mut to.look.layers, &before.look.layers, &after.look.layers);
+        copy_changes!(to.red, before.red, after.red, texture tiling);
+        copy_changes!(to.green, before.green, after.green, texture tiling);
+        copy_changes!(to.blue, before.blue, after.blue, texture tiling);
+        copy_changes!(to, before, after, mask);
     }
     // The same tags as the main one: as it has them, order and all. Others:
     // those taken off it go, those added to it come.
@@ -4738,6 +4784,36 @@ mod tests {
         let draw = |panel: &mut Panel, _: &mut Commands| panel.light(&mut object.borrow_mut());
         panel_frame_input(&ctx, "", default(), &default(), draw);
         assert!(panel_frame_input(&ctx, "", default(), &default(), draw).2.iter().any(|(text, _)| text == "Fades evenly"));
+    }
+
+    #[test]
+    fn texture_layers_have_rows_say_whats_wrong_and_go_over_to_others() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let ground = LevelObjectData::new("Ground", default(), ObjectKind::Model { path: "a.glb".into(), animated: false, autoplay: None });
+        let mut painted = ground.clone();
+        painted.look.layers.green = TextureLayer { texture: Some("dirt.png".into()), tiling: [3.0, 4.0] };
+        painted.look.layers.mask = Some("paths.png".into());
+        let problem = TextureLayersProblem("nothing painted".into());
+        for (object, problem, has) in [(ground.clone(), None, false), (painted.clone(), Some(&problem), true), (lamp("Lamp", 1.0, 5.0), None, false)] {
+            let light = !matches!(object.kind, ObjectKind::Model { .. });
+            let object = RefCell::new(object);
+            let draw = |panel: &mut Panel, commands: &mut Commands| panel.texture_layers(&mut object.borrow_mut(), problem, commands);
+            panel_frame_input(&ctx, "", default(), &default(), draw);
+            let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+            let shows = |row: &str| rows.iter().any(|(text, _)| text.contains(row));
+            assert_eq!((shows("Painted green"), shows("Mask")), (!light, !light));
+            assert_eq!((shows("Green tiling"), shows("nothing painted")), (has, has), "{rows:?}");
+            assert!(!shows("Red tiling"), "only for a layer with a texture");
+        }
+        // Only what was edited.
+        let mut other = ground.clone();
+        other.look.layers.red.texture = Some("moss.png".into());
+        let mut wanted = painted.clone();
+        wanted.look.layers.red.texture = Some("moss.png".into());
+        copy_changes_to(&mut other, &ground, &painted, false);
+        assert_eq!(other, wanted);
     }
 
     #[test]

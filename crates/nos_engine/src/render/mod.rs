@@ -15,6 +15,8 @@
 //!   [`NosPresentPlugin`].
 //! * glTF imports from Blender automatically have their `StandardMaterial`
 //!   swapped for a [`NosMaterial`].
+//! * A surface can have other textures blended over its own where they're painted
+//!   in Blender ([`texture_layers`]).
 
 pub mod ambient_occlusion;
 pub mod draw_mode;
@@ -24,6 +26,7 @@ pub mod picture;
 pub mod post_process_volume;
 pub mod screen_effect;
 pub mod sky;
+pub mod texture_layers;
 pub mod time_of_day;
 pub mod volumetric_fog;
 
@@ -97,6 +100,7 @@ impl Plugin for NosRenderPlugin {
                 follow_project_rendering.run_if(resource_exists_and_changed::<ProjectSettings>),
                 convert_gltf_materials,
                 mipmap::prepare_textures,
+                texture_layers::build_layers,
                 sync_clear_color,
                 resize_render_target.run_if(resource_changed::<NosRenderTarget>),
             )
@@ -396,7 +400,7 @@ mod uniform {
     // The ShaderType derive generates per-field `check` helpers that newer
     // rustc flags as dead code.
     #![allow(dead_code)]
-    use super::MAX_DYNAMIC_LIGHTS;
+    use super::{texture_layers::LAYERS, MAX_DYNAMIC_LIGHTS};
     use bevy::{math::Vec4, render::render_resource::ShaderType};
 
     /// GPU side layout; must match `NosMaterial` in `nos_vertex_lit.wgsl`.
@@ -427,6 +431,9 @@ mod uniform {
         pub flags: u32,
         pub color_levels: f32,
         pub dither: f32,
+        /// Each texture layer's repeats, and 1 if it has a texture
+        /// ([`super::texture_layers`]).
+        pub layer_tiling: [Vec4; LAYERS],
     }
 }
 
@@ -483,6 +490,18 @@ pub struct NosMaterial {
     /// Lit per pixel: set every frame by the engine from the Lighting Method in
     /// use ([`lighting::ActiveLightingMethod`]), not by hand.
     pub per_pixel: bool,
+    /// Textures blended over `texture` where they're painted; `None` for a
+    /// surface of one texture. Its own maps above count where its own texture
+    /// shows; what's painted has its `roughness` and no bumps.
+    pub layers: Option<texture_layers::SurfaceLayers>,
+    /// Filled in automatically from `layers`: their textures as one picture.
+    #[texture(107, dimension = "2d_array")]
+    #[sampler(108)]
+    pub layer_textures: Option<Handle<Image>>,
+    /// Filled in automatically from `layers`: their mask.
+    #[texture(109)]
+    #[sampler(110)]
+    pub layer_mask: Option<Handle<Image>>,
 }
 
 /// What makes one [`NosMaterial`]'s shader differ from another's.
@@ -490,11 +509,16 @@ pub struct NosMaterial {
 pub struct NosMaterialKey {
     per_pixel: bool,
     normal_map: bool,
+    layers: texture_layers::LayerWeights,
 }
 
 impl From<&NosMaterial> for NosMaterialKey {
     fn from(material: &NosMaterial) -> Self {
-        Self { per_pixel: material.per_pixel, normal_map: material.normal_map.is_some() }
+        Self {
+            per_pixel: material.per_pixel,
+            normal_map: material.normal_map.is_some(),
+            layers: texture_layers::LayerWeights::of(material),
+        }
     }
 }
 
@@ -516,6 +540,9 @@ impl Default for NosMaterial {
             normal_map: None,
             metallic_roughness_map: None,
             per_pixel: false,
+            layers: None,
+            layer_textures: None,
+            layer_mask: None,
         }
     }
 }
@@ -545,15 +572,18 @@ impl Material for NosMaterial {
     /// Method in use is compiled and run. A normal map is read only then
     /// (`NOS_NORMAL_MAP`). A camera that keeps light brighter than the screen
     /// ([`picture`]) has the colour levels done after tone mapping instead
-    /// (`HIGH_RANGE`); cameras of both kinds can show the same material.
+    /// (`HIGH_RANGE`); cameras of both kinds can show the same material. Texture
+    /// layers are read only by the shader of surfaces that have some
+    /// (`NOS_LAYERS`).
     fn specialize(
         _pipeline: &MaterialPipeline<Self>,
         descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
+        layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let high_range = key.mesh_key.contains(MeshPipelineKey::HDR);
-        for def in shader_defs(key.bind_group_data, high_range) {
+        let layers = key.bind_group_data.layers.specialize(descriptor, layout)?;
+        for def in shader_defs(key.bind_group_data, high_range).iter().chain(layers).copied() {
             descriptor.vertex.shader_defs.push(def.into());
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push(def.into());
@@ -651,6 +681,7 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
         flags,
         color_levels: frame.color_levels,
         dither: frame.dither,
+        layer_tiling: mat.layers.as_ref().map_or_else(default, |layers| layers.packed()),
     }
 }
 
@@ -753,7 +784,7 @@ pub struct KeepStandardMaterial;
 /// no tangents gets them (Bevy's glTF loader makes them too; this covers
 /// meshes it couldn't).
 #[allow(clippy::type_complexity)]
-fn convert_gltf_materials(
+pub(crate) fn convert_gltf_materials(
     mut commands: Commands,
     settings: Res<NosRenderSettings>,
     query: Query<
@@ -767,7 +798,14 @@ fn convert_gltf_materials(
     mut nos_materials: ResMut<Assets<NosMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<NosMaterial>>>,
+    mut changed: EventReader<AssetEvent<StandardMaterial>>,
 ) {
+    // A model's file changed while the editor runs: its materials anew.
+    for event in changed.read() {
+        if let AssetEvent::Modified { id } = event {
+            cache.remove(id);
+        }
+    }
     if !settings.convert_gltf_materials {
         return;
     }

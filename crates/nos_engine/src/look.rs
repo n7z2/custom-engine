@@ -1,20 +1,34 @@
 //! Changing how an object looks without touching its files: colour, texture,
-//! tiling, glow. Also rebuilds shapes when their size is edited.
+//! tiling, glow, textures blended over its own. Also rebuilds shapes when their size is edited.
 
 use bevy::{platform::collections::HashSet, prelude::*, render::primitives::Aabb};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    bake::{BakeCountdown, StaticGeometry},
+    bake::{bake_vertex_lighting, BakeCountdown, LightBaked, StaticGeometry},
     level::{primitive_material, LevelObject, ObjectKind, Shape},
-    render::NosMaterial,
+    render::{
+        convert_gltf_materials,
+        texture_layers::{self, OwnMesh, SurfaceLayers, LAYERS, PAINTED_WEIGHTS},
+        NosMaterial,
+    },
 };
 
 pub struct LookPlugin;
 
 impl Plugin for LookPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (rebuild_shapes, apply_looks).chain());
+        // A model's parts get their look the frame their materials are made, and
+        // a changed look has its layers the same frame: else they'd be gone for
+        // a frame at each step of a drag.
+        app.add_systems(
+            Update,
+            (rebuild_shapes, apply_looks)
+                .chain()
+                .after(convert_gltf_materials)
+                .before(texture_layers::build_layers)
+                .before(bake_vertex_lighting),
+        );
     }
 }
 
@@ -36,11 +50,80 @@ pub struct Look {
     /// per pixel ([`NosMaterial::glow_brightness`]); not written at 1.
     #[serde(skip_serializing_if = "crate::level::is_one")]
     pub glow_brightness: f32,
+    /// Textures blended over its own where they're painted in Blender.
+    #[serde(skip_serializing_if = "TextureLayers::is_default")]
+    pub layers: TextureLayers,
 }
+
+/// Textures blended over an object's own where red, green and blue are painted
+/// on it in Blender: in the mesh's vertex colours (a Colour Attribute), or in a
+/// mask. Where nothing is painted its own texture shows. Unreal: the layers of
+/// a landscape material.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextureLayers {
+    #[serde(skip_serializing_if = "TextureLayer::is_default")]
+    pub red: TextureLayer,
+    #[serde(skip_serializing_if = "TextureLayer::is_default")]
+    pub green: TextureLayer,
+    #[serde(skip_serializing_if = "TextureLayer::is_default")]
+    pub blue: TextureLayer,
+    /// An image painted in red, green and blue, stretched once over the mesh's
+    /// UV map; `None` reads the mesh's vertex colours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mask: Option<String>,
+}
+
+/// One texture of [`TextureLayers`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextureLayer {
+    /// A path in `assets/`; `None` for no layer.
+    pub texture: Option<String>,
+    /// How often it repeats, times the mesh's own coordinates.
+    pub tiling: [f32; 2],
+}
+
+impl Default for TextureLayer {
+    fn default() -> Self {
+        Self { texture: None, tiling: [1.0; 2] }
+    }
+}
+
+impl TextureLayer {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl TextureLayers {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The files it uses.
+    pub(crate) fn files_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        [&mut self.red.texture, &mut self.green.texture, &mut self.blue.texture, &mut self.mask].into_iter().flatten()
+    }
+
+    /// As a material has them; `None` if none has a texture.
+    fn surface(&self, server: &AssetServer) -> Option<SurfaceLayers> {
+        let layers: [&TextureLayer; LAYERS] = [&self.red, &self.green, &self.blue];
+        layers.iter().any(|layer| layer.texture.is_some()).then(|| SurfaceLayers {
+            textures: layers.map(|layer| layer.texture.clone().map(|path| server.load(path))),
+            tiling: layers.map(|layer| layer.tiling.into()),
+            mask: self.mask.clone().map(|path| server.load(path)),
+        })
+    }
+}
+
+/// On an object whose [`TextureLayers`] can't be shown: why.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct TextureLayersProblem(pub String);
 
 impl Default for Look {
     fn default() -> Self {
-        Self { tint: [1.0; 4], texture: None, tiling: [1.0; 2], scroll: [0.0; 2], glow: false, glow_brightness: 1.0 }
+        Self { tint: [1.0; 4], texture: None, tiling: [1.0; 2], scroll: [0.0; 2], glow: false, glow_brightness: 1.0, layers: default() }
     }
 }
 
@@ -104,7 +187,7 @@ fn rebuild_shapes(
         if made_of.0 != *shape {
             made_of.0 = shape.clone();
             // The box around it is worked out again when it's gone.
-            commands.entity(entity).remove::<Aabb>().insert(Mesh3d(meshes.add(shape.mesh())));
+            commands.entity(entity).remove::<(Aabb, OwnMesh)>().insert(Mesh3d(meshes.add(shape.mesh())));
             if is_static {
                 // Not while still dragging the size.
                 bake.0 = Some(20);
@@ -122,25 +205,94 @@ fn apply_looks(
     looks: Query<&Look>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
-    meshes: Query<(&MeshMaterial3d<NosMaterial>, Option<&OwnMaterial>)>,
+    parts: Query<(&MeshMaterial3d<NosMaterial>, Option<&OwnMaterial>, Option<&Mesh3d>, Option<&OwnMesh>, Has<LightBaked>)>,
+    problems: Query<&TextureLayersProblem>,
+    names: Query<&Name>,
     mut materials: ResMut<Assets<NosMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     server: Res<AssetServer>,
 ) {
     let mut roots: HashSet<Entity> = changed.iter().chain(removed.read()).collect();
     roots.extend(new_meshes.iter().map(|e| parents.root_ancestor(e)).filter(|e| looks.contains(*e)));
     for root in roots {
         let look = looks.get(root).ok();
+        let layers = look.and_then(|look| look.layers.surface(&server));
+        let (mut meshes_seen, mut layered) = (0, 0);
         for part in std::iter::once(root).chain(children.iter_descendants(root)) {
-            let Ok((now, own)) = meshes.get(part) else { continue };
+            let Ok((now, own, mesh, own_mesh, baked)) = parts.get(part) else { continue };
             let own = own.map_or(&now.0, |own| &own.0).clone();
             let Some(look) = look else {
                 commands.entity(part).remove::<OwnMaterial>().insert(MeshMaterial3d(own));
+                show_own_mesh(&mut commands, part, own_mesh, baked);
                 continue;
             };
             let Some(mut material) = materials.get(&own).cloned() else { continue };
             look.apply(&mut material, &server);
+            meshes_seen += 1;
+            let has_weights = match (&layers, mesh) {
+                (Some(layers), _) if layers.mask.is_some() => true,
+                (Some(_), Some(mesh)) => show_painted_mesh(&mut commands, &mut meshes, part, &mesh.0, own_mesh, baked),
+                _ => false,
+            };
+            if has_weights {
+                layered += 1;
+                material.layers.clone_from(&layers);
+            }
+            if layers.as_ref().is_none_or(|layers| layers.mask.is_some()) {
+                show_own_mesh(&mut commands, part, own_mesh, baked);
+            }
             commands.entity(part).insert((MeshMaterial3d(materials.add(material)), OwnMaterial(own)));
         }
+        if layers.is_some() && meshes_seen > 0 && layered == 0 {
+            if !problems.contains(root) {
+                let name = names.get(root).map_or("An object", Name::as_str);
+                warn!("{name}: its texture layers can't be shown: {NOTHING_PAINTED}");
+            }
+            commands.entity(root).insert(TextureLayersProblem(NOTHING_PAINTED.into()));
+        } else if problems.contains(root) {
+            commands.entity(root).remove::<TextureLayersProblem>();
+        }
+    }
+}
+
+const NOTHING_PAINTED: &str = "no colours are painted on it, or they weren't exported, so only its own texture shows. In Blender, \
+    paint a Color Attribute on the mesh and export it again with Export All Vertex Colors on (it is unless it was turned off), \
+    or choose a Mask here";
+
+/// Gives a part the colours painted on its mesh as texture layers' weights, on a
+/// copy; false if none are painted.
+fn show_painted_mesh(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    part: Entity,
+    shown: &Handle<Mesh>,
+    own: Option<&OwnMesh>,
+    baked: bool,
+) -> bool {
+    let Some(mesh) = meshes.get(shown) else { return false };
+    if mesh.contains_attribute(PAINTED_WEIGHTS) {
+        return true;
+    }
+    let source = match own {
+        Some(own) => meshes.get(&own.0),
+        // Its vertex colours are light, and nothing was painted before.
+        None if baked => None,
+        None => Some(mesh),
+    };
+    let Some(painted) = source.and_then(|own| texture_layers::with_weights(mesh, own, baked)) else { return false };
+    let mut part = commands.entity(part);
+    part.insert(Mesh3d(meshes.add(painted)));
+    if own.is_none() {
+        part.insert(OwnMesh(shown.clone()));
+    }
+    true
+}
+
+/// Back to the mesh as it came, when its layers are gone. With light baked into
+/// it, it stays: without layers the weights aren't read.
+fn show_own_mesh(commands: &mut Commands, part: Entity, own: Option<&OwnMesh>, baked: bool) {
+    if let Some(own) = own.filter(|_| !baked) {
+        commands.entity(part).remove::<OwnMesh>().insert(Mesh3d(own.0.clone()));
     }
 }
 
@@ -149,6 +301,7 @@ mod tests {
     use super::*;
     use crate::{
         level::{apply_object, object_data},
+        render::NosRenderSettings,
         testing::{solid, test_app_with},
     };
 
@@ -211,5 +364,130 @@ mod tests {
         app.update();
         assert_eq!(color(&app).alpha_mode, AlphaMode::Opaque);
         assert_eq!(color(&app).base_color.to_srgba().red, 1.0);
+    }
+
+    fn grass_and_dirt() -> Look {
+        let dirt = TextureLayer { texture: Some("dirt.png".into()), tiling: [4.0, 8.0] };
+        Look { layers: TextureLayers { red: dirt, ..default() }, ..default() }
+    }
+
+    #[test]
+    fn texture_layers_are_saved_only_when_set() {
+        assert!(!ron::to_string(&Look { glow: true, ..default() }).unwrap().contains("layers"));
+        let mut look = grass_and_dirt();
+        let written = ron::to_string(&look).unwrap();
+        assert!(written.contains("red") && !written.contains("green") && !written.contains("mask"), "{written}");
+        assert_eq!(ron::from_str::<Look>(&written).unwrap(), look);
+        assert!(!look.is_default());
+        look.layers.mask = Some("paths.png".into());
+        assert_eq!(look.layers.files_mut().map(|f| f.clone()).collect::<Vec<_>>(), ["dirt.png", "paths.png"], "renamed with the files");
+        let mut object = solid(Shape::Cuboid { size: [1.0; 3] }, Transform::IDENTITY);
+        object.look = look;
+        assert!(object.asset_paths_mut().iter().any(|p| *p == "paths.png"));
+    }
+
+    /// The layers are there in the frame a look changes, whether its part has
+    /// its material already or comes from a model just now.
+    #[test]
+    fn layers_are_there_the_frame_a_look_changes() {
+        let mut app = test_app_with(60.0, |app: &mut App| {
+            app.init_asset::<StandardMaterial>()
+                .insert_resource(NosRenderSettings::default())
+                .init_resource::<BakeCountdown>()
+                .add_systems(Update, (texture_layers::build_layers, convert_gltf_materials))
+                .add_plugins(LookPlugin);
+        });
+        let dirt = app.world().resource::<AssetServer>().load::<Image>("dirt.png");
+        app.world_mut().resource_mut::<Assets<Image>>().insert(&dirt, Image::default());
+        let mut painted = Mesh::from(Cuboid::from_length(1.0));
+        painted.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32, 0.0, 0.0, 1.0]; 24]);
+        let mesh = Mesh3d(app.world_mut().resource_mut::<Assets<Mesh>>().add(painted));
+        let standard = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let root = app.world_mut().spawn(grass_and_dirt()).id();
+        let part = app.world_mut().spawn((mesh, MeshMaterial3d(standard), ChildOf(root))).id();
+        for tiling in [4.0, 5.0, 6.0] {
+            app.world_mut().get_mut::<Look>(root).unwrap().layers.red.tiling[0] = tiling;
+            app.update();
+            let material = &app.world().get::<MeshMaterial3d<NosMaterial>>(part).expect("its material").0;
+            let material = app.world().resource::<Assets<NosMaterial>>().get(material).unwrap();
+            assert_eq!(material.layers.as_ref().unwrap().tiling[0].x, tiling);
+            assert!(material.layer_textures.is_some(), "a frame without layers at {tiling}");
+        }
+    }
+
+    /// A model's part with painted colours, whichever way round its light is
+    /// baked and its layers are chosen.
+    #[test]
+    fn painted_colours_and_baked_light_are_kept_apart() {
+        use bevy::render::mesh::VertexAttributeValues as Values;
+        let mut app = test_app_with(60.0, LookPlugin);
+        app.init_resource::<BakeCountdown>();
+        let mut painted = Mesh::from(Cuboid::from_length(1.0));
+        painted.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32, 0.0, 0.0, 1.0]; 24]);
+        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(painted);
+        let material = app.world_mut().resource_mut::<Assets<NosMaterial>>().add(NosMaterial::default());
+        let part = |app: &mut App, root: Entity| {
+            app.world_mut().spawn((Mesh3d(handle.clone()), MeshMaterial3d(material.clone()), ChildOf(root))).id()
+        };
+        let shown = |app: &App, part: Entity| {
+            let mesh = app.world().resource::<Assets<Mesh>>().get(&app.world().get::<Mesh3d>(part).unwrap().0).unwrap();
+            let light = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+                Some(Values::Float32x4(colors)) => Some(colors[0][0]),
+                _ => None,
+            };
+            let red = match mesh.attribute(PAINTED_WEIGHTS) {
+                Some(Values::Unorm8x4(weights)) => Some(weights[0][0]),
+                _ => None,
+            };
+            let material = &app.world().get::<MeshMaterial3d<NosMaterial>>(part).unwrap().0;
+            let layers = app.world().resource::<Assets<NosMaterial>>().get(material).unwrap().layers.clone();
+            (light, red, layers.is_some())
+        };
+        // As the baker does: a copy with light for colours.
+        let bake = |app: &mut App, part: Entity| {
+            let world = app.world_mut();
+            let now = world.get::<Mesh3d>(part).unwrap().0.clone();
+            let mut mesh = world.resource::<Assets<Mesh>>().get(&now).unwrap().clone();
+            let own = texture_layers::painted_weights(&mesh).is_some();
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.25f32; 4]; 24]);
+            let copy = world.resource_mut::<Assets<Mesh>>().add(mesh);
+            world.entity_mut(part).insert((Mesh3d(copy), LightBaked));
+            if own {
+                world.entity_mut(part).insert(OwnMesh(now));
+            }
+        };
+
+        let root = app.world_mut().spawn(grass_and_dirt()).id();
+        let first = part(&mut app, root);
+        app.update();
+        assert_eq!(shown(&app, first), (None, Some(255), true), "not taken for light");
+        app.world_mut().entity_mut(root).remove::<Look>();
+        app.update();
+        assert_eq!(shown(&app, first), (Some(1.0), None, false), "as it came");
+        app.world_mut().entity_mut(root).insert(grass_and_dirt());
+        app.update();
+        bake(&mut app, first);
+        app.update();
+        assert_eq!(shown(&app, first), (Some(0.25), Some(255), true), "layers, then light");
+
+        // Light first, the layers chosen after.
+        let root = app.world_mut().spawn(Look { glow: true, ..default() }).id();
+        let second = part(&mut app, root);
+        app.update();
+        assert_eq!(shown(&app, second), (Some(1.0), None, false), "without layers nothing changes");
+        bake(&mut app, second);
+        app.world_mut().entity_mut(root).insert(grass_and_dirt());
+        app.update();
+        assert_eq!(shown(&app, second), (Some(0.25), Some(255), true), "light, then layers");
+
+        // Nothing painted on it: it says so, until there's a mask.
+        let bare = app.world_mut().resource_mut::<Assets<Mesh>>().add(Cuboid::from_length(1.0));
+        let root = app.world_mut().spawn((grass_and_dirt(), Mesh3d(bare), MeshMaterial3d(material.clone()))).id();
+        app.update();
+        assert_eq!(shown(&app, root), (None, None, false));
+        assert!(app.world().get::<TextureLayersProblem>(root).unwrap().0.contains("Blender"));
+        app.world_mut().get_mut::<Look>(root).unwrap().layers.mask = Some("paths.png".into());
+        app.update();
+        assert!(app.world().get::<TextureLayersProblem>(root).is_none() && shown(&app, root).2);
     }
 }

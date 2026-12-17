@@ -1,0 +1,292 @@
+//! Loading models: Bevy's glTF loader, with what Blender's files have and it
+//! leaves out, and models whose file changes while the editor runs.
+
+use bevy::{
+    asset::{
+        io::{Reader, SliceReader},
+        AssetLoader, LoadContext,
+    },
+    gltf::{
+        Gltf, GltfError, GltfExtras, GltfLoader, GltfLoaderSettings, GltfMaterialExtras, GltfMaterialName, GltfMesh,
+        GltfMeshExtras, GltfNode, GltfPrimitive, GltfSceneExtras, GltfSkin,
+    },
+    image::CompressedImageFormats,
+    platform::collections::HashSet,
+    prelude::*,
+    render::renderer::RenderDevice,
+};
+
+use crate::{
+    bake::{BakeCountdown, StaticGeometry},
+    render::texture_layers::SECOND_COLORS,
+};
+
+/// In the place of Bevy's `GltfPlugin`, doing what it does (recheck on upgrade),
+/// with [`ModelLoader`] as the loader. Added beside it, Bevy would warn of two
+/// loaders for the same files every time.
+pub struct ModelLoaderPlugin;
+
+impl Plugin for ModelLoaderPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_type::<GltfExtras>()
+            .register_type::<GltfSceneExtras>()
+            .register_type::<GltfMeshExtras>()
+            .register_type::<GltfMaterialExtras>()
+            .register_type::<GltfMaterialName>()
+            .init_asset::<Gltf>()
+            .init_asset::<GltfNode>()
+            .init_asset::<GltfPrimitive>()
+            .init_asset::<GltfMesh>()
+            .init_asset::<GltfSkin>()
+            .preregister_asset_loader::<ModelLoader>(&["gltf", "glb"]);
+    }
+
+    fn finish(&self, app: &mut App) {
+        let supported_compressed_formats = match app.world().get_resource::<RenderDevice>() {
+            Some(device) => CompressedImageFormats::from_features(device.features()),
+            None => CompressedImageFormats::NONE,
+        };
+        // The glTF crate gives its name without the `_`; with it too, in case it stops.
+        let names = [SECOND_COLORS_NAME, &SECOND_COLORS_NAME[1..]];
+        let custom_vertex_attributes = names.map(|name| (name.into(), SECOND_COLORS)).into_iter().collect();
+        app.register_asset_loader(ModelLoader(GltfLoader { supported_compressed_formats, custom_vertex_attributes }));
+    }
+}
+
+/// The name Bevy's loader finds a model's second Colour Attribute by (it reads
+/// others than glTF's own only with a `_` in front): as long as `COLOR_1`.
+const SECOND_COLORS_NAME: &str = "_COLOR1";
+
+/// Bevy's glTF loader, also reading a model's second Colour Attribute
+/// ([`SECOND_COLORS`]), where Blender's exporter puts the painted one unless the
+/// material's nodes use it.
+struct ModelLoader(GltfLoader);
+
+impl AssetLoader for ModelLoader {
+    type Asset = Gltf;
+    type Settings = GltfLoaderSettings;
+    type Error = GltfError;
+
+    async fn load(&self, reader: &mut dyn Reader, settings: &Self::Settings, context: &mut LoadContext<'_>) -> Result<Gltf, GltfError> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        name_second_colors(&mut bytes);
+        self.0.load(&mut SliceReader::new(&bytes), settings, context).await
+    }
+
+    fn extensions(&self) -> &[&str] {
+        self.0.extensions()
+    }
+}
+
+/// Renames `COLOR_1` in a model's file (`.glb`, or `.gltf` text) so that Bevy
+/// reads it. The same length, so nothing moves.
+fn name_second_colors(file: &mut [u8]) {
+    // A .glb: 12 bytes of header, then its text's length, 4 bytes, the text.
+    let text = if file.starts_with(b"glTF") {
+        let length = file.get(12..16).map_or(0, |l| u32::from_le_bytes([l[0], l[1], l[2], l[3]]) as usize);
+        file.get_mut(20..).and_then(|rest| rest.get_mut(..length))
+    } else {
+        Some(file)
+    };
+    let Some(text) = text else { return };
+    const KEY: &[u8] = b"\"COLOR_1\"";
+    let mut at = 0;
+    while let Some(found) = text[at..].windows(KEY.len()).position(|w| w == KEY) {
+        let start = at + found;
+        at = start + KEY.len();
+        // An attribute's number, not a thing named so.
+        let mut after = text[at..].iter().filter(|c| !c.is_ascii_whitespace());
+        if after.next() == Some(&b':') && after.next().is_some_and(u8::is_ascii_digit) {
+            text[start + 1..at - 1].copy_from_slice(SECOND_COLORS_NAME.as_bytes());
+        }
+    }
+}
+
+pub struct ModelsPlugin;
+
+impl Plugin for ModelsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, build_changed_models);
+    }
+}
+
+/// A model's file changed (exported again from Blender, in the editor): what's
+/// placed of it is built anew, as a whole, and its light is baked again.
+/// Bevy only changes its meshes where they are, so copies (baked ones) would
+/// stay old and new parts wouldn't come. Not in a game: there files don't
+/// change, but one that's asked for in two ways is read twice.
+fn build_changed_models(
+    mut events: EventReader<AssetEvent<Scene>>,
+    mut models: Query<(&mut SceneRoot, Has<StaticGeometry>)>,
+    bake: Option<ResMut<BakeCountdown>>,
+    server: Res<AssetServer>,
+) {
+    if !server.watching_for_changes() {
+        events.clear();
+        return;
+    }
+    let changed: HashSet<AssetId<Scene>> =
+        events.read().filter_map(|e| if let AssetEvent::Modified { id } = e { Some(*id) } else { None }).collect();
+    if changed.is_empty() {
+        return;
+    }
+    let mut any_static = false;
+    for (mut model, is_static) in &mut models {
+        if changed.contains(&model.0.id()) {
+            // Bevy builds a scene again when its component changes.
+            model.set_changed();
+            any_static |= is_static;
+        }
+    }
+    if let Some(mut bake) = bake.filter(|_| any_static) {
+        bake.0 = Some(20);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::{
+        render::{
+            mesh::{MeshPlugin, VertexAttributeValues},
+            view::VisibilityPlugin,
+        },
+        scene::ScenePlugin,
+    };
+
+    #[test]
+    fn only_the_attribute_is_renamed() {
+        let text = r#"{"attributes":{"COLOR_0":3,"COLOR_1" : 4},"name":"COLOR_1","extras":{"COLOR_1":"red"}}"#;
+        let renamed = r#"{"attributes":{"COLOR_0":3,"_COLOR1" : 4},"name":"COLOR_1","extras":{"COLOR_1":"red"}}"#;
+        let mut gltf = text.as_bytes().to_vec();
+        name_second_colors(&mut gltf);
+        assert_eq!(gltf, renamed.as_bytes());
+
+        let glb = |text: &str, length: u32| {
+            let pixels = b"\"COLOR_1\":4";
+            [b"glTF\x02\0\0\0\0\0\0\0", &length.to_le_bytes()[..], b"JSON", text.as_bytes(), pixels].concat()
+        };
+        let length = text.len() as u32;
+        let mut file = glb(text, length);
+        name_second_colors(&mut file);
+        assert_eq!(file, glb(renamed, length), "only its text, not its data");
+        for mut broken in [glb(text, u32::MAX), b"glTF".to_vec(), vec![]] {
+            let before = broken.clone();
+            name_second_colors(&mut broken);
+            assert_eq!(broken, before, "left to Bevy's loader to refuse");
+        }
+    }
+
+    /// A triangle with a white and a red Colour Attribute, as Blender writes one
+    /// that's painted but not used by its material: its text and its data.
+    fn painted_triangle() -> (String, Vec<u8>) {
+        let floats = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|v| v.to_le_bytes());
+        let white = [255u8; 12];
+        let red = [65535u16, 0, 0, 65535].repeat(3).into_iter().flat_map(|v| v.to_le_bytes());
+        let bytes: Vec<u8> = floats.chain(white).chain(red).collect();
+        let text = format!(
+            r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],
+            "meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"COLOR_0":1,"COLOR_1":2}}}}]}}],
+            "buffers":[{{"byteLength":{},"uri":"ground.bin"}}],
+            "bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":12}},{{"buffer":0,"byteOffset":48,"byteLength":24}}],
+            "accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},
+            {{"bufferView":1,"componentType":5121,"normalized":true,"count":3,"type":"VEC4"}},
+            {{"bufferView":2,"componentType":5123,"normalized":true,"count":3,"type":"VEC4"}}]}}"#,
+            bytes.len()
+        );
+        (text, bytes)
+    }
+
+    /// With that triangle placed, its files in `folder`.
+    fn app_with_a_model(folder: &std::path::Path, watched: bool) -> (App, Entity) {
+        std::fs::create_dir_all(folder).unwrap();
+        let (text, bytes) = painted_triangle();
+        std::fs::write(folder.join("ground.gltf"), text).unwrap();
+        std::fs::write(folder.join("ground.bin"), bytes).unwrap();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin { file_path: folder.to_string_lossy().into_owned(), watch_for_changes_override: Some(watched), ..default() },
+            TransformPlugin,
+            ScenePlugin,
+            MeshPlugin,
+            VisibilityPlugin,
+            ModelLoaderPlugin,
+            ModelsPlugin,
+        ))
+        .register_type::<Visibility>()
+        .register_type::<InheritedVisibility>()
+        .register_type::<ViewVisibility>()
+        .register_type::<bevy::render::primitives::Aabb>()
+        .register_type::<Mesh3d>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<Image>()
+        .register_type::<MeshMaterial3d<StandardMaterial>>()
+        .init_resource::<BakeCountdown>();
+        app.finish();
+        let server = app.world().resource::<AssetServer>().clone();
+        let scene = server.load::<Scene>("ground.gltf#Scene0");
+        let root = app.world_mut().spawn((SceneRoot(scene), StaticGeometry)).id();
+        (app, root)
+    }
+
+    /// The part of the model there is, once it's another than `not`.
+    fn part(app: &mut App, not: Option<Entity>) -> Entity {
+        for _ in 0..400 {
+            app.update();
+            let found = app.world_mut().query_filtered::<Entity, With<Mesh3d>>().iter(app.world()).find(|e| Some(*e) != not);
+            if let Some(found) = found {
+                return found;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the model isn't there");
+    }
+
+    #[test]
+    fn a_second_colour_attribute_is_loaded_and_a_changed_file_builds_the_model_anew() {
+        let folder = std::env::temp_dir().join(format!("nos_models_{}", std::process::id()));
+        let (mut app, root) = app_with_a_model(&folder, true);
+        let first = part(&mut app, None);
+        let mesh = app.world().get::<Mesh3d>(first).unwrap().0.clone();
+        let mesh = app.world().resource::<Assets<Mesh>>().get(&mesh).unwrap();
+        let Some(VertexAttributeValues::Unorm16x4(second)) = mesh.attribute(SECOND_COLORS) else { panic!("not read") };
+        assert_eq!(second[2], [65535, 0, 0, 65535]);
+        assert_eq!(app.world().resource::<BakeCountdown>().0, None);
+
+        app.world().resource::<AssetServer>().reload("ground.gltf");
+        part(&mut app, Some(first));
+        app.update();
+        let parts: Vec<Entity> = app.world_mut().query_filtered::<Entity, With<Mesh3d>>().iter(app.world()).collect();
+        assert!(parts.len() == 1 && parts[0] != first, "one model, not the old one: {parts:?}");
+        assert!(app.world().get_entity(root).is_ok());
+        assert_eq!(app.world().resource::<BakeCountdown>().0, Some(20), "its light is baked again");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// In a game, where files aren't watched, a file that's read again leaves
+    /// what's placed alone.
+    #[test]
+    fn without_watching_files_nothing_is_built_anew() {
+        let folder = std::env::temp_dir().join(format!("nos_models_game_{}", std::process::id()));
+        let (mut app, _) = app_with_a_model(&folder, false);
+        let server = app.world().resource::<AssetServer>().clone();
+        // The whole file too: without watching, only what's in use itself is read again.
+        let _file = server.load::<Gltf>("ground.gltf");
+        let first = part(&mut app, None);
+        let mut reader = app.world().resource::<Events<AssetEvent<Scene>>>().get_cursor_current();
+        server.reload("ground.gltf");
+        let read_again = (0..400).any(|_| {
+            app.update();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let events = app.world().resource::<Events<AssetEvent<Scene>>>();
+            reader.read(events).any(|e| matches!(e, AssetEvent::Modified { .. }))
+        });
+        assert!(read_again);
+        (0..3).for_each(|_| app.update());
+        assert!(app.world().get_entity(first).is_ok(), "the same one");
+        assert_eq!(app.world().resource::<BakeCountdown>().0, None);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}

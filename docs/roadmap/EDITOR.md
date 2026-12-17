@@ -1488,3 +1488,9 @@ a game needs them:
 - [ ] Picture settings: ambient occlusion's finer ones (Unreal's static
       fraction, fade out distance, power, bias, mip blend; left out of roadmap
       item 29 part 2)
+- [ ] Texture Layers: the layers kept as an asset of their own, named and shared
+      by several grounds (Unreal's landscape material and Layer Info; for now
+      copied between objects; left out of roadmap item 30 part 1)
+- [ ] Properties: a row under a file picker covers the bottom of its thumbnail
+      (Material > Texture and Tiling, and Texture Layers), found in roadmap item
+      30 part 1

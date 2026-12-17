@@ -34,6 +34,7 @@ use bevy::{
 use crate::render::{
     lighting::{self, casts_shadow, ActiveLightingMethod, CastsNoShadow},
     linear_rgb,
+    texture_layers::{self, OwnMesh},
     time_of_day::EnvironmentNow,
     Lamp, LightMobility, NosMaterial, NosPointLight,
 };
@@ -183,8 +184,9 @@ fn bake_countdown(
     }
     // Their colour is needed for reflected light.
     let texture_loading = |material: &MeshMaterial3d<NosMaterial>| {
-        let texture = assets.get(&material.0).and_then(|m| m.texture.as_ref());
-        texture.is_some_and(|t| server.get_load_state(t).is_some_and(|s| s.is_loading()))
+        let Some(material) = assets.get(&material.0) else { return false };
+        let layers = material.layers.iter().flat_map(|l| l.textures.iter().chain([&l.mask]));
+        layers.chain([&material.texture]).flatten().any(|t| server.get_load_state(t).is_some_and(|s| s.is_loading()))
     };
     if countdown.0.is_some() && materials.iter().any(texture_loading) {
         return;
@@ -344,17 +346,38 @@ fn turn_diagonals(mesh: &mut Mesh, light: &[f32], normals: &[[f32; 3]]) {
     }
 }
 
-/// Average colour of a material, linear.
-fn average_color(material: &NosMaterial, images: &Assets<Image>) -> Vec3 {
+/// Light is baked into the mesh it shows: its vertex colours are that light.
+#[derive(Component)]
+pub(crate) struct LightBaked;
+
+/// The average of a picture's pixels, sRGB, if it's known.
+fn average_pixel(image: Option<&Handle<Image>>, images: &Assets<Image>) -> Option<[u8; 4]> {
     // The last mipmap is a single pixel.
-    let texture = material
-        .texture
-        .as_ref()
-        .and_then(|texture| images.get(texture))
-        .filter(|image| image.texture_descriptor.mip_level_count > 1)
-        .and_then(|image| image.data.as_ref()?.last_chunk::<4>())
-        .map_or(Vec3::ONE, |p| linear_rgb(Color::srgb_u8(p[0], p[1], p[2])));
-    linear_rgb(material.base_color) * texture
+    let image = images.get(image?).filter(|image| image.texture_descriptor.mip_level_count > 1)?;
+    image.data.as_ref()?.last_chunk::<4>().copied()
+}
+
+/// Average colour of a material, linear: one for the whole mesh, or with texture
+/// layers painted on it, one for each vertex.
+fn average_colors(material: &NosMaterial, mesh: &Mesh, images: &Assets<Image>) -> Vec<Vec3> {
+    let average = |texture: Option<&Handle<Image>>| {
+        average_pixel(texture, images).map_or(Vec3::ONE, |p| linear_rgb(Color::srgb_u8(p[0], p[1], p[2])))
+    };
+    let (tint, own) = (linear_rgb(material.base_color), average(material.texture.as_ref()));
+    let Some(layers) = &material.layers else { return vec![tint * own] };
+    let painted = layers.textures.each_ref().map(|t| average(t.as_ref()));
+    let blended = |weights: [u8; 4]| {
+        let shares = texture_layers::shares(Vec3::new(weights[0] as f32, weights[1] as f32, weights[2] as f32) / 255.0, layers);
+        let over: Vec3 = (0..painted.len()).map(|i| painted[i] * shares[i]).sum();
+        tint * (own * (1.0 - shares.element_sum()) + over)
+    };
+    if layers.mask.is_some() {
+        return vec![blended(average_pixel(layers.mask.as_ref(), images).unwrap_or_default())];
+    }
+    match mesh.attribute(texture_layers::PAINTED_WEIGHTS) {
+        Some(VertexAttributeValues::Unorm8x4(weights)) => weights.iter().copied().map(blended).collect(),
+        _ => vec![tint * own],
+    }
 }
 
 /// One mesh on its way through the baker.
@@ -364,7 +387,8 @@ struct Surface {
     normals: Vec<[f32; 3]>,
     /// Where rays start, and the normal there, in the world.
     vertices: Vec<(Vec3, Vec3)>,
-    color: Vec3,
+    /// Of each vertex, or one for all ([`average_colors`]).
+    colors: Vec<Vec3>,
 }
 
 /// Spreads work over all processor cores.
@@ -379,7 +403,7 @@ fn per_vertex(surface: &Surface, light: impl Fn(Vec3, Vec3) -> Vec3 + Sync) -> V
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn bake_vertex_lighting(
+pub(crate) fn bake_vertex_lighting(
     mut commands: Commands,
     mut requests: EventReader<BakeLightingRequest>,
     meshes: Res<Assets<Mesh>>,
@@ -396,6 +420,7 @@ fn bake_vertex_lighting(
     method: Option<Res<ActiveLightingMethod>>,
     switched_off: Query<(), With<CastsNoShadow>>,
     parents: Query<&ChildOf>,
+    baked_before: Query<(), With<LightBaked>>,
     mut waiting: Local<bool>,
 ) {
     if !requests.is_empty() {
@@ -444,10 +469,10 @@ fn bake_vertex_lighting(
                     (at + step + normal * bias, normal)
                 })
                 .collect();
-            let color = material
+            let colors = material
                 .and_then(|m| materials.get(&m.0))
-                .map_or(Vec3::ONE, |m| average_color(m, &images));
-            Some(Surface { entity, mesh: mesh3d.0.clone(), normals, vertices, color })
+                .map_or_else(|| vec![Vec3::ONE], |m| average_colors(m, mesh, &images));
+            Some(Surface { entity, mesh: mesh3d.0.clone(), normals, vertices, colors })
         })
         .collect();
 
@@ -529,7 +554,10 @@ fn bake_vertex_lighting(
     occluders.bounced = surfaces
         .iter()
         .zip(&direct)
-        .flat_map(|(surface, light)| light.iter().map(|l| *l * surface.color))
+        .flat_map(|(surface, light)| {
+            let colors = surface.colors.iter().chain(std::iter::repeat(&surface.colors[0]));
+            light.iter().zip(colors).map(|(light, color)| *light * *color)
+        })
         .collect();
     let bounce_dirs = hemisphere_dirs(settings.bounce_samples);
     for (surface, direct) in surfaces.iter().zip(&direct) {
@@ -562,12 +590,20 @@ fn bake_vertex_lighting(
         };
         let brightness: Vec<f32> = colors.iter().map(|c| c[0] + c[1] + c[2]).collect();
         turn_diagonals(&mut baked, &brightness, &surface.normals);
+        // Colours painted in its file make way for the light: kept, for texture
+        // layers chosen later.
+        let own = !baked_before.contains(surface.entity) && texture_layers::painted_weights(&baked).is_some();
+        let own = own.then(|| OwnMesh(surface.mesh.clone()));
+        baked.remove_attribute(texture_layers::SECOND_COLORS);
         baked.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
         let entity = surface.entity;
         commands.queue(move |world: &mut World| {
             let handle = world.resource_mut::<Assets<Mesh>>().add(baked);
             if let Ok(mut e) = world.get_entity_mut(entity) {
-                e.insert(Mesh3d(handle));
+                e.insert((Mesh3d(handle), LightBaked));
+                if let Some(own) = own {
+                    e.insert(own);
+                }
             }
         });
     }

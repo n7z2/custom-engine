@@ -27,6 +27,9 @@
 // * With HIGH_RANGE (per pixel, the view has bloom or tone mapping) light stays
 //   as bright as it is, and colour levels and dither come after tone mapping
 //   (`picture.wgsl`).
+// * With NOS_LAYERS (`texture_layers.rs`) up to three textures are blended over
+//   the surface's own where they're painted: in the mesh's painted colours, worked
+//   out per vertex, or with NOS_LAYER_MASK in an image.
 
 #import bevy_pbr::{
     mesh_functions,
@@ -131,6 +134,8 @@ struct NosMaterial {
     flags: u32,
     color_levels: f32,
     dither: f32,
+    // Texture layers: xy how often each repeats, z 1 if it has a texture
+    layer_tiling: array<vec4<f32>, 3>,
 };
 
 // From 100, clear of Bevy's standard material's, which per-pixel lighting's
@@ -146,6 +151,15 @@ struct NosMaterial {
 // (white when there's none, so the material's own).
 @group(2) @binding(105) var metallic_roughness_texture: texture_2d<f32>;
 @group(2) @binding(106) var metallic_roughness_sampler: sampler;
+#endif
+#ifdef NOS_LAYERS
+// One layer for each of red, green and blue.
+@group(2) @binding(107) var layer_textures: texture_2d_array<f32>;
+@group(2) @binding(108) var layer_sampler: sampler;
+#ifdef NOS_LAYER_MASK
+@group(2) @binding(109) var layer_mask: texture_2d<f32>;
+@group(2) @binding(110) var layer_mask_sampler: sampler;
+#endif
 #endif
 
 struct NosVertexOutput {
@@ -165,6 +179,13 @@ struct NosVertexOutput {
 #endif
     // Bevy's flags for the mesh: whether shadows fall on it.
     @location(7) @interpolate(flat) mesh_flags: u32,
+#endif
+#ifdef NOS_LAYERS
+    // The mesh's own, before any tiling.
+    @location(8) mesh_uv: vec2<f32>,
+#ifndef NOS_LAYER_MASK
+    @location(9) painted: vec3<f32>,
+#endif
 #endif
 };
 
@@ -205,7 +226,15 @@ fn sky_or_baked_light(vcol: vec4<f32>, n: vec3<f32>, instance_index: u32) -> vec
 }
 
 @vertex
+#ifdef NOS_LAYERS
+#ifdef NOS_LAYER_MASK
 fn vertex(vertex: Vertex) -> NosVertexOutput {
+#else
+fn vertex(vertex: Vertex, @location(8) painted: vec4<f32>) -> NosVertexOutput {
+#endif
+#else
+fn vertex(vertex: Vertex) -> NosVertexOutput {
+#endif
     var out: NosVertexOutput;
 
 #ifdef SKINNED
@@ -221,6 +250,15 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
     out.uv = vertex.uv * material.tiling.xy + fract(material.tiling.zw * globals.time);
 #else
     out.uv = vec2<f32>(0.0, 0.0);
+#endif
+#ifdef NOS_LAYERS
+    out.mesh_uv = vec2<f32>(0.0, 0.0);
+#ifdef VERTEX_UVS_A
+    out.mesh_uv = vertex.uv;
+#endif
+#ifndef NOS_LAYER_MASK
+    out.painted = painted.rgb;
+#endif
 #endif
 
     var normal = vec3<f32>(0.0, 1.0, 0.0);
@@ -251,6 +289,12 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
 #endif
     } else if mode == DRAW_VERTEX_COLORS {
         light = vcol.rgb;
+#ifdef NOS_LAYERS
+#ifndef NOS_LAYER_MASK
+        // Not the light baked over them: that's Baked Lighting.
+        light = painted.rgb;
+#endif
+#endif
     } else if mode == DRAW_COLLISION {
         let code = mesh_functions::get_tag(vertex.instance_index);
         var tint = vec3<f32>(0.25, 0.55, 1.0);
@@ -374,6 +418,36 @@ fn spot_light(in: NosVertexOutput) -> vec3<f32> {
     return material.spot_color.rgb * cone * fade * fade * facing;
 }
 
+#ifdef NOS_LAYERS
+// How much of each layer is at this pixel, what's left being the surface's own
+// texture. Same as `texture_layers::shares`.
+fn layer_shares(in: NosVertexOutput) -> vec3<f32> {
+#ifdef NOS_LAYER_MASK
+    var painted = textureSample(layer_mask, layer_mask_sampler, in.mesh_uv).rgb;
+#else
+    var painted = in.painted;
+#endif
+    painted = painted * vec3<f32>(material.layer_tiling[0].z, material.layer_tiling[1].z, material.layer_tiling[2].z);
+    return painted / max(painted.r + painted.g + painted.b, 1.0);
+}
+
+// The surface's own texture with the layers blended over it. One that isn't at
+// this pixel isn't read.
+fn with_layers(own: vec3<f32>, shares: vec3<f32>, mesh_uv: vec2<f32>) -> vec3<f32> {
+    var color = own * (1.0 - shares.r - shares.g - shares.b);
+    let dx = dpdx(mesh_uv);
+    let dy = dpdy(mesh_uv);
+    for (var i = 0; i < 3; i = i + 1) {
+        let share = shares[i];
+        if share > 0.0 {
+            let repeats = material.layer_tiling[i].xy;
+            color = color + textureSampleGrad(layer_textures, layer_sampler, mesh_uv * repeats, i, dx * repeats, dy * repeats).rgb * share;
+        }
+    }
+    return color;
+}
+#endif
+
 #ifdef PER_PIXEL
 // No light's shadow map.
 const NO_SHADOW: u32 = 0xffffffffu;
@@ -462,7 +536,14 @@ fn tube_shadow_of(light_id: u32, first: u32, end: u32, shadow_from: u32) -> u32 
 fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     // glTF: the material's own times its map's (Blender writes a factor of 1
     // when a map is plugged in).
-    let rough_metal = textureSample(metallic_roughness_texture, metallic_roughness_sampler, in.uv);
+    var rough_metal = textureSample(metallic_roughness_texture, metallic_roughness_sampler, in.uv);
+#ifdef NOS_LAYERS
+    // The maps are the surface's own texture's: what's painted over it is as
+    // rough as the material, not metal, and flat.
+    let shares = layer_shares(in);
+    let own_share = 1.0 - shares.r - shares.g - shares.b;
+    rough_metal = mix(vec4<f32>(1.0, 1.0, 0.0, 1.0), rough_metal, own_share);
+#endif
     let perceptual_roughness = material.surface.x * rough_metal.g;
     let metallic = material.surface.y * rough_metal.b;
     let world_position = vec4<f32>(in.world_position, 1.0);
@@ -474,7 +555,10 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     // As Bevy's own: the mikktspace way, the exact inverse of how Blender bakes
     // them, so the normal isn't normalised again before.
     let tbn = pbr_functions::calculate_tbn_mikktspace(in.normal, in.tangent);
-    let facing = textureSample(normal_texture, normal_sampler, in.uv).rgb;
+    var facing = textureSample(normal_texture, normal_sampler, in.uv).rgb;
+#ifdef NOS_LAYERS
+    facing = mix(vec3<f32>(0.5, 0.5, 1.0), facing, own_share);
+#endif
     N = pbr_functions::apply_normal_mapping(0u, tbn, false, true, facing);
 #endif
 #endif
@@ -649,7 +733,10 @@ fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
     if mode == DRAW_WIREFRAME || (mode == DRAW_COLLISION && in.light.a < 0.5) {
         discard; // only the edges, drawn after; nothing that isn't solid
     }
-    let tex = textureSample(base_texture, base_sampler, in.uv);
+    var tex = textureSample(base_texture, base_sampler, in.uv);
+#ifdef NOS_LAYERS
+    tex = vec4<f32>(with_layers(tex.rgb, layer_shares(in), in.mesh_uv), tex.a);
+#endif
     var color = tex * material.base_color;
     // Modes that show something other than the surface's colours.
     if mode >= DRAW_LIGHTING_ONLY {
