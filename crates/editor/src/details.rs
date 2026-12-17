@@ -1146,7 +1146,7 @@ impl Panel<'_, '_> {
             _ => return,
         };
         let kind = &mut object.kind;
-        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly falloff mobility baked dynamic flicker", |ui, _| {
+        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly inverse squared falloff mobility baked dynamic flicker", |ui, _| {
             grid(ui, "light", |ui| {
                 let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, .. }
                 | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, .. }) = kind

@@ -6,6 +6,8 @@ void Flashlight::on_begin() {
     light.set_colour(self, nos::Colour(red, green, blue));
     light.set_range(self, range);
     light.set_cone_angle(self, cone_angle);
+    light.set_fades_evenly(self, fades_evenly);
+    light.set_fog_glow(self, fog_glow);
     on = starts_on;
     light.set_visible(self, on);
     hold();

@@ -1086,8 +1086,9 @@ impl ScreenGroup<'_, '_> {
 
     /// `setting` as `camera`'s picture has it where it is now: its own from
     /// [`ScreenGroup::set_picture_value`], else the Effect Volumes' and the
-    /// level's; 0 if it isn't a camera. Unreal: the player camera manager's
-    /// final post-process settings.
+    /// level's (but the level's exposure isn't in a placed Camera's picture: the
+    /// TV showing it gets it); 0 if it isn't a camera. Unreal: the player camera
+    /// manager's final post-process settings.
     pub fn picture_value(self, camera: Entity, setting: PictureSetting) -> f32 {
         picture::picture_value(self.ctx.ecs, camera, setting)
     }

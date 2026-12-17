@@ -1658,6 +1658,8 @@ fn the_flashlight_switches_with_f_and_follows_the_view() {
     let (_, light, _) = beam(&mut app).expect("its object is the light");
     let old = NosSpotLight::default();
     assert_eq!((light.color, light.intensity, light.range, light.angle), (old.color, old.intensity, old.range, old.angle));
+    assert!(light.fades_evenly, "a wall right in front of it keeps its colour");
+    assert!(light.fog_glow > 0.0 && light.fog_glow < 1.0, "not too bright in fog near the eye: {}", light.fog_glow);
     assert!(!shining(&mut app), "off as play starts");
     tap(&mut app, KeyCode::KeyF);
     assert!(shining(&mut app), "F switches it on");
@@ -2024,6 +2026,51 @@ fn the_apartments_night_starts_as_it_looked_and_ends_before_dawn() {
     let end = day_at(until, sky, &env);
     assert_eq!(end.environment.fog_color, day.environment.fog_color, "still full night");
     assert_eq!((end.sky.top, end.sky.horizon, end.disc), (day.sky.top, day.sky.horizon, 1.0));
+}
+
+/// Lit per pixel, the air in the living room and kitchen shows the moonlight
+/// coming in at the window, and the neon is brighter than a screen shows. Not in
+/// the bedroom or storage, nor in what the storage camera sees. What lights
+/// those rooms without shadows isn't in the air: it'd shine there through walls.
+#[test]
+fn the_apartments_moonlight_shows_in_the_living_rooms_air() {
+    let level = Level::load(&level_path("Apartment")).unwrap();
+    let object = |name: &str| level.objects.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("no {name}"));
+    let place = |name: &str| Transform::from(&object(name).transform);
+
+    assert!(level.environment.picture.is_empty() && level.environment.lighting_method.is_none(), "nothing for the whole level");
+    let air = object("Effect Volume: Living");
+    let ObjectKind::PostProcessVolume(volume) = &air.kind else { panic!("{:?}", air.kind) };
+    assert!(volume.picture.volumetric_fog.is_some_and(|fog| fog > 0.0));
+    let at = |place: Vec3| volume.weight_at(&Transform::from(&air.transform).into(), place);
+    let eyes = Vec3::Y * 1.65;
+    for (room, middle) in [("where play starts", place("Player").translation), ("kitchen", Vec3::new(-2.0, 0.0, -3.3))] {
+        assert_eq!(at(middle + eyes), 1.0, "{room}");
+    }
+    for (room, eye) in [
+        ("bedroom door", Vec3::new(1.5, 0.0, 4.0) + eyes),
+        ("storage door", Vec3::new(1.5, 0.0, -3.0) + eyes),
+        ("storage camera", place("Storage Camera").translation),
+    ] {
+        assert_eq!(at(eye), 0.0, "{room}");
+    }
+
+    for object in &level.objects {
+        let (ObjectKind::PointLight { shadows, fog_glow, .. } | ObjectKind::SpotLight { shadows, fog_glow, .. }) = object.kind else {
+            continue;
+        };
+        match object.name.as_str() {
+            "Moonlight" => assert!(shadows && fog_glow > 1.0, "its shaft: {fog_glow}"),
+            name if !shadows => assert_eq!(fog_glow, 0.0, "{name}"),
+            name => assert!(fog_glow <= 1.0, "{name} {fog_glow}"),
+        }
+    }
+
+    for name in ["Neon Strip Bedroom", "Neon Strip Kitchen"] {
+        let ObjectKind::Primitive { glow, glow_brightness, .. } = object(name).kind else { panic!("{name}") };
+        assert!(glow && glow_brightness > 1.0, "{name} {glow_brightness}");
+    }
+    assert!(object("Neon Sign").look.glow_brightness > 1.0);
 }
 
 /// The plant's leaves are cut-outs (glTF MASK), so their shadows have holes.

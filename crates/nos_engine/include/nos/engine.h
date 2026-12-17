@@ -644,7 +644,9 @@ struct NosApi {
        camera's PostProcessSettings. */
     bool (*screen_set_picture_value)(void*, NosEntity camera, uint32_t setting, float value);
     bool (*screen_reset_picture_value)(void*, NosEntity camera, uint32_t setting);
-    /* As the camera's picture has it where it is now; 0 if not a camera. */
+    /* As the camera's picture has it where it is now: its own, else the Effect
+       Volumes' and the level's (but the level's exposure isn't in a placed
+       Camera's picture: the TV showing it gets it); 0 if not a camera. */
     float (*screen_picture_value)(void*, NosEntity camera, uint32_t setting);
 
     /* 0 info, 1 warning, 2 error; with the actor's name. */

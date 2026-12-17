@@ -5,6 +5,58 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 117, the Apartment with the effects (item 29 part 4b, item 29 done)
+
+**Done** ([Rendering](roadmap/RENDERING.md) 7, with what was decided, why, and the
+frame times)
+- Lit per pixel, the moonlight makes a faint shaft through the living room's
+  window: an Effect Volume over the living room and kitchen with thin volumetric
+  fog, the Moonlight's Fog glow 12, the lamps' 0.15, the fill lights' 0.
+- Glow brightness 3 on the bedroom's tube, the VHS sign and the kitchen's strip.
+- The `Flashlight` class (C++): Fades evenly on and Fog glow 0.5, both fields.
+- The default Shoulder is 0.2 again (4a: 0.4), the user's choice of 2026-12-17.
+- The README's four per-pixel pictures retaken, a row added for the window, its
+  text brought up to date. The per-vertex ones haven't changed.
+- 4a's leftovers: comments on `picture_value` (Rust, C, C++), "inverse squared"
+  finds Fades evenly, Unity's equivalent, the mipmap bug's cause.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor
+  279 + 2 (own_look) + 6 (own_names), nos_engine 302, cpp_parity 2, manual 14,
+  old_name 2, picture 3, volumetric_fog 5, nos_header_tool 6, nos_derive 2,
+  test_level classes 73 (new: the living room's air and the neon), all passing.
+
+**Checked by eye** (hidden runs, `screenshots/s117/`, the old a separate build of
+dbd9eb7 with its own assets; all rooms in `rooms-before-and-after.png`)
+- per vertex the same to the pixel in eleven still views (flicker, rain, clouds
+  and stars off). With the flashlight on in play, two old pictures differ by as
+  much as old and new, one pair by nothing
+- the living room, kitchen, bedroom, storage, the window from inside and outside,
+  the CCTV monitor and the TV; the night at 03:14 and 04:30
+- the flashlight 0.5, 1 and 3 m from a wall, across the living room, in the storage
+- for the player: Tone Mapping and Bloom off, Volumetric Fog and Ambient Occlusion
+  off
+- Shoulder 0.4 against 0.2 (`shoulder-04-against-02.png`), and Glow brightness 1,
+  3 and 5 at 0.2: nothing tuned at 0.4 needed changing
+- the Flashlight's and the Effect Volume's Properties
+
+**Found in review, not fixed** (an older bug, in [Rendering](roadmap/RENDERING.md) 7
+as "Later"): the living room's TV screen is plain light blue per pixel, which is
+right, as its material glows; per vertex it's dark purple, because the light baked
+into a Static model also darkens what glows on it.
+
+**Unverified**
+- Frame times in a visible window, left to the user as it takes the screen and
+  mouse: `cargo run --release -p test_level --bin apartment`, with Lighting Method
+  Per-pixel in Project Settings > Rendering, and a frame rate tool
+- Walking round and through the doors by hand, the shaft moving in play (only its
+  start and end were seen), other graphics cards
+- The dev build's times were taken at Shoulder 0.4, the release build's at 0.2; it's
+  one number in the same shader, so it should cost the same
+
+**Next**: item 30, outdoors from Blender.
+
+---
+
 ## 2026-12-17: Session 116, the effects fixed and tuned (item 29 part 4a)
 
 **Done** ([Rendering](roadmap/RENDERING.md) 7, with what was decided and why)

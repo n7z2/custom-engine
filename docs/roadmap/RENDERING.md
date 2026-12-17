@@ -313,7 +313,7 @@ foliage) is left for later.
         - Time passing with the sun's shadows on (at 6 minutes a minute): the
           edges creep with a faint crawl along them (under 0.1% of pixels, at
           most 19 of 255 at a step), none when time stands still
-- [ ] Roadmap item 29 in parts (each builds, passes the tests, leaves the
+- [x] Roadmap item 29 in parts (each builds, passes the tests, leaves the
       Apartment and the editor working both ways, and per vertex exactly as it
       was):
       - [x] Part 1, tone mapping and bloom, per pixel only: cameras keep light
@@ -448,11 +448,11 @@ foliage) is left for later.
           behind it there. Chosen over leaving each surface out of that depth
           until it's ready: Bevy doesn't say which those are. Costs nothing once
           all is compiled
-        - Default Shoulder 0.4 (was 0.2): of 0.2 to 0.5 compared, the most detail
-          in walls right by a lamp before white gets grey. Other kinds of curve
-          gained little. Everything under 0.6 of the screen's brightest (linear)
-          is as lit (was 0.8), so the brightest parts are a bit softer and
-          darker, things that glow too. A level's own Shoulder means the same
+        - Default Shoulder 0.2, as in part 1. This part had made it 0.4, the most
+          detail in walls right by a lamp of 0.2 to 0.5 compared; the user chose
+          0.2 over 0.4 on 2026-12-17: brighter highlights, less detail in walls
+          close to a lamp. Everything under 0.8 of the screen's brightest
+          (linear) is as lit. Other kinds of curve gained little
         - Very bright colours keep their hue: the white is mixed in as it looks
           (square roots), not as light, which turned pink to salmon and cyan to
           mint. Changes only very bright colours, also in levels with a Shoulder
@@ -462,8 +462,8 @@ foliage) is left for later.
           New: **Glow brightness** on a shape that glows and on any model
           (Properties > Material; saved only when not 1), above 1 with bloom
           around it, only per pixel. What the Apartment's tube gets is 4b's
-        - The flashlight within 1 m of a wall was still nearly white with the new
-          Shoulder. New: a light's **Fades evenly** (off; saved only when on):
+        - The flashlight within 1 m of a wall was nearly white at either Shoulder.
+          New: a light's **Fades evenly** (off; saved only when on):
           per pixel it fades to its Reach as per vertex, not with 1 / distance²
           (Unreal: Use Inverse Squared Falloff, off); from code
           `light.set_fades_evenly` / `fades_evenly` (C API 43). Not a source
@@ -474,27 +474,100 @@ foliage) is left for later.
         - A level's Exposure counts once on a TV showing a camera: in the room's
           view, not in the camera's picture too. An Effect Volume's where the
           camera stands, and the camera's own, still do
-      - [ ] Part 4b, the Apartment (foggy light shaft through a window, glow on the
-        neon: Glow brightness for its tubes and sign, about 3 looked right; Fades
-        evenly for its flashlight), the README's per-pixel pictures, frame times
-        (below)
-- [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
-      occlusion and tone mapping, set in post-process volumes and Level Settings,
-      each with an on / off and quality setting for players. Look then at the
-      bedroom neon's glowing tube (an unlit glow mesh): per pixel it reads much
-      fainter than per vertex, with the wall around it so much brighter.
-      Look too at the flashlight per pixel within a metre or so of a wall: plain
-      white, as Bevy's light grows with 1 / distance² (tone mapping may do).
-      Measure frame times again with the effects on, also those item 28 left:
-      in a visible window, in a release build and with the flashlight on
+      - [x] Part 4b, the Apartment and the README's pictures. Per vertex (the
+        default) the Apartment is the old one to the pixel. Decided:
+        - The shaft is the Moonlight's (the spot light `NightPassing` moves, not
+          the level's sun), in an Effect Volume over the living room and kitchen,
+          one open space, not the whole level: the bedroom and storage have no
+          window, so fog there would only grey the dark (and the storage
+          camera's picture) and cost time
+        - Thin air (Volumetric fog 0.01) with a strong Moonlight in it (Fog glow
+          12), not thick fog: only the shaft shows, the rest stays as dark.
+          Scattering -0.3, so the window itself, seen towards the light, isn't
+          white; Fog distance 10 m, the room's length
+        - The room's lamps have a Fog glow of 0.15 (at 1 the sign reddens the
+          dark corner by the window) and the four fill lights 0: they're no real
+          lamps, and without shadows they'd shine in the air through walls
+        - Glow brightness 3 on the bedroom's tube, the VHS sign and the kitchen's
+          neon strip. With tone mapping and bloom off the sign's pink turns a bit
+          lilac, as colours above 1 are cut off; left so
+        - The `Flashlight` class: Fades evenly (a wall half a metre away keeps its
+          wallpaper) and a Fog glow of 0.5, both fields. Its brightness and reach
+          are unchanged: at 3 m and in the storage it lights as before
+        - The README has a row more, the window, as none of its four spots shows
+          the shaft
+        - Known: from inside, the rain outside the window is in the shaft's mist,
+          as the fog is the view's: the dark ground below the sky turns grey-blue
+        - Frame times, in ms, the medians of two runs, one each (hidden, no vsync or limit,
+          1920x1080, the same laptop as item 28's; shadows at Medium). Each run
+          swapped the settings every 100 frames in a mixed order, 6 rounds (4 in
+          release). Living room, kitchen and window are the README's spots:
+
+          | Dev build | Living room | Kitchen | Window |
+          |---|---|---|---|
+          | Per vertex | 6.2, 7.8 | 6.7, 6.3 | 7.3, 6.2 |
+          | Per vertex, flashlight on | 6.7, 8.0 | 6.6, 7.0 | 7.4, 6.8 |
+          | Per pixel, effects Off | 9.6, 10.8 | 9.9, 10.4 | 10.1, 11.6 |
+          | Off again (the noise) | 9.9, 10.9 | 9.6, 10.1 | 10.4, 10.1 |
+          | Only Tone Mapping | 10.0, 10.9 | 10.0, 9.9 | 10.4, 11.1 |
+          | Only Bloom, Medium | 10.6, 12.1 | 10.0, 10.5 | 10.7, 11.5 |
+          | Only Ambient Occlusion, Medium | 10.4, 11.5 | 9.6, 10.7 | 10.8, 10.6 |
+          | Only Volumetric Fog, Medium | 11.2, 12.2 | 10.5, 11.7 | 9.9, 10.3 |
+          | All at Medium (the default) | 11.0, 12.1 | 10.9, 11.9 | 11.7, 11.2 |
+          | All at High | 14.0, 14.9 | 14.4, 15.6 | 12.5, 13.5 |
+          | Off, flashlight on | 10.1, 10.8 | 10.1, 10.1 | 10.5, 11.1 |
+          | All at Medium, flashlight on | 11.1, 12.3 | 11.3, 12.0 | 11.9, 11.1 |
+          | All at High, flashlight on | 14.9, 15.7 | 15.4, 16.8 | 13.2, 14.0 |
+
+          | Release build | Living room | Kitchen | Window |
+          |---|---|---|---|
+          | Per vertex | 5.3, 5.4 | 5.7, 5.2 | 6.0, 6.0 |
+          | Per vertex, flashlight on | 5.5, 4.9 | 5.4, 4.9 | 5.8, 5.8 |
+          | Per pixel, effects Off | 8.8, 7.9 | 8.8, 7.7 | 8.6, 8.4 |
+          | Off again (the noise) | 8.4, 7.7 | 8.4, 7.6 | 8.7, 8.5 |
+          | Only Tone Mapping | 8.3, 8.1 | 8.8, 8.5 | 8.6, 8.4 |
+          | Only Bloom, Medium | 9.1, 8.3 | 9.3, 8.8 | 9.2, 9.4 |
+          | Only Ambient Occlusion, Medium | 8.9, 7.9 | 8.5, 8.3 | 8.9, 9.0 |
+          | Only Volumetric Fog, Medium | 9.6, 9.3 | 10.4, 10.1 | 8.8, 9.2 |
+          | All at Medium (the default) | 9.9, 9.4 | 10.6, 10.2 | 9.8, 10.4 |
+          | All at High | 13.2, 12.4 | 14.2, 13.5 | 11.7, 12.0 |
+          | Off, flashlight on | 8.4, 8.0 | 8.7, 7.7 | 8.8, 8.7 |
+          | All at Medium, flashlight on | 10.3, 9.6 | 10.9, 10.3 | 9.7, 9.2 |
+          | All at High, flashlight on | 14.3, 13.5 | 14.5, 14.5 | 12.2, 12.2 |
+
+          - All effects at Medium add 1 to 2.5 ms, most of it the fog (at the
+            window the bloom); at High 2 to 6. The dev build was measured at
+            Shoulder 0.4, the release build at 0.2. Off against Off came out up to 0.4 apart in a release
+            build and 0.4 in the dev build, but 1.5 in its second run at the window,
+            so that column's second numbers say least
+          - The flashlight adds nothing that can be told from the noise but at
+            High, where it's up to 1.2
+          - A release build saves about 1 to 3 ms
+          - Item 28's times can't be compared with these: whole runs of one
+            program differ by over 1 ms, and its spots aren't written down. Not
+            measured: a visible window
+- [x] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
+      occlusion and tone mapping, set in Effect Volumes and Level Settings, each
+      with an on / off or quality setting for players
 - Later: glow brightness from game code (a neon that flares up), with "Material
       settings in the editor"
+- Later, a bug: per vertex, what glows on a Static model is darkened by its baked
+      light, so the Apartment's living room TV is dark purple instead of light
+      blue (seen), and very likely the bedside lamp's shade is too dull. Cause:
+      `bake.rs` writes baked light into the vertex colours of every Static
+      surface, and `nos_vertex_lit.wgsl` starts an unlit surface from its vertex
+      colour. Per pixel is right. A fix must keep vertex colours that are real
+      tints (particles), and changes the default picture
 - Later, a bug: some textures are drawn without their mipmaps. Seen:
       MapsTest's floor and wall have none per vertex, but do per pixel, every run;
-      one more system in `Update` took them away there too. Probably they're
-      added after the texture first went to the graphics card, and a material
-      made before that keeps the one without (`mipmap.rs`; not looked into
-      further). Fixing it changes the per-vertex picture, so as a task of its own
+      one more system in `Update` took them away there too. The cause: Bevy tells
+      of a new image (`AssetEvent::Added`) in `PostUpdate` and sends it to the
+      graphics card that same frame, but `prepare_textures` (`render/mod.rs`)
+      adds the mipmaps only in the next frame's `Update`. A material waiting for
+      that image has taken the first one by then, and Bevy doesn't give a
+      material its image again when only the image changes. Likely fix: add the
+      mipmaps in `PostUpdate`, after Bevy's `AssetEvents` set, before the image is
+      sent. It changes the per-vertex picture, so as a task of its own
 - Later: two-sided materials (glTF's `doubleSided`, Unreal's Two Sided): the
       engine never draws the back of a face, so leaves are made twice in Blender
 - Later: objects with a negative scale (mirrored) are drawn inside out, in both

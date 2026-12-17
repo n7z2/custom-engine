@@ -1646,7 +1646,8 @@ public:
         return api().screen_reset_picture_value(ctx(), camera.bits(), static_cast<uint32_t>(setting));
     }
     /// As `camera`'s picture has it where it is now: its own, else the Effect
-    /// Volumes' and the level's; 0 if it isn't a camera.
+    /// Volumes' and the level's (but the level's exposure isn't in a placed
+    /// Camera's picture: the TV showing it gets it); 0 if it isn't a camera.
     float picture_value(Entity camera, PictureSetting setting) const {
         return api().screen_picture_value(ctx(), camera.bits(), static_cast<uint32_t>(setting));
     }

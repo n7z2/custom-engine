@@ -12,9 +12,10 @@
 /// Input, the mapping context "Flashlight").
 ///
 /// Written from general engine functions (input actions, light.add_spot_light,
-/// light.set_intensity / set_colour / set_range / set_cone_angle / set_visible,
-/// camera.arm_object, transform.attach, transform.set_attach_lag):
-/// the engine has no flashlight and reads no F itself.
+/// light.set_intensity / set_colour / set_range / set_cone_angle /
+/// set_fades_evenly / set_fog_glow / set_visible, camera.arm_object,
+/// transform.attach, transform.set_attach_lag): the engine has no flashlight and
+/// reads no F itself.
 class Flashlight : public nos::Actor {
 public:
     /// On as play starts.
@@ -31,6 +32,12 @@ public:
     float range = 14.0f;
     /// From the beam's middle to its edge.
     float cone_angle = 24.0f;
+    /// Lit per pixel, the beam fades evenly over its range, as it does per vertex.
+    /// Off, it fades as a real lamp's: a wall right in front of it turns white.
+    bool fades_evenly = true;
+    /// Lit per pixel, how much the beam shows in volumetric fog: 1 as much as any
+    /// light, less keeps the air right in front of the eyes dark.
+    float fog_glow = 0.5f;
     /// How quickly the beam turns after the view (0: at once). Lower feels heavier.
     float follow_speed = 14.0f;
     /// How far right of the eyes it's held.
@@ -46,6 +53,8 @@ public:
         f.add("blue", &Flashlight::blue).clamp_min(0).clamp_max(1);
         f.add("range", &Flashlight::range).units(nos::Unit::Metres).clamp_min(0);
         f.add("cone_angle", &Flashlight::cone_angle).units(nos::Unit::Degrees).clamp_min(1).clamp_max(89);
+        f.add("fades_evenly", &Flashlight::fades_evenly);
+        f.add("fog_glow", &Flashlight::fog_glow).clamp_min(0);
         f.add("follow_speed", &Flashlight::follow_speed).clamp_min(0);
         f.add("hand_right", &Flashlight::hand_right).units(nos::Unit::Metres);
         f.add("hand_below", &Flashlight::hand_below).units(nos::Unit::Metres);
