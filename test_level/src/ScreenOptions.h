@@ -8,8 +8,10 @@
 /// The menu (made from code, over the player's view): FULL SCREEN and VSYNC
 /// check boxes, a RENDER SCALE slider, an FPS LIMIT text box (Enter or clicking
 /// elsewhere uses what's typed; empty for no limit), the WINDOW SIZE list of the
-/// monitor's sizes, and BACK. While it's open the mouse works the menu and the
-/// game reads no keys (input mode Widgets); BACK gives them back.
+/// monitor's sizes, and BACK; with `per_pixel_options` also TONE MAPPING and
+/// BLOOM (a click goes on to the next quality). While it's open the mouse works
+/// the menu and the game reads no keys (input mode Widgets); BACK gives them
+/// back.
 ///
 /// Beside it, CONTROLS: the actions in `controls` with the keys bound to them
 /// now (`input.keys_for_action`). Click one and press a key: it's bound instead
@@ -36,6 +38,9 @@ public:
     std::string scales = "1 0.5 0.4 0.25";
     /// The menu is open as play starts.
     bool start_open = false;
+    /// TONE MAPPING and BLOOM are listed: for a game lit per pixel. Lit per
+    /// vertex they change nothing, so they're left out.
+    bool per_pixel_options = false;
     /// What CONTROLS lists, separated by commas: the name shown, the mapping
     /// context and the action, and, for one key of an action whose keys give
     /// different values ("Move"), the value it gives ("0 1 0"; else 1 0 0).
@@ -50,6 +55,7 @@ public:
     static void fields(nos::Fields<ScreenOptions>& f) {
         f.add("scales", &ScreenOptions::scales);
         f.add("start_open", &ScreenOptions::start_open);
+        f.add("per_pixel_options", &ScreenOptions::per_pixel_options);
         f.add("controls", &ScreenOptions::controls);
         f.add("start_rebinding", &ScreenOptions::start_rebinding).edit_condition("start_open").edit_condition_hides();
     }
@@ -64,6 +70,9 @@ private:
     nos::Entity vsync;
     nos::Entity render_scale;
     nos::Entity fps_limit;
+    /// Only with `per_pixel_options`.
+    nos::Entity tone_mapping;
+    nos::Entity bloom_text;
     bool open = false;
 
     /// A line of CONTROLS: an action's key (or the one of its keys that gives
@@ -95,6 +104,7 @@ private:
     /// The controls show what's chosen now.
     void show_settings();
     void use_fps_limit(const std::string& typed);
+    void next_bloom_quality();
     /// The window sizes the monitor has, smaller than it.
     std::vector<nos::UVec2> window_sizes();
     void use_window_size(nos::UVec2 size);

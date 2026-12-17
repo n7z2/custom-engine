@@ -313,6 +313,45 @@ foliage) is left for later.
         - Time passing with the sun's shadows on (at 6 minutes a minute): the
           edges creep with a faint crawl along them (under 0.1% of pixels, at
           most 19 of 255 at a step), none when time stands still
+- [ ] Roadmap item 29 in parts (each builds, passes the tests, leaves the
+      Apartment and the editor working both ways, and per vertex exactly as it
+      was):
+      - [x] Part 1, tone mapping and bloom, per pixel only: cameras keep light
+        brighter than the screen (16-bit), then Bevy's bloom, then our one pass
+        (exposure, tone curve, the level's colour levels and dither), then the
+        screen effects. Widgets on the screen aren't touched; those in the
+        world, TVs and CCTV pictures are. Exposure, Toe, Shoulder, Bloom and
+        Bloom threshold in Level Settings and an Effect Volume's Picture
+        section, each saved only when set, blended as Unreal's volumes; a
+        camera's own from game code (`screen.set_picture_value`). Project
+        Settings > Rendering > Tone Mapping (on) and Bloom Quality (Off, Low,
+        Medium, High), players' with `settings.set_tone_mapping_enabled` /
+        `set_bloom_quality` (C API 40). Decided:
+        - Both on by default per pixel, as Unreal's: existing per-pixel levels
+          get softer highlights and a faint glow. Both off, the picture is the
+          old one to the pixel. Per vertex has neither
+        - Our own tone curve (the Khronos PBR Neutral idea): Bevy's all change
+          dark colours. Ours leaves everything under 0.8 of the screen's
+          brightest (linear) as lit. Defaults: exposure 0, toe 0, shoulder 0.2,
+          bloom 1, threshold 0.8
+        - No exposure that adapts by itself (Unreal's does): a horror level's
+          dark should stay dark
+        - View modes that show numbers as colours (Unlit, Light Count...) skip
+          both
+        - The editor's lines (boxes, grid) are in the picture, as they were
+          for screen effects, so a strong exposure or bloom changes them too
+      - [ ] Part 2, ambient occlusion: the settings in the same `PictureSettings`,
+        its quality an `EffectQuality`
+      - [ ] Part 3, volumetric fog with light shafts, the same way
+      - [ ] Part 4, the Apartment (foggy light shaft through a window, glow on the
+        neon), the README's per-pixel pictures, frame times (below). Look again
+        at the default Shoulder: at 0.2 everything brighter than the screen
+        shares about two of the colour levels, so very bright surfaces lose
+        detail (MapsTest's lit wall, the flashlight close to a wall); and at
+        the neon's colours, as hot pink goes towards salmon and cyan towards
+        mint. A level's Exposure counts twice on a TV showing a camera (once in
+        the camera's view, once in the room's): keep it or not, and say so in
+        the docs
 - [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
       occlusion and tone mapping, set in post-process volumes and Level Settings,
       each with an on / off and quality setting for players. Look then at the

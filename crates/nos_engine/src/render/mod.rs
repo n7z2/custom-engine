@@ -3,7 +3,8 @@
 //! * [`NosMaterial`] – Gouraud (per-vertex) lighting, baked vertex colour
 //!   lighting, per-vertex fog, 16-bit colour quantisation and ordered dither;
 //!   or, with the Lighting Method set to per-pixel ([`lighting`]), real-time
-//!   lights at each pixel with the same textures, fog and colour levels.
+//!   lights at each pixel with the same textures, fog and colour levels, then
+//!   bloom and tone mapping ([`picture`]).
 //! * [`NosRenderTarget`] – the scene renders into an image the size of where it's
 //!   shown (the window, or the editor's viewport) times a render scale (Unreal:
 //!   screen percentage; 1 by default, less for the PS2's big pixels), stretched
@@ -17,6 +18,7 @@
 pub mod draw_mode;
 pub mod lighting;
 mod mipmap;
+pub mod picture;
 pub mod post_process_volume;
 pub mod screen_effect;
 pub mod sky;
@@ -31,7 +33,7 @@ use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     image::ImageSampler,
     prelude::*,
-    pbr::{MaterialPipeline, MaterialPipelineKey},
+    pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey},
     render::{
         camera::RenderTarget,
         mesh::MeshVertexBufferLayoutRef,
@@ -68,7 +70,7 @@ impl Plugin for NosRenderPlugin {
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
-        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
             // No prepasses. Lit per vertex, shadows are baked into vertex
             // colours or drawn as blobs, and there are no Bevy lights, so
             // no shadow maps are drawn; per pixel, the real-time lights whose
@@ -174,6 +176,9 @@ pub struct NosEnvironment {
     /// This level's Lighting Method (Level Settings), over the project's;
     /// `None` follows the project's. See [`lighting`].
     pub lighting_method: Option<lighting::LightingMethod>,
+    /// What the level sets of its picture: exposure, tone mapping, bloom (lit
+    /// per pixel). Effect Volumes change it where the view is in them.
+    pub picture: picture::PictureSettings,
 }
 
 impl Default for NosEnvironment {
@@ -192,6 +197,7 @@ impl Default for NosEnvironment {
             color_levels: 31.0,
             dither: true,
             lighting_method: None,
+            picture: picture::PictureSettings::default(),
         }
     }
 }
@@ -492,14 +498,17 @@ impl Material for NosMaterial {
 
     /// Per-pixel lighting is its own shader (`PER_PIXEL`): only the Lighting
     /// Method in use is compiled and run. A normal map is read only then
-    /// (`NOS_NORMAL_MAP`).
+    /// (`NOS_NORMAL_MAP`). A camera that keeps light brighter than the screen
+    /// ([`picture`]) has the colour levels done after tone mapping instead
+    /// (`HIGH_RANGE`); cameras of both kinds can show the same material.
     fn specialize(
         _pipeline: &MaterialPipeline<Self>,
         descriptor: &mut RenderPipelineDescriptor,
         _layout: &MeshVertexBufferLayoutRef,
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        for def in shader_defs(key.bind_group_data) {
+        let high_range = key.mesh_key.contains(MeshPipelineKey::HDR);
+        for def in shader_defs(key.bind_group_data, high_range) {
             descriptor.vertex.shader_defs.push(def.into());
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push(def.into());
@@ -511,12 +520,12 @@ impl Material for NosMaterial {
 
 /// The shader's switches for a material: per-vertex materials get none, so
 /// their shader is the PS2 one whatever maps they have.
-fn shader_defs(key: NosMaterialKey) -> Vec<&'static str> {
-    match (key.per_pixel, key.normal_map) {
-        (false, _) => vec![],
-        (true, false) => vec!["PER_PIXEL"],
-        (true, true) => vec!["PER_PIXEL", "NOS_NORMAL_MAP"],
+fn shader_defs(key: NosMaterialKey, high_range: bool) -> Vec<&'static str> {
+    if !key.per_pixel {
+        return vec![];
     }
+    let switches = [("PER_PIXEL", true), ("NOS_NORMAL_MAP", key.normal_map), (picture::HIGH_RANGE, high_range)];
+    switches.into_iter().filter(|(_, on)| *on).map(|(def, _)| def).collect()
 }
 
 /// Lighting shared by every material this frame.
@@ -1235,11 +1244,13 @@ mod tests {
         // Per vertex the PS2 shader, maps or not; per pixel they're read.
         let mut key = NosMaterialKey::from(material);
         assert!(key.normal_map && !key.per_pixel);
-        assert!(shader_defs(key).is_empty());
+        assert!(shader_defs(key, false).is_empty());
+        assert!(shader_defs(key, true).is_empty(), "lit per vertex nothing changes, whatever the camera");
         key.per_pixel = true;
-        assert_eq!(shader_defs(key), ["PER_PIXEL", "NOS_NORMAL_MAP"]);
+        assert_eq!(shader_defs(key, false), ["PER_PIXEL", "NOS_NORMAL_MAP"]);
+        assert_eq!(shader_defs(key, true), ["PER_PIXEL", "NOS_NORMAL_MAP", "HIGH_RANGE"]);
         key.normal_map = false;
-        assert_eq!(shader_defs(key), ["PER_PIXEL"]);
+        assert_eq!(shader_defs(key, false), ["PER_PIXEL"]);
     }
 
     #[test]

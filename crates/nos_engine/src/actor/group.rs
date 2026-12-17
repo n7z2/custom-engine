@@ -22,6 +22,7 @@ use crate::{
     player::{InputMode, PlayerController, PlayerInput, VIEW_PITCH_LIMIT},
     render::{
         draw_mode::{DrawMode, ShowFlag, ShowFlags},
+        picture::{self, EffectQuality, PictureSetting},
         screen_effect,
     },
     nav::{self, MoveResult},
@@ -1065,6 +1066,31 @@ impl ScreenGroup<'_, '_> {
     pub fn effect_vector(self, camera: Entity, shader: &str, name: &str) -> Vec4 {
         screen_effect::effect_vector(self.ctx.ecs, camera, shader, name)
     }
+
+    /// Sets how `camera`'s picture is made of its light: its exposure, tone
+    /// curve or bloom, over what the level and the Effect Volumes it's in say,
+    /// until [`ScreenGroup::reset_picture_value`] or play stops. Counts when lit
+    /// per pixel. `camera` is the player's view (`ctx.camera().object()`) or a
+    /// Camera placed in the level. Kept in the setting's range; false if
+    /// `camera` isn't a camera or `value` isn't a number. Unreal: a camera's
+    /// `PostProcessSettings` (`BloomIntensity` and its `bOverride_BloomIntensity`).
+    pub fn set_picture_value(self, camera: Entity, setting: PictureSetting, value: f32) -> bool {
+        picture::set_picture_value(self.ctx.ecs, camera, setting, Some(value))
+    }
+
+    /// Lets the level and the Effect Volumes decide `setting` on `camera`
+    /// again; false if it isn't a camera. Unreal: its `bOverride_` switched off.
+    pub fn reset_picture_value(self, camera: Entity, setting: PictureSetting) -> bool {
+        picture::set_picture_value(self.ctx.ecs, camera, setting, None)
+    }
+
+    /// `setting` as `camera`'s picture has it where it is now: its own from
+    /// [`ScreenGroup::set_picture_value`], else the Effect Volumes' and the
+    /// level's; 0 if it isn't a camera. Unreal: the player camera manager's
+    /// final post-process settings.
+    pub fn picture_value(self, camera: Entity, setting: PictureSetting) -> f32 {
+        picture::picture_value(self.ctx.ecs, camera, setting)
+    }
 }
 
 /// How bad a log message is.
@@ -1339,6 +1365,31 @@ impl SettingsGroup<'_, '_> {
     /// Unreal: `GetResolutionScaleNormalized`.
     pub fn render_scale(self) -> f32 {
         self.chosen().render_scale
+    }
+
+    /// Chooses whether light brighter than the screen can show is fitted in
+    /// (with the levels' exposure and tone curve) or cut off, when lit per
+    /// pixel. Unreal: the Tonemapper show flag, as `r.Tonemapper.Quality`.
+    pub fn set_tone_mapping_enabled(self, on: bool) {
+        self.choose(|s| s.tone_mapping = on);
+    }
+
+    /// Whether tone mapping is chosen.
+    pub fn tone_mapping_enabled(self) -> bool {
+        self.chosen().tone_mapping
+    }
+
+    /// Chooses how the glow around bright things is drawn when lit per pixel:
+    /// off, or the bigger the picture it's blurred in, the smoother and the
+    /// costlier. Unreal: `UGameUserSettings::SetPostProcessingQuality`
+    /// (`r.BloomQuality`).
+    pub fn set_bloom_quality(self, quality: EffectQuality) {
+        self.choose(|s| s.bloom_quality = quality);
+    }
+
+    /// The chosen bloom quality. Unreal: `GetPostProcessingQuality`.
+    pub fn bloom_quality(self) -> EffectQuality {
+        self.chosen().bloom_quality
     }
 
     /// Puts what's chosen in use and saves it in the player's file. Unreal:

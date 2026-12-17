@@ -224,7 +224,7 @@ pub(crate) struct ScreenEffectsFromPlay;
 /// Whether `camera` can have effects: a 3D camera (effects are drawn in the
 /// 3D pipeline; 2D and screen cameras have none), or a Camera placed in the
 /// level (its picture's lens gets them).
-fn can_have_effects(world: &World, camera: Entity) -> bool {
+pub(super) fn can_have_effects(world: &World, camera: Entity) -> bool {
     world.get::<Camera3d>(camera).is_some()
         || world.get::<LevelObject>(camera).is_some_and(|o| matches!(o.0, ObjectKind::Camera(_)))
 }
@@ -855,7 +855,7 @@ fn prepare_screen_effects(
 }
 
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
-struct ScreenEffectLabel;
+pub(super) struct ScreenEffectLabel;
 
 #[derive(Default)]
 struct ScreenEffectNode;

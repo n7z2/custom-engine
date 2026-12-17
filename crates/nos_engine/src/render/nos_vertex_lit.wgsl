@@ -18,6 +18,9 @@
 //   bounced light too, so neither goes through walls; a tube light's row of
 //   lights is shadowed from its middle (our own light loop, as Bevy's
 //   `apply_pbr_lighting` with the same functions, for that).
+// * With HIGH_RANGE (per pixel, the view has bloom or tone mapping) light stays
+//   as bright as it is, and colour levels and dither come after tone mapping
+//   (`picture.wgsl`).
 
 #import bevy_pbr::{
     mesh_functions,
@@ -320,6 +323,12 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
     }
     return out;
 }
+
+#ifdef HIGH_RANGE
+// The most light kept: a lamp touching a wall gives no end of it, which bloom
+// would spread over the whole view.
+const MOST_LIGHT: f32 = 64.0;
+#endif
 
 fn bayer4(p: vec2<f32>) -> f32 {
     let x = u32(p.x) % 4u;
@@ -629,6 +638,9 @@ fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
         color = vec4<f32>(mix(color.rgb, material.fog_color.rgb, fog), color.a);
     }
 
+#ifdef HIGH_RANGE
+    color = vec4<f32>(clamp(color.rgb, vec3<f32>(0.0), vec3<f32>(MOST_LIGHT)), color.a);
+#else
     if material.color_levels > 0.0 {
         var threshold = 0.5;
         if material.dither > 0.5 {
@@ -640,5 +652,6 @@ fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
         srgb = floor(srgb * material.color_levels + threshold) / material.color_levels;
         color = vec4<f32>(pow(clamp(srgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2)), color.a);
     }
+#endif
     return color;
 }

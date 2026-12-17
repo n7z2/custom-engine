@@ -1,5 +1,5 @@
 //! Project Settings > Rendering: how levels are lit (the Lighting Method and,
-//! lit per pixel, the Shadow Quality), what
+//! lit per pixel, the Shadow Quality, Tone Mapping and Bloom Quality), what
 //! a player's screen starts with (`project.ron`'s
 //! `screen` and its render scale, until they choose otherwise in the game's
 //! options), how textures and models are made ready (the PS2 switches, the
@@ -14,7 +14,10 @@ use bevy::prelude::*;
 use bevy_egui::egui;
 use nos_engine::{
     project::{ProjectRendering, ProjectScreen, ProjectSettings, COLOR_LEVELS_MAX, RENDER_SCALE_RANGE},
-    render::lighting::{LightingMethod, ShadowQuality},
+    render::{
+        lighting::{LightingMethod, ShadowQuality},
+        picture::EffectQuality,
+    },
     settings::{clamp_frame_rate_limit, ScreenSettings, UserSettings, WindowMode, FRAME_RATE_LIMIT_RANGE, RESOLUTION_RANGE},
 };
 
@@ -104,7 +107,15 @@ pub fn rendering_page(ui: &mut egui::Ui, rendering: &mut ProjectRendering, scree
                 lighting_method_list(ui, "project lighting method", &mut chosen, None);
                 *method = chosen.unwrap_or_default();
             });
-            setting(ui, "Shadow Quality", SHADOW_QUALITY_HINT, &mut rendering.shadow_quality, &default.shadow_quality, shadow_quality_list);
+            setting(ui, "Shadow Quality", SHADOW_QUALITY_HINT, &mut rendering.shadow_quality, &default.shadow_quality, |ui, quality| {
+                quality_list(ui, "Shadow Quality", quality, ShadowQuality::ALL.map(|q| (q, q.name())));
+            });
+            setting(ui, "Tone Mapping", TONE_MAPPING_HINT, &mut rendering.tone_mapping, &default.tone_mapping, |ui, on| {
+                ui.checkbox(on, "");
+            });
+            setting(ui, "Bloom Quality", BLOOM_QUALITY_HINT, &mut rendering.bloom_quality, &default.bloom_quality, |ui, quality| {
+                quality_list(ui, "Bloom Quality", quality, EffectQuality::ALL.map(|q| (q, q.name())));
+            });
         });
     });
     theme::section(ui, "Screen", |ui| {
@@ -232,18 +243,30 @@ const SHADOW_QUALITY_HINT: &str = "How real-time shadows are drawn when lit per 
      to 150 m. The sun's also end where the fog hides everything. Which lights cast shadows is each light's Shadows \
      box, and Sun shadows in Level Settings. Per-vertex lighting's baked shadows stay as they are.";
 
-/// Shadow Quality: a dropdown of the qualities, the chosen one's radio button
-/// on.
-fn shadow_quality_list(ui: &mut egui::Ui, quality: &mut ShadowQuality) {
-    let popup = egui::Id::new("project shadow quality");
-    if is_asked_row(ui, "Shadow Quality") {
+/// What the Tone Mapping's row says about it.
+const TONE_MAPPING_HINT: &str = "When lit per pixel, light brighter than the screen can show is fitted in, with the \
+     Exposure, Toe and Shoulder of Level Settings and Effect Volumes. Off: it's cut off, and those don't count. What \
+     a player starts with, until they choose otherwise in the game's options. Per-vertex lighting has none.";
+
+/// What the Bloom Quality's row says about it.
+const BLOOM_QUALITY_HINT: &str = "How the glow around bright things is drawn when lit per pixel. Off: none. Low to \
+     High: blurred in a bigger picture, so smoother around small lights, and costlier. How strong it is: Bloom in \
+     Level Settings and Effect Volumes. What a player starts with, until they choose otherwise in the game's \
+     options. Per-vertex lighting has none.";
+
+/// A quality row's dropdown (`row` its name): the qualities with their names,
+/// the chosen one's radio button on.
+fn quality_list<Q: Copy + PartialEq, const N: usize>(ui: &mut egui::Ui, row: &str, quality: &mut Q, all: [(Q, &str); N]) {
+    let popup = egui::Id::new(("project quality", row));
+    if is_asked_row(ui, row) {
         ui.memory_mut(|m| m.open_popup(popup));
     }
-    let button = dropdown_button(ui, popup, quality.name(), theme::TEXT, DROPDOWN_WIDTH);
+    let shown = all.iter().find(|(each, _)| each == quality).map_or("", |(_, name)| *name);
+    let button = dropdown_button(ui, popup, shown, theme::TEXT, DROPDOWN_WIDTH);
     dropdown_menu(ui, popup, &button, |ui| {
         ui.set_min_width(DROPDOWN_WIDTH);
-        for each in ShadowQuality::ALL {
-            if ui.radio(*quality == each, each.name()).clicked() {
+        for (each, name) in all {
+            if ui.radio(*quality == each, name).clicked() {
                 *quality = each;
                 ui.memory_mut(|m| m.close_popup());
             }
@@ -288,6 +311,9 @@ mod tests {
         app.world_mut().resource_mut::<ProjectSettings>().rendering.render_scale = 0.4;
         app.update();
         assert_eq!(render_scale(&app), 0.4, "used at once");
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.bloom_quality = EffectQuality::Off;
+        app.update();
+        assert_eq!(app.world().resource::<UserSettings>().applied().bloom_quality, EffectQuality::Off, "the effects too");
 
         // Changed while playing: counts after Stop, once the copy from before
         // Play is back.
@@ -343,6 +369,8 @@ mod tests {
             "Per-vertex lighting",
             "Shadow Quality",
             "Medium",
+            "Tone Mapping",
+            "Bloom Quality",
             "SCREEN",
             "Resolution",
             "Window Mode",
@@ -363,10 +391,15 @@ mod tests {
         }
         assert_eq!((rendering, screen.window_mode), (ProjectRendering::default(), WindowMode::Borderless), "drawing changes nothing");
 
-        let mut rendering =
-            ProjectRendering { lighting_method: LightingMethod::PerPixel, shadow_quality: ShadowQuality::High, ..Default::default() };
+        let mut rendering = ProjectRendering {
+            lighting_method: LightingMethod::PerPixel,
+            shadow_quality: ShadowQuality::High,
+            bloom_quality: EffectQuality::Low,
+            ..Default::default()
+        };
         let texts = page_texts(&mut rendering, &mut screen);
         assert!(texts.iter().any(|t| t == "Per-pixel lighting"), "the chosen method: {texts:?}");
         assert!(texts.iter().any(|t| t == "High"), "the chosen shadow quality: {texts:?}");
+        assert!(texts.iter().any(|t| t == "Low"), "the chosen bloom quality: {texts:?}");
     }
 }

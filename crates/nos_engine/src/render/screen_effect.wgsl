@@ -25,7 +25,9 @@ struct ScreenInfo {
 }
 @group(0) @binding(2) var<uniform> screen_info: ScreenInfo;
 
-// The picture's colour at `uv` (0 to 1 across and down).
+// The picture's colour at `uv` (0 to 1 across and down), each number 0 to 1
+// also where the effect before gave more or less (lit per pixel the picture can
+// hold that; lit per vertex it's cut off as it's written).
 fn screen_colour(uv: vec2<f32>) -> vec4<f32> {
-    return textureSample(screen_texture, screen_sampler, uv);
+    return saturate(textureSample(screen_texture, screen_sampler, uv));
 }

@@ -29,7 +29,7 @@ use crate::{
     bake::{clear_static, BakeCountdown, StaticGeometry},
     look::{Look, MadeOf},
     particles::Particles,
-    render::{post_process_volume::PostProcessVolume, sky::{Clouds, Sky}},
+    render::{picture::PictureSettings, post_process_volume::PostProcessVolume, sky::{Clouds, Sky}},
     demo::{checker_image, DemoFlicker, DemoOrbit},
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
@@ -142,6 +142,10 @@ pub struct EnvironmentData {
     /// project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lighting_method: Option<LightingMethod>,
+    /// What the level sets of its picture (exposure, tone mapping, bloom);
+    /// written only when something is, each setting only when set.
+    #[serde(default, skip_serializing_if = "PictureSettings::is_empty")]
+    pub picture: PictureSettings,
     // Older files may still have `screen_widgets` (widget files over the
     // player's view, before roadmap item 16 part 5): skipped.
 }
@@ -175,6 +179,7 @@ impl From<&NosEnvironment> for EnvironmentData {
             color_levels: e.color_levels,
             dither: e.dither,
             lighting_method: e.lighting_method,
+            picture: e.picture,
         }
     }
 }
@@ -195,6 +200,7 @@ impl From<&EnvironmentData> for NosEnvironment {
             color_levels: d.color_levels,
             dither: d.dither,
             lighting_method: d.lighting_method,
+            picture: d.picture,
         }
     }
 }
@@ -1642,8 +1648,14 @@ mod tests {
         assert!(data.sun_shadows);
         assert!(!ron::to_string(&data).unwrap().contains("sun_shadows"), "not written when on");
 
-        let own = EnvironmentData { lighting_method: Some(LightingMethod::PerPixel), sun_shadows: false, ..data };
+        // Its picture's settings, each only when set.
+        assert!(data.picture.is_empty() && !ron::to_string(&data).unwrap().contains("picture"), "not written when nothing is set");
+
+        let picture = PictureSettings { exposure: Some(0.5), ..default() };
+        let own = EnvironmentData { lighting_method: Some(LightingMethod::PerPixel), sun_shadows: false, picture, ..data };
+        assert!(ron::to_string(&own).unwrap().contains("picture:(exposure:Some(0.5))"));
         let env = NosEnvironment::from(&own);
+        assert_eq!(env.picture, picture);
         assert_eq!(env.lighting_method, Some(LightingMethod::PerPixel));
         assert!(!env.sun_shadows);
         let text = ron::to_string(&EnvironmentData::from(&env)).unwrap();

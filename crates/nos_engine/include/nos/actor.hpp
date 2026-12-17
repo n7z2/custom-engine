@@ -637,6 +637,32 @@ enum class WindowMode : uint32_t {
     Fullscreen = NOS_FULLSCREEN,
 };
 
+/// How good an effect is drawn, off too: settings.set_bloom_quality. Unreal: a
+/// scalability group's quality.
+enum class EffectQuality : uint32_t {
+    Off = NOS_QUALITY_OFF,
+    Low = NOS_QUALITY_LOW,
+    Medium = NOS_QUALITY_MEDIUM,
+    High = NOS_QUALITY_HIGH,
+};
+
+/// How a camera's picture is made of its light, for screen.set_picture_value.
+/// Unreal: the Exposure, Film and Bloom members of FPostProcessSettings.
+enum class PictureSetting : uint32_t {
+    /// Stops brighter (or darker, below 0), -8 to 8. Unreal: AutoExposureBias.
+    Exposure = 0,
+    /// How much darker the darks get, 0 to 1. Unreal: FilmToe.
+    Toe = 1,
+    /// How much of the bright end makes room for what's brighter than the
+    /// screen, 0 (cut off) to 1. Unreal: FilmShoulder.
+    Shoulder = 2,
+    /// How strong the glow around bright things is, 0 to 4. Unreal: BloomIntensity.
+    Bloom = 3,
+    /// How bright something has to be to glow, 0 to 8; 1 is the brightest a
+    /// screen shows. Unreal: BloomThreshold.
+    BloomThreshold = 4,
+};
+
 /// What screen.set_show_flag turns on and off (Unreal: show flags).
 enum class ShowFlag : uint32_t {
     Fog = 0,
@@ -1557,6 +1583,25 @@ public:
         NosVec4 v = api().screen_effect_vector(ctx(), camera.bits(), shader.c_str(), name.c_str());
         return {v.x, v.y, v.z, v.w};
     }
+    /// Sets the exposure, tone curve or bloom of `camera`'s picture (the
+    /// player's view, camera.object(), or a Camera placed in the level), over
+    /// what the level and the Effect Volumes it's in say, until
+    /// reset_picture_value or play stops. Counts when lit per pixel. Kept in
+    /// the setting's range; false if `camera` isn't a camera. Unreal: a
+    /// camera's PostProcessSettings, with its bOverride_ switch on.
+    bool set_picture_value(Entity camera, PictureSetting setting, float value) {
+        return api().screen_set_picture_value(ctx(), camera.bits(), static_cast<uint32_t>(setting), value);
+    }
+    /// Lets the level and the Effect Volumes decide it again; false if `camera`
+    /// isn't a camera. Unreal: the bOverride_ switch off.
+    bool reset_picture_value(Entity camera, PictureSetting setting) {
+        return api().screen_reset_picture_value(ctx(), camera.bits(), static_cast<uint32_t>(setting));
+    }
+    /// As `camera`'s picture has it where it is now: its own, else the Effect
+    /// Volumes' and the level's; 0 if it isn't a camera.
+    float picture_value(Entity camera, PictureSetting setting) const {
+        return api().screen_picture_value(ctx(), camera.bits(), static_cast<uint32_t>(setting));
+    }
 };
 
 /// `log`: messages in the log, after the actor's name. Unreal: UE_LOG.
@@ -1830,6 +1875,16 @@ public:
     /// sharp pixels. Unreal: SetResolutionScaleNormalized.
     void set_render_scale(float scale) { api().settings_set_render_scale(ctx(), scale); }
     float render_scale() const { return api().settings_render_scale(ctx()); }
+    /// Lit per pixel, whether light brighter than the screen can show is fitted
+    /// in (with the levels' exposure and tone curve) or cut off. Unreal: the
+    /// Tonemapper show flag.
+    void set_tone_mapping_enabled(bool on) { api().settings_set_tone_mapping_enabled(ctx(), on); }
+    bool tone_mapping_enabled() const { return api().settings_tone_mapping_enabled(ctx()); }
+    /// Lit per pixel, how the glow around bright things is drawn, or Off.
+    /// Unreal: SetPostProcessingQuality.
+    void set_bloom_quality(EffectQuality quality) { api().settings_set_bloom_quality(ctx(), static_cast<uint32_t>(quality)); }
+    /// Unreal: GetPostProcessingQuality.
+    EffectQuality bloom_quality() const { return static_cast<EffectQuality>(api().settings_bloom_quality(ctx())); }
     /// Uses what's chosen and saves it. Unreal: ApplySettings.
     void apply() { api().settings_apply(ctx()); }
     /// Saves what's chosen without using it; false if it couldn't be written.

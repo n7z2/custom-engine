@@ -151,6 +151,8 @@
     rendering: (
         lighting_method: PerVertex,
         shadow_quality: Medium,
+        tone_mapping: true,
+        bloom_quality: Medium,
         render_scale: 1.0,
         force_nearest_textures: true,
         mipmaps: true,

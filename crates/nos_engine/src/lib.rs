@@ -215,6 +215,7 @@ pub mod prelude {
     };
     pub use crate::render::draw_mode::{DrawMode, ShowFlag, ShowFlags};
     pub use crate::render::lighting::{ActiveLightingMethod, LightingMethod, LightingMethodOverride};
+    pub use crate::render::picture::{EffectQuality, Picture, PictureSetting, PictureSettings};
     pub use crate::render::post_process_volume::PostProcessVolume;
     pub use crate::render::screen_effect::{ScreenEffect, ScreenEffects};
     pub use crate::render::sky::{Clouds, Sky};

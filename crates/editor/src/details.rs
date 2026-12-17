@@ -15,6 +15,7 @@ use nos_engine::{
     project::{ProjectSettings, ProjectSound},
     render::{
         lighting::LightingMethod,
+        picture::{Picture, PictureSetting, PictureSettings},
         screen_effect::{EffectSetting, EffectShaders},
         time_of_day::DayNow,
     },
@@ -1293,8 +1294,8 @@ impl Panel<'_, '_> {
         });
     }
 
-    /// Unreal's Post Process Volume Settings, then its Brush Settings (here
-    /// the box's size).
+    /// Unreal's Post Process Volume Settings, its Exposure, Film and Bloom
+    /// (here Picture), then its Brush Settings (here the box's size).
     fn post_process_volume(&mut self, object: &mut LevelObjectData) {
         let ObjectKind::PostProcessVolume(volume) = &mut object.kind else { return };
         let normal = PostProcessVolume::default();
@@ -1312,6 +1313,17 @@ impl Panel<'_, '_> {
                 let hint = "Works wherever the view is, not only in the box";
                 field(ui, "Everywhere", hint, &mut volume.unbound, &normal.unbound, |ui, v| drop(ui.checkbox(v, "")));
             });
+        });
+        let words = "picture exposure brightness tone mapping curve toe shoulder film bloom glow threshold";
+        self.section("Picture", words, |ui, _| {
+            grid(ui, "post_process_volume_picture", |ui| {
+                for row in &PICTURE_ROWS {
+                    let mut value = volume.picture.get(row.setting);
+                    field(ui, row.name, row.hint, &mut value, &None, |ui, value| picture_value(ui, row, value, false));
+                    volume.picture.set(row.setting, value);
+                }
+            });
+            note(ui, "Ticked: set here, blended in with the volume. Counts when the level is lit per pixel.");
         });
         self.section("Box", "box size brush shape", |ui, _| {
             grid(ui, "post_process_volume_brush", |ui| {
@@ -2037,10 +2049,11 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
             copy!(v v0 v1, c c0 c1)
         }
         (Camera(to), Camera(before), Camera(after)) => copy_changes!(to, before, after, fov width far effects),
-        (PostProcessVolume(to), PostProcessVolume(before), PostProcessVolume(after)) => copy_changes!(
-            to, before, after,
-            size priority blend_radius blend_weight enabled unbound effects
-        ),
+        (PostProcessVolume(to), PostProcessVolume(before), PostProcessVolume(after)) => {
+            copy_changes!(to, before, after, size priority blend_radius blend_weight enabled unbound effects);
+            let (to, before, after) = (&mut to.picture, &before.picture, &after.picture);
+            copy_changes!(to, before, after, exposure toe shoulder bloom bloom_threshold);
+        }
         (Model { path: p, autoplay: a, .. }, Model { path: p0, .. }, Model { path: p1, autoplay: a1, .. }) => {
             if p0 != p1 {
                 p.clone_from(p1);
@@ -2590,8 +2603,93 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
 
 /// Level Settings' rows' names, all of them: the sections' grids share
 /// one names' column, the widest, so their values line up.
-const WORLD_ROWS: [&str; 12] =
-    ["Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "Sun shadows", "On", "Fog colour", "Fog start / end", "Colour levels", "Dither"];
+const WORLD_ROWS: [&str; 17] = [
+    "Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "Sun shadows", "On", "Fog colour",
+    "Fog start / end", "Colour levels", "Dither", "Exposure", "Toe", "Shoulder", "Bloom", "Bloom threshold",
+];
+
+/// A row for one of the picture's settings, in Level Settings and on an Effect
+/// Volume.
+struct PictureRow {
+    setting: PictureSetting,
+    name: &'static str,
+    hint: &'static str,
+    unit: &'static str,
+    speed: f64,
+}
+
+/// The picture's rows, in order.
+const PICTURE_ROWS: [PictureRow; 5] = [
+    PictureRow {
+        setting: PictureSetting::Exposure,
+        name: "Exposure",
+        hint: "How much brighter the view is, before its brightest light is fitted in: 1 is twice the light, -1 half",
+        unit: " stops",
+        speed: 0.02,
+    },
+    PictureRow {
+        setting: PictureSetting::Toe,
+        name: "Toe",
+        hint: "How much darker the darks get, 0 (as lit) to 1: more contrast",
+        unit: "",
+        speed: 0.01,
+    },
+    PictureRow {
+        setting: PictureSetting::Shoulder,
+        name: "Shoulder",
+        hint: "How much of the bright end is pressed together to make room for light brighter than the screen can show. \
+               0 cuts it off. Colours darker than 1 minus this stay as lit",
+        unit: "",
+        speed: 0.01,
+    },
+    PictureRow {
+        setting: PictureSetting::Bloom,
+        name: "Bloom",
+        hint: "How strong the glow around bright things is, 0 for none. How it's drawn: Project Settings > Rendering > \
+               Bloom Quality",
+        unit: "",
+        speed: 0.01,
+    },
+    PictureRow {
+        setting: PictureSetting::BloomThreshold,
+        name: "Bloom threshold",
+        hint: "How bright something has to be to glow: 1 is the brightest a screen shows, 0 lets everything glow",
+        unit: "",
+        speed: 0.01,
+    },
+];
+
+/// A picture setting: a tick box, and its number. Not ticked it's left as it is
+/// without it; `shows_default` shows the engine's own then, greyed out.
+fn picture_value(ui: &mut egui::Ui, row: &PictureRow, value: &mut Option<f32>, shows_default: bool) {
+    let normal = Picture::default().get(row.setting);
+    let mut on = value.is_some();
+    if ui.checkbox(&mut on, "").on_hover_text(row.hint).changed() {
+        *value = on.then_some(normal);
+    }
+    let (least, most) = row.setting.range();
+    match value {
+        Some(value) => drop(ui.add(number(ui, value, row.speed, least..=most, row.unit).max_decimals(2))),
+        None if shows_default => {
+            let mut normal = normal;
+            ui.add_enabled(false, number(ui, &mut normal, row.speed, least..=most, row.unit).max_decimals(2));
+        }
+        None => {}
+    }
+}
+
+/// Level Settings' rows of the picture's settings.
+fn world_picture_rows(ui: &mut egui::Ui, picture: &mut PictureSettings) {
+    for row in &PICTURE_ROWS {
+        let mut value = picture.get(row.setting);
+        let name = ui.label(row.name);
+        number_field::with_name_drag(ui, &name, row.name, row.hint, |ui| {
+            ui.horizontal(|ui| picture_value(ui, row, &mut value, true));
+        });
+        ui.end_row();
+        picture.set(row.setting, value);
+    }
+}
 
 /// A grid of Level Settings, its names' column `names` wide.
 fn world_grid(ui: &mut egui::Ui, name: &str, names: f32, rows: impl FnOnce(&mut egui::Ui)) {
@@ -2677,7 +2775,9 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
             ui.label("Dither");
             ui.checkbox(&mut env.dither, "4x4 ordered");
             ui.end_row();
+            world_picture_rows(ui, &mut env.picture);
         });
+        ui.small("Exposure to Bloom threshold count when lit per pixel; not ticked, they're the engine's own. Effect Volumes change them where the view is in one.");
     });
 }
 
@@ -4429,6 +4529,7 @@ mod tests {
         for shown in [
             "SCREEN EFFECTS", "Effects", "Grey.wgsl", "Weight", "Amount",
             "EFFECT VOLUME", "Priority", "Blend Radius", "Blend Weight", "Enabled", "Everywhere",
+            "PICTURE", "Exposure", "Toe", "Shoulder", "Bloom", "Bloom threshold",
             "BOX", "Size",
         ] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
@@ -4452,6 +4553,13 @@ mod tests {
         let mut other = LevelObjectData::new("Other", Transform::default(), ObjectKind::PostProcessVolume(PostProcessVolume { priority: 5.0, ..default() }));
         copy_changes_to(&mut other, &before, &after, false);
         assert_eq!(other.kind, ObjectKind::PostProcessVolume(PostProcessVolume { priority: 5.0, unbound: true, ..default() }));
+
+        // Each of the picture's settings by itself.
+        let picture = |picture| LevelObjectData { kind: ObjectKind::PostProcessVolume(PostProcessVolume { picture, ..default() }), ..before.clone() };
+        let glowing = PictureSettings { bloom: Some(2.0), ..default() };
+        let mut other = picture(PictureSettings { exposure: Some(1.0), ..default() });
+        copy_changes_to(&mut other, &before, &picture(glowing), false);
+        assert_eq!(other, picture(PictureSettings { exposure: Some(1.0), ..glowing }));
     }
 
     #[test]

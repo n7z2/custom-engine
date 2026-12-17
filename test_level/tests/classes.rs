@@ -1791,7 +1791,9 @@ fn cpp_screen_effect_vectors_are_set_and_read_back() {
     let camera = spawn_object(app.world_mut(), &camera);
     run(&mut app, 0.1);
     let tags = app.world().get::<nos_engine::level::Tags>(camera).map(|t| t.0.clone()).unwrap_or_default();
-    assert_eq!(tags, ["Set", "ReadBack", "Unset", "NotOn"]);
+    assert_eq!(tags, ["Set", "ReadBack", "Unset", "NotOn", "Picture"]);
+    let own = app.world().get::<nos_engine::render::picture::CameraPicture>(camera).expect("set from C++").0;
+    assert_eq!((own.exposure, own.bloom), (Some(-1.0), None));
     let effects = app.world().get::<ScreenEffects>(camera).expect("put on from C++");
     let vignette = effects.get("Shaders/Vignette.wgsl").unwrap();
     assert_eq!(vignette.vector("edge_colour"), Some([0.1, 0.2, 0.9, 0.0]));
@@ -2261,6 +2263,8 @@ fn cpp_settings_are_chosen_applied_and_saved() {
         frame_rate_limit: 60.0,
         vsync: false,
         render_scale: 0.4,
+        tone_mapping: false,
+        bloom_quality: EffectQuality::High,
     };
     let settings = app.world().resource::<UserSettings>();
     assert_eq!(settings.applied(), &wanted, "applied from C++");
@@ -2457,6 +2461,43 @@ fn apartment_options_menu_changes_the_players_settings() {
     let saved = UserSettings::new(ScreenSettings::default(), Some(file.clone()));
     assert_eq!(saved.applied(), &applied(&app), "each change is saved for the player");
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+/// The options menu's TONE MAPPING and BLOOM, listed only for a game lit per pixel.
+#[test]
+fn apartment_options_menu_has_the_per_pixel_effects_when_asked() {
+    use nos_engine::{
+        settings::{ScreenSettings, UserSettings},
+        widget::{ElementKind, WidgetEvent, WidgetPlugin, WidgetSays, WidgetValue},
+    };
+    let with = |fields: &[(&str, &str)]| {
+        let mut app = game_app((GamePlugin, WidgetPlugin));
+        app.insert_resource(UserSettings::new(ScreenSettings::default(), None));
+        let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
+            .with_actor(actor("ScreenOptions", fields));
+        spawn_object(app.world_mut(), &options);
+        run(&mut app, 0.1);
+        app
+    };
+    let mut app = with(&[("start_open", "true")]);
+    assert!(element(&mut app, "ToneMapping").is_none() && element(&mut app, "Bloom").is_none(), "they'd change nothing");
+
+    let mut app = with(&[("start_open", "true"), ("per_pixel_options", "true")]);
+    let used = |app: &mut App, name: &str, says: WidgetSays| {
+        let (control, _) = element(app, name).unwrap();
+        app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(control) });
+        run(app, 0.05);
+        let applied = app.world().resource::<UserSettings>().applied();
+        (applied.tone_mapping, applied.bloom_quality)
+    };
+    assert!(matches!(element(&mut app, "ToneMapping").unwrap().1.kind, ElementKind::CheckBox(ref l) if l.checked));
+    assert_eq!(text_of(&mut app, "BloomQuality"), "MEDIUM");
+    let off = WidgetSays::Changed(WidgetValue::Checked(false));
+    assert_eq!(used(&mut app, "ToneMapping", off), (false, EffectQuality::Medium));
+    for (quality, name) in [(EffectQuality::High, "HIGH"), (EffectQuality::Off, "OFF"), (EffectQuality::Low, "LOW")] {
+        assert_eq!(used(&mut app, "Bloom", WidgetSays::Clicked), (false, quality));
+        assert_eq!(text_of(&mut app, "BloomQuality"), name);
+    }
 }
 
 /// The Apartment's PlayerCharacter frees the mouse with Esc and takes it back

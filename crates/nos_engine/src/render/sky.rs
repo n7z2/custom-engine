@@ -5,7 +5,7 @@
 
 use bevy::{
     asset::embedded_asset,
-    pbr::{MaterialPipeline, MaterialPipelineKey},
+    pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey},
     prelude::*,
     render::{
         mesh::MeshVertexBufferLayoutRef,
@@ -261,10 +261,14 @@ impl Material for SkyMaterial {
         _: &MaterialPipeline<Self>,
         descriptor: &mut RenderPipelineDescriptor,
         _: &MeshVertexBufferLayoutRef,
-        _: MaterialPipelineKey<Self>,
+        key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         // It's seen from inside.
         descriptor.primitive.cull_mode = None;
+        // Its colour levels come after tone mapping, when there is any.
+        if let Some(fragment) = descriptor.fragment.as_mut().filter(|_| key.mesh_key.contains(MeshPipelineKey::HDR)) {
+            fragment.shader_defs.push(super::picture::HIGH_RANGE.into());
+        }
         Ok(())
     }
 }

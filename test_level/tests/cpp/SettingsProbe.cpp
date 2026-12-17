@@ -4,7 +4,7 @@
 //   "Supported" if supported_resolutions gives its 3 sizes, smallest first;
 // - "Chosen" if the getters give what the setters chose, "Saved" if save()
 //   wrote the file; then it applies them (1920 x 1080, borderless, 60 fps, no
-//   vsync, render scale 0.4);
+//   vsync, render scale 0.4, no tone mapping, high bloom);
 // - "Clamped" if a render scale of 0.05 is kept to 0.1, "Reset" if
 //   reset_to_defaults chooses the project's again.
 #include <nos/actor.hpp>
@@ -23,9 +23,12 @@ public:
         settings.set_frame_rate_limit(60.0f);
         settings.set_vsync_enabled(false);
         settings.set_render_scale(0.4f);
+        settings.set_tone_mapping_enabled(false);
+        settings.set_bloom_quality(nos::EffectQuality::High);
         if (settings.screen_resolution() == nos::UVec2(1920, 1080) &&
             settings.window_mode() == nos::WindowMode::Borderless && settings.frame_rate_limit() == 60.0f &&
-            !settings.vsync_enabled() && settings.render_scale() == 0.4f) {
+            !settings.vsync_enabled() && settings.render_scale() == 0.4f &&
+            !settings.tone_mapping_enabled() && settings.bloom_quality() == nos::EffectQuality::High) {
             tags.add(self, "Chosen");
         }
         if (settings.save()) tags.add(self, "Saved");

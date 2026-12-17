@@ -2,7 +2,8 @@
 // effect's vector and colour settings from C++, on the Camera it's on. As it
 // begins it puts `shader` on its camera and tags itself with what worked:
 // "Set" (a colour set), "ReadBack" (read back as set), "Unset" (one not set
-// reads 0 while the shader isn't loaded), "NotOn" (refused for a shader not on).
+// reads 0 while the shader isn't loaded), "NotOn" (refused for a shader not on),
+// "Picture" (its picture's bloom set, read back and given back to the level).
 #include <nos/actor.hpp>
 
 class EffectProbe : public nos::Actor {
@@ -20,6 +21,14 @@ public:
         if (screen.effect_vector(self, shader, "edge_colour") == nos::Vec4(0.1f, 0.2f, 0.9f, 0.0f)) tags.add(self, "ReadBack");
         if (screen.effect_vector(self, shader, "centre") == nos::Vec4()) tags.add(self, "Unset");
         if (!screen.set_effect_vector(self, "Shaders/Other.wgsl", "edge_colour", {1.0f, 0.0f})) tags.add(self, "NotOn");
+        float level = screen.picture_value(self, nos::PictureSetting::Bloom);
+        bool set = screen.set_picture_value(self, nos::PictureSetting::Bloom, 2.5f);
+        bool read = screen.picture_value(self, nos::PictureSetting::Bloom) == 2.5f;
+        bool reset = screen.reset_picture_value(self, nos::PictureSetting::Bloom);
+        if (level != 2.5f && set && read && reset && screen.picture_value(self, nos::PictureSetting::Bloom) == level) {
+            tags.add(self, "Picture");
+        }
+        screen.set_picture_value(self, nos::PictureSetting::Exposure, -1.0f);
     }
 };
 

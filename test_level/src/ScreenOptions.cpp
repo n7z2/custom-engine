@@ -127,6 +127,23 @@ void ScreenOptions::make_menu() {
         else use_fps_limit(typed);
     });
 
+    if (per_pixel_options) {
+        tone_mapping = widgets.add(add_row(column, "TONE MAPPING"), nos::WidgetType::CheckBox, "ToneMapping");
+        widgets.set_alignment(tone_mapping, nos::Align::Start, nos::Align::Centre);
+        widgets.on_check_changed(tone_mapping, [this](bool on) {
+            settings.set_tone_mapping_enabled(on);
+            settings.apply();
+        });
+        nos::Entity bloom = widgets.add(add_row(column, "BLOOM"), nos::WidgetType::Button, "Bloom");
+        widgets.set_size(bloom, 132.0f, 0.0f);
+        widgets.set_padding(bloom, 6.0f, 1.0f, 6.0f, 1.0f);
+        widgets.set_alignment(bloom, nos::Align::Start, nos::Align::Centre);
+        bloom_text = widgets.add(bloom, nos::WidgetType::Text, "BloomQuality");
+        widgets.set_font(bloom_text, "", 16.0f);
+        widgets.set_colour(bloom_text, bone);
+        widgets.on_clicked(bloom, [this] { next_bloom_quality(); });
+    }
+
     // The monitor's window sizes, in a list that scrolls.
     add_text(column, "WINDOW SIZE");
     nos::Entity sizes = widgets.add(column, nos::WidgetType::ScrollBox, "WindowSizes");
@@ -300,6 +317,18 @@ void ScreenOptions::show_settings() {
     widgets.set_value(render_scale, settings.render_scale());
     float limit = settings.frame_rate_limit();
     widgets.set_text(fps_limit, limit > 0.0f ? std::to_string(static_cast<int>(std::lround(limit))) : "");
+    if (per_pixel_options) {
+        const char* names[] = {"OFF", "LOW", "MEDIUM", "HIGH"};
+        widgets.set_checked(tone_mapping, settings.tone_mapping_enabled());
+        widgets.set_text(bloom_text, names[static_cast<uint32_t>(settings.bloom_quality())]);
+    }
+}
+
+void ScreenOptions::next_bloom_quality() {
+    uint32_t now = static_cast<uint32_t>(settings.bloom_quality());
+    settings.set_bloom_quality(static_cast<nos::EffectQuality>((now + 1) % 4));
+    settings.apply();
+    show_settings();
 }
 
 void ScreenOptions::use_fps_limit(const std::string& typed) {

@@ -1,5 +1,6 @@
 //! Post Process Volumes: boxes placed in the level whose screen effects (their
-//! Post Process Materials) work on a view while it's inside, faded in over a
+//! Post Process Materials) and picture settings (bloom, tone mapping, blended
+//! in [`super::picture`]) work on a view while it's inside, faded in over a
 //! blend distance around the box (Unreal's `APostProcessVolume`).
 //!
 //! What a camera draws each frame ([`FinalScreenEffects`]) is the effects of
@@ -24,6 +25,7 @@
 use bevy::{prelude::*, transform::TransformSystem};
 use serde::{Deserialize, Serialize};
 
+use super::picture::PictureSettings;
 use super::screen_effect::{check_effect_shaders, EffectShaders, ScreenEffect, ScreenEffects};
 use crate::level::{ListOrder, LevelObject, ObjectKind};
 
@@ -67,6 +69,10 @@ pub struct PostProcessVolume {
     /// view inside it, in this order, each with its weight and settings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<ScreenEffect>,
+    /// What it sets of the picture's exposure, tone mapping and bloom (lit per
+    /// pixel). Unreal: the volume's `Settings`.
+    #[serde(skip_serializing_if = "PictureSettings::is_empty")]
+    pub picture: PictureSettings,
 }
 
 impl Default for PostProcessVolume {
@@ -81,6 +87,7 @@ impl Default for PostProcessVolume {
             enabled: true,
             unbound: false,
             effects: Vec::new(),
+            picture: PictureSettings::default(),
         }
     }
 }
@@ -192,6 +199,22 @@ fn blend(before: &mut ScreenEffect, after: &ScreenEffect, amount: f32, default: 
     }
 }
 
+/// The level's volumes with their places, always in the same order for volumes
+/// of the same priority: the Outliner's.
+pub(super) fn volumes_in_order<'a>(
+    objects: &'a Query<(&LevelObject, &GlobalTransform, Option<&ListOrder>)>,
+) -> Vec<(&'a PostProcessVolume, &'a GlobalTransform)> {
+    let mut volumes: Vec<(&PostProcessVolume, &GlobalTransform, u64)> = objects
+        .iter()
+        .filter_map(|(object, place, order)| match &object.0 {
+            ObjectKind::PostProcessVolume(volume) => Some((volume, place, order.map_or(0, |o| o.0))),
+            _ => None,
+        })
+        .collect();
+    volumes.sort_by_key(|(_, _, order)| *order);
+    volumes.into_iter().map(|(volume, place, _)| (volume, place)).collect()
+}
+
 /// Each 3D camera's [`FinalScreenEffects`], from where it is now.
 fn update_final_effects(
     mut commands: Commands,
@@ -202,22 +225,14 @@ fn update_final_effects(
     objects: Query<(&LevelObject, &GlobalTransform, Option<&ListOrder>)>,
     shaders: Res<EffectShaders>,
 ) {
-    let mut volumes: Vec<(&PostProcessVolume, &GlobalTransform, u64)> = objects
-        .iter()
-        .filter_map(|(object, place, order)| match &object.0 {
-            ObjectKind::PostProcessVolume(volume) => Some((volume, place, order.map_or(0, |o| o.0))),
-            _ => None,
-        })
-        .collect();
-    // The same order every frame for volumes of the same priority: the Outliner's.
-    volumes.sort_by_key(|(_, _, order)| *order);
+    let volumes = volumes_in_order(&objects);
     let default = |shader: &str, name: &str| shaders.settings(shader)?.get(name).map(|s| s.default);
     for (entity, camera, place, own, before, ignore) in &cameras {
         if !camera.is_active {
             continue;
         }
         let at = place.translation();
-        let inside = volumes.iter().filter(|_| !ignore).map(|(volume, place, _)| (*volume, volume.weight_at(place, at)));
+        let inside = volumes.iter().filter(|_| !ignore).map(|(volume, place)| (*volume, volume.weight_at(place, at)));
         let own = own.map_or(&[][..], |e| &e.0[..]);
         let effects = final_effects(inside, own, default);
         match before {
@@ -353,7 +368,7 @@ mod tests {
     #[test]
     fn a_volume_is_saved_with_what_differs() {
         let plain = ron::to_string(&PostProcessVolume::default()).unwrap();
-        assert!(!plain.contains("effects"), "{plain}");
+        assert!(!plain.contains("effects") && !plain.contains("picture"), "{plain}");
         let saved = ron::to_string(&ObjectKind::PostProcessVolume(PostProcessVolume {
             priority: 1.0,
             effects: vec![effect("Shaders/Grey.wgsl", 1.0, &[])],

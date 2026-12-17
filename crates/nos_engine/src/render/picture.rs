@@ -1,0 +1,838 @@
+//! The picture's light, once a view is drawn (lit per pixel only): **bloom**,
+//! the glow around what's brighter than the screen can show, and **tone
+//! mapping**, which fits the light of the view into what a screen can show
+//! (Unreal: the Bloom, Exposure and Film settings of a post-process volume).
+//!
+//! Lit per vertex none of it runs: light there is at most the PS2's twice a
+//! surface's colour and the picture is drawn as it's shown, as always. Lit per
+//! pixel, a lamp close to a wall gives many times what a screen shows. Cameras
+//! then draw into a picture that keeps such light (`Camera::hdr`, 16-bit
+//! floats), and in this order:
+//!
+//! 1. surfaces, sky, particles, each as bright as it is (no colour levels yet)
+//! 2. bloom (Bevy's own)
+//! 3. tone mapping, then the level's colour levels and dither (`picture.wgsl`,
+//!    one pass)
+//! 4. screen effects (the Effect Volumes' and the camera's), on colours of 0
+//!    to 1 as before
+//!
+//! Screen widgets are drawn on the finished picture by another camera, so they
+//! keep their colours. A security camera's picture goes through the same
+//! before a TV shows it.
+//!
+//! The tone curve is ours, not one of Bevy's: those change every colour, also
+//! the dark ones. This one leaves colours as they are
+//! up to where its shoulder starts and only presses down what's brighter,
+//! keeping its hue and whitening it slowly (as the Khronos group's PBR Neutral
+//! tone mapper does), with a toe to darken the darks if wanted.
+//!
+//! What it's set to ([`Picture`], worked out each frame for each camera) is the
+//! engine's defaults, then Level Settings' ([`NosEnvironment::picture`]), then
+//! each Effect Volume's the view is in by priority
+//! ([`PostProcessVolume::picture`]), each value moved towards the volume's by
+//! how far inside it is, then the camera's own from game code
+//! ([`CameraPicture`]), as Unreal blends `FPostProcessSettings`. A setting not
+//! set ([`PictureSettings`]) leaves what's under it.
+//!
+//! Players can switch each off ([`crate::settings::ScreenSettings`]:
+//! `tone_mapping`, `bloom_quality`). With both off the picture is drawn as it
+//! was before there were any.
+//!
+//! [`NosEnvironment::picture`]: super::NosEnvironment::picture
+
+use bevy::{
+    asset::{load_internal_asset, weak_handle},
+    core_pipeline::{
+        bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
+        core_3d::graph::{Core3d, Node3d},
+        fullscreen_vertex_shader::fullscreen_shader_vertex_state,
+    },
+    ecs::query::QueryItem,
+    prelude::*,
+    render::{
+        render_graph::{NodeRunError, RenderGraphApp, RenderGraphContext, RenderLabel, ViewNode, ViewNodeRunner},
+        render_resource::{
+            binding_types::{texture_2d, uniform_buffer_sized},
+            *,
+        },
+        renderer::{RenderContext, RenderDevice},
+        sync_world::RenderEntity,
+        view::ViewTarget,
+        Extract, ExtractSchedule, Render, RenderApp, RenderSet,
+    },
+    transform::TransformSystem,
+};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    draw_mode::DrawMode,
+    lighting::{per_pixel, ActiveLightingMethod},
+    post_process_volume::{volumes_in_order, IgnorePostProcessVolumes, PostProcessVolume},
+    screen_effect::{can_have_effects, ScreenEffectLabel},
+    time_of_day::EnvironmentNow,
+};
+use crate::{
+    actor::StopSet,
+    level::{ListOrder, LevelObject},
+    settings::UserSettings,
+    EngineMode,
+};
+
+const PICTURE_SHADER: Handle<Shader> = weak_handle!("2e7b9c14-5d3f-4a68-b1c0-9f8e7d6c5b4a");
+
+/// The shader switch for what's drawn into a picture that keeps light brighter
+/// than a screen shows: colour levels and dither then wait for tone mapping.
+pub(super) const HIGH_RANGE: &str = "HIGH_RANGE";
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+/// How good (and how costly) an effect is drawn: a player's choice, off too.
+/// Unreal: a scalability group's quality (`sg.PostProcessQuality`,
+/// `r.BloomQuality`); Unity: a quality level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Reflect)]
+pub enum EffectQuality {
+    /// Not drawn, at no cost.
+    Off,
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+impl EffectQuality {
+    pub const ALL: [EffectQuality; 4] = [EffectQuality::Off, EffectQuality::Low, EffectQuality::Medium, EffectQuality::High];
+
+    /// The name shown in the editor.
+    pub fn name(self) -> &'static str {
+        match self {
+            EffectQuality::Off => "Off",
+            EffectQuality::Low => "Low",
+            EffectQuality::Medium => "Medium",
+            EffectQuality::High => "High",
+        }
+    }
+
+    /// Whether the effect is drawn at all.
+    pub fn is_on(self) -> bool {
+        self != EffectQuality::Off
+    }
+
+    /// Its number in the C API: 0 (off) to 3.
+    pub fn index(self) -> u32 {
+        self as u32
+    }
+
+    pub fn from_index(index: u32) -> Option<Self> {
+        Self::ALL.get(index as usize).copied()
+    }
+
+    /// Pixels from top to bottom of the picture bloom is blurred in: 256, 512
+    /// (Bevy's default) or 1024.
+    pub fn bloom_lines(self) -> u32 {
+        match self {
+            EffectQuality::Off | EffectQuality::Low => 256,
+            EffectQuality::Medium => 512,
+            EffectQuality::High => 1024,
+        }
+    }
+}
+
+/// One of the [`PictureSettings`], for `screen.set_picture_value`. The number
+/// is C++'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PictureSetting {
+    Exposure = 0,
+    Toe = 1,
+    Shoulder = 2,
+    Bloom = 3,
+    BloomThreshold = 4,
+}
+
+impl PictureSetting {
+    pub const ALL: [PictureSetting; 5] = [
+        PictureSetting::Exposure,
+        PictureSetting::Toe,
+        PictureSetting::Shoulder,
+        PictureSetting::Bloom,
+        PictureSetting::BloomThreshold,
+    ];
+
+    pub fn from_index(index: u32) -> Option<Self> {
+        Self::ALL.get(index as usize).copied()
+    }
+
+    /// The smallest and largest it can be.
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            PictureSetting::Exposure => (-8.0, 8.0),
+            PictureSetting::Toe | PictureSetting::Shoulder => (0.0, 1.0),
+            PictureSetting::Bloom => (0.0, 4.0),
+            PictureSetting::BloomThreshold => (0.0, 8.0),
+        }
+    }
+
+    /// `value` kept in its range; none for one that isn't a number.
+    fn clamped(self, value: f32) -> Option<f32> {
+        let (least, most) = self.range();
+        (!value.is_nan()).then(|| value.clamp(least, most))
+    }
+}
+
+/// What a level, an Effect Volume or a camera sets of the picture; one not set
+/// leaves what's under it ([`Picture`]'s defaults under the level's). Counts
+/// only lit per pixel. Unreal: `FPostProcessSettings`, each with its
+/// `bOverride_` switch.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PictureSettings {
+    /// How much brighter (or darker, below 0) the view is before tone mapping,
+    /// in stops: 1 is twice the light. Unreal: `AutoExposureBias`, "Exposure
+    /// Compensation".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f32>,
+    /// 0 to 1: how much darker the darks get. Unreal: `FilmToe`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toe: Option<f32>,
+    /// 0 to 1: how much of the bright end is pressed together to fit in what's
+    /// brighter than the screen can show. 0 cuts it off there; colours darker
+    /// than 1 - shoulder stay as they are. Unreal: `FilmShoulder`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shoulder: Option<f32>,
+    /// How strong the glow around bright things is; 0 for none. Unreal:
+    /// `BloomIntensity`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bloom: Option<f32>,
+    /// How bright something has to be to glow: 1 is the brightest a screen
+    /// shows. Unreal: `BloomThreshold`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bloom_threshold: Option<f32>,
+}
+
+impl PictureSettings {
+    /// Nothing set (then not saved).
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn get(&self, setting: PictureSetting) -> Option<f32> {
+        match setting {
+            PictureSetting::Exposure => self.exposure,
+            PictureSetting::Toe => self.toe,
+            PictureSetting::Shoulder => self.shoulder,
+            PictureSetting::Bloom => self.bloom,
+            PictureSetting::BloomThreshold => self.bloom_threshold,
+        }
+    }
+
+    pub fn set(&mut self, setting: PictureSetting, value: Option<f32>) {
+        *match setting {
+            PictureSetting::Exposure => &mut self.exposure,
+            PictureSetting::Toe => &mut self.toe,
+            PictureSetting::Shoulder => &mut self.shoulder,
+            PictureSetting::Bloom => &mut self.bloom,
+            PictureSetting::BloomThreshold => &mut self.bloom_threshold,
+        } = value;
+    }
+}
+
+/// What a view's picture is drawn with: every setting, as the level, the
+/// volumes it's in and the camera leave it. Unreal: `FFinalPostProcessSettings`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Picture {
+    pub exposure: f32,
+    pub toe: f32,
+    pub shoulder: f32,
+    pub bloom: f32,
+    pub bloom_threshold: f32,
+}
+
+impl Default for Picture {
+    /// The engine's own look: dark and middling colours exactly as lit, the
+    /// brightest pressed together a little, a faint glow around only the
+    /// brightest things.
+    fn default() -> Self {
+        Self { exposure: 0.0, toe: 0.0, shoulder: 0.2, bloom: 1.0, bloom_threshold: 0.8 }
+    }
+}
+
+impl Picture {
+    pub fn get(&self, setting: PictureSetting) -> f32 {
+        match setting {
+            PictureSetting::Exposure => self.exposure,
+            PictureSetting::Toe => self.toe,
+            PictureSetting::Shoulder => self.shoulder,
+            PictureSetting::Bloom => self.bloom,
+            PictureSetting::BloomThreshold => self.bloom_threshold,
+        }
+    }
+
+    /// Moved `amount` (0 to 1) of the way to what `settings` sets; the rest
+    /// stays. Unreal: `FSceneView::OverridePostProcessSettings`.
+    fn moved_to(mut self, settings: &PictureSettings, amount: f32) -> Self {
+        for setting in PictureSetting::ALL {
+            let Some(to) = settings.get(setting).and_then(|v| setting.clamped(v)) else { continue };
+            let now = match setting {
+                PictureSetting::Exposure => &mut self.exposure,
+                PictureSetting::Toe => &mut self.toe,
+                PictureSetting::Shoulder => &mut self.shoulder,
+                PictureSetting::Bloom => &mut self.bloom,
+                PictureSetting::BloomThreshold => &mut self.bloom_threshold,
+            };
+            *now += (to - *now) * amount;
+        }
+        self
+    }
+}
+
+/// What a view's picture is drawn with: the level's settings, then those of
+/// `volumes` (each with how much the view is in it, 0 to 1), lowest priority
+/// first, then the camera's `own`.
+pub fn final_picture<'a>(
+    level: &PictureSettings,
+    volumes: impl IntoIterator<Item = (&'a PostProcessVolume, f32)>,
+    own: &PictureSettings,
+) -> Picture {
+    let mut volumes: Vec<(&PostProcessVolume, f32)> = volumes.into_iter().filter(|(_, amount)| *amount > 0.0).collect();
+    // Stable: volumes of the same priority keep the order they're given in.
+    volumes.sort_by(|a, b| a.0.priority.total_cmp(&b.0.priority));
+    let mut picture = Picture::default().moved_to(level, 1.0);
+    for (volume, amount) in volumes {
+        picture = picture.moved_to(&volume.picture, amount);
+    }
+    picture.moved_to(own, 1.0)
+}
+
+/// A colour (linear light) after exposure and tone mapping, as `picture.wgsl`
+/// works it out; the two must match.
+pub fn tone_map(colour: Vec3, picture: &Picture) -> Vec3 {
+    let colour = colour.max(Vec3::ZERO) * picture.exposure.exp2();
+    let peak = colour.max_element();
+    if peak <= 0.0 {
+        return Vec3::ZERO;
+    }
+    // The brightest of red, green and blue is moved and the others with it, so
+    // the colour keeps its hue.
+    let after_toe = peak * peak / (peak + TOE_REACH * picture.toe);
+    let mut to = after_toe;
+    let start = 1.0 - picture.shoulder;
+    if to > start {
+        let over = to - start;
+        to = start + picture.shoulder * over / (over + picture.shoulder);
+    }
+    // The further it was pressed down, the whiter: very bright light is white.
+    let whiter = 1.0 - 1.0 / (WHITENING * (after_toe - to) + 1.0);
+    (colour * (to / peak)).lerp(Vec3::splat(to), whiter)
+}
+
+/// How bright (linear) the toe reaches at 1: there a colour gets half its light.
+const TOE_REACH: f32 = 0.1;
+/// How fast light brighter than the screen turns white (PBR Neutral's 0.15).
+const WHITENING: f32 = 0.15;
+
+// ---------------------------------------------------------------------------
+// On a camera
+// ---------------------------------------------------------------------------
+
+/// On a camera: what game code set of its picture (`screen.set_picture_value`),
+/// over the level's and the Effect Volumes'; gone when play stops. Unreal: a
+/// camera's `PostProcessSettings`.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraPicture(pub PictureSettings);
+
+/// On a camera lit per pixel: what its picture is drawn with this frame. Not
+/// there when there's nothing to do after drawing (lit per vertex, both
+/// switched off, a view mode that shows numbers as colours).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct FinalPicture {
+    pub picture: Picture,
+    /// Off: light brighter than the screen is cut off, exposure left out.
+    pub tone_mapping: bool,
+    pub color_levels: f32,
+    pub dither: bool,
+}
+
+/// Bevy's bloom as our settings say, for a picture `lines` pixels high; none
+/// when there's nothing to see of it.
+fn bloom(picture: &Picture, tone_mapping: bool, quality: EffectQuality, lines: u32) -> Option<Bloom> {
+    if !quality.is_on() || picture.bloom <= 0.0 {
+        return None;
+    }
+    // Bloom comes before exposure, and its threshold is what's seen.
+    let exposure = if tone_mapping { picture.exposure } else { 0.0 };
+    Some(Bloom {
+        intensity: picture.bloom * BLOOM_SHARE,
+        prefilter: BloomPrefilter { threshold: picture.bloom_threshold / exposure.exp2(), threshold_softness: 0.5 },
+        composite_mode: BloomCompositeMode::Additive,
+        // Not blurred in a bigger picture than it is (a security camera's).
+        max_mip_dimension: quality.bloom_lines().min(lines).max(16),
+        ..Bloom::NATURAL
+    })
+}
+
+/// Bevy's bloom intensity at our 1.
+const BLOOM_SHARE: f32 = 0.1;
+
+fn same_bloom(a: &Bloom, b: &Bloom) -> bool {
+    a.intensity == b.intensity && a.prefilter.threshold == b.prefilter.threshold && a.max_mip_dimension == b.max_mip_dimension
+}
+
+/// Each 3D camera's [`FinalPicture`] and bloom, from where it is now, and
+/// whether it draws into a picture that keeps bright light.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn update_pictures(
+    mut commands: Commands,
+    method: Option<Res<ActiveLightingMethod>>,
+    draw: Option<Res<DrawMode>>,
+    env: EnvironmentNow,
+    settings: Option<Res<UserSettings>>,
+    mut cameras: Query<
+        (Entity, &mut Camera, &GlobalTransform, Option<&ChildOf>, Option<&FinalPicture>, Option<&Bloom>),
+        (With<Camera3d>, Without<IgnorePostProcessVolumes>),
+    >,
+    own: Query<&CameraPicture>,
+    objects: Query<(&LevelObject, &GlobalTransform, Option<&ListOrder>)>,
+) {
+    let (tone_mapping, quality) = settings.map_or((true, EffectQuality::default()), |s| {
+        let s = s.applied();
+        (s.tone_mapping, s.bloom_quality)
+    });
+    let on = per_pixel(method) && draw.is_none_or(|d| d.shows_bright_light()) && (tone_mapping || quality.is_on());
+    let volumes = if on { volumes_in_order(&objects) } else { Vec::new() };
+    for (entity, mut camera, place, parent, has_picture, has_bloom) in &mut cameras {
+        if !on {
+            // Only what was set here.
+            if has_picture.is_some() {
+                camera.hdr = false;
+                commands.entity(entity).remove::<(FinalPicture, Bloom)>();
+            }
+            continue;
+        }
+        if !camera.is_active {
+            continue;
+        }
+        // Looked at first: a camera written to counts as changed.
+        if !camera.hdr {
+            camera.hdr = true;
+        }
+        let at = place.translation();
+        let inside = volumes.iter().map(|(volume, place)| (*volume, volume.weight_at(place, at)));
+        // A Camera object's is on the object, its lens draws.
+        let own = own.get(entity).or_else(|_| parent.map_or(Err(()), |p| own.get(p.parent()).map_err(drop)));
+        let own = own.map_or_else(|_| default(), |own| own.0);
+        let picture = final_picture(&env.picture, inside, &own);
+        let wanted = FinalPicture { picture, tone_mapping, color_levels: env.color_levels, dither: env.dither };
+        if has_picture != Some(&wanted) {
+            commands.entity(entity).insert(wanted);
+        }
+        let lines = camera.physical_target_size().map_or(quality.bloom_lines(), |size| size.y);
+        match (bloom(&picture, tone_mapping, quality, lines), has_bloom) {
+            (Some(wanted), has) if has.is_none_or(|has| !same_bloom(has, &wanted)) => {
+                commands.entity(entity).insert(wanted);
+            }
+            (None, Some(_)) => {
+                commands.entity(entity).remove::<Bloom>();
+            }
+            _ => {}
+        }
+    }
+}
+
+// --- Game code ---
+
+/// See `ScreenGroup::set_picture_value` (`None` for `reset_picture_value`).
+pub(crate) fn set_picture_value(world: &mut World, camera: Entity, setting: PictureSetting, value: Option<f32>) -> bool {
+    if world.get_entity(camera).is_err() || !can_have_effects(world, camera) {
+        return false;
+    }
+    let value = match value.map(|v| setting.clamped(v)) {
+        Some(None) => return false,
+        Some(value) => value,
+        None => None,
+    };
+    let mut own = world.get::<CameraPicture>(camera).copied().unwrap_or_default();
+    own.0.set(setting, value);
+    if own.0.is_empty() {
+        world.entity_mut(camera).remove::<CameraPicture>();
+    } else {
+        world.entity_mut(camera).insert(own);
+    }
+    true
+}
+
+/// See `ScreenGroup::picture_value`.
+pub(crate) fn picture_value(world: &mut World, camera: Entity, setting: PictureSetting) -> f32 {
+    if world.get_entity(camera).is_err() || !can_have_effects(world, camera) {
+        return 0.0;
+    }
+    let level = world.get_resource::<super::NosEnvironment>().map_or_else(default, |env| env.picture);
+    let own = world.get::<CameraPicture>(camera).copied().unwrap_or_default().0;
+    let at = world.get::<GlobalTransform>(camera).map_or(Vec3::ZERO, |place| place.translation());
+    let mut state = bevy::ecs::system::SystemState::<Query<(&LevelObject, &GlobalTransform, Option<&ListOrder>)>>::new(world);
+    let objects = state.get(world);
+    let volumes = volumes_in_order(&objects);
+    let inside = volumes.iter().map(|(volume, place)| (*volume, volume.weight_at(place, at)));
+    final_picture(&level, inside, &own).get(setting)
+}
+
+/// What game code set of the cameras' pictures goes when play stops.
+fn forget_camera_pictures(mut commands: Commands, cameras: Query<Entity, With<CameraPicture>>) {
+    for camera in &cameras {
+        commands.entity(camera).remove::<CameraPicture>();
+    }
+}
+
+/// Added after [`ScreenEffectPlugin`](super::screen_effect::ScreenEffectPlugin),
+/// whose place in drawing it goes before.
+pub struct PicturePlugin;
+
+impl Plugin for PicturePlugin {
+    fn build(&self, app: &mut App) {
+        load_internal_asset!(app, PICTURE_SHADER, "picture.wgsl", Shader::from_wgsl);
+        app.register_type::<EffectQuality>()
+            .add_systems(PostUpdate, update_pictures.after(TransformSystem::TransformPropagate))
+            .add_systems(OnExit(EngineMode::Playing), forget_camera_pictures.in_set(StopSet::Cleanup));
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+        render_app
+            .add_systems(ExtractSchedule, extract_pictures)
+            .add_systems(Render, prepare_pictures.in_set(RenderSet::PrepareResources))
+            .add_render_graph_node::<ViewNodeRunner<PictureNode>>(Core3d, PictureLabel)
+            // After bloom (before Bevy's tone mapping, which is off), before
+            // the screen effects.
+            .add_render_graph_edges(Core3d, (Node3d::Tonemapping, PictureLabel, ScreenEffectLabel));
+    }
+
+    fn finish(&self, app: &mut App) {
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.init_resource::<PicturePipeline>();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/// `Picture` in `picture.wgsl`, as its numbers.
+fn shader_numbers(shown: &FinalPicture) -> [f32; 8] {
+    let switch = |on: bool| if on { 1.0 } else { 0.0 };
+    let Picture { exposure, toe, shoulder, .. } = shown.picture;
+    [exposure.exp2(), toe, shoulder, switch(shown.tone_mapping), shown.color_levels, switch(shown.dither), 0.0, 0.0]
+}
+
+#[derive(Component)]
+struct ExtractedPicture([f32; 8]);
+
+#[derive(Component)]
+struct PreparedPicture(Buffer);
+
+fn extract_pictures(mut commands: Commands, cameras: Extract<Query<(RenderEntity, Option<&FinalPicture>), With<Camera3d>>>) {
+    for (view, shown) in &cameras {
+        let Ok(mut view) = commands.get_entity(view) else { continue };
+        match shown {
+            Some(shown) => drop(view.insert(ExtractedPicture(shader_numbers(shown)))),
+            None => drop(view.remove::<(ExtractedPicture, PreparedPicture)>()),
+        }
+    }
+}
+
+fn prepare_pictures(
+    mut commands: Commands,
+    views: Query<(Entity, &ExtractedPicture)>,
+    pipeline: Res<PicturePipeline>,
+    mut cache: ResMut<PipelineCache>,
+    device: Res<RenderDevice>,
+) {
+    for (view, picture) in &views {
+        // Waited for, as Bevy's last pass is: without it the picture would be
+        // seen with its bright light cut off for a moment.
+        cache.block_on_render_pipeline(pipeline.pipeline);
+        let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("picture_settings"),
+            contents: &picture.0.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>(),
+            usage: BufferUsages::UNIFORM,
+        });
+        commands.entity(view).insert(PreparedPicture(buffer));
+    }
+}
+
+#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+struct PictureLabel;
+
+#[derive(Default)]
+struct PictureNode;
+
+impl ViewNode for PictureNode {
+    type ViewQuery = (&'static ViewTarget, &'static PreparedPicture);
+
+    fn run(
+        &self,
+        _graph: &mut RenderGraphContext,
+        render_context: &mut RenderContext,
+        (target, prepared): QueryItem<Self::ViewQuery>,
+        world: &World,
+    ) -> Result<(), NodeRunError> {
+        let pipeline = world.resource::<PicturePipeline>();
+        let Some(draw) = world.resource::<PipelineCache>().get_render_pipeline(pipeline.pipeline) else { return Ok(()) };
+        if !target.is_hdr() {
+            return Ok(());
+        }
+        let post = target.post_process_write();
+        let bind_group = render_context.render_device().create_bind_group(
+            "picture_bind_group",
+            &pipeline.layout,
+            &BindGroupEntries::sequential((post.source, prepared.0.as_entire_binding())),
+        );
+        let mut pass = render_context.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("picture_pass"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: post.destination,
+                resolve_target: None,
+                ops: Operations::default(),
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.set_render_pipeline(draw);
+        pass.draw(0..3, 0..1);
+        Ok(())
+    }
+}
+
+#[derive(Resource)]
+struct PicturePipeline {
+    layout: BindGroupLayout,
+    pipeline: CachedRenderPipelineId,
+}
+
+impl FromWorld for PicturePipeline {
+    fn from_world(world: &mut World) -> Self {
+        let layout = world.resource::<RenderDevice>().create_bind_group_layout(
+            "picture_bind_group_layout",
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (texture_2d(TextureSampleType::Float { filterable: false }), uniform_buffer_sized(false, None)),
+            ),
+        );
+        let pipeline = world.resource::<PipelineCache>().queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("picture_pipeline".into()),
+            layout: vec![layout.clone()],
+            vertex: fullscreen_shader_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: PICTURE_SHADER,
+                shader_defs: vec![],
+                entry_point: "fragment".into(),
+                targets: vec![Some(ColorTargetState {
+                    format: ViewTarget::TEXTURE_FORMAT_HDR,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+            }),
+            primitive: PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: MultisampleState::default(),
+            push_constant_ranges: vec![],
+            zero_initialize_workgroup_memory: false,
+        });
+        Self { layout, pipeline }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        level::{spawn_object, LevelObjectData, ObjectKind},
+        project::ProjectSettings,
+        render::{lighting::LightingMethod, NosEnvironment},
+        testing::test_app,
+    };
+
+    #[test]
+    fn dark_and_middling_colours_stay_as_lit_and_bright_ones_fit_in() {
+        let look = Picture::default();
+        let dark = Vec3::new(0.02, 0.01, 0.005);
+        assert!((tone_map(dark, &look) - dark).length() < 1e-6, "the darks as they are");
+        let middling = Vec3::new(0.55, 0.3, 0.2);
+        assert!((tone_map(middling, &look) - middling).length() < 1e-6);
+
+        // Brighter: in order, never past the screen's brightest, hue kept.
+        let warm = Vec3::new(1.0, 0.6, 0.3);
+        let shown: Vec<Vec3> = [0.8, 1.0, 2.0, 8.0, 64.0].map(|light| tone_map(warm * light, &look)).to_vec();
+        for (less, more) in shown.iter().zip(&shown[1..]) {
+            assert!(less.x < more.x && more.x <= 1.0, "{shown:?}");
+            assert!(more.x >= more.y && more.y >= more.z, "still warm: {more}");
+        }
+        assert!(shown[4].z > 0.8, "the very brightest is nearly white: {}", shown[4]);
+
+        // No shoulder: cut off at the screen's brightest, nothing below it changed.
+        let cut = Picture { shoulder: 0.0, ..look };
+        assert!((tone_map(Vec3::splat(0.99), &cut) - Vec3::splat(0.99)).length() < 1e-6);
+        assert_eq!(tone_map(Vec3::splat(3.0), &cut), Vec3::ONE);
+        assert_eq!(tone_map(Vec3::splat(1.0), &cut), Vec3::ONE);
+
+        // The toe darkens the darks far more than the rest; exposure is in stops.
+        let toe = Picture { toe: 1.0, ..look };
+        assert!(tone_map(dark, &toe).x < dark.x * 0.2);
+        assert!(tone_map(middling, &toe).x > middling.x * 0.8);
+        let brighter = Picture { exposure: 1.0, ..look };
+        assert!((tone_map(dark, &brighter) - dark * 2.0).length() < 1e-6);
+        assert_eq!(tone_map(Vec3::ZERO, &toe), Vec3::ZERO);
+        assert_eq!(tone_map(Vec3::splat(-1.0), &look), Vec3::ZERO, "no light below none");
+    }
+
+    /// The shader's numbers are this file's.
+    #[test]
+    fn the_shader_tone_maps_the_same() {
+        let shader = include_str!("picture.wgsl");
+        assert!(shader.contains(&format!("const TOE_REACH: f32 = {TOE_REACH};")));
+        assert!(shader.contains(&format!("const WHITENING: f32 = {WHITENING};")));
+        let fields: Vec<&str> = shader.split("struct Picture {").nth(1).unwrap().split('}').next().unwrap()
+            .lines().filter_map(|l| l.trim().strip_suffix(": f32,")).collect();
+        assert_eq!(fields, ["exposure", "toe", "shoulder", "tone_mapping", "color_levels", "dither", "unused_a", "unused_b"]);
+        let picture = Picture { exposure: 2.0, toe: 0.1, shoulder: 0.3, ..default() };
+        let shown = FinalPicture { picture, tone_mapping: true, color_levels: 31.0, dither: false };
+        assert_eq!(shader_numbers(&shown), [4.0, 0.1, 0.3, 1.0, 31.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_level_the_volumes_and_the_camera_blend() {
+        let level = PictureSettings { bloom: Some(1.0), exposure: Some(-1.0), ..default() };
+        let none = PictureSettings::default();
+        assert_eq!(final_picture(&none, [], &none), Picture::default());
+        assert_eq!(final_picture(&level, [], &none), Picture { bloom: 1.0, exposure: -1.0, ..default() });
+
+        let volume = |priority: f32, picture: PictureSettings| PostProcessVolume { priority, picture, ..default() };
+        let bright = volume(2.0, PictureSettings { exposure: Some(1.0), ..default() });
+        let glowing = volume(0.0, PictureSettings { bloom: Some(3.0), exposure: Some(3.0), ..default() });
+        // Half way in the one, wholly in the other, given in the wrong order.
+        let inside = [(&bright, 0.5), (&glowing, 1.0), (&bright, 0.0)];
+        let shown = final_picture(&level, inside, &none);
+        assert_eq!((shown.bloom, shown.exposure), (3.0, 2.0), "lowest priority first, what's not set left");
+        assert_eq!(shown.shoulder, Picture::default().shoulder, "nobody's: the engine's");
+        let own = PictureSettings { exposure: Some(-2.0), ..default() };
+        assert_eq!(final_picture(&level, inside, &own).exposure, -2.0, "the camera's own last");
+
+        // Out of range, or nonsense written by hand.
+        let wild = PictureSettings { shoulder: Some(7.0), bloom: Some(f32::NAN), toe: Some(-1.0), ..default() };
+        let shown = final_picture(&wild, [], &none);
+        assert_eq!((shown.shoulder, shown.bloom, shown.toe), (1.0, Picture::default().bloom, 0.0));
+    }
+
+    fn app(method: LightingMethod) -> App {
+        let mut app = test_app(60.0);
+        app.insert_resource(ActiveLightingMethod(method));
+        app.add_systems(PostUpdate, update_pictures.after(TransformSystem::TransformPropagate));
+        app.add_systems(OnExit(EngineMode::Playing), forget_camera_pictures.in_set(StopSet::Cleanup));
+        app
+    }
+
+    fn player_settings(app: &mut App, change: impl FnOnce(&mut crate::settings::ScreenSettings)) {
+        let mut settings = UserSettings::for_editor(&ProjectSettings::default());
+        settings.choose(change);
+        settings.apply();
+        app.insert_resource(settings);
+    }
+
+    #[test]
+    fn per_vertex_nothing_runs() {
+        let mut app = app(LightingMethod::PerVertex);
+        app.world_mut().resource_mut::<NosEnvironment>().picture.bloom = Some(4.0);
+        let view = app.world_mut().spawn(Camera3d::default()).id();
+        app.update();
+        assert!(!app.world().get::<Camera>(view).unwrap().hdr);
+        assert!(app.world().get::<FinalPicture>(view).is_none() && app.world().get::<Bloom>(view).is_none());
+    }
+
+    #[test]
+    fn per_pixel_cameras_get_their_picture_where_they_are() {
+        let mut app = app(LightingMethod::PerPixel);
+        let volume = PostProcessVolume { size: [4.0; 3], picture: PictureSettings { bloom: Some(0.0), exposure: Some(1.0), ..default() }, ..default() };
+        let place = Transform::from_xyz(0.0, 0.0, -20.0);
+        spawn_object(app.world_mut(), &LevelObjectData::new("Dark Room", place, ObjectKind::PostProcessVolume(volume)));
+        let view = app.world_mut().spawn(Camera3d::default()).id();
+        let preview = app.world_mut().spawn((Camera3d::default(), IgnorePostProcessVolumes)).id();
+        app.update();
+        assert!(app.world().get::<Camera>(view).unwrap().hdr);
+        assert_eq!(app.world().get::<FinalPicture>(view).unwrap().picture, Picture::default());
+        assert_eq!(app.world().get::<Bloom>(view).unwrap().max_mip_dimension, 512);
+        assert!(!app.world().get::<Camera>(preview).unwrap().hdr, "a thumbnail is drawn as before");
+        // Nothing changed: nothing written again.
+        let tick = app.world().entity(view).get_ref::<Camera>().unwrap().last_changed();
+        app.update();
+        assert_eq!(app.world().entity(view).get_ref::<Camera>().unwrap().last_changed(), tick);
+
+        app.world_mut().get_mut::<Transform>(view).unwrap().translation.z = -20.0;
+        app.update();
+        let shown = *app.world().get::<FinalPicture>(view).unwrap();
+        assert_eq!((shown.picture.exposure, shown.picture.bloom), (1.0, 0.0), "in the volume");
+        assert!(app.world().get::<Bloom>(view).is_none(), "no bloom: none drawn");
+
+        // The player's choices.
+        player_settings(&mut app, |s| s.bloom_quality = EffectQuality::Off);
+        app.update();
+        assert!(app.world().get::<Camera>(view).unwrap().hdr && app.world().get::<FinalPicture>(view).unwrap().tone_mapping);
+        player_settings(&mut app, |s| s.tone_mapping = false);
+        app.update();
+        assert!(!app.world().get::<FinalPicture>(view).unwrap().tone_mapping);
+        player_settings(&mut app, |s| (s.tone_mapping, s.bloom_quality) = (false, EffectQuality::Off));
+        app.update();
+        assert!(!app.world().get::<Camera>(view).unwrap().hdr, "both off: drawn as before there were any");
+        assert!(app.world().get::<FinalPicture>(view).is_none());
+
+        // View modes that show numbers as colours show them as they are.
+        player_settings(&mut app, |_| {});
+        app.insert_resource(DrawMode::LightComplexity);
+        app.update();
+        assert!(!app.world().get::<Camera>(view).unwrap().hdr);
+        app.insert_resource(DrawMode::Lit);
+        app.update();
+        assert!(app.world().get::<Camera>(view).unwrap().hdr);
+
+        // Back to per vertex: nothing left.
+        app.insert_resource(ActiveLightingMethod(LightingMethod::PerVertex));
+        app.update();
+        assert!(!app.world().get::<Camera>(view).unwrap().hdr && app.world().get::<FinalPicture>(view).is_none());
+    }
+
+    #[test]
+    fn a_placed_cameras_lens_gets_what_code_set_on_the_camera_until_play_stops() {
+        let mut app = app(LightingMethod::PerPixel);
+        let data = LevelObjectData::new("Hall Camera", Transform::IDENTITY, ObjectKind::Camera(default()));
+        let camera = spawn_object(app.world_mut(), &data);
+        let lens = app.world_mut().spawn((Camera3d::default(), ChildOf(camera))).id();
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        app.update();
+        assert!(set_picture_value(app.world_mut(), camera, PictureSetting::Exposure, Some(-2.0)));
+        app.update();
+        let exposure = |app: &App| app.world().get::<FinalPicture>(lens).unwrap().picture.exposure;
+        assert_eq!(exposure(&app), -2.0);
+        assert_eq!(picture_value(app.world_mut(), camera, PictureSetting::Exposure), -2.0);
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
+        app.update();
+        app.update();
+        assert!(app.world().get::<CameraPicture>(camera).is_none());
+        assert_eq!(exposure(&app), 0.0);
+    }
+
+    #[test]
+    fn blooms_threshold_is_what_is_seen_and_its_picture_no_bigger_than_the_cameras() {
+        let picture = Picture { exposure: 1.0, bloom_threshold: 1.0, ..default() };
+        let set = bloom(&picture, true, EffectQuality::High, 1080).unwrap();
+        assert_eq!((set.prefilter.threshold, set.max_mip_dimension), (0.5, 1024), "twice as bright: half the light glows");
+        let set = bloom(&picture, false, EffectQuality::High, 144).unwrap();
+        assert_eq!((set.prefilter.threshold, set.max_mip_dimension), (1.0, 144), "no exposure without tone mapping");
+        assert!(bloom(&picture, true, EffectQuality::Off, 1080).is_none());
+        assert!(bloom(&Picture { bloom: 0.0, ..picture }, true, EffectQuality::High, 1080).is_none());
+        for (index, quality) in EffectQuality::ALL.into_iter().enumerate() {
+            assert_eq!(quality.index() as usize, index);
+            assert_eq!(EffectQuality::from_index(index as u32), Some(quality));
+        }
+        for (index, setting) in PictureSetting::ALL.into_iter().enumerate() {
+            assert_eq!(setting as usize, index, "C++'s number");
+        }
+    }
+}

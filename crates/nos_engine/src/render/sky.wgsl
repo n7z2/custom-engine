@@ -179,6 +179,7 @@ fn fragment(in: SkyVertex) -> @location(0) vec4<f32> {
 
     color = mix(color, sky.haze.rgb, sky.haze.a * (1.0 - smoothstep(0.0, 0.3, abs(dir.y))));
 
+#ifndef HIGH_RANGE
     if sky.screen.x > 0.0 {
         var threshold = 0.5;
         if sky.screen.y > 0.5 {
@@ -188,5 +189,6 @@ fn fragment(in: SkyVertex) -> @location(0) vec4<f32> {
         srgb = floor(srgb * sky.screen.x + threshold) / sky.screen.x;
         color = pow(clamp(srgb, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(2.2));
     }
+#endif
     return vec4<f32>(color, 1.0);
 }

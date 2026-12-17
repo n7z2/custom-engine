@@ -5,6 +5,55 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 113, Tone mapping and bloom (item 29 part 1 of 4)
+
+**Done** (item 29 split into 4 parts, [Rendering](roadmap/RENDERING.md) 7)
+- Per pixel only, on by default as Unreal's: bloom (Bevy's), then our own pass
+  (`render/picture.rs`, `picture.wgsl`): exposure, a tone curve that leaves dark
+  and middling colours as lit, colour levels and dither; then the screen effects.
+- Level Settings and an Effect Volume's new Picture section: Exposure, Toe,
+  Shoulder, Bloom, Bloom threshold, saved only when set. Project Settings >
+  Rendering: Tone Mapping, Bloom Quality.
+- Game code (Rust, C, C++; C API 40): `screen.set_picture_value` /
+  `reset_picture_value` / `picture_value`, `settings.set_tone_mapping_enabled` /
+  `tone_mapping_enabled`, `settings.set_bloom_quality` / `bloom_quality`.
+- The Apartment's `ScreenOptions` can list TONE MAPPING and BLOOM
+  (`per_pixel_options`, off in the level, which is lit per vertex).
+- **Existing levels lit per pixel look different**: softer highlights, whiter
+  where very bright, a faint glow around the brightest; the darks stay.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor
+  276 + 2 (own_look) + 6 (own_names), nos_engine 286, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 72, all
+  passing.
+
+**Checked by eye** (hidden editor runs, `screenshots/s113*`). `base*` are from a
+separate build of the last commit (735efdd, its own target folder and assets),
+`new*` from this code with the final defaults (shoulder 0.2, bloom 1, threshold
+0.8), three of each, the level always named:
+- per vertex, old against new: the neon view, SunTest and MapsTest the same to
+  the pixel; bedroom 0 to 5 pixels, as two new runs among themselves; living
+  room, kitchen, outside, CCTV and storage differ about as much as two old runs
+  do (rain, TV, flicker). The game's own opening too (289 pixels beyond what
+  two old runs differ by, at most 19 of 255; 284 of them in the kitchen TV's
+  moving grain)
+- per pixel with both off (`off-*`), and Unlit and Light Count: the same as the
+  old build to the pixel
+- per pixel: seven places in the Apartment, SunTest, MapsTest, a spot light close
+  to a wall (softer, still flat near its middle: very bright surfaces, MapsTest's lit
+  wall too, lose some of their texture's detail); each Bloom Quality (Low to High
+  differ little); tone mapping alone and bloom alone; Lighting Only, Lit
+  Wireframe; Render Scale 25; the CCTV picture; an Effect Volume at 2 stops with
+  strong bloom; the options menu in play (its colours not tone mapped)
+- Project Settings, Level Settings, the Effect Volume's Properties
+
+**Unverified**: clicking and dragging the new rows and the menu's two controls by
+hand (tests press the menu's); the flashlight itself per pixel; walking into an
+Effect Volume; frame times with the effects (part 4). Known: the editor's lines
+are part of the picture, so a strong exposure or bloom changes them too (EDITOR.md,
+Later).
+**Next**: item 29 part 2, ambient occlusion.
+
 ## 2026-12-16: Screenshot runs stay out of the way (asked for by the user)
 
 **Done**: `--unattended`, on by itself with `--screenshot` / `--ui-screenshot`:

@@ -10,8 +10,9 @@
 //! `docs/manual/ActorContext.md`, "settings".
 //!
 //! A standalone game ([`crate::render::NosPresentPlugin`]) puts all of it on its
-//! window; in the editor's Play only the render scale is used (the editor's own
-//! window keeps its size, as Unreal's Play in viewport does).
+//! window; in the editor's Play only the render scale, tone mapping and bloom
+//! are used (the editor's own window keeps its size, as Unreal's Play in viewport
+//! does).
 
 use std::{
     path::{Path, PathBuf},
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     actor::StopSet,
     project::{clamp_render_scale, ProjectSettings},
+    render::picture::EffectQuality,
     EngineMode,
 };
 
@@ -85,6 +87,12 @@ pub struct ScreenSettings {
     pub vsync: bool,
     /// The 3D picture's size as a share of the screen's, 0.1 to 1.
     pub render_scale: f32,
+    /// Lit per pixel: light brighter than the screen fitted in, or cut off.
+    /// Unreal: the Tonemapper show flag.
+    pub tone_mapping: bool,
+    /// Lit per pixel: how the glow around bright things is drawn, off too.
+    /// Unreal: `r.BloomQuality`, in its Post Processing quality.
+    pub bloom_quality: EffectQuality,
 }
 
 impl Default for ScreenSettings {
@@ -95,6 +103,8 @@ impl Default for ScreenSettings {
             frame_rate_limit: 0.0,
             vsync: true,
             render_scale: 1.0,
+            tone_mapping: true,
+            bloom_quality: EffectQuality::Medium,
         }
     }
 }
@@ -123,6 +133,8 @@ impl ScreenSettings {
             frame_rate_limit: screen.frame_rate_limit,
             vsync: screen.vsync,
             render_scale: project.rendering.render_scale,
+            tone_mapping: project.rendering.tone_mapping,
+            bloom_quality: project.rendering.bloom_quality,
         }
         .clamped()
     }
@@ -151,6 +163,10 @@ struct PlayerFile {
     vsync: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     render_scale: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tone_mapping: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bloom_quality: Option<EffectQuality>,
 }
 
 impl PlayerFile {
@@ -161,6 +177,8 @@ impl PlayerFile {
             frame_rate_limit: Some(s.frame_rate_limit),
             vsync: Some(s.vsync),
             render_scale: Some(s.render_scale),
+            tone_mapping: Some(s.tone_mapping),
+            bloom_quality: Some(s.bloom_quality),
         }
     }
 
@@ -171,6 +189,8 @@ impl PlayerFile {
             frame_rate_limit: self.frame_rate_limit.unwrap_or(defaults.frame_rate_limit),
             vsync: self.vsync.unwrap_or(defaults.vsync),
             render_scale: self.render_scale.unwrap_or(defaults.render_scale),
+            tone_mapping: self.tone_mapping.unwrap_or(defaults.tone_mapping),
+            bloom_quality: self.bloom_quality.unwrap_or(defaults.bloom_quality),
         }
         .clamped()
     }
@@ -617,6 +637,8 @@ mod tests {
                 frame_rate_limit: 60.0,
                 vsync: false,
                 render_scale: 0.5,
+                tone_mapping: true,
+                bloom_quality: EffectQuality::Medium,
             }
         );
         let settings = UserSettings::new(defaults.clone(), Some(temp_file("none")));

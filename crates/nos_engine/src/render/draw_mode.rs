@@ -109,6 +109,13 @@ impl DrawMode {
         matches!(self, DrawMode::Lit | DrawMode::LitWireframe)
     }
 
+    /// Light brighter than the screen can show goes through bloom and tone
+    /// mapping (lit per pixel, [`super::picture`]). The others show colours to
+    /// read, as they are.
+    pub fn shows_bright_light(self) -> bool {
+        matches!(self, DrawMode::Lit | DrawMode::LitWireframe | DrawMode::LightingOnly)
+    }
+
     /// The sky is drawn, and the fog's colour behind everything.
     pub fn shows_air(self) -> bool {
         matches!(self, DrawMode::Lit | DrawMode::LitWireframe | DrawMode::Unlit)

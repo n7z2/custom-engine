@@ -1469,3 +1469,16 @@ a game needs them:
 - [ ] Sky > Time of day: shown and typed as a clock (18:30), and the sun moved
       in the viewport with Ctrl+L and the mouse, as Unreal's (left out of
       roadmap item 28 part 3b)
+- [ ] Show: Bloom and Tone mapping switches in the viewport (Unreal's show
+      flags; Project Settings' two rows do it meanwhile; left out of roadmap
+      item 29 part 1)
+- [ ] Placed Cameras: picture settings of their own in Properties, as the
+      Effect Volume's (Unreal's camera Post Process; game code can already set
+      them; left out of roadmap item 29 part 1)
+- [ ] Picture settings: colour grading (contrast, saturation, tint) and bloom's
+      size and tint (left out of roadmap item 29 part 1)
+- [ ] Effect Volume > Picture: an unticked row showing the value it has there,
+      greyed out (left out of roadmap item 29 part 1)
+- [ ] The editor's lines (boxes, grid, light shapes) drawn after the picture's
+      exposure, bloom and screen effects, as Unreal's (left out of roadmap item
+      29 part 1)

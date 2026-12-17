@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 39
+#define NOS_API_VERSION 40
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -154,6 +154,10 @@ enum { NOS_MOVE_ARRIVED = 0, NOS_MOVE_BLOCKED = 1, NOS_MOVE_STOPPED = 2 };
 /* How the game's window covers the screen, for settings_set_window_mode
    (Unreal: EWindowMode Windowed, WindowedFullscreen, Fullscreen). */
 enum { NOS_WINDOWED = 0, NOS_BORDERLESS = 1, NOS_FULLSCREEN = 2 };
+
+/* How good an effect is drawn, for settings_set_bloom_quality (Unreal: a
+   scalability group's quality). */
+enum { NOS_QUALITY_OFF = 0, NOS_QUALITY_LOW = 1, NOS_QUALITY_MEDIUM = 2, NOS_QUALITY_HIGH = 3 };
 
 /* What widgets_add makes (Unreal: UCanvasPanel, UHorizontalBox, UVerticalBox,
    UOverlay, UUniformGridPanel, UScrollBox, UTextBlock, UImage, UBorder,
@@ -612,6 +616,16 @@ struct NosApi {
        shows them (sRGB). */
     bool (*screen_set_effect_vector)(void*, NosEntity camera, const char* shader, const char* name, NosVec4 value);
     NosVec4 (*screen_effect_vector)(void*, NosEntity camera, const char* shader, const char* name);
+    /* How a camera's picture is made of its light, over the level's and the
+       Effect Volumes' until reset or play stops (counts lit per pixel):
+       0 exposure (stops, -8 to 8), 1 toe and 2 shoulder of the tone curve
+       (0 to 1), 3 bloom (0 to 4), 4 the brightness bloom starts from (0 to 8).
+       False for an unknown setting, not a camera, or not a number. Unreal: a
+       camera's PostProcessSettings. */
+    bool (*screen_set_picture_value)(void*, NosEntity camera, uint32_t setting, float value);
+    bool (*screen_reset_picture_value)(void*, NosEntity camera, uint32_t setting);
+    /* As the camera's picture has it where it is now; 0 if not a camera. */
+    float (*screen_picture_value)(void*, NosEntity camera, uint32_t setting);
 
     /* 0 info, 1 warning, 2 error; with the actor's name. */
     void (*log_write)(void*, uint32_t level, const char* message);
@@ -715,6 +729,14 @@ struct NosApi {
        SetResolutionScaleNormalized. */
     void (*settings_set_render_scale)(void*, float scale);
     float (*settings_render_scale)(void*);
+    /* Lit per pixel: light brighter than the screen fitted in, or cut off.
+       Unreal: the Tonemapper show flag. */
+    void (*settings_set_tone_mapping_enabled)(void*, bool on);
+    bool (*settings_tone_mapping_enabled)(void*);
+    /* Lit per pixel: the glow around bright things, NOS_QUALITY_OFF to
+       NOS_QUALITY_HIGH; another is left alone. Unreal: SetPostProcessingQuality. */
+    void (*settings_set_bloom_quality)(void*, uint32_t quality);
+    uint32_t (*settings_bloom_quality)(void*);
     /* Uses what's chosen and saves it. Unreal: ApplySettings. */
     void (*settings_apply)(void*);
     /* Saves what's chosen without using it; false if it couldn't be written.
