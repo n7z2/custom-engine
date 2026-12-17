@@ -326,10 +326,9 @@ impl Default for Picture {
         Self {
             exposure: 0.0,
             toe: 0.0,
-            // Of 0.2, 0.3, 0.4 and 0.5 compared, the most detail left in walls
-            // right beside a lamp (0.2 pressed them to nearly one colour)
-            // before white itself gets grey (0.5 shows it at 0.88).
-            shoulder: 0.4,
+            // The user's choice over 0.4: brighter highlights, at the price of
+            // detail in walls right beside a lamp, nearly one colour.
+            shoulder: 0.2,
             bloom: 1.0,
             bloom_threshold: 0.8,
             ambient_occlusion: 1.0,
@@ -809,6 +808,8 @@ mod tests {
         assert!((tone_map(dark, &look) - dark).length() < 1e-6, "the darks as they are");
         let middling = Vec3::new(0.55, 0.3, 0.2);
         assert!((tone_map(middling, &look) - middling).length() < 1e-6);
+        let bright = Vec3::new(0.79, 0.3, 0.2);
+        assert!((tone_map(bright, &look) - bright).length() < 1e-6, "only the brightest fifth is pressed together");
 
         // Brighter: in order, never past the screen's brightest, hue kept.
         let warm = Vec3::new(1.0, 0.6, 0.3);
