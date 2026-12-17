@@ -107,7 +107,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_systems(Startup, (setup_editor, (viewport::setup_grid, gizmo::setup_light_shapes).chain(), viewport::load_settings))
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
         .add_systems(Update, (toast::report_work, status_bar::update_window_title, colour_picker::save_colours, details_view::save_options))
-        .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings, viewport::fit_picture, layout::save_layout))
+        .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings.before(nos_engine::render::lighting::ChooseLightingMethod), viewport::fit_picture, layout::save_layout))
         .add_systems(Update, (preferences::save_preferences, preferences::apply_interface))
         // Project Settings' Screen rows and Render Scale used at once.
         .add_systems(Update, project_rendering::follow_project_screen.before(viewport::fit_picture).run_if(in_state(EngineMode::Editing)))

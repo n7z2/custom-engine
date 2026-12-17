@@ -30,6 +30,8 @@
 // * With NOS_LAYERS (`texture_layers.rs`) up to three textures are blended over
 //   the surface's own where they're painted: in the mesh's painted colours, worked
 //   out per vertex, or with NOS_LAYER_MASK in an image.
+// * With VISIBILITY_RANGE_DITHER (Bevy's, for what's hidden with distance:
+//   `copies.rs`) it fades out pixel by pixel, in the pattern colours dither in.
 
 #import bevy_pbr::{
     mesh_functions,
@@ -186,6 +188,10 @@ struct NosVertexOutput {
 #ifndef NOS_LAYER_MASK
     @location(9) painted: vec3<f32>,
 #endif
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    // 1 to 16: how far gone it is with distance.
+    @location(10) @interpolate(flat) gone: i32,
 #endif
 };
 
@@ -354,6 +360,9 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
         light = vec3<f32>(0.0); // lights don't reach it
     }
     out.light = vec4<f32>(light, vcol.a);
+#ifdef VISIBILITY_RANGE_DITHER
+    out.gone = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world_from_local[3]);
+#endif
     out.world_position = world_position.xyz;
     out.normal = n;
 #ifdef PER_PIXEL
@@ -387,6 +396,7 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
 const MOST_LIGHT: f32 = 64.0;
 #endif
 
+// Also in `nos_cutout_shadow.wgsl`, which must leave out the same pixels.
 fn bayer4(p: vec2<f32>) -> f32 {
     let x = u32(p.x) % 4u;
     let y = u32(p.y) % 4u;
@@ -733,6 +743,11 @@ fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
     if mode == DRAW_WIREFRAME || (mode == DRAW_COLLISION && in.light.a < 0.5) {
         discard; // only the edges, drawn after; nothing that isn't solid
     }
+#ifdef VISIBILITY_RANGE_DITHER
+    if f32(in.gone) > bayer4(in.clip_position.xy) * 16.0 {
+        discard;
+    }
+#endif
     var tex = textureSample(base_texture, base_sampler, in.uv);
 #ifdef NOS_LAYERS
     tex = vec4<f32>(with_layers(tex.rgb, layer_shares(in), in.mesh_uv), tex.a);

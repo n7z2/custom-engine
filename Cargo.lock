@@ -4097,6 +4097,7 @@ dependencies = [
  "nos_derive",
  "ron",
  "serde",
+ "serde_json",
  "uuid",
 ]
 

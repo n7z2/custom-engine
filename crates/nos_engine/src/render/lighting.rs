@@ -201,6 +201,11 @@ pub fn per_vertex(method: Option<Res<ActiveLightingMethod>>) -> bool {
     !per_pixel(method)
 }
 
+/// When the picture's lighting method is chosen each frame ([`ActiveLightingMethod`]):
+/// set [`LightingMethodOverride`] before it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ChooseLightingMethod;
+
 pub struct LightingMethodPlugin;
 
 impl Plugin for LightingMethodPlugin {
@@ -214,7 +219,7 @@ impl Plugin for LightingMethodPlugin {
             .add_systems(
                 Update,
                 (
-                    choose_lighting_method,
+                    choose_lighting_method.in_set(ChooseLightingMethod),
                     (light_per_pixel, light_tubes_per_pixel, follow_shadow_quality, cast_shadows_as_told)
                         .run_if(per_pixel),
                     end_per_pixel_lights.run_if(per_vertex),
@@ -760,7 +765,7 @@ pub fn see_through(material: &NosMaterial) -> bool {
 /// would draw them solid into the shadow maps) or their object says not
 /// ([`CastsNoShadow`]).
 #[allow(clippy::type_complexity)]
-fn cast_shadows_as_told(
+pub(crate) fn cast_shadows_as_told(
     mut commands: Commands,
     materials: Option<Res<Assets<NosMaterial>>>,
     meshes: Query<(Entity, Option<&MeshMaterial3d<NosMaterial>>, Has<NotShadowCaster>, Has<ShadowLeftOut>), With<Mesh3d>>,

@@ -905,6 +905,7 @@ fn all_sections(panel: &mut Panel, object: &mut LevelObjectData, entity: Entity,
     panel.model(object, commands);
     panel.material(object, commands);
     panel.texture_layers(object, world.get::<TextureLayersProblem>(entity), commands);
+    panel.copies(object, world.get::<ModelCopies>(entity));
     panel.light(object);
     panel.sound(object, entity, commands);
     panel.sound_zone(object);
@@ -1079,7 +1080,8 @@ impl Panel<'_, '_> {
             grid(ui, "model", |ui| {
                 let mut chosen = Some(path.clone());
                 // No default: a model always has a file.
-                let hint = "The .glb file it shows";
+                let hint = "The .glb file it shows. Something missing that Geometry Nodes put there in Blender? Export it with \
+                    Data > Scene Graph > Geometry Nodes Instances on";
                 field_row(ui, "Model", hint, |ui| drop(ui.label("Model").on_hover_text(hint)), &mut chosen, None, |ui, v| {
                     files.picker(ui, "model", v, ContentKind::Model, "None", commands);
                 });
@@ -1177,6 +1179,65 @@ impl Panel<'_, '_> {
                 ui.add(egui::Label::new(egui::RichText::new(text).color(theme::STOP)).wrap());
             }
         });
+    }
+
+    /// Meshes a model has many copies of, scattered in Blender: a section for each
+    /// (Unreal: the settings of a foliage type, or of an instanced static mesh).
+    /// Only an edit writes to the object: what's set stays as it is when looked at.
+    fn copies(&mut self, object: &mut LevelObjectData, found: Option<&ModelCopies>) {
+        for kind in found.into_iter().flat_map(|found| &found.0) {
+            let mut choices = CopyChoices(object.copies.clone());
+            let mut set = choices.of(&kind.mesh);
+            let before = set.clone();
+            let normal = CopySettings { mesh: kind.mesh.clone(), ..default() };
+            let title = format!("Copies of {}", kind.mesh);
+            self.section(&title, "copies scatter grass plants trees foliage instances cull distance hide far solid collision shadow", |ui, _| {
+                note(ui, &format!("{} in the model.", kind.count));
+                grid(ui, &title, |ui| {
+                    let hint = "Fast, for grass, plants and trees: each gets one colour of baked light. Off: each is a part of its \
+                        own, with baked light at every corner, and solid: for a row of pillars. Shown after Build > Bake Lighting";
+                    field(ui, "Draw together", hint, &mut set.together, &normal.together, |ui, v| drop(ui.checkbox(v, "")));
+                    if !set.together {
+                        return;
+                    }
+                    let mut hides = set.hide.is_some();
+                    let hint = "They thin out further from the camera, until none are left. Faster, and calmer to look at";
+                    field(ui, "Thin out far away", hint, &mut hides, &false, |ui, v| drop(ui.checkbox(v, "")));
+                    if hides != set.hide.is_some() {
+                        set.hide = hides.then(HideDistance::default);
+                    }
+                    if let Some(hide) = &mut set.hide {
+                        let was = *hide;
+                        let normal = HideDistance::default();
+                        field(ui, "All shown to", "All of them are there up to this far from the camera", &mut hide.from, &normal.from, |ui, v| {
+                            ui.add(number(ui, v, 0.2, 0.0..=10_000.0, " m"));
+                        });
+                        field(ui, "None beyond", "None are there further than this", &mut hide.gone, &normal.gone, |ui, v| {
+                            ui.add(number(ui, v, 0.2, 0.0..=10_000.0, " m"));
+                        });
+                        keep_in_order(hide, was);
+                    }
+                    let hint = "They cast shadows if the object does (Rendering > Blocks light). Baked, those smaller than a \
+                        metre cast none: the ground isn't lit finely enough to show it";
+                    field(ui, "Cast shadows", hint, &mut set.casts_shadow, &normal.casts_shadow, |ui, v| drop(ui.checkbox(v, "")));
+                    let normal = kind.is_solid_unless_set();
+                    let mut on = set.solid.unwrap_or(normal);
+                    let was = on;
+                    let hint = "Things bump into them. Unless set, on, but off where the whole mesh has a cut-out or see-through \
+                        material, as grass has. Off for thousands of small things such as pebbles: each 1,000 solid ones \
+                        cost about half a millisecond a frame while playing. A physics object has the shape of all its \
+                        parts, whatever this says. View Mode > Collision shows it";
+                    field(ui, "Solid", hint, &mut on, &normal, |ui, v| drop(ui.checkbox(v, "")));
+                    if on != was {
+                        set.solid = (on != normal).then_some(on);
+                    }
+                });
+            });
+            if set != before {
+                choices.set(set);
+                object.copies = choices.0;
+            }
+        }
     }
 
     fn light(&mut self, object: &mut LevelObjectData) {
@@ -1760,7 +1821,7 @@ impl Panel<'_, '_> {
 
     fn rendering(&mut self, object: &mut LevelObjectData) {
         let solid = has_surface(&object.kind);
-        self.section("Rendering", "blob shadow hidden in game visible blocks light cast shadow", |ui, _| {
+        self.section("Rendering", "blob shadow hidden in game visible blocks light cast shadow hide beyond draw distance cull far", |ui, _| {
             // Static is Transform's Mobility, as in Unreal.
             grid(ui, "rendering", |ui| {
                 if solid {
@@ -1791,6 +1852,13 @@ impl Panel<'_, '_> {
                                 inside it, a thin plant). Off for the Player unless set";
                     field(ui, "Blocks light", hint, &mut on, &normal, |ui, v| drop(ui.checkbox(v, "")));
                     object.casts_shadow = (on != normal).then_some(on);
+                }
+                if solid {
+                    let mut beyond = object.hide_beyond.unwrap_or(0.0);
+                    let hint = "Its parts further from the camera than this aren't drawn, for small things in big places. 0: \
+                        always drawn. Many copies of a mesh in a model have distances of their own";
+                    field(ui, "Hide beyond", hint, &mut beyond, &0.0, |ui, v| drop(ui.add(number(ui, v, 0.2, 0.0..=10_000.0, " m"))));
+                    object.hide_beyond = (beyond > 0.0).then_some(beyond);
                 }
                 let hint = "Only shows while editing. Still solid: an invisible wall";
                 field(ui, "Hidden in game", hint, &mut object.hidden_in_game, &false, |ui, v| drop(ui.checkbox(v, "")));
@@ -1938,6 +2006,18 @@ fn volume(shape: &Shape) -> f32 {
 // Several objects at once
 // ---------------------------------------------------------------------------
 
+/// Copies can't be all shown further away than none are: the distance that was
+/// edited takes the other with it.
+fn keep_in_order(hide: &mut HideDistance, was: HideDistance) {
+    if hide.from > hide.gone {
+        if hide.gone != was.gone {
+            hide.from = hide.gone;
+        } else if hide.from != was.from {
+            hide.gone = hide.from;
+        }
+    }
+}
+
 /// Copies each of these fields that was edited.
 macro_rules! copy_changes {
     ($to:expr, $before:expr, $after:expr, $($field:ident)*) => {
@@ -1961,12 +2041,22 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
     copy_changes!(to, before, after, flicker hidden_in_game);
     copy_volume_changes(&mut to.volume, &before.volume, &after.volume);
     if has_surface(&to.kind) {
-        copy_changes!(to, before, after, static_geometry blob_shadow);
+        copy_changes!(to, before, after, static_geometry blob_shadow hide_beyond);
         // On or off, kept as set only where it isn't the other's kind's own.
         if before.casts_shadow() != after.casts_shadow() {
             let on = after.casts_shadow();
             to.casts_shadow = (on != to.kind.casts_shadow()).then_some(on);
         }
+    }
+    if matches!(to.kind, ObjectKind::Model { .. }) && before.copies != after.copies {
+        let [was, now] = [before, after].map(|object| CopyChoices(object.copies.clone()));
+        let mut choices = CopyChoices(std::mem::take(&mut to.copies));
+        for set in was.0.iter().chain(&now.0).filter(|set| was.of(&set.mesh) != now.of(&set.mesh)) {
+            let (mut own, was, now) = (choices.of(&set.mesh), was.of(&set.mesh), now.of(&set.mesh));
+            copy_changes!(own, was, now, together hide casts_shadow solid);
+            choices.set(own);
+        }
+        to.copies = choices.0;
     }
     if is_solid(&to.kind) {
         copy_changes!(to, before, after, footsteps no_collision);
@@ -4814,6 +4904,77 @@ mod tests {
         wanted.look.layers.red.texture = Some("moss.png".into());
         copy_changes_to(&mut other, &ground, &painted, false);
         assert_eq!(other, wanted);
+    }
+
+    #[test]
+    fn copies_have_a_section_for_each_mesh_and_go_over_to_others() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let meadow = LevelObjectData::new("Meadow", default(), ObjectKind::Model { path: "a.glb".into(), animated: false, autoplay: None });
+        let kind = |mesh: &str, count, cut_out| nos_engine::copies::CopyKind { mesh: mesh.into(), count, cut_out };
+        let found = ModelCopies(vec![kind("Grass", 6000, true), kind("Pine", 70, false)]);
+        let mut thin = meadow.clone();
+        thin.copies = vec![CopySettings { mesh: "Grass".into(), hide: Some(HideDistance { from: 10.0, gone: 20.0 }), ..default() }];
+        let mut apart = meadow.clone();
+        apart.copies = ["Grass", "Pine"].map(|mesh| CopySettings { mesh: mesh.into(), together: false, ..default() }).into();
+        // Set to what's the default today, in an order of their own (by hand, or the
+        // file's material was another then).
+        let mut as_usual = meadow.clone();
+        as_usual.copies = [("Pine", true), ("Grass", false)].map(|(mesh, solid)| CopySettings { mesh: mesh.into(), solid: Some(solid), ..default() }).into();
+        for (object, found, [grass, solid, distances]) in [
+            (meadow.clone(), None, [false; 3]),
+            (meadow.clone(), Some(&found), [true, true, false]),
+            (thin.clone(), Some(&found), [true; 3]),
+            (apart, Some(&found), [true, false, false]),
+            (as_usual.clone(), Some(&found), [true, true, false]),
+        ] {
+            let was = object.clone();
+            let object = RefCell::new(object);
+            let draw = |panel: &mut Panel, _: &mut Commands| panel.copies(&mut object.borrow_mut(), found);
+            panel_frame_input(&ctx, "", default(), &default(), draw);
+            let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+            let shows = |row: &str| rows.iter().any(|(text, _)| text.contains(row));
+            let has_grass = shows("COPIES OF GRASS") && shows("6000 in") && shows("COPIES OF PINE") && shows("Draw together");
+            assert_eq!((has_grass, shows("Solid"), shows("None beyond")), (grass, solid, distances), "{rows:?}");
+            assert_eq!(*object.borrow(), was, "only looked at: nothing is set");
+        }
+        // Solid is written when it's clicked, and gone when it's back to the default.
+        let object = RefCell::new(meadow.clone());
+        let draw = |panel: &mut Panel, _: &mut Commands| panel.copies(&mut object.borrow_mut(), Some(&found));
+        panel_frame_input(&ctx, "", default(), &default(), draw);
+        let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+        let named = |name: &str| rows.iter().filter(|(text, _)| text == name).map(|(_, rect)| *rect).collect::<Vec<_>>();
+        let widest = rows.iter().filter(|(text, _)| text == "Thin out far away").map(|(_, rect)| rect.right()).fold(0.0, f32::max);
+        let solid_of_grass = egui::pos2(widest + 16.0, named("Solid")[0].center().y);
+        for set in [Some(true), None] {
+            click_in_panel(&ctx, &default(), "", solid_of_grass, draw);
+            let now = set.map(|on| CopySettings { mesh: "Grass".into(), solid: Some(on), ..default() });
+            assert_eq!(object.borrow().copies, Vec::from_iter(now));
+        }
+        // Only what was edited, of that mesh.
+        let pine = CopySettings { mesh: "Pine".into(), solid: Some(false), ..default() };
+        let mut other = meadow.clone();
+        other.copies = vec![CopySettings { mesh: "Grass".into(), casts_shadow: false, ..default() }, pine.clone()];
+        copy_changes_to(&mut other, &meadow, &thin, false);
+        assert_eq!(other.copies, [CopySettings { casts_shadow: false, ..thin.copies[0].clone() }, pine]);
+        let mut far = meadow.clone();
+        far.hide_beyond = Some(50.0);
+        copy_changes_to(&mut other, &meadow, &far, false);
+        assert_eq!(other.hide_beyond, Some(50.0));
+
+        // The two distances stay in order, the edited one leading.
+        let hide = |from, gone| HideDistance { from, gone };
+        for (was, edited, kept) in [
+            (hide(10.0, 20.0), hide(25.0, 20.0), hide(25.0, 25.0)),
+            (hide(10.0, 20.0), hide(10.0, 5.0), hide(5.0, 5.0)),
+            (hide(10.0, 20.0), hide(12.0, 20.0), hide(12.0, 20.0)),
+            (hide(30.0, 20.0), hide(30.0, 20.0), hide(30.0, 20.0)),
+        ] {
+            let mut now = edited;
+            keep_in_order(&mut now, was);
+            assert_eq!(now, kept);
+        }
     }
 
     #[test]

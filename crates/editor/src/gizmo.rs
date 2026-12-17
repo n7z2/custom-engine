@@ -14,7 +14,7 @@ use bevy::{
     render::{primitives::Aabb, view::RenderLayers},
 };
 use bevy_egui::egui;
-use nos_engine::{prelude::*, volume::VOLUME_COLOR};
+use nos_engine::{copies::world_box, prelude::*, volume::VOLUME_COLOR};
 use transform_gizmo_egui::{
     math::{DMat4, DQuat, DVec3, DVec4, Transform as GizmoTransform},
     config::{GizmoModeKind, GizmoVisuals}, Gizmo, GizmoConfig, GizmoExt, GizmoMode, GizmoOrientation,
@@ -585,7 +585,7 @@ pub fn draw_selection_bounds(
     settings: Res<ViewportSettings>,
     mut gizmos: Gizmos,
     children: Query<&Children>,
-    bounds: Query<(&Aabb, &GlobalTransform)>,
+    bounds: Query<(&Aabb, &GlobalTransform, Option<&ModelCopy>)>,
     objects: Query<Entity, (With<LevelObject>, Without<HiddenInEditor>, Without<ChildOf>)>,
 ) {
     let show = settings.show;
@@ -600,8 +600,15 @@ pub fn draw_selection_bounds(
             (true, true) => theme::shape::SELECTED_MAIN,
             (true, false) => theme::shape::SELECTED_OTHER,
         };
+        // One around all copies of a mesh: thousands would be a tangle.
+        let mut around: Vec<Option<(Vec3, Vec3)>> = Vec::new();
         for entity in std::iter::once(selected).chain(children.iter_descendants(selected)) {
-            if let Ok((aabb, global)) = bounds.get(entity) {
+            if let Ok((aabb, global, Some(copy))) = bounds.get(entity) {
+                let (low, high) = world_box(aabb, global);
+                around.resize(around.len().max(copy.kind + 1), None);
+                let (all_low, all_high) = around[copy.kind].get_or_insert((low, high));
+                (*all_low, *all_high) = (all_low.min(low), all_high.max(high));
+            } else if let Ok((aabb, global, None)) = bounds.get(entity) {
                 let local = Transform::from_translation(Vec3::from(aabb.center))
                     .with_scale(Vec3::from(aabb.half_extents) * 2.0);
                 gizmos.cuboid(
@@ -609,6 +616,9 @@ pub fn draw_selection_bounds(
                     color,
                 );
             }
+        }
+        for (low, high) in around.into_iter().flatten() {
+            gizmos.cuboid(Transform::from_translation((low + high) / 2.0).with_scale(high - low), color);
         }
     }
 }

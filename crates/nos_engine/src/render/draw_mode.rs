@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     character::Character,
+    copies::ModelCopy,
     level::{LevelObject, NoCollision},
     physics::{NotSolid, PhysicsProp},
     shadows::Effect,
@@ -175,7 +176,7 @@ pub(crate) const COLLISION_MOVES: u32 = 2;
 
 /// The mesh's tag was set for [`DrawMode::Collision`]; taken off after.
 #[derive(Component)]
-struct CollisionTag;
+pub(crate) struct CollisionTag;
 
 /// What was drawn before Play, put back on Stop.
 #[derive(Resource)]
@@ -230,18 +231,18 @@ fn no_wireframe_on_effects(mut commands: Commands, effects: Query<Entity, (Added
 
 /// How a mesh collides while playing, as `build_colliders` decides it.
 #[allow(clippy::too_many_arguments)]
-fn tag_collision(
+pub(crate) fn tag_collision(
     mut commands: Commands,
     mode: Res<DrawMode>,
     mut meshes: Query<
-        (Entity, Option<&mut MeshTag>, &mut GlobalTransform, Has<SkinnedMesh>, Has<Effect>, Has<CollisionTag>),
+        (Entity, Option<&mut MeshTag>, &mut GlobalTransform, Has<SkinnedMesh>, Has<Effect>, Has<CollisionTag>, Option<&ModelCopy>),
         (With<Mesh3d>, With<MeshMaterial3d<NosMaterial>>),
     >,
     parents: Query<&ChildOf>,
     objects: Query<(Has<NoCollision>, Has<NotSolid>, Has<PhysicsProp>, Has<Character>), With<LevelObject>>,
 ) {
     let drawing = *mode == DrawMode::Collision;
-    for (entity, tag, mut transform, skinned, effect, tagged) in &mut meshes {
+    for (entity, tag, mut transform, skinned, effect, tagged, copy) in &mut meshes {
         if !drawing {
             if tagged {
                 commands.entity(entity).remove::<(MeshTag, CollisionTag)>();
@@ -252,7 +253,8 @@ fn tag_collision(
         }
         let root = parents.root_ancestor(entity);
         let code = match objects.get(root) {
-            Ok((false, false, prop, false)) if !skinned && !effect => {
+            // A physics object has the shape of all its parts.
+            Ok((false, false, prop, false)) if !skinned && !effect && (prop || copy.is_none_or(|copy| copy.solid)) => {
                 if prop { COLLISION_MOVES } else { COLLISION_STAYS }
             }
             _ => 0,

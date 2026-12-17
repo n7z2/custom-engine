@@ -20,6 +20,7 @@ use avian3d::prelude::{
 };
 use bevy::{
     asset::UntypedAssetId,
+    platform::collections::HashMap,
     prelude::*,
     render::mesh::{skinning::SkinnedMesh, VertexAttributeValues},
     transform::TransformSystem,
@@ -30,6 +31,7 @@ use crate::{
     actor::StopSet,
     anim::AnimatedModel,
     character::Character,
+    copies::ModelCopy,
     level::{LevelObject, NoCollision, ObjectKind, Shape},
     shadows::Effect,
     sound::{self, SoundPlace, SoundSource},
@@ -440,7 +442,7 @@ pub(crate) struct NotSimulatingWarned(pub std::collections::HashSet<Entity>);
 
 /// On meshes that need no more attention: they got a collider, or never will.
 #[derive(Component)]
-struct ColliderBuilt;
+pub(crate) struct ColliderBuilt;
 
 /// On [`PhysicsProp`] objects once their meshes are loaded.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
@@ -556,7 +558,7 @@ fn build_colliders(
     mut ready: ResMut<CollisionReady>,
     meshes: Res<Assets<Mesh>>,
     new: Query<
-        (Entity, &Mesh3d, &GlobalTransform),
+        (Entity, &Mesh3d, &GlobalTransform, Option<&ModelCopy>),
         (Without<ColliderBuilt>, Without<SkinnedMesh>, Without<Effect>),
     >,
     parents: Query<&ChildOf>,
@@ -565,7 +567,9 @@ fn build_colliders(
     props: Query<Option<&PropState>, With<PhysicsProp>>,
     no_collision: Query<(), With<NoCollision>>,
 ) {
-    for (source, mesh, global) in &new {
+    // Copies of a mesh have one shape together.
+    let mut of_copies: HashMap<AssetId<Mesh>, Option<Collider>> = HashMap::default();
+    for (source, mesh, global, copy) in &new {
         let root = parents.root_ancestor(source);
         let prop = props.get(root);
         if prop == Ok(None) {
@@ -575,18 +579,25 @@ fn build_colliders(
             || players.contains(root)
             || matches!(prop, Ok(Some(PropState::Simulated(_))))
             || no_collision.contains(root)
+            // Grass is walked through.
+            || copy.is_some_and(|copy| !copy.solid)
         {
             commands.entity(source).insert(ColliderBuilt);
             continue;
         }
         // Still loading: try again next frame.
-        let Some(mesh) = meshes.get(&mesh.0) else {
+        let id = mesh.0.id();
+        let Some(mesh) = meshes.get(id) else {
             continue;
         };
         commands.entity(source).insert(ColliderBuilt);
         // Without this flag, sliding props trip over the seams between triangles.
-        let flags = TrimeshFlags::FIX_INTERNAL_EDGES;
-        let Some(collider) = Collider::trimesh_from_mesh_with_config(mesh, flags) else {
+        let build = || Collider::trimesh_from_mesh_with_config(mesh, TrimeshFlags::FIX_INTERNAL_EDGES);
+        let collider = match copy {
+            Some(_) => of_copies.entry(id).or_insert_with(build).clone(),
+            None => build(),
+        };
+        let Some(collider) = collider else {
             warn!("No collision for {source}: its mesh isn't a triangle list");
             continue;
         };

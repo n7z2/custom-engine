@@ -686,6 +686,7 @@ pub fn ui_outliner(
     >,
     names: Query<(Option<&Name>, Has<Children>)>,
     children: Query<&Children>,
+    copies: Query<(), With<ModelCopy>>,
 ) {
     let editing = *mode.get() == EngineMode::Editing;
     let mut found: Vec<_> = roots
@@ -716,6 +717,8 @@ pub fn ui_outliner(
     let used = items.iter().map(|i| i.folder.as_str());
     let folders = all_folders(used.chain(folders.0.iter().map(String::as_str)));
 
+    // Thousands of copies of a mesh aren't listed: Properties has them as one.
+    let is_copy = |part: Entity| children.iter_descendants(part).next().is_some_and(|mesh| copies.contains(mesh));
     let parts = |entity: Entity| {
         let parts = children.get(entity).map(|c| c.to_vec()).unwrap_or_default();
         let item = |entity: Entity| {
@@ -732,7 +735,7 @@ pub fn ui_outliner(
                 locked: false,
             })
         };
-        parts.into_iter().filter_map(item).collect()
+        parts.into_iter().filter(|part| !is_copy(*part)).filter_map(item).collect()
     };
 
     let state = &mut *state;

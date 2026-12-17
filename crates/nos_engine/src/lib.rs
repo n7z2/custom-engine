@@ -29,6 +29,7 @@ pub mod anim;
 pub mod bake;
 pub mod cctv;
 pub mod character;
+pub mod copies;
 pub mod demo;
 pub mod input_actions;
 pub mod level;
@@ -97,7 +98,7 @@ impl Plugin for NosEnginePlugin {
             player::PlayerPlugin,
             input_actions::InputActionsPlugin,
             object_light::ObjectLightPlugin,
-            (level::LevelPlugin, look::LookPlugin, models::ModelsPlugin, particles::ParticlesPlugin, cctv::CctvPlugin, volume::VolumePlugin),
+            (level::LevelPlugin, look::LookPlugin, models::ModelsPlugin, copies::CopiesPlugin, particles::ParticlesPlugin, cctv::CctvPlugin, volume::VolumePlugin),
         ))
         .add_plugins((sound::SoundPlugin::default(), widget::WidgetPlugin));
         // A game started on its own opens its start level (the editor opens
@@ -209,6 +210,7 @@ pub mod prelude {
         AnimatedModel, AnimationLibrary, PlayAnimation, SkeletonBakeJob,
     };
     pub use crate::cctv::{CameraFeed, SecurityCamera};
+    pub use crate::copies::{CopyChoices, CopySettings, HideBeyond, HideDistance, ModelCopies, ModelCopy};
     pub use crate::widget::{Align, Anchor, PlacedWidget, WidgetType};
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};

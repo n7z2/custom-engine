@@ -1,6 +1,8 @@
 //! Loading models: Bevy's glTF loader, with what Blender's files have and it
 //! leaves out, and models whose file changes while the editor runs.
 
+mod listed_copies;
+
 use bevy::{
     asset::{
         io::{Reader, SliceReader},
@@ -59,7 +61,7 @@ const SECOND_COLORS_NAME: &str = "_COLOR1";
 
 /// Bevy's glTF loader, also reading a model's second Colour Attribute
 /// ([`SECOND_COLORS`]), where Blender's exporter puts the painted one unless the
-/// material's nodes use it.
+/// material's nodes use it, and copies written as a list ([`listed_copies`]).
 struct ModelLoader(GltfLoader);
 
 impl AssetLoader for ModelLoader {
@@ -71,6 +73,7 @@ impl AssetLoader for ModelLoader {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
         name_second_colors(&mut bytes);
+        let bytes = listed_copies::written_out(bytes, context).await;
         self.0.load(&mut SliceReader::new(&bytes), settings, context).await
     }
 

@@ -17,20 +17,25 @@
 //! Tip: vertex lighting needs vertices! Subdivide floors / walls in Blender
 //! (or use `.subdivisions()` on primitives) where you want shadow detail.
 
-use std::time::Instant;
+use std::{ops::Range, time::Instant};
 
 use avian3d::parry::{
     math::Point,
-    query::{Ray, RayCast},
+    query::{visitors::RayIntersectionsVisitor, Ray, RayCast},
     shape::{FeatureId, TriMesh},
 };
 use bevy::{
     math::Affine3A,
+    platform::collections::HashMap,
     prelude::*,
-    render::mesh::{Indices, VertexAttributeValues},
+    render::{
+        mesh::{Indices, VertexAttributeValues},
+        primitives::Aabb,
+    },
     tasks::{ComputeTaskPool, ParallelSlice},
 };
 
+use crate::copies::{casts_baked_shadow, ModelCopy};
 use crate::render::{
     lighting::{self, casts_shadow, ActiveLightingMethod, CastsNoShadow},
     linear_rgb,
@@ -57,7 +62,8 @@ impl Plugin for BakePlugin {
 }
 
 /// Marks geometry as static: it receives baked lighting and casts baked
-/// shadows. Put it on a glTF scene root and it propagates to every mesh.
+/// shadows. Put it on a glTF scene root and it propagates to every mesh, but not
+/// to many copies of one ([`ModelCopy`]), which are lit by themselves.
 #[derive(Component, Default, Clone, Copy, Reflect)]
 pub struct StaticGeometry;
 
@@ -129,11 +135,11 @@ pub fn clear_static(world: &mut World, root: Entity) {
 fn propagate_static_flag(
     mut commands: Commands,
     new_static: Query<Entity, Added<StaticGeometry>>,
-    new_meshes: Query<Entity, (Added<Mesh3d>, Without<StaticGeometry>)>,
+    new_meshes: Query<Entity, (Added<Mesh3d>, Without<StaticGeometry>, Without<ModelCopy>)>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     statics: Query<(), With<StaticGeometry>>,
-    meshes: Query<(), With<Mesh3d>>,
+    meshes: Query<(), (With<Mesh3d>, Without<ModelCopy>)>,
 ) {
     for root in &new_static {
         for d in children.iter_descendants(root) {
@@ -211,23 +217,40 @@ pub struct StaticOccluders {
     blockers: Option<Option<TriMesh>>,
     /// Light each vertex gives off again, in the order of `mesh`.
     bounced: Vec<Vec3>,
+    /// Which of `blockers`' triangles are each copy's ([`ModelCopy`]). Copies
+    /// stop light but aren't in `mesh`: what they'd give back isn't worked out.
+    copies: HashMap<Entity, Range<u32>>,
 }
 
 impl StaticOccluders {
     /// Every one of `objects` stops light.
     #[cfg(test)]
     pub(crate) fn new<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A)>) -> Self {
-        Self { mesh: Self::tri_mesh(objects), blockers: None, bounced: Vec::new() }
+        Self { mesh: Self::tri_mesh(objects), blockers: None, bounced: Vec::new(), copies: default() }
     }
 
     /// Those of `objects` marked true stop light; all of them are seen and give
-    /// bounced light.
-    pub(crate) fn with_blockers<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A, bool)>) -> Self {
+    /// bounced light. `copies` stop light too, and each knows which of it is its
+    /// own ([`StaticOccluders::own`]); all meshes of one come after each other.
+    pub(crate) fn with_blockers<'a>(
+        objects: impl Iterator<Item = (&'a Mesh, Affine3A, bool)>,
+        copies: impl Iterator<Item = (Entity, &'a Mesh, Affine3A)>,
+    ) -> Self {
         let objects: Vec<_> = objects.collect();
+        let copies: Vec<_> = copies.collect();
         let all = Self::tri_mesh(objects.iter().map(|(mesh, affine, _)| (*mesh, *affine)));
-        let blockers = (!objects.iter().all(|(.., blocks)| *blocks))
-            .then(|| Self::tri_mesh(objects.iter().filter(|(.., blocks)| *blocks).map(|(mesh, affine, _)| (*mesh, *affine))));
-        Self { mesh: all, blockers, bounced: Vec::new() }
+        let mut own: HashMap<Entity, Range<u32>> = default();
+        let blockers = (!copies.is_empty() || !objects.iter().all(|(.., blocks)| *blocks)).then(|| {
+            let blocking = objects.iter().filter(|(.., blocks)| *blocks).map(|(mesh, affine, _)| (*mesh, *affine));
+            let mut first = blocking.clone().map(|(mesh, _)| triangle_count(mesh)).sum::<u32>();
+            for (copy, mesh, _) in &copies {
+                let end = first + triangle_count(mesh);
+                own.entry(*copy).or_insert(first..end).end = end;
+                first = end;
+            }
+            Self::tri_mesh(blocking.chain(copies.iter().map(|(_, mesh, affine)| (*mesh, *affine))))
+        });
+        Self { mesh: all, blockers, bounced: Vec::new(), copies: own }
     }
 
     fn tri_mesh<'a>(objects: impl Iterator<Item = (&'a Mesh, Affine3A)>) -> Option<TriMesh> {
@@ -248,6 +271,26 @@ impl StaticOccluders {
         }
         // `TriMesh` doesn't allow an empty one.
         (!triangles.is_empty()).then(|| TriMesh::new(points, triangles))
+    }
+
+    /// A copy's own triangles among what stops light, if it casts shadows.
+    pub(crate) fn own(&self, copy: Entity) -> Option<&Range<u32>> {
+        self.copies.get(&copy)
+    }
+
+    /// [`StaticOccluders::hit_within`], without the triangles that are its `own`.
+    pub(crate) fn hit_within_but(&self, origin: Vec3, dir: Vec3, max_distance: f32, own: Option<&Range<u32>>) -> bool {
+        let (Some(own), Some(Some(blockers))) = (own, &self.blockers) else {
+            return self.hit_within(origin, dir, max_distance);
+        };
+        let ray = Ray::new(origin.to_array().into(), dir.to_array().into());
+        let mut hit = false;
+        let mut reached = |triangle: &u32| {
+            hit = !own.contains(triangle) && blockers.triangle(*triangle).intersects_local_ray(&ray, max_distance);
+            !hit
+        };
+        blockers.qbvh().traverse_depth_first(&mut RayIntersectionsVisitor::new(&ray, max_distance, &mut reached));
+        hit
     }
 
     /// Whether something that casts shadows is within `max_distance` along `dir`.
@@ -275,6 +318,14 @@ impl StaticOccluders {
         };
         let at = |i: u32| self.bounced.get(i as usize).copied().unwrap_or_default();
         Some((at(triangle[0]) + at(triangle[1]) + at(triangle[2])) / 3.0)
+    }
+}
+
+/// How many triangles of a mesh [`StaticOccluders::tri_mesh`] takes.
+fn triangle_count(mesh: &Mesh) -> u32 {
+    match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(VertexAttributeValues::Float32x3(positions)) => triangles_of(mesh, positions.len()).count() as u32,
+        _ => 0,
     }
 }
 
@@ -421,6 +472,7 @@ pub(crate) fn bake_vertex_lighting(
     switched_off: Query<(), With<CastsNoShadow>>,
     parents: Query<&ChildOf>,
     baked_before: Query<(), With<LightBaked>>,
+    (copies, stays): (Query<(Entity, &ModelCopy, &Mesh3d, &GlobalTransform, &Aabb)>, Query<(), With<StaticGeometry>>),
     mut waiting: Local<bool>,
 ) {
     if !requests.is_empty() {
@@ -435,10 +487,19 @@ pub(crate) fn bake_vertex_lighting(
     let start = Instant::now();
     let bias = settings.shadow_bias;
 
-    // Only static geometry occludes, and only what casts shadows stops light.
-    let mut occluders = StaticOccluders::with_blockers(statics.iter().filter_map(|(entity, mesh, transform, _)| {
+    // Only static geometry occludes, and only what casts shadows stops light;
+    // copies that do are in its way too ([`crate::copies`]).
+    let mut shading: Vec<_> = copies
+        .iter()
+        .filter(|(_, copy, _, at, bounds)| stays.contains(copy.object) && casts_baked_shadow(bounds, at))
+        .filter(|(entity, ..)| casts_shadow(*entity, &switched_off, &parents))
+        .filter_map(|(_, copy, mesh, at, _)| Some((copy.copy(), meshes.get(&mesh.0)?, at.affine())))
+        .collect();
+    shading.sort_by_key(|(copy, ..)| *copy);
+    let objects = statics.iter().filter_map(|(entity, mesh, transform, _)| {
         Some((meshes.get(&mesh.0)?, transform.affine(), casts_shadow(entity, &switched_off, &parents)))
-    }));
+    });
+    let mut occluders = StaticOccluders::with_blockers(objects, shading.into_iter());
     // The same meshes in the same order.
     let surfaces: Vec<Surface> = statics
         .iter()
@@ -721,15 +782,15 @@ mod tests {
         let floor = Mesh::from(Plane3d::default().mesh().size(4.0, 4.0));
         let shelf = Mesh::from(Cuboid::new(1.0, 0.1, 1.0));
         let up = Affine3A::from_translation(Vec3::Y);
-        let mut world = StaticOccluders::with_blockers([(&floor, Affine3A::IDENTITY, true), (&shelf, up, false)].into_iter());
+        let mut world = StaticOccluders::with_blockers([(&floor, Affine3A::IDENTITY, true), (&shelf, up, false)].into_iter(), std::iter::empty());
         let above_floor = Vec3::Y * 0.1;
         assert!(!world.hit_within(above_floor, Vec3::Y, 10.0), "the shelf casts no shadow");
         assert!(world.hit_within(Vec3::Y * 3.0, Vec3::NEG_Y, 10.0), "the floor does");
         world.bounced = vec![Vec3::X; 4 + 24];
         assert!(world.bounced_light(above_floor, Vec3::Y).is_some(), "the shelf is still there to bounce light");
-        let none_block = StaticOccluders::with_blockers([(&shelf, up, false)].into_iter());
+        let none_block = StaticOccluders::with_blockers([(&shelf, up, false)].into_iter(), std::iter::empty());
         assert!(!none_block.hit_within(Vec3::ZERO, Vec3::Y, 10.0));
-        let all_block = StaticOccluders::with_blockers([(&shelf, up, true)].into_iter());
+        let all_block = StaticOccluders::with_blockers([(&shelf, up, true)].into_iter(), std::iter::empty());
         assert!(all_block.blockers.is_none() && all_block.hit_within(Vec3::ZERO, Vec3::Y, 10.0));
     }
 

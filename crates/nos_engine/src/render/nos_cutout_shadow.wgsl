@@ -73,6 +73,21 @@ fn solid_here(in: VertexOutput) -> bool {
     return alpha >= 0.5;
 }
 
+#ifdef VISIBILITY_RANGE_DITHER
+// As `nos_vertex_lit.wgsl`'s (a test checks).
+fn bayer4(p: vec2<f32>) -> f32 {
+    let x = u32(p.x) % 4u;
+    let y = u32(p.y) % 4u;
+    var m = array<f32, 16>(
+        0.0, 8.0, 2.0, 10.0,
+        12.0, 4.0, 14.0, 6.0,
+        3.0, 11.0, 1.0, 9.0,
+        15.0, 7.0, 13.0, 5.0,
+    );
+    return (m[y * 4u + x] + 0.5) / 16.0;
+}
+#endif
+
 #ifdef PREPASS_FRAGMENT
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
@@ -84,6 +99,12 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
 #endif
 #ifdef MAY_DISCARD
     if !solid_here(in) {
+        discard;
+    }
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    // Fading out with distance: where the surface isn't drawn.
+    if f32(in.visibility_range_dither) > bayer4(in.position.xy) * 16.0 {
         discard;
     }
 #endif

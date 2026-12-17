@@ -5,7 +5,7 @@
 //! asks which baked lights reach its middle, using the baker's shadow rays, and
 //! gets one colour with one direction: enough to look part of the room.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 
 use bevy::{
     prelude::*,
@@ -15,6 +15,7 @@ use bevy::{
 
 use crate::{
     bake::{StaticGeometry, StaticOccluders},
+    copies::ModelCopy,
     level::LevelObject,
     render::{linear_rgb, time_of_day::EnvironmentNow, Lamp, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
     EngineMode,
@@ -39,6 +40,9 @@ impl Plugin for ObjectLightPlugin {
 /// Light fades to its new value at this rate, so walking through a doorway or a
 /// shadow's edge doesn't pop.
 const FADE_PER_SECOND: f32 = 10.0;
+
+/// How many ways a moving object looks around it for light.
+const RAYS: u32 = 24;
 
 /// Baked light arriving at one point.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -80,8 +84,32 @@ impl ObjectLight {
     }
 }
 
+impl ObjectLight {
+    /// [`ObjectLight::pack`] for many things side by side: packed colours are a
+    /// tenth apart, so alone each channel would round its own way and a field of
+    /// grass be spotted green and brown. Of colours a little brighter or darker,
+    /// the one that keeps its hue best is taken.
+    pub(crate) fn pack_keeping_hue(self) -> u32 {
+        let mut best = (f32::MAX, self);
+        for step in -6..=6 {
+            let brighter = step as f32 * 0.015;
+            let color = self.color * (1.0 + brighter);
+            if color.max_element() > 2.0 && step > 0 {
+                break;
+            }
+            let packed = color.to_array().map(|c| ((c / 2.0).sqrt() * 31.0).round().powi(2) / (31.0 * 31.0) * 2.0);
+            let off = (Vec3::from(packed) + 1e-3) / (color + 1e-3);
+            let error = off.max_element() / off.min_element() - 1.0 + brighter.abs() * 0.2;
+            if error < best.0 {
+                best = (error, Self { color, ..self });
+            }
+        }
+        best.1.pack()
+    }
+}
+
 /// Evenly spread directions, for how open the surroundings are.
-fn all_around(count: u32) -> impl Iterator<Item = Vec3> {
+pub(crate) fn all_around(count: u32) -> impl ExactSizeIterator<Item = Vec3> {
     (0..count).map(move |i| {
         let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
         let (sin, cos) = (i as f32 * 2.399_963).sin_cos(); // golden angle
@@ -90,38 +118,47 @@ fn all_around(count: u32) -> impl Iterator<Item = Vec3> {
     })
 }
 
-fn sample(
-    at: Vec3,
+/// Light arriving at something, on average over `places` in it, with what's
+/// around it seen along `rays`; what's its `own` among what stops light
+/// ([`StaticOccluders::own`]) isn't in its way.
+pub(crate) fn light_at(
+    places: &[Vec3],
+    rays: impl ExactSizeIterator<Item = Vec3>,
     occluders: &StaticOccluders,
     env: &NosEnvironment,
     lamps: &[Lamp],
+    own: Option<&Range<u32>>,
 ) -> ObjectLight {
-    // From all around: reflected by surfaces, or the sky's.
-    const RAYS: u32 = 24;
+    let share = places.len().max(1) as f32;
+    // Reflected by surfaces, or the sky's.
+    let count = rays.len().max(1) as f32;
     let sky = linear_rgb(env.ambient_color) * env.ambient_intensity;
     let mut ambient = Vec3::ZERO;
-    for direction in all_around(RAYS) {
+    for (direction, &at) in rays.zip(places.iter().cycle()) {
         ambient += occluders.bounced_light(at, direction).map_or(sky, |light| light + sky * 0.3);
     }
-    ambient /= RAYS as f32;
+    ambient /= count;
 
     let mut arriving: Vec<(Vec3, Vec3)> = Vec::new(); // colour, direction
     let to_sun = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
-    if env.sun_intensity > 0.0 && !(env.sun_shadows && occluders.hit_within(at, to_sun, 1.0e4)) {
-        arriving.push((linear_rgb(env.sun_color) * env.sun_intensity, to_sun));
-    }
-    for lamp in lamps {
-        // A few places along a tube.
-        let places: &[f32] = if lamp.axis == Vec3::ZERO { &[0.0] } else { &[-0.8, -0.4, 0.0, 0.4, 0.8] };
-        for place in places {
-            let offset = lamp.position + lamp.axis * *place - at;
-            let light = lamp.reaching(-offset) / places.len() as f32;
-            if light == Vec3::ZERO {
-                continue;
-            }
-            let (direction, distance) = (offset.normalize_or(Vec3::Y), offset.length());
-            if !(lamp.shadows && occluders.hit_within(at, direction, distance - 0.02)) {
-                arriving.push((light, direction));
+    let blocked = |at: Vec3, direction: Vec3, distance: f32| occluders.hit_within_but(at, direction, distance, own);
+    for &at in places {
+        if env.sun_intensity > 0.0 && !(env.sun_shadows && blocked(at, to_sun, 1.0e4)) {
+            arriving.push((linear_rgb(env.sun_color) * env.sun_intensity / share, to_sun));
+        }
+        for lamp in lamps {
+            // A few places along a tube.
+            let along: &[f32] = if lamp.axis == Vec3::ZERO { &[0.0] } else { &[-0.8, -0.4, 0.0, 0.4, 0.8] };
+            for part in along {
+                let offset = lamp.position + lamp.axis * *part - at;
+                let light = lamp.reaching(-offset) / along.len() as f32 / share;
+                if light == Vec3::ZERO {
+                    continue;
+                }
+                let (direction, distance) = (offset.normalize_or(Vec3::Y), offset.length());
+                if !(lamp.shadows && blocked(at, direction, distance - 0.02)) {
+                    arriving.push((light, direction));
+                }
             }
         }
     }
@@ -145,9 +182,10 @@ fn light_moving_objects(
     env: EnvironmentNow,
     lights: Query<(&NosPointLight, &GlobalTransform), Without<Mesh3d>>,
     mut meshes: Query<
-        (Entity, &mut GlobalTransform, Option<&Aabb>, Option<&mut MeshTag>),
+        (Entity, &mut GlobalTransform, Option<&Aabb>, Option<&mut MeshTag>, Option<&ModelCopy>),
         (With<MeshMaterial3d<NosMaterial>>, Without<StaticGeometry>, With<Mesh3d>),
     >,
+    stays: Query<(), With<StaticGeometry>>,
     parents: Query<&ChildOf>,
     objects: Query<(), With<LevelObject>>,
     current: Query<&ObjectLight>,
@@ -161,7 +199,12 @@ fn light_moving_objects(
 
     // All parts of one object get the same light, or they'd show seams.
     let mut middles: HashMap<Entity, (Vec3, f32)> = HashMap::new();
-    for (entity, transform, aabb, _) in &meshes {
+    // Copies in something static have a baked light each ([`crate::copies`]).
+    let has_own = |copy: Option<&ModelCopy>| copy.is_some_and(|copy| stays.contains(copy.object));
+    for (entity, transform, aabb, _, copy) in &meshes {
+        if has_own(copy) {
+            continue;
+        }
         let root = parents.root_ancestor(entity);
         if objects.contains(root) {
             let middle = aabb.map_or(Vec3::ZERO, |a| a.center.into());
@@ -171,7 +214,7 @@ fn light_moving_objects(
     }
     let mut tags = HashMap::new();
     for (root, (sum, count)) in middles {
-        let target = sample(sum / count, &occluders, &env, &lights);
+        let target = light_at(&[sum / count], all_around(RAYS), &occluders, &env, &lights, None);
         let light = match current.get(root) {
             Ok(now) if *mode.get() == EngineMode::Playing => {
                 now.lerp(target, (FADE_PER_SECOND * time.delta_secs()).min(1.0))
@@ -184,7 +227,10 @@ fn light_moving_objects(
         tags.insert(root, light.pack());
     }
 
-    for (entity, mut transform, _, tag) in &mut meshes {
+    for (entity, mut transform, _, tag, copy) in &mut meshes {
+        if has_own(copy) {
+            continue;
+        }
         let Some(&new) = tags.get(&parents.root_ancestor(entity)) else {
             continue;
         };
@@ -213,10 +259,10 @@ mod tests {
         let env = NosEnvironment { sun_intensity: 0.0, ambient_intensity: 0.0, ..default() };
         let red = NosPointLight { color: Color::srgb(1.0, 0.0, 0.0), intensity: 1.0, ..default() };
         let red = [Lamp::new(&red, &GlobalTransform::IDENTITY)];
-        let near = sample(Vec3::X, &occluders, &env, &red);
+        let near = light_at(&[Vec3::X], all_around(RAYS), &occluders, &env, &red, None);
         assert!(near.color.x > 0.5 && near.color.y == 0.0, "{near:?}");
         assert!(near.direction.distance(Vec3::NEG_X) < 0.01, "{near:?}");
-        let behind = sample(Vec3::X * 3.0, &occluders, &env, &red);
+        let behind = light_at(&[Vec3::X * 3.0], all_around(RAYS), &occluders, &env, &red, None);
         assert_eq!(behind.color, Vec3::ZERO);
         assert_ne!(behind.pack(), 0, "0 means no light was worked out");
     }
@@ -226,8 +272,8 @@ mod tests {
         let roof = Mesh::from(Cuboid::new(8.0, 0.2, 8.0));
         let occluders = StaticOccluders::new([(&roof, Affine3A::from_translation(Vec3::Y * 3.0))].into_iter());
         let env = NosEnvironment { sun_direction: Vec3::NEG_Y, ambient_intensity: 0.0, ..default() };
-        assert_eq!(sample(Vec3::Y, &occluders, &env, &[]).color, Vec3::ZERO);
+        assert_eq!(light_at(&[Vec3::Y], all_around(RAYS), &occluders, &env, &[], None).color, Vec3::ZERO);
         let through = NosEnvironment { sun_shadows: false, ..env };
-        assert!(sample(Vec3::Y, &occluders, &through, &[]).color.x > 0.5);
+        assert!(light_at(&[Vec3::Y], all_around(RAYS), &occluders, &through, &[], None).color.x > 0.5);
     }
 }

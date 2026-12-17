@@ -24,6 +24,7 @@ use crate::{
     actor::{sky::SunBefore, ActorData, ActorRegistry},
     cctv::{CameraFeed, SecurityCamera},
     character::Character,
+    copies::{CopyChoices, CopySettings, HideBeyond},
     anim::AnimatedModel,
     asset_root,
     bake::{clear_static, BakeCountdown, StaticGeometry},
@@ -672,6 +673,14 @@ pub struct LevelObjectData {
     /// Read it with [`LevelObjectData::casts_shadow`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub casts_shadow: Option<bool>,
+    /// For a model with many copies of a mesh: those set otherwise than the
+    /// default ([`CopyChoices`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<CopySettings>,
+    /// Its parts are hidden further than this many metres from the camera
+    /// ([`HideBeyond`]); `None` for never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_beyond: Option<f32>,
     /// What game code finds it by: `Door`, `Pickup`, `Item.Key.Red`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
@@ -729,6 +738,8 @@ impl LevelObjectData {
             no_collision: false,
             locked: false,
             casts_shadow: None,
+            copies: Vec::new(),
+            hide_beyond: None,
             tags: Vec::new(),
             volume: None,
         }
@@ -911,6 +922,22 @@ pub fn set_tags(entity: &mut EntityWorldMut, tags: &[String]) {
     }
 }
 
+/// Gives an object what the level has set for its copies and for hiding it with
+/// distance.
+fn set_distances(entity: &mut EntityWorldMut, data: &LevelObjectData) {
+    let choices = CopyChoices(data.copies.clone());
+    if choices.0.is_empty() {
+        entity.remove::<CopyChoices>();
+    } else if entity.get::<CopyChoices>() != Some(&choices) {
+        entity.insert(choices);
+    }
+    match data.hide_beyond.map(HideBeyond) {
+        None => drop(entity.remove::<HideBeyond>()),
+        Some(beyond) if entity.get::<HideBeyond>() == Some(&beyond) => {}
+        Some(beyond) => drop(entity.insert(beyond)),
+    }
+}
+
 /// Adds or removes a component that's only there or not.
 pub fn set_marker<T: Component>(entity: &mut EntityWorldMut, marker: T, on: bool) {
     if on != entity.contains::<T>() {
@@ -1054,6 +1081,7 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     set_marker(&mut entity, NoCollision, data.no_collision);
     set_marker(&mut entity, Locked, data.locked);
     set_marker(&mut entity, CastsNoShadow, !data.casts_shadow());
+    set_distances(&mut entity, data);
     if let Some(o) = data.orbit {
         entity.insert(DemoOrbit {
             center: Vec3::from_array(o.center),
@@ -1250,6 +1278,8 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         no_collision: entity.contains::<NoCollision>(),
         locked: entity.contains::<Locked>(),
         casts_shadow,
+        copies: entity.get::<CopyChoices>().map(|choices| choices.0.clone()).unwrap_or_default(),
+        hide_beyond: entity.get::<HideBeyond>().map(|beyond| beyond.0),
         tags: entity.get::<Tags>().map(|t| t.0.clone()).unwrap_or_default(),
         volume: entity.get::<CollisionVolume>().cloned(),
     })
@@ -1356,6 +1386,7 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     set_marker(&mut entity, NoCollision, data.no_collision);
     set_marker(&mut entity, Locked, data.locked);
     set_marker(&mut entity, CastsNoShadow, !data.casts_shadow());
+    set_distances(&mut entity, data);
     true
 }
 

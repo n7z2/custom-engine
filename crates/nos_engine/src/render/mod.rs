@@ -1184,6 +1184,16 @@ mod tests {
         assert_eq!(main, cutout, "nos_cutout_shadow.wgsl's NosMaterial must match nos_vertex_lit.wgsl's");
         assert!(include_str!("nos_cutout_shadow.wgsl").contains(&format!("FLAG_ALPHA_MASK: u32 = {FLAG_ALPHA_MASK}u")));
         assert!(matches!(NosMaterial::prepass_fragment_shader(), ShaderRef::Path(_)), "Bevy's own would read a standard material");
+
+        // And leaves out the same pixels of what fades out with distance.
+        let pattern = |source: &str| {
+            let start = source.find("fn bayer4(").expect("the dither's pattern");
+            source[start..start + source[start..].find("\n}").unwrap()].to_owned()
+        };
+        let [main, cutout] = [include_str!("nos_vertex_lit.wgsl"), include_str!("nos_cutout_shadow.wgsl")];
+        assert_eq!(pattern(main), pattern(cutout));
+        assert!(main.contains("f32(in.gone) > bayer4(in.clip_position.xy) * 16.0"));
+        assert!(cutout.contains("f32(in.visibility_range_dither) > bayer4(in.position.xy) * 16.0"));
     }
 
     /// naga_oil takes any word an import is used by for that import, a field

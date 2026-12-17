@@ -1,11 +1,12 @@
 //! Changing how an object looks without touching its files: colour, texture,
 //! tiling, glow, textures blended over its own. Also rebuilds shapes when their size is edited.
 
-use bevy::{platform::collections::HashSet, prelude::*, render::primitives::Aabb};
+use bevy::{platform::collections::{HashMap, HashSet}, prelude::*, render::primitives::Aabb};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     bake::{bake_vertex_lighting, BakeCountdown, LightBaked, StaticGeometry},
+    copies::ModelCopy,
     level::{primitive_material, LevelObject, ObjectKind, Shape},
     render::{
         convert_gltf_materials,
@@ -205,7 +206,7 @@ fn apply_looks(
     looks: Query<&Look>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
-    parts: Query<(&MeshMaterial3d<NosMaterial>, Option<&OwnMaterial>, Option<&Mesh3d>, Option<&OwnMesh>, Has<LightBaked>)>,
+    parts: Query<(&MeshMaterial3d<NosMaterial>, Option<&OwnMaterial>, Option<&Mesh3d>, Option<&OwnMesh>, Has<LightBaked>, Has<ModelCopy>)>,
     problems: Query<&TextureLayersProblem>,
     names: Query<&Name>,
     mut materials: ResMut<Assets<NosMaterial>>,
@@ -218,30 +219,50 @@ fn apply_looks(
         let look = looks.get(root).ok();
         let layers = look.and_then(|look| look.layers.surface(&server));
         let (mut meshes_seen, mut layered) = (0, 0);
+        // Copies of a mesh keep one mesh and one material together.
+        let mut of_copies: HashMap<_, (Handle<NosMaterial>, Handle<Mesh>)> = HashMap::default();
         for part in std::iter::once(root).chain(children.iter_descendants(root)) {
-            let Ok((now, own, mesh, own_mesh, baked)) = parts.get(part) else { continue };
+            let Ok((now, own, mesh, own_mesh, baked, is_copy)) = parts.get(part) else { continue };
             let own = own.map_or(&now.0, |own| &own.0).clone();
             let Some(look) = look else {
                 commands.entity(part).remove::<OwnMaterial>().insert(MeshMaterial3d(own));
-                show_own_mesh(&mut commands, part, own_mesh, baked);
+                if !is_copy {
+                    show_own_mesh(&mut commands, part, own_mesh, baked);
+                }
                 continue;
             };
+            let key = mesh.filter(|_| is_copy).map(|mesh| (own.id(), mesh.0.id()));
+            if let Some((material, mesh)) = key.and_then(|key| of_copies.get(&key)) {
+                commands.entity(part).insert((MeshMaterial3d(material.clone()), Mesh3d(mesh.clone()), OwnMaterial(own)));
+                continue;
+            }
             let Some(mut material) = materials.get(&own).cloned() else { continue };
             look.apply(&mut material, &server);
             meshes_seen += 1;
+            let mut shown = mesh.map(|mesh| mesh.0.clone());
             let has_weights = match (&layers, mesh) {
                 (Some(layers), _) if layers.mask.is_some() => true,
-                (Some(_), Some(mesh)) => show_painted_mesh(&mut commands, &mut meshes, part, &mesh.0, own_mesh, baked),
+                (Some(_), Some(mesh)) => {
+                    let painted = show_painted_mesh(&mut commands, &mut meshes, part, &mesh.0, own_mesh, baked);
+                    let has = painted.is_some();
+                    shown = painted.or(shown);
+                    has
+                }
                 _ => false,
             };
             if has_weights {
                 layered += 1;
                 material.layers.clone_from(&layers);
             }
-            if layers.as_ref().is_none_or(|layers| layers.mask.is_some()) {
+            // A copy's own mesh may have colours that would be taken for light.
+            if layers.as_ref().is_none_or(|layers| layers.mask.is_some()) && !is_copy {
                 show_own_mesh(&mut commands, part, own_mesh, baked);
             }
-            commands.entity(part).insert((MeshMaterial3d(materials.add(material)), OwnMaterial(own)));
+            let material = materials.add(material);
+            if let (Some(key), Some(shown)) = (key, shown) {
+                of_copies.insert(key, (material.clone(), shown));
+            }
+            commands.entity(part).insert((MeshMaterial3d(material), OwnMaterial(own)));
         }
         if layers.is_some() && meshes_seen > 0 && layered == 0 {
             if !problems.contains(root) {
@@ -260,7 +281,7 @@ const NOTHING_PAINTED: &str = "no colours are painted on it, or they weren't exp
     or choose a Mask here";
 
 /// Gives a part the colours painted on its mesh as texture layers' weights, on a
-/// copy; false if none are painted.
+/// copy, and gives that; `None` if none are painted.
 fn show_painted_mesh(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -268,10 +289,10 @@ fn show_painted_mesh(
     shown: &Handle<Mesh>,
     own: Option<&OwnMesh>,
     baked: bool,
-) -> bool {
-    let Some(mesh) = meshes.get(shown) else { return false };
+) -> Option<Handle<Mesh>> {
+    let mesh = meshes.get(shown)?;
     if mesh.contains_attribute(PAINTED_WEIGHTS) {
-        return true;
+        return Some(shown.clone());
     }
     let source = match own {
         Some(own) => meshes.get(&own.0),
@@ -279,13 +300,13 @@ fn show_painted_mesh(
         None if baked => None,
         None => Some(mesh),
     };
-    let Some(painted) = source.and_then(|own| texture_layers::with_weights(mesh, own, baked)) else { return false };
+    let painted = meshes.add(source.and_then(|own| texture_layers::with_weights(mesh, own, baked))?);
     let mut part = commands.entity(part);
-    part.insert(Mesh3d(meshes.add(painted)));
+    part.insert(Mesh3d(painted.clone()));
     if own.is_none() {
         part.insert(OwnMesh(shown.clone()));
     }
-    true
+    Some(painted)
 }
 
 /// Back to the mesh as it came, when its layers are gone. With light baked into

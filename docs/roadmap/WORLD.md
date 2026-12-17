@@ -81,11 +81,11 @@ Terrain and plants are made in Blender, not with in-editor sculpting and foliage
 tools (decided 2026-12-16; modelling stays in Blender, EDITOR.md "Left to
 Blender"). The engine shows them well:
 - [x] Ground textures blended by vertex colours or a mask painted in Blender
-- [ ] Many copies of a model (grass, plants, trees scattered in Blender) drawn in
+- [x] Many copies of a model (grass, plants, trees scattered in Blender) drawn in
       batches; small ones hidden with distance
 - [ ] Wind sway as a material option
 - [ ] Cut-out leaves and grass sorted and lit right in both lighting methods
-- [ ] Big areas split into chunks in Blender so far parts can be skipped
+- [x] Big areas split into chunks in Blender so far parts can be skipped
 - [ ] The Apartment: a small yard or patch of woods outside, from Blender
 
 ### Roadmap item 30 in parts (planned 2026-12-17)
@@ -114,13 +114,48 @@ lighting methods.
     One is left for parts 2 and 3
   - A model exported again while the editor runs is built anew and its light baked
     again; Bevy alone left baked copies as they were
-- [ ] Part 2, many copies of a model in batches, hidden with distance; big areas in
-  chunks. To know:
-  - Baking gives every Static object a mesh of its own (its light is in its vertex
-    colours), and a `Look` gives each part a material of its own: neither can be
-    drawn in one batch with its neighbours. Copies need light per copy (one colour
-    each, say) and one shared material
-  - `build_changed_models` builds a changed model anew: copies must come along
+- [x] Part 2, many copies of a mesh in a model, drawn together, hidden with
+  distance (`copies.rs`; Properties > Copies of ..., saved in the object's `copies`).
+  Decided:
+  - Found by themselves: a mesh that's in a model's file 50 times or more
+    (`LEAST_COPIES`), however Blender scattered it. Linked duplicates and particles
+    export with the exporter's defaults. Geometry Nodes need Data > Scene Graph >
+    Geometry Nodes Instances on: without it Blender leaves them out and the file
+    doesn't say so, so it's in the tooltip of Properties > Model. GPU Instances
+    works too (`models/listed_copies.rs`)
+  - No drawing path of our own: Bevy draws what shares a mesh and a material with
+    one draw. So copies keep theirs (no baked mesh each, one material for a `Look`)
+  - Lit per vertex, each copy has one colour of light with a direction in its
+    `MeshTag`, as moving objects have: no shader change and 4 bytes a copy. A light
+    for each corner would need a mesh or a texture for each copy. Seen from above
+    only, at five places in it, so it's as bright as the ground it stands on. A
+    copy isn't in its own way
+  - Copies of 1 m or more cast baked shadows, smaller ones none (the ground is lit
+    every half metre or so); per pixel all do. Cast shadows turns it off
+  - Chunks: ground is cut into objects in Blender, each left out by itself when out
+    of view. Copies aren't grouped: Bevy leaves out each by itself, by view and by
+    distance, which is finer
+  - What they cost (dev build): for each 10,000 copies about 2.4 ms a frame lit per
+    vertex and 5 ms per pixel, and 14 to 25 KB of memory each (two entities a copy).
+    So keep to about 10,000 in a level lit per pixel and 20,000 per vertex, thinned
+    out far away: a judgement from those costs, not a limit that was measured. Many
+    more need grouping ("Later" below)
+  - Hidden with distance: each copy goes at one of 16 distances between the two
+    set, fading out by dither: all are whole up to the first, none are there from the
+    second. Off unless set. Not in the flat views (Top, Front).
+    Any object has Rendering > Hide beyond, which hides at once
+  - Solid unless set (Solid), as every part of a model was before, except a mesh whose
+    materials are all cut out or see-through in the file: grass, reeds, leaf litter.
+    Not by size: a small step or tile would be fallen through. A tree with an opaque
+    trunk is solid, leaves too. Read as the model is placed, from the file's own
+    materials, so a Look or PS2 Materials changes nothing. Wire fences and glass
+    panes, 50 or more of them, need Solid set; so do tiles whose image's alpha is
+    linked in Blender though nothing in it is see-through. Small opaque things (pebbles) are
+    solid: each 1,000 cost about 0.5 ms a frame while playing, as the physics looks at
+    each, and unticking Solid saves it. A physics object has the shape of all its
+    parts, whatever Solid says
+  - Copies of an object that isn't Static are lit with it as it moves, in one colour
+    for all of it, as its other parts are
 - [ ] Part 3, wind sway; cut-out leaves and grass sorted and lit right in both
   lighting methods. To know:
   - Shadow and depth passes have shaders of their own (`nos_cutout_shadow.wgsl`):
@@ -131,6 +166,20 @@ lighting methods.
 - [ ] Part 4, the Apartment's yard or woods. To know: ground cut into squares of about
   half a metre takes baked light and painted edges well;
   `test_level/tools/make_layers_test.py` is an example of such ground
+
+Later (left out of part 2):
+- [ ] Game code: adding, removing and counting copies (Unreal's
+      `UInstancedStaticMeshComponent::AddInstance`). Nothing needs it yet, and a copy
+      added in play needs light of its own, lit per vertex. And Hide beyond from game
+      code (Unreal's `SetCullDistance`): when one distance changes or goes, every mesh
+      that has one is sent to the graphics card again, so a game changing them each
+      frame beside a big scatter would pay for all of it each time
+- [ ] Many more copies than 20,000: groups of them as one thing to leave out, to light
+      and to bump into, with one list of places on the graphics card (Unreal's
+      hierarchical instanced static mesh)
+- [ ] Simpler meshes far away (Unreal's LODs), and Hide beyond fading out
+- [ ] A mesh under 50 times in a file drawn together when asked for (Unreal's
+      instanced static mesh takes any number)
 
 Later (left out of part 1):
 - [ ] Normal, roughness and metal maps for each layer (Unreal's landscape layers
@@ -148,3 +197,11 @@ Known (found in review of part 1, not fixed yet):
 - [ ] When another texture is chosen for a layer, the ground shows without its layers
       until that file has loaded (read in the code, not seen): keep the old ones until
       then
+
+Known (found in part 2, older):
+- [ ] Lit per vertex, Wireframe and Lit Wireframe draw stray lines for everything
+      that's baked (LayersTest shows it, also in the build before)
+- [ ] Lit per pixel, a texture is now and then drawn (it seems) without its smaller copies for the
+      whole run, if it loads in the frame its material is made (session 118's log,
+      "Found, not fixed": what fixes it in `mipmap.rs`, and why it isn't): once in 7
+      runs of one view, in the build before too. Makes picture comparisons stray

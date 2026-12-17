@@ -5,6 +5,89 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 119, thousands of copies from Blender (item 30 part 2)
+
+**Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts": what was
+decided and why)
+- A mesh that's in a model's file 50 times or more (grass, trees scattered in
+  Blender) is drawn together, in one draw, in both lighting methods (`copies.rs`).
+  The whole scatter is one object in the Scene panel.
+- Lit per vertex each copy has one colour of baked light, as bright as the ground
+  under it. The old build gave every copy a baked mesh of its own: the test level's
+  bake took 32 s, now 0.2 s.
+- Copies are solid unless set, as all parts of a model are, except a mesh that's all cut
+  out or see-through (grass). Not by size: small steps and tiles would be fallen through.
+  Copies of a model that isn't Static are lit with it as it moves.
+- The Console says once which mesh's copies are drawn together, and how to undo it.
+- Properties > Copies of ..., one section a mesh: Draw together, Thin out far away (All
+  shown to, None beyond), Cast shadows, Solid. Rendering > Hide beyond for any object.
+- Geometry Nodes need one exporter setting on (Geometry Nodes Instances); linked
+  duplicates and particles none. Files with GPU Instances are read too.
+- `test_level/tools/make_scatter_test.py` makes the level ScatterTest (gitignored):
+  6161 clumps and 70 pines on painted ground in 16 chunks. The Apartment isn't touched.
+- No game-code functions ("Later" in World building says why). C API still 43.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  finished, `cargo.exe test --workspace --lib --bins --tests` all passed (editor 281,
+  engine 331, copies on the graphics card 3, the test level's classes 73)
+
+**Measured** (dev build, hidden 1920x1080 window, no vsync, settings swapped within
+one run; median of six rounds, rounds about 0.5 ms either way, up to 1.8)
+
+| ScatterTest | together | not batched | thinned out 15 to 25 m |
+|---|---|---|---|
+| per vertex | 2.5 ms, 16 draws | 3.9 ms, 3540 | 2.5 ms, 16 |
+| per pixel | 6.0 ms, 16 + 79 for shadows | 11.8 ms, 3540 + 14460 | 5.2 ms, 16 + 79 |
+| per vertex, 10,000 clumps | 3.5 ms | 5.8 ms | 3.0 ms |
+| per pixel, 10,000 clumps | 8.1 ms | 18.2 ms | 6.3 ms |
+
+10,000 clumps against 100: about 145 MB more memory per vertex and 255 MB per pixel,
+0.5 s longer to load, no more than about 15 MB on the graphics card; their light is
+baked in 20 ms. Solid copies, in a test without a picture: 1,000 cost 0.4 ms more a
+frame while playing, 3,000 2.2 ms, 10,000 5.1 ms.
+
+**Found in review, fixed** (each seen to happen in a test first)
+- Changing one scatter's distances, or anything with a distance going away, made
+  others fade by the wrong ones: Bevy numbers its table of distances anew and doesn't
+  tell the meshes. Now they're all sent again in that frame
+- 50 copies or more of a floor tile or a step lost their collision
+- Looking at an object in Properties could drop what was set for Solid (by reading)
+
+**Checked by eye** (hidden runs, `screenshots/s119/`)
+- ScatterTest in both methods, thinned out, in fog at half Render Scale with a TV
+  showing it, in Collision, Baked Lighting, Lit Wireframe, Light Count, from the
+  top, and in the game; the Properties sections. After the review's fixes: both
+  methods, Collision (trees solid, grass not) and Properties again
+- a model exported again with the editor open: its copies follow. 943 pixels are
+  other than after a restart (light baked a second time, as in session 118)
+- Blender's own files: Geometry Nodes, particles, linked duplicates, GPU Instances
+- sixteen pictures of existing levels (a still Apartment without its sky, MapsTest,
+  SunTest, CutoutTest, LayersTest) against a separate build of ac66664, with the
+  lighting method set in the level: the same to the pixel, but for one run. The
+  kitchen per pixel came out with another ceiling grain (48,378 pixels) once on the
+  final build; six more runs of each build: new 6 of 6 the same as before, old 5 of 6
+  (its floor was off once, 53,744 pixels). Most likely the flaw below; not traced.
+  After the review's fixes: all sixteen the same, and MapsTest with `--lighting` too
+
+**Found, not fixed** (older; "Known" in World building)
+- Wireframe draws stray lines for baked meshes, lit per vertex
+- Lit per pixel, now and then one texture seems drawn without its smaller copies (part
+  1's note on `mipmap.rs`), also in the old build. The two systems that set the
+  method with `--lighting` are ordered now
+
+**Unverified**
+- Frame times after the review's fixes (a table sent again only when a distance
+  changes). The sixteen views weren't taken again after the last change, which only
+  touched what's solid, Properties and docs
+- Changing the settings with the mouse, undo, duplicating and moving a scatter by
+  hand (the data behind them is tested); walking into a solid tree
+- The Scene panel leaving copies out of an opened model's parts, and one selection
+  box a mesh: no test; only the box was seen
+- Other graphics cards; a release build's frame times
+
+**Next**: item 30 part 3, wind sway, and leaves and grass sorted and lit right.
+
+---
+
 ## 2026-12-17: Session 118, ground textures blended in Blender (item 30 part 1)
 
 **Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts": the plan,
