@@ -5,6 +5,29 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: The Apartment's moon and neon sign light the room themselves (asked by the user)
+
+**Done**
+- The Moonlight spot light is gone: looked at from the window it was a flashlight
+  in the sky. The sky's own moon shines in, makes the shaft per pixel, and moves
+  with the time of day. It stands at 22 degrees at 03:14 (was 14).
+- Moonlight is blue in every level with a time of day (`time_of_day.rs`), not the
+  disc's near white.
+- The VHS sign's light comes from its letters (one tube light each, and a cyan one
+  on the underline), also in its prefab. Glowing surfaces still light nothing by
+  themselves.
+- Seven README pictures retaken. Built and tested in a separate copy of 91e4dc1 with
+  the Windows `cargo.exe`: `cargo.exe build` and all of `cargo.exe test --workspace
+  --lib --bins --tests` passed with the moon; the test level's 73 again with the sign.
+
+**Checked by eye** (hidden runs, both methods): living room, window, kitchen, sign,
+bedroom and storage (no moonlight through walls), 04:30.
+**Unverified**: frame time (per pixel the sign has 4 shadow-casting lights, was 1; the
+moon's shadows in place of the spot's); while playing.
+**Next**: as in the entry below.
+
+---
+
 ## 2026-12-17: Session 119, thousands of copies from Blender (item 30 part 2)
 
 **Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts": what was

@@ -248,7 +248,8 @@ foliage) is left for later.
         - Noon is the light set in Level Settings, from the Sky's Height and
           Direction; the sun is up from 6 to 18 (no seasons or places on Earth)
         - Its light fades to none at the horizon; from about 18:35 to 5:25 the
-          disc is the moon, across from it, with 0.12 of the sun's light. In
+          disc is the moon, across from it, with 0.12 of the sun's light, blue
+          (`MOONLIGHT_COLOR`; until 2026-12-17 the disc's near white). In
           between (18:00 to 18:35, 5:25 to 6:00) there's no sun light and no
           shadow map. Sun shadows switches the moon's too
         - The sky's colours are its Night / Dusk / Day buttons' (its own rows
@@ -476,8 +477,12 @@ foliage) is left for later.
           camera stands, and the camera's own, still do
       - [x] Part 4b, the Apartment and the README's pictures. Per vertex (the
         default) the Apartment is the old one to the pixel. Decided:
-        - The shaft is the Moonlight's (the spot light `NightPassing` moves, not
-          the level's sun), in an Effect Volume over the living room and kitchen,
+        - The shaft was the Moonlight's (a spot light `NightPassing` moved, not
+          the level's sun). **Changed 2026-12-17**, as the user saw that lamp in
+          the sky like a flashlight: the sky's own moon shines in (Level Settings:
+          Sun intensity 18, Sun fog glow 6), 22° high at 03:14 (was 14°, whose
+          light would end in the kitchen), and goes round by itself; the spot is
+          gone. It's in an Effect Volume over the living room and kitchen,
           one open space, not the whole level: the bedroom and storage have no
           window, so fog there would only grey the dark (and the storage
           camera's picture) and cost time
@@ -489,7 +494,11 @@ foliage) is left for later.
           dark corner by the window) and the four fill lights 0: they're no real
           lamps, and without shadows they'd shine in the air through walls
         - Glow brightness 3 on the bedroom's tube, the VHS sign and the kitchen's
-          neon strip. With tone mapping and bloom off the sign's pink turns a bit
+          neon strip. Since 2026-12-17 the VHS sign's light comes from its
+          letters: a short tube light on each of V, H and S and a cyan one on the
+          underline, 14 cm in front (nearer, each light shows as a spot on the
+          board), instead of one 1.4 m tube 38 cm off the wall. A light on each
+          stroke looked the same. With tone mapping and bloom off the sign's pink turns a bit
           lilac, as colours above 1 are cut off; left so
         - The `Flashlight` class: Fades evenly (a wall half a metre away keeps its
           wallpaper) and a Fog glow of 0.5, both fields. Its brightness and reach

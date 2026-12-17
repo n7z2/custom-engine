@@ -45,6 +45,8 @@ const FULL_SUN: f32 = 0.3;
 const MOON_TAKES_OVER: f32 = 0.15;
 /// The full moon's light, as a share of the sun's.
 const MOONLIGHT: f32 = 0.12;
+/// Its colour: blue, as eyes see the night by, not the near white of the disc.
+const MOONLIGHT_COLOR: [f32; 3] = [0.5, 0.65, 1.0];
 /// The ambient light's share and colour at night and at dusk (by day, 1).
 const NIGHT_AMBIENT: (f32, [f32; 3]) = (0.35, [0.6, 0.75, 1.0]);
 const DUSK_AMBIENT: (f32, [f32; 3]) = (0.65, [1.0, 0.82, 0.78]);
@@ -194,7 +196,7 @@ pub fn day_at(hours: f32, sky: &Sky, level: &NosEnvironment) -> Day {
         ambient_color: tinted(level.ambient_color, blend(night_ambient.1, dusk_ambient.1, [1.0; 3])),
         ambient_intensity: level.ambient_intensity * blend_one(night_ambient.0, dusk_ambient.0, 1.0),
         sun_direction: -to_light,
-        sun_color: if is_moon { Color::srgb_from_array(night.disc_color) } else { tinted(level.sun_color, low_sun) },
+        sun_color: if is_moon { Color::srgb_from_array(MOONLIGHT_COLOR) } else { tinted(level.sun_color, low_sun) },
         sun_intensity: level.sun_intensity * if is_moon { MOONLIGHT * disc } else { ease(0.0, FULL_SUN, up) },
         // As the horizon's changes: the level's own by day.
         fog_color: tinted(level.fog_color, share(horizon, day.horizon)),
@@ -253,6 +255,8 @@ mod tests {
         assert_eq!(dusk.sky.horizon, Sky::dusk().horizon);
         let env = &night.environment;
         assert!(env.sun_intensity > 0.0 && env.sun_intensity < noon.environment.sun_intensity * 0.2, "moonlight");
+        let moonlight = env.sun_color.to_srgba();
+        assert!(moonlight.blue > moonlight.red * 1.5, "blue, whatever the sun's colour: {moonlight:?}");
         assert!(env.ambient_intensity < dusk.environment.ambient_intensity);
         assert!(dusk.environment.ambient_intensity < noon.environment.ambient_intensity);
         let fog = |day: &Day| day.environment.fog_color.to_srgba();

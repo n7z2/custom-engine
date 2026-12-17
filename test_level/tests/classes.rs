@@ -2014,18 +2014,24 @@ fn the_apartments_night_starts_as_it_looked_and_ends_before_dawn() {
     assert!(near([fog.red, fog.green, fog.blue], [0.03, 0.035, 0.07]), "{fog:?}");
     assert!(near(day.sky.top, Sky::night().top) && near(day.sky.horizon, Sky::night().horizon));
     assert_eq!(day.disc, 1.0);
-    assert!((day.sky.disc_height - 14.0).abs() < 0.05 && (day.sky.disc_direction - 180.0).abs() < 0.05, "{:?}", day.sky);
+    // The moon, straight out of the living room's window, and high enough for
+    // its light to end on the living room's floor.
+    assert!((day.sky.disc_height - 22.0).abs() < 0.05 && (day.sky.disc_direction.abs() - 180.0).abs() < 0.05, "{:?}", day.sky);
     let tinted = |c: [f32; 3]| [0, 1, 2].map(|i| c[i] * day.clouds[i]);
     assert!(near(tinted(clouds.color), Clouds::default().color) && near(tinted(clouds.dark_color), Clouds::default().dark_color));
 
     let passing = level.objects.iter().filter_map(|o| o.actor.as_ref()).find(|a| a.class == "NightPassing").expect("the night goes by");
-    let text = |field: &str| passing.fields[field].clone().into_rust::<String>().unwrap();
-    assert!(matches!(kind(&text("light_source")), ObjectKind::SpotLight { .. }));
-    kind(&text("window"));
+    assert!(!passing.fields.contains_key("light_source"), "the moon's own light shines in, and goes round with it");
     let until: f32 = passing.fields["until"].clone().into_rust().unwrap();
     let end = day_at(until, sky, &env);
     assert_eq!(end.environment.fog_color, day.environment.fog_color, "still full night");
     assert_eq!((end.sky.top, end.sky.horizon, end.disc), (day.sky.top, day.sky.horizon, 1.0));
+    for now in [&day, &end] {
+        let moon = &now.environment;
+        assert!(moon.sun_intensity > 0.0 && moon.sun_shadows, "the moon lights the level");
+        assert!(moon.sun_direction.distance(-now.sky.disc_dir()) < 1e-3, "from where it's seen");
+        assert!(moon.sun_direction.z < -0.8, "in at the window, which looks out to +Z: {}", moon.sun_direction);
+    }
 }
 
 /// Lit per pixel, the air in the living room and kitchen shows the moonlight
@@ -2039,6 +2045,7 @@ fn the_apartments_moonlight_shows_in_the_living_rooms_air() {
     let place = |name: &str| Transform::from(&object(name).transform);
 
     assert!(level.environment.picture.is_empty() && level.environment.lighting_method.is_none(), "nothing for the whole level");
+    assert!(level.environment.sun_fog_glow > 1.0, "the moon's shaft: {}", level.environment.sun_fog_glow);
     let air = object("Effect Volume: Living");
     let ObjectKind::PostProcessVolume(volume) = &air.kind else { panic!("{:?}", air.kind) };
     assert!(volume.picture.volumetric_fog.is_some_and(|fog| fog > 0.0));
@@ -2060,7 +2067,6 @@ fn the_apartments_moonlight_shows_in_the_living_rooms_air() {
             continue;
         };
         match object.name.as_str() {
-            "Moonlight" => assert!(shadows && fog_glow > 1.0, "its shaft: {fog_glow}"),
             name if !shadows => assert_eq!(fog_glow, 0.0, "{name}"),
             name => assert!(fog_glow <= 1.0, "{name} {fog_glow}"),
         }
@@ -2071,6 +2077,16 @@ fn the_apartments_moonlight_shows_in_the_living_rooms_air() {
         assert!(glow && glow_brightness > 1.0, "{name} {glow_brightness}");
     }
     assert!(object("Neon Sign").look.glow_brightness > 1.0);
+
+    // The sign's light comes from its letters and the line under them: a light
+    // on each, right in front of it.
+    let sign = place("Neon Sign");
+    let lights: Vec<_> = level.objects.iter().filter(|o| o.name.starts_with("Neon Sign Light")).collect();
+    assert_eq!(lights.len(), 4, "V, H, S and the underline");
+    for light in lights {
+        let at = sign.compute_matrix().inverse().transform_point3(Transform::from(&light.transform).translation);
+        assert!(at.x.abs() < 0.62 && at.y.abs() < 0.3 && at.z > 0.0 && at.z < 0.25, "{} at {at}", light.name);
+    }
 }
 
 /// The plant's leaves are cut-outs (glTF MASK), so their shadows have holes.

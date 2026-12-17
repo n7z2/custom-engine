@@ -21,7 +21,8 @@ public:
     /// keep it night. The hour it starts at lets none go by; from 0 to 24 is a
     /// whole day.
     float until = 4.5f;
-    /// The light shining in at the window (a Spot Light); none for only the sky.
+    /// A lamp shining in at the window (a Spot Light). None where the sky's own moon
+    /// does, as in the Apartment (Level Settings > Sun intensity): it moves by itself.
     nos::Entity light_source;
     /// What the light goes round: an object in the middle of the window.
     nos::Entity window;
