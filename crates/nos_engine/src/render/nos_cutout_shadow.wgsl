@@ -6,6 +6,9 @@
 // colour's below one half), so light passes through the holes. Solid surfaces
 // don't run it (only when Bevy must write the depth itself, for the sun's
 // shadow on graphics cards that can't keep it).
+//
+// The same before a view with ambient occlusion is drawn (`ambient_occlusion.rs`):
+// its depth, and for every solid surface (NORMAL_PREPASS) which way it faces.
 
 #import bevy_pbr::prepass_io::{VertexOutput, FragmentOutput}
 #import bevy_render::globals::Globals
@@ -71,6 +74,12 @@ fn solid_here(in: VertexOutput) -> bool {
 #ifdef PREPASS_FRAGMENT
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
+#ifdef NORMAL_PREPASS
+    // The triangle's own way, not the smoothed one: ambient occlusion looks at
+    // the shape as it is, and a low-poly one's smoothed normals would darken it
+    // in the middle of its faces. Towards the view, as screens count down.
+    let facing = normalize(cross(dpdy(in.world_position.xyz), dpdx(in.world_position.xyz)));
+#endif
 #ifdef MAY_DISCARD
     if !solid_here(in) {
         discard;
@@ -81,7 +90,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     out.frag_depth = in.unclipped_depth;
 #endif
 #ifdef NORMAL_PREPASS
-    out.normal = vec4<f32>(normalize(in.world_normal) * 0.5 + vec3<f32>(0.5), 1.0);
+    out.normal = vec4<f32>(facing * 0.5 + vec3<f32>(0.5), 1.0);
 #endif
     return out;
 }

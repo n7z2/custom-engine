@@ -48,6 +48,7 @@ use bevy::{
         fullscreen_vertex_shader::fullscreen_shader_vertex_state,
     },
     ecs::query::QueryItem,
+    pbr::ScreenSpaceAmbientOcclusion,
     prelude::*,
     render::{
         render_graph::{NodeRunError, RenderGraphApp, RenderGraphContext, RenderLabel, ViewNode, ViewNodeRunner},
@@ -65,6 +66,7 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    ambient_occlusion::{AmbientOcclusion, DrawnWith},
     draw_mode::DrawMode,
     lighting::{per_pixel, ActiveLightingMethod},
     post_process_volume::{volumes_in_order, IgnorePostProcessVolumes, PostProcessVolume},
@@ -148,15 +150,19 @@ pub enum PictureSetting {
     Shoulder = 2,
     Bloom = 3,
     BloomThreshold = 4,
+    AmbientOcclusion = 5,
+    OcclusionRadius = 6,
 }
 
 impl PictureSetting {
-    pub const ALL: [PictureSetting; 5] = [
+    pub const ALL: [PictureSetting; 7] = [
         PictureSetting::Exposure,
         PictureSetting::Toe,
         PictureSetting::Shoulder,
         PictureSetting::Bloom,
         PictureSetting::BloomThreshold,
+        PictureSetting::AmbientOcclusion,
+        PictureSetting::OcclusionRadius,
     ];
 
     pub fn from_index(index: u32) -> Option<Self> {
@@ -168,8 +174,9 @@ impl PictureSetting {
         match self {
             PictureSetting::Exposure => (-8.0, 8.0),
             PictureSetting::Toe | PictureSetting::Shoulder => (0.0, 1.0),
-            PictureSetting::Bloom => (0.0, 4.0),
+            PictureSetting::Bloom | PictureSetting::AmbientOcclusion => (0.0, 4.0),
             PictureSetting::BloomThreshold => (0.0, 8.0),
+            PictureSetting::OcclusionRadius => (0.05, 5.0),
         }
     }
 
@@ -208,6 +215,15 @@ pub struct PictureSettings {
     /// shows. Unreal: `BloomThreshold`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bloom_threshold: Option<f32>,
+    /// How much darker corners and places where things touch get, of the light
+    /// from all around ([`super::ambient_occlusion`]): 1 is as much as is
+    /// hidden from it, 0 none. Unreal: `AmbientOcclusionIntensity`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ambient_occlusion: Option<f32>,
+    /// How near things have to be to darken each other so, metres. Unreal:
+    /// `AmbientOcclusionRadius`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occlusion_radius: Option<f32>,
 }
 
 impl PictureSettings {
@@ -223,6 +239,8 @@ impl PictureSettings {
             PictureSetting::Shoulder => self.shoulder,
             PictureSetting::Bloom => self.bloom,
             PictureSetting::BloomThreshold => self.bloom_threshold,
+            PictureSetting::AmbientOcclusion => self.ambient_occlusion,
+            PictureSetting::OcclusionRadius => self.occlusion_radius,
         }
     }
 
@@ -233,6 +251,8 @@ impl PictureSettings {
             PictureSetting::Shoulder => &mut self.shoulder,
             PictureSetting::Bloom => &mut self.bloom,
             PictureSetting::BloomThreshold => &mut self.bloom_threshold,
+            PictureSetting::AmbientOcclusion => &mut self.ambient_occlusion,
+            PictureSetting::OcclusionRadius => &mut self.occlusion_radius,
         } = value;
     }
 }
@@ -246,14 +266,24 @@ pub struct Picture {
     pub shoulder: f32,
     pub bloom: f32,
     pub bloom_threshold: f32,
+    pub ambient_occlusion: f32,
+    pub occlusion_radius: f32,
 }
 
 impl Default for Picture {
     /// The engine's own look: dark and middling colours exactly as lit, the
     /// brightest pressed together a little, a faint glow around only the
-    /// brightest things.
+    /// brightest things, corners as dark as they'd be.
     fn default() -> Self {
-        Self { exposure: 0.0, toe: 0.0, shoulder: 0.2, bloom: 1.0, bloom_threshold: 0.8 }
+        Self {
+            exposure: 0.0,
+            toe: 0.0,
+            shoulder: 0.2,
+            bloom: 1.0,
+            bloom_threshold: 0.8,
+            ambient_occlusion: 1.0,
+            occlusion_radius: 1.0,
+        }
     }
 }
 
@@ -265,6 +295,8 @@ impl Picture {
             PictureSetting::Shoulder => self.shoulder,
             PictureSetting::Bloom => self.bloom,
             PictureSetting::BloomThreshold => self.bloom_threshold,
+            PictureSetting::AmbientOcclusion => self.ambient_occlusion,
+            PictureSetting::OcclusionRadius => self.occlusion_radius,
         }
     }
 
@@ -279,8 +311,11 @@ impl Picture {
                 PictureSetting::Shoulder => &mut self.shoulder,
                 PictureSetting::Bloom => &mut self.bloom,
                 PictureSetting::BloomThreshold => &mut self.bloom_threshold,
+                PictureSetting::AmbientOcclusion => &mut self.ambient_occlusion,
+                PictureSetting::OcclusionRadius => &mut self.occlusion_radius,
             };
-            *now += (to - *now) * amount;
+            // Exactly `to` all the way there, so a value set reads back as set.
+            *now = *now * (1.0 - amount) + to * amount;
         }
         self
     }
@@ -378,8 +413,8 @@ fn same_bloom(a: &Bloom, b: &Bloom) -> bool {
     a.intensity == b.intensity && a.prefilter.threshold == b.prefilter.threshold && a.max_mip_dimension == b.max_mip_dimension
 }
 
-/// Each 3D camera's [`FinalPicture`] and bloom, from where it is now, and
-/// whether it draws into a picture that keeps bright light.
+/// Each 3D camera's [`FinalPicture`], bloom and ambient occlusion, from where it
+/// is now, and whether it draws into a picture that keeps bright light.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update_pictures(
     mut commands: Commands,
@@ -388,33 +423,34 @@ fn update_pictures(
     env: EnvironmentNow,
     settings: Option<Res<UserSettings>>,
     mut cameras: Query<
-        (Entity, &mut Camera, &GlobalTransform, Option<&ChildOf>, Option<&FinalPicture>, Option<&Bloom>),
+        (
+            Entity, &mut Camera, &GlobalTransform, Option<&ChildOf>, Option<&FinalPicture>, Option<&Bloom>, Option<&AmbientOcclusion>,
+        ),
         (With<Camera3d>, Without<IgnorePostProcessVolumes>),
     >,
     own: Query<&CameraPicture>,
     objects: Query<(&LevelObject, &GlobalTransform, Option<&ListOrder>)>,
 ) {
-    let (tone_mapping, quality) = settings.map_or((true, EffectQuality::default()), |s| {
+    let (tone_mapping, quality, occlusion) = settings.map_or((true, EffectQuality::default(), EffectQuality::default()), |s| {
         let s = s.applied();
-        (s.tone_mapping, s.bloom_quality)
+        (s.tone_mapping, s.bloom_quality, s.ambient_occlusion_quality)
     });
-    let on = per_pixel(method) && draw.is_none_or(|d| d.shows_bright_light()) && (tone_mapping || quality.is_on());
-    let volumes = if on { volumes_in_order(&objects) } else { Vec::new() };
-    for (entity, mut camera, place, parent, has_picture, has_bloom) in &mut cameras {
-        if !on {
-            // Only what was set here.
-            if has_picture.is_some() {
-                camera.hdr = false;
-                commands.entity(entity).remove::<(FinalPicture, Bloom)>();
-            }
-            continue;
+    let lit = per_pixel(method) && draw.is_none_or(|d| d.shows_bright_light());
+    // Each of the two goes without the other.
+    let on = lit && (tone_mapping || quality.is_on());
+    let occludes = lit && occlusion.is_on();
+    let volumes = if on || occludes { volumes_in_order(&objects) } else { Vec::new() };
+    for (entity, mut camera, place, parent, has_picture, has_bloom, has_occlusion) in &mut cameras {
+        // Only what was set here.
+        if !on && has_picture.is_some() {
+            camera.hdr = false;
+            commands.entity(entity).remove::<(FinalPicture, Bloom)>();
         }
-        if !camera.is_active {
-            continue;
+        if !occludes && has_occlusion.is_some() {
+            commands.entity(entity).remove::<DrawnWith>();
         }
-        // Looked at first: a camera written to counts as changed.
-        if !camera.hdr {
-            camera.hdr = true;
+        if !(on || occludes) || !camera.is_active {
+            continue;
         }
         let at = place.translation();
         let inside = volumes.iter().map(|(volume, place)| (*volume, volume.weight_at(place, at)));
@@ -422,6 +458,26 @@ fn update_pictures(
         let own = own.get(entity).or_else(|_| parent.map_or(Err(()), |p| own.get(p.parent()).map_err(drop)));
         let own = own.map_or_else(|_| default(), |own| own.0);
         let picture = final_picture(&env.picture, inside, &own);
+        match (AmbientOcclusion::of(&picture, occlusion), has_occlusion) {
+            (Some(wanted), None) => {
+                // With Bevy's own switch, which brings the prepasses.
+                commands.entity(entity).insert((wanted, ScreenSpaceAmbientOcclusion::default()));
+            }
+            (Some(wanted), Some(has)) if *has != wanted => {
+                commands.entity(entity).insert(wanted);
+            }
+            (None, Some(_)) if occludes => {
+                commands.entity(entity).remove::<DrawnWith>();
+            }
+            _ => {}
+        }
+        if !on {
+            continue;
+        }
+        // Looked at first: a camera written to counts as changed.
+        if !camera.hdr {
+            camera.hdr = true;
+        }
         let wanted = FinalPicture { picture, tone_mapping, color_levels: env.color_levels, dither: env.dither };
         if has_picture != Some(&wanted) {
             commands.entity(entity).insert(wanted);
@@ -644,6 +700,7 @@ impl FromWorld for PicturePipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::core_pipeline::prepass::{DepthPrepass, NormalPrepass};
     use crate::{
         level::{spawn_object, LevelObjectData, ObjectKind},
         project::ProjectSettings,
@@ -737,6 +794,73 @@ mod tests {
         app.insert_resource(settings);
     }
 
+    /// Whether the camera has ambient occlusion, with all that's drawn for it
+    /// or with none of it.
+    fn occludes(app: &App, view: Entity) -> bool {
+        let view = app.world().entity(view);
+        let has = [
+            view.contains::<AmbientOcclusion>(),
+            view.contains::<ScreenSpaceAmbientOcclusion>(),
+            view.contains::<DepthPrepass>(),
+            view.contains::<NormalPrepass>(),
+        ];
+        assert!(has == [true; 4] || has == [false; 4], "all or none: {has:?}");
+        has[0]
+    }
+
+    #[test]
+    fn per_pixel_cameras_get_ambient_occlusion_where_they_are() {
+        let mut app = app(LightingMethod::PerPixel);
+        let picture = PictureSettings { ambient_occlusion: Some(0.0), ..default() };
+        let volume = PostProcessVolume { size: [4.0; 3], blend_radius: 0.0, picture, ..default() };
+        let place = Transform::from_xyz(0.0, 0.0, -20.0);
+        spawn_object(app.world_mut(), &LevelObjectData::new("Open Air", place, ObjectKind::PostProcessVolume(volume)));
+        let view = app.world_mut().spawn(Camera3d::default()).id();
+        let preview = app.world_mut().spawn((Camera3d::default(), IgnorePostProcessVolumes)).id();
+        app.update();
+        let normal = Picture::default();
+        let drawn = AmbientOcclusion { intensity: normal.ambient_occlusion, radius: normal.occlusion_radius, quality: EffectQuality::Medium };
+        assert!(occludes(&app, view) && !occludes(&app, preview), "a thumbnail is drawn as before");
+        assert_eq!(app.world().get::<AmbientOcclusion>(view), Some(&drawn));
+
+        // The level's, then what the view is in, then the camera's own.
+        app.world_mut().resource_mut::<NosEnvironment>().picture.occlusion_radius = Some(2.0);
+        app.update();
+        assert_eq!(app.world().get::<AmbientOcclusion>(view).unwrap().radius, 2.0);
+        app.world_mut().get_mut::<Transform>(view).unwrap().translation.z = -20.0;
+        app.update();
+        assert!(!occludes(&app, view), "none there: nothing drawn for it");
+        assert!(set_picture_value(app.world_mut(), view, PictureSetting::AmbientOcclusion, Some(3.0)));
+        app.update();
+        assert!(occludes(&app, view));
+        assert_eq!(app.world().get::<AmbientOcclusion>(view).unwrap().intensity, 3.0);
+
+        // The player's choice, and it goes without the other effects.
+        player_settings(&mut app, |s| {
+            (s.tone_mapping, s.bloom_quality, s.ambient_occlusion_quality) = (false, EffectQuality::Off, EffectQuality::High)
+        });
+        app.update();
+        assert!(occludes(&app, view) && !app.world().get::<Camera>(view).unwrap().hdr);
+        assert_eq!(app.world().get::<AmbientOcclusion>(view).unwrap().quality, EffectQuality::High);
+        player_settings(&mut app, |s| s.ambient_occlusion_quality = EffectQuality::Off);
+        app.update();
+        assert!(!occludes(&app, view) && app.world().get::<Camera>(view).unwrap().hdr, "nor the others without it");
+
+        // View modes that show numbers as colours, and back to per vertex.
+        player_settings(&mut app, |_| {});
+        app.update();
+        assert!(occludes(&app, view));
+        app.insert_resource(DrawMode::Unlit);
+        app.update();
+        assert!(!occludes(&app, view));
+        app.insert_resource(DrawMode::LightingOnly);
+        app.update();
+        assert!(occludes(&app, view));
+        app.insert_resource(ActiveLightingMethod(LightingMethod::PerVertex));
+        app.update();
+        assert!(!occludes(&app, view));
+    }
+
     #[test]
     fn per_vertex_nothing_runs() {
         let mut app = app(LightingMethod::PerVertex);
@@ -745,6 +869,7 @@ mod tests {
         app.update();
         assert!(!app.world().get::<Camera>(view).unwrap().hdr);
         assert!(app.world().get::<FinalPicture>(view).is_none() && app.world().get::<Bloom>(view).is_none());
+        assert!(!occludes(&app, view), "nor ambient occlusion, nor what it looks at");
     }
 
     #[test]

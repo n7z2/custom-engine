@@ -1794,6 +1794,7 @@ fn cpp_screen_effect_vectors_are_set_and_read_back() {
     assert_eq!(tags, ["Set", "ReadBack", "Unset", "NotOn", "Picture"]);
     let own = app.world().get::<nos_engine::render::picture::CameraPicture>(camera).expect("set from C++").0;
     assert_eq!((own.exposure, own.bloom), (Some(-1.0), None));
+    assert_eq!((own.ambient_occlusion, own.occlusion_radius), (Some(2.0), Some(0.75)));
     let effects = app.world().get::<ScreenEffects>(camera).expect("put on from C++");
     let vignette = effects.get("Shaders/Vignette.wgsl").unwrap();
     assert_eq!(vignette.vector("edge_colour"), Some([0.1, 0.2, 0.9, 0.0]));
@@ -2265,6 +2266,7 @@ fn cpp_settings_are_chosen_applied_and_saved() {
         render_scale: 0.4,
         tone_mapping: false,
         bloom_quality: EffectQuality::High,
+        ambient_occlusion_quality: EffectQuality::Low,
     };
     let settings = app.world().resource::<UserSettings>();
     assert_eq!(settings.applied(), &wanted, "applied from C++");
@@ -2463,7 +2465,7 @@ fn apartment_options_menu_changes_the_players_settings() {
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
-/// The options menu's TONE MAPPING and BLOOM, listed only for a game lit per pixel.
+/// The options menu's TONE MAPPING, BLOOM and AMBIENT OCCLUSION, listed only for a game lit per pixel.
 #[test]
 fn apartment_options_menu_has_the_per_pixel_effects_when_asked() {
     use nos_engine::{
@@ -2480,7 +2482,9 @@ fn apartment_options_menu_has_the_per_pixel_effects_when_asked() {
         app
     };
     let mut app = with(&[("start_open", "true")]);
-    assert!(element(&mut app, "ToneMapping").is_none() && element(&mut app, "Bloom").is_none(), "they'd change nothing");
+    for name in ["ToneMapping", "Bloom", "Occlusion"] {
+        assert!(element(&mut app, name).is_none(), "{name} would change nothing");
+    }
 
     let mut app = with(&[("start_open", "true"), ("per_pixel_options", "true")]);
     let used = |app: &mut App, name: &str, says: WidgetSays| {
@@ -2497,6 +2501,11 @@ fn apartment_options_menu_has_the_per_pixel_effects_when_asked() {
     for (quality, name) in [(EffectQuality::High, "HIGH"), (EffectQuality::Off, "OFF"), (EffectQuality::Low, "LOW")] {
         assert_eq!(used(&mut app, "Bloom", WidgetSays::Clicked), (false, quality));
         assert_eq!(text_of(&mut app, "BloomQuality"), name);
+    }
+    for (quality, name) in [(EffectQuality::High, "HIGH"), (EffectQuality::Off, "OFF")] {
+        assert_eq!(used(&mut app, "Occlusion", WidgetSays::Clicked), (false, EffectQuality::Low), "bloom stays");
+        assert_eq!(app.world().resource::<UserSettings>().applied().ambient_occlusion_quality, quality);
+        assert_eq!(text_of(&mut app, "OcclusionQuality"), name);
     }
 }
 

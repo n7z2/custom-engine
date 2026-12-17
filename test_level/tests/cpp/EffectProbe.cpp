@@ -29,6 +29,8 @@ public:
             tags.add(self, "Picture");
         }
         screen.set_picture_value(self, nos::PictureSetting::Exposure, -1.0f);
+        screen.set_picture_value(self, nos::PictureSetting::AmbientOcclusion, 2.0f);
+        screen.set_picture_value(self, nos::PictureSetting::OcclusionRadius, 0.75f);
     }
 };
 

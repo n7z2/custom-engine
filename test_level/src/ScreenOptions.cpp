@@ -134,14 +134,8 @@ void ScreenOptions::make_menu() {
             settings.set_tone_mapping_enabled(on);
             settings.apply();
         });
-        nos::Entity bloom = widgets.add(add_row(column, "BLOOM"), nos::WidgetType::Button, "Bloom");
-        widgets.set_size(bloom, 132.0f, 0.0f);
-        widgets.set_padding(bloom, 6.0f, 1.0f, 6.0f, 1.0f);
-        widgets.set_alignment(bloom, nos::Align::Start, nos::Align::Centre);
-        bloom_text = widgets.add(bloom, nos::WidgetType::Text, "BloomQuality");
-        widgets.set_font(bloom_text, "", 16.0f);
-        widgets.set_colour(bloom_text, bone);
-        widgets.on_clicked(bloom, [this] { next_bloom_quality(); });
+        bloom_text = add_quality(column, "BLOOM", "Bloom", [this] { next_bloom_quality(); });
+        occlusion_text = add_quality(column, "AMBIENT OCCLUSION", "Occlusion", [this] { next_occlusion_quality(); });
     }
 
     // The monitor's window sizes, in a list that scrolls.
@@ -290,6 +284,19 @@ void ScreenOptions::use_pressed_key() {
     }
 }
 
+nos::Entity ScreenOptions::add_quality(nos::Entity column, const std::string& label, const std::string& name,
+                                       std::function<void()> clicked) {
+    nos::Entity button = widgets.add(add_row(column, label), nos::WidgetType::Button, name);
+    widgets.set_size(button, 132.0f, 0.0f);
+    widgets.set_padding(button, 6.0f, 1.0f, 6.0f, 1.0f);
+    widgets.set_alignment(button, nos::Align::Start, nos::Align::Centre);
+    nos::Entity text = widgets.add(button, nos::WidgetType::Text, name + "Quality");
+    widgets.set_font(text, "", 16.0f);
+    widgets.set_colour(text, bone);
+    widgets.on_clicked(button, std::move(clicked));
+    return text;
+}
+
 void ScreenOptions::open_menu() {
     open = true;
     listening = -1;
@@ -321,12 +328,25 @@ void ScreenOptions::show_settings() {
         const char* names[] = {"OFF", "LOW", "MEDIUM", "HIGH"};
         widgets.set_checked(tone_mapping, settings.tone_mapping_enabled());
         widgets.set_text(bloom_text, names[static_cast<uint32_t>(settings.bloom_quality())]);
+        widgets.set_text(occlusion_text, names[static_cast<uint32_t>(settings.ambient_occlusion_quality())]);
     }
 }
 
+namespace {
+/// Off, Low, Medium, High, then Off again.
+nos::EffectQuality after(nos::EffectQuality quality) {
+    return static_cast<nos::EffectQuality>((static_cast<uint32_t>(quality) + 1) % 4);
+}
+}  // namespace
+
 void ScreenOptions::next_bloom_quality() {
-    uint32_t now = static_cast<uint32_t>(settings.bloom_quality());
-    settings.set_bloom_quality(static_cast<nos::EffectQuality>((now + 1) % 4));
+    settings.set_bloom_quality(after(settings.bloom_quality()));
+    settings.apply();
+    show_settings();
+}
+
+void ScreenOptions::next_occlusion_quality() {
+    settings.set_ambient_occlusion_quality(after(settings.ambient_occlusion_quality()));
     settings.apply();
     show_settings();
 }

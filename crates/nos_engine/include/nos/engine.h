@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 40
+#define NOS_API_VERSION 41
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -155,8 +155,9 @@ enum { NOS_MOVE_ARRIVED = 0, NOS_MOVE_BLOCKED = 1, NOS_MOVE_STOPPED = 2 };
    (Unreal: EWindowMode Windowed, WindowedFullscreen, Fullscreen). */
 enum { NOS_WINDOWED = 0, NOS_BORDERLESS = 1, NOS_FULLSCREEN = 2 };
 
-/* How good an effect is drawn, for settings_set_bloom_quality (Unreal: a
-   scalability group's quality). */
+/* How good an effect is drawn, for settings_set_bloom_quality and
+   settings_set_ambient_occlusion_quality (Unreal: a scalability group's
+   quality). */
 enum { NOS_QUALITY_OFF = 0, NOS_QUALITY_LOW = 1, NOS_QUALITY_MEDIUM = 2, NOS_QUALITY_HIGH = 3 };
 
 /* What widgets_add makes (Unreal: UCanvasPanel, UHorizontalBox, UVerticalBox,
@@ -619,7 +620,8 @@ struct NosApi {
     /* How a camera's picture is made of its light, over the level's and the
        Effect Volumes' until reset or play stops (counts lit per pixel):
        0 exposure (stops, -8 to 8), 1 toe and 2 shoulder of the tone curve
-       (0 to 1), 3 bloom (0 to 4), 4 the brightness bloom starts from (0 to 8).
+       (0 to 1), 3 bloom (0 to 4), 4 the brightness bloom starts from (0 to 8),
+       5 ambient occlusion (0 to 4), 6 its radius (metres, 0.05 to 5).
        False for an unknown setting, not a camera, or not a number. Unreal: a
        camera's PostProcessSettings. */
     bool (*screen_set_picture_value)(void*, NosEntity camera, uint32_t setting, float value);
@@ -737,6 +739,11 @@ struct NosApi {
        NOS_QUALITY_HIGH; another is left alone. Unreal: SetPostProcessingQuality. */
     void (*settings_set_bloom_quality)(void*, uint32_t quality);
     uint32_t (*settings_bloom_quality)(void*);
+    /* Lit per pixel: the darkening of corners and of places where things touch,
+       as settings_set_bloom_quality. Unreal: SetPostProcessingQuality
+       (r.AmbientOcclusionLevels). */
+    void (*settings_set_ambient_occlusion_quality)(void*, uint32_t quality);
+    uint32_t (*settings_ambient_occlusion_quality)(void*);
     /* Uses what's chosen and saves it. Unreal: ApplySettings. */
     void (*settings_apply)(void*);
     /* Saves what's chosen without using it; false if it couldn't be written.

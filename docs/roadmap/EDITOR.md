@@ -1482,3 +1482,9 @@ a game needs them:
 - [ ] The editor's lines (boxes, grid, light shapes) drawn after the picture's
       exposure, bloom and screen effects, as Unreal's (left out of roadmap item
       29 part 1)
+- [ ] Show: an Ambient occlusion switch in the viewport, and a view mode of it
+      alone (Unreal's show flag and buffer view; its quality row and Lighting
+      Only do it meanwhile; left out of roadmap item 29 part 2)
+- [ ] Picture settings: ambient occlusion's finer ones (Unreal's static
+      fraction, fade out distance, power, bias, mip blend; left out of roadmap
+      item 29 part 2)

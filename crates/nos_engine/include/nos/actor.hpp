@@ -637,8 +637,8 @@ enum class WindowMode : uint32_t {
     Fullscreen = NOS_FULLSCREEN,
 };
 
-/// How good an effect is drawn, off too: settings.set_bloom_quality. Unreal: a
-/// scalability group's quality.
+/// How good an effect is drawn, off too: settings.set_bloom_quality,
+/// settings.set_ambient_occlusion_quality. Unreal: a scalability group's quality.
 enum class EffectQuality : uint32_t {
     Off = NOS_QUALITY_OFF,
     Low = NOS_QUALITY_LOW,
@@ -647,7 +647,8 @@ enum class EffectQuality : uint32_t {
 };
 
 /// How a camera's picture is made of its light, for screen.set_picture_value.
-/// Unreal: the Exposure, Film and Bloom members of FPostProcessSettings.
+/// Unreal: the Exposure, Film, Bloom and Ambient Occlusion members of
+/// FPostProcessSettings.
 enum class PictureSetting : uint32_t {
     /// Stops brighter (or darker, below 0), -8 to 8. Unreal: AutoExposureBias.
     Exposure = 0,
@@ -661,6 +662,13 @@ enum class PictureSetting : uint32_t {
     /// How bright something has to be to glow, 0 to 8; 1 is the brightest a
     /// screen shows. Unreal: BloomThreshold.
     BloomThreshold = 4,
+    /// How much darker corners and places where things touch get, of the light
+    /// from all around, 0 to 4; 1 is as much as is hidden from it. Unreal:
+    /// AmbientOcclusionIntensity.
+    AmbientOcclusion = 5,
+    /// How near things have to be to darken each other so, metres, 0.05 to 5.
+    /// Unreal: AmbientOcclusionRadius.
+    OcclusionRadius = 6,
 };
 
 /// What screen.set_show_flag turns on and off (Unreal: show flags).
@@ -1583,9 +1591,9 @@ public:
         NosVec4 v = api().screen_effect_vector(ctx(), camera.bits(), shader.c_str(), name.c_str());
         return {v.x, v.y, v.z, v.w};
     }
-    /// Sets the exposure, tone curve or bloom of `camera`'s picture (the
-    /// player's view, camera.object(), or a Camera placed in the level), over
-    /// what the level and the Effect Volumes it's in say, until
+    /// Sets the exposure, tone curve, bloom or ambient occlusion of `camera`'s
+    /// picture (the player's view, camera.object(), or a Camera placed in the
+    /// level), over what the level and the Effect Volumes it's in say, until
     /// reset_picture_value or play stops. Counts when lit per pixel. Kept in
     /// the setting's range; false if `camera` isn't a camera. Unreal: a
     /// camera's PostProcessSettings, with its bOverride_ switch on.
@@ -1885,6 +1893,16 @@ public:
     void set_bloom_quality(EffectQuality quality) { api().settings_set_bloom_quality(ctx(), static_cast<uint32_t>(quality)); }
     /// Unreal: GetPostProcessingQuality.
     EffectQuality bloom_quality() const { return static_cast<EffectQuality>(api().settings_bloom_quality(ctx())); }
+    /// Lit per pixel, how the darkening of corners and of places where things
+    /// touch (ambient occlusion) is drawn, or Off. Unreal:
+    /// SetPostProcessingQuality (r.AmbientOcclusionLevels).
+    void set_ambient_occlusion_quality(EffectQuality quality) {
+        api().settings_set_ambient_occlusion_quality(ctx(), static_cast<uint32_t>(quality));
+    }
+    /// Unreal: GetPostProcessingQuality.
+    EffectQuality ambient_occlusion_quality() const {
+        return static_cast<EffectQuality>(api().settings_ambient_occlusion_quality(ctx()));
+    }
     /// Uses what's chosen and saves it. Unreal: ApplySettings.
     void apply() { api().settings_apply(ctx()); }
     /// Saves what's chosen without using it; false if it couldn't be written.

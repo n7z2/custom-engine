@@ -137,6 +137,17 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
             },
         })
         .set(asset_plugin())
+        // Not Bevy's warning, in builds with debug checks only, "Too many
+        // textures in mesh pipeline view layout": it counts more than 10, for
+        // WebGL's and WebGPU's sake, which allow 16 in all. With what ambient
+        // occlusion reads there are 11, on graphics cards that can have arrays
+        // of textures (one is for Bevy's decals, only there), which allow far
+        // more. Hides any other warning from that file too: recheck on
+        // upgrading Bevy.
+        .set(bevy::log::LogPlugin {
+            filter: format!("{},bevy_pbr::render::mesh_view_bindings=error", bevy::log::DEFAULT_FILTER),
+            ..default()
+        })
         .set(window_plugin(title))
         .set(bevy::render::RenderPlugin {
             // Edges drawn as lines: `DrawMode::Wireframe`.

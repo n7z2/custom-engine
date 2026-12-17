@@ -10,9 +10,9 @@
 //! `docs/manual/ActorContext.md`, "settings".
 //!
 //! A standalone game ([`crate::render::NosPresentPlugin`]) puts all of it on its
-//! window; in the editor's Play only the render scale, tone mapping and bloom
-//! are used (the editor's own window keeps its size, as Unreal's Play in viewport
-//! does).
+//! window; in the editor's Play only the render scale, tone mapping, bloom and
+//! ambient occlusion are used (the editor's own window keeps its size, as
+//! Unreal's Play in viewport does).
 
 use std::{
     path::{Path, PathBuf},
@@ -93,6 +93,9 @@ pub struct ScreenSettings {
     /// Lit per pixel: how the glow around bright things is drawn, off too.
     /// Unreal: `r.BloomQuality`, in its Post Processing quality.
     pub bloom_quality: EffectQuality,
+    /// Lit per pixel: how the darkening of corners is drawn, off too. Unreal:
+    /// `r.AmbientOcclusionLevels`, in its Post Processing quality.
+    pub ambient_occlusion_quality: EffectQuality,
 }
 
 impl Default for ScreenSettings {
@@ -105,6 +108,7 @@ impl Default for ScreenSettings {
             render_scale: 1.0,
             tone_mapping: true,
             bloom_quality: EffectQuality::Medium,
+            ambient_occlusion_quality: EffectQuality::Medium,
         }
     }
 }
@@ -135,6 +139,7 @@ impl ScreenSettings {
             render_scale: project.rendering.render_scale,
             tone_mapping: project.rendering.tone_mapping,
             bloom_quality: project.rendering.bloom_quality,
+            ambient_occlusion_quality: project.rendering.ambient_occlusion_quality,
         }
         .clamped()
     }
@@ -167,6 +172,8 @@ struct PlayerFile {
     tone_mapping: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bloom_quality: Option<EffectQuality>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ambient_occlusion_quality: Option<EffectQuality>,
 }
 
 impl PlayerFile {
@@ -179,6 +186,7 @@ impl PlayerFile {
             render_scale: Some(s.render_scale),
             tone_mapping: Some(s.tone_mapping),
             bloom_quality: Some(s.bloom_quality),
+            ambient_occlusion_quality: Some(s.ambient_occlusion_quality),
         }
     }
 
@@ -191,6 +199,7 @@ impl PlayerFile {
             render_scale: self.render_scale.unwrap_or(defaults.render_scale),
             tone_mapping: self.tone_mapping.unwrap_or(defaults.tone_mapping),
             bloom_quality: self.bloom_quality.unwrap_or(defaults.bloom_quality),
+            ambient_occlusion_quality: self.ambient_occlusion_quality.unwrap_or(defaults.ambient_occlusion_quality),
         }
         .clamped()
     }
@@ -639,6 +648,7 @@ mod tests {
                 render_scale: 0.5,
                 tone_mapping: true,
                 bloom_quality: EffectQuality::Medium,
+                ambient_occlusion_quality: EffectQuality::Medium,
             }
         );
         let settings = UserSettings::new(defaults.clone(), Some(temp_file("none")));

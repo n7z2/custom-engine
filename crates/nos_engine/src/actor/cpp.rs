@@ -39,7 +39,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 40;
+pub const NOS_API_VERSION: u32 = 41;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -852,7 +852,8 @@ pub struct NosApi {
     pub screen_set_effect_vector: extern "C" fn(Ctx, u64, Text, Text, NosVec4) -> bool,
     /// Camera, shader, setting.
     pub screen_effect_vector: extern "C" fn(Ctx, u64, Text, Text) -> NosVec4,
-    /// A camera's exposure, tone curve or bloom (a `PictureSetting`'s number).
+    /// A camera's exposure, tone curve, bloom or ambient occlusion (a
+    /// `PictureSetting`'s number).
     pub screen_set_picture_value: extern "C" fn(Ctx, u64, u32, f32) -> bool,
     pub screen_reset_picture_value: extern "C" fn(Ctx, u64, u32) -> bool,
     pub screen_picture_value: extern "C" fn(Ctx, u64, u32) -> f32,
@@ -920,6 +921,8 @@ pub struct NosApi {
     /// An `EffectQuality`'s number; an unknown one is left alone.
     pub settings_set_bloom_quality: extern "C" fn(Ctx, u32),
     pub settings_bloom_quality: extern "C" fn(Ctx) -> u32,
+    pub settings_set_ambient_occlusion_quality: extern "C" fn(Ctx, u32),
+    pub settings_ambient_occlusion_quality: extern "C" fn(Ctx) -> u32,
     pub settings_apply: extern "C" fn(Ctx),
     pub settings_save: extern "C" fn(Ctx) -> bool,
     pub settings_reset_to_defaults: extern "C" fn(Ctx),
@@ -1749,6 +1752,14 @@ extern "C" fn api_settings_set_bloom_quality(ctx: Ctx, quality: u32) {
 extern "C" fn api_settings_bloom_quality(ctx: Ctx) -> u32 {
     with(ctx, |ctx| ctx.settings().bloom_quality().index())
 }
+extern "C" fn api_settings_set_ambient_occlusion_quality(ctx: Ctx, quality: u32) {
+    if let Some(quality) = EffectQuality::from_index(quality) {
+        with(ctx, |ctx| ctx.settings().set_ambient_occlusion_quality(quality))
+    }
+}
+extern "C" fn api_settings_ambient_occlusion_quality(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.settings().ambient_occlusion_quality().index())
+}
 extern "C" fn api_settings_apply(ctx: Ctx) {
     with(ctx, |ctx| ctx.settings().apply())
 }
@@ -1953,6 +1964,8 @@ static API: NosApi = NosApi {
     settings_tone_mapping_enabled: api_settings_tone_mapping_enabled,
     settings_set_bloom_quality: api_settings_set_bloom_quality,
     settings_bloom_quality: api_settings_bloom_quality,
+    settings_set_ambient_occlusion_quality: api_settings_set_ambient_occlusion_quality,
+    settings_ambient_occlusion_quality: api_settings_ambient_occlusion_quality,
     settings_apply: api_settings_apply,
     settings_save: api_settings_save,
     settings_reset_to_defaults: api_settings_reset_to_defaults,
@@ -3039,6 +3052,10 @@ mod tests {
             assert!(!(API.screen_reset_picture_value)(ctx, not_a_camera, bloom));
             assert_eq!((API.screen_picture_value)(ctx, not_a_camera, bloom), 0.0);
         }
+        let (occlusion, radius) = (PictureSetting::AmbientOcclusion as u32, PictureSetting::OcclusionRadius as u32);
+        assert!((API.screen_set_picture_value)(ctx, v, occlusion, 2.0) && (API.screen_set_picture_value)(ctx, v, radius, 0.0));
+        assert_eq!((API.screen_picture_value)(ctx, v, occlusion), 2.0);
+        assert_eq!((API.screen_picture_value)(ctx, v, radius), 0.05, "kept in range");
         assert!(!(API.screen_set_picture_value)(ctx, v, 99, 1.0), "no such setting");
         assert!(!(API.screen_reset_picture_value)(ctx, v, 99));
         assert_eq!((API.screen_picture_value)(ctx, v, 99), 0.0);
@@ -3050,9 +3067,14 @@ mod tests {
         (API.settings_set_bloom_quality)(ctx, 99); // not one: left alone
         assert!(!(API.settings_tone_mapping_enabled)(ctx));
         assert_eq!((API.settings_bloom_quality)(ctx), 3);
+        assert_eq!((API.settings_ambient_occlusion_quality)(ctx), EffectQuality::Medium.index());
+        (API.settings_set_ambient_occlusion_quality)(ctx, EffectQuality::Low.index());
+        (API.settings_set_ambient_occlusion_quality)(ctx, 99); // not one: left alone
+        assert_eq!((API.settings_ambient_occlusion_quality)(ctx), 1);
         (API.settings_apply)(ctx);
         let used = actx.ecs.get_resource::<crate::settings::UserSettings>().unwrap().applied().clone();
         assert_eq!((used.tone_mapping, used.bloom_quality), (false, EffectQuality::High));
+        assert_eq!(used.ambient_occlusion_quality, EffectQuality::Low);
     }
 
     #[test]

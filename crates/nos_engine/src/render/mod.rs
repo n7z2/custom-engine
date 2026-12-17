@@ -4,7 +4,8 @@
 //!   lighting, per-vertex fog, 16-bit colour quantisation and ordered dither;
 //!   or, with the Lighting Method set to per-pixel ([`lighting`]), real-time
 //!   lights at each pixel with the same textures, fog and colour levels, then
-//!   bloom and tone mapping ([`picture`]).
+//!   bloom and tone mapping ([`picture`]), with corners darkened
+//!   ([`ambient_occlusion`]).
 //! * [`NosRenderTarget`] – the scene renders into an image the size of where it's
 //!   shown (the window, or the editor's viewport) times a render scale (Unreal:
 //!   screen percentage; 1 by default, less for the PS2's big pixels), stretched
@@ -15,6 +16,7 @@
 //! * glTF imports from Blender automatically have their `StandardMaterial`
 //!   swapped for a [`NosMaterial`].
 
+pub mod ambient_occlusion;
 pub mod draw_mode;
 pub mod lighting;
 mod mipmap;
@@ -39,7 +41,7 @@ use bevy::{
         mesh::MeshVertexBufferLayoutRef,
         view::RenderLayers,
         render_resource::{
-            AsBindGroup, Extent3d, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
+            AsBindGroup, Extent3d, Face, PrimitiveState, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
             TextureDimension, TextureFormat, TextureUsages,
         },
     },
@@ -58,6 +60,7 @@ const FLAG_UNLIT: u32 = 1;
 const FLAG_VCOL_IS_LIGHTING: u32 = 2;
 const FLAG_ALPHA_MASK: u32 = 4;
 const FLAG_ADD: u32 = 8;
+const FLAG_SEE_THROUGH: u32 = 16;
 /// Bits 8 to 11: the [`DrawMode`](draw_mode::DrawMode)'s index.
 const DRAW_MODE_SHIFT: u32 = 8;
 
@@ -70,13 +73,14 @@ impl Plugin for NosRenderPlugin {
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
-        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
-            // No prepasses. Lit per vertex, shadows are baked into vertex
-            // colours or drawn as blobs, and there are no Bevy lights, so
-            // no shadow maps are drawn; per pixel, the real-time lights whose
-            // Shadows are on draw our surfaces into their shadow maps
-            // (`lighting`), cut-outs with their holes (`nos_cutout_shadow.wgsl`).
-            prepass_enabled: false,
+        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+            // Lit per vertex, shadows are baked into vertex colours or drawn as
+            // blobs, and there are no Bevy lights, so no shadow maps are drawn;
+            // per pixel, the real-time lights whose Shadows are on draw our
+            // surfaces into their shadow maps (`lighting`), cut-outs with their
+            // holes (`nos_cutout_shadow.wgsl`). Prepasses are drawn only for
+            // cameras with ambient occlusion (`ambient_occlusion`).
+            prepass_enabled: true,
             shadows_enabled: true,
             ..default()
         })
@@ -176,8 +180,8 @@ pub struct NosEnvironment {
     /// This level's Lighting Method (Level Settings), over the project's;
     /// `None` follows the project's. See [`lighting`].
     pub lighting_method: Option<lighting::LightingMethod>,
-    /// What the level sets of its picture: exposure, tone mapping, bloom (lit
-    /// per pixel). Effect Volumes change it where the view is in them.
+    /// What the level sets of its picture: exposure, tone mapping, bloom,
+    /// ambient occlusion (lit per pixel). Effect Volumes change it where the view is in them.
     pub picture: picture::PictureSettings,
 }
 
@@ -491,7 +495,8 @@ impl Material for NosMaterial {
 
     /// Drawn into shadow maps (per pixel), a cut-out leaves its holes out, so
     /// light passes through them. Bevy runs it only for surfaces that may leave
-    /// holes; solid ones are drawn without it.
+    /// holes; solid ones are drawn without it. Also for what ambient occlusion
+    /// looks at: then every solid surface runs it, for its normals.
     fn prepass_fragment_shader() -> ShaderRef {
         CUTOUT_SHADOW_SHADER_PATH.into()
     }
@@ -514,7 +519,19 @@ impl Material for NosMaterial {
                 fragment.shader_defs.push(def.into());
             }
         }
+        leave_out_backs(&mut descriptor.primitive, key.mesh_key);
         Ok(())
+    }
+}
+
+/// What ambient occlusion looks at ([`ambient_occlusion`], the only one that
+/// wants normals) leaves out the backs of faces, as surfaces themselves are
+/// drawn. Bevy doesn't there by itself: a back would be in the view's depth and
+/// then not drawn, a hole in the picture. Shadow maps keep them: a one-sided
+/// wall casts a shadow from both sides.
+fn leave_out_backs(primitive: &mut PrimitiveState, key: MeshPipelineKey) {
+    if key.contains(MeshPipelineKey::NORMAL_PREPASS) {
+        primitive.cull_mode = Some(Face::Back);
     }
 }
 
@@ -529,6 +546,7 @@ fn shader_defs(key: NosMaterialKey, high_range: bool) -> Vec<&'static str> {
 }
 
 /// Lighting shared by every material this frame.
+#[derive(Default)]
 struct FrameLighting {
     ambient: Vec4,
     sun_dir: Vec4,
@@ -562,6 +580,9 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
     }
     if mat.alpha_mode == AlphaMode::Add {
         flags |= FLAG_ADD;
+    }
+    if lighting::see_through(mat) {
+        flags |= FLAG_SEE_THROUGH;
     }
     NosMaterialUniform {
         base_color: linear_vec4(mat.base_color),
@@ -1013,6 +1034,39 @@ fn spawn_present_camera(mut commands: Commands, target: Res<NosRenderTarget>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Backs of faces are left out of what ambient occlusion looks at, as of the
+    /// picture (or they'd be holes in it), and only there: not of shadow maps,
+    /// and the picture's own drawing is as Bevy sets it.
+    #[test]
+    fn backs_are_no_holes_in_the_picture() {
+        let sides = |before: Option<Face>, key: MeshPipelineKey| {
+            let mut primitive = PrimitiveState { cull_mode: before, ..default() };
+            leave_out_backs(&mut primitive, key);
+            primitive.cull_mode
+        };
+        let looked_at = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NORMAL_PREPASS;
+        assert_eq!(sides(None, looked_at), Some(Face::Back));
+        assert_eq!(sides(None, looked_at | MeshPipelineKey::MAY_DISCARD), Some(Face::Back), "cut-outs too");
+        let shadow_map = MeshPipelineKey::DEPTH_PREPASS;
+        assert_eq!(sides(None, shadow_map), None);
+        assert_eq!(sides(None, shadow_map | MeshPipelineKey::UNCLIPPED_DEPTH_ORTHO), None, "the sun's");
+        assert_eq!(sides(Some(Face::Back), MeshPipelineKey::empty()), Some(Face::Back));
+    }
+
+    /// Glass, glows and particles aren't in what ambient occlusion looks at, so
+    /// their shader is told to leave it alone; solid ones and cut-outs aren't.
+    #[test]
+    fn see_through_surfaces_are_told_to_the_shader() {
+        let told = |alpha_mode| {
+            let material = NosMaterial { alpha_mode, ..default() };
+            build_uniform(&FrameLighting::default(), &material).flags & FLAG_SEE_THROUGH != 0
+        };
+        for glass in [AlphaMode::Blend, AlphaMode::Premultiplied, AlphaMode::Add, AlphaMode::Multiply] {
+            assert!(told(glass), "{glass:?}");
+        }
+        assert!(!told(AlphaMode::Opaque) && !told(AlphaMode::Mask(0.5)));
+    }
 
     /// The cut-out shadow shader reads the same material as the main one.
     #[test]

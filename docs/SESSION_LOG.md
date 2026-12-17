@@ -5,6 +5,72 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 114, Ambient occlusion (item 29 part 2 of 4)
+
+**Done** ([Rendering](roadmap/RENDERING.md) 7, with what was decided and the cost)
+- Per pixel only, on by default (Medium): corners and places where things touch
+  get less ambient and bounced light. Our own, drawn in the place of Bevy's.
+- Level Settings and an Effect Volume's Picture: Ambient occlusion, Occlusion
+  radius. Project Settings > Rendering: Ambient Occlusion Quality.
+- Game code (Rust, C, C++; C API 41): `PictureSetting::AmbientOcclusion` /
+  `OcclusionRadius`, `settings.set_ambient_occlusion_quality` /
+  `ambient_occlusion_quality`.
+- The Apartment's `ScreenOptions` also lists AMBIENT OCCLUSION
+  (`per_pixel_options`, off in the level).
+- A picture value set from game code now reads back exactly as set (it could be
+  off in the last digit). Bevy's "Too many textures" warning, which the effect
+  brought in builds with debug checks, isn't logged any more.
+- Found in review and fixed: with the effect on, the back of a one-sided surface
+  (a Plane from below, a mirrored object, the inside of a box the view is in) cut
+  a hole in the picture, down to the clear colour. It also left black specks down
+  a corner of the Apartment's living room. The effect now leaves backs out, as
+  the picture does; shadow maps are as they were.
+- **Existing levels lit per pixel look different**: slightly darker corners.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor
+  276 + 2 (own_look) + 6 (own_names), nos_engine 293, cpp_parity 2, manual 14,
+  old_name 2, nos_header_tool 6, nos_derive 2, test_level classes 72, all
+  passing.
+
+**Checked by eye** (hidden runs, `screenshots/s114*`). `fbase*` are from a separate
+build of the last commit (d4b9976, its own target folder and assets), `fnew*`
+(effect on) and `foff*` (off) from this code with the final defaults (strength 1,
+radius 1 m, Medium), two of each compared:
+- old against new, per vertex, and per pixel with it off, nine places each: those
+  where nothing moves the same to the pixel (but one stray pixel, per vertex in
+  the bedroom, that two new pictures differ by too). Living room, kitchen,
+  outside, CCTV, storage (per vertex) and the game's opening have flicker, rain
+  and TVs; the living room and storage per vertex differ old to new a little more
+  than two of one build do, by one colour level. For CCTV and the opening, where
+  that was so too, six moments of each build (`fp-*`) gave an old and a
+  new picture closer to each other than any two of one build, the TVs left out
+- effect on against off: bedside, window and rain, plant, CCTV picture, SunTest,
+  CutoutTest, MapsTest, Unlit to Wireframe, Render Scale 25, top and front
+  views; at almost no strength the same as off to one colour level.
+  Many also in a copy of the level with only bright ambient light, where it shows
+- backs of faces (`back-*`, a throwaway level): a Plane from below with a box and
+  the sky behind it, a mirrored box, the view inside a box, each with the effect
+  off, on before the fix, on after it
+- the pictures above with the effect on are from before that fix. Seven still
+  views taken again with both programs (`same-*`): the same to the pixel, but 4
+  pixels in SunTest; by the plant only the specks are gone
+- the three qualities; the view moved by 5 cm at a time, at Low and Medium
+- a strong Effect Volume, right up against a wall, Project Settings, Level
+  Settings, Properties, the options menu in play
+
+**Unverified**: no automated test draws the occlusion itself: the tests check its
+settings, which cameras have it, the numbers given to the shader and, by looking
+for text in them, the shaders; how it looks was only checked by eye. That the
+living room and storage differ per vertex is put down to flicker, without a test
+of its own (the review found from the code that per-vertex drawing can't have
+changed). Clicking and dragging
+the new rows by hand; a moving view watched
+live (only still pictures compared); the flashlight with it; other graphics cards;
+frame times in a visible window or release build (part 4). Per vertex, two runs of
+each build at two places: no difference larger than the old build's own (5.9 and
+7.3 ms in the same room). Known flaws: RENDERING.md 7, part 2.
+**Next**: item 29 part 3, volumetric fog with light shafts.
+
 ## 2026-12-17: Session 113, Tone mapping and bloom (item 29 part 1 of 4)
 
 **Done** (item 29 split into 4 parts, [Rendering](roadmap/RENDERING.md) 7)

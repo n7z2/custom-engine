@@ -18,6 +18,9 @@
 //   bounced light too, so neither goes through walls; a tube light's row of
 //   lights is shadowed from its middle (our own light loop, as Bevy's
 //   `apply_pbr_lighting` with the same functions, for that).
+// * With SCREEN_SPACE_AMBIENT_OCCLUSION (Bevy's switch, set with ours:
+//   `ambient_occlusion.rs`) the light from all around, ambient and bounced, is
+//   darkened where things close by are in its way.
 // * With HIGH_RANGE (per pixel, the view has bloom or tone mapping) light stays
 //   as bright as it is, and colour levels and dither come after tone mapping
 //   (`picture.wgsl`).
@@ -48,6 +51,9 @@
     mesh_view_bindings::{clusterable_objects, lights},
     shadows,
 }
+#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
+#import bevy_pbr::mesh_view_bindings::screen_space_ambient_occlusion_texture
+#endif
 #endif
 
 const FLAG_UNLIT: u32 = 1u;
@@ -55,6 +61,8 @@ const FLAG_VCOL_IS_LIGHTING: u32 = 2u;
 const FLAG_ALPHA_MASK: u32 = 4u;
 // Added to what's behind it: fire, sparks.
 const FLAG_ADD: u32 = 8u;
+// Neither opaque nor a cut-out: glass, glows, particles.
+const FLAG_SEE_THROUGH: u32 = 16u;
 
 // How surfaces are drawn (`DrawMode`), in bits 8 to 11 of the flags.
 const DRAW_LIT: u32 = 0u;
@@ -530,9 +538,25 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
         }
         direct = direct + lighting::directional_light(i, &input, true) * lit;
     }
+    let arrives = from_all_around(in);
     let indirect = pbr_ambient::ambient_light(world_position, N, V, NdotV, diffuse_color, F0, perceptual_roughness, vec3<f32>(1.0));
     let diffuse = surface * (1.0 - metallic);
-    return view.exposure * (direct + indirect) + diffuse * bounced * (material.surface.z * 81.0 / 4.0 / 3.14159265) * view.exposure;
+    return view.exposure * (direct + indirect * arrives) + diffuse * bounced * arrives * (material.surface.z * 81.0 / 4.0 / 3.14159265) * view.exposure;
+}
+
+// How much of the light that comes from all around arrives at this pixel, 0 to
+// 1: less in corners and where things touch (`ambient_occlusion.wgsl`). A
+// see-through surface isn't in that picture: what's behind it is.
+fn from_all_around(in: NosVertexOutput) -> f32 {
+#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
+    if (material.flags & FLAG_SEE_THROUGH) == 0u {
+        let pixel = vec2<i32>(in.clip_position.xy - view.viewport.xy);
+        let arrives = textureLoad(screen_space_ambient_occlusion_texture, pixel, 0).r;
+        // Never 0 once drawn: not ready yet.
+        return select(arrives, 1.0, arrives <= 0.0);
+    }
+#endif
+    return 1.0;
 }
 
 // How far a pixel is past the sun's shadows: 0 up to nine tenths of the way to

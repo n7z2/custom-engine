@@ -69,8 +69,8 @@ pub struct PostProcessVolume {
     /// view inside it, in this order, each with its weight and settings.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<ScreenEffect>,
-    /// What it sets of the picture's exposure, tone mapping and bloom (lit per
-    /// pixel). Unreal: the volume's `Settings`.
+    /// What it sets of the picture's exposure, tone mapping, bloom and ambient
+    /// occlusion (lit per pixel). Unreal: the volume's `Settings`.
     #[serde(skip_serializing_if = "PictureSettings::is_empty")]
     pub picture: PictureSettings,
 }

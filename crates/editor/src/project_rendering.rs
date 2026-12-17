@@ -1,5 +1,6 @@
 //! Project Settings > Rendering: how levels are lit (the Lighting Method and,
-//! lit per pixel, the Shadow Quality, Tone Mapping and Bloom Quality), what
+//! lit per pixel, the Shadow Quality, Tone Mapping, Bloom Quality and Ambient
+//! Occlusion Quality), what
 //! a player's screen starts with (`project.ron`'s
 //! `screen` and its render scale, until they choose otherwise in the game's
 //! options), how textures and models are made ready (the PS2 switches, the
@@ -115,6 +116,10 @@ pub fn rendering_page(ui: &mut egui::Ui, rendering: &mut ProjectRendering, scree
             });
             setting(ui, "Bloom Quality", BLOOM_QUALITY_HINT, &mut rendering.bloom_quality, &default.bloom_quality, |ui, quality| {
                 quality_list(ui, "Bloom Quality", quality, EffectQuality::ALL.map(|q| (q, q.name())));
+            });
+            let (occlusion, normal) = (&mut rendering.ambient_occlusion_quality, &default.ambient_occlusion_quality);
+            setting(ui, "Ambient Occlusion Quality", AMBIENT_OCCLUSION_QUALITY_HINT, occlusion, normal, |ui, quality| {
+                quality_list(ui, "Ambient Occlusion Quality", quality, EffectQuality::ALL.map(|q| (q, q.name())));
             });
         });
     });
@@ -254,6 +259,13 @@ const BLOOM_QUALITY_HINT: &str = "How the glow around bright things is drawn whe
      Level Settings and Effect Volumes. What a player starts with, until they choose otherwise in the game's \
      options. Per-vertex lighting has none.";
 
+/// What the Ambient Occlusion Quality's row says about it.
+const AMBIENT_OCCLUSION_QUALITY_HINT: &str = "How corners and places where things touch are darkened when lit per \
+     pixel, as less light from all around gets there. Off: they aren't. Low to High: looked at more closely, so finer \
+     around small things, and costlier. How dark and how far: Ambient occlusion and Occlusion radius in Level Settings \
+     and Effect Volumes. What a player starts with, until they choose otherwise in the game's options. Per-vertex \
+     lighting has none.";
+
 /// A quality row's dropdown (`row` its name): the qualities with their names,
 /// the chosen one's radio button on.
 fn quality_list<Q: Copy + PartialEq, const N: usize>(ui: &mut egui::Ui, row: &str, quality: &mut Q, all: [(Q, &str); N]) {
@@ -314,6 +326,9 @@ mod tests {
         app.world_mut().resource_mut::<ProjectSettings>().rendering.bloom_quality = EffectQuality::Off;
         app.update();
         assert_eq!(app.world().resource::<UserSettings>().applied().bloom_quality, EffectQuality::Off, "the effects too");
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.ambient_occlusion_quality = EffectQuality::High;
+        app.update();
+        assert_eq!(app.world().resource::<UserSettings>().applied().ambient_occlusion_quality, EffectQuality::High);
 
         // Changed while playing: counts after Stop, once the copy from before
         // Play is back.
@@ -371,6 +386,7 @@ mod tests {
             "Medium",
             "Tone Mapping",
             "Bloom Quality",
+            "Ambient Occlusion Quality",
             "SCREEN",
             "Resolution",
             "Window Mode",

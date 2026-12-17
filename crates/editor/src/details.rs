@@ -1294,8 +1294,8 @@ impl Panel<'_, '_> {
         });
     }
 
-    /// Unreal's Post Process Volume Settings, its Exposure, Film and Bloom
-    /// (here Picture), then its Brush Settings (here the box's size).
+    /// Unreal's Post Process Volume Settings, its Exposure, Film, Bloom and
+    /// Ambient Occlusion (here Picture), then its Brush Settings (here the box's size).
     fn post_process_volume(&mut self, object: &mut LevelObjectData) {
         let ObjectKind::PostProcessVolume(volume) = &mut object.kind else { return };
         let normal = PostProcessVolume::default();
@@ -1314,7 +1314,7 @@ impl Panel<'_, '_> {
                 field(ui, "Everywhere", hint, &mut volume.unbound, &normal.unbound, |ui, v| drop(ui.checkbox(v, "")));
             });
         });
-        let words = "picture exposure brightness tone mapping curve toe shoulder film bloom glow threshold";
+        let words = "picture exposure brightness tone mapping curve toe shoulder film bloom glow threshold ambient occlusion radius corners";
         self.section("Picture", words, |ui, _| {
             grid(ui, "post_process_volume_picture", |ui| {
                 for row in &PICTURE_ROWS {
@@ -2052,7 +2052,7 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         (PostProcessVolume(to), PostProcessVolume(before), PostProcessVolume(after)) => {
             copy_changes!(to, before, after, size priority blend_radius blend_weight enabled unbound effects);
             let (to, before, after) = (&mut to.picture, &before.picture, &after.picture);
-            copy_changes!(to, before, after, exposure toe shoulder bloom bloom_threshold);
+            copy_changes!(to, before, after, exposure toe shoulder bloom bloom_threshold ambient_occlusion occlusion_radius);
         }
         (Model { path: p, autoplay: a, .. }, Model { path: p0, .. }, Model { path: p1, autoplay: a1, .. }) => {
             if p0 != p1 {
@@ -2603,9 +2603,10 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
 
 /// Level Settings' rows' names, all of them: the sections' grids share
 /// one names' column, the widest, so their values line up.
-const WORLD_ROWS: [&str; 17] = [
+const WORLD_ROWS: [&str; 19] = [
     "Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "Sun shadows", "On", "Fog colour",
     "Fog start / end", "Colour levels", "Dither", "Exposure", "Toe", "Shoulder", "Bloom", "Bloom threshold",
+    "Ambient occlusion", "Occlusion radius",
 ];
 
 /// A row for one of the picture's settings, in Level Settings and on an Effect
@@ -2619,7 +2620,7 @@ struct PictureRow {
 }
 
 /// The picture's rows, in order.
-const PICTURE_ROWS: [PictureRow; 5] = [
+const PICTURE_ROWS: [PictureRow; 7] = [
     PictureRow {
         setting: PictureSetting::Exposure,
         name: "Exposure",
@@ -2655,6 +2656,22 @@ const PICTURE_ROWS: [PictureRow; 5] = [
         name: "Bloom threshold",
         hint: "How bright something has to be to glow: 1 is the brightest a screen shows, 0 lets everything glow",
         unit: "",
+        speed: 0.01,
+    },
+    PictureRow {
+        setting: PictureSetting::AmbientOcclusion,
+        name: "Ambient occlusion",
+        hint: "How much darker corners and places where things touch get, of the light that comes from all around \
+               (ambient light and what lamps bounce back; not a light's own): 1 is as much as they hide, 0 none. How \
+               it's drawn: Project Settings > Rendering > Ambient Occlusion Quality",
+        unit: "",
+        speed: 0.01,
+    },
+    PictureRow {
+        setting: PictureSetting::OcclusionRadius,
+        name: "Occlusion radius",
+        hint: "How near things have to be to darken each other so",
+        unit: " m",
         speed: 0.01,
     },
 ];
@@ -2777,7 +2794,7 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
             ui.end_row();
             world_picture_rows(ui, &mut env.picture);
         });
-        ui.small("Exposure to Bloom threshold count when lit per pixel; not ticked, they're the engine's own. Effect Volumes change them where the view is in one.");
+        ui.small("Exposure to Occlusion radius count when lit per pixel; not ticked, they're the engine's own. Effect Volumes change them where the view is in one.");
     });
 }
 
@@ -4529,7 +4546,7 @@ mod tests {
         for shown in [
             "SCREEN EFFECTS", "Effects", "Grey.wgsl", "Weight", "Amount",
             "EFFECT VOLUME", "Priority", "Blend Radius", "Blend Weight", "Enabled", "Everywhere",
-            "PICTURE", "Exposure", "Toe", "Shoulder", "Bloom", "Bloom threshold",
+            "PICTURE", "Exposure", "Toe", "Shoulder", "Bloom", "Bloom threshold", "Ambient occlusion", "Occlusion radius",
             "BOX", "Size",
         ] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");

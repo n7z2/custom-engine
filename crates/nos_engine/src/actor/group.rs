@@ -1068,9 +1068,9 @@ impl ScreenGroup<'_, '_> {
     }
 
     /// Sets how `camera`'s picture is made of its light: its exposure, tone
-    /// curve or bloom, over what the level and the Effect Volumes it's in say,
-    /// until [`ScreenGroup::reset_picture_value`] or play stops. Counts when lit
-    /// per pixel. `camera` is the player's view (`ctx.camera().object()`) or a
+    /// curve, bloom or ambient occlusion, over what the level and the Effect
+    /// Volumes it's in say, until [`ScreenGroup::reset_picture_value`] or play
+    /// stops. Counts when lit per pixel. `camera` is the player's view (`ctx.camera().object()`) or a
     /// Camera placed in the level. Kept in the setting's range; false if
     /// `camera` isn't a camera or `value` isn't a number. Unreal: a camera's
     /// `PostProcessSettings` (`BloomIntensity` and its `bOverride_BloomIntensity`).
@@ -1390,6 +1390,21 @@ impl SettingsGroup<'_, '_> {
     /// The chosen bloom quality. Unreal: `GetPostProcessingQuality`.
     pub fn bloom_quality(self) -> EffectQuality {
         self.chosen().bloom_quality
+    }
+
+    /// Chooses how the darkening of corners and of places where things touch
+    /// (ambient occlusion) is drawn when lit per pixel: off, or the more it
+    /// looks around each pixel, the finer and the costlier. Unreal:
+    /// `UGameUserSettings::SetPostProcessingQuality`
+    /// (`r.AmbientOcclusionLevels`).
+    pub fn set_ambient_occlusion_quality(self, quality: EffectQuality) {
+        self.choose(|s| s.ambient_occlusion_quality = quality);
+    }
+
+    /// The chosen ambient occlusion quality. Unreal:
+    /// `GetPostProcessingQuality`.
+    pub fn ambient_occlusion_quality(self) -> EffectQuality {
+        self.chosen().ambient_occlusion_quality
     }
 
     /// Puts what's chosen in use and saves it in the player's file. Unreal:

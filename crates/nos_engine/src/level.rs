@@ -142,8 +142,8 @@ pub struct EnvironmentData {
     /// project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lighting_method: Option<LightingMethod>,
-    /// What the level sets of its picture (exposure, tone mapping, bloom);
-    /// written only when something is, each setting only when set.
+    /// What the level sets of its picture (exposure, tone mapping, bloom, ambient
+    /// occlusion); written only when something is, each setting only when set.
     #[serde(default, skip_serializing_if = "PictureSettings::is_empty")]
     pub picture: PictureSettings,
     // Older files may still have `screen_widgets` (widget files over the

@@ -340,8 +340,38 @@ foliage) is left for later.
           both
         - The editor's lines (boxes, grid) are in the picture, as they were
           for screen effects, so a strong exposure or bloom changes them too
-      - [ ] Part 2, ambient occlusion: the settings in the same `PictureSettings`,
-        its quality an `EffectQuality`
+      - [x] Part 2, ambient occlusion, per pixel only: Ambient occlusion (how
+        strong) and Occlusion radius in Level Settings and an Effect Volume's
+        Picture section, as part 1's; Project Settings > Rendering > Ambient
+        Occlusion Quality, players' with
+        `settings.set_ambient_occlusion_quality` (C API 41). Decided:
+        - Our own (`ambient_occlusion.rs`, `.wgsl`; GTAO), not Bevy's: Bevy's
+          has no radius or strength and leaves a grain meant for its temporal
+          anti-aliasing. It's drawn in the place of Bevy's, the only way to give
+          a surface's shader a picture of the view; recheck on upgrading Bevy.
+          Bevy still makes three pictures we don't use (about 18 MB at 1080p)
+        - Darkens ambient light and the lamps' bounced light, never a light's
+          own. The bounce stays stopped by its lamp's shadows (item 28), or it
+          would light the next room; this multiplies what's left, so no corner
+          is darkened twice
+        - On by default at Medium, strength 1, radius 1 m: at 0.5 m it hardly
+          showed in the dark Apartment. Existing per-pixel levels get slightly
+          darker corners. Off, the picture is the old one to the pixel
+        - Glass, glows and particles neither darken nor are darkened
+        - Cost at 1920x1080 (four hidden runs of a dev build, living room and
+          kitchen, RTX 4070 Laptop, the quality swapped every 60 frames so the
+          machine's drift falls on all alike), added to an 11 ms frame: Low 0.1
+          to 0.7 ms, Medium 0 to 0.5, High 0.5 to 1.2. Off against Off came out
+          up to 0.4 apart, so Low isn't measurably cheaper than Medium here.
+          Whole runs compared with each other can't show this: one program
+          alone varied by over 2 ms
+        - Known: with something close in front of a wall the view is right up
+          against, faint streaks, alike at Low and Medium, nearly none at High
+          (seen only in Lighting Only with bright ambient light); at Low, thin
+          seams look slightly dashed
+        - The backs of faces are left out of what it looks at, as they are of
+          the picture (`leave_out_backs`): Bevy keeps them, and each was a hole
+          showing the clear colour. Shadow maps still have them
       - [ ] Part 3, volumetric fog with light shafts, the same way
       - [ ] Part 4, the Apartment (foggy light shaft through a window, glow on the
         neon), the README's per-pixel pictures, frame times (below). Look again

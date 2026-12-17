@@ -153,6 +153,7 @@
         shadow_quality: Medium,
         tone_mapping: true,
         bloom_quality: Medium,
+        ambient_occlusion_quality: Medium,
         render_scale: 1.0,
         force_nearest_textures: true,
         mipmaps: true,
