@@ -166,6 +166,14 @@ lighting methods.
 - [ ] Part 4, the Apartment's yard or woods. To know: ground cut into squares of about
   half a metre takes baked light and painted edges well;
   `test_level/tools/make_layers_test.py` is an example of such ground
+  - Decided with the user: woods, seen from the living room window. A strip of wet
+    grass, then dark trees with fog between them. Outside is only sky, clouds and rain
+    now, so below the horizon the window shows a black plane
+  - A gap in the trees where the moon shines in (its way comes from Night Sky, and
+    moves with the time of day), so the shaft and the window's shadow on the floor
+    stay. Per pixel, a few branches at the gap's edges may cast swaying shadows inside
+  - To look at only for now: no way out, nothing to walk on. Walking in it is later,
+    if the user asks
 
 Later (left out of part 2):
 - [ ] Game code: adding, removing and counting copies (Unreal's
