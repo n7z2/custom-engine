@@ -89,6 +89,7 @@ pub fn solid(shape: Shape, transform: Transform) -> LevelObjectData {
         texture: None,
         vertex_color_is_lighting: true,
         glow: false,
+        glow_brightness: 1.0,
     };
     LevelObjectData::new("Solid", transform, kind)
 }

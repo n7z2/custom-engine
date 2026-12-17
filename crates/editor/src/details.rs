@@ -18,7 +18,7 @@ use nos_engine::{
         picture::{Picture, PictureSetting, PictureSettings},
         screen_effect::{EffectSetting, EffectShaders},
         time_of_day::DayNow,
-        MOST_FOG_GLOW,
+        MOST_FOG_GLOW, MOST_GLOW_BRIGHTNESS,
     },
     volume::TriggerFilter,
 };
@@ -1094,13 +1094,14 @@ impl Panel<'_, '_> {
     fn material(&mut self, object: &mut LevelObjectData, commands: &mut Commands) {
         let look = &mut object.look;
         let normal = Look::default();
+        let model = matches!(object.kind, ObjectKind::Model { .. });
         // A shape has its own colour and texture; a model gets another one.
-        let (color, texture, glow, none) = match &mut object.kind {
-            ObjectKind::Primitive { color, texture, glow, .. } => (color, texture, glow, "None"),
-            ObjectKind::Model { .. } => (&mut look.tint, &mut look.texture, &mut look.glow, "Its own"),
+        let (color, texture, (glow, glow_brightness), none) = match &mut object.kind {
+            ObjectKind::Primitive { color, texture, glow, glow_brightness, .. } => (color, texture, (glow, glow_brightness), "None"),
+            ObjectKind::Model { .. } => (&mut look.tint, &mut look.texture, (&mut look.glow, &mut look.glow_brightness), "Its own"),
             _ => return,
         };
-        self.section("Material", "colour color texture tint tiling glow transparent see-through scroll", |ui, files| {
+        self.section("Material", "colour color texture tint tiling glow brightness transparent see-through scroll", |ui, files| {
             grid(ui, "material", |ui| {
                 field(ui, "Colour", "Multiplied with the texture", color, &normal.tint, |ui, c| rgb(ui, "material_colour", c));
                 // As shown, in per cent (copied and pasted so too).
@@ -1124,6 +1125,15 @@ impl Panel<'_, '_> {
                 field(ui, "Glows", "Full brightness in the dark. Place a light next to it to light the room", glow, &false, |ui, g| {
                     ui.checkbox(g, "");
                 });
+                // A model can have glowing parts of its own.
+                if !*glow && !model {
+                    return;
+                }
+                let hint = "How bright what glows is when lit per pixel, a model's own glowing parts too: above 1 it's brighter \
+                    than the screen shows, with a glow around it (Bloom). Lit per vertex it's as bright as its colour";
+                field(ui, "Glow brightness", hint, glow_brightness, &1.0, |ui, v| {
+                    ui.add(number(ui, v, 0.02, 0.0..=MOST_GLOW_BRIGHTNESS, ""));
+                });
             });
         });
     }
@@ -1136,10 +1146,10 @@ impl Panel<'_, '_> {
             _ => return,
         };
         let kind = &mut object.kind;
-        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric mobility baked dynamic flicker", |ui, _| {
+        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly falloff mobility baked dynamic flicker", |ui, _| {
             grid(ui, "light", |ui| {
-                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, .. }
-                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, .. }) = kind
+                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, .. }
+                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, .. }) = kind
                 else {
                     return;
                 };
@@ -1149,6 +1159,11 @@ impl Panel<'_, '_> {
                 });
                 field(ui, "Reach", "", range, &6.0, |ui, v| {
                     ui.add(number(ui, v, 0.05, 0.1..=500.0, " m"));
+                });
+                let hint = "When lit per pixel: the light fades evenly to its Reach, as when lit per vertex. Off: as a real \
+                    lamp's, very bright close to it. For a light that shines on things right in front of it";
+                field(ui, "Fades evenly", hint, fades_evenly, &false, |ui, v| {
+                    ui.checkbox(v, "");
                 });
                 field(ui, "Flickers", "Only dynamic light can: choose Dynamic or Both", flicker, &false, |ui, v| {
                     ui.checkbox(v, "");
@@ -1930,7 +1945,7 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
         } else if to.physics.is_some() {
             to.static_geometry = false;
         }
-        copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow);
+        copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow glow_brightness);
     }
     // The same tags as the main one: as it has them, order and all. Others:
     // those taken off it go, those added to it come.
@@ -2010,15 +2025,15 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         };
     }
     if let (
-        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, .. }
-        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, .. },
-        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, .. }
-        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, .. },
-        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, .. }
-        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, .. },
+        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, .. }
+        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, .. },
+        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, .. }
+        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, .. },
+        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, .. }
+        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, .. },
     ) = (&mut *to, before, after)
     {
-        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1);
+        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1, e e0 e1);
     }
     match (to, before, after) {
         (PointLight { length: l, .. }, PointLight { length: l0, .. }, PointLight { length: l1, .. }) => {
@@ -2032,10 +2047,10 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
             sound volume pitch vary_volume vary_pitch looping pause auto_play fade group attenuation
         ),
         (
-            Primitive { shape: s, color: c, texture: t, glow: g, .. },
-            Primitive { shape: s0, color: c0, texture: t0, glow: g0, .. },
-            Primitive { shape: s1, color: c1, texture: t1, glow: g1, .. },
-        ) => copy!(s s0 s1, c c0 c1, t t0 t1, g g0 g1),
+            Primitive { shape: s, color: c, texture: t, glow: g, glow_brightness: b, .. },
+            Primitive { shape: s0, color: c0, texture: t0, glow: g0, glow_brightness: b0, .. },
+            Primitive { shape: s1, color: c1, texture: t1, glow: g1, glow_brightness: b1, .. },
+        ) => copy!(s s0 s1, c c0 c1, t t0 t1, g g0 g1, b b0 b1),
         (SoundZone(to), SoundZone(before), SoundZone(after)) => {
             copy_changes!(to, before, after, size edge reverb room soft outside)
         }
@@ -2891,14 +2906,14 @@ mod tests {
 
     fn lamp(name: &str, intensity: f32, range: f32) -> LevelObjectData {
         let (color, mode) = ([1.0; 3], LightMobility::Baked);
-        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0 };
+        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false };
         LevelObjectData::new(name, Transform::from_xyz(1.0, 0.0, 0.0), kind)
     }
 
     fn cube() -> LevelObjectData {
         let shape = Shape::Cuboid { size: [1.0; 3] };
         let (color, texture) = ([1.0; 4], None);
-        let kind = ObjectKind::Primitive { shape, color, texture, vertex_color_is_lighting: true, glow: false };
+        let kind = ObjectKind::Primitive { shape, color, texture, vertex_color_is_lighting: true, glow: false, glow_brightness: 1.0 };
         LevelObjectData::new("Cube", Transform::from_xyz(5.0, 1.0, 0.0), kind)
     }
 
@@ -3431,7 +3446,7 @@ mod tests {
             .init_resource::<ActorRegistry>();
         let world = app.world_mut();
         let lamp = |name: &str, color| {
-            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0 };
+            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false };
             LevelObjectData::new(name, Transform::default(), kind)
         };
         let red = spawn_object(world, &lamp("Red", [1.0, 0.0, 0.0]));
@@ -4664,7 +4679,7 @@ mod tests {
             lamp
         };
         let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
-        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0 };
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false };
         let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
         copy_changes_to(&mut spot, &bright(1.0), &bright(4.0), false);
         assert!(matches!(spot.kind, ObjectKind::SpotLight { fog_glow: 4.0, intensity: 3.0, .. }), "{:?}", spot.kind);
@@ -4682,6 +4697,47 @@ mod tests {
         property_menu::choose_in_open_menu(&ctx, property_menu::Action::Paste);
         frame();
         assert_eq!(*object.borrow(), bright(0.5));
+    }
+
+    #[test]
+    fn how_bright_things_glow_and_how_lights_fade_have_rows_and_go_over_to_others() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let glowing = |glow: bool, brightness: f32| {
+            let mut cube = cube();
+            let ObjectKind::Primitive { glow: g, glow_brightness, .. } = &mut cube.kind else { unreachable!() };
+            (*g, *glow_brightness) = (glow, brightness);
+            cube
+        };
+        let model = LevelObjectData::new("Sign", default(), ObjectKind::Model { path: "a.glb".into(), animated: false, autoplay: None });
+        // A model may have glowing parts of its own.
+        for (object, has) in [(glowing(false, 1.0), false), (glowing(true, 1.0), true), (model.clone(), true)] {
+            let object = RefCell::new(object);
+            let draw = |panel: &mut Panel, commands: &mut Commands| panel.material(&mut object.borrow_mut(), commands);
+            panel_frame_input(&ctx, "", default(), &default(), draw);
+            let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+            assert_eq!(rows.iter().any(|(text, _)| text == "Glow brightness"), has);
+        }
+        let mut other = glowing(true, 1.0);
+        copy_changes_to(&mut other, &glowing(true, 2.0), &glowing(true, 5.0), false);
+        assert_eq!(other, glowing(true, 5.0));
+        let mut brighter = model.clone();
+        brighter.look.glow_brightness = 3.0;
+        let mut other = model.clone();
+        copy_changes_to(&mut other, &model, &brighter, false);
+        assert_eq!(other, brighter);
+
+        let mut even = lamp("Lamp", 1.0, 5.0);
+        let ObjectKind::PointLight { fades_evenly, .. } = &mut even.kind else { unreachable!() };
+        *fades_evenly = true;
+        let mut other = lamp("Lamp", 1.0, 5.0);
+        copy_changes_to(&mut other, &lamp("Lamp", 1.0, 5.0), &even, false);
+        assert_eq!(other, even);
+        let object = RefCell::new(even);
+        let draw = |panel: &mut Panel, _: &mut Commands| panel.light(&mut object.borrow_mut());
+        panel_frame_input(&ctx, "", default(), &default(), draw);
+        assert!(panel_frame_input(&ctx, "", default(), &default(), draw).2.iter().any(|(text, _)| text == "Fades evenly"));
     }
 
     #[test]

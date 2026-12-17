@@ -40,7 +40,10 @@ fn tone_map(light: vec3<f32>) -> vec3<f32> {
         to = start + picture.shoulder * over / (over + picture.shoulder);
     }
     let whiter = 1.0 - 1.0 / (WHITENING * (after_toe - to) + 1.0);
-    return mix(color * (to / peak), vec3<f32>(to), whiter);
+    // Mixed in square roots, close to how bright things look: mixed as light, a
+    // little white turns pink to salmon and cyan to mint.
+    let mixed = mix(sqrt(color * (to / peak)), vec3<f32>(sqrt(to)), whiter);
+    return mixed * mixed;
 }
 
 // The same pattern as in `nos_vertex_lit.wgsl`.

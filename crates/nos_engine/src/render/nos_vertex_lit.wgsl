@@ -50,7 +50,7 @@
     clustered_forward,
     mesh_bindings,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
-    mesh_view_types::{POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT},
+    mesh_view_types::{POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT},
     mesh_view_bindings::{clusterable_objects, lights},
     shadows,
 }
@@ -395,6 +395,21 @@ fn out_of_reach(light_id: u32, position: vec3<f32>) -> bool {
     return dot(offset, offset) * (*light).color_inverse_square_range.w >= 1.0;
 }
 
+// What Bevy's light is multiplied by at `position` for a light that fades evenly
+// (told by a switch of Bevy's, see `spot` in `lighting.rs`); 1 for the others.
+// As `even_fade` there.
+fn even_fade(light_id: u32, position: vec3<f32>) -> f32 {
+    let light = &clusterable_objects.data[light_id];
+    if ((*light).flags & POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT) != 0u {
+        return 1.0;
+    }
+    let offset = position - (*light).position_radius.xyz;
+    // Bevy's light stops growing 1 cm away.
+    let share = max(dot(offset, offset), 0.0001) * (*light).color_inverse_square_range.w;
+    let rest = (1.0 + sqrt(share)) * (1.0 + share);
+    return 81.0 / 4.0 * share / (rest * rest);
+}
+
 // Whether `position` is in a spot light's cone, so in its shadow map: Bevy's
 // spot shadow lookup doesn't check, and a tube's end parts light places
 // beside the middle spot's cone (a place outside it reads the map's edge).
@@ -508,7 +523,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
                 lit = shadow;
             }
         }
-        direct = direct + lighting::point_light(light_id, &input, true) * lit;
+        direct = direct + lighting::point_light(light_id, &input, true) * lit * even_fade(light_id, in.world_position);
         bounced = bounced + bounced_from(light_id, in.world_position) * lit;
     }
     shadow_from = NO_SHADOW;
@@ -534,7 +549,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
                 lit = shadow;
             }
         }
-        direct = direct + lighting::spot_light(light_id, &input, true) * lit;
+        direct = direct + lighting::spot_light(light_id, &input, true) * lit * even_fade(light_id, in.world_position);
     }
     for (var i = 0u; i < lights.n_directional_lights; i = i + 1u) {
         var lit = 1.0;

@@ -32,11 +32,15 @@ pub struct Look {
     pub scroll: [f32; 2],
     /// Full brightness whatever the light.
     pub glow: bool,
+    /// Times the brightness of what glows, a model's own glowing parts too, lit
+    /// per pixel ([`NosMaterial::glow_brightness`]); not written at 1.
+    #[serde(skip_serializing_if = "crate::level::is_one")]
+    pub glow_brightness: f32,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { tint: [1.0; 4], texture: None, tiling: [1.0; 2], scroll: [0.0; 2], glow: false }
+        Self { tint: [1.0; 4], texture: None, tiling: [1.0; 2], scroll: [0.0; 2], glow: false, glow_brightness: 1.0 }
     }
 }
 
@@ -59,6 +63,7 @@ impl Look {
         material.tiling *= Vec2::from(self.tiling);
         material.scroll = self.scroll.into();
         material.unlit |= self.glow;
+        material.glow_brightness *= self.glow_brightness;
     }
 }
 
@@ -173,6 +178,20 @@ mod tests {
         assert!((now.base_color.to_srgba().red - 0.5).abs() < 0.01);
         assert_eq!((now.alpha_mode, now.tiling), (AlphaMode::Blend, Vec2::new(2.0, 3.0)));
         assert_eq!(object_data(app.world().entity(id)).unwrap(), red);
+
+        // How bright it glows: on top of the object's own, written only when set.
+        assert!(!ron::to_string(&red.look).unwrap().contains("glow_brightness"));
+        assert!(!ron::to_string(&red.kind).unwrap().contains("glow_brightness"));
+        red.look.glow_brightness = 4.0;
+        if let ObjectKind::Primitive { glow, glow_brightness, .. } = &mut red.kind {
+            (*glow, *glow_brightness) = (true, 2.0);
+        }
+        assert!(apply_object(app.world_mut(), id, &red));
+        app.update();
+        app.update();
+        assert_eq!((color(&app).unlit, color(&app).glow_brightness), (true, 8.0));
+        let written = ron::to_string(&red).unwrap();
+        assert_eq!(ron::from_str::<crate::level::LevelObjectData>(&written).unwrap(), red);
 
         // A new size and colour, keeping the look.
         if let ObjectKind::Primitive { shape, color, .. } = &mut red.kind {

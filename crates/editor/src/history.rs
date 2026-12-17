@@ -498,6 +498,7 @@ mod tests {
             texture: None,
             vertex_color_is_lighting: true,
             glow: false,
+            glow_brightness: 1.0,
         };
         LevelObjectData::new("Cube", Transform::IDENTITY, kind).with_static()
     }
@@ -661,6 +662,7 @@ mod tests {
             length: 0.0,
             shadows: true,
             fog_glow: 1.0,
+            fades_evenly: false,
         };
         let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
         let e = spawn_object(&mut world, &data);
@@ -703,6 +705,7 @@ mod tests {
                 length: 0.0,
                 shadows: true,
                 fog_glow: 1.0,
+                fades_evenly: false,
             };
             let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
             let lamp = spawn_object(&mut world, &data);

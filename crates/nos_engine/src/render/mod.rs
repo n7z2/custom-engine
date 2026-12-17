@@ -113,6 +113,9 @@ impl Plugin for NosRenderPlugin {
 // Settings / environment
 // ---------------------------------------------------------------------------
 
+/// The most a surface's `glow_brightness` can be.
+pub const MOST_GLOW_BRIGHTNESS: f32 = 50.0;
+
 /// How materials and textures are set up: the project's (Project Settings >
 /// Rendering, [`ProjectRendering`]), followed when they change; textures and
 /// models loaded from then on get them. The render scale isn't here: it's the
@@ -253,6 +256,11 @@ pub struct NosPointLight {
     /// How much its light shows in volumetric fog (per pixel), as a share of
     /// what it'd be: 0 for none. Unreal: Volumetric Scattering Intensity.
     pub fog_glow: f32,
+    /// Lit per pixel: its light fades evenly to its range, as lit per vertex
+    /// ([`Lamp::reaching`]), instead of as a real lamp's (with the square of the
+    /// distance), which is very bright close by: for one that shines on things
+    /// right in front of it. Unreal: Use Inverse Squared Falloff, turned off.
+    pub fades_evenly: bool,
 }
 
 /// The most a light's `fog_glow` can be.
@@ -320,6 +328,7 @@ impl Default for NosPointLight {
             angle: None,
             shadows: true,
             fog_glow: 1.0,
+            fades_evenly: false,
         }
     }
 }
@@ -344,6 +353,8 @@ pub struct NosSpotLight {
     pub shadows: bool,
     /// As [`NosPointLight::fog_glow`] (`light.set_fog_glow`).
     pub fog_glow: f32,
+    /// As [`NosPointLight::fades_evenly`] (`light.set_fades_evenly`).
+    pub fades_evenly: bool,
 }
 
 impl Default for NosSpotLight {
@@ -355,6 +366,7 @@ impl Default for NosSpotLight {
             angle: 24.0,
             shadows: true,
             fog_glow: 1.0,
+            fades_evenly: false,
         }
     }
 }
@@ -434,6 +446,11 @@ pub struct NosMaterial {
     pub base_color: Color,
     /// Ignore all lighting (screens, skyboxes, emissive signs).
     pub unlit: bool,
+    /// How bright an `unlit` surface is when lit per pixel, times its colour:
+    /// above 1 it's brighter than the screen shows, so it glows (bloom). Lit per
+    /// vertex nothing is brighter than its colour. Unreal: a brightness
+    /// multiplied into a material's Emissive Color.
+    pub glow_brightness: f32,
     /// Treat vertex colours as baked lighting (replaces ambient + sun) rather
     /// than as a tint. Meshes without vertex colours are lit by ambient + sun.
     pub vertex_color_is_lighting: bool,
@@ -488,6 +505,7 @@ impl Default for NosMaterial {
             texture: None,
             base_color: Color::WHITE,
             unlit: false,
+            glow_brightness: 1.0,
             vertex_color_is_lighting: true,
             alpha_mode: AlphaMode::Opaque,
             tiling: Vec2::ONE,
@@ -587,6 +605,9 @@ struct FrameLighting {
     dither: f32,
     /// The draw mode, in its place among the flags.
     draw_flags: u32,
+    /// Light brighter than the screen counts: lit per pixel, in a view mode that
+    /// shows it.
+    bright_light: bool,
 }
 
 fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform {
@@ -606,8 +627,12 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
     if lighting::see_through(mat) {
         flags |= FLAG_SEE_THROUGH;
     }
+    let mut base_color = linear_vec4(mat.base_color);
+    if mat.unlit && frame.bright_light {
+        base_color = (base_color.truncate() * mat.glow_brightness.max(0.0).min(MOST_GLOW_BRIGHTNESS)).extend(base_color.w);
+    }
     NosMaterialUniform {
-        base_color: linear_vec4(mat.base_color),
+        base_color,
         surface: Vec4::new(mat.roughness.clamp(0.0, 1.0), mat.metallic.clamp(0.0, 1.0), lighting::BOUNCED_LIGHT, 0.0),
         ambient: frame.ambient,
         sun_dir: frame.sun_dir,
@@ -700,6 +725,7 @@ fn sync_material_uniforms(
         color_levels: env.color_levels,
         dither: if env.dither { 1.0 } else { 0.0 },
         draw_flags: draw.index() << DRAW_MODE_SHIFT,
+        bright_light: per_pixel && draw.shows_bright_light(),
     };
 
     // Only touch materials whose uniform actually changed (get_mut marks the
@@ -1088,6 +1114,23 @@ mod tests {
             assert!(told(glass), "{glass:?}");
         }
         assert!(!told(AlphaMode::Opaque) && !told(AlphaMode::Mask(0.5)));
+    }
+
+    /// Only lit per pixel, and only what glows: the default look isn't changed.
+    #[test]
+    fn glow_brightness_counts_only_for_what_glows_lit_per_pixel() {
+        let red = |unlit, glow_brightness, bright_light| {
+            let material = NosMaterial { base_color: Color::linear_rgba(0.5, 0.0, 0.0, 0.25), unlit, glow_brightness, ..default() };
+            let frame = FrameLighting { bright_light, ..default() };
+            let color = build_uniform(&frame, &material).base_color;
+            assert_eq!(color.w, 0.25, "no less see-through");
+            color.x
+        };
+        assert_eq!(red(true, 6.0, true), 3.0);
+        assert_eq!(red(true, 6.0, false), 0.5, "lit per vertex");
+        assert_eq!(red(false, 6.0, true), 0.5, "lit by lamps");
+        assert_eq!((red(true, f32::NAN, true), red(true, -1.0, true)), (0.0, 0.0), "nonsense written by hand");
+        assert_eq!(red(true, 1e9, true), 0.5 * MOST_GLOW_BRIGHTNESS);
     }
 
     /// The cut-out shadow shader reads the same material as the main one.

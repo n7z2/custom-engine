@@ -1918,6 +1918,7 @@ fn night(hours: Option<f32>, fields: &[(&str, &str)]) -> Vec<LevelObjectData> {
         mode: LightMobility::Baked,
         shadows: true,
         fog_glow: 1.0,
+        fades_evenly: false,
     };
     let mut all = vec![("light_source", "\"Moonlight\""), ("window", "\"Window\"")];
     all.extend(fields);

@@ -651,7 +651,9 @@ enum class EffectQuality : uint32_t {
 /// Unreal: the Exposure, Film, Bloom and Ambient Occlusion members of
 /// FPostProcessSettings, and an Exponential Height Fog's Volumetric Fog.
 enum class PictureSetting : uint32_t {
-    /// Stops brighter (or darker, below 0), -8 to 8. Unreal: AutoExposureBias.
+    /// Stops brighter (or darker, below 0), -8 to 8. A placed Camera's picture
+    /// is without the level's, which the TV showing it gets. Unreal:
+    /// AutoExposureBias.
     Exposure = 0,
     /// How much darker the darks get, 0 to 1. Unreal: FilmToe.
     Toe = 1,
@@ -1523,6 +1525,14 @@ public:
     bool set_fog_glow(Entity of, float share) { return api().light_set_fog_glow(ctx(), of.bits(), share); }
     /// 0 if it isn't a light. Unreal: VolumetricScatteringIntensity.
     float fog_glow(Entity of) const { return api().light_fog_glow(ctx(), of.bits()); }
+    /// Whether its light fades evenly to its range, until play stops, instead of
+    /// as a real lamp's, which is very bright close by: a flashlight held near a
+    /// wall, a lamp right beside one. Counts when lit per pixel; lit per vertex
+    /// every light fades so. Unreal: SetUseInverseSquaredFalloff, turned off.
+    bool set_fades_evenly(Entity of, bool on) { return api().light_set_fades_evenly(ctx(), of.bits(), on); }
+    /// False if it isn't a light, or fades as a real lamp's. Unreal:
+    /// bUseInverseSquaredFalloff, turned off.
+    bool fades_evenly(Entity of) const { return api().light_fades_evenly(ctx(), of.bits()); }
 };
 
 /// `sky`: the level's time of day, its sun's shadows and how much the sun shows

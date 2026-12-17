@@ -30,6 +30,12 @@
 //! (Bevy then makes the picture and sets the shader's switch), and Bevy's
 //! drawing step is taken out and ours put in its place. Recheck on upgrading
 //! Bevy.
+//!
+//! A surface drawn for the first time is in that depth some frames before it's
+//! in the picture: its small pipeline for the depth compiles faster than the big
+//! one for the picture. Nothing behind it would then be drawn either, a hole
+//! down to the background. So while any pipeline is still compiling the depth is
+//! cleared again before the picture is drawn ([`ClearDepthNode`]).
 
 use bevy::{
     asset::{load_internal_asset, weak_handle},
@@ -50,7 +56,7 @@ use bevy::{
         renderer::{RenderContext, RenderDevice},
         sync_world::RenderEntity,
         texture::TextureCache,
-        view::{ViewUniform, ViewUniformOffset, ViewUniforms},
+        view::{ViewDepthTexture, ViewUniform, ViewUniformOffset, ViewUniforms},
         Extract, ExtractSchedule, Render, RenderApp, RenderSet,
     },
 };
@@ -98,7 +104,11 @@ impl Plugin for AmbientOcclusionPlugin {
     fn build(&self, app: &mut App) {
         load_internal_asset!(app, SHADER, "ambient_occlusion.wgsl", Shader::from_wgsl);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
-        render_app.add_systems(ExtractSchedule, extract).add_systems(Render, prepare.in_set(RenderSet::PrepareBindGroups));
+        render_app
+            .add_systems(ExtractSchedule, extract)
+            .add_systems(Render, prepare.in_set(RenderSet::PrepareBindGroups))
+            .add_render_graph_node::<ViewNodeRunner<ClearDepthNode>>(Core3d, ClearDepthLabel)
+            .add_render_graph_edges(Core3d, (Node3d::EndPrepasses, ClearDepthLabel, Node3d::StartMainPass));
     }
 
     /// After Bevy's own plugins have finished, so its step is there to replace;
@@ -242,6 +252,50 @@ impl ViewNode for OcclusionNode {
             pass.set_bind_group(0, bind_group, &[view.offset]);
             pass.dispatch_workgroups(blocks.x, blocks.y, 1);
         }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
+struct ClearDepthLabel;
+
+/// Clears the depth the picture is drawn over while any pipeline is still
+/// compiling (a surface new to the view, or the view's own settings changed:
+/// tone mapping, fog, the view mode). Surfaces are then drawn as without ambient
+/// occlusion, one not ready yet only missing, with what's behind it there.
+///
+/// Which surface waits isn't looked for: the depth only saves drawing pixels
+/// that end up hidden, so doing without it for some frames costs a little time
+/// and nothing else, and nearly always there's nothing to look through.
+/// Occlusion itself reads a copy made before.
+#[derive(Default)]
+struct ClearDepthNode;
+
+impl ViewNode for ClearDepthNode {
+    type ViewQuery = (&'static ViewDepthTexture, &'static DepthPrepass);
+
+    fn run(
+        &self,
+        _graph: &mut RenderGraphContext,
+        render_context: &mut RenderContext,
+        (depth, _): QueryItem<Self::ViewQuery>,
+        world: &World,
+    ) -> Result<(), NodeRunError> {
+        if world.resource::<PipelineCache>().waiting_pipelines().next().is_none() {
+            return Ok(());
+        }
+        // Beginning the pass is what clears it; 0 is furthest away.
+        render_context.begin_tracked_render_pass(RenderPassDescriptor {
+            label: Some("clear_depth_pass"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: depth.view(),
+                depth_ops: Some(Operations { load: LoadOp::Clear(0.0), store: StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
         Ok(())
     }
 }

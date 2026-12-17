@@ -91,6 +91,7 @@ impl Level {
                     texture: Some(BUILTIN_CHECKER.into()),
                     vertex_color_is_lighting: true,
                     glow: false,
+                    glow_brightness: 1.0,
                 },
             )
             .with_static()],
@@ -484,6 +485,10 @@ pub enum ObjectKind {
         /// Place a light next to it to light the room.
         #[serde(default)]
         glow: bool,
+        /// Times the brightness of one that glows, lit per pixel
+        /// ([`NosMaterial::glow_brightness`]); not written at 1.
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        glow_brightness: f32,
     },
     PointLight {
         color: [f32; 3],
@@ -498,6 +503,10 @@ pub enum ObjectKind {
         /// How much it shows in volumetric fog, as a share; not written at 1.
         #[serde(default = "default_one", skip_serializing_if = "is_one")]
         fog_glow: f32,
+        /// Lit per pixel, fades evenly instead of as a real lamp
+        /// ([`NosPointLight::fades_evenly`]); not written when off.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fades_evenly: bool,
     },
     /// Shines along the object's forward direction (-Z).
     SpotLight {
@@ -512,6 +521,10 @@ pub enum ObjectKind {
         /// How much it shows in volumetric fog, as a share; not written at 1.
         #[serde(default = "default_one", skip_serializing_if = "is_one")]
         fog_glow: f32,
+        /// Lit per pixel, fades evenly instead of as a real lamp
+        /// ([`NosPointLight::fades_evenly`]); not written when off.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fades_evenly: bool,
     },
     /// A TV; `video` is a path relative to `assets/` or `None` for the test pattern.
     /// With `camera`, it shows what the Camera object of that name sees instead.
@@ -586,7 +599,7 @@ fn default_one() -> f32 {
     1.0
 }
 
-fn is_one(value: &f32) -> bool {
+pub(crate) fn is_one(value: &f32) -> bool {
     *value == 1.0
 }
 
@@ -1056,7 +1069,7 @@ pub(crate) fn primitive_material(
     server: Option<&AssetServer>,
     images: &mut Assets<Image>,
 ) -> Option<NosMaterial> {
-    let ObjectKind::Primitive { color, texture, vertex_color_is_lighting, glow, .. } = kind else {
+    let ObjectKind::Primitive { color, texture, vertex_color_is_lighting, glow, glow_brightness, .. } = kind else {
         return None;
     };
     let texture = texture.as_deref().and_then(|path| match path {
@@ -1069,6 +1082,7 @@ pub(crate) fn primitive_material(
         base_color: Color::srgba(r, g, b, a),
         vertex_color_is_lighting: *vertex_color_is_lighting,
         unlit: *glow,
+        glow_brightness: *glow_brightness,
         alpha_mode: if a < 1.0 { AlphaMode::Blend } else { AlphaMode::Opaque },
         ..default()
     })
@@ -1161,24 +1175,24 @@ pub fn replace_level(world: &mut World, level: &Level) {
 
 fn light_from_kind(kind: &ObjectKind) -> Option<NosPointLight> {
     match *kind {
-        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow } => {
+        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly } => {
             let color = from_srgb3(color);
-            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow: clamp_fog_glow(fog_glow) })
+            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow: clamp_fog_glow(fog_glow), fades_evenly })
         }
-        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow } => {
+        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly } => {
             let (color, angle) = (from_srgb3(color), Some(angle));
-            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow: clamp_fog_glow(fog_glow) })
+            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow: clamp_fog_glow(fog_glow), fades_evenly })
         }
         _ => None,
     }
 }
 
 fn light_to_kind(light: &NosPointLight, intensity: f32) -> ObjectKind {
-    let NosPointLight { range, mode, length, shadows, fog_glow, .. } = *light;
+    let NosPointLight { range, mode, length, shadows, fog_glow, fades_evenly, .. } = *light;
     let color = srgb3(light.color);
     match light.angle {
-        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow },
-        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow },
+        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly },
+        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly },
     }
 }
 
@@ -1612,12 +1626,13 @@ mod tests {
         // Written before lights had a length and a shadow switch.
         let old = "PointLight(color: (1.0, 1.0, 1.0), intensity: 1.0, range: 5.0, mode: Baked)";
         let mut kind: ObjectKind = ron::from_str(old).unwrap();
-        assert!(!ron::to_string(&kind).unwrap().contains("fog_glow"), "written only when set");
-        let ObjectKind::PointLight { length, shadows, fog_glow, .. } = &mut kind else {
+        let written = ron::to_string(&kind).unwrap();
+        assert!(!written.contains("fog_glow") && !written.contains("fades_evenly"), "written only when set: {written}");
+        let ObjectKind::PointLight { length, shadows, fog_glow, fades_evenly, .. } = &mut kind else {
             panic!("{kind:?}");
         };
-        assert_eq!((*length, *shadows, *fog_glow), (0.0, true, 1.0));
-        (*length, *shadows, *fog_glow) = (2.0, false, 0.5);
+        assert_eq!((*length, *shadows, *fog_glow, *fades_evenly), (0.0, true, 1.0, false));
+        (*length, *shadows, *fog_glow, *fades_evenly) = (2.0, false, 0.5, true);
         assert!(ron::to_string(&kind).unwrap().contains("fog_glow:0.5"));
 
         let spot = "SpotLight(color: (0.0, 0.0, 1.0), intensity: 2.0, range: 5.0, angle: 30.0, mode: Dynamic)";

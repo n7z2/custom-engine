@@ -39,7 +39,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 42;
+pub const NOS_API_VERSION: u32 = 43;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -831,6 +831,8 @@ pub struct NosApi {
     /// A share of what it'd be in volumetric fog.
     pub light_set_fog_glow: extern "C" fn(Ctx, u64, f32) -> bool,
     pub light_fog_glow: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_fades_evenly: extern "C" fn(Ctx, u64, bool) -> bool,
+    pub light_fades_evenly: extern "C" fn(Ctx, u64) -> bool,
     /// Hours; false if the level has no Sky.
     pub sky_set_time_of_day: extern "C" fn(Ctx, f32) -> bool,
     /// Hours; -1 without one.
@@ -1531,6 +1533,12 @@ extern "C" fn api_light_set_fog_glow(ctx: Ctx, of: u64, share: f32) -> bool {
 extern "C" fn api_light_fog_glow(ctx: Ctx, of: u64) -> f32 {
     with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().fog_glow(e)))
 }
+extern "C" fn api_light_set_fades_evenly(ctx: Ctx, of: u64, on: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_fades_evenly(e, on)))
+}
+extern "C" fn api_light_fades_evenly(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().fades_evenly(e)))
+}
 
 // sky
 extern "C" fn api_sky_set_time_of_day(ctx: Ctx, hours: f32) -> bool {
@@ -1932,6 +1940,8 @@ static API: NosApi = NosApi {
     light_casts_shadows: api_light_casts_shadows,
     light_set_fog_glow: api_light_set_fog_glow,
     light_fog_glow: api_light_fog_glow,
+    light_set_fades_evenly: api_light_set_fades_evenly,
+    light_fades_evenly: api_light_fades_evenly,
     sky_set_time_of_day: api_sky_set_time_of_day,
     sky_time_of_day: api_sky_time_of_day,
     sky_set_sun_shadows: api_sky_set_sun_shadows,
@@ -2779,6 +2789,9 @@ mod tests {
         assert!((API.light_set_fog_glow)(ctx, t, 2.0));
         assert_eq!((API.light_fog_glow)(ctx, t), 2.0);
         assert!(!(API.light_set_fog_glow)(ctx, 0, 2.0) && (API.light_fog_glow)(ctx, 0) == 0.0, "nothing");
+        assert!(!(API.light_fades_evenly)(ctx, t));
+        assert!((API.light_set_fades_evenly)(ctx, t, true) && (API.light_fades_evenly)(ctx, t));
+        assert!(!(API.light_set_fades_evenly)(ctx, 0, true) && !(API.light_fades_evenly)(ctx, 0), "nothing");
         assert!(!(API.light_set_cast_shadows)(ctx, 0, true) && !(API.light_casts_shadows)(ctx, 0), "nothing");
 
         assert_eq!((API.camera_arm_object)(ctx), 0, "no player, no arm");

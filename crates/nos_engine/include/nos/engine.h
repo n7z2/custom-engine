@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 42
+#define NOS_API_VERSION 43
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -586,6 +586,11 @@ struct NosApi {
        isn't a light. Unreal: SetVolumetricScatteringIntensity. */
     bool (*light_set_fog_glow)(void*, NosEntity of, float share);
     float (*light_fog_glow)(void*, NosEntity of);
+    /* Whether its light fades evenly to its range, when lit per pixel, instead
+       of as a real lamp's, which is very bright close by; until play stops.
+       Unreal: SetUseInverseSquaredFalloff, turned off. */
+    bool (*light_set_fades_evenly)(void*, NosEntity of, bool on);
+    bool (*light_fades_evenly)(void*, NosEntity of);
 
     /* The time of day in hours, 0 to 24 (more or less goes round), until play
        stops: the sky, sun or moon, ambient light, fog and clouds of that time.

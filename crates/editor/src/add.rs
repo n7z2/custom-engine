@@ -36,6 +36,7 @@ fn groups() -> Vec<Group> {
         texture: None,
         vertex_color_is_lighting: true,
         glow: false,
+        glow_brightness: 1.0,
     };
     let grey = [0.7, 0.7, 0.7, 1.0];
     let basic = shapes().into_iter().map(|s| {
@@ -72,6 +73,7 @@ fn groups() -> Vec<Group> {
         length,
         shadows: true,
         fog_glow: 1.0,
+        fades_evenly: false,
     };
     let mut spot = item(
         "Spot Light",
@@ -84,6 +86,7 @@ fn groups() -> Vec<Group> {
             mode: LightMobility::Baked,
             shadows: true,
             fog_glow: 1.0,
+            fades_evenly: false,
         },
         "A cone, pointing down",
     );

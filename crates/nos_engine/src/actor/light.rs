@@ -240,6 +240,29 @@ impl LightGroup<'_, '_> {
         })
         .unwrap_or(0.0)
     }
+
+    /// Whether its light fades evenly to its range, until play stops, instead of
+    /// as a real lamp's, which is very bright close by: a flashlight held near a
+    /// wall, a lamp right beside one. Counts when lit per pixel; lit per vertex
+    /// every light fades so. False if `of` isn't a light. Unreal:
+    /// `UPointLightComponent::SetUseInverseSquaredFalloff`, turned off.
+    pub fn set_fades_evenly(self, of: Entity, on: bool) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.fades_evenly = on,
+            AnyLight::Spot(mut l) => l.fades_evenly = on,
+        })
+        .is_some()
+    }
+
+    /// False if it isn't a light, or fades as a real lamp's. Unreal:
+    /// `UPointLightComponent::bUseInverseSquaredFalloff`, turned off.
+    pub fn fades_evenly(self, of: Entity) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.fades_evenly,
+            AnyLight::Spot(l) => l.fades_evenly,
+        })
+        .unwrap_or(false)
+    }
 }
 
 #[cfg(test)]
@@ -302,6 +325,8 @@ mod tests {
             assert_eq!(ctx.light().fog_glow(torch), kept, "{set}");
         }
         assert!(!ctx.components().get::<NosSpotLight>(torch).unwrap().shadows);
+        assert!(!ctx.light().fades_evenly(torch), "as a real lamp unless told");
+        assert!(ctx.light().set_fades_evenly(torch, true) && ctx.light().fades_evenly(torch));
 
         stop(&mut app);
         assert!(spot_query(&mut app).is_empty(), "taken away on Stop");
@@ -311,8 +336,8 @@ mod tests {
     #[test]
     fn placed_lights_are_set_and_put_back_on_stop() {
         let mut app = test_app(60.0);
-        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 0.0, shadows: false, fog_glow: 3.0 };
-        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0 };
+        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 0.0, shadows: false, fog_glow: 3.0, fades_evenly: true };
+        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false };
         let lamp = LevelObjectData { flicker: true, ..LevelObjectData::new("Lamp", Transform::IDENTITY, point) };
         let lamp = spawn_object(app.world_mut(), &lamp);
         let spot = spawn_object(app.world_mut(), &LevelObjectData::new("Spot", Transform::IDENTITY, spot));
@@ -336,6 +361,9 @@ mod tests {
         assert_eq!(ctx.light().fog_glow(lamp), 3.0, "as placed");
         assert!(ctx.light().set_fog_glow(spot, 0.5));
         assert_eq!(ctx.light().fog_glow(spot), 0.5);
+        assert!(ctx.light().fades_evenly(lamp), "as placed");
+        assert!(ctx.light().set_fades_evenly(lamp, false) && !ctx.light().fades_evenly(lamp));
+        assert!(!ctx.light().set_fades_evenly(nothing, true) && !ctx.light().fades_evenly(nothing), "not a light");
         assert!(!ctx.light().set_fog_glow(nothing, 1.0) && ctx.light().fog_glow(nothing) == 0.0, "not a light");
         assert!(!ctx.light().set_cast_shadows(nothing, true) && !ctx.light().casts_shadows(nothing), "not a light");
 

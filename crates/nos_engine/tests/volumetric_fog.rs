@@ -1,136 +1,61 @@
-//! Volumetric fog drawn for real: small pictures rendered on the graphics card,
-//! with no window, and read back. The other tests check that fog is asked for
-//! and its numbers; only these that it's seen. They need a graphics card, as the
-//! engine does.
+//! Volumetric fog drawn for real ([`drawing`]). The other tests check that fog is
+//! asked for and its numbers; only these that it's seen.
 
-use bevy::{
-    asset::RenderAssetUsages,
-    core_pipeline::tonemapping::Tonemapping,
-    log::LogPlugin,
-    prelude::*,
-    render::{
-        camera::{RenderTarget, Viewport},
-        pipelined_rendering::PipelinedRenderingPlugin,
-        render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
-        view::screenshot::{Screenshot, ScreenshotCaptured},
-        RenderPlugin,
-    },
-    window::ExitCondition,
-    winit::WinitPlugin,
-};
-use nos_engine::{
-    prelude::*,
-    project::ProjectSettings,
-    render::{lighting::LightingMethodOverride, NosRenderPlugin},
-    settings::UserSettings,
-};
+mod drawing;
 
-const SIZE: UVec2 = UVec2::new(160, 120);
-
-#[derive(Resource, Default)]
-struct Taken(Option<Image>);
+use bevy::{prelude::*, render::camera::Viewport};
+use drawing::{color_at, Drawing, SIZE};
+use nos_engine::{prelude::*, project::ProjectSettings, render::lighting::LightingMethodOverride, settings::UserSettings};
+use std::ops::{Deref, DerefMut};
 
 /// A dark place: a spot lamp 2 m up and 5 m away shines down past the view. A
 /// wall stands behind it to the right, nothing to the left.
 struct Scene {
-    app: App,
-    picture: Handle<Image>,
+    drawing: Drawing,
     lamp: Entity,
-    camera: Entity,
+}
+
+impl Deref for Scene {
+    type Target = Drawing;
+
+    fn deref(&self) -> &Drawing {
+        &self.drawing
+    }
+}
+
+impl DerefMut for Scene {
+    fn deref_mut(&mut self) -> &mut Drawing {
+        &mut self.drawing
+    }
 }
 
 impl Scene {
     fn new() -> Self {
-        let mut app = App::new();
-        let plugins = default_plugins("test")
-            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, close_when_requested: false })
-            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
-            .disable::<PipelinedRenderingPlugin>()
-            .disable::<LogPlugin>()
-            .disable::<WinitPlugin>();
-        app.add_plugins(plugins)
-            .insert_state(EngineMode::Editing)
-            .insert_resource(LightingMethodOverride(Some(LightingMethod::PerPixel)))
-            .insert_resource(ProjectSettings::default())
-            .insert_resource(UserSettings::for_editor(&ProjectSettings::default()))
-            .init_resource::<Taken>()
-            .add_plugins(NosRenderPlugin);
-        while app.plugins_state() == bevy::app::PluginsState::Adding {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        app.finish();
-        app.cleanup();
-        *app.world_mut().resource_mut::<NosEnvironment>() = NosEnvironment {
+        let mut drawing = Drawing::new(NosEnvironment {
             ambient_intensity: 0.0,
             sun_intensity: 0.0,
             fog_enabled: false,
             color_levels: 0.0,
             picture: PictureSettings { volumetric_fog: Some(0.3), bloom: Some(0.0), ambient_occlusion: Some(0.0), ..default() },
             ..default()
-        };
-
-        let size = Extent3d { width: SIZE.x, height: SIZE.y, depth_or_array_layers: 1 };
-        let mut image =
-            Image::new_fill(size, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default());
-        image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST | TextureUsages::RENDER_ATTACHMENT;
-        let world = app.world_mut();
-        let picture = world.resource_mut::<Assets<Image>>().add(image);
-        let camera = world.spawn((
-            Camera3d::default(),
-            Camera { target: RenderTarget::Image(picture.clone().into()), clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
-            Projection::from(PerspectiveProjection { fov: 60f32.to_radians(), near: 0.05, far: 100.0, ..default() }),
-            Msaa::Off,
-            Tonemapping::None,
-        )).id();
+        });
         let down = Transform::from_xyz(0.0, 2.0, -5.0).looking_to(Vec3::NEG_Y, Vec3::X);
-        let lamp = world.spawn((NosSpotLight { color: Color::WHITE, intensity: 40.0, range: 8.0, angle: 20.0, ..default() }, down)).id();
-        let mut scene = Self { app, picture, lamp, camera };
+        let light = NosSpotLight { color: Color::WHITE, intensity: 40.0, range: 8.0, angle: 20.0, ..default() };
+        let lamp = drawing.app.world_mut().spawn((light, down)).id();
+        let mut scene = Self { drawing, lamp };
         // Dark, so that only fog is seen on it.
         scene.solid(Vec3::new(4.0, 10.0, 0.1), Vec3::new(2.0, 0.0, -9.0));
         scene
     }
 
+    /// A black block.
     fn solid(&mut self, size: Vec3, at: Vec3) -> Entity {
-        let world = self.app.world_mut();
-        let mesh = world.resource_mut::<Assets<Mesh>>().add(Cuboid::from_size(size));
-        let black = NosMaterial { base_color: Color::BLACK, ..default() };
-        let material = world.resource_mut::<Assets<NosMaterial>>().add(black);
-        world.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_translation(at))).id()
-    }
-
-    fn look(&mut self, change: impl FnOnce(&mut PictureSettings)) {
-        change(&mut self.app.world_mut().resource_mut::<NosEnvironment>().picture);
+        self.drawing.solid(size, at, NosMaterial { base_color: Color::BLACK, ..default() })
     }
 
     fn lamp(&mut self) -> Mut<'_, NosSpotLight> {
-        self.app.world_mut().get_mut::<NosSpotLight>(self.lamp).unwrap()
-    }
-
-    /// The picture once what changed is drawn.
-    fn draw(&mut self) -> Image {
-        for _ in 0..4 {
-            self.app.update();
-        }
-        self.app.world_mut().resource_mut::<Taken>().0 = None;
-        self.app.world_mut().spawn(Screenshot::image(self.picture.clone())).observe(
-            |shot: Trigger<ScreenshotCaptured>, mut taken: ResMut<Taken>| taken.0 = Some(shot.event().0.clone()),
-        );
-        for _ in 0..200 {
-            self.app.update();
-            if let Some(image) = self.app.world_mut().resource_mut::<Taken>().0.take() {
-                return image;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("no picture came back");
-    }
-
-    /// How bright (0 to 1, linear) the picture is there, in shares of it from its
-    /// top left.
-    fn bright(image: &Image, x: f32, y: f32) -> f32 {
-        let color = image.get_color_at((x * SIZE.x as f32) as u32, (y * SIZE.y as f32) as u32).unwrap().to_linear();
-        assert!(color.red.is_finite());
-        color.green
+        let lamp = self.lamp;
+        self.app.world_mut().get_mut::<NosSpotLight>(lamp).unwrap()
     }
 }
 
@@ -140,8 +65,11 @@ const OPEN: (f32, f32) = (0.47, 0.35);
 const WALL: (f32, f32) = (0.53, 0.35);
 const BESIDE: (f32, f32) = (0.9, 0.35);
 
+/// How bright (0 to 1, linear) the picture is there.
 fn at(image: &Image, (x, y): (f32, f32)) -> f32 {
-    Scene::bright(image, x, y)
+    let color = color_at(image, x, y);
+    assert!(color.is_finite());
+    color.y
 }
 
 #[test]
@@ -160,6 +88,11 @@ fn a_lamps_cone_shows_in_fog_and_whats_in_its_way_cuts_it() {
     let doubled = at(&scene.draw(), OPEN);
     assert!(doubled > open * 1.6, "{doubled} from {open}");
     scene.lamp().fog_glow = 1.0;
+    // One that fades evenly is about a third as bright just over a metre away.
+    scene.lamp().fades_evenly = true;
+    let even = at(&scene.draw(), OPEN);
+    assert!(even > open * 0.15 && even < open * 0.5, "{even} from {open}");
+    scene.lamp().fades_evenly = false;
     scene.look(|p| p.fog_brightness = Some(0.0));
     assert!(at(&scene.draw(), OPEN) < 0.002, "black smoke");
     scene.look(|p| p.fog_brightness = None);

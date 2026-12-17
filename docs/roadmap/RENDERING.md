@@ -439,25 +439,45 @@ foliage) is left for later.
         - Wanted later: less fog higher up, a colour of its own, fog in a box that
           shows from outside (Unreal: Fog Height Falloff, Volumetric Fog Albedo,
           Local Fog Volume)
-      - [ ] Part 4, the Apartment (foggy light shaft through a window, glow on the
-        neon), the README's per-pixel pictures, frame times (below). Look again
-        at the default Shoulder: at 0.2 everything brighter than the screen
-        shares about two of the colour levels, so very bright surfaces lose
-        detail (MapsTest's lit wall, the flashlight close to a wall); and at
-        the neon's colours, as hot pink goes towards salmon and cyan towards
-        mint. A level's Exposure counts twice on a TV showing a camera (once in
-        the camera's view, once in the room's): keep it or not, and say so in
-        the docs.
-        Fix: with ambient occlusion on, a surface can be a hole down to the
-        clear colour for some frames the first time it's drawn per pixel (about
-        a third of a second for FogTest's fence; only when the graphics driver
-        hasn't kept its pipeline from before). Cause, seen by making the shader
-        new on each run: occlusion's depth pass draws the surface as soon as its
-        own small pipeline is ready, while Bevy skips it in the picture until the
-        big one is, and what's behind it then fails the depth test. With
-        occlusion off the surface is only missing for those frames. Idea: leave a
-        surface out of that depth pass until its pipeline for the picture is
-        ready, where the backs of faces are left out (`leave_out_backs`)
+      - [x] Part 4a, the effects fixed and tuned. Per vertex, and per pixel with
+        the effects off, the picture is the old one to the pixel. Decided:
+        - The holes ambient occlusion left for some frames in surfaces drawn for
+          the first time are gone: while any pipeline is still compiling, the
+          depth it looked at is cleared again before the picture is drawn
+          (`ClearDepthNode`), so such a surface is only missing, with what's
+          behind it there. Chosen over leaving each surface out of that depth
+          until it's ready: Bevy doesn't say which those are. Costs nothing once
+          all is compiled
+        - Default Shoulder 0.4 (was 0.2): of 0.2 to 0.5 compared, the most detail
+          in walls right by a lamp before white gets grey. Other kinds of curve
+          gained little. Everything under 0.6 of the screen's brightest (linear)
+          is as lit (was 0.8), so the brightest parts are a bit softer and
+          darker, things that glow too. A level's own Shoulder means the same
+        - Very bright colours keep their hue: the white is mixed in as it looks
+          (square roots), not as light, which turned pink to salmon and cyan to
+          mint. Changes only very bright colours, also in levels with a Shoulder
+          of their own
+        - The bedroom neon's tube reads fainter per pixel because nothing unlit
+          could be brighter than its colour, while the wall by the light can.
+          New: **Glow brightness** on a shape that glows and on any model
+          (Properties > Material; saved only when not 1), above 1 with bloom
+          around it, only per pixel. What the Apartment's tube gets is 4b's
+        - The flashlight within 1 m of a wall was still nearly white with the new
+          Shoulder. New: a light's **Fades evenly** (off; saved only when on):
+          per pixel it fades to its Reach as per vertex, not with 1 / distance²
+          (Unreal: Use Inverse Squared Falloff, off); from code
+          `light.set_fades_evenly` / `fades_evenly` (C API 43). Not a source
+          radius: it only helps nearer than the radius. Turning it on for the
+          Apartment's flashlight is 4b's. It's told to the shaders by Bevy's
+          unused switch for lightmapped things; recheck on upgrading Bevy. With
+          PS2 Materials off, models don't follow it
+        - A level's Exposure counts once on a TV showing a camera: in the room's
+          view, not in the camera's picture too. An Effect Volume's where the
+          camera stands, and the camera's own, still do
+      - [ ] Part 4b, the Apartment (foggy light shaft through a window, glow on the
+        neon: Glow brightness for its tubes and sign, about 3 looked right; Fades
+        evenly for its flashlight), the README's per-pixel pictures, frame times
+        (below)
 - [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
       occlusion and tone mapping, set in post-process volumes and Level Settings,
       each with an on / off and quality setting for players. Look then at the
@@ -467,6 +487,14 @@ foliage) is left for later.
       white, as Bevy's light grows with 1 / distance² (tone mapping may do).
       Measure frame times again with the effects on, also those item 28 left:
       in a visible window, in a release build and with the flashlight on
+- Later: glow brightness from game code (a neon that flares up), with "Material
+      settings in the editor"
+- Later, a bug: some textures are drawn without their mipmaps. Seen:
+      MapsTest's floor and wall have none per vertex, but do per pixel, every run;
+      one more system in `Update` took them away there too. Probably they're
+      added after the texture first went to the graphics card, and a material
+      made before that keeps the one without (`mipmap.rs`; not looked into
+      further). Fixing it changes the per-vertex picture, so as a task of its own
 - Later: two-sided materials (glTF's `doubleSided`, Unreal's Two Sided): the
       engine never draws the back of a face, so leaves are made twice in Blender
 - Later: objects with a negative scale (mirrored) are drawn inside out, in both

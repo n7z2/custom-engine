@@ -5,6 +5,43 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 116, the effects fixed and tuned (item 29 part 4a)
+
+**Done** ([Rendering](roadmap/RENDERING.md) 7, with what was decided and why)
+- Holes in surfaces drawn for the first time per pixel are gone.
+- Default Shoulder 0.4 (was 0.2); very bright colours keep their hue.
+- New: Glow brightness (a glowing shape, any model); a light's Fades evenly, also
+  `light.set_fades_evenly` / `fades_evenly` in Rust, C and C++ (C API 43).
+- A level's Exposure counts once on a TV showing a camera.
+- Tests that draw moved to a shared `tests/drawing`; new `tests/picture.rs`.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor
+  279 + 2 (own_look) + 6 (own_names), nos_engine 302, cpp_parity 2, manual 14,
+  old_name 2, picture 3 (new, drawn on the graphics card), volumetric_fog 5,
+  nos_header_tool 6, nos_derive 2, test_level classes 72, all passing.
+
+**Checked by eye** (hidden runs, `screenshots/s116/`, the old a separate build of
+2c27e02)
+- the same to the pixel per vertex, and per pixel with the effects off: three views
+  of a still copy of the Apartment, MapsTest, SunTest, CutoutTest. FogTest too but
+  for the TV's moving test picture
+- before and after: holes with a shader made new each run, neon sign, bedroom,
+  kitchen, MapsTest's hot wall, FogTest, a spot light 1 m from a door, a TV with
+  the level's Exposure at 1; a level with Shoulder 0.2 of its own (only very
+  bright colours change, 6 to 9% of the picture)
+- Glow brightness and Fades evenly in Properties
+
+**Found, not fixed**: some textures are drawn without their mipmaps (a Later line in
+Rendering 7). It's in the old build too.
+
+**Unverified**: dragging the new rows with the mouse; the game's own flashlight with
+Fades evenly (a spot light like it was used); Fades evenly on a tube, or in fog by
+eye (a test measures fog); frame times (4b); other graphics cards.
+
+**Next**: item 29 part 4b, the Apartment and the README's pictures.
+
+---
+
 ## 2026-12-17: Session 115, Volumetric fog (item 29 part 3 of 4)
 
 **Done** ([Rendering](roadmap/RENDERING.md) 7, with what was decided, the cost and

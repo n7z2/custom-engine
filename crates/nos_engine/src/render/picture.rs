@@ -18,7 +18,9 @@
 //!
 //! Screen widgets are drawn on the finished picture by another camera, so they
 //! keep their colours. A security camera's picture goes through the same
-//! before a TV shows it.
+//! before a TV shows it, but for the level's Exposure: the TV is a thing in the
+//! level, so it counts when the TV is looked at, and would count twice
+//! ([`level_settings`]).
 //!
 //! The tone curve is ours, not one of Bevy's: those change every colour, also
 //! the dark ones. This one leaves colours as they are
@@ -77,6 +79,7 @@ use super::{
 };
 use crate::{
     actor::StopSet,
+    cctv::Lens,
     level::{ListOrder, LevelObject},
     settings::UserSettings,
     EngineMode,
@@ -208,8 +211,9 @@ impl PictureSetting {
 #[serde(default)]
 pub struct PictureSettings {
     /// How much brighter (or darker, below 0) the view is before tone mapping,
-    /// in stops: 1 is twice the light. Unreal: `AutoExposureBias`, "Exposure
-    /// Compensation".
+    /// in stops: 1 is twice the light. The level's isn't in a placed Camera's
+    /// picture, as the TV showing it gets it. Unreal: `AutoExposureBias`,
+    /// "Exposure Compensation".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exposure: Option<f32>,
     /// 0 to 1: how much darker the darks get. Unreal: `FilmToe`.
@@ -322,7 +326,10 @@ impl Default for Picture {
         Self {
             exposure: 0.0,
             toe: 0.0,
-            shoulder: 0.2,
+            // Of 0.2, 0.3, 0.4 and 0.5 compared, the most detail left in walls
+            // right beside a lamp (0.2 pressed them to nearly one colour)
+            // before white itself gets grey (0.5 shows it at 0.88).
+            shoulder: 0.4,
             bloom: 1.0,
             bloom_threshold: 0.8,
             ambient_occlusion: 1.0,
@@ -395,6 +402,14 @@ pub fn final_picture<'a>(
     picture.moved_to(own, 1.0)
 }
 
+/// What the level sets for a view; `on_a_screen` for a placed Camera's, whose
+/// picture is only seen on a TV in the level: without the level's Exposure,
+/// which the TV gets when it's looked at. Effect Volumes the camera is in and
+/// what code sets on it count, as they're about that camera's own picture.
+fn level_settings(env: &super::NosEnvironment, on_a_screen: bool) -> PictureSettings {
+    PictureSettings { exposure: env.picture.exposure.filter(|_| !on_a_screen), ..env.picture }
+}
+
 /// A colour (linear light) after exposure and tone mapping, as `picture.wgsl`
 /// works it out; the two must match.
 pub fn tone_map(colour: Vec3, picture: &Picture) -> Vec3 {
@@ -414,7 +429,10 @@ pub fn tone_map(colour: Vec3, picture: &Picture) -> Vec3 {
     }
     // The further it was pressed down, the whiter: very bright light is white.
     let whiter = 1.0 - 1.0 / (WHITENING * (after_toe - to) + 1.0);
-    (colour * (to / peak)).lerp(Vec3::splat(to), whiter)
+    // Mixed in square roots, close to how bright things look: mixed as light, a
+    // little white turns pink to salmon and cyan to mint.
+    let mixed = (colour * (to / peak)).powf(0.5).lerp(Vec3::splat(to.sqrt()), whiter);
+    mixed * mixed
 }
 
 /// How bright (linear) the toe reaches at 1: there a colour gets half its light.
@@ -482,7 +500,7 @@ fn update_pictures(
     settings: Option<Res<UserSettings>>,
     mut cameras: Query<
         (
-            (Entity, &mut Camera, &GlobalTransform, Option<&Projection>, Option<&ChildOf>),
+            (Entity, &mut Camera, &GlobalTransform, Option<&Projection>, Option<&ChildOf>, Has<Lens>),
             (Option<&FinalPicture>, Option<&Bloom>, Option<&AmbientOcclusion>, Option<&VolumetricFog>),
         ),
         (With<Camera3d>, Without<IgnorePostProcessVolumes>),
@@ -502,7 +520,7 @@ fn update_pictures(
     let fog_end = fog_shown(&env, draw.as_deref(), show.as_deref()).then_some(env.fog_end);
     let any = on || occludes || fogs;
     let volumes = if any { volumes_in_order(&objects) } else { Vec::new() };
-    for ((entity, mut camera, place, projection, parent), (has_picture, has_bloom, has_occlusion, has_fog)) in &mut cameras {
+    for ((entity, mut camera, place, projection, parent, on_a_screen), (has_picture, has_bloom, has_occlusion, has_fog)) in &mut cameras {
         if any && !camera.is_active {
             continue;
         }
@@ -512,7 +530,7 @@ fn update_pictures(
             // A Camera object's is on the object, its lens draws.
             let own = own.get(entity).or_else(|_| parent.map_or(Err(()), |p| own.get(p.parent()).map_err(drop)));
             let own = own.map_or_else(|_| default(), |own| own.0);
-            final_picture(&env.picture, inside, &own)
+            final_picture(&level_settings(&env, on_a_screen), inside, &own)
         });
         // Only what was set here is taken off.
         match (picture.filter(|_| occludes).and_then(|p| AmbientOcclusion::of(&p, occlusion)), has_occlusion) {
@@ -597,7 +615,8 @@ pub(crate) fn picture_value(world: &mut World, camera: Entity, setting: PictureS
     if world.get_entity(camera).is_err() || !can_have_effects(world, camera) {
         return 0.0;
     }
-    let level = world.get_resource::<super::NosEnvironment>().map_or_else(default, |env| env.picture);
+    let on_a_screen = world.get::<Camera3d>(camera).is_none() || world.get::<Lens>(camera).is_some();
+    let level = world.get_resource::<super::NosEnvironment>().map_or_else(default, |env| level_settings(env, on_a_screen));
     let own = world.get::<CameraPicture>(camera).copied().unwrap_or_default().0;
     let at = world.get::<GlobalTransform>(camera).map_or(Vec3::ZERO, |place| place.translation());
     let mut state = bevy::ecs::system::SystemState::<Query<(&LevelObject, &GlobalTransform, Option<&ListOrder>)>>::new(world);
@@ -780,7 +799,7 @@ mod tests {
         level::{spawn_object, LevelObjectData, ObjectKind},
         project::ProjectSettings,
         render::{lighting::LightingMethod, NosEnvironment},
-        testing::test_app,
+        testing::{test_app, test_app_with},
     };
 
     #[test]
@@ -799,6 +818,16 @@ mod tests {
             assert!(more.x >= more.y && more.y >= more.z, "still warm: {more}");
         }
         assert!(shown[4].z > 0.8, "the very brightest is nearly white: {}", shown[4]);
+
+        // Getting whiter, a neon's colour doesn't turn into another: pink not to
+        // salmon (some 3 to 6 degrees round before), cyan not to mint.
+        for neon in [Vec3::new(1.0, 0.04, 0.2), Vec3::new(0.06, 1.0, 0.75), Vec3::new(0.5, 0.05, 1.0)] {
+            let hue = |c: Vec3| Hsva::from(Color::linear_rgb(c.x, c.y, c.z)).hue;
+            for light in [1.5, 2.0, 4.0, 8.0] {
+                let (before, after) = (hue(neon), hue(tone_map(neon * light, &look)));
+                assert!((before - after).abs() < 2.0, "{neon} at {light}: {before} to {after}");
+            }
+        }
 
         // No shoulder: cut off at the screen's brightest, nothing below it changed.
         let cut = Picture { shoulder: 0.0, ..look };
@@ -855,7 +884,10 @@ mod tests {
     }
 
     fn app(method: LightingMethod) -> App {
-        let mut app = test_app(60.0);
+        with_pictures(test_app(60.0), method)
+    }
+
+    fn with_pictures(mut app: App, method: LightingMethod) -> App {
         app.insert_resource(ActiveLightingMethod(method));
         app.add_systems(PostUpdate, update_pictures.after(TransformSystem::TransformPropagate));
         app.add_systems(OnExit(EngineMode::Playing), forget_camera_pictures.in_set(StopSet::Cleanup));
@@ -1102,6 +1134,38 @@ mod tests {
         app.update();
         assert!(app.world().get::<CameraPicture>(camera).is_none());
         assert_eq!(exposure(&app), 0.0);
+    }
+
+    /// The level's Exposure is on the TV when it's looked at, not also in the
+    /// camera's picture it shows; what's about that camera's own picture is.
+    #[test]
+    fn a_tv_is_exposed_once() {
+        let mut app = with_pictures(test_app_with(60.0, crate::cctv::CctvPlugin), LightingMethod::PerPixel);
+        app.world_mut().resource_mut::<NosEnvironment>().picture = PictureSettings { exposure: Some(1.0), bloom: Some(2.0), ..default() };
+        let tv = ObjectKind::Tv { video: None, camera: Some("Hall Camera".into()) };
+        spawn_object(app.world_mut(), &LevelObjectData::new("Monitor", Transform::IDENTITY, tv));
+        let far = Transform::from_xyz(0.0, 0.0, 50.0);
+        let camera = spawn_object(app.world_mut(), &LevelObjectData::new("Hall Camera", far, ObjectKind::Camera(default())));
+        let view = app.world_mut().spawn(Camera3d::default()).id();
+        app.update();
+        app.update();
+        let lens = app.world_mut().query_filtered::<Entity, With<Lens>>().single(app.world()).unwrap();
+        let shown = |app: &App, of: Entity| app.world().get::<FinalPicture>(of).unwrap().picture;
+        assert_eq!((shown(&app, view).exposure, shown(&app, lens).exposure), (1.0, 0.0));
+        assert_eq!(shown(&app, lens).bloom, 2.0, "the rest of the level's settings as any view's");
+        for (of, exposure) in [(view, 1.0), (camera, 0.0), (lens, 0.0)] {
+            assert_eq!(picture_value(app.world_mut(), of, PictureSetting::Exposure), exposure);
+        }
+
+        let picture = PictureSettings { exposure: Some(2.0), ..default() };
+        let volume = PostProcessVolume { size: [4.0; 3], picture, ..default() };
+        spawn_object(app.world_mut(), &LevelObjectData::new("Dark Hall", far, ObjectKind::PostProcessVolume(volume)));
+        app.update();
+        app.update();
+        assert_eq!(shown(&app, lens).exposure, 2.0, "an Effect Volume's where the camera is");
+        assert!(set_picture_value(app.world_mut(), camera, PictureSetting::Exposure, Some(-1.0)));
+        app.update();
+        assert_eq!(shown(&app, lens).exposure, -1.0, "its own");
     }
 
     #[test]

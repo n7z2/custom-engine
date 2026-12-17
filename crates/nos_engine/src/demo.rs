@@ -81,6 +81,7 @@ fn primitive(shape: Shape, color: [f32; 3]) -> ObjectKind {
         texture: None,
         vertex_color_is_lighting: true,
         glow: false,
+        glow_brightness: 1.0,
     }
 }
 
@@ -98,6 +99,7 @@ pub fn demo_level() -> Level {
             texture: Some(BUILTIN_CHECKER.into()),
             vertex_color_is_lighting: true,
             glow: false,
+            glow_brightness: 1.0,
         },
     )
     .with_static()];
@@ -143,6 +145,7 @@ pub fn demo_level() -> Level {
             length: 0.0,
             shadows: true,
             fog_glow: 1.0,
+            fades_evenly: false,
         },
     );
     torch.orbit = Some(OrbitData {
@@ -164,6 +167,7 @@ pub fn demo_level() -> Level {
             length: 0.0,
             shadows: true,
             fog_glow: 1.0,
+            fades_evenly: false,
         },
     ));
 

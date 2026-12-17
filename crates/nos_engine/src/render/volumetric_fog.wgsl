@@ -10,7 +10,7 @@
     clustered_forward,
     shadows,
     mesh_view_bindings::{view, lights, clusterable_objects},
-    mesh_view_types::{POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT},
+    mesh_view_types::{POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT},
 }
 #import nos::volumetric_fog::{FogGrid, slice_start, tile_corner}
 
@@ -162,6 +162,8 @@ fn light_fog(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         if all(color <= vec3<f32>(0.0)) {
             continue;
         }
+        // As surfaces are lit by it (`even_fade` in `nos_vertex_lit.wgsl`).
+        let evenly = ((*light).flags & POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT) == 0u;
         let is_spot = i >= ranges.first_spot_light_index_offset;
         var caster = lamp.caster;
         if caster != NO_SHADOW && (clusterable_objects.data[caster].flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
@@ -183,6 +185,10 @@ fn light_fog(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             // As Bevy's lights fade, and gone at their range.
             let fade = 1.0 - share * share;
             var light_here = fade * fade / max(square + spread, 1e-4);
+            if evenly {
+                let left = 1.0 - sqrt(share);
+                light_here = 81.0 / 4.0 * left * left * (*light).color_inverse_square_range.w;
+            }
             if is_spot {
                 light_here = light_here * in_cone(light_id, way);
             }

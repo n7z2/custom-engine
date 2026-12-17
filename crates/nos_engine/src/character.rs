@@ -742,6 +742,7 @@ mod tests {
             texture: None,
             vertex_color_is_lighting: true,
             glow: false,
+            glow_brightness: 1.0,
         };
         // Sized by scale, to cover that too.
         let transform = Transform::from_translation(at).with_scale(Vec3::splat(size));
@@ -798,6 +799,7 @@ mod tests {
                 texture: None,
                 vertex_color_is_lighting: true,
                 glow: false,
+                glow_brightness: 1.0,
             };
             let at = Transform::from_xyz(x, height, 3.5);
             let data = LevelObjectData::new("Barrel", at, kind).with_physics(40.0);

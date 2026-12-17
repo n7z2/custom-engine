@@ -284,6 +284,19 @@ pub fn lumens(intensity: f32, range: f32) -> f32 {
     intensity * ours * 4.0 * PI * PI * at * at / exposure()
 }
 
+/// What Bevy's light of `range` is multiplied by `distance` from it to fade
+/// evenly, as ours lit per vertex does, (1 - distance / range)²
+/// ([`NosPointLight::fades_evenly`]): as bright as it was a third of the way out
+/// ([`lumens`]), no longer brighter and brighter nearer by. As `even_fade` in
+/// `nos_vertex_lit.wgsl`; the volumetric fog's light fades so too.
+///
+/// Bevy's is (1 - s²)² / distance², `s` being distance² / range²; the (1 -
+/// distance / range)² in it is divided out, so it holds up to the range.
+pub fn even_fade(range: f32, distance: f32) -> f32 {
+    let share = (distance / range).powi(2).min(1.0);
+    81.0 / 4.0 * share / ((1.0 + share.sqrt()) * (1.0 + share)).powi(2)
+}
+
 /// Lux of Bevy's sun lighting a surface facing it as ours of `intensity` does.
 pub fn sun_lux(intensity: f32) -> f32 {
     intensity * PI / exposure()
@@ -351,6 +364,8 @@ fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: S
                 shadows_enabled: shadows,
                 shadow_depth_bias: POINT_SHADOW_DEPTH_BIAS,
                 shadow_normal_bias: POINT_SHADOW_NORMAL_BIAS,
+                // See [`spot`].
+                affects_lightmapped_mesh_diffuse: !light.fades_evenly,
                 ..default()
             };
             if let Some(key) = tube {
@@ -359,7 +374,7 @@ fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: S
             RealTimeLight::Point(point)
         }
         Some(angle) => {
-            let mut spot = spot(light.color, intensity, light.range, angle, shadows);
+            let mut spot = spot(light.color, intensity, light.range, angle, shadows, light.fades_evenly);
             if let Some(key) = tube {
                 spot.shadow_depth_bias = -key;
             }
@@ -407,15 +422,28 @@ fn tube_shadow_light(light: &NosPointLight, hidden: bool, quality: ShadowQuality
             shadow_normal_bias: POINT_SHADOW_NORMAL_BIAS,
             ..default()
         }),
-        Some(angle) => RealTimeLight::Spot(SpotLight { radius: key, ..spot(Color::BLACK, 0.0, range, angle, true) }),
+        Some(angle) => RealTimeLight::Spot(SpotLight { radius: key, ..spot(Color::BLACK, 0.0, range, angle, true, false) }),
     })
 }
 
 /// A Bevy spot light with a soft edge, as ours: full from the middle to about
 /// half its angle.
-fn spot(color: Color, intensity: f32, range: f32, angle: f32, shadows: bool) -> SpotLight {
+///
+/// One that `fades_evenly` is told to our shaders by Bevy's switch for light on
+/// lightmapped things: we have no lightmaps, and it's the only free one a light
+/// takes to the graphics card. Recheck when Bevy is upgraded.
+fn spot(color: Color, intensity: f32, range: f32, angle: f32, shadows: bool, fades_evenly: bool) -> SpotLight {
     let outer = angle.to_radians().clamp(0.0, PI / 2.0);
-    SpotLight { color, intensity, range, outer_angle: outer, inner_angle: outer * 0.5, shadows_enabled: shadows, ..default() }
+    SpotLight {
+        color,
+        intensity,
+        range,
+        outer_angle: outer,
+        inner_angle: outer * 0.5,
+        shadows_enabled: shadows,
+        affects_lightmapped_mesh_diffuse: !fades_evenly,
+        ..default()
+    }
 }
 
 enum RealTimeLight {
@@ -430,6 +458,7 @@ fn same_point(a: &PointLight, b: &PointLight) -> bool {
         && a.radius == b.radius
         && a.shadows_enabled == b.shadows_enabled
         && a.shadow_depth_bias == b.shadow_depth_bias
+        && a.affects_lightmapped_mesh_diffuse == b.affects_lightmapped_mesh_diffuse
 }
 
 fn same_spot(a: &SpotLight, b: &SpotLight) -> bool {
@@ -441,6 +470,7 @@ fn same_spot(a: &SpotLight, b: &SpotLight) -> bool {
         && a.inner_angle == b.inner_angle
         && a.shadows_enabled == b.shadows_enabled
         && a.shadow_depth_bias == b.shadow_depth_bias
+        && a.affects_lightmapped_mesh_diffuse == b.affects_lightmapped_mesh_diffuse
 }
 
 /// The project's shadow quality (Medium without a project).
@@ -552,7 +582,7 @@ fn light_per_pixel(
     }
     for (entity, light, hidden, now) in &spots {
         let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) };
-        let wanted = spot(light.color, intensity, light.range, light.angle, light.shadows && !hidden && quality.casts());
+        let wanted = spot(light.color, intensity, light.range, light.angle, light.shadows && !hidden && quality.casts(), light.fades_evenly);
         if !now.is_some_and(|s| same_spot(s, &wanted)) {
             commands.entity(entity).insert(wanted);
         }
@@ -775,6 +805,29 @@ fn end_per_pixel_lights(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As one of ours lit per vertex, at every distance, once multiplied into
+    /// Bevy's own fade.
+    #[test]
+    fn a_light_that_fades_evenly_fades_as_lit_per_vertex() {
+        let range = 14.0;
+        let bevys = |distance: f32| {
+            let share = (distance / range).powi(2);
+            (1.0 - share * share).powi(2) / distance.powi(2)
+        };
+        let matched = range / 3.0;
+        for distance in [0.05, 0.5, 1.0, matched, 9.0, 13.5] {
+            let ours = (1.0 - distance / range).powi(2);
+            let through = bevys(distance) * even_fade(range, distance) * matched * matched * (1.0 - 1.0 / 3.0f32).powi(2);
+            assert!((through - ours).abs() < ours * 1e-3, "{distance}: {through}, {ours}");
+        }
+        let shader = include_str!("nos_vertex_lit.wgsl");
+        assert!(shader.contains("return 81.0 / 4.0 * share / (rest * rest);"));
+        let light = NosPointLight { fades_evenly: true, ..default() };
+        let RealTimeLight::Point(even) = real_time_light(&light, false, 1, ShadowQuality::Medium, None) else { panic!() };
+        let RealTimeLight::Point(real) = real_time_light(&NosPointLight::default(), false, 1, ShadowQuality::Medium, None) else { panic!() };
+        assert!(!same_point(&even, &real), "switched, it's taken over");
+    }
 
     #[test]
     fn the_viewport_wins_then_the_level_then_the_project() {
