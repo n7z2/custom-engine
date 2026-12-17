@@ -39,7 +39,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 41;
+pub const NOS_API_VERSION: u32 = 42;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -828,12 +828,17 @@ pub struct NosApi {
     pub light_cone_angle: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_cast_shadows: extern "C" fn(Ctx, u64, bool) -> bool,
     pub light_casts_shadows: extern "C" fn(Ctx, u64) -> bool,
+    /// A share of what it'd be in volumetric fog.
+    pub light_set_fog_glow: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_fog_glow: extern "C" fn(Ctx, u64) -> f32,
     /// Hours; false if the level has no Sky.
     pub sky_set_time_of_day: extern "C" fn(Ctx, f32) -> bool,
     /// Hours; -1 without one.
     pub sky_time_of_day: extern "C" fn(Ctx) -> f32,
     pub sky_set_sun_shadows: extern "C" fn(Ctx, bool),
     pub sky_sun_shadows: extern "C" fn(Ctx) -> bool,
+    pub sky_set_sun_fog_glow: extern "C" fn(Ctx, f32),
+    pub sky_sun_fog_glow: extern "C" fn(Ctx) -> f32,
     /// [`DrawMode::index`]; one it doesn't know is left alone.
     pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
     pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
@@ -852,8 +857,8 @@ pub struct NosApi {
     pub screen_set_effect_vector: extern "C" fn(Ctx, u64, Text, Text, NosVec4) -> bool,
     /// Camera, shader, setting.
     pub screen_effect_vector: extern "C" fn(Ctx, u64, Text, Text) -> NosVec4,
-    /// A camera's exposure, tone curve, bloom or ambient occlusion (a
-    /// `PictureSetting`'s number).
+    /// A camera's exposure, tone curve, bloom, ambient occlusion or volumetric
+    /// fog (a `PictureSetting`'s number).
     pub screen_set_picture_value: extern "C" fn(Ctx, u64, u32, f32) -> bool,
     pub screen_reset_picture_value: extern "C" fn(Ctx, u64, u32) -> bool,
     pub screen_picture_value: extern "C" fn(Ctx, u64, u32) -> f32,
@@ -923,6 +928,8 @@ pub struct NosApi {
     pub settings_bloom_quality: extern "C" fn(Ctx) -> u32,
     pub settings_set_ambient_occlusion_quality: extern "C" fn(Ctx, u32),
     pub settings_ambient_occlusion_quality: extern "C" fn(Ctx) -> u32,
+    pub settings_set_volumetric_fog_quality: extern "C" fn(Ctx, u32),
+    pub settings_volumetric_fog_quality: extern "C" fn(Ctx) -> u32,
     pub settings_apply: extern "C" fn(Ctx),
     pub settings_save: extern "C" fn(Ctx) -> bool,
     pub settings_reset_to_defaults: extern "C" fn(Ctx),
@@ -1518,6 +1525,12 @@ extern "C" fn api_light_set_cast_shadows(ctx: Ctx, of: u64, on: bool) -> bool {
 extern "C" fn api_light_casts_shadows(ctx: Ctx, of: u64) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().casts_shadows(e)))
 }
+extern "C" fn api_light_set_fog_glow(ctx: Ctx, of: u64, share: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_fog_glow(e, share)))
+}
+extern "C" fn api_light_fog_glow(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().fog_glow(e)))
+}
 
 // sky
 extern "C" fn api_sky_set_time_of_day(ctx: Ctx, hours: f32) -> bool {
@@ -1531,6 +1544,12 @@ extern "C" fn api_sky_set_sun_shadows(ctx: Ctx, on: bool) {
 }
 extern "C" fn api_sky_sun_shadows(ctx: Ctx) -> bool {
     with(ctx, |ctx| ctx.sky().sun_shadows())
+}
+extern "C" fn api_sky_set_sun_fog_glow(ctx: Ctx, share: f32) {
+    with(ctx, |ctx| ctx.sky().set_sun_fog_glow(share))
+}
+extern "C" fn api_sky_sun_fog_glow(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.sky().sun_fog_glow())
 }
 
 // screen
@@ -1760,6 +1779,14 @@ extern "C" fn api_settings_set_ambient_occlusion_quality(ctx: Ctx, quality: u32)
 extern "C" fn api_settings_ambient_occlusion_quality(ctx: Ctx) -> u32 {
     with(ctx, |ctx| ctx.settings().ambient_occlusion_quality().index())
 }
+extern "C" fn api_settings_set_volumetric_fog_quality(ctx: Ctx, quality: u32) {
+    if let Some(quality) = EffectQuality::from_index(quality) {
+        with(ctx, |ctx| ctx.settings().set_volumetric_fog_quality(quality))
+    }
+}
+extern "C" fn api_settings_volumetric_fog_quality(ctx: Ctx) -> u32 {
+    with(ctx, |ctx| ctx.settings().volumetric_fog_quality().index())
+}
 extern "C" fn api_settings_apply(ctx: Ctx) {
     with(ctx, |ctx| ctx.settings().apply())
 }
@@ -1903,10 +1930,14 @@ static API: NosApi = NosApi {
     light_cone_angle: api_light_cone_angle,
     light_set_cast_shadows: api_light_set_cast_shadows,
     light_casts_shadows: api_light_casts_shadows,
+    light_set_fog_glow: api_light_set_fog_glow,
+    light_fog_glow: api_light_fog_glow,
     sky_set_time_of_day: api_sky_set_time_of_day,
     sky_time_of_day: api_sky_time_of_day,
     sky_set_sun_shadows: api_sky_set_sun_shadows,
     sky_sun_shadows: api_sky_sun_shadows,
+    sky_set_sun_fog_glow: api_sky_set_sun_fog_glow,
+    sky_sun_fog_glow: api_sky_sun_fog_glow,
     screen_set_draw_mode: api_screen_set_draw_mode,
     screen_draw_mode: api_screen_draw_mode,
     screen_set_show_flag: api_screen_set_show_flag,
@@ -1966,6 +1997,8 @@ static API: NosApi = NosApi {
     settings_bloom_quality: api_settings_bloom_quality,
     settings_set_ambient_occlusion_quality: api_settings_set_ambient_occlusion_quality,
     settings_ambient_occlusion_quality: api_settings_ambient_occlusion_quality,
+    settings_set_volumetric_fog_quality: api_settings_set_volumetric_fog_quality,
+    settings_volumetric_fog_quality: api_settings_volumetric_fog_quality,
     settings_apply: api_settings_apply,
     settings_save: api_settings_save,
     settings_reset_to_defaults: api_settings_reset_to_defaults,
@@ -2742,6 +2775,10 @@ mod tests {
         assert!((API.light_casts_shadows)(ctx, t));
         assert!((API.light_set_cast_shadows)(ctx, t, false));
         assert!(!(API.light_casts_shadows)(ctx, t));
+        assert_eq!((API.light_fog_glow)(ctx, t), 1.0);
+        assert!((API.light_set_fog_glow)(ctx, t, 2.0));
+        assert_eq!((API.light_fog_glow)(ctx, t), 2.0);
+        assert!(!(API.light_set_fog_glow)(ctx, 0, 2.0) && (API.light_fog_glow)(ctx, 0) == 0.0, "nothing");
         assert!(!(API.light_set_cast_shadows)(ctx, 0, true) && !(API.light_casts_shadows)(ctx, 0), "nothing");
 
         assert_eq!((API.camera_arm_object)(ctx), 0, "no player, no arm");
@@ -3056,6 +3093,16 @@ mod tests {
         assert!((API.screen_set_picture_value)(ctx, v, occlusion, 2.0) && (API.screen_set_picture_value)(ctx, v, radius, 0.0));
         assert_eq!((API.screen_picture_value)(ctx, v, occlusion), 2.0);
         assert_eq!((API.screen_picture_value)(ctx, v, radius), 0.05, "kept in range");
+        let set = [
+            (PictureSetting::VolumetricFog, 0.04, 0.04),
+            (PictureSetting::FogBrightness, 7.0, 1.0),
+            (PictureSetting::FogScattering, -2.0, -0.9),
+            (PictureSetting::FogDistance, 25.0, 25.0),
+        ];
+        for (setting, value, kept) in set {
+            assert!((API.screen_set_picture_value)(ctx, v, setting as u32, value));
+            assert_eq!((API.screen_picture_value)(ctx, v, setting as u32), kept, "{setting:?}");
+        }
         assert!(!(API.screen_set_picture_value)(ctx, v, 99, 1.0), "no such setting");
         assert!(!(API.screen_reset_picture_value)(ctx, v, 99));
         assert_eq!((API.screen_picture_value)(ctx, v, 99), 0.0);
@@ -3071,10 +3118,15 @@ mod tests {
         (API.settings_set_ambient_occlusion_quality)(ctx, EffectQuality::Low.index());
         (API.settings_set_ambient_occlusion_quality)(ctx, 99); // not one: left alone
         assert_eq!((API.settings_ambient_occlusion_quality)(ctx), 1);
+        assert_eq!((API.settings_volumetric_fog_quality)(ctx), EffectQuality::Medium.index());
+        (API.settings_set_volumetric_fog_quality)(ctx, EffectQuality::Off.index());
+        (API.settings_set_volumetric_fog_quality)(ctx, 99); // not one: left alone
+        assert_eq!((API.settings_volumetric_fog_quality)(ctx), 0);
         (API.settings_apply)(ctx);
         let used = actx.ecs.get_resource::<crate::settings::UserSettings>().unwrap().applied().clone();
         assert_eq!((used.tone_mapping, used.bloom_quality), (false, EffectQuality::High));
         assert_eq!(used.ambient_occlusion_quality, EffectQuality::Low);
+        assert_eq!(used.volumetric_fog_quality, EffectQuality::Off);
     }
 
     #[test]
@@ -3095,6 +3147,8 @@ mod tests {
         assert!((API.sky_sun_shadows)(ctx));
         (API.sky_set_sun_shadows)(ctx, false);
         assert!(!(API.sky_sun_shadows)(ctx));
+        (API.sky_set_sun_fog_glow)(ctx, 5.0);
+        assert_eq!((API.sky_sun_fog_glow)(ctx), 5.0);
     }
 
     #[test]

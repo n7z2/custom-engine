@@ -304,6 +304,11 @@ pub struct ProjectRendering {
     /// starts with (game code: `settings.set_ambient_occlusion_quality`).
     /// Unreal: `r.AmbientOcclusionLevels`.
     pub ambient_occlusion_quality: EffectQuality,
+    /// Lit per pixel, how finely volumetric fog is worked out, in levels that
+    /// have some: Off, Low, Medium (the default) or High. What a player starts
+    /// with (game code: `settings.set_volumetric_fog_quality`). Unreal:
+    /// `r.VolumetricFog`, `r.VolumetricFog.GridPixelSize`, `GridSizeZ`.
+    pub volumetric_fog_quality: EffectQuality,
     /// The 3D picture's size as a share of the screen's, 0.1 to 1 (Unreal: Manual
     /// Screen Percentage, `r.ScreenPercentage`, divided by 100). 1, the default,
     /// draws at the screen's own size; less gives the PS2's big pixels, sharp
@@ -335,6 +340,7 @@ impl Default for ProjectRendering {
             tone_mapping: true,
             bloom_quality: EffectQuality::Medium,
             ambient_occlusion_quality: EffectQuality::Medium,
+            volumetric_fog_quality: EffectQuality::Medium,
             render_scale: 1.0,
             force_nearest_textures: true,
             mipmaps: true,
@@ -504,6 +510,8 @@ mod tests {
         assert_eq!(read("tone_mapping: false, bloom_quality: Off").bloom_quality, EffectQuality::Off);
         assert_eq!(rendering.ambient_occlusion_quality, EffectQuality::Medium, "on too");
         assert_eq!(read("ambient_occlusion_quality: Off").ambient_occlusion_quality, EffectQuality::Off);
+        assert_eq!(rendering.volumetric_fog_quality, EffectQuality::Medium, "for levels that have fog");
+        assert_eq!(read("volumetric_fog_quality: Low").volumetric_fog_quality, EffectQuality::Low);
         assert_eq!(read("new_level_color_levels: 900.0").new_level_color_levels, COLOR_LEVELS_MAX);
         assert_eq!(read("new_level_color_levels: -3.0").new_level_color_levels, 0.0);
         assert_eq!(read("new_level_color_levels: 15.4").new_level_color_levels, 15.0, "whole levels");
@@ -562,6 +570,7 @@ mod tests {
                 tone_mapping: false,
                 bloom_quality: EffectQuality::Low,
                 ambient_occlusion_quality: EffectQuality::High,
+                volumetric_fog_quality: EffectQuality::Off,
                 render_scale: 0.4,
                 mipmaps: false,
                 new_level_color_levels: 0.0,

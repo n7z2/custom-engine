@@ -67,11 +67,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ambient_occlusion::{AmbientOcclusion, DrawnWith},
-    draw_mode::DrawMode,
+    draw_mode::{DrawMode, ShowFlags},
+    fog_shown,
     lighting::{per_pixel, ActiveLightingMethod},
     post_process_volume::{volumes_in_order, IgnorePostProcessVolumes, PostProcessVolume},
     screen_effect::{can_have_effects, ScreenEffectLabel},
     time_of_day::EnvironmentNow,
+    volumetric_fog::VolumetricFog,
 };
 use crate::{
     actor::StopSet,
@@ -152,10 +154,14 @@ pub enum PictureSetting {
     BloomThreshold = 4,
     AmbientOcclusion = 5,
     OcclusionRadius = 6,
+    VolumetricFog = 7,
+    FogBrightness = 8,
+    FogScattering = 9,
+    FogDistance = 10,
 }
 
 impl PictureSetting {
-    pub const ALL: [PictureSetting; 7] = [
+    pub const ALL: [PictureSetting; 11] = [
         PictureSetting::Exposure,
         PictureSetting::Toe,
         PictureSetting::Shoulder,
@@ -163,6 +169,10 @@ impl PictureSetting {
         PictureSetting::BloomThreshold,
         PictureSetting::AmbientOcclusion,
         PictureSetting::OcclusionRadius,
+        PictureSetting::VolumetricFog,
+        PictureSetting::FogBrightness,
+        PictureSetting::FogScattering,
+        PictureSetting::FogDistance,
     ];
 
     pub fn from_index(index: u32) -> Option<Self> {
@@ -177,6 +187,9 @@ impl PictureSetting {
             PictureSetting::Bloom | PictureSetting::AmbientOcclusion => (0.0, 4.0),
             PictureSetting::BloomThreshold => (0.0, 8.0),
             PictureSetting::OcclusionRadius => (0.05, 5.0),
+            PictureSetting::VolumetricFog | PictureSetting::FogBrightness => (0.0, 1.0),
+            PictureSetting::FogScattering => (-0.9, 0.9),
+            PictureSetting::FogDistance => (1.0, 500.0),
         }
     }
 
@@ -224,6 +237,25 @@ pub struct PictureSettings {
     /// `AmbientOcclusionRadius`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub occlusion_radius: Option<f32>,
+    /// How thick the air is that light shows up in ([`super::volumetric_fog`]):
+    /// about the share of light lost in a metre, so at 0.05 half is left after
+    /// 14 m; 0 for none. Unreal: an Exponential Height Fog's Volumetric Fog with
+    /// its `FogDensity`, `VolumetricFogExtinctionScale`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volumetric_fog: Option<f32>,
+    /// How much of the light it meets that fog passes on, 0 (black smoke) to 1
+    /// (white mist). Unreal: `VolumetricFogAlbedo`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fog_brightness: Option<f32>,
+    /// Which way light goes on in that fog, -0.9 to 0.9: above 0 on the way it
+    /// was going, so shafts are brightest looking towards their light; 0 all
+    /// ways alike. Unreal: `VolumetricFogScatteringDistribution`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fog_scattering: Option<f32>,
+    /// How far from the eye that fog is worked out, metres; less is finer.
+    /// Unreal: `VolumetricFogDistance`, its View Distance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fog_distance: Option<f32>,
 }
 
 impl PictureSettings {
@@ -241,6 +273,10 @@ impl PictureSettings {
             PictureSetting::BloomThreshold => self.bloom_threshold,
             PictureSetting::AmbientOcclusion => self.ambient_occlusion,
             PictureSetting::OcclusionRadius => self.occlusion_radius,
+            PictureSetting::VolumetricFog => self.volumetric_fog,
+            PictureSetting::FogBrightness => self.fog_brightness,
+            PictureSetting::FogScattering => self.fog_scattering,
+            PictureSetting::FogDistance => self.fog_distance,
         }
     }
 
@@ -253,6 +289,10 @@ impl PictureSettings {
             PictureSetting::BloomThreshold => &mut self.bloom_threshold,
             PictureSetting::AmbientOcclusion => &mut self.ambient_occlusion,
             PictureSetting::OcclusionRadius => &mut self.occlusion_radius,
+            PictureSetting::VolumetricFog => &mut self.volumetric_fog,
+            PictureSetting::FogBrightness => &mut self.fog_brightness,
+            PictureSetting::FogScattering => &mut self.fog_scattering,
+            PictureSetting::FogDistance => &mut self.fog_distance,
         } = value;
     }
 }
@@ -268,12 +308,16 @@ pub struct Picture {
     pub bloom_threshold: f32,
     pub ambient_occlusion: f32,
     pub occlusion_radius: f32,
+    pub volumetric_fog: f32,
+    pub fog_brightness: f32,
+    pub fog_scattering: f32,
+    pub fog_distance: f32,
 }
 
 impl Default for Picture {
     /// The engine's own look: dark and middling colours exactly as lit, the
     /// brightest pressed together a little, a faint glow around only the
-    /// brightest things, corners as dark as they'd be.
+    /// brightest things, corners as dark as they'd be, clear air.
     fn default() -> Self {
         Self {
             exposure: 0.0,
@@ -283,6 +327,10 @@ impl Default for Picture {
             bloom_threshold: 0.8,
             ambient_occlusion: 1.0,
             occlusion_radius: 1.0,
+            volumetric_fog: 0.0,
+            fog_brightness: 1.0,
+            fog_scattering: 0.2,
+            fog_distance: 60.0,
         }
     }
 }
@@ -297,6 +345,10 @@ impl Picture {
             PictureSetting::BloomThreshold => self.bloom_threshold,
             PictureSetting::AmbientOcclusion => self.ambient_occlusion,
             PictureSetting::OcclusionRadius => self.occlusion_radius,
+            PictureSetting::VolumetricFog => self.volumetric_fog,
+            PictureSetting::FogBrightness => self.fog_brightness,
+            PictureSetting::FogScattering => self.fog_scattering,
+            PictureSetting::FogDistance => self.fog_distance,
         }
     }
 
@@ -313,6 +365,10 @@ impl Picture {
                 PictureSetting::BloomThreshold => &mut self.bloom_threshold,
                 PictureSetting::AmbientOcclusion => &mut self.ambient_occlusion,
                 PictureSetting::OcclusionRadius => &mut self.occlusion_radius,
+                PictureSetting::VolumetricFog => &mut self.volumetric_fog,
+                PictureSetting::FogBrightness => &mut self.fog_brightness,
+                PictureSetting::FogScattering => &mut self.fog_scattering,
+                PictureSetting::FogDistance => &mut self.fog_distance,
             };
             // Exactly `to` all the way there, so a value set reads back as set.
             *now = *now * (1.0 - amount) + to * amount;
@@ -378,7 +434,8 @@ pub struct CameraPicture(pub PictureSettings);
 
 /// On a camera lit per pixel: what its picture is drawn with this frame. Not
 /// there when there's nothing to do after drawing (lit per vertex, both
-/// switched off, a view mode that shows numbers as colours).
+/// switched off in a view without volumetric fog, a view mode that shows numbers
+/// as colours).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct FinalPicture {
     pub picture: Picture,
@@ -413,52 +470,52 @@ fn same_bloom(a: &Bloom, b: &Bloom) -> bool {
     a.intensity == b.intensity && a.prefilter.threshold == b.prefilter.threshold && a.max_mip_dimension == b.max_mip_dimension
 }
 
-/// Each 3D camera's [`FinalPicture`], bloom and ambient occlusion, from where it
-/// is now, and whether it draws into a picture that keeps bright light.
+/// Each 3D camera's [`FinalPicture`], bloom, ambient occlusion and volumetric
+/// fog, from where it is now, and whether it draws into a picture that keeps
+/// bright light.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn update_pictures(
     mut commands: Commands,
     method: Option<Res<ActiveLightingMethod>>,
-    draw: Option<Res<DrawMode>>,
+    (draw, show): (Option<Res<DrawMode>>, Option<Res<ShowFlags>>),
     env: EnvironmentNow,
     settings: Option<Res<UserSettings>>,
     mut cameras: Query<
         (
-            Entity, &mut Camera, &GlobalTransform, Option<&ChildOf>, Option<&FinalPicture>, Option<&Bloom>, Option<&AmbientOcclusion>,
+            (Entity, &mut Camera, &GlobalTransform, Option<&Projection>, Option<&ChildOf>),
+            (Option<&FinalPicture>, Option<&Bloom>, Option<&AmbientOcclusion>, Option<&VolumetricFog>),
         ),
         (With<Camera3d>, Without<IgnorePostProcessVolumes>),
     >,
     own: Query<&CameraPicture>,
     objects: Query<(&LevelObject, &GlobalTransform, Option<&ListOrder>)>,
 ) {
-    let (tone_mapping, quality, occlusion) = settings.map_or((true, EffectQuality::default(), EffectQuality::default()), |s| {
-        let s = s.applied();
-        (s.tone_mapping, s.bloom_quality, s.ambient_occlusion_quality)
-    });
-    let lit = per_pixel(method) && draw.is_none_or(|d| d.shows_bright_light());
-    // Each of the two goes without the other.
+    let chosen = settings.map_or_else(default, |s| s.applied().clone());
+    let (tone_mapping, quality, occlusion) = (chosen.tone_mapping, chosen.bloom_quality, chosen.ambient_occlusion_quality);
+    let lit = per_pixel(method) && draw.as_ref().is_none_or(|d| d.shows_bright_light());
+    // Each goes without the others.
     let on = lit && (tone_mapping || quality.is_on());
     let occludes = lit && occlusion.is_on();
-    let volumes = if on || occludes { volumes_in_order(&objects) } else { Vec::new() };
-    for (entity, mut camera, place, parent, has_picture, has_bloom, has_occlusion) in &mut cameras {
-        // Only what was set here.
-        if !on && has_picture.is_some() {
-            camera.hdr = false;
-            commands.entity(entity).remove::<(FinalPicture, Bloom)>();
-        }
-        if !occludes && has_occlusion.is_some() {
-            commands.entity(entity).remove::<DrawnWith>();
-        }
-        if !(on || occludes) || !camera.is_active {
+    let air_shown = draw.as_ref().is_none_or(|d| d.shows_fog()) && show.as_ref().is_none_or(|s| s.fog);
+    let fogs = lit && air_shown && chosen.volumetric_fog_quality.is_on();
+    // Where the distance fog hides everything.
+    let fog_end = fog_shown(&env, draw.as_deref(), show.as_deref()).then_some(env.fog_end);
+    let any = on || occludes || fogs;
+    let volumes = if any { volumes_in_order(&objects) } else { Vec::new() };
+    for ((entity, mut camera, place, projection, parent), (has_picture, has_bloom, has_occlusion, has_fog)) in &mut cameras {
+        if any && !camera.is_active {
             continue;
         }
-        let at = place.translation();
-        let inside = volumes.iter().map(|(volume, place)| (*volume, volume.weight_at(place, at)));
-        // A Camera object's is on the object, its lens draws.
-        let own = own.get(entity).or_else(|_| parent.map_or(Err(()), |p| own.get(p.parent()).map_err(drop)));
-        let own = own.map_or_else(|_| default(), |own| own.0);
-        let picture = final_picture(&env.picture, inside, &own);
-        match (AmbientOcclusion::of(&picture, occlusion), has_occlusion) {
+        let picture = any.then(|| {
+            let at = place.translation();
+            let inside = volumes.iter().map(|(volume, place)| (*volume, volume.weight_at(place, at)));
+            // A Camera object's is on the object, its lens draws.
+            let own = own.get(entity).or_else(|_| parent.map_or(Err(()), |p| own.get(p.parent()).map_err(drop)));
+            let own = own.map_or_else(|_| default(), |own| own.0);
+            final_picture(&env.picture, inside, &own)
+        });
+        // Only what was set here is taken off.
+        match (picture.filter(|_| occludes).and_then(|p| AmbientOcclusion::of(&p, occlusion)), has_occlusion) {
             (Some(wanted), None) => {
                 // With Bevy's own switch, which brings the prepasses.
                 commands.entity(entity).insert((wanted, ScreenSpaceAmbientOcclusion::default()));
@@ -466,14 +523,32 @@ fn update_pictures(
             (Some(wanted), Some(has)) if *has != wanted => {
                 commands.entity(entity).insert(wanted);
             }
-            (None, Some(_)) if occludes => {
+            (None, Some(_)) => {
                 commands.entity(entity).remove::<DrawnWith>();
             }
             _ => {}
         }
-        if !on {
-            continue;
+        // The flat views (Top, Front) have none, as the eye is nowhere in them.
+        let flat = matches!(projection, Some(Projection::Orthographic(_)));
+        let fog = picture.filter(|_| fogs && !flat).and_then(|p| VolumetricFog::of(&p, chosen.volumetric_fog_quality, fog_end, env.sun_fog_glow));
+        match (fog, has_fog) {
+            (Some(wanted), has) if has != Some(&wanted) => {
+                commands.entity(entity).insert(wanted);
+            }
+            (None, Some(_)) => {
+                commands.entity(entity).remove::<VolumetricFog>();
+            }
+            _ => {}
         }
+        // Fog goes over the sky once that's drawn, so colour levels have to wait
+        // until after it, with the others off too.
+        let Some(picture) = picture.filter(|_| on || fog.is_some()) else {
+            if has_picture.is_some() {
+                camera.hdr = false;
+                commands.entity(entity).remove::<(FinalPicture, Bloom)>();
+            }
+            continue;
+        };
         // Looked at first: a camera written to counts as changed.
         if !camera.hdr {
             camera.hdr = true;
@@ -861,15 +936,101 @@ mod tests {
         assert!(!occludes(&app, view));
     }
 
+    fn fog_of(app: &App, view: Entity) -> Option<VolumetricFog> {
+        app.world().get::<VolumetricFog>(view).copied()
+    }
+
+    #[test]
+    fn per_pixel_cameras_get_volumetric_fog_where_they_are() {
+        let mut app = app(LightingMethod::PerPixel);
+        let picture = PictureSettings { volumetric_fog: Some(0.2), fog_scattering: Some(0.5), ..default() };
+        let volume = PostProcessVolume { size: [4.0; 3], blend_radius: 0.0, picture, ..default() };
+        let place = Transform::from_xyz(0.0, 0.0, -20.0);
+        spawn_object(app.world_mut(), &LevelObjectData::new("Steam", place, ObjectKind::PostProcessVolume(volume)));
+        let view = app.world_mut().spawn((Camera3d::default(), Projection::default())).id();
+        let flat = app.world_mut().spawn((Camera3d::default(), Projection::Orthographic(OrthographicProjection::default_3d()))).id();
+        let preview = app.world_mut().spawn((Camera3d::default(), IgnorePostProcessVolumes)).id();
+        app.world_mut().resource_mut::<NosEnvironment>().fog_enabled = false;
+        app.update();
+        assert!(fog_of(&app, view).is_none(), "clear air unless the level says so");
+
+        // The level's, then what the view is in, then the camera's own.
+        app.world_mut().resource_mut::<NosEnvironment>().picture.volumetric_fog = Some(0.05);
+        app.update();
+        let normal = Picture::default();
+        let wanted = VolumetricFog {
+            density: 0.05,
+            brightness: normal.fog_brightness,
+            scattering: normal.fog_scattering,
+            sun_glow: 1.0,
+            reach: normal.fog_distance,
+            quality: EffectQuality::Medium,
+        };
+        assert_eq!(fog_of(&app, view), Some(wanted));
+        assert!(fog_of(&app, preview).is_none() && fog_of(&app, flat).is_none(), "nor a thumbnail, nor a flat view");
+        app.world_mut().get_mut::<Transform>(view).unwrap().translation.z = -20.0;
+        app.update();
+        assert_eq!(fog_of(&app, view), Some(VolumetricFog { density: 0.2, scattering: 0.5, ..wanted }));
+        assert!(set_picture_value(app.world_mut(), view, PictureSetting::VolumetricFog, Some(0.0)));
+        app.update();
+        assert!(fog_of(&app, view).is_none(), "cleared for this camera");
+        assert!(set_picture_value(app.world_mut(), view, PictureSetting::VolumetricFog, None));
+        app.world_mut().get_mut::<Transform>(view).unwrap().translation.z = 0.0;
+
+        // No further than the distance fog shows anything.
+        (app.world_mut().resource_mut::<NosEnvironment>().fog_enabled, app.world_mut().resource_mut::<NosEnvironment>().fog_end) = (true, 22.0);
+        app.update();
+        assert_eq!(fog_of(&app, view).unwrap().reach, 22.0);
+
+        // The player's choice; it goes without the other effects, and the colour
+        // levels still come last.
+        player_settings(&mut app, |s| {
+            (s.tone_mapping, s.bloom_quality, s.volumetric_fog_quality) = (false, EffectQuality::Off, EffectQuality::High)
+        });
+        app.update();
+        assert_eq!(fog_of(&app, view).unwrap().quality, EffectQuality::High);
+        let drawn = app.world().entity(view);
+        assert!(drawn.get::<Camera>().unwrap().hdr && !drawn.contains::<Bloom>());
+        assert!(!drawn.get::<FinalPicture>().unwrap().tone_mapping);
+        assert!(!app.world().get::<Camera>(flat).unwrap().hdr, "one without fog is as it was");
+        player_settings(&mut app, |s| {
+            (s.tone_mapping, s.bloom_quality, s.volumetric_fog_quality) = (false, EffectQuality::Off, EffectQuality::Off)
+        });
+        app.update();
+        assert!(fog_of(&app, view).is_none());
+        assert!(!app.world().get::<Camera>(view).unwrap().hdr && app.world().get::<FinalPicture>(view).is_none(), "all of it gone");
+
+        // View modes that show no fog or numbers as colours, Show > Fog, and
+        // back to per vertex.
+        player_settings(&mut app, |_| {});
+        app.update();
+        assert!(fog_of(&app, view).is_some());
+        app.insert_resource(DrawMode::Unlit);
+        app.update();
+        assert!(fog_of(&app, view).is_none());
+        app.insert_resource(DrawMode::Lit);
+        app.insert_resource(ShowFlags { fog: false, ..default() });
+        app.update();
+        assert!(fog_of(&app, view).is_none());
+        app.insert_resource(ShowFlags::default());
+        app.update();
+        assert!(fog_of(&app, view).is_some());
+        app.insert_resource(ActiveLightingMethod(LightingMethod::PerVertex));
+        app.update();
+        assert!(fog_of(&app, view).is_none());
+    }
+
     #[test]
     fn per_vertex_nothing_runs() {
         let mut app = app(LightingMethod::PerVertex);
         app.world_mut().resource_mut::<NosEnvironment>().picture.bloom = Some(4.0);
+        app.world_mut().resource_mut::<NosEnvironment>().picture.volumetric_fog = Some(0.5);
         let view = app.world_mut().spawn(Camera3d::default()).id();
         app.update();
         assert!(!app.world().get::<Camera>(view).unwrap().hdr);
         assert!(app.world().get::<FinalPicture>(view).is_none() && app.world().get::<Bloom>(view).is_none());
         assert!(!occludes(&app, view), "nor ambient occlusion, nor what it looks at");
+        assert!(fog_of(&app, view).is_none());
     }
 
     #[test]

@@ -10,9 +10,9 @@
 /// check boxes, a RENDER SCALE slider, an FPS LIMIT text box (Enter or clicking
 /// elsewhere uses what's typed; empty for no limit), the WINDOW SIZE list of the
 /// monitor's sizes, and BACK; with `per_pixel_options` also TONE MAPPING,
-/// BLOOM and AMBIENT OCCLUSION (a click goes on to the next quality). While it's
-/// open the mouse works the menu and the game reads no keys (input mode
-/// Widgets); BACK gives them back.
+/// BLOOM, AMBIENT OCCLUSION and VOLUMETRIC FOG (a click goes on to the next
+/// quality). While it's open the mouse works the menu and the game reads no keys
+/// (input mode Widgets); BACK gives them back.
 ///
 /// Beside it, CONTROLS: the actions in `controls` with the keys bound to them
 /// now (`input.keys_for_action`). Click one and press a key: it's bound instead
@@ -39,8 +39,8 @@ public:
     std::string scales = "1 0.5 0.4 0.25";
     /// The menu is open as play starts.
     bool start_open = false;
-    /// TONE MAPPING, BLOOM and AMBIENT OCCLUSION are listed: for a game lit per
-    /// pixel. Lit per vertex they change nothing, so they're left out.
+    /// TONE MAPPING, BLOOM, AMBIENT OCCLUSION and VOLUMETRIC FOG are listed: for
+    /// a game lit per pixel. Lit per vertex they change nothing, so they're left out.
     bool per_pixel_options = false;
     /// What CONTROLS lists, separated by commas: the name shown, the mapping
     /// context and the action, and, for one key of an action whose keys give
@@ -75,6 +75,7 @@ private:
     nos::Entity tone_mapping;
     nos::Entity bloom_text;
     nos::Entity occlusion_text;
+    nos::Entity fog_text;
     bool open = false;
 
     /// A line of CONTROLS: an action's key (or the one of its keys that gives
@@ -111,6 +112,7 @@ private:
     void use_fps_limit(const std::string& typed);
     void next_bloom_quality();
     void next_occlusion_quality();
+    void next_fog_quality();
     /// The window sizes the monitor has, smaller than it.
     std::vector<nos::UVec2> window_sizes();
     void use_window_size(nos::UVec2 size);

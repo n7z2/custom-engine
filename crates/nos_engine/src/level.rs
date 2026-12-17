@@ -21,7 +21,7 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actor::{sky::SunShadowsBefore, ActorData, ActorRegistry},
+    actor::{sky::SunBefore, ActorData, ActorRegistry},
     cctv::{CameraFeed, SecurityCamera},
     character::Character,
     anim::AnimatedModel,
@@ -34,7 +34,7 @@ use crate::{
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
     project::ProjectSettings,
-    render::{lighting::{CastsNoShadow, LightingMethod}, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
+    render::{lighting::{CastsNoShadow, LightingMethod}, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_fog_glow},
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
     video::{VideoScreen, VideoSource},
@@ -132,6 +132,9 @@ pub struct EnvironmentData {
     /// Whether the sun casts shadows; on in older files, written only when off.
     #[serde(default = "default_true", skip_serializing_if = "is_on")]
     pub sun_shadows: bool,
+    /// How much its light shows in volumetric fog; not written at 1.
+    #[serde(default = "default_one", skip_serializing_if = "is_one")]
+    pub sun_fog_glow: f32,
     pub fog_enabled: bool,
     pub fog_color: [f32; 3],
     pub fog_start: f32,
@@ -143,7 +146,8 @@ pub struct EnvironmentData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lighting_method: Option<LightingMethod>,
     /// What the level sets of its picture (exposure, tone mapping, bloom, ambient
-    /// occlusion); written only when something is, each setting only when set.
+    /// occlusion, volumetric fog); written only when something is, each setting
+    /// only when set.
     #[serde(default, skip_serializing_if = "PictureSettings::is_empty")]
     pub picture: PictureSettings,
     // Older files may still have `screen_widgets` (widget files over the
@@ -172,6 +176,7 @@ impl From<&NosEnvironment> for EnvironmentData {
             sun_color: srgb3(e.sun_color),
             sun_intensity: e.sun_intensity,
             sun_shadows: e.sun_shadows,
+            sun_fog_glow: e.sun_fog_glow,
             fog_enabled: e.fog_enabled,
             fog_color: srgb3(e.fog_color),
             fog_start: e.fog_start,
@@ -193,6 +198,7 @@ impl From<&EnvironmentData> for NosEnvironment {
             sun_color: from_srgb3(d.sun_color),
             sun_intensity: d.sun_intensity,
             sun_shadows: d.sun_shadows,
+            sun_fog_glow: clamp_fog_glow(d.sun_fog_glow),
             fog_enabled: d.fog_enabled,
             fog_color: from_srgb3(d.fog_color),
             fog_start: d.fog_start,
@@ -489,6 +495,9 @@ pub enum ObjectKind {
         length: f32,
         #[serde(default = "default_true")]
         shadows: bool,
+        /// How much it shows in volumetric fog, as a share; not written at 1.
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        fog_glow: f32,
     },
     /// Shines along the object's forward direction (-Z).
     SpotLight {
@@ -500,6 +509,9 @@ pub enum ObjectKind {
         mode: LightMobility,
         #[serde(default = "default_true")]
         shadows: bool,
+        /// How much it shows in volumetric fog, as a share; not written at 1.
+        #[serde(default = "default_one", skip_serializing_if = "is_one")]
+        fog_glow: f32,
     },
     /// A TV; `video` is a path relative to `assets/` or `None` for the test pattern.
     /// With `camera`, it shows what the Camera object of that name sees instead.
@@ -568,6 +580,14 @@ impl ObjectKind {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+fn is_one(value: &f32) -> bool {
+    *value == 1.0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1126,7 +1146,7 @@ pub fn replace_level(world: &mut World, level: &Level) {
     }
     *world.resource_mut::<NosEnvironment>() = (&level.environment).into();
     // What game code switched belonged to the level before.
-    world.remove_resource::<SunShadowsBefore>();
+    world.remove_resource::<SunBefore>();
     world.insert_resource(LevelFolders(level.folders.clone()));
     for object in &level.objects {
         spawn_object(world, object);
@@ -1141,24 +1161,24 @@ pub fn replace_level(world: &mut World, level: &Level) {
 
 fn light_from_kind(kind: &ObjectKind) -> Option<NosPointLight> {
     match *kind {
-        ObjectKind::PointLight { color, intensity, range, mode, length, shadows } => {
+        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow } => {
             let color = from_srgb3(color);
-            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows })
+            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow: clamp_fog_glow(fog_glow) })
         }
-        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows } => {
+        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow } => {
             let (color, angle) = (from_srgb3(color), Some(angle));
-            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows })
+            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow: clamp_fog_glow(fog_glow) })
         }
         _ => None,
     }
 }
 
 fn light_to_kind(light: &NosPointLight, intensity: f32) -> ObjectKind {
-    let NosPointLight { range, mode, length, shadows, .. } = *light;
+    let NosPointLight { range, mode, length, shadows, fog_glow, .. } = *light;
     let color = srgb3(light.color);
     match light.angle {
-        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows },
-        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows },
+        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow },
+        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow },
     }
 }
 
@@ -1592,11 +1612,13 @@ mod tests {
         // Written before lights had a length and a shadow switch.
         let old = "PointLight(color: (1.0, 1.0, 1.0), intensity: 1.0, range: 5.0, mode: Baked)";
         let mut kind: ObjectKind = ron::from_str(old).unwrap();
-        let ObjectKind::PointLight { length, shadows, .. } = &mut kind else {
+        assert!(!ron::to_string(&kind).unwrap().contains("fog_glow"), "written only when set");
+        let ObjectKind::PointLight { length, shadows, fog_glow, .. } = &mut kind else {
             panic!("{kind:?}");
         };
-        assert_eq!((*length, *shadows), (0.0, true));
-        (*length, *shadows) = (2.0, false);
+        assert_eq!((*length, *shadows, *fog_glow), (0.0, true, 1.0));
+        (*length, *shadows, *fog_glow) = (2.0, false, 0.5);
+        assert!(ron::to_string(&kind).unwrap().contains("fog_glow:0.5"));
 
         let spot = "SpotLight(color: (0.0, 0.0, 1.0), intensity: 2.0, range: 5.0, angle: 30.0, mode: Dynamic)";
         for kind in [kind, ron::from_str(spot).unwrap()] {
@@ -1635,7 +1657,7 @@ mod tests {
     }
 
     #[test]
-    fn a_level_keeps_its_own_lighting_method_and_sun_shadows() {
+    fn a_level_keeps_its_own_lighting_method_and_sun() {
         // Written before levels had one: the project's.
         let old = "(ambient_color: (0.4, 0.4, 0.4), ambient_intensity: 0.0, sun_direction: (0.0, -1.0, 0.0), \
                    sun_color: (1.0, 1.0, 1.0), sun_intensity: 0.0, fog_enabled: true, fog_color: (0.0, 0.0, 0.0), \
@@ -1648,16 +1670,19 @@ mod tests {
         assert!(data.sun_shadows);
         assert!(!ron::to_string(&data).unwrap().contains("sun_shadows"), "not written when on");
 
+        assert_eq!(data.sun_fog_glow, 1.0);
+        assert!(!ron::to_string(&data).unwrap().contains("sun_fog_glow"), "not written at 1");
+
         // Its picture's settings, each only when set.
         assert!(data.picture.is_empty() && !ron::to_string(&data).unwrap().contains("picture"), "not written when nothing is set");
 
         let picture = PictureSettings { exposure: Some(0.5), ..default() };
-        let own = EnvironmentData { lighting_method: Some(LightingMethod::PerPixel), sun_shadows: false, picture, ..data };
+        let own = EnvironmentData { lighting_method: Some(LightingMethod::PerPixel), sun_shadows: false, sun_fog_glow: 4.0, picture, ..data };
         assert!(ron::to_string(&own).unwrap().contains("picture:(exposure:Some(0.5))"));
         let env = NosEnvironment::from(&own);
         assert_eq!(env.picture, picture);
         assert_eq!(env.lighting_method, Some(LightingMethod::PerPixel));
-        assert!(!env.sun_shadows);
+        assert!(!env.sun_shadows && env.sun_fog_glow == 4.0);
         let text = ron::to_string(&EnvironmentData::from(&env)).unwrap();
         assert_eq!(ron::from_str::<EnvironmentData>(&text).unwrap(), own, "{text}");
     }

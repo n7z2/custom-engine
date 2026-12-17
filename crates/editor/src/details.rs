@@ -18,6 +18,7 @@ use nos_engine::{
         picture::{Picture, PictureSetting, PictureSettings},
         screen_effect::{EffectSetting, EffectShaders},
         time_of_day::DayNow,
+        MOST_FOG_GLOW,
     },
     volume::TriggerFilter,
 };
@@ -1135,10 +1136,10 @@ impl Panel<'_, '_> {
             _ => return,
         };
         let kind = &mut object.kind;
-        self.section(title, "colour color intensity brightness range cone tube length shadows mobility baked dynamic flicker", |ui, _| {
+        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric mobility baked dynamic flicker", |ui, _| {
             grid(ui, "light", |ui| {
-                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, .. }
-                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, .. }) = kind
+                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, .. }
+                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, .. }) = kind
                 else {
                     return;
                 };
@@ -1157,6 +1158,11 @@ impl Panel<'_, '_> {
                     Off: a fill light that goes through everything";
                 field(ui, "Shadows", hint, shadows, &true, |ui, v| {
                     ui.checkbox(v, "");
+                });
+                let hint = "How much its light shows in volumetric fog, when lit per pixel: 1 as bright as it is, 0 not at all. \
+                    The fog itself: Volumetric fog in Level Settings and Effect Volumes";
+                field(ui, "Fog glow", hint, fog_glow, &1.0, |ui, v| {
+                    ui.add(number(ui, v, 0.02, 0.0..=MOST_FOG_GLOW, ""));
                 });
                 let hint = "Baked: soft shadows, can't change while playing. Dynamic: can move, flicker and be switched, no shadows \
                     lit per vertex";
@@ -1314,10 +1320,11 @@ impl Panel<'_, '_> {
                 field(ui, "Everywhere", hint, &mut volume.unbound, &normal.unbound, |ui, v| drop(ui.checkbox(v, "")));
             });
         });
-        let words = "picture exposure brightness tone mapping curve toe shoulder film bloom glow threshold ambient occlusion radius corners";
+        let words = "picture exposure brightness tone mapping curve toe shoulder film bloom glow threshold ambient occlusion radius corners \
+            volumetric fog brightness scattering distance shafts mist";
         self.section("Picture", words, |ui, _| {
             grid(ui, "post_process_volume_picture", |ui| {
-                for row in &PICTURE_ROWS {
+                for row in PICTURE_ROWS.iter().chain(&FOG_ROWS) {
                     let mut value = volume.picture.get(row.setting);
                     field(ui, row.name, row.hint, &mut value, &None, |ui, value| picture_value(ui, row, value, false));
                     volume.picture.set(row.setting, value);
@@ -2003,15 +2010,15 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         };
     }
     if let (
-        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, .. }
-        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, .. },
-        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, .. }
-        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, .. },
-        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, .. }
-        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, .. },
+        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, .. }
+        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, .. },
+        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, .. }
+        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, .. },
+        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, .. }
+        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, .. },
     ) = (&mut *to, before, after)
     {
-        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1);
+        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1);
     }
     match (to, before, after) {
         (PointLight { length: l, .. }, PointLight { length: l0, .. }, PointLight { length: l1, .. }) => {
@@ -2052,7 +2059,11 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         (PostProcessVolume(to), PostProcessVolume(before), PostProcessVolume(after)) => {
             copy_changes!(to, before, after, size priority blend_radius blend_weight enabled unbound effects);
             let (to, before, after) = (&mut to.picture, &before.picture, &after.picture);
-            copy_changes!(to, before, after, exposure toe shoulder bloom bloom_threshold ambient_occlusion occlusion_radius);
+            copy_changes!(
+                to, before, after,
+                exposure toe shoulder bloom bloom_threshold ambient_occlusion occlusion_radius
+                volumetric_fog fog_brightness fog_scattering fog_distance
+            );
         }
         (Model { path: p, autoplay: a, .. }, Model { path: p0, .. }, Model { path: p1, autoplay: a1, .. }) => {
             if p0 != p1 {
@@ -2603,10 +2614,10 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
 
 /// Level Settings' rows' names, all of them: the sections' grids share
 /// one names' column, the widest, so their values line up.
-const WORLD_ROWS: [&str; 19] = [
-    "Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "Sun shadows", "On", "Fog colour",
+const WORLD_ROWS: [&str; 24] = [
+    "Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "Sun shadows", "Sun fog glow", "On", "Fog colour",
     "Fog start / end", "Colour levels", "Dither", "Exposure", "Toe", "Shoulder", "Bloom", "Bloom threshold",
-    "Ambient occlusion", "Occlusion radius",
+    "Ambient occlusion", "Occlusion radius", "Volumetric fog", "Fog brightness", "Fog scattering", "Fog distance",
 ];
 
 /// A row for one of the picture's settings, in Level Settings and on an Effect
@@ -2676,6 +2687,42 @@ const PICTURE_ROWS: [PictureRow; 7] = [
     },
 ];
 
+/// The rows of the fog that light shows up in, with the fog in Level Settings.
+const FOG_ROWS: [PictureRow; 4] = [
+    PictureRow {
+        setting: PictureSetting::VolumetricFog,
+        name: "Volumetric fog",
+        hint: "How thick the air is that light shows up in: shafts through a window, cones of spot lights, glows \
+               around lamps. About the share of light lost in a metre: 0.02 is haze, 0.2 thick smoke, 0 none. How it's \
+               drawn: Project Settings > Rendering > Volumetric Fog Quality. How much a light shows: its Fog glow",
+        unit: " / m",
+        speed: 0.001,
+    },
+    PictureRow {
+        setting: PictureSetting::FogBrightness,
+        name: "Fog brightness",
+        hint: "How much of the light it meets the volumetric fog passes on: 1 is white mist, 0 black smoke",
+        unit: "",
+        speed: 0.01,
+    },
+    PictureRow {
+        setting: PictureSetting::FogScattering,
+        name: "Fog scattering",
+        hint: "Which way light goes on in the volumetric fog: above 0 on the way it was going, so it's brightest looking \
+               towards the light; below 0 back; 0 all ways alike",
+        unit: "",
+        speed: 0.01,
+    },
+    PictureRow {
+        setting: PictureSetting::FogDistance,
+        name: "Fog distance",
+        hint: "How far from the view the volumetric fog is worked out; nearer makes it finer. The distance fog's end, \
+               when that's nearer",
+        unit: " m",
+        speed: 0.5,
+    },
+];
+
 /// A picture setting: a tick box, and its number. Not ticked it's left as it is
 /// without it; `shows_default` shows the engine's own then, greyed out.
 fn picture_value(ui: &mut egui::Ui, row: &PictureRow, value: &mut Option<f32>, shows_default: bool) {
@@ -2685,19 +2732,20 @@ fn picture_value(ui: &mut egui::Ui, row: &PictureRow, value: &mut Option<f32>, s
         *value = on.then_some(normal);
     }
     let (least, most) = row.setting.range();
+    let decimals = if row.speed < 0.01 { 3 } else { 2 };
     match value {
-        Some(value) => drop(ui.add(number(ui, value, row.speed, least..=most, row.unit).max_decimals(2))),
+        Some(value) => drop(ui.add(number(ui, value, row.speed, least..=most, row.unit).max_decimals(decimals))),
         None if shows_default => {
             let mut normal = normal;
-            ui.add_enabled(false, number(ui, &mut normal, row.speed, least..=most, row.unit).max_decimals(2));
+            ui.add_enabled(false, number(ui, &mut normal, row.speed, least..=most, row.unit).max_decimals(decimals));
         }
         None => {}
     }
 }
 
-/// Level Settings' rows of the picture's settings.
-fn world_picture_rows(ui: &mut egui::Ui, picture: &mut PictureSettings) {
-    for row in &PICTURE_ROWS {
+/// Level Settings' rows of some of the picture's settings.
+fn world_picture_rows(ui: &mut egui::Ui, picture: &mut PictureSettings, rows: &[PictureRow]) {
+    for row in rows {
         let mut value = picture.get(row.setting);
         let name = ui.label(row.name);
         number_field::with_name_drag(ui, &name, row.name, row.hint, |ui| {
@@ -2735,6 +2783,10 @@ const SUN_SHADOWS_HINT: &str = "Things cast shadows in the sun's light: in real 
      how sharp: Project Settings > Rendering > Shadow Quality). Lit per vertex, baked surfaces change with the next \
      bake, moving objects at once. Off, the sun shines through roofs and walls.";
 
+/// What Sun fog glow says about itself.
+const SUN_FOG_GLOW_HINT: &str = "How much the sun's or moon's light shows in volumetric fog, when lit per pixel: 1 as \
+     bright as it is, 0 not at all, more for stronger shafts through a window without lighting the level more";
+
 /// Level Settings' rows in sections, as Properties'.
 /// Level Settings; `project` is the project's Lighting Method, which the
 /// level's follows unless it has its own; `timed`: the level's sky has a time
@@ -2761,6 +2813,11 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
             ui.label("Sun shadows").on_hover_text(SUN_SHADOWS_HINT);
             ui.checkbox(&mut env.sun_shadows, "").on_hover_text(SUN_SHADOWS_HINT);
             ui.end_row();
+            let name = ui.label("Sun fog glow");
+            number_field::with_name_drag(ui, &name, "Sun fog glow", SUN_FOG_GLOW_HINT, |ui| {
+                ui.add(number(ui, &mut env.sun_fog_glow, 0.02, 0.0..=MOST_FOG_GLOW, ""));
+            });
+            ui.end_row();
         });
         ui.small("Sun and ambient light everything at once. For full control set both to 0 and place lights.");
         ui.small("Changes affect baked meshes after a re-bake.");
@@ -2781,7 +2838,9 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
                     ui.add(number(ui, &mut env.fog_end, 0.2, any, " m"));
                 });
             });
+            world_picture_rows(ui, &mut env.picture, &FOG_ROWS);
         });
+        ui.small("On, colour and start / end: a colour far things fade to. Volumetric fog, air that light shows up in, goes without it and counts when lit per pixel; Effect Volumes change it.");
     });
     theme::section(ui, "Picture", |ui| {
         world_grid(ui, "world picture", names, |ui| {
@@ -2792,7 +2851,7 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
             ui.label("Dither");
             ui.checkbox(&mut env.dither, "4x4 ordered");
             ui.end_row();
-            world_picture_rows(ui, &mut env.picture);
+            world_picture_rows(ui, &mut env.picture, &PICTURE_ROWS);
         });
         ui.small("Exposure to Occlusion radius count when lit per pixel; not ticked, they're the engine's own. Effect Volumes change them where the view is in one.");
     });
@@ -2832,7 +2891,7 @@ mod tests {
 
     fn lamp(name: &str, intensity: f32, range: f32) -> LevelObjectData {
         let (color, mode) = ([1.0; 3], LightMobility::Baked);
-        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true };
+        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0 };
         LevelObjectData::new(name, Transform::from_xyz(1.0, 0.0, 0.0), kind)
     }
 
@@ -3372,7 +3431,7 @@ mod tests {
             .init_resource::<ActorRegistry>();
         let world = app.world_mut();
         let lamp = |name: &str, color| {
-            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true };
+            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0 };
             LevelObjectData::new(name, Transform::default(), kind)
         };
         let red = spawn_object(world, &lamp("Red", [1.0, 0.0, 0.0]));
@@ -4547,6 +4606,7 @@ mod tests {
             "SCREEN EFFECTS", "Effects", "Grey.wgsl", "Weight", "Amount",
             "EFFECT VOLUME", "Priority", "Blend Radius", "Blend Weight", "Enabled", "Everywhere",
             "PICTURE", "Exposure", "Toe", "Shoulder", "Bloom", "Bloom threshold", "Ambient occlusion", "Occlusion radius",
+            "Volumetric fog", "Fog brightness", "Fog scattering", "Fog distance",
             "BOX", "Size",
         ] {
             assert!(texts.iter().any(|t| t == shown), "{shown} in {texts:?}");
@@ -4577,6 +4637,51 @@ mod tests {
         let mut other = picture(PictureSettings { exposure: Some(1.0), ..default() });
         copy_changes_to(&mut other, &before, &picture(glowing), false);
         assert_eq!(other, picture(PictureSettings { exposure: Some(1.0), ..glowing }));
+        for setting in PictureSetting::ALL {
+            let mut set = PictureSettings::default();
+            set.set(setting, Some(setting.range().1));
+            let mut other = picture(PictureSettings::default());
+            copy_changes_to(&mut other, &before, &picture(set), false);
+            assert_eq!(other, picture(set), "{setting:?}");
+        }
+    }
+
+    #[test]
+    fn every_picture_setting_has_a_row() {
+        let rows: Vec<PictureSetting> = PICTURE_ROWS.iter().chain(&FOG_ROWS).map(|row| row.setting).collect();
+        assert_eq!(rows, PictureSetting::ALL);
+        for row in PICTURE_ROWS.iter().chain(&FOG_ROWS) {
+            assert!(WORLD_ROWS.contains(&row.name), "{} counts for the names' column", row.name);
+        }
+    }
+
+    #[test]
+    fn a_lights_fog_glow_has_a_row_and_goes_over_to_other_lights() {
+        let bright = |glow: f32| {
+            let mut lamp = lamp("Lamp", 1.0, 5.0);
+            let ObjectKind::PointLight { fog_glow, .. } = &mut lamp.kind else { unreachable!() };
+            *fog_glow = glow;
+            lamp
+        };
+        let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0 };
+        let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
+        copy_changes_to(&mut spot, &bright(1.0), &bright(4.0), false);
+        assert!(matches!(spot.kind, ObjectKind::SpotLight { fog_glow: 4.0, intensity: 3.0, .. }), "{:?}", spot.kind);
+
+        use std::cell::RefCell;
+        let object = RefCell::new(bright(4.0));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let draw = |panel: &mut Panel, _: &mut Commands| panel.light(&mut object.borrow_mut());
+        let frame = || panel_frame_input(&ctx, "0.5", default(), &default(), draw).2;
+        frame();
+        assert!(frame().iter().any(|(text, _)| text == "Fog glow"));
+        property_menu::open_menu_of(&ctx, "Fog glow");
+        frame();
+        property_menu::choose_in_open_menu(&ctx, property_menu::Action::Paste);
+        frame();
+        assert_eq!(*object.borrow(), bright(0.5));
     }
 
     #[test]

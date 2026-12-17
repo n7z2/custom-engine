@@ -638,7 +638,8 @@ enum class WindowMode : uint32_t {
 };
 
 /// How good an effect is drawn, off too: settings.set_bloom_quality,
-/// settings.set_ambient_occlusion_quality. Unreal: a scalability group's quality.
+/// settings.set_ambient_occlusion_quality,
+/// settings.set_volumetric_fog_quality. Unreal: a scalability group's quality.
 enum class EffectQuality : uint32_t {
     Off = NOS_QUALITY_OFF,
     Low = NOS_QUALITY_LOW,
@@ -648,7 +649,7 @@ enum class EffectQuality : uint32_t {
 
 /// How a camera's picture is made of its light, for screen.set_picture_value.
 /// Unreal: the Exposure, Film, Bloom and Ambient Occlusion members of
-/// FPostProcessSettings.
+/// FPostProcessSettings, and an Exponential Height Fog's Volumetric Fog.
 enum class PictureSetting : uint32_t {
     /// Stops brighter (or darker, below 0), -8 to 8. Unreal: AutoExposureBias.
     Exposure = 0,
@@ -669,6 +670,19 @@ enum class PictureSetting : uint32_t {
     /// How near things have to be to darken each other so, metres, 0.05 to 5.
     /// Unreal: AmbientOcclusionRadius.
     OcclusionRadius = 6,
+    /// How thick the air is that light shows up in (shafts, cones, glows): about
+    /// the share of light lost in a metre, 0 (none) to 1. Unreal: FogDensity.
+    VolumetricFog = 7,
+    /// How much of the light it meets that fog passes on, 0 (black smoke) to 1
+    /// (white mist). Unreal: VolumetricFogAlbedo.
+    FogBrightness = 8,
+    /// Which way light goes on in it, -0.9 to 0.9: above 0 on the way it was
+    /// going, so shafts are brightest looking towards their light. Unreal:
+    /// VolumetricFogScatteringDistribution.
+    FogScattering = 9,
+    /// How far from the eye it's worked out, metres, 1 to 500; less is finer.
+    /// Unreal: VolumetricFogDistance.
+    FogDistance = 10,
 };
 
 /// What screen.set_show_flag turns on and off (Unreal: show flags).
@@ -1502,9 +1516,17 @@ public:
     bool set_cast_shadows(Entity of, bool on) { return api().light_set_cast_shadows(ctx(), of.bits(), on); }
     /// False if it isn't a light. Unreal: CastShadows.
     bool casts_shadows(Entity of) const { return api().light_casts_shadows(ctx(), of.bits()); }
+    /// How much its light shows in volumetric fog, as a share of what it'd be (0
+    /// for none, 1 as it is, at most 100), until play stops: a stronger shaft or
+    /// glow without lighting the room more. Counts when lit per pixel, where
+    /// there is such fog. Unreal: SetVolumetricScatteringIntensity.
+    bool set_fog_glow(Entity of, float share) { return api().light_set_fog_glow(ctx(), of.bits(), share); }
+    /// 0 if it isn't a light. Unreal: VolumetricScatteringIntensity.
+    float fog_glow(Entity of) const { return api().light_fog_glow(ctx(), of.bits()); }
 };
 
-/// `sky`: the level's time of day and its sun's shadows, until play stops:
+/// `sky`: the level's time of day, its sun's shadows and how much the sun shows
+/// in fog, until play stops:
 /// `sky.set_time_of_day(18.5f)`. Unreal: a directional light turned from code
 /// with the sky following it.
 class SkyGroup : public detail::Group {
@@ -1537,6 +1559,14 @@ public:
     void set_sun_shadows(bool on) { api().sky_set_sun_shadows(ctx(), on); }
     /// Unreal: CastShadows of the directional light.
     bool sun_shadows() const { return api().sky_sun_shadows(ctx()); }
+    /// How much the sun's (or moon's) light shows in volumetric fog, as a share
+    /// of what it'd be (0 for none, 1 as it is, at most 100; Level Settings > Sun
+    /// fog glow): stronger shafts through a window without lighting the level
+    /// more. Counts when lit per pixel, where there is such fog. Unreal:
+    /// SetVolumetricScatteringIntensity on the directional light.
+    void set_sun_fog_glow(float share) { api().sky_set_sun_fog_glow(ctx(), share); }
+    /// Unreal: VolumetricScatteringIntensity of the directional light.
+    float sun_fog_glow() const { return api().sky_sun_fog_glow(ctx()); }
 };
 
 /// `screen`: how the picture is drawn, and screen effects over a camera's
@@ -1591,9 +1621,9 @@ public:
         NosVec4 v = api().screen_effect_vector(ctx(), camera.bits(), shader.c_str(), name.c_str());
         return {v.x, v.y, v.z, v.w};
     }
-    /// Sets the exposure, tone curve, bloom or ambient occlusion of `camera`'s
-    /// picture (the player's view, camera.object(), or a Camera placed in the
-    /// level), over what the level and the Effect Volumes it's in say, until
+    /// Sets the exposure, tone curve, bloom, ambient occlusion or volumetric fog
+    /// of `camera`'s picture (the player's view, camera.object(), or a Camera
+    /// placed in the level), over what the level and the Effect Volumes it's in say, until
     /// reset_picture_value or play stops. Counts when lit per pixel. Kept in
     /// the setting's range; false if `camera` isn't a camera. Unreal: a
     /// camera's PostProcessSettings, with its bOverride_ switch on.
@@ -1902,6 +1932,16 @@ public:
     /// Unreal: GetPostProcessingQuality.
     EffectQuality ambient_occlusion_quality() const {
         return static_cast<EffectQuality>(api().settings_ambient_occlusion_quality(ctx()));
+    }
+    /// Lit per pixel, how finely volumetric fog (air that light shows up in) is
+    /// worked out, or Off; only levels that have some show it. Unreal:
+    /// SetShadowQuality (its group has r.VolumetricFog).
+    void set_volumetric_fog_quality(EffectQuality quality) {
+        api().settings_set_volumetric_fog_quality(ctx(), static_cast<uint32_t>(quality));
+    }
+    /// Unreal: GetShadowQuality.
+    EffectQuality volumetric_fog_quality() const {
+        return static_cast<EffectQuality>(api().settings_volumetric_fog_quality(ctx()));
     }
     /// Uses what's chosen and saves it. Unreal: ApplySettings.
     void apply() { api().settings_apply(ctx()); }

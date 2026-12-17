@@ -1068,9 +1068,9 @@ impl ScreenGroup<'_, '_> {
     }
 
     /// Sets how `camera`'s picture is made of its light: its exposure, tone
-    /// curve, bloom or ambient occlusion, over what the level and the Effect
-    /// Volumes it's in say, until [`ScreenGroup::reset_picture_value`] or play
-    /// stops. Counts when lit per pixel. `camera` is the player's view (`ctx.camera().object()`) or a
+    /// curve, bloom, ambient occlusion or volumetric fog, over what the level and
+    /// the Effect Volumes it's in say, until [`ScreenGroup::reset_picture_value`]
+    /// or play stops. Counts when lit per pixel. `camera` is the player's view (`ctx.camera().object()`) or a
     /// Camera placed in the level. Kept in the setting's range; false if
     /// `camera` isn't a camera or `value` isn't a number. Unreal: a camera's
     /// `PostProcessSettings` (`BloomIntensity` and its `bOverride_BloomIntensity`).
@@ -1405,6 +1405,19 @@ impl SettingsGroup<'_, '_> {
     /// `GetPostProcessingQuality`.
     pub fn ambient_occlusion_quality(self) -> EffectQuality {
         self.chosen().ambient_occlusion_quality
+    }
+
+    /// Chooses how volumetric fog (air that light shows up in: shafts, cones,
+    /// glows) is worked out when lit per pixel: off, or the finer the costlier.
+    /// Only levels that have some show it ([`PictureSetting::VolumetricFog`]).
+    /// Unreal: `UGameUserSettings::SetShadowQuality` (its group has `r.VolumetricFog`).
+    pub fn set_volumetric_fog_quality(self, quality: EffectQuality) {
+        self.choose(|s| s.volumetric_fog_quality = quality);
+    }
+
+    /// The chosen volumetric fog quality. Unreal: `GetShadowQuality`.
+    pub fn volumetric_fog_quality(self) -> EffectQuality {
+        self.chosen().volumetric_fog_quality
     }
 
     /// Puts what's chosen in use and saves it in the player's file. Unreal:

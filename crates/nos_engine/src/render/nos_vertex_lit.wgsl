@@ -21,6 +21,9 @@
 // * With SCREEN_SPACE_AMBIENT_OCCLUSION (Bevy's switch, set with ours:
 //   `ambient_occlusion.rs`) the light from all around, ambient and bounced, is
 //   darkened where things close by are in its way.
+// * In a view with volumetric fog (`volumetric_fog.rs`, per pixel) each surface,
+//   see-through ones too, gets the light of the fog in front of it and is hidden
+//   by it, or by the distance fog where that hides more.
 // * With HIGH_RANGE (per pixel, the view has bloom or tone mapping) light stays
 //   as bright as it is, and colour levels and dither come after tone mapping
 //   (`picture.wgsl`).
@@ -51,6 +54,8 @@
     mesh_view_bindings::{clusterable_objects, lights},
     shadows,
 }
+#import bevy_pbr::mesh_view_bindings::{view_transmission_texture, view_transmission_sampler}
+#import nos::volumetric_fog::fog_at
 #ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
 #import bevy_pbr::mesh_view_bindings::screen_space_ambient_occlusion_texture
 #endif
@@ -559,6 +564,13 @@ fn from_all_around(in: NosVertexOutput) -> f32 {
     return 1.0;
 }
 
+// The volumetric fog between the eye and this pixel; none in a view without.
+fn volumetric_fog(in: NosVertexOutput) -> vec4<f32> {
+    let uv = (in.clip_position.xy - view.viewport.xy) / view.viewport.zw;
+    let away = distance(in.world_position, view.world_position);
+    return fog_at(view_transmission_texture, view_transmission_sampler, uv, away);
+}
+
 // How far a pixel is past the sun's shadows: 0 up to nine tenths of the way to
 // where its last shadow map ends, 1 there, so they fade out instead of being
 // cut off along a line (Unreal: Distance Fadeout Fraction).
@@ -655,6 +667,19 @@ fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
 
+#ifdef PER_PIXEL
+    // The volumetric fog in front of it: rgb the light it sends, a how much it
+    // hides. The distance fog only adds what it hides more, so fog isn't counted
+    // twice.
+    let in_front = volumetric_fog(in);
+    let hidden = max(fog, in_front.a);
+    if in_front.a > 0.0 && (material.flags & FLAG_ADD) == 0u {
+        color = vec4<f32>(color.rgb * (1.0 - hidden) + material.fog_color.rgb * (hidden - in_front.a) + in_front.rgb, color.a);
+        fog = 0.0;
+    } else {
+        fog = hidden;
+    }
+#endif
     if (material.flags & FLAG_ADD) != 0u {
         // In fog there's less to add; alpha 0 keeps all of what's behind.
         color = vec4<f32>(color.rgb * color.a * (1.0 - fog), 0.0);

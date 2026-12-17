@@ -5,7 +5,7 @@
 //!   or, with the Lighting Method set to per-pixel ([`lighting`]), real-time
 //!   lights at each pixel with the same textures, fog and colour levels, then
 //!   bloom and tone mapping ([`picture`]), with corners darkened
-//!   ([`ambient_occlusion`]).
+//!   ([`ambient_occlusion`]) and light showing in foggy air ([`volumetric_fog`]).
 //! * [`NosRenderTarget`] – the scene renders into an image the size of where it's
 //!   shown (the window, or the editor's viewport) times a render scale (Unreal:
 //!   screen percentage; 1 by default, less for the PS2's big pixels), stretched
@@ -25,6 +25,7 @@ pub mod post_process_volume;
 pub mod screen_effect;
 pub mod sky;
 pub mod time_of_day;
+pub mod volumetric_fog;
 
 use std::collections::HashMap;
 
@@ -73,7 +74,7 @@ impl Plugin for NosRenderPlugin {
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
-        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, volumetric_fog::VolumetricFogPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
             // Lit per vertex, shadows are baked into vertex colours or drawn as
             // blobs, and there are no Bevy lights, so no shadow maps are drawn;
             // per pixel, the real-time lights whose Shadows are on draw our
@@ -170,6 +171,9 @@ pub struct NosEnvironment {
     /// Unreal's Cast Shadows on a Directional Light): in real time per pixel,
     /// baked per vertex.
     pub sun_shadows: bool,
+    /// How much the sun's (or moon's) light shows in volumetric fog, as
+    /// [`NosPointLight::fog_glow`].
+    pub sun_fog_glow: f32,
     pub fog_enabled: bool,
     pub fog_color: Color,
     pub fog_start: f32,
@@ -181,7 +185,8 @@ pub struct NosEnvironment {
     /// `None` follows the project's. See [`lighting`].
     pub lighting_method: Option<lighting::LightingMethod>,
     /// What the level sets of its picture: exposure, tone mapping, bloom,
-    /// ambient occlusion (lit per pixel). Effect Volumes change it where the view is in them.
+    /// ambient occlusion, volumetric fog (lit per pixel). Effect Volumes change
+    /// it where the view is in them.
     pub picture: picture::PictureSettings,
 }
 
@@ -194,6 +199,7 @@ impl Default for NosEnvironment {
             sun_color: Color::srgb(1.0, 0.9, 0.75),
             sun_intensity: 0.9,
             sun_shadows: true,
+            sun_fog_glow: 1.0,
             fog_enabled: true,
             fog_color: Color::srgb(0.32, 0.36, 0.45),
             fog_start: 12.0,
@@ -244,6 +250,18 @@ pub struct NosPointLight {
     /// default). Per vertex, baked into the walls: dynamic lights never cast
     /// any. Per pixel, in real time whatever its mobility, except a tube's.
     pub shadows: bool,
+    /// How much its light shows in volumetric fog (per pixel), as a share of
+    /// what it'd be: 0 for none. Unreal: Volumetric Scattering Intensity.
+    pub fog_glow: f32,
+}
+
+/// The most a light's `fog_glow` can be.
+pub const MOST_FOG_GLOW: f32 = 100.0;
+
+/// A light's `fog_glow` kept in range; something that isn't a number is 0, as
+/// below 0 is.
+pub(crate) fn clamp_fog_glow(share: f32) -> f32 {
+    share.max(0.0).min(MOST_FOG_GLOW)
 }
 
 /// [`NosPointLight`] ready for calculations.
@@ -301,6 +319,7 @@ impl Default for NosPointLight {
             length: 0.0,
             angle: None,
             shadows: true,
+            fog_glow: 1.0,
         }
     }
 }
@@ -323,6 +342,8 @@ pub struct NosSpotLight {
     /// (none per vertex). On unless game code says otherwise
     /// (`light.set_cast_shadows`).
     pub shadows: bool,
+    /// As [`NosPointLight::fog_glow`] (`light.set_fog_glow`).
+    pub fog_glow: f32,
 }
 
 impl Default for NosSpotLight {
@@ -333,6 +354,7 @@ impl Default for NosSpotLight {
             range: 14.0,
             angle: 24.0,
             shadows: true,
+            fog_glow: 1.0,
         }
     }
 }

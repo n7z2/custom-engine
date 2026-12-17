@@ -121,6 +121,10 @@ pub fn rendering_page(ui: &mut egui::Ui, rendering: &mut ProjectRendering, scree
             setting(ui, "Ambient Occlusion Quality", AMBIENT_OCCLUSION_QUALITY_HINT, occlusion, normal, |ui, quality| {
                 quality_list(ui, "Ambient Occlusion Quality", quality, EffectQuality::ALL.map(|q| (q, q.name())));
             });
+            let (fog, normal) = (&mut rendering.volumetric_fog_quality, &default.volumetric_fog_quality);
+            setting(ui, "Volumetric Fog Quality", VOLUMETRIC_FOG_QUALITY_HINT, fog, normal, |ui, quality| {
+                quality_list(ui, "Volumetric Fog Quality", quality, EffectQuality::ALL.map(|q| (q, q.name())));
+            });
         });
     });
     theme::section(ui, "Screen", |ui| {
@@ -266,6 +270,13 @@ const AMBIENT_OCCLUSION_QUALITY_HINT: &str = "How corners and places where thing
      and Effect Volumes. What a player starts with, until they choose otherwise in the game's options. Per-vertex \
      lighting has none.";
 
+/// What the Volumetric Fog Quality's row says about it.
+const VOLUMETRIC_FOG_QUALITY_HINT: &str = "How air that light shows up in (shafts, cones, glows around lamps) is worked \
+     out when lit per pixel, in levels that have some. Off: there's none. Low to High: in smaller cells, so sharper \
+     and with less light missed in between, and costlier. How thick it is: Volumetric fog in Level Settings and Effect \
+     Volumes. What a player starts with, until they choose otherwise in the game's options. Per-vertex lighting has \
+     none.";
+
 /// A quality row's dropdown (`row` its name): the qualities with their names,
 /// the chosen one's radio button on.
 fn quality_list<Q: Copy + PartialEq, const N: usize>(ui: &mut egui::Ui, row: &str, quality: &mut Q, all: [(Q, &str); N]) {
@@ -329,6 +340,9 @@ mod tests {
         app.world_mut().resource_mut::<ProjectSettings>().rendering.ambient_occlusion_quality = EffectQuality::High;
         app.update();
         assert_eq!(app.world().resource::<UserSettings>().applied().ambient_occlusion_quality, EffectQuality::High);
+        app.world_mut().resource_mut::<ProjectSettings>().rendering.volumetric_fog_quality = EffectQuality::Low;
+        app.update();
+        assert_eq!(app.world().resource::<UserSettings>().applied().volumetric_fog_quality, EffectQuality::Low);
 
         // Changed while playing: counts after Stop, once the copy from before
         // Play is back.

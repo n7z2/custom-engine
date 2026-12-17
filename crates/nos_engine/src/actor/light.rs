@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use super::{group::LightGroup, StopSet};
 use crate::{
     demo::DemoFlicker,
-    render::{LightHidden, NosPointLight, NosSpotLight},
+    render::{clamp_fog_glow, LightHidden, NosPointLight, NosSpotLight},
     EngineMode,
 };
 
@@ -216,6 +216,30 @@ impl LightGroup<'_, '_> {
         })
         .unwrap_or(false)
     }
+
+    /// How much its light shows in volumetric fog, as a share of what it'd be (0
+    /// for none, 1 as it is, at most 100), until play stops: a stronger shaft or
+    /// glow without lighting the room more. Counts when lit per pixel, where
+    /// there is such fog. False if `of` isn't a light. Unreal:
+    /// `ULightComponent::SetVolumetricScatteringIntensity`.
+    pub fn set_fog_glow(self, of: Entity, share: f32) -> bool {
+        let share = clamp_fog_glow(share);
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.fog_glow = share,
+            AnyLight::Spot(mut l) => l.fog_glow = share,
+        })
+        .is_some()
+    }
+
+    /// 0 if it isn't a light. Unreal:
+    /// `ULightComponent::VolumetricScatteringIntensity`.
+    pub fn fog_glow(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.fog_glow,
+            AnyLight::Spot(l) => l.fog_glow,
+        })
+        .unwrap_or(0.0)
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +296,11 @@ mod tests {
         assert!(ctx.light().casts_shadows(torch), "on, as every light");
         assert!(ctx.light().set_cast_shadows(torch, false));
         assert!(!ctx.light().casts_shadows(torch));
+        assert_eq!(ctx.light().fog_glow(torch), 1.0, "in fog as it is");
+        for (set, kept) in [(2.5, 2.5), (-1.0, 0.0), (f32::NAN, 0.0), (f32::INFINITY, 100.0)] {
+            assert!(ctx.light().set_fog_glow(torch, set));
+            assert_eq!(ctx.light().fog_glow(torch), kept, "{set}");
+        }
         assert!(!ctx.components().get::<NosSpotLight>(torch).unwrap().shadows);
 
         stop(&mut app);
@@ -282,8 +311,8 @@ mod tests {
     #[test]
     fn placed_lights_are_set_and_put_back_on_stop() {
         let mut app = test_app(60.0);
-        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 0.0, shadows: false };
-        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false };
+        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 0.0, shadows: false, fog_glow: 3.0 };
+        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0 };
         let lamp = LevelObjectData { flicker: true, ..LevelObjectData::new("Lamp", Transform::IDENTITY, point) };
         let lamp = spawn_object(app.world_mut(), &lamp);
         let spot = spawn_object(app.world_mut(), &LevelObjectData::new("Spot", Transform::IDENTITY, spot));
@@ -304,6 +333,10 @@ mod tests {
         assert!(ctx.light().set_cast_shadows(lamp, true) && ctx.light().set_cast_shadows(spot, true));
         assert!(ctx.light().casts_shadows(lamp) && ctx.light().casts_shadows(spot));
         let nothing = Entity::from_raw(9999);
+        assert_eq!(ctx.light().fog_glow(lamp), 3.0, "as placed");
+        assert!(ctx.light().set_fog_glow(spot, 0.5));
+        assert_eq!(ctx.light().fog_glow(spot), 0.5);
+        assert!(!ctx.light().set_fog_glow(nothing, 1.0) && ctx.light().fog_glow(nothing) == 0.0, "not a light");
         assert!(!ctx.light().set_cast_shadows(nothing, true) && !ctx.light().casts_shadows(nothing), "not a light");
 
         stop(&mut app);

@@ -71,6 +71,7 @@ fn groups() -> Vec<Group> {
         mode: LightMobility::Baked,
         length,
         shadows: true,
+        fog_glow: 1.0,
     };
     let mut spot = item(
         "Spot Light",
@@ -82,6 +83,7 @@ fn groups() -> Vec<Group> {
             angle: 35.0,
             mode: LightMobility::Baked,
             shadows: true,
+            fog_glow: 1.0,
         },
         "A cone, pointing down",
     );

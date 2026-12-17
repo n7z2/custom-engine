@@ -136,6 +136,7 @@ void ScreenOptions::make_menu() {
         });
         bloom_text = add_quality(column, "BLOOM", "Bloom", [this] { next_bloom_quality(); });
         occlusion_text = add_quality(column, "AMBIENT OCCLUSION", "Occlusion", [this] { next_occlusion_quality(); });
+        fog_text = add_quality(column, "VOLUMETRIC FOG", "Fog", [this] { next_fog_quality(); });
     }
 
     // The monitor's window sizes, in a list that scrolls.
@@ -329,6 +330,7 @@ void ScreenOptions::show_settings() {
         widgets.set_checked(tone_mapping, settings.tone_mapping_enabled());
         widgets.set_text(bloom_text, names[static_cast<uint32_t>(settings.bloom_quality())]);
         widgets.set_text(occlusion_text, names[static_cast<uint32_t>(settings.ambient_occlusion_quality())]);
+        widgets.set_text(fog_text, names[static_cast<uint32_t>(settings.volumetric_fog_quality())]);
     }
 }
 
@@ -347,6 +349,12 @@ void ScreenOptions::next_bloom_quality() {
 
 void ScreenOptions::next_occlusion_quality() {
     settings.set_ambient_occlusion_quality(after(settings.ambient_occlusion_quality()));
+    settings.apply();
+    show_settings();
+}
+
+void ScreenOptions::next_fog_quality() {
+    settings.set_volumetric_fog_quality(after(settings.volumetric_fog_quality()));
     settings.apply();
     show_settings();
 }

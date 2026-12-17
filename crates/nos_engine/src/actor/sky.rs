@@ -1,6 +1,6 @@
 //! The sky and its sun from game code: the time of day
-//! ([`crate::render::time_of_day`]) and whether the sun casts shadows, until
-//! play stops. Like Unreal's directional light turned from code with the sky
+//! ([`crate::render::time_of_day`]), whether the sun casts shadows and how much
+//! it shows in fog, until play stops. Like Unreal's directional light turned from code with the sky
 //! following it. How fast time goes by is the game's: it sets the time as
 //! often as it wants (rule 13).
 
@@ -9,25 +9,38 @@ use bevy::prelude::*;
 use super::{group::SkyGroup, StopSet};
 use crate::{
     level::{LevelObject, ObjectKind},
-    render::{sky::Sky, time_of_day::{time_of, within_a_day}, NosEnvironment},
+    render::{clamp_fog_glow, sky::Sky, time_of_day::{time_of, within_a_day}, NosEnvironment},
     EngineMode,
 };
 
 pub(super) fn build(app: &mut App) {
-    app.add_systems(OnExit(EngineMode::Playing), put_sun_shadows_back.in_set(StopSet::Cleanup));
+    app.add_systems(OnExit(EngineMode::Playing), put_sun_back.in_set(StopSet::Cleanup));
 }
 
-/// Level Settings' Sun shadows as they were before game code switched them.
-/// Taken away with the level it belongs to (`level::replace_level`).
+/// Level Settings' Sun shadows and Sun fog glow as they were before game code
+/// changed one. Taken away with the level it belongs to (`level::replace_level`).
 #[derive(Resource)]
-pub(crate) struct SunShadowsBefore(bool);
+pub(crate) struct SunBefore {
+    shadows: bool,
+    fog_glow: f32,
+}
 
 /// The skies' time goes back with their objects (`restore_level`).
-fn put_sun_shadows_back(mut commands: Commands, before: Option<Res<SunShadowsBefore>>, mut env: ResMut<NosEnvironment>) {
+fn put_sun_back(mut commands: Commands, before: Option<Res<SunBefore>>, mut env: ResMut<NosEnvironment>) {
     if let Some(before) = before {
-        env.sun_shadows = before.0;
-        commands.remove_resource::<SunShadowsBefore>();
+        (env.sun_shadows, env.sun_fog_glow) = (before.shadows, before.fog_glow);
+        commands.remove_resource::<SunBefore>();
     }
+}
+
+/// The level's light, to change its sun until play stops.
+fn change_sun(world: &mut World) -> Mut<'_, NosEnvironment> {
+    let env = world.resource::<NosEnvironment>();
+    let before = SunBefore { shadows: env.sun_shadows, fog_glow: env.sun_fog_glow };
+    if !world.contains_resource::<SunBefore>() {
+        world.insert_resource(before);
+    }
+    world.resource_mut::<NosEnvironment>()
 }
 
 impl SkyGroup<'_, '_> {
@@ -85,19 +98,34 @@ impl SkyGroup<'_, '_> {
     /// Unreal: `ULightComponent::SetCastShadows` on the directional light.
     pub fn set_sun_shadows(self, on: bool) {
         let world = &mut *self.ctx.ecs;
-        let was = world.resource::<NosEnvironment>().sun_shadows;
-        if was == on {
-            return;
+        if world.resource::<NosEnvironment>().sun_shadows != on {
+            change_sun(world).sun_shadows = on;
         }
-        if !world.contains_resource::<SunShadowsBefore>() {
-            world.insert_resource(SunShadowsBefore(was));
-        }
-        world.resource_mut::<NosEnvironment>().sun_shadows = on;
     }
 
     /// Unreal: `ULightComponent::CastShadows` of the directional light.
     pub fn sun_shadows(self) -> bool {
         self.ctx.ecs.resource::<NosEnvironment>().sun_shadows
+    }
+
+    /// How much the sun's (or moon's) light shows in volumetric fog, as a share
+    /// of what it'd be (0 for none, 1 as it is, at most 100), until play stops:
+    /// Level Settings' Sun fog glow. Stronger shafts through a window without
+    /// lighting the level more. Counts when lit per pixel, where there is such
+    /// fog. Unreal: `ULightComponent::SetVolumetricScatteringIntensity` on the
+    /// directional light.
+    pub fn set_sun_fog_glow(self, share: f32) {
+        let share = clamp_fog_glow(share);
+        let world = &mut *self.ctx.ecs;
+        if world.resource::<NosEnvironment>().sun_fog_glow != share {
+            change_sun(world).sun_fog_glow = share;
+        }
+    }
+
+    /// Unreal: `ULightComponent::VolumetricScatteringIntensity` of the
+    /// directional light.
+    pub fn sun_fog_glow(self) -> f32 {
+        self.ctx.ecs.resource::<NosEnvironment>().sun_fog_glow
     }
 }
 
@@ -151,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn the_suns_shadows_are_switched_and_put_back_on_stop() {
+    fn the_suns_shadows_and_fog_glow_are_changed_and_put_back_on_stop() {
         let mut app = test_app(60.0);
         let thing = LevelObjectData::new("Thing", Transform::IDENTITY, ObjectKind::Empty);
         let id = spawn_object(app.world_mut(), &thing);
@@ -162,8 +190,14 @@ mod tests {
         ctx.sky().set_sun_shadows(true);
         ctx.sky().set_sun_shadows(false);
         assert!(!ctx.sky().sun_shadows());
+        assert_eq!(ctx.sky().sun_fog_glow(), 1.0);
+        for (set, kept) in [(6.0, 6.0), (-1.0, 0.0), (f32::NAN, 0.0), (1000.0, 100.0)] {
+            ctx.sky().set_sun_fog_glow(set);
+            assert_eq!(ctx.sky().sun_fog_glow(), kept, "{set}");
+        }
         stop(&mut app);
-        assert!(app.world().resource::<NosEnvironment>().sun_shadows, "as the level says");
+        let env = app.world().resource::<NosEnvironment>();
+        assert!(env.sun_shadows && env.sun_fog_glow == 1.0, "as the level says");
 
         // Another level opened meanwhile keeps its own.
         let mut app = test_app(60.0);

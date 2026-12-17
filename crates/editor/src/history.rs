@@ -660,6 +660,7 @@ mod tests {
             mode: LightMobility::Dynamic,
             length: 0.0,
             shadows: true,
+            fog_glow: 1.0,
         };
         let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
         let e = spawn_object(&mut world, &data);
@@ -701,6 +702,7 @@ mod tests {
                 mode: LightMobility::Dynamic,
                 length: 0.0,
                 shadows: true,
+                fog_glow: 1.0,
             };
             let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
             let lamp = spawn_object(&mut world, &data);

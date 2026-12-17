@@ -31,6 +31,10 @@ public:
         screen.set_picture_value(self, nos::PictureSetting::Exposure, -1.0f);
         screen.set_picture_value(self, nos::PictureSetting::AmbientOcclusion, 2.0f);
         screen.set_picture_value(self, nos::PictureSetting::OcclusionRadius, 0.75f);
+        screen.set_picture_value(self, nos::PictureSetting::VolumetricFog, 0.05f);
+        screen.set_picture_value(self, nos::PictureSetting::FogBrightness, 0.5f);
+        screen.set_picture_value(self, nos::PictureSetting::FogScattering, -0.25f);
+        screen.set_picture_value(self, nos::PictureSetting::FogDistance, 30.0f);
     }
 };
 

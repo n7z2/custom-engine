@@ -1795,6 +1795,8 @@ fn cpp_screen_effect_vectors_are_set_and_read_back() {
     let own = app.world().get::<nos_engine::render::picture::CameraPicture>(camera).expect("set from C++").0;
     assert_eq!((own.exposure, own.bloom), (Some(-1.0), None));
     assert_eq!((own.ambient_occlusion, own.occlusion_radius), (Some(2.0), Some(0.75)));
+    let fog = (own.volumetric_fog, own.fog_brightness, own.fog_scattering, own.fog_distance);
+    assert_eq!(fog, (Some(0.05), Some(0.5), Some(-0.25), Some(30.0)));
     let effects = app.world().get::<ScreenEffects>(camera).expect("put on from C++");
     let vignette = effects.get("Shaders/Vignette.wgsl").unwrap();
     assert_eq!(vignette.vector("edge_colour"), Some([0.1, 0.2, 0.9, 0.0]));
@@ -1915,6 +1917,7 @@ fn night(hours: Option<f32>, fields: &[(&str, &str)]) -> Vec<LevelObjectData> {
         angle: 18.0,
         mode: LightMobility::Baked,
         shadows: true,
+        fog_glow: 1.0,
     };
     let mut all = vec![("light_source", "\"Moonlight\""), ("window", "\"Window\"")];
     all.extend(fields);
@@ -2267,6 +2270,7 @@ fn cpp_settings_are_chosen_applied_and_saved() {
         tone_mapping: false,
         bloom_quality: EffectQuality::High,
         ambient_occlusion_quality: EffectQuality::Low,
+        volumetric_fog_quality: EffectQuality::Off,
     };
     let settings = app.world().resource::<UserSettings>();
     assert_eq!(settings.applied(), &wanted, "applied from C++");
@@ -2465,7 +2469,7 @@ fn apartment_options_menu_changes_the_players_settings() {
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
 
-/// The options menu's TONE MAPPING, BLOOM and AMBIENT OCCLUSION, listed only for a game lit per pixel.
+/// The options menu's TONE MAPPING, BLOOM, AMBIENT OCCLUSION and VOLUMETRIC FOG, listed only for a game lit per pixel.
 #[test]
 fn apartment_options_menu_has_the_per_pixel_effects_when_asked() {
     use nos_engine::{
@@ -2482,7 +2486,7 @@ fn apartment_options_menu_has_the_per_pixel_effects_when_asked() {
         app
     };
     let mut app = with(&[("start_open", "true")]);
-    for name in ["ToneMapping", "Bloom", "Occlusion"] {
+    for name in ["ToneMapping", "Bloom", "Occlusion", "Fog"] {
         assert!(element(&mut app, name).is_none(), "{name} would change nothing");
     }
 
@@ -2506,6 +2510,12 @@ fn apartment_options_menu_has_the_per_pixel_effects_when_asked() {
         assert_eq!(used(&mut app, "Occlusion", WidgetSays::Clicked), (false, EffectQuality::Low), "bloom stays");
         assert_eq!(app.world().resource::<UserSettings>().applied().ambient_occlusion_quality, quality);
         assert_eq!(text_of(&mut app, "OcclusionQuality"), name);
+    }
+    for (quality, name) in [(EffectQuality::High, "HIGH"), (EffectQuality::Off, "OFF")] {
+        assert_eq!(used(&mut app, "Fog", WidgetSays::Clicked), (false, EffectQuality::Low), "bloom stays");
+        let applied = app.world().resource::<UserSettings>().applied();
+        assert_eq!((applied.volumetric_fog_quality, applied.ambient_occlusion_quality), (quality, EffectQuality::Off));
+        assert_eq!(text_of(&mut app, "FogQuality"), name);
     }
 }
 

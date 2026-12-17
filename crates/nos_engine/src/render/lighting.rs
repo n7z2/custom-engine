@@ -247,7 +247,7 @@ fn exposure() -> f32 {
 
 /// How much of the surface's colour Bevy's ambient light gives back: its
 /// `EnvBRDFApprox` for a fully rough surface (0.452, whichever way it's seen).
-const AMBIENT_SHARE: f32 = 0.452;
+pub(super) const AMBIENT_SHARE: f32 = 0.452;
 
 /// Lit per pixel, the share of each placed light that comes back from the room
 /// around it, whichever way a surface faces: a stand-in for the light bounced

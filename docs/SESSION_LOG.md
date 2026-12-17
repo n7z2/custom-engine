@@ -5,6 +5,84 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 115, Volumetric fog (item 29 part 3 of 4)
+
+**Done** ([Rendering](roadmap/RENDERING.md) 7, with what was decided, the cost and
+the known limits)
+- Per pixel only: air that light shows up in, cut by shadows. Our own, not Bevy's.
+  **None until a level sets it**, so existing levels look the same.
+- Level Settings > Fog and an Effect Volume's Picture: Volumetric fog, Fog
+  brightness, Fog scattering, Fog distance. A light's Fog glow, Level Settings >
+  Sun fog glow. Project Settings > Rendering: Volumetric Fog Quality (Medium).
+- Game code (Rust, C, C++; C API 42): the four as `PictureSetting`s,
+  `settings.set_volumetric_fog_quality`, `light.set_fog_glow`,
+  `sky.set_sun_fog_glow`, each with its reader.
+- The Apartment's `ScreenOptions` also lists VOLUMETRIC FOG (`per_pixel_options`,
+  off in the level). `test_level/tools/make_fog_test.py` makes the level FogTest.
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build`
+  passes. `cargo.exe test --workspace --lib --bins --tests`: editor
+  278 + 2 (own_look) + 6 (own_names), nos_engine 299, cpp_parity 2, manual 14,
+  old_name 2, volumetric_fog 5 (new: they draw on the graphics card and read the
+  picture back), nos_header_tool 6, nos_derive 2, test_level classes 72, all
+  passing.
+
+**Checked by eye** (hidden runs, `screenshots/s115/`)
+- old against new, the old a separate build of 7ad6563 with its own target folder
+  and assets. The same to the pixel: a copy of the Apartment with its flicker,
+  rain, clouds and tape effect off (two views per vertex, two per pixel), SunTest
+  in both, CutoutTest and MapsTest per pixel. One view of the copy in each method
+  was taken again with the final code: the same
+- the real Apartment flickers, so it was compared over four moments of each build.
+  Per pixel old and new differ no more than two of one build do. Per vertex the
+  closest old and new pictures of two views differ by 6699 and 3470 pixels, two
+  old ones by 2217 and 8333: put down to the flicker, as the still copy is equal
+- FogTest with the fog set, but per vertex or quality Off: the same as the old
+  build but for dust, the TV and twinkling stars
+- with fog: the window's shaft by night and day, spot cone, tube and lamps, cut-out
+  fence, glass, dust, the TV's camera picture, in an Effect Volume, with distance
+  fog too, Render Scale 40, a Plane from below, the view inside a box, Lighting
+  Only, Light Count, Top view, the three qualities, the view moved by 5 cm at a
+  time; a foggy copy of the Apartment, with the flashlight in the game
+- Level Settings, an Effect Volume's and a light's Properties, Project Settings,
+  the options menu in play
+- going out of a foggy Effect Volume (`leave-*`, final code; the volume moved off
+  the view in one run): the fog is gone, and the picture is as in the level
+  without the volume but for the dust and the TV (11314 pixels, where two pictures
+  after leaving differ by 11648)
+- a mirrored cube is drawn inside out per vertex and per pixel (a Later line in
+  Rendering 7; not changed)
+
+**Found, not fixed** (in part 4's list in Rendering 7)
+- The very first picture of a new build (`fog1`) had FogTest's fence black. It's
+  not the fog but part 2's ambient occlusion: its depth pass draws a surface
+  before the surface's own pipeline is compiled, which leaves a hole. Confirmed
+  with a throwaway change that made the shader new on each run and listed the
+  pipelines still compiling: black in all three such runs with occlusion on
+  (`hon1` to `hon3`), right once compiled (`honwarm`), only missing with occlusion
+  off (`coff40`). `fog1` itself can't be taken again, but looks the same
+
+**Cost**: High's 1.3 to 4 ms was measured after it was given fewer cells (135x96
+lines and slices to 120x80), as were the others in Rendering 7; before, High took
+about 6 ms in the foggy Apartment.
+
+**Unverified**
+- Memory was worked out, not measured. The two limits with PS2 Materials off, and
+  the hitch going into fog with tone mapping and bloom off, are from reading the
+  code, not seen
+- Most pictures with fog, and of the real Apartment, are from before the last
+  changes (High has fewer cells; a view whose fog goes away lets go of its
+  picture). The qualities, the moving view, the flashlight and
+  leaving a volume are from after them
+- The sliders and dropdowns weren't used by hand, nor the menu's entry with the
+  mouse; nor was the fog seen moving, only as single pictures
+- No test covers: how surfaces mix this fog with the distance fog's colour, the
+  cut-outs' shadows in fog, particles, the view modes' pictures (only that the
+  fog is taken off), or the cost. Not tried on another graphics card
+
+**Next**: item 29 part 4, the Apartment with fog and neon glow (a Sun fog glow of
+10 or more for the moon's shaft; a Fog glow below 1 for the flashlight, which is
+strong near the eye), the README's pictures, all the frame times.
+
 ## 2026-12-17: Session 114, Ambient occlusion (item 29 part 2 of 4)
 
 **Done** ([Rendering](roadmap/RENDERING.md) 7, with what was decided and the cost)

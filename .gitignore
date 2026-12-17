@@ -16,3 +16,5 @@ __pycache__/
 /test_level/assets/levels/CutoutTest.level.ron
 # Made by test_level/tools/make_sun_test.py
 /test_level/assets/levels/SunTest.level.ron
+# Made by test_level/tools/make_fog_test.py
+/test_level/assets/levels/FogTest.level.ron

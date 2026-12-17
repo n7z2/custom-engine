@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 41
+#define NOS_API_VERSION 42
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -155,9 +155,9 @@ enum { NOS_MOVE_ARRIVED = 0, NOS_MOVE_BLOCKED = 1, NOS_MOVE_STOPPED = 2 };
    (Unreal: EWindowMode Windowed, WindowedFullscreen, Fullscreen). */
 enum { NOS_WINDOWED = 0, NOS_BORDERLESS = 1, NOS_FULLSCREEN = 2 };
 
-/* How good an effect is drawn, for settings_set_bloom_quality and
-   settings_set_ambient_occlusion_quality (Unreal: a scalability group's
-   quality). */
+/* How good an effect is drawn, for settings_set_bloom_quality,
+   settings_set_ambient_occlusion_quality and settings_set_volumetric_fog_quality
+   (Unreal: a scalability group's quality). */
 enum { NOS_QUALITY_OFF = 0, NOS_QUALITY_LOW = 1, NOS_QUALITY_MEDIUM = 2, NOS_QUALITY_HIGH = 3 };
 
 /* What widgets_add makes (Unreal: UCanvasPanel, UHorizontalBox, UVerticalBox,
@@ -581,6 +581,11 @@ struct NosApi {
        false if it isn't a light. Unreal: SetCastShadows. */
     bool (*light_set_cast_shadows)(void*, NosEntity of, bool on);
     bool (*light_casts_shadows)(void*, NosEntity of);
+    /* How much its light shows in volumetric fog (lit per pixel), as a share of
+       what it'd be: 0 none, 1 as it is, at most 100. The getter gives 0 if it
+       isn't a light. Unreal: SetVolumetricScatteringIntensity. */
+    bool (*light_set_fog_glow)(void*, NosEntity of, float share);
+    float (*light_fog_glow)(void*, NosEntity of);
 
     /* The time of day in hours, 0 to 24 (more or less goes round), until play
        stops: the sky, sun or moon, ambient light, fog and clouds of that time.
@@ -596,6 +601,11 @@ struct NosApi {
        the directional light. */
     void (*sky_set_sun_shadows)(void*, bool on);
     bool (*sky_sun_shadows)(void*);
+    /* How much the sun's (or moon's) light shows in volumetric fog, as
+       light_set_fog_glow, until play stops (Level Settings > Sun fog glow).
+       Unreal: SetVolumetricScatteringIntensity on the directional light. */
+    void (*sky_set_sun_fog_glow)(void*, float share);
+    float (*sky_sun_fog_glow)(void*);
 
     /* How surfaces are drawn (0 lit, 1 unlit, 2 wireframe, 3 lit wireframe,
        4 lighting only, 5 light complexity, 6 collision, 7 vertex colours,
@@ -621,7 +631,10 @@ struct NosApi {
        Effect Volumes' until reset or play stops (counts lit per pixel):
        0 exposure (stops, -8 to 8), 1 toe and 2 shoulder of the tone curve
        (0 to 1), 3 bloom (0 to 4), 4 the brightness bloom starts from (0 to 8),
-       5 ambient occlusion (0 to 4), 6 its radius (metres, 0.05 to 5).
+       5 ambient occlusion (0 to 4), 6 its radius (metres, 0.05 to 5),
+       7 volumetric fog (the share of light lost in a metre, 0 to 1), 8 its
+       brightness (0 to 1), 9 its scattering (-0.9 to 0.9), 10 how far from the
+       eye it's worked out (metres, 1 to 500).
        False for an unknown setting, not a camera, or not a number. Unreal: a
        camera's PostProcessSettings. */
     bool (*screen_set_picture_value)(void*, NosEntity camera, uint32_t setting, float value);
@@ -744,6 +757,11 @@ struct NosApi {
        (r.AmbientOcclusionLevels). */
     void (*settings_set_ambient_occlusion_quality)(void*, uint32_t quality);
     uint32_t (*settings_ambient_occlusion_quality)(void*);
+    /* Lit per pixel: how finely volumetric fog is worked out, in levels that have
+       some, as settings_set_bloom_quality. Unreal: SetShadowQuality
+       (r.VolumetricFog). */
+    void (*settings_set_volumetric_fog_quality)(void*, uint32_t quality);
+    uint32_t (*settings_volumetric_fog_quality)(void*);
     /* Uses what's chosen and saves it. Unreal: ApplySettings. */
     void (*settings_apply)(void*);
     /* Saves what's chosen without using it; false if it couldn't be written.

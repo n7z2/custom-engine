@@ -10,9 +10,9 @@
 //! `docs/manual/ActorContext.md`, "settings".
 //!
 //! A standalone game ([`crate::render::NosPresentPlugin`]) puts all of it on its
-//! window; in the editor's Play only the render scale, tone mapping, bloom and
-//! ambient occlusion are used (the editor's own window keeps its size, as
-//! Unreal's Play in viewport does).
+//! window; in the editor's Play only the render scale, tone mapping, bloom,
+//! ambient occlusion and volumetric fog are used (the editor's own window keeps
+//! its size, as Unreal's Play in viewport does).
 
 use std::{
     path::{Path, PathBuf},
@@ -96,6 +96,9 @@ pub struct ScreenSettings {
     /// Lit per pixel: how the darkening of corners is drawn, off too. Unreal:
     /// `r.AmbientOcclusionLevels`, in its Post Processing quality.
     pub ambient_occlusion_quality: EffectQuality,
+    /// Lit per pixel: how finely volumetric fog is worked out, off too. Unreal:
+    /// `r.VolumetricFog` and its grid's size, in its Shadows quality.
+    pub volumetric_fog_quality: EffectQuality,
 }
 
 impl Default for ScreenSettings {
@@ -109,6 +112,7 @@ impl Default for ScreenSettings {
             tone_mapping: true,
             bloom_quality: EffectQuality::Medium,
             ambient_occlusion_quality: EffectQuality::Medium,
+            volumetric_fog_quality: EffectQuality::Medium,
         }
     }
 }
@@ -140,6 +144,7 @@ impl ScreenSettings {
             tone_mapping: project.rendering.tone_mapping,
             bloom_quality: project.rendering.bloom_quality,
             ambient_occlusion_quality: project.rendering.ambient_occlusion_quality,
+            volumetric_fog_quality: project.rendering.volumetric_fog_quality,
         }
         .clamped()
     }
@@ -174,6 +179,8 @@ struct PlayerFile {
     bloom_quality: Option<EffectQuality>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ambient_occlusion_quality: Option<EffectQuality>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volumetric_fog_quality: Option<EffectQuality>,
 }
 
 impl PlayerFile {
@@ -187,6 +194,7 @@ impl PlayerFile {
             tone_mapping: Some(s.tone_mapping),
             bloom_quality: Some(s.bloom_quality),
             ambient_occlusion_quality: Some(s.ambient_occlusion_quality),
+            volumetric_fog_quality: Some(s.volumetric_fog_quality),
         }
     }
 
@@ -200,6 +208,7 @@ impl PlayerFile {
             tone_mapping: self.tone_mapping.unwrap_or(defaults.tone_mapping),
             bloom_quality: self.bloom_quality.unwrap_or(defaults.bloom_quality),
             ambient_occlusion_quality: self.ambient_occlusion_quality.unwrap_or(defaults.ambient_occlusion_quality),
+            volumetric_fog_quality: self.volumetric_fog_quality.unwrap_or(defaults.volumetric_fog_quality),
         }
         .clamped()
     }
@@ -649,6 +658,7 @@ mod tests {
                 tone_mapping: true,
                 bloom_quality: EffectQuality::Medium,
                 ambient_occlusion_quality: EffectQuality::Medium,
+                volumetric_fog_quality: EffectQuality::Medium,
             }
         );
         let settings = UserSettings::new(defaults.clone(), Some(temp_file("none")));

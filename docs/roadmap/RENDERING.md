@@ -372,7 +372,73 @@ foliage) is left for later.
         - The backs of faces are left out of what it looks at, as they are of
           the picture (`leave_out_backs`): Bevy keeps them, and each was a hole
           showing the clear colour. Shadow maps still have them
-      - [ ] Part 3, volumetric fog with light shafts, the same way
+      - [x] Part 3, volumetric fog with light shafts, per pixel only: air that
+        light shows up in, cut by what's in the light's way. Volumetric fog (how
+        thick: the share of light lost in a metre), Fog brightness, Fog
+        scattering and Fog distance, in Level Settings > Fog and an Effect
+        Volume's Picture section, as part 1's; a light's **Fog glow** and Level
+        Settings > **Sun fog glow** (Unreal's Volumetric Scattering Intensity;
+        saved only when not 1), from code `light.set_fog_glow` / `fog_glow`,
+        `sky.set_sun_fog_glow` / `sun_fog_glow`; Project Settings > Rendering >
+        Volumetric Fog Quality, players' with
+        `settings.set_volumetric_fog_quality` (C API 42). Decided:
+        - None until a level's is set above 0, so existing levels are the same
+          to the pixel; quality starts at Medium
+        - Our own (`volumetric_fog.rs`, `.wgsl`, `_sum.wgsl`, `_grid.wgsl`), as
+          Unreal's: the view cut into a block of cells, finer near the eye,
+          each lit, added up from the eye outwards, and read by every surface in
+          its own shader. Not Bevy's: that's drawn over the finished picture, so
+          glass and particles in fog come out wrong; it finds lamps only where
+          the fog starts; it doesn't know our tube lights' shadows; and its
+          jitter needs temporal anti-aliasing. Ours has no grain, and no jitter
+          that changes from frame to frame
+        - Surfaces get it through Bevy's picture for blurring glass
+          (`view_transmission_texture`), the only free place a surface's shader
+          can be given one; a view that shows such glass has no fog (see Known:
+          none of ours does with PS2 Materials on). Recheck on upgrading Bevy
+        - With the level's distance fog (Fog > On): a thing is hidden by
+          whichever hides more, never by both; the distance fog's colour fills in
+          only what this one leaves. This one ends where that one hides
+          everything, or at Fog distance (60 m). Either goes without the other
+        - The sky gets all of the fog in front of it. It has no colour of its
+          own, so it follows the time of day with the sun, moon and ambient light
+        - Every light shows, shadowed as it shadows surfaces; one with Shadows
+          off, or with Shadow Quality Off, shines through walls in fog as it does
+          on surfaces. Ambient light counts a quarter, as nothing shadows it: all
+          of it would grey every dark corner and drown the shafts
+        - Moonlight is faint, so its shafts hardly show without a Sun fog glow of
+          10 or 20; outdoors that much makes all the fog bright
+        - Not in the Top, Front... views, thumbnails, Show > Fog off, or view
+          modes without fog. A view with fog is drawn in 16-bit colour with tone
+          mapping and bloom off too, so colour levels and dither come last
+        - Cost at 1920x1080 (three hidden runs of a dev build, RTX 4070 Laptop, the
+          quality swapped every 100 frames in a mixed order), added to a 12.4 ms
+          frame in the Apartment's opening made foggy, with the flashlight on:
+          Low 0 to 0.6 ms, Medium 1.2 to 1.7, High 3.7 to 4 (after it was given
+          fewer cells; about 6 before); to the test hall's
+          7.6 ms: 0.4, 0.5 and 1.3. Off against Off: up to 0.35 apart. It grows
+          with the lights in reach (the Apartment's tubes are 32)
+        - Memory for each view with fog, worked out, not measured: at 1920x1080
+          its two pictures of the cells take 4 MB at Low, 15 at Medium and 35 at
+          High (576x433, 960x991 and 1498x1441, 8 bytes a pixel). With tone
+          mapping and bloom off, 16-bit colour adds to that
+        - Known: a lamp's glow and a narrow cone's tip are as coarse as the cells
+          (12 pixels at Medium), so the tip shifts a little as the view moves; shafts of
+          thin bars run together; blob shadows in fog are drawn as without, as in
+          the distance fog
+        - Known, with Project Settings > PS2 Materials off: models keep Bevy's
+          materials, and only our own surfaces' shader reads this fog, so no
+          model is in it; and glass with Blender's Transmission stays glass that
+          blurs, so the whole view's fog goes while any is in view. With PS2
+          Materials on, a model with Transmission spawned during play can blink
+          the fog off for a frame, until its material is changed to ours
+        - Known: with tone mapping and bloom both off, going into an Effect Volume
+          with fog switches the camera to 16-bit colour, which every surface needs
+          new pipelines for: the first time it can hitch, or leave surfaces out
+          for some frames
+        - Wanted later: less fog higher up, a colour of its own, fog in a box that
+          shows from outside (Unreal: Fog Height Falloff, Volumetric Fog Albedo,
+          Local Fog Volume)
       - [ ] Part 4, the Apartment (foggy light shaft through a window, glow on the
         neon), the README's per-pixel pictures, frame times (below). Look again
         at the default Shoulder: at 0.2 everything brighter than the screen
@@ -381,7 +447,17 @@ foliage) is left for later.
         the neon's colours, as hot pink goes towards salmon and cyan towards
         mint. A level's Exposure counts twice on a TV showing a camera (once in
         the camera's view, once in the room's): keep it or not, and say so in
-        the docs
+        the docs.
+        Fix: with ambient occlusion on, a surface can be a hole down to the
+        clear colour for some frames the first time it's drawn per pixel (about
+        a third of a second for FogTest's fence; only when the graphics driver
+        hasn't kept its pipeline from before). Cause, seen by making the shader
+        new on each run: occlusion's depth pass draws the surface as soon as its
+        own small pipeline is ready, while Bevy skips it in the picture until the
+        big one is, and what's behind it then fails the depth test. With
+        occlusion off the surface is only missing for those frames. Idea: leave a
+        surface out of that depth pass until its pipeline for the picture is
+        ready, where the backs of faces are left out (`leave_out_backs`)
 - [ ] **Effects** (item 29): volumetric fog and light shafts, bloom, ambient
       occlusion and tone mapping, set in post-process volumes and Level Settings,
       each with an on / off and quality setting for players. Look then at the
@@ -393,6 +469,9 @@ foliage) is left for later.
       in a visible window, in a release build and with the flashlight on
 - Later: two-sided materials (glTF's `doubleSided`, Unreal's Two Sided): the
       engine never draws the back of a face, so leaves are made twice in Blender
+- Later: objects with a negative scale (mirrored) are drawn inside out, in both
+      lighting methods: Bevy's main pass always takes the same side of a face
+      for its front, and mirroring turns it over
 - Later: a `StandardMaterial` converted to `NosMaterial` without glTF data
       (one made in code, not from a model) still gets Bevy's roughness 0.5
       (`convert_gltf_materials`, `render/mod.rs`), not `NosMaterial`'s matte
