@@ -182,7 +182,7 @@ impl Default for EditorShow {
 pub struct ViewportSettings {
     pub draw_mode: DrawMode,
     pub show: EditorShow,
-    /// Fog, sky and particles.
+    /// Fog, sky, particles and wind.
     pub engine_show: ShowFlags,
     pub snapping: Snapping,
     /// Degrees, from top to bottom, of the perspective view.
@@ -648,6 +648,32 @@ fn dropdown<R>(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, hint: &str,
 /// The toolbar's dropdowns' least width.
 const DROPDOWN_WIDTH: f32 = 210.0;
 
+/// The Show dropdown: what's drawn.
+fn show_menu(ui: &mut egui::Ui, edited: &mut ViewportSettings) {
+    if ui.button("Back to Defaults").clicked() {
+        edited.show = EditorShow::default();
+        edited.engine_show = ShowFlags::default();
+    }
+    ui.separator();
+    heading(ui, "EDITING");
+    let show = &mut edited.show;
+    check_row(ui, &mut show.grid, "Grid");
+    check_row(ui, &mut show.selection, "Selection");
+    check_row(ui, &mut show.bounds, "Bounds");
+    heading(ui, "EDITOR SHAPES");
+    check_row(ui, &mut show.lights, "Lights");
+    check_row(ui, &mut show.sounds, "Sounds");
+    check_row(ui, &mut show.volumes, "Volumes and zones");
+    check_row(ui, &mut show.cameras, "Cameras");
+    check_row(ui, &mut show.helpers, "Helpers");
+    heading(ui, "WORLD");
+    let engine = &mut edited.engine_show;
+    check_row(ui, &mut engine.fog, "Fog");
+    check_row(ui, &mut engine.sky, "Sky");
+    check_row(ui, &mut engine.particles, "Particles");
+    check_row(ui, &mut engine.wind, "Wind");
+}
+
 /// The View Mode dropdown: the view modes, and below them the Lighting Method
 /// shown (`set`: the level's, which "Level Setting" shows).
 fn view_mode_menu(ui: &mut egui::Ui, edited: &mut ViewportSettings, set: LightingMethod) {
@@ -902,6 +928,7 @@ pub fn ui_viewport_toolbar(
     let (mut game_view, mut take_screenshot) = (state.game_view, state.take_screenshot);
     let mut options_button = None;
     let mut view_mode_button = None;
+    let mut show_button = None;
     // The level's Lighting Method, or the project's.
     let project_lighting = project.map_or_else(default, |p| p.rendering.lighting_method);
     let level_lighting = lighting_method_in_use(project_lighting, environment.and_then(|e| e.lighting_method), None);
@@ -945,29 +972,8 @@ pub fn ui_viewport_toolbar(
                 let button = dropdown(ui, view_mode_text(&edited), hint, |ui| view_mode_menu(ui, &mut edited, level_lighting));
                 view_mode_button = Some(button);
 
-                dropdown(ui, format!("{}  Show", icons::EYE), "What's drawn", |ui| {
-                    if ui.button("Back to Defaults").clicked() {
-                        edited.show = EditorShow::default();
-                        edited.engine_show = ShowFlags::default();
-                    }
-                    ui.separator();
-                    heading(ui, "EDITING");
-                    let show = &mut edited.show;
-                    check_row(ui, &mut show.grid, "Grid");
-                    check_row(ui, &mut show.selection, "Selection");
-                    check_row(ui, &mut show.bounds, "Bounds");
-                    heading(ui, "EDITOR SHAPES");
-                    check_row(ui, &mut show.lights, "Lights");
-                    check_row(ui, &mut show.sounds, "Sounds");
-                    check_row(ui, &mut show.volumes, "Volumes and zones");
-                    check_row(ui, &mut show.cameras, "Cameras");
-                    check_row(ui, &mut show.helpers, "Helpers");
-                    heading(ui, "WORLD");
-                    let engine = &mut edited.engine_show;
-                    check_row(ui, &mut engine.fog, "Fog");
-                    check_row(ui, &mut engine.sky, "Sky");
-                    check_row(ui, &mut engine.particles, "Particles");
-                });
+                let button = dropdown(ui, format!("{}  Show", icons::EYE), "What's drawn", |ui| show_menu(ui, &mut edited));
+                show_button = Some(button);
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
@@ -1020,6 +1026,14 @@ pub fn ui_viewport_toolbar(
         let shown = forced_menu(ctx, "forced_viewport_view_mode", button.left_bottom() + egui::vec2(0.0, 2.0), |ui| {
             ui.set_min_width(DROPDOWN_WIDTH);
             view_mode_menu(ui, &mut edited, level_lighting)
+        });
+        if ctx.input(|i| i.pointer.any_pressed()) && !shown.response.hovered() {
+            *forced = None;
+        }
+    } else if let (Some("show"), Some(button)) = (forced.as_deref(), show_button) {
+        let shown = forced_menu(ctx, "forced_viewport_show", button.left_bottom() + egui::vec2(0.0, 2.0), |ui| {
+            ui.set_min_width(DROPDOWN_WIDTH);
+            show_menu(ui, &mut edited)
         });
         if ctx.input(|i| i.pointer.any_pressed()) && !shown.response.hovered() {
             *forced = None;

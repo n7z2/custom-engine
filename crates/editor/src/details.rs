@@ -11,7 +11,7 @@ use nos_engine::{
     actor::{display_name, FieldKind},
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
-    look::TextureLayersProblem,
+    look::{SwayProblem, TextureLayersProblem},
     prelude::*,
     project::{ProjectSettings, ProjectSound},
     render::{
@@ -19,6 +19,7 @@ use nos_engine::{
         picture::{Picture, PictureSetting, PictureSettings},
         screen_effect::{EffectSetting, EffectShaders},
         time_of_day::DayNow,
+        wind::{MOST_SWAY, MOST_SWAY_SPEED, MOST_WIND},
         MOST_FOG_GLOW, MOST_GLOW_BRIGHTNESS,
     },
     volume::TriggerFilter,
@@ -905,7 +906,8 @@ fn all_sections(panel: &mut Panel, object: &mut LevelObjectData, entity: Entity,
     panel.model(object, commands);
     panel.material(object, commands);
     panel.texture_layers(object, world.get::<TextureLayersProblem>(entity), commands);
-    panel.copies(object, world.get::<ModelCopies>(entity));
+    panel.sway(object, world.get::<SwayProblem>(entity));
+    panel.copies(object, world.get::<ModelCopies>(entity), world.get::<SwayProblem>(entity));
     panel.light(object);
     panel.sound(object, entity, commands);
     panel.sound_zone(object);
@@ -1181,17 +1183,30 @@ impl Panel<'_, '_> {
         });
     }
 
+    /// How a shape or model moves in the level's wind (Unreal: Simple Grass Wind in
+    /// its material).
+    fn sway(&mut self, object: &mut LevelObjectData, problem: Option<&SwayProblem>) {
+        if !matches!(object.kind, ObjectKind::Primitive { .. } | ObjectKind::Model { .. }) {
+            return;
+        }
+        let sway = &mut object.look.sway;
+        self.section("Wind", "wind sway sways swing swings grass plants trees foliage leaves painted move", |ui, _| {
+            grid(ui, "sway", |ui| sway_rows(ui, sway));
+            sway_problem(ui, problem.and_then(|problem| problem.of(None)));
+        });
+    }
+
     /// Meshes a model has many copies of, scattered in Blender: a section for each
     /// (Unreal: the settings of a foliage type, or of an instanced static mesh).
     /// Only an edit writes to the object: what's set stays as it is when looked at.
-    fn copies(&mut self, object: &mut LevelObjectData, found: Option<&ModelCopies>) {
+    fn copies(&mut self, object: &mut LevelObjectData, found: Option<&ModelCopies>, problem: Option<&SwayProblem>) {
         for kind in found.into_iter().flat_map(|found| &found.0) {
             let mut choices = CopyChoices(object.copies.clone());
             let mut set = choices.of(&kind.mesh);
             let before = set.clone();
             let normal = CopySettings { mesh: kind.mesh.clone(), ..default() };
             let title = format!("Copies of {}", kind.mesh);
-            self.section(&title, "copies scatter grass plants trees foliage instances cull distance hide far solid collision shadow", |ui, _| {
+            self.section(&title, "copies scatter grass plants trees foliage instances cull distance hide far solid collision shadow wind sway sways swings painted", |ui, _| {
                 note(ui, &format!("{} in the model.", kind.count));
                 grid(ui, &title, |ui| {
                     let hint = "Fast, for grass, plants and trees: each gets one colour of baked light. Off: each is a part of its \
@@ -1231,7 +1246,20 @@ impl Panel<'_, '_> {
                     if on != was {
                         set.solid = (on != normal).then_some(on);
                     }
+                    let mut own = set.sway.is_some();
+                    let hint = "How they move in the wind is set here. Off: as the rest of the object, Wind above; then the ground \
+                        they stand on would sway with them";
+                    field(ui, "Sway of their own", hint, &mut own, &false, |ui, v| drop(ui.checkbox(v, "")));
+                    if own != set.sway.is_some() {
+                        set.sway = own.then_some(object.look.sway).map(|sway| if sway.is_on() { sway } else { Sway { distance: 0.1, ..sway } });
+                    }
+                    if let Some(sway) = &mut set.sway {
+                        sway_rows(ui, sway);
+                    }
                 });
+                if set.together && set.sway.is_some() {
+                    sway_problem(ui, problem.and_then(|problem| problem.of(Some(&kind.mesh))));
+                }
             });
             if set != before {
                 choices.set(set);
@@ -2054,6 +2082,10 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
         for set in was.0.iter().chain(&now.0).filter(|set| was.of(&set.mesh) != now.of(&set.mesh)) {
             let (mut own, was, now) = (choices.of(&set.mesh), was.of(&set.mesh), now.of(&set.mesh));
             copy_changes!(own, was, now, together hide casts_shadow solid);
+            match (&mut own.sway, &was.sway, &now.sway) {
+                (Some(own), Some(was), Some(now)) => copy_changes!(own, was, now, distance speed painted),
+                _ => copy_changes!(own, was, now, sway),
+            }
             choices.set(own);
         }
         to.copies = choices.0;
@@ -2077,6 +2109,7 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
             to.static_geometry = false;
         }
         copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow glow_brightness);
+        copy_changes!(to.look.sway, before.look.sway, after.look.sway, distance speed painted);
         let (to, before, after) = (&mut to.look.layers, &before.look.layers, &after.look.layers);
         copy_changes!(to.red, before.red, after.red, texture tiling);
         copy_changes!(to.green, before.green, after.green, texture tiling);
@@ -2756,6 +2789,35 @@ fn color_row(ui: &mut egui::Ui, label: &str, id: &str, color: &mut Color) {
     ui.end_row();
 }
 
+/// The rows of how something sways in the wind.
+fn sway_rows(ui: &mut egui::Ui, sway: &mut Sway) {
+    let normal = Sway::default();
+    let hint = "How far its top moves at most in a wind of strength 1 (Level Settings > Wind), in metres: grass about 0.1, a tree \
+        0.3. 0 stays still. What's level with its origin stays put, and it moves more the higher up; a copy by its own origin. \
+        Light that's baked and what things bump into stay as they are at rest";
+    field(ui, "Sways", hint, &mut sway.distance, &normal.distance, |ui, v| {
+        ui.add(number(ui, v, 0.005, 0.0..=MOST_SWAY, " m").max_decimals(3));
+    });
+    if !sway.is_on() {
+        return;
+    }
+    let hint = "How often it swings back and forth: grass about 0.7 a second, a tree 0.2";
+    field(ui, "Swings", hint, &mut sway.speed, &normal.speed, |ui, v| {
+        ui.add(number(ui, v, 0.01, 0.0..=MOST_SWAY_SPEED, " /s"));
+    });
+    let hint = "It moves as painted in Blender, in the mesh's Color Attribute, not by height: black stays put, white moves all \
+        the way. For what hangs or is held at its side. Red counts, as for Texture Layers' first texture";
+    field(ui, "As painted", hint, &mut sway.painted, &normal.painted, |ui, v| drop(ui.checkbox(v, "")));
+}
+
+/// Why it doesn't sway, in red.
+fn sway_problem(ui: &mut egui::Ui, problem: Option<&str>) {
+    if let Some(problem) = problem.filter(|_| details_view::shows_extras(ui)) {
+        let text = format!("{}  Doesn't sway: {problem}", icons::WARNING);
+        ui.add(egui::Label::new(egui::RichText::new(text).color(theme::STOP)).wrap());
+    }
+}
+
 /// A row of World Settings whose name drags its number, as in Details.
 fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui)) {
     let name = ui.label(label);
@@ -2765,10 +2827,11 @@ fn world_row(ui: &mut egui::Ui, label: &str, widget: impl FnOnce(&mut egui::Ui))
 
 /// Level Settings' rows' names, all of them: the sections' grids share
 /// one names' column, the widest, so their values line up.
-const WORLD_ROWS: [&str; 24] = [
+const WORLD_ROWS: [&str; 26] = [
     "Lighting method", "Ambient", "Ambient intensity", "Sun", "Sun intensity", "Sun direction", "Sun shadows", "Sun fog glow", "On", "Fog colour",
     "Fog start / end", "Colour levels", "Dither", "Exposure", "Toe", "Shoulder", "Bloom", "Bloom threshold",
     "Ambient occlusion", "Occlusion radius", "Volumetric fog", "Fog brightness", "Fog scattering", "Fog distance",
+    "Wind strength", "Wind direction",
 ];
 
 /// A row for one of the picture's settings, in Level Settings and on an Effect
@@ -2929,6 +2992,12 @@ fn time_of_day(ui: &mut egui::Ui, time: &mut Option<f32>) {
     }
 }
 
+/// What Wind strength and Wind direction say about themselves.
+const WIND_STRENGTH_HINT: &str = "How hard the wind blows: 0 still air, 1 an ordinary wind, 3 a storm. Grass, plants and \
+     whatever else sways leans and swings as much more. Game code changes it while playing: sky.set_wind_strength";
+const WIND_DIRECTION_HINT: &str = "Where it blows to, in degrees as on a compass in the Top view: 0 is up (-Z), 90 to the \
+     right (+X). Game code: sky.set_wind_direction";
+
 /// What Sun shadows says about itself.
 const SUN_SHADOWS_HINT: &str = "Things cast shadows in the sun's light: in real time when lit per pixel (how far and \
      how sharp: Project Settings > Rendering > Shadow Quality). Lit per vertex, baked surfaces change with the next \
@@ -2992,6 +3061,21 @@ fn world_settings(ui: &mut egui::Ui, env: &mut NosEnvironment, project: Lighting
             world_picture_rows(ui, &mut env.picture, &FOG_ROWS);
         });
         ui.small("On, colour and start / end: a colour far things fade to. Volumetric fog, air that light shows up in, goes without it and counts when lit per pixel; Effect Volumes change it.");
+    });
+    theme::section(ui, "Wind", |ui| {
+        world_grid(ui, "world wind", names, |ui| {
+            for (name, hint, value, speed, range, unit) in [
+                ("Wind strength", WIND_STRENGTH_HINT, &mut env.wind.strength, 0.02, 0.0..=MOST_WIND, ""),
+                ("Wind direction", WIND_DIRECTION_HINT, &mut env.wind.direction, 1.0, -360.0..=360.0, "°"),
+            ] {
+                let label = ui.label(name);
+                number_field::with_name_drag(ui, &label, name, hint, |ui| {
+                    ui.add(number(ui, value, speed, range, unit));
+                });
+                ui.end_row();
+            }
+        });
+        ui.small("Moves what's set to sway: Properties > Wind. Show > Wind in the viewport holds it still.");
     });
     theme::section(ui, "Picture", |ui| {
         world_grid(ui, "world picture", names, |ui| {
@@ -4931,7 +5015,7 @@ mod tests {
         ] {
             let was = object.clone();
             let object = RefCell::new(object);
-            let draw = |panel: &mut Panel, _: &mut Commands| panel.copies(&mut object.borrow_mut(), found);
+            let draw = |panel: &mut Panel, _: &mut Commands| panel.copies(&mut object.borrow_mut(), found, None);
             panel_frame_input(&ctx, "", default(), &default(), draw);
             let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
             let shows = |row: &str| rows.iter().any(|(text, _)| text.contains(row));
@@ -4941,7 +5025,7 @@ mod tests {
         }
         // Solid is written when it's clicked, and gone when it's back to the default.
         let object = RefCell::new(meadow.clone());
-        let draw = |panel: &mut Panel, _: &mut Commands| panel.copies(&mut object.borrow_mut(), Some(&found));
+        let draw = |panel: &mut Panel, _: &mut Commands| panel.copies(&mut object.borrow_mut(), Some(&found), None);
         panel_frame_input(&ctx, "", default(), &default(), draw);
         let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
         let named = |name: &str| rows.iter().filter(|(text, _)| text == name).map(|(_, rect)| *rect).collect::<Vec<_>>();
@@ -4975,6 +5059,70 @@ mod tests {
             keep_in_order(&mut now, was);
             assert_eq!(now, kept);
         }
+    }
+
+    #[test]
+    fn how_things_sway_has_rows_and_goes_over_to_others() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let with = |sway: Sway| LevelObjectData { look: Look { sway, ..default() }, ..cube() };
+        let on = Sway { distance: 0.2, speed: 1.5, painted: true };
+        let problem = SwayProblem(vec![None, Some("Grass".into())]);
+        // Nothing but how far until it sways, and what's wrong only then.
+        for (object, kinds, swings, red) in [(cube(), None, false, false), (with(on), None, true, false), (with(on), Some(&problem), true, true)] {
+            let object = RefCell::new(object);
+            let was = object.borrow().clone();
+            let draw = |panel: &mut Panel, _: &mut Commands| panel.sway(&mut object.borrow_mut(), kinds);
+            panel_frame_input(&ctx, "", default(), &default(), draw);
+            let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+            let shows = |row: &str| rows.iter().any(|(text, _)| text.contains(row));
+            assert_eq!((shows("Sways"), shows("Swings"), shows("As painted"), shows("Doesn't sway")), (true, swings, swings, red), "{rows:?}");
+            assert_eq!(*object.borrow(), was, "only looked at: nothing is set");
+        }
+        let lamp = RefCell::new(lamp("Lamp", 1.0, 5.0));
+        let draw = |panel: &mut Panel, _: &mut Commands| panel.sway(&mut lamp.borrow_mut(), None);
+        assert!(!panel_frame_input(&ctx, "", default(), &default(), draw).2.iter().any(|(text, _)| text == "Sways"), "a light has nothing to sway");
+
+        // Only what was edited.
+        let mut other = with(Sway { distance: 0.5, speed: 3.0, painted: false });
+        copy_changes_to(&mut other, &with(on), &with(Sway { distance: 0.7, ..on }), false);
+        assert_eq!(other.look.sway, Sway { distance: 0.7, speed: 3.0, painted: false });
+        let meadow = |sway: Option<Sway>| LevelObjectData {
+            copies: Vec::from_iter(sway.map(|sway| CopySettings { mesh: "Grass".into(), sway: Some(sway), ..default() })),
+            ..LevelObjectData::new("Meadow", default(), ObjectKind::Model { path: "a.glb".into(), animated: false, autoplay: None })
+        };
+        let mut other = meadow(None);
+        copy_changes_to(&mut other, &meadow(None), &meadow(Some(on)), false);
+        assert_eq!(other, meadow(Some(on)));
+        let mut other = meadow(Some(Sway { distance: 0.5, ..on }));
+        copy_changes_to(&mut other, &meadow(Some(on)), &meadow(Some(Sway { speed: 2.0, ..on })), false);
+        assert_eq!(other, meadow(Some(Sway { distance: 0.5, speed: 2.0, ..on })));
+        copy_changes_to(&mut other, &meadow(Some(on)), &meadow(None), false);
+        assert_eq!(other, meadow(None));
+    }
+
+    /// Copies get a sway of their own when its box is ticked, and lose it again.
+    #[test]
+    fn copies_sway_of_their_own_is_ticked() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let object = RefCell::new(LevelObjectData::new("Meadow", default(), ObjectKind::Model { path: "a.glb".into(), animated: false, autoplay: None }));
+        let found = ModelCopies(vec![nos_engine::copies::CopyKind { mesh: "Grass".into(), count: 6000, cut_out: true }]);
+        let problem = SwayProblem(vec![Some("Grass".into())]);
+        let draw = |panel: &mut Panel, _: &mut Commands| panel.copies(&mut object.borrow_mut(), Some(&found), Some(&problem));
+        panel_frame_input(&ctx, "", default(), &default(), draw);
+        for set in [Some(Sway { distance: 0.1, ..default() }), None] {
+            let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+            let row = |name: &str| rows.iter().find(|(text, _)| text == name).map(|(_, rect)| *rect);
+            assert_eq!(rows.iter().any(|(text, _)| text.contains("Doesn't sway")), set.is_none());
+            let widest = row("Thin out far away").unwrap().right();
+            click_in_panel(&ctx, &default(), "", egui::pos2(widest + 16.0, row("Sway of their own").unwrap().center().y), draw);
+            let sway = object.borrow().copies.first().and_then(|copies| copies.sway);
+            assert_eq!(sway, set);
+        }
+        assert!(object.borrow().copies.is_empty(), "nothing left to save");
     }
 
     #[test]

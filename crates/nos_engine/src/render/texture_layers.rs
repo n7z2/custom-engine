@@ -39,7 +39,8 @@ use super::{mipmap::add_mipmaps, NosMaterial, NosRenderSettings};
 /// green and blue.
 pub const LAYERS: usize = 3;
 
-/// How much of each layer is at a vertex, in red, green and blue.
+/// How much of each layer is at a vertex, in red, green and blue; red is also how
+/// much it sways, where that's painted ([`super::wind`]).
 pub const PAINTED_WEIGHTS: MeshVertexAttribute =
     MeshVertexAttribute::new("NosPaintedWeights", 0x4e6f_7350_6169_6e74, VertexFormat::Unorm8x4);
 /// Where `nos_vertex_lit.wgsl` reads them: after Bevy's own (0 to 7).
@@ -95,25 +96,31 @@ impl LayerWeights {
         }
     }
 
-    /// The shader's switches, and the painted weights among what it's given for
-    /// each vertex. A mesh without any is drawn with its own texture alone.
-    pub(super) fn specialize(
-        self,
-        descriptor: &mut RenderPipelineDescriptor,
-        layout: &MeshVertexBufferLayoutRef,
-    ) -> Result<&'static [&'static str], SpecializedMeshPipelineError> {
+    /// The shader's switches. A mesh without painted weights (`painted` false) is
+    /// drawn with its own texture alone.
+    pub(super) fn defs(self, painted: bool) -> &'static [&'static str] {
         match self {
-            Self::Painted if layout.0.contains(PAINTED_WEIGHTS) => {
-                let painted = layout.0.get_layout(&[PAINTED_WEIGHTS.at_shader_location(PAINTED_WEIGHTS_LOCATION)])?;
-                if let Some(buffer) = descriptor.vertex.buffers.first_mut() {
-                    buffer.attributes.extend(painted.attributes);
-                }
-                Ok(&["NOS_LAYERS"])
-            }
-            Self::Mask => Ok(&["NOS_LAYERS", "NOS_LAYER_MASK"]),
-            _ => Ok(&[]),
+            Self::Painted if painted => &["NOS_LAYERS"],
+            Self::Mask => &["NOS_LAYERS", "NOS_LAYER_MASK"],
+            _ => &[],
         }
     }
+}
+
+/// Puts a mesh's painted weights among what a shader is given for each vertex
+/// (then with its switch `NOS_PAINTED`); false if it has none.
+pub(super) fn read_painted(
+    descriptor: &mut RenderPipelineDescriptor,
+    layout: &MeshVertexBufferLayoutRef,
+) -> Result<bool, SpecializedMeshPipelineError> {
+    if !layout.0.contains(PAINTED_WEIGHTS) {
+        return Ok(false);
+    }
+    let painted = layout.0.get_layout(&[PAINTED_WEIGHTS.at_shader_location(PAINTED_WEIGHTS_LOCATION)])?;
+    if let Some(buffer) = descriptor.vertex.buffers.first_mut() {
+        buffer.attributes.extend(painted.attributes);
+    }
+    Ok(true)
 }
 
 // ---------------------------------------------------------------------------

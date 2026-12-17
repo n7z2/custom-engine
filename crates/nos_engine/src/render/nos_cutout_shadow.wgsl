@@ -9,9 +9,23 @@
 //
 // The same before a view with ambient occlusion is drawn (`ambient_occlusion.rs`):
 // its depth, and for every solid surface (NORMAL_PREPASS) which way it faces.
+//
+// What sways in the wind (NOS_SWAY) has its corners placed here too, as Bevy's
+// vertex shader would leave it at rest (`NosMaterial::specialize`).
 
 #import bevy_pbr::prepass_io::{VertexOutput, FragmentOutput}
 #import bevy_render::globals::Globals
+#ifdef NOS_SWAY
+#import bevy_pbr::{
+    prepass_io::Vertex,
+    mesh_functions,
+    view_transformations::position_world_to_clip,
+}
+#ifdef SKINNED
+#import bevy_pbr::skinning
+#endif
+#import nos::wind::swayed
+#endif
 
 const FLAG_ALPHA_MASK: u32 = 4u;
 
@@ -49,6 +63,9 @@ struct NosMaterial {
     dither: f32,
     // Texture layers: xy how often each repeats, z 1 if it has a texture
     layer_tiling: array<vec4<f32>, 3>,
+    // How the wind moves it (`swayed` in `wind.wgsl`), and where it's held
+    sway: vec4<f32>,
+    sway_held: vec4<f32>,
 };
 
 @group(2) @binding(100) var<uniform> material: NosMaterial;
@@ -56,6 +73,66 @@ struct NosMaterial {
 @group(2) @binding(102) var base_sampler: sampler;
 // The prepass's own place for them (the main pass has them at 11).
 @group(0) @binding(1) var<uniform> globals: Globals;
+
+#ifdef NOS_SWAY
+// Bevy's (`prepass.wgsl`), with the corners where the wind has moved them: the
+// same steps as in `nos_vertex_lit.wgsl`, so to the last bit the same places.
+@vertex
+#ifdef NOS_PAINTED
+fn vertex(vertex: Vertex, @location(8) painted: vec4<f32>) -> VertexOutput {
+#else
+fn vertex(vertex: Vertex) -> VertexOutput {
+#endif
+    var out: VertexOutput;
+#ifdef SKINNED
+    let world_from_local = skinning::skin_model(vertex.joint_indices, vertex.joint_weights, vertex.instance_index);
+#else
+    let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
+#endif
+    let at_rest = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+#ifdef NOS_SWAY_PAINTED
+    let share = painted.r;
+#else
+    let share = -1.0;
+#endif
+    let world_position = vec4<f32>(swayed(at_rest.xyz, material.sway, material.sway_held, mesh_functions::get_world_from_local(vertex.instance_index), share), 1.0);
+    out.world_position = world_position;
+    out.position = position_world_to_clip(world_position.xyz);
+#ifdef UNCLIPPED_DEPTH_ORTHO_EMULATION
+    out.unclipped_depth = out.position.z;
+    out.position.z = min(out.position.z, 1.0);
+#endif
+#ifdef VERTEX_UVS_A
+    out.uv = vertex.uv;
+#endif
+#ifdef VERTEX_UVS_B
+    out.uv_b = vertex.uv_b;
+#endif
+#ifdef NORMAL_PREPASS_OR_DEFERRED_PREPASS
+#ifdef VERTEX_NORMALS
+#ifdef SKINNED
+    out.world_normal = skinning::skin_normals(world_from_local, vertex.normal);
+#else
+    out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
+#endif
+#endif
+#ifdef VERTEX_TANGENTS
+    out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
+#endif
+#endif
+#ifdef VERTEX_COLORS
+    out.color = vertex.color;
+#endif
+#ifdef VERTEX_OUTPUT_INSTANCE_INDEX
+    out.instance_index = vertex.instance_index;
+#endif
+#ifdef VISIBILITY_RANGE_DITHER
+    out.visibility_range_dither =
+        mesh_functions::get_visibility_range_dither_level(vertex.instance_index, mesh_functions::get_world_from_local(vertex.instance_index)[3]);
+#endif
+    return out;
+}
+#endif
 
 // Whether the surface is there at this pixel, as the main pass draws it.
 fn solid_here(in: VertexOutput) -> bool {

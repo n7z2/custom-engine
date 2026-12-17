@@ -14,7 +14,7 @@ use bevy::{
     render::{primitives::Aabb, view::RenderLayers},
 };
 use bevy_egui::egui;
-use nos_engine::{copies::world_box, prelude::*, volume::VOLUME_COLOR};
+use nos_engine::{copies::world_box, prelude::*, render::wind::Sways, volume::VOLUME_COLOR};
 use transform_gizmo_egui::{
     math::{DMat4, DQuat, DVec3, DVec4, Transform as GizmoTransform},
     config::{GizmoModeKind, GizmoVisuals}, Gizmo, GizmoConfig, GizmoExt, GizmoMode, GizmoOrientation,
@@ -272,7 +272,7 @@ pub fn process_viewport_box(
     >,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
-    bounds: Query<(&Aabb, &GlobalTransform)>,
+    bounds: Query<(&Aabb, &GlobalTransform, Option<&Sways>)>,
     keys: Res<ButtonInput<KeyCode>>,
     ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
 ) {
@@ -324,7 +324,7 @@ pub fn drop_to_floor(
     locked: Query<(), With<Locked>>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
-    bounds: Query<(&Aabb, &GlobalTransform)>,
+    bounds: Query<(&Aabb, &GlobalTransform, Option<&Sways>)>,
     ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
 ) {
     if !std::mem::take(&mut state.drop_to_floor) {
@@ -384,14 +384,15 @@ pub fn drop_to_floor(
     }
 }
 
-/// Corners of the boxes around everything that's drawn of an object.
+/// Corners of the boxes around everything that's drawn of an object, at rest.
 fn corners_of(
     entity: Entity,
     children: &Query<&Children>,
-    bounds: &Query<(&Aabb, &GlobalTransform)>,
+    bounds: &Query<(&Aabb, &GlobalTransform, Option<&Sways>)>,
 ) -> Vec<Vec3> {
     let parts = std::iter::once(entity).chain(children.iter_descendants(entity));
-    let corners = |(aabb, global): (&Aabb, &GlobalTransform)| {
+    let corners = |(aabb, global, sways): (&Aabb, &GlobalTransform, Option<&Sways>)| {
+        let aabb = Sways::at_rest(sways, aabb);
         let (middle, half, global) = (Vec3::from(aabb.center), Vec3::from(aabb.half_extents), *global);
         (0..8).map(move |i| {
             let side = |bit: usize| if i >> bit & 1 == 0 { -1.0 } else { 1.0 };
@@ -579,13 +580,13 @@ pub fn gizmo_hotkeys(
 }
 
 /// Yellow bounding boxes around every mesh of the selection, and grey ones
-/// around everything else when Show > Bounds is on.
+/// around everything else when Show > Bounds is on; of what sways, at rest.
 pub fn draw_selection_bounds(
     state: Res<EditorState>,
     settings: Res<ViewportSettings>,
     mut gizmos: Gizmos,
     children: Query<&Children>,
-    bounds: Query<(&Aabb, &GlobalTransform, Option<&ModelCopy>)>,
+    bounds: Query<(&Aabb, &GlobalTransform, Option<&ModelCopy>, Option<&Sways>)>,
     objects: Query<Entity, (With<LevelObject>, Without<HiddenInEditor>, Without<ChildOf>)>,
 ) {
     let show = settings.show;
@@ -603,12 +604,14 @@ pub fn draw_selection_bounds(
         // One around all copies of a mesh: thousands would be a tangle.
         let mut around: Vec<Option<(Vec3, Vec3)>> = Vec::new();
         for entity in std::iter::once(selected).chain(children.iter_descendants(selected)) {
-            if let Ok((aabb, global, Some(copy))) = bounds.get(entity) {
+            let Ok((aabb, global, copy, sways)) = bounds.get(entity) else { continue };
+            let aabb = Sways::at_rest(sways, aabb);
+            if let Some(copy) = copy {
                 let (low, high) = world_box(aabb, global);
                 around.resize(around.len().max(copy.kind + 1), None);
                 let (all_low, all_high) = around[copy.kind].get_or_insert((low, high));
                 (*all_low, *all_high) = (all_low.min(low), all_high.max(high));
-            } else if let Ok((aabb, global, None)) = bounds.get(entity) {
+            } else {
                 let local = Transform::from_translation(Vec3::from(aabb.center))
                     .with_scale(Vec3::from(aabb.half_extents) * 2.0);
                 gizmos.cuboid(

@@ -21,7 +21,7 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actor::{sky::SunBefore, ActorData, ActorRegistry},
+    actor::{sky::BeforeGame, ActorData, ActorRegistry},
     cctv::{CameraFeed, SecurityCamera},
     character::Character,
     copies::{CopyChoices, CopySettings, HideBeyond},
@@ -30,7 +30,7 @@ use crate::{
     bake::{clear_static, BakeCountdown, StaticGeometry},
     look::{Look, MadeOf},
     particles::Particles,
-    render::{picture::PictureSettings, post_process_volume::PostProcessVolume, sky::{Clouds, Sky}},
+    render::{picture::PictureSettings, post_process_volume::PostProcessVolume, sky::{Clouds, Sky}, wind::Wind},
     demo::{checker_image, DemoFlicker, DemoOrbit},
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
@@ -152,6 +152,10 @@ pub struct EnvironmentData {
     /// only when set.
     #[serde(default, skip_serializing_if = "PictureSettings::is_empty")]
     pub picture: PictureSettings,
+    /// What things sway in; the engine's own in older files, written only when
+    /// it's another.
+    #[serde(default, skip_serializing_if = "Wind::is_default")]
+    pub wind: Wind,
     // Older files may still have `screen_widgets` (widget files over the
     // player's view, before roadmap item 16 part 5): skipped.
 }
@@ -187,6 +191,7 @@ impl From<&NosEnvironment> for EnvironmentData {
             dither: e.dither,
             lighting_method: e.lighting_method,
             picture: e.picture,
+            wind: e.wind,
         }
     }
 }
@@ -209,6 +214,7 @@ impl From<&EnvironmentData> for NosEnvironment {
             dither: d.dither,
             lighting_method: d.lighting_method,
             picture: d.picture,
+            wind: d.wind,
         }
     }
 }
@@ -1189,7 +1195,7 @@ pub fn replace_level(world: &mut World, level: &Level) {
     }
     *world.resource_mut::<NosEnvironment>() = (&level.environment).into();
     // What game code switched belonged to the level before.
-    world.remove_resource::<SunBefore>();
+    world.remove_resource::<BeforeGame>();
     world.insert_resource(LevelFolders(level.folders.clone()));
     for object in &level.objects {
         spawn_object(world, object);

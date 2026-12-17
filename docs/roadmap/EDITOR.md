@@ -1494,3 +1494,6 @@ a game needs them:
 - [ ] Properties: a row under a file picker covers the bottom of its thumbnail
       (Material > Texture and Tiling, and Texture Layers), found in roadmap item
       30 part 1
+- [ ] Wind: an arrow in the viewport for where the level's wind blows to (Unreal's
+      Wind Directional Source is an actor with one; for now a number in Level
+      Settings), left out of roadmap item 30 part 3a

@@ -24,3 +24,6 @@ __pycache__/
 # Made by test_level/tools/make_scatter_test.py
 /test_level/assets/scatter_test
 /test_level/assets/levels/ScatterTest.level.ron
+# Made by test_level/tools/make_wind_test.py
+/test_level/assets/wind_test
+/test_level/assets/levels/WindTest.level.ron

@@ -127,6 +127,7 @@ impl Drawing {
 }
 
 /// The colour (linear) the picture has there, in shares of it from its top left.
+#[allow(dead_code)] // not every test file's
 pub fn color_at(image: &Image, x: f32, y: f32) -> Vec3 {
     let color = image.get_color_at((x * SIZE.x as f32) as u32, (y * SIZE.y as f32) as u32).unwrap().to_linear();
     Vec3::new(color.red, color.green, color.blue)

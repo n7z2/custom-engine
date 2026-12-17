@@ -130,11 +130,13 @@ pub struct ShowFlags {
     pub fog: bool,
     pub sky: bool,
     pub particles: bool,
+    /// Things sway in the wind; off, they're at rest.
+    pub wind: bool,
 }
 
 impl Default for ShowFlags {
     fn default() -> Self {
-        Self { fog: true, sky: true, particles: true }
+        Self { fog: true, sky: true, particles: true, wind: true }
     }
 }
 
@@ -144,11 +146,12 @@ pub enum ShowFlag {
     Fog = 0,
     Sky = 1,
     Particles = 2,
+    Wind = 3,
 }
 
 impl ShowFlag {
     pub fn from_index(index: u32) -> Option<Self> {
-        [ShowFlag::Fog, ShowFlag::Sky, ShowFlag::Particles].get(index as usize).copied()
+        [ShowFlag::Fog, ShowFlag::Sky, ShowFlag::Particles, ShowFlag::Wind].get(index as usize).copied()
     }
 }
 
@@ -158,6 +161,7 @@ impl ShowFlags {
             ShowFlag::Fog => self.fog,
             ShowFlag::Sky => self.sky,
             ShowFlag::Particles => self.particles,
+            ShowFlag::Wind => self.wind,
         }
     }
 
@@ -166,6 +170,7 @@ impl ShowFlags {
             ShowFlag::Fog => self.fog = on,
             ShowFlag::Sky => self.sky = on,
             ShowFlag::Particles => self.particles = on,
+            ShowFlag::Wind => self.wind = on,
         }
     }
 }

@@ -692,6 +692,8 @@ enum class ShowFlag : uint32_t {
     Fog = 0,
     Sky = 1,
     Particles = 2,
+    /// Things sway in the wind; off, they're at rest.
+    Wind = 3,
 };
 
 // --- The engine, grouped by system (rule 16) -----------------------------------
@@ -1535,8 +1537,8 @@ public:
     bool fades_evenly(Entity of) const { return api().light_fades_evenly(ctx(), of.bits()); }
 };
 
-/// `sky`: the level's time of day, its sun's shadows and how much the sun shows
-/// in fog, until play stops:
+/// `sky`: the level's time of day, its sun's shadows, how much the sun shows in
+/// fog, and the wind, until play stops:
 /// `sky.set_time_of_day(18.5f)`. Unreal: a directional light turned from code
 /// with the sky following it.
 class SkyGroup : public detail::Group {
@@ -1577,6 +1579,22 @@ public:
     void set_sun_fog_glow(float share) { api().sky_set_sun_fog_glow(ctx(), share); }
     /// Unreal: VolumetricScatteringIntensity of the directional light.
     float sun_fog_glow() const { return api().sky_sun_fog_glow(ctx()); }
+    /// How hard the wind blows, 0 (still air) to 10 (Level Settings > Wind
+    /// strength); 1 is an ordinary wind, 3 a storm. Grass, trees and whatever
+    /// else is set to sway lean and swing as much more. Set it a little more each
+    /// frame for a storm that rises. Unreal:
+    /// UWindDirectionalSourceComponent::SetStrength.
+    void set_wind_strength(float strength) { api().sky_set_wind_strength(ctx(), strength); }
+    /// Unreal: UWindDirectionalSourceComponent::Strength.
+    float wind_strength() const { return api().sky_wind_strength(ctx()); }
+    /// Where the wind blows to, in the world (Level Settings > Wind direction);
+    /// only its way along the ground counts. False, and nothing changes, if it has
+    /// none (zero, straight up or down) or isn't numbers. Unreal: SetActorRotation
+    /// of the Wind Directional Source.
+    bool set_wind_direction(Vec3 towards) { return api().sky_set_wind_direction(ctx(), detail::c(towards)); }
+    /// A unit vector along the ground. Unreal: GetActorForwardVector of the Wind
+    /// Directional Source.
+    Vec3 wind_direction() const { return detail::cpp(api().sky_wind_direction(ctx())); }
 };
 
 /// `screen`: how the picture is drawn, and screen effects over a camera's
@@ -1587,7 +1605,8 @@ public:
     /// Lit, only their light, wireframe… until play stops.
     void set_draw_mode(DrawMode mode) { api().screen_set_draw_mode(ctx(), static_cast<uint32_t>(mode)); }
     DrawMode draw_mode() const { return static_cast<DrawMode>(api().screen_draw_mode(ctx())); }
-    /// Whether fog, the sky or particles are drawn, until play stops.
+    /// Whether fog, the sky or particles are drawn, and things sway in the wind,
+    /// until play stops.
     void set_show_flag(ShowFlag flag, bool on) { api().screen_set_show_flag(ctx(), static_cast<uint32_t>(flag), on); }
     bool show_flag(ShowFlag flag) const { return api().screen_show_flag(ctx(), static_cast<uint32_t>(flag)); }
     /// Runs `shader` (a .wgsl file in the game's assets, "Shaders/Grey.wgsl")

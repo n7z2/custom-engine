@@ -83,7 +83,7 @@ Blender"). The engine shows them well:
 - [x] Ground textures blended by vertex colours or a mask painted in Blender
 - [x] Many copies of a model (grass, plants, trees scattered in Blender) drawn in
       batches; small ones hidden with distance
-- [ ] Wind sway as a material option
+- [x] Wind sway as a material option
 - [ ] Cut-out leaves and grass sorted and lit right in both lighting methods
 - [x] Big areas split into chunks in Blender so far parts can be skipped
 - [ ] The Apartment: a small yard or patch of woods outside, from Blender
@@ -156,13 +156,53 @@ lighting methods.
     parts, whatever Solid says
   - Copies of an object that isn't Static are lit with it as it moves, in one colour
     for all of it, as its other parts are
-- [ ] Part 3, wind sway; cut-out leaves and grass sorted and lit right in both
-  lighting methods. To know:
-  - Shadow and depth passes have shaders of their own (`nos_cutout_shadow.wgsl`):
-    sway must be the same there. Its material struct must match the surface shader's
-  - Backs of faces aren't drawn, and cut-out is below half alpha
-  - The painted colours' alpha is kept in `PAINTED_WEIGHTS` and not used: it could
-    say how much a leaf sways
+- [x] Part 3a, swaying in the wind (`render/wind.rs`, `wind.wgsl`; Properties >
+  Wind, saved in the object's `Look`; Properties > Copies of ... > Sway of their own,
+  saved in its `copies`; Level Settings > Wind; `sky.set_wind_strength`,
+  `set_wind_direction`). Decided:
+  - Three settings: how far (metres at the top, in a wind of strength 1), swings a
+    second, and As painted. Level Settings has how hard it blows and where to. 0 m,
+    the default, is at rest
+  - Held by height: the bottom stays put, the higher up the more it bends. Measured
+    from the object's origin for a shape or a model (all parts of it together, so a
+    trunk and its leaves stay joined), from each copy's own for copies
+  - Or as painted: the red of the Color Attribute, black held, white free. White
+    counts as red, so plain greys work. On ground with texture layers it'd be the same
+    paint as the first layer. A part with nothing painted stays still, and Properties
+    says so. Not the paint's alpha, as first thought: Vertex Paint hardly shows it
+  - Copies have their own setting because scattered grass is in one model with its
+    ground, which would sway too
+  - Gusts are patches of about 7 m rolling with the wind, worked out from where a thing
+    stands: no texture (one of 16 is still left). Each copy swings out of step
+  - One function moves the corners in every pass, so the picture, all shadow maps and
+    the depth ambient occlusion looks at agree. Swaying surfaces have their own shader
+    for shadows and depth; what doesn't sway keeps Bevy's and pays nothing
+  - What changes each frame is 32 bytes, the same for every surface: no material
+    changes, so copies stay one draw
+  - Bounds grow by how far it can go, along the ground, so nothing vanishes at the
+    picture's edge. Clicking, collision and baked light are of it at rest
+  - It stands still when the game's time does, with Show > Wind off, and in the
+    view modes that draw edges or collision (Bevy draws those at rest). In hidden
+    runs (`--screenshot`, `--unattended`) it moves 1/60 s a frame, so pictures repeat
+- [ ] Part 3b, cut-out leaves and grass lit and drawn right in both lighting
+  methods. To know:
+  - Leaves turned from the light are dark: their own normals light them. ScatterTest
+    has the fix in Blender (normals pointing up, so grass is lit as its ground), by
+    hand with a Normal Edit or custom normals. A setting that does it for any model
+    (Unreal's foliage materials: normals from the ground, or from the crown's middle)
+    is what this part needs
+  - Backs of faces aren't drawn, so leaves need their faces twice. Blender writes
+    `doubleSided` for every material unless Backface Culling is on, so reading it
+    would change every model there is, lit per vertex and baked too: it has to be a
+    setting of ours, off by default (also RENDERING.md, section 7)
+  - Cut-out is below half alpha and needs no sorting; far away the smaller copies of a
+    picture lose thin leaves and blades (Blender's and Unreal's "preserve coverage").
+    Check `mipmap.rs`
+  - What's see-through (Blend) is sorted by object only: leaves of one mesh are drawn
+    over each other in the file's order, and it's in no shadow map. So leaves should be
+    cut out; say so in the Blender guide
+  - Swaying surfaces draw depth with `nos_cutout_shadow.wgsl`'s own vertex stage: both
+    sides must be the same there
 - [ ] Part 4, the Apartment's yard or woods. To know: ground cut into squares of about
   half a metre takes baked light and painted edges well;
   `test_level/tools/make_layers_test.py` is an example of such ground
@@ -174,6 +214,13 @@ lighting methods.
     stay. Per pixel, a few branches at the gap's edges may cast swaying shadows inside
   - To look at only for now: no way out, nothing to walk on. Walking in it is later,
     if the user asks
+
+Later (left out of part 3a):
+- [ ] How far one object sways, from game code (Unreal's material parameters on a
+      dynamic instance). The level's wind can be set
+- [ ] Wind from a place (Unreal's point wind), and things moved by who walks through
+- [ ] Parts of a model that are there fewer than 50 times each held at their own
+      origin, without painting
 
 Later (left out of part 2):
 - [ ] Game code: adding, removing and counting copies (Unreal's

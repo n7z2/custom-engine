@@ -1,6 +1,7 @@
-//! The sky and its sun from game code: the time of day
+//! The sky, its sun and the wind from game code: the time of day
 //! ([`crate::render::time_of_day`]), whether the sun casts shadows and how much
-//! it shows in fog, until play stops. Like Unreal's directional light turned from code with the sky
+//! it shows in fog, how hard the wind blows and where to
+//! ([`crate::render::wind`]), until play stops. Like Unreal's directional light turned from code with the sky
 //! following it. How fast time goes by is the game's: it sets the time as
 //! often as it wants (rule 13).
 
@@ -9,35 +10,36 @@ use bevy::prelude::*;
 use super::{group::SkyGroup, StopSet};
 use crate::{
     level::{LevelObject, ObjectKind},
-    render::{clamp_fog_glow, sky::Sky, time_of_day::{time_of, within_a_day}, NosEnvironment},
+    render::{clamp_fog_glow, sky::Sky, time_of_day::{time_of, within_a_day}, wind::{clamp_wind, Wind}, NosEnvironment},
     EngineMode,
 };
 
 pub(super) fn build(app: &mut App) {
-    app.add_systems(OnExit(EngineMode::Playing), put_sun_back.in_set(StopSet::Cleanup));
+    app.add_systems(OnExit(EngineMode::Playing), put_back.in_set(StopSet::Cleanup));
 }
 
-/// Level Settings' Sun shadows and Sun fog glow as they were before game code
-/// changed one. Taken away with the level it belongs to (`level::replace_level`).
+/// Level Settings' Sun shadows, Sun fog glow and Wind as they were before game
+/// code changed one. Taken away with the level it belongs to (`level::replace_level`).
 #[derive(Resource)]
-pub(crate) struct SunBefore {
-    shadows: bool,
-    fog_glow: f32,
+pub(crate) struct BeforeGame {
+    sun_shadows: bool,
+    sun_fog_glow: f32,
+    wind: Wind,
 }
 
 /// The skies' time goes back with their objects (`restore_level`).
-fn put_sun_back(mut commands: Commands, before: Option<Res<SunBefore>>, mut env: ResMut<NosEnvironment>) {
+fn put_back(mut commands: Commands, before: Option<Res<BeforeGame>>, mut env: ResMut<NosEnvironment>) {
     if let Some(before) = before {
-        (env.sun_shadows, env.sun_fog_glow) = (before.shadows, before.fog_glow);
-        commands.remove_resource::<SunBefore>();
+        (env.sun_shadows, env.sun_fog_glow, env.wind) = (before.sun_shadows, before.sun_fog_glow, before.wind);
+        commands.remove_resource::<BeforeGame>();
     }
 }
 
-/// The level's light, to change its sun until play stops.
-fn change_sun(world: &mut World) -> Mut<'_, NosEnvironment> {
+/// The level's light and wind, to change its sun or wind until play stops.
+fn change(world: &mut World) -> Mut<'_, NosEnvironment> {
     let env = world.resource::<NosEnvironment>();
-    let before = SunBefore { shadows: env.sun_shadows, fog_glow: env.sun_fog_glow };
-    if !world.contains_resource::<SunBefore>() {
+    let before = BeforeGame { sun_shadows: env.sun_shadows, sun_fog_glow: env.sun_fog_glow, wind: env.wind };
+    if !world.contains_resource::<BeforeGame>() {
         world.insert_resource(before);
     }
     world.resource_mut::<NosEnvironment>()
@@ -99,7 +101,7 @@ impl SkyGroup<'_, '_> {
     pub fn set_sun_shadows(self, on: bool) {
         let world = &mut *self.ctx.ecs;
         if world.resource::<NosEnvironment>().sun_shadows != on {
-            change_sun(world).sun_shadows = on;
+            change(world).sun_shadows = on;
         }
     }
 
@@ -118,7 +120,7 @@ impl SkyGroup<'_, '_> {
         let share = clamp_fog_glow(share);
         let world = &mut *self.ctx.ecs;
         if world.resource::<NosEnvironment>().sun_fog_glow != share {
-            change_sun(world).sun_fog_glow = share;
+            change(world).sun_fog_glow = share;
         }
     }
 
@@ -126,6 +128,43 @@ impl SkyGroup<'_, '_> {
     /// directional light.
     pub fn sun_fog_glow(self) -> f32 {
         self.ctx.ecs.resource::<NosEnvironment>().sun_fog_glow
+    }
+
+    /// How hard the wind blows, 0 (still air) to 10, until play stops: Level
+    /// Settings' Wind strength; 1 is an ordinary wind, 3 a storm. Grass, trees
+    /// and whatever else is set to sway lean and swing as much more. Set it a
+    /// little more each frame for a storm that rises. What isn't a number counts
+    /// as 0. Unreal: `UWindDirectionalSourceComponent::SetStrength`.
+    pub fn set_wind_strength(self, strength: f32) {
+        let strength = clamp_wind(strength);
+        let world = &mut *self.ctx.ecs;
+        if world.resource::<NosEnvironment>().wind.strength != strength {
+            change(world).wind.strength = strength;
+        }
+    }
+
+    /// Unreal: `UWindDirectionalSourceComponent::Strength`.
+    pub fn wind_strength(self) -> f32 {
+        self.ctx.ecs.resource::<NosEnvironment>().wind.strength()
+    }
+
+    /// Where the wind blows to, as a direction in the world, until play stops:
+    /// Level Settings' Wind direction. Only its way along the ground counts. False,
+    /// and nothing changes, if it has none (zero, straight up or down) or isn't
+    /// numbers. Unreal: `SetActorRotation` of the Wind Directional Source.
+    pub fn set_wind_direction(self, towards: Vec3) -> bool {
+        let Some(direction) = Wind::direction_of(towards) else { return false };
+        let world = &mut *self.ctx.ecs;
+        if world.resource::<NosEnvironment>().wind.direction != direction {
+            change(world).wind.direction = direction;
+        }
+        true
+    }
+
+    /// Where the wind blows to: a unit vector along the ground. Unreal:
+    /// `GetActorForwardVector` of the Wind Directional Source.
+    pub fn wind_direction(self) -> Vec3 {
+        self.ctx.ecs.resource::<NosEnvironment>().wind.towards()
     }
 }
 
@@ -198,6 +237,26 @@ mod tests {
         stop(&mut app);
         let env = app.world().resource::<NosEnvironment>();
         assert!(env.sun_shadows && env.sun_fog_glow == 1.0, "as the level says");
+
+        // So is the wind.
+        let mut app = test_app(60.0);
+        let id = spawn_object(app.world_mut(), &thing);
+        let level = Wind { strength: 0.5, direction: 180.0 };
+        app.world_mut().resource_mut::<NosEnvironment>().wind = level;
+        run(&mut app, 0.1);
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: id };
+        assert!(ctx.sky().wind_direction().abs_diff_eq(Vec3::Z, 1e-6));
+        for (set, kept) in [(3.0, 3.0), (-1.0, 0.0), (f32::NAN, 0.0), (1000.0, 10.0)] {
+            ctx.sky().set_wind_strength(set);
+            assert_eq!(ctx.sky().wind_strength(), kept, "{set}");
+        }
+        assert!(ctx.sky().set_wind_direction(Vec3::new(-5.0, 3.0, 0.0)));
+        for nowhere in [Vec3::ZERO, Vec3::Y, Vec3::NAN, Vec3::splat(f32::INFINITY)] {
+            assert!(!ctx.sky().set_wind_direction(nowhere), "{nowhere}");
+        }
+        assert!(ctx.sky().wind_direction().abs_diff_eq(Vec3::NEG_X, 1e-6));
+        stop(&mut app);
+        assert_eq!(app.world().resource::<NosEnvironment>().wind, level, "as the level says");
 
         // Another level opened meanwhile keeps its own.
         let mut app = test_app(60.0);

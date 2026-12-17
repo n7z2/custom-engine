@@ -68,7 +68,7 @@
 //!   `--render-scale 50` Options > Render Scale > Custom, for this run only;
 //!   `--lighting per-pixel` (or `per-vertex`) shows that Lighting Method (View
 //!   Mode > Lighting Method); `--viewport-menu options` (or `render-scale`, with
-//!   its submenu, or `view-mode`) shows that menu open (`viewport`).
+//!   its submenu, `view-mode` or `show`) shows that menu open (`viewport`).
 //! * `--play` presses Play, to see the game's own classes at work: its widgets
 //!   over the view, what they say. `--bake-lighting` runs Build > Bake
 //!   Lighting, and `--toasts` shows one toast of each kind (information,

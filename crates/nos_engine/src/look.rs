@@ -1,16 +1,19 @@
 //! Changing how an object looks without touching its files: colour, texture,
-//! tiling, glow, textures blended over its own. Also rebuilds shapes when their size is edited.
+//! tiling, glow, textures blended over its own, swaying in the wind. Also rebuilds shapes when their size is edited.
+
+use std::collections::BTreeMap;
 
 use bevy::{platform::collections::{HashMap, HashSet}, prelude::*, render::primitives::Aabb};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     bake::{bake_vertex_lighting, BakeCountdown, LightBaked, StaticGeometry},
-    copies::ModelCopy,
+    copies::{CopyChoices, ModelCopies, ModelCopy},
     level::{primitive_material, LevelObject, ObjectKind, Shape},
     render::{
         convert_gltf_materials,
         texture_layers::{self, OwnMesh, SurfaceLayers, LAYERS, PAINTED_WEIGHTS},
+        wind::{SurfaceSway, Sway, Sways},
         NosMaterial,
     },
 };
@@ -54,6 +57,10 @@ pub struct Look {
     /// Textures blended over its own where they're painted in Blender.
     #[serde(skip_serializing_if = "TextureLayers::is_default")]
     pub layers: TextureLayers,
+    /// How it sways in the level's wind ([`crate::render::wind`]); copies of one
+    /// mesh can have their own ([`crate::copies::CopySettings::sway`]).
+    #[serde(skip_serializing_if = "Sway::is_default")]
+    pub sway: Sway,
 }
 
 /// Textures blended over an object's own where red, green and blue are painted
@@ -122,9 +129,21 @@ impl TextureLayers {
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct TextureLayersProblem(pub String);
 
+/// On an object that should sway as it's painted, with nothing painted on it: it
+/// stays still. `None` is the object itself, a name the copies of that mesh.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct SwayProblem(pub Vec<Option<String>>);
+
+impl SwayProblem {
+    /// What's wrong with the object itself, or the copies of `mesh`.
+    pub fn of(&self, mesh: Option<&str>) -> Option<&'static str> {
+        self.0.iter().any(|of| of.as_deref() == mesh).then_some(NO_SWAY_PAINTED)
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
-        Self { tint: [1.0; 4], texture: None, tiling: [1.0; 2], scroll: [0.0; 2], glow: false, glow_brightness: 1.0, layers: default() }
+        Self { tint: [1.0; 4], texture: None, tiling: [1.0; 2], scroll: [0.0; 2], glow: false, glow_brightness: 1.0, layers: default(), sway: default() }
     }
 }
 
@@ -204,63 +223,99 @@ fn apply_looks(
     mut removed: RemovedComponents<Look>,
     new_meshes: Query<Entity, Added<MeshMaterial3d<NosMaterial>>>,
     looks: Query<&Look>,
+    (choices, new_choices, mut gone_choices): (Query<(&CopyChoices, &ModelCopies)>, Query<Entity, Or<(Changed<CopyChoices>, Changed<ModelCopies>)>>, RemovedComponents<CopyChoices>),
     children: Query<&Children>,
     parents: Query<&ChildOf>,
-    parts: Query<(&MeshMaterial3d<NosMaterial>, Option<&OwnMaterial>, Option<&Mesh3d>, Option<&OwnMesh>, Has<LightBaked>, Has<ModelCopy>)>,
-    problems: Query<&TextureLayersProblem>,
+    parts: Query<(&MeshMaterial3d<NosMaterial>, Option<&OwnMaterial>, Option<&Mesh3d>, Option<&OwnMesh>, Has<LightBaked>, Option<&ModelCopy>, Has<Sways>)>,
+    (problems, sway_problems): (Query<&TextureLayersProblem>, Query<&SwayProblem>),
     names: Query<&Name>,
     mut materials: ResMut<Assets<NosMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     server: Res<AssetServer>,
+    mut copies_swayed: Local<HashMap<Entity, Vec<Option<Sway>>>>,
 ) {
     let mut roots: HashSet<Entity> = changed.iter().chain(removed.read()).collect();
-    roots.extend(new_meshes.iter().map(|e| parents.root_ancestor(e)).filter(|e| looks.contains(*e)));
+    // How copies of each mesh sway, where that's set for them.
+    let set_for_copies = |root: Entity| -> Vec<Option<Sway>> {
+        let Ok((choices, found)) = choices.get(root) else { return Vec::new() };
+        let set: Vec<Option<Sway>> = found.0.iter().map(|kind| choices.of(&kind.mesh).sway).collect();
+        if set.iter().any(Option::is_some) { set } else { Vec::new() }
+    };
+    for root in new_choices.iter().chain(gone_choices.read()) {
+        // Not for another setting of theirs.
+        if copies_swayed.get(&root).map_or(&[] as &[_], Vec::as_slice) != set_for_copies(root) {
+            roots.insert(root);
+        }
+    }
+    let of_new = new_meshes.iter().map(|e| parents.root_ancestor(e));
+    roots.extend(of_new.filter(|root| looks.contains(*root) || !set_for_copies(*root).is_empty()));
+    let plain = Look::default();
     for root in roots {
         let look = looks.get(root).ok();
         let layers = look.and_then(|look| look.layers.surface(&server));
+        let by_paint = layers.as_ref().is_some_and(|layers| layers.mask.is_none());
+        let set_for_copies = set_for_copies(root);
         let (mut meshes_seen, mut layered) = (0, 0);
+        // What should sway as painted, and whether any of it is.
+        let mut painted_sway: BTreeMap<Option<usize>, bool> = BTreeMap::new();
         // Copies of a mesh keep one mesh and one material together.
-        let mut of_copies: HashMap<_, (Handle<NosMaterial>, Handle<Mesh>)> = HashMap::default();
+        let mut of_copies: HashMap<_, (Handle<NosMaterial>, Handle<Mesh>, Option<Sway>)> = HashMap::default();
         for part in std::iter::once(root).chain(children.iter_descendants(root)) {
-            let Ok((now, own, mesh, own_mesh, baked, is_copy)) = parts.get(part) else { continue };
+            let Ok((now, own, mesh, own_mesh, baked, copy, swayed)) = parts.get(part) else { continue };
+            let is_copy = copy.is_some();
+            let kind = copy.map(|copy| copy.kind);
+            let set_for_it = kind.and_then(|kind| *set_for_copies.get(kind)?);
+            let sway = set_for_it.or(look.map(|look| look.sway)).filter(Sway::is_on);
+            let has_look = own.is_some();
             let own = own.map_or(&now.0, |own| &own.0).clone();
-            let Some(look) = look else {
-                commands.entity(part).remove::<OwnMaterial>().insert(MeshMaterial3d(own));
+            if look.is_none() && sway.is_none() {
+                if swayed {
+                    commands.entity(part).remove::<Sways>();
+                }
+                if has_look {
+                    commands.entity(part).remove::<OwnMaterial>().insert(MeshMaterial3d(own));
+                }
                 if !is_copy {
                     show_own_mesh(&mut commands, part, own_mesh, baked);
                 }
                 continue;
-            };
+            }
+            let look = look.unwrap_or(&plain);
             let key = mesh.filter(|_| is_copy).map(|mesh| (own.id(), mesh.0.id()));
-            if let Some((material, mesh)) = key.and_then(|key| of_copies.get(&key)) {
+            if let Some((material, mesh, sway)) = key.and_then(|key| of_copies.get(&key)) {
                 commands.entity(part).insert((MeshMaterial3d(material.clone()), Mesh3d(mesh.clone()), OwnMaterial(own)));
+                set_swaying(&mut commands, part, *sway, root, kind, swayed);
                 continue;
             }
             let Some(mut material) = materials.get(&own).cloned() else { continue };
             look.apply(&mut material, &server);
             meshes_seen += 1;
             let mut shown = mesh.map(|mesh| mesh.0.clone());
-            let has_weights = match (&layers, mesh) {
-                (Some(layers), _) if layers.mask.is_some() => true,
-                (Some(_), Some(mesh)) => {
-                    let painted = show_painted_mesh(&mut commands, &mut meshes, part, &mesh.0, own_mesh, baked);
-                    let has = painted.is_some();
-                    shown = painted.or(shown);
-                    has
-                }
-                _ => false,
-            };
-            if has_weights {
+            let sways_by_paint = sway.is_some_and(|sway| sway.painted);
+            let mut is_painted = false;
+            if let Some(mesh) = mesh.filter(|_| by_paint || sways_by_paint) {
+                let painted = show_painted_mesh(&mut commands, &mut meshes, part, &mesh.0, own_mesh, baked);
+                is_painted = painted.is_some();
+                shown = painted.or(shown);
+            }
+            if sways_by_paint {
+                *painted_sway.entry(set_for_it.and(kind)).or_default() |= is_painted;
+            }
+            // A part nothing is painted on stays still.
+            let sway = sway.filter(|_| !sways_by_paint || is_painted);
+            material.sway = sway.map(|sway| SurfaceSway::new(sway, is_copy));
+            set_swaying(&mut commands, part, sway, root, kind, swayed);
+            if layers.is_some() && (!by_paint || is_painted) {
                 layered += 1;
                 material.layers.clone_from(&layers);
             }
             // A copy's own mesh may have colours that would be taken for light.
-            if layers.as_ref().is_none_or(|layers| layers.mask.is_some()) && !is_copy {
+            if !by_paint && !sways_by_paint && !is_copy {
                 show_own_mesh(&mut commands, part, own_mesh, baked);
             }
             let material = materials.add(material);
             if let (Some(key), Some(shown)) = (key, shown) {
-                of_copies.insert(key, (material.clone(), shown));
+                of_copies.insert(key, (material.clone(), shown, sway));
             }
             commands.entity(part).insert((MeshMaterial3d(material), OwnMaterial(own)));
         }
@@ -273,12 +328,42 @@ fn apply_looks(
         } else if problems.contains(root) {
             commands.entity(root).remove::<TextureLayersProblem>();
         }
+        let of_kind = |kind: usize| choices.get(root).ok().and_then(|(_, found)| Some(found.0.get(kind)?.mesh.clone()));
+        let unpainted: Vec<Option<String>> =
+            painted_sway.into_iter().filter(|(_, painted)| !painted).map(|(kind, _)| kind.and_then(of_kind)).collect();
+        if unpainted.is_empty() {
+            if sway_problems.contains(root) {
+                commands.entity(root).remove::<SwayProblem>();
+            }
+        } else if sway_problems.get(root).map(|problem| &problem.0) != Ok(&unpainted) {
+            let name = names.get(root).map_or("An object", Name::as_str);
+            warn!("{name}: it doesn't sway as painted: {NO_SWAY_PAINTED}");
+            commands.entity(root).insert(SwayProblem(unpainted));
+        }
+        copies_swayed.remove(&root);
+        if !set_for_copies.is_empty() {
+            copies_swayed.insert(root, set_for_copies);
+        }
+    }
+    copies_swayed.retain(|root, _| choices.contains(*root));
+}
+
+/// Notes on a part that it sways, and as part of what; or that it no longer does.
+fn set_swaying(commands: &mut Commands, part: Entity, sway: Option<Sway>, object: Entity, kind: Option<usize>, swayed: bool) {
+    match sway {
+        Some(sway) => drop(commands.entity(part).insert(Sways::new(sway, object, kind))),
+        None if swayed => drop(commands.entity(part).remove::<Sways>()),
+        None => {}
     }
 }
 
 const NOTHING_PAINTED: &str = "no colours are painted on it, or they weren't exported, so only its own texture shows. In Blender, \
     paint a Color Attribute on the mesh and export it again with Export All Vertex Colors on (it is unless it was turned off), \
     or choose a Mask here";
+
+const NO_SWAY_PAINTED: &str = "no colours are painted on it, or they weren't exported, so it stays still. In Blender, paint a \
+    Color Attribute on the mesh, black where it's held and white where it moves, and export it again with Export All Vertex \
+    Colors on (it is unless it was turned off), or turn As painted off here";
 
 /// Gives a part the colours painted on its mesh as texture layers' weights, on a
 /// copy, and gives that; `None` if none are painted.

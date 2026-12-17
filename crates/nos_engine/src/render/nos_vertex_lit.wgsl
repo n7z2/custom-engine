@@ -32,6 +32,9 @@
 //   out per vertex, or with NOS_LAYER_MASK in an image.
 // * With VISIBILITY_RANGE_DITHER (Bevy's, for what's hidden with distance:
 //   `copies.rs`) it fades out pixel by pixel, in the pattern colours dither in.
+// * With NOS_SWAY the wind moves its corners (`wind.wgsl`), by their height or
+//   with NOS_SWAY_PAINTED by what's painted (NOS_PAINTED: the mesh's painted
+//   colours are given, for this or for layers).
 
 #import bevy_pbr::{
     mesh_functions,
@@ -42,6 +45,10 @@
 
 #ifdef SKINNED
 #import bevy_pbr::skinning
+#endif
+
+#ifdef NOS_SWAY
+#import nos::wind::swayed
 #endif
 
 #ifdef PER_PIXEL
@@ -138,6 +145,9 @@ struct NosMaterial {
     dither: f32,
     // Texture layers: xy how often each repeats, z 1 if it has a texture
     layer_tiling: array<vec4<f32>, 3>,
+    // How the wind moves it (`swayed` in `wind.wgsl`), and where it's held
+    sway: vec4<f32>,
+    sway_held: vec4<f32>,
 };
 
 // From 100, clear of Bevy's standard material's, which per-pixel lighting's
@@ -232,12 +242,8 @@ fn sky_or_baked_light(vcol: vec4<f32>, n: vec3<f32>, instance_index: u32) -> vec
 }
 
 @vertex
-#ifdef NOS_LAYERS
-#ifdef NOS_LAYER_MASK
-fn vertex(vertex: Vertex) -> NosVertexOutput {
-#else
+#ifdef NOS_PAINTED
 fn vertex(vertex: Vertex, @location(8) painted: vec4<f32>) -> NosVertexOutput {
-#endif
 #else
 fn vertex(vertex: Vertex) -> NosVertexOutput {
 #endif
@@ -249,7 +255,18 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
 #endif
 
+#ifdef NOS_SWAY
+    // As in `nos_cutout_shadow.wgsl`.
+    let at_rest = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+#ifdef NOS_SWAY_PAINTED
+    let share = painted.r;
+#else
+    let share = -1.0;
+#endif
+    let world_position = vec4<f32>(swayed(at_rest.xyz, material.sway, material.sway_held, mesh_functions::get_world_from_local(vertex.instance_index), share), 1.0);
+#else
     let world_position = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0));
+#endif
     out.clip_position = position_world_to_clip(world_position.xyz);
 
 #ifdef VERTEX_UVS_A

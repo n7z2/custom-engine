@@ -80,8 +80,9 @@ groups! {
     /// Lights: a spot light added to an object, and any light's settings, like
     /// Unreal's `USpotLightComponent` and `ULightComponent` setters.
     light -> LightGroup;
-    /// The sky's time of day and its sun's shadows, like Unreal's directional
-    /// light turned from code with the sky following it.
+    /// The sky's time of day, its sun's shadows and the wind, like Unreal's
+    /// directional light turned from code with the sky following it, and its Wind
+    /// Directional Source.
     sky -> SkyGroup;
     /// How the picture is drawn, and screen effects over a camera's picture,
     /// like Unreal's view modes, show flags and post-process materials.
@@ -1003,13 +1004,13 @@ impl ScreenGroup<'_, '_> {
         self.ctx.ecs.get_resource::<DrawMode>().copied().unwrap_or_default()
     }
 
-    /// Whether fog, the sky or particles are drawn, until play stops. Unreal:
-    /// show flags (the `show` command).
+    /// Whether fog, the sky or particles are drawn, and things sway in the wind,
+    /// until play stops. Unreal: show flags (the `show` command).
     pub fn set_show_flag(self, flag: ShowFlag, on: bool) {
         self.ctx.ecs.get_resource_or_init::<ShowFlags>().set(flag, on);
     }
 
-    /// Whether fog, the sky or particles are drawn now.
+    /// Whether fog, the sky or particles are drawn, and things sway, now.
     pub fn show_flag(self, flag: ShowFlag) -> bool {
         self.ctx.ecs.get_resource::<ShowFlags>().copied().unwrap_or_default().get(flag)
     }

@@ -16,7 +16,7 @@
 //! * glTF imports from Blender automatically have their `StandardMaterial`
 //!   swapped for a [`NosMaterial`].
 //! * A surface can have other textures blended over its own where they're painted
-//!   in Blender ([`texture_layers`]).
+//!   in Blender ([`texture_layers`]), and sway in the level's wind ([`wind`]).
 
 pub mod ambient_occlusion;
 pub mod draw_mode;
@@ -29,13 +29,14 @@ pub mod sky;
 pub mod texture_layers;
 pub mod time_of_day;
 pub mod volumetric_fog;
+pub mod wind;
 
 use std::collections::HashMap;
 
 use crate::{project::{ProjectRendering, ProjectSettings}, settings::UserSettings};
 
 use bevy::{
-    asset::{embedded_asset, RenderAssetUsages},
+    asset::{embedded_asset, load_internal_asset, weak_handle, RenderAssetUsages},
     core_pipeline::tonemapping::Tonemapping,
     image::ImageSampler,
     prelude::*,
@@ -48,6 +49,7 @@ use bevy::{
             AsBindGroup, Extent3d, Face, PrimitiveState, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
             TextureDimension, TextureFormat, TextureUsages,
         },
+        storage::ShaderStorageBuffer,
     },
     transform::TransformSystem,
     ui::IsDefaultUiCamera,
@@ -57,8 +59,9 @@ use bevy::{
 pub const MAX_DYNAMIC_LIGHTS: usize = 8;
 
 const SHADER_PATH: &str = "embedded://nos_engine/render/nos_vertex_lit.wgsl";
-/// Cut-outs' shadows: a fragment shader for Bevy's shadow maps.
-const CUTOUT_SHADOW_SHADER_PATH: &str = "embedded://nos_engine/render/nos_cutout_shadow.wgsl";
+/// Cut-outs' shadows: a fragment shader for Bevy's shadow maps, and the vertex
+/// shader there of what sways.
+const CUTOUT_SHADOW_SHADER: Handle<Shader> = weak_handle!("e8146b3a-07d9-45c2-a6f1-3d92c5b80e67");
 
 const FLAG_UNLIT: u32 = 1;
 const FLAG_VCOL_IS_LIGHTING: u32 = 2;
@@ -73,11 +76,11 @@ pub struct NosRenderPlugin;
 impl Plugin for NosRenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "nos_vertex_lit.wgsl");
-        embedded_asset!(app, "nos_cutout_shadow.wgsl");
+        load_internal_asset!(app, CUTOUT_SHADOW_SHADER, "nos_cutout_shadow.wgsl", Shader::from_wgsl);
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
-        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, volumetric_fog::VolumetricFogPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, volumetric_fog::VolumetricFogPlugin, wind::WindPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
             // Lit per vertex, shadows are baked into vertex colours or drawn as
             // blobs, and there are no Bevy lights, so no shadow maps are drawn;
             // per pixel, the real-time lights whose Shadows are on draw our
@@ -195,6 +198,8 @@ pub struct NosEnvironment {
     /// ambient occlusion, volumetric fog (lit per pixel). Effect Volumes change
     /// it where the view is in them.
     pub picture: picture::PictureSettings,
+    /// What sways in it: objects and copies with a [`wind::Sway`].
+    pub wind: wind::Wind,
 }
 
 impl Default for NosEnvironment {
@@ -215,6 +220,7 @@ impl Default for NosEnvironment {
             dither: true,
             lighting_method: None,
             picture: picture::PictureSettings::default(),
+            wind: wind::Wind::default(),
         }
     }
 }
@@ -434,6 +440,9 @@ mod uniform {
         /// Each texture layer's repeats, and 1 if it has a texture
         /// ([`super::texture_layers`]).
         pub layer_tiling: [Vec4; LAYERS],
+        /// How it sways and where it's held ([`super::wind`]).
+        pub sway: Vec4,
+        pub sway_held: Vec4,
     }
 }
 
@@ -502,6 +511,11 @@ pub struct NosMaterial {
     #[texture(109)]
     #[sampler(110)]
     pub layer_mask: Option<Handle<Image>>,
+    /// How it sways in the wind; `None` if it doesn't.
+    pub sway: Option<wind::SurfaceSway>,
+    /// The level's wind, the same for every material: leave it as it is.
+    #[storage(111, read_only, visibility(vertex))]
+    pub wind: Handle<ShaderStorageBuffer>,
 }
 
 /// What makes one [`NosMaterial`]'s shader differ from another's.
@@ -510,6 +524,7 @@ pub struct NosMaterialKey {
     per_pixel: bool,
     normal_map: bool,
     layers: texture_layers::LayerWeights,
+    sway: wind::SwayWeights,
 }
 
 impl From<&NosMaterial> for NosMaterialKey {
@@ -518,6 +533,7 @@ impl From<&NosMaterial> for NosMaterialKey {
             per_pixel: material.per_pixel,
             normal_map: material.normal_map.is_some(),
             layers: texture_layers::LayerWeights::of(material),
+            sway: wind::SwayWeights::of(material),
         }
     }
 }
@@ -543,6 +559,8 @@ impl Default for NosMaterial {
             layers: None,
             layer_textures: None,
             layer_mask: None,
+            sway: None,
+            wind: wind::WIND_BUFFER,
         }
     }
 }
@@ -565,7 +583,7 @@ impl Material for NosMaterial {
     /// holes; solid ones are drawn without it. Also for what ambient occlusion
     /// looks at: then every solid surface runs it, for its normals.
     fn prepass_fragment_shader() -> ShaderRef {
-        CUTOUT_SHADOW_SHADER_PATH.into()
+        CUTOUT_SHADOW_SHADER.into()
     }
 
     /// Per-pixel lighting is its own shader (`PER_PIXEL`): only the Lighting
@@ -574,7 +592,8 @@ impl Material for NosMaterial {
     /// ([`picture`]) has the colour levels done after tone mapping instead
     /// (`HIGH_RANGE`); cameras of both kinds can show the same material. Texture
     /// layers are read only by the shader of surfaces that have some
-    /// (`NOS_LAYERS`).
+    /// (`NOS_LAYERS`), and the wind only by that of what sways (`NOS_SWAY`), also
+    /// where Bevy draws its depth: there with our vertex shader instead of its own.
     fn specialize(
         _pipeline: &MaterialPipeline<Self>,
         descriptor: &mut RenderPipelineDescriptor,
@@ -582,8 +601,18 @@ impl Material for NosMaterial {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let high_range = key.mesh_key.contains(MeshPipelineKey::HDR);
-        let layers = key.bind_group_data.layers.specialize(descriptor, layout)?;
-        for def in shader_defs(key.bind_group_data, high_range).iter().chain(layers).copied() {
+        let NosMaterialKey { layers, sway, .. } = key.bind_group_data;
+        let wanted = layers == texture_layers::LayerWeights::Painted || sway == wind::SwayWeights::Painted;
+        let painted = wanted && texture_layers::read_painted(descriptor, layout)?;
+        // Nothing painted: it stays still.
+        let sway = if sway == wind::SwayWeights::Painted && !painted { wind::SwayWeights::None } else { sway };
+        let is_depth = descriptor.vertex.shader_defs.contains(&"PREPASS_PIPELINE".into());
+        if is_depth && sway != wind::SwayWeights::None {
+            descriptor.vertex.shader = CUTOUT_SHADOW_SHADER;
+        }
+        let given: &[&str] = if painted { &["NOS_PAINTED"] } else { &[] };
+        let defs = shader_defs(key.bind_group_data, high_range);
+        for def in defs.iter().chain(layers.defs(painted)).chain(sway.defs()).chain(given).copied() {
             descriptor.vertex.shader_defs.push(def.into());
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push(def.into());
@@ -661,6 +690,7 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
     if mat.unlit && frame.bright_light {
         base_color = (base_color.truncate() * mat.glow_brightness.max(0.0).min(MOST_GLOW_BRIGHTNESS)).extend(base_color.w);
     }
+    let sway = mat.sway.map_or_else(default, |sway| sway.packed());
     NosMaterialUniform {
         base_color,
         surface: Vec4::new(mat.roughness.clamp(0.0, 1.0), mat.metallic.clamp(0.0, 1.0), lighting::BOUNCED_LIGHT, 0.0),
@@ -682,6 +712,8 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
         color_levels: frame.color_levels,
         dither: frame.dither,
         layer_tiling: mat.layers.as_ref().map_or_else(default, |layers| layers.packed()),
+        sway: sway[0],
+        sway_held: sway[1],
     }
 }
 
@@ -1183,7 +1215,7 @@ mod tests {
         let cutout = block(include_str!("nos_cutout_shadow.wgsl"));
         assert_eq!(main, cutout, "nos_cutout_shadow.wgsl's NosMaterial must match nos_vertex_lit.wgsl's");
         assert!(include_str!("nos_cutout_shadow.wgsl").contains(&format!("FLAG_ALPHA_MASK: u32 = {FLAG_ALPHA_MASK}u")));
-        assert!(matches!(NosMaterial::prepass_fragment_shader(), ShaderRef::Path(_)), "Bevy's own would read a standard material");
+        assert!(matches!(NosMaterial::prepass_fragment_shader(), ShaderRef::Handle(_)), "Bevy's own would read a standard material");
 
         // And leaves out the same pixels of what fades out with distance.
         let pattern = |source: &str| {
@@ -1203,7 +1235,7 @@ mod tests {
     /// itself (`from`) is only found when drawn too, some only per pixel.
     #[test]
     fn shaders_use_no_name_they_cannot() {
-        for source in [include_str!("nos_vertex_lit.wgsl"), include_str!("nos_cutout_shadow.wgsl")] {
+        for source in [include_str!("nos_vertex_lit.wgsl"), include_str!("nos_cutout_shadow.wgsl"), include_str!("wind.wgsl")] {
             let mut names = Vec::new();
             for block in source.split("#import").skip(1) {
                 // To the line's end, or to the `}` closing its first `{`.

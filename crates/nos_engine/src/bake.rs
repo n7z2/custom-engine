@@ -41,6 +41,7 @@ use crate::render::{
     linear_rgb,
     texture_layers::{self, OwnMesh},
     time_of_day::EnvironmentNow,
+    wind::Sways,
     Lamp, LightMobility, NosMaterial, NosPointLight,
 };
 
@@ -472,7 +473,7 @@ pub(crate) fn bake_vertex_lighting(
     switched_off: Query<(), With<CastsNoShadow>>,
     parents: Query<&ChildOf>,
     baked_before: Query<(), With<LightBaked>>,
-    (copies, stays): (Query<(Entity, &ModelCopy, &Mesh3d, &GlobalTransform, &Aabb)>, Query<(), With<StaticGeometry>>),
+    (copies, stays): (Query<(Entity, &ModelCopy, &Mesh3d, &GlobalTransform, &Aabb, Option<&Sways>)>, Query<(), With<StaticGeometry>>),
     mut waiting: Local<bool>,
 ) {
     if !requests.is_empty() {
@@ -491,9 +492,9 @@ pub(crate) fn bake_vertex_lighting(
     // copies that do are in its way too ([`crate::copies`]).
     let mut shading: Vec<_> = copies
         .iter()
-        .filter(|(_, copy, _, at, bounds)| stays.contains(copy.object) && casts_baked_shadow(bounds, at))
+        .filter(|(_, copy, _, at, bounds, sways)| stays.contains(copy.object) && casts_baked_shadow(Sways::at_rest(*sways, bounds), at))
         .filter(|(entity, ..)| casts_shadow(*entity, &switched_off, &parents))
-        .filter_map(|(_, copy, mesh, at, _)| Some((copy.copy(), meshes.get(&mesh.0)?, at.affine())))
+        .filter_map(|(_, copy, mesh, at, ..)| Some((copy.copy(), meshes.get(&mesh.0)?, at.affine())))
         .collect();
     shading.sort_by_key(|(copy, ..)| *copy);
     let objects = statics.iter().filter_map(|(entity, mesh, transform, _)| {

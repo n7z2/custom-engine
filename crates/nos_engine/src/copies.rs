@@ -52,6 +52,7 @@ use crate::{
         lighting::{self, CastsNoShadow},
         texture_layers::{OwnMesh, SECOND_COLORS},
         time_of_day::EnvironmentNow,
+        wind::{self, Sway, Sways},
         Lamp, LightMobility, NosCamera, NosMaterial, NosPointLight,
     },
     shadows::Effect,
@@ -79,6 +80,7 @@ impl Plugin for CopiesPlugin {
                 light_copies
                     .after(TransformSystem::TransformPropagate)
                     .after(draw_mode::tag_collision)
+                    .before(wind::hold_swaying)
                     .run_if(resource_exists::<StaticOccluders>)
                     .run_if(lighting::per_vertex)
                     .run_if(draw_mode::not_drawing_collision),
@@ -115,6 +117,9 @@ pub struct CopySettings {
     /// ([`CopyKind::is_solid_unless_set`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solid: Option<bool>,
+    /// How they sway in the wind; `None` as their object does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sway: Option<Sway>,
 }
 
 fn is_on(switch: &bool) -> bool {
@@ -123,7 +128,7 @@ fn is_on(switch: &bool) -> bool {
 
 impl Default for CopySettings {
     fn default() -> Self {
-        Self { mesh: String::new(), together: true, hide: None, casts_shadow: true, solid: None }
+        Self { mesh: String::new(), together: true, hide: None, casts_shadow: true, solid: None, sway: None }
     }
 }
 
@@ -532,16 +537,16 @@ fn light_copies(
     // New ones, and those View Mode > Collision took the tag of.
     without: Query<&ModelCopy, Or<(Without<CopyLight>, Without<MeshTag>)>>,
     stays: Query<(), With<StaticGeometry>>,
-    mut copies: Query<(Entity, &ModelCopy, &Aabb, &mut GlobalTransform, Option<&MeshTag>, Option<&CopyLight>), With<Mesh3d>>,
+    mut copies: Query<(Entity, &ModelCopy, &Aabb, Option<&Sways>, &mut GlobalTransform, Option<&MeshTag>, Option<&CopyLight>), With<Mesh3d>>,
 ) {
     let baked = occluders.is_changed();
     if !baked && !without.iter().any(|copy| stays.contains(copy.object)) {
         return;
     }
     let mut boxes: HashMap<Entity, (Vec3, Vec3)> = HashMap::new();
-    for (_, copy, bounds, at, _, light) in &copies {
+    for (_, copy, bounds, sways, at, _, light) in &copies {
         if (baked || light.is_none()) && stays.contains(copy.object) {
-            let (low, high) = world_box(bounds, &at);
+            let (low, high) = world_box(Sways::at_rest(sways, bounds), &at);
             let whole = boxes.entry(copy.copy).or_insert((low, high));
             *whole = (whole.0.min(low), whole.1.max(high));
         }
@@ -567,7 +572,7 @@ fn light_copies(
     if !lit.is_empty() {
         info!("Baked the light of {} copies in {:.1} ms", lit.len(), start.elapsed().as_secs_f32() * 1000.0);
     }
-    for (entity, copy, _, mut at, tag, light) in &mut copies {
+    for (entity, copy, _, _, mut at, tag, light) in &mut copies {
         if !stays.contains(copy.object) {
             continue;
         }
@@ -988,5 +993,55 @@ mod tests {
         apply_object(app.world_mut(), copied, &edited);
         app.update();
         assert_eq!(ranges(&mut app), []);
+    }
+
+    /// Copies can sway by themselves: their materials stay shared, both of a copy
+    /// bend as one, and their baked light stays as it was.
+    #[test]
+    fn copies_sway_by_their_own_setting_and_keep_their_light() {
+        let mut app = app();
+        app.add_systems(PostUpdate, wind::hold_swaying.after(TransformSystem::TransformPropagate).after(bevy::render::view::VisibilitySystems::CalculateBounds));
+        let places: Vec<Vec3> = (0..60).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
+        let ours = [0, 1].map(|_| MeshMaterial3d(app.world_mut().resource_mut::<Assets<NosMaterial>>().add(NosMaterial::default())));
+        let data = LevelObjectData::new("Meadow", Transform::IDENTITY, ObjectKind::Model { path: "none.glb".into(), animated: false, autoplay: None }).with_static();
+        let object = model_with(&mut app, data, Vec3::new(1.0, 4.0, 1.0), &places, &ours);
+        let bake = |app: &mut App| {
+            app.world_mut().resource_mut::<BakeCountdown>().0 = Some(1);
+            (0..5).for_each(|_| app.update());
+            let mut parts = app.world_mut().query::<(&ModelCopy, &MeshTag)>();
+            let mut tags: Vec<(Entity, u32)> = parts.iter(app.world()).map(|(copy, tag)| (copy.copy, tag.0)).collect();
+            tags.sort();
+            tags
+        };
+        let light = bake(&mut app);
+        assert_eq!(light.len(), 120);
+
+        let mut meadow = object_data(app.world().entity(object)).unwrap();
+        let sway = Some(Sway { distance: 0.3, ..default() });
+        meadow.copies = vec![CopySettings { mesh: "Grass".into(), sway, ..default() }];
+        let written = ron::to_string(&meadow).unwrap();
+        assert_eq!(ron::from_str::<LevelObjectData>(&written).unwrap(), meadow);
+        assert!(apply_object(app.world_mut(), object, &meadow));
+        assert!(bake(&mut app) == light, "lit as at rest");
+        let mut parts = app.world_mut().query::<(Option<&ModelCopy>, &MeshMaterial3d<NosMaterial>, Has<Sways>, &Aabb)>();
+        let mut materials = HashSet::new();
+        for (copy, material, sways, bounds) in parts.iter(app.world()) {
+            let surface = app.world().resource::<Assets<NosMaterial>>().get(&material.0).unwrap().sway;
+            assert_eq!((sways, surface.is_some()), (copy.is_some(), copy.is_some()), "only the copies it's set for");
+            if let Some(surface) = surface {
+                assert!(surface.copies && (surface.height - 2.0).abs() < 1e-4 && bounds.half_extents.x > 0.75, "{surface:?}");
+                materials.insert(material.0.id());
+            }
+        }
+        assert_eq!(materials.len(), 2, "one for each of theirs");
+
+        // Off again.
+        meadow.copies.clear();
+        assert!(apply_object(app.world_mut(), object, &meadow));
+        (0..3).for_each(|_| app.update());
+        let mut parts = app.world_mut().query::<(&ModelCopy, &MeshMaterial3d<NosMaterial>, Has<Sways>, &Aabb)>();
+        for (_, material, sways, bounds) in parts.iter(app.world()) {
+            assert!(ours.contains(material) && !sways && bounds.half_extents.x == 0.5, "as it was");
+        }
     }
 }

@@ -214,7 +214,7 @@ pub mod prelude {
     pub use crate::widget::{Align, Anchor, PlacedWidget, WidgetType};
     pub use crate::bake::{BakeLightingRequest, BakeReport, BakeSettings, StaticGeometry};
     pub use crate::demo::{demo_level, spawn_demo_level, DemoPlugin};
-    pub use crate::look::{Look, TextureLayer, TextureLayers};
+    pub use crate::look::{Look, SwayProblem, TextureLayer, TextureLayers};
     pub use crate::prefab::{Prefab, PREFAB_EXTENSION};
     pub use crate::level::{
         Folder, HiddenInEditor, HiddenInGame, LevelFolders, ListOrder, Locked, NoCollision,
@@ -235,6 +235,7 @@ pub mod prelude {
     pub use crate::render::post_process_volume::PostProcessVolume;
     pub use crate::render::screen_effect::{ScreenEffect, ScreenEffects};
     pub use crate::render::sky::{Clouds, Sky};
+    pub use crate::render::wind::{Sway, Wind};
     pub use crate::shadows::{BlobShadow, BlobShadowDecal, Effect};
     pub use crate::settings::WindowMode;
     pub use crate::sound::{

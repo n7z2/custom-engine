@@ -5,6 +5,53 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 120, things sway in the wind (item 30 part 3a)
+
+**Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts": what was
+decided and why). Part 3 was too big for one session: 3a is the wind, whole; 3b is
+leaves and grass lit and drawn right.
+- Properties > Wind for any shape or model: Sways (metres at the top), Swings (a
+  second), As painted. Copies of a mesh can have their own (Properties > Copies of ... >
+  Sway of their own), so scattered grass sways and the ground in its model doesn't
+- Level Settings > Wind: Wind strength and Wind direction. The viewport's Show > Wind
+  holds everything still
+- Game code: `sky.set_wind_strength`, `wind_strength`, `set_wind_direction`,
+  `wind_direction` (Rust, C, C++), `ShowFlag::Wind`; C API 44. Put back when play stops
+- Shadows and the depth for ambient occlusion move with the picture; baked light,
+  collision, clicking and the selection box are of things at rest
+- `test_level/tools/make_wind_test.py` makes WindTest (gitignored): 2400 clumps of
+  grass, a tree, a painted bush. The Apartment isn't touched
+- Built and tested with the Windows `cargo.exe` (from WSL), on 62163b2 with these changes:
+  `cargo.exe build` finished, `cargo.exe test --workspace --lib --bins --tests` all
+  passed (editor 283, engine 338, drawn wind tests 5, the test level's classes 73)
+
+**Measured** (dev build, hidden 1920x1080 window, no vsync, sway on and off swapped 20
+times within a run, median of each): ScatterTest with all 6231 copies swaying costs no
+more than the noise. Per vertex 3.5 ms with and 3.6 without, again 4.3 and 4.2; per
+pixel 7.2 and 7.2. Rounds differ by about 1 ms, so a cost under about 0.3 ms wouldn't show.
+
+**Checked by eye** (hidden runs, `screenshots/s120/`)
+- WindTest in both methods, in fog at half Render Scale with a TV showing it, Lit
+  Wireframe, Collision, and in the game; Properties, Level Settings, the Show menu. Two
+  runs of one picture are the same to the pixel, one 40 frames later isn't
+- Sixteen pictures of existing levels (a still Apartment from before 62163b2, without its
+  sky; MapsTest, SunTest, CutoutTest, LayersTest) against a separate build of 62163b2's
+  engine: fifteen the same to the pixel. The living room per vertex differs in the
+  floor in 2 of 5 runs: the old flaw ("Known" in World building), its floor without the
+  texture's smaller copies in all 5 runs of the old build and 3 of 5 of the new
+- The drawn tests fail when the shadow shader is made to forget the wind
+  (the shadow stays, the post moves 10 pixels)
+
+**Unverified**
+- Dragging the numbers with the mouse, undo, walking through it while playing
+- Whether the movement looks natural: only single pictures were seen, no film
+- A sway on an animated (skinned) model: in the shaders, not tested or seen
+- Other graphics cards; a release build's frame times
+
+**Next**: item 30 part 3b, cut-out leaves and grass lit and drawn right.
+
+---
+
 ## 2026-12-17: The Apartment's moon and neon sign light the room themselves (asked by the user)
 
 **Done**

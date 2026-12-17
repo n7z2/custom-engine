@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 43
+#define NOS_API_VERSION 44
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -611,13 +611,27 @@ struct NosApi {
        Unreal: SetVolumetricScatteringIntensity on the directional light. */
     void (*sky_set_sun_fog_glow)(void*, float share);
     float (*sky_sun_fog_glow)(void*);
+    /* How hard the wind blows, 0 (still air) to 10, until play stops (Level
+       Settings > Wind strength): 1 is an ordinary wind, 3 a storm. What's set to
+       sway leans and swings as much more. Unreal: SetStrength on a wind
+       directional source. */
+    void (*sky_set_wind_strength)(void*, float strength);
+    float (*sky_wind_strength)(void*);
+    /* Where it blows to, in the world, until play stops; only its way along the
+       ground counts. False, and nothing changes, if it has none (zero, straight
+       up) or isn't numbers. Unreal: SetActorRotation of the wind directional
+       source. */
+    bool (*sky_set_wind_direction)(void*, NosVec3 towards);
+    /* A unit vector along the ground. */
+    NosVec3 (*sky_wind_direction)(void*);
 
     /* How surfaces are drawn (0 lit, 1 unlit, 2 wireframe, 3 lit wireframe,
        4 lighting only, 5 light complexity, 6 collision, 7 vertex colours,
        8 baked lighting), until play stops; an unknown one is left alone. */
     void (*screen_set_draw_mode)(void*, uint32_t mode);
     uint32_t (*screen_draw_mode)(void*);
-    /* Whether 0 fog, 1 the sky or 2 particles are drawn, until play stops. */
+    /* Whether 0 fog, 1 the sky or 2 particles are drawn and 3 things sway in
+       the wind, until play stops. */
     void (*screen_set_show_flag)(void*, uint32_t flag, bool on);
     bool (*screen_show_flag)(void*, uint32_t flag);
     /* A shader file in the game's assets run over a camera's picture (the

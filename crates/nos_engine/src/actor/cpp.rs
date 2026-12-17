@@ -39,7 +39,7 @@ use crate::{
 };
 
 /// Raised when [`NosApi`] changes; `engine.h` has the same number.
-pub const NOS_API_VERSION: u32 = 43;
+pub const NOS_API_VERSION: u32 = 44;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -841,10 +841,16 @@ pub struct NosApi {
     pub sky_sun_shadows: extern "C" fn(Ctx) -> bool,
     pub sky_set_sun_fog_glow: extern "C" fn(Ctx, f32),
     pub sky_sun_fog_glow: extern "C" fn(Ctx) -> f32,
+    /// 0 to 10.
+    pub sky_set_wind_strength: extern "C" fn(Ctx, f32),
+    pub sky_wind_strength: extern "C" fn(Ctx) -> f32,
+    /// False if it points nowhere along the ground.
+    pub sky_set_wind_direction: extern "C" fn(Ctx, NosVec3) -> bool,
+    pub sky_wind_direction: extern "C" fn(Ctx) -> NosVec3,
     /// [`DrawMode::index`]; one it doesn't know is left alone.
     pub screen_set_draw_mode: extern "C" fn(Ctx, u32),
     pub screen_draw_mode: extern "C" fn(Ctx) -> u32,
-    /// [`ShowFlag`] as a number: 0 fog, 1 sky, 2 particles.
+    /// [`ShowFlag`] as a number: 0 fog, 1 sky, 2 particles, 3 wind.
     pub screen_set_show_flag: extern "C" fn(Ctx, u32, bool),
     pub screen_show_flag: extern "C" fn(Ctx, u32) -> bool,
     /// Camera, shader, weight.
@@ -1559,6 +1565,18 @@ extern "C" fn api_sky_set_sun_fog_glow(ctx: Ctx, share: f32) {
 extern "C" fn api_sky_sun_fog_glow(ctx: Ctx) -> f32 {
     with(ctx, |ctx| ctx.sky().sun_fog_glow())
 }
+extern "C" fn api_sky_set_wind_strength(ctx: Ctx, strength: f32) {
+    with(ctx, |ctx| ctx.sky().set_wind_strength(strength))
+}
+extern "C" fn api_sky_wind_strength(ctx: Ctx) -> f32 {
+    with(ctx, |ctx| ctx.sky().wind_strength())
+}
+extern "C" fn api_sky_set_wind_direction(ctx: Ctx, towards: NosVec3) -> bool {
+    with(ctx, |ctx| ctx.sky().set_wind_direction(towards.into()))
+}
+extern "C" fn api_sky_wind_direction(ctx: Ctx) -> NosVec3 {
+    with(ctx, |ctx| ctx.sky().wind_direction().into())
+}
 
 // screen
 extern "C" fn api_screen_set_draw_mode(ctx: Ctx, mode: u32) {
@@ -1948,6 +1966,10 @@ static API: NosApi = NosApi {
     sky_sun_shadows: api_sky_sun_shadows,
     sky_set_sun_fog_glow: api_sky_set_sun_fog_glow,
     sky_sun_fog_glow: api_sky_sun_fog_glow,
+    sky_set_wind_strength: api_sky_set_wind_strength,
+    sky_wind_strength: api_sky_wind_strength,
+    sky_set_wind_direction: api_sky_set_wind_direction,
+    sky_wind_direction: api_sky_wind_direction,
     screen_set_draw_mode: api_screen_set_draw_mode,
     screen_draw_mode: api_screen_draw_mode,
     screen_set_show_flag: api_screen_set_show_flag,
@@ -3046,6 +3068,8 @@ mod tests {
         (API.screen_set_show_flag)(ctx, 0, false);
         (API.screen_set_show_flag)(ctx, 7, false);
         assert!(!(API.screen_show_flag)(ctx, 0) && (API.screen_show_flag)(ctx, 1) && !(API.screen_show_flag)(ctx, 7));
+        (API.screen_set_show_flag)(ctx, 3, false);
+        assert!(!(API.screen_show_flag)(ctx, 3), "the wind");
         assert_eq!(*app.world().resource::<DrawMode>(), DrawMode::LightingOnly);
         assert!(!app.world().resource::<crate::render::draw_mode::ShowFlags>().fog);
     }
@@ -3143,7 +3167,7 @@ mod tests {
     }
 
     #[test]
-    fn the_skys_time_and_the_suns_shadows_from_cpp() {
+    fn the_skys_time_the_suns_shadows_and_the_wind_from_cpp() {
         let mut app = test_app(60.0);
         let sky = LevelObjectData::new("Sky", Transform::IDENTITY, ObjectKind::Sky(default()));
         let thing = LevelObjectData::new("Thing", Transform::IDENTITY, ObjectKind::Empty);
@@ -3162,6 +3186,11 @@ mod tests {
         assert!(!(API.sky_sun_shadows)(ctx));
         (API.sky_set_sun_fog_glow)(ctx, 5.0);
         assert_eq!((API.sky_sun_fog_glow)(ctx), 5.0);
+        assert_eq!((API.sky_wind_strength)(ctx), 1.0);
+        (API.sky_set_wind_strength)(ctx, 2.5);
+        assert_eq!((API.sky_wind_strength)(ctx), 2.5);
+        assert!((API.sky_set_wind_direction)(ctx, Vec3::NEG_Z.into()) && !(API.sky_set_wind_direction)(ctx, Vec3::ZERO.into()));
+        assert!(Vec3::from((API.sky_wind_direction)(ctx)).abs_diff_eq(Vec3::NEG_Z, 1e-6));
     }
 
     #[test]
