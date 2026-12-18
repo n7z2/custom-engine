@@ -2,15 +2,21 @@
 // functions the Apartment's Flashlight doesn't read back itself, from C++. As it
 // begins it gives its own object a spot light, sets it and tags itself with
 // what read back right: "Added", "Settings", "Hidden", "OneLight"; and with
-// "NotALight" if the setters refuse an object that isn't one (`other`, by name).
+// "NotALight" if the setters refuse an object that isn't one (`other`, by name);
+// "Warmth" if its Warmth and Colour from warmth read back; "Tube" if a placed
+// point light (`lamp`, by name) takes a tube length and the spot refuses one.
 #include <nos/actor.hpp>
 
 class LightProbe : public nos::Actor {
 public:
     static constexpr bool ticks = false;
     std::string other;
+    std::string lamp;
 
-    static void fields(nos::Fields<LightProbe>& f) { f.add("other", &LightProbe::other); }
+    static void fields(nos::Fields<LightProbe>& f) {
+        f.add("other", &LightProbe::other);
+        f.add("lamp", &LightProbe::lamp);
+    }
 
     void on_begin() override {
         if (light.add_spot_light(self) && light.is_visible(self) && light.intensity(self) == 1.8f) {
@@ -29,6 +35,16 @@ public:
         if (!light.is_visible(self)) tags.add(self, "Hidden");
         nos::Entity thing = world.find(other.c_str());
         if (thing && !light.set_intensity(thing, 1.0f) && light.colour(thing).a == 0.0f) tags.add(self, "NotALight");
+        if (light.warmth(self) == 6500.0f && !light.colour_from_warmth(self) && light.set_warmth(self, 2700.0f) &&
+            light.set_colour_from_warmth(self, true) && light.warmth(self) == 2700.0f && light.colour_from_warmth(self) &&
+            !light.set_warmth(thing, 2700.0f) && light.warmth(thing) == 0.0f) {
+            tags.add(self, "Warmth");
+        }
+        nos::Entity bulb = world.find(lamp.c_str());
+        if (bulb && light.set_tube_length(bulb, 1.25f) && light.tube_length(bulb) == 1.25f &&
+            !light.set_tube_length(self, 1.0f) && light.tube_length(self) == 0.0f) {
+            tags.add(self, "Tube");
+        }
     }
 };
 

@@ -409,6 +409,16 @@ pub fn shows_window(args: &[String]) -> bool {
     args.iter().any(|a| a == "--show-window")
 }
 
+/// Whether a run that takes a picture has each render pipeline compiled in the
+/// frame that first needs it: what needs one isn't drawn until it's there, so
+/// the walls would be missing from a picture taken as their light is baked
+/// (lit, they need other pipelines). Not with `--frame-times`: that measures
+/// the frames as a player gets them, pipelines compiled in the background.
+pub(crate) fn draws_all_at_once(args: &[String]) -> bool {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    (has("--screenshot") || has("--ui-screenshot")) && !has("--frame-times")
+}
+
 /// What an unattended run's window is given: never full screen, which would
 /// take the focus (and change the monitor's mode), but as big.
 fn without_full_screen(settings: &ScreenSettings, monitor: Option<&Monitor>) -> ScreenSettings {
@@ -730,6 +740,14 @@ mod tests {
         assert!(unattended(&["game", "--unattended"]));
         let shown = |list: &[&str]| shows_window(&list.iter().map(|a| a.to_string()).collect::<Vec<_>>());
         assert!(shown(&["editor", "--unattended", "--show-window"]) && !shown(&["editor", "--unattended"]));
+    }
+
+    #[test]
+    fn a_picture_has_everything_drawn_unless_frames_are_timed() {
+        let all = |list: &[&str]| draws_all_at_once(&list.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert!(all(&["game", "--screenshot", "out.png"]) && all(&["editor", "--ui-screenshot", "out.png"]));
+        assert!(!all(&["editor", "--ui-screenshot", "out.png", "--frame-times", "t.csv"]), "timed as a player gets them");
+        assert!(!all(&["game"]) && !all(&["game", "--unattended"]), "a player's game doesn't stop for them");
     }
 
     #[test]

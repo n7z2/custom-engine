@@ -35,7 +35,7 @@ use crate::{
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
     project::ProjectSettings,
-    render::{lighting::{CastsNoShadow, LightingMethod}, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_fog_glow},
+    render::{lighting::{CastsNoShadow, LightingMethod}, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_fog_glow, clamp_warmth, WHITE_WARMTH},
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
     video::{VideoScreen, VideoSource},
@@ -514,6 +514,13 @@ pub enum ObjectKind {
         /// ([`NosPointLight::fades_evenly`]); not written when off.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         fades_evenly: bool,
+        /// Its Warmth in kelvin ([`NosPointLight::warmth`]); not written at white's.
+        #[serde(default = "white_warmth", skip_serializing_if = "is_white_warmth")]
+        warmth: f32,
+        /// Shines its colour times its Warmth's ([`NosPointLight::colour_from_warmth`]);
+        /// not written when off.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        colour_from_warmth: bool,
     },
     /// Shines along the object's forward direction (-Z).
     SpotLight {
@@ -532,6 +539,13 @@ pub enum ObjectKind {
         /// ([`NosPointLight::fades_evenly`]); not written when off.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         fades_evenly: bool,
+        /// Its Warmth in kelvin ([`NosPointLight::warmth`]); not written at white's.
+        #[serde(default = "white_warmth", skip_serializing_if = "is_white_warmth")]
+        warmth: f32,
+        /// Shines its colour times its Warmth's ([`NosPointLight::colour_from_warmth`]);
+        /// not written when off.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        colour_from_warmth: bool,
     },
     /// A TV; `video` is a path relative to `assets/` or `None` for the test pattern.
     /// With `camera`, it shows what the Camera object of that name sees instead.
@@ -608,6 +622,14 @@ fn default_one() -> f32 {
 
 pub(crate) fn is_one(value: &f32) -> bool {
     *value == 1.0
+}
+
+fn white_warmth() -> f32 {
+    WHITE_WARMTH
+}
+
+fn is_white_warmth(kelvin: &f32) -> bool {
+    *kelvin == WHITE_WARMTH
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1214,24 +1236,24 @@ pub fn replace_level(world: &mut World, level: &Level) {
 
 fn light_from_kind(kind: &ObjectKind) -> Option<NosPointLight> {
     match *kind {
-        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly } => {
-            let color = from_srgb3(color);
-            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow: clamp_fog_glow(fog_glow), fades_evenly })
+        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth } => {
+            let (color, fog_glow, warmth) = (from_srgb3(color), clamp_fog_glow(fog_glow), clamp_warmth(warmth));
+            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth })
         }
-        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly } => {
-            let (color, angle) = (from_srgb3(color), Some(angle));
-            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow: clamp_fog_glow(fog_glow), fades_evenly })
+        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth } => {
+            let (color, angle, fog_glow, warmth) = (from_srgb3(color), Some(angle), clamp_fog_glow(fog_glow), clamp_warmth(warmth));
+            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth })
         }
         _ => None,
     }
 }
 
 fn light_to_kind(light: &NosPointLight, intensity: f32) -> ObjectKind {
-    let NosPointLight { range, mode, length, shadows, fog_glow, fades_evenly, .. } = *light;
+    let NosPointLight { range, mode, length, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth, .. } = *light;
     let color = srgb3(light.color);
     match light.angle {
-        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly },
-        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly },
+        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth },
+        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth },
     }
 }
 
@@ -1669,13 +1691,17 @@ mod tests {
         let old = "PointLight(color: (1.0, 1.0, 1.0), intensity: 1.0, range: 5.0, mode: Baked)";
         let mut kind: ObjectKind = ron::from_str(old).unwrap();
         let written = ron::to_string(&kind).unwrap();
-        assert!(!written.contains("fog_glow") && !written.contains("fades_evenly"), "written only when set: {written}");
-        let ObjectKind::PointLight { length, shadows, fog_glow, fades_evenly, .. } = &mut kind else {
+        for unset in ["fog_glow", "fades_evenly", "warmth", "colour_from_warmth"] {
+            assert!(!written.contains(unset), "written only when set: {written}");
+        }
+        let ObjectKind::PointLight { length, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth, .. } = &mut kind else {
             panic!("{kind:?}");
         };
         assert_eq!((*length, *shadows, *fog_glow, *fades_evenly), (0.0, true, 1.0, false));
-        (*length, *shadows, *fog_glow, *fades_evenly) = (2.0, false, 0.5, true);
-        assert!(ron::to_string(&kind).unwrap().contains("fog_glow:0.5"));
+        assert_eq!((*warmth, *colour_from_warmth), (WHITE_WARMTH, false), "white, and its own colour");
+        (*length, *shadows, *fog_glow, *fades_evenly, *warmth, *colour_from_warmth) = (2.0, false, 0.5, true, 2700.0, true);
+        let written = ron::to_string(&kind).unwrap();
+        assert!(written.contains("fog_glow:0.5") && written.contains("warmth:2700.0") && written.contains("colour_from_warmth:true"), "{written}");
 
         let spot = "SpotLight(color: (0.0, 0.0, 1.0), intensity: 2.0, range: 5.0, angle: 30.0, mode: Dynamic)";
         for kind in [kind, ron::from_str(spot).unwrap()] {

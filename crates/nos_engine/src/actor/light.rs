@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use super::{group::LightGroup, StopSet};
 use crate::{
     demo::DemoFlicker,
-    render::{clamp_fog_glow, LightHidden, NosPointLight, NosSpotLight},
+    render::{clamp_fog_glow, clamp_warmth, LightHidden, NosPointLight, NosSpotLight, MOST_TUBE_LENGTH},
     EngineMode,
 };
 
@@ -263,6 +263,78 @@ impl LightGroup<'_, '_> {
         })
         .unwrap_or(false)
     }
+
+    /// Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue; NaN as 6500,
+    /// white), until play stops: a candle about 1900, an old bulb 2700, a tube
+    /// 4000, moonlight about 8000. Its light takes that colour (times its own)
+    /// once `set_colour_from_warmth` is on. A baked light's light stays in the
+    /// walls as baked. False if `of` isn't a light. Unreal:
+    /// `ULightComponent::SetTemperature`.
+    pub fn set_warmth(self, of: Entity, kelvin: f32) -> bool {
+        let kelvin = clamp_warmth(kelvin);
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.warmth = kelvin,
+            AnyLight::Spot(mut l) => l.warmth = kelvin,
+        })
+        .is_some()
+    }
+
+    /// 6500 (white) unless set; 0 if it isn't a light. Unreal:
+    /// `ULightComponent::Temperature`.
+    pub fn warmth(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.warmth,
+            AnyLight::Spot(l) => l.warmth,
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// Whether it shines its colour times its Warmth's colour (`true`) or its
+    /// colour alone, until play stops; both lighting methods. False if `of`
+    /// isn't a light. Unreal: `ULightComponent::SetUseTemperature`.
+    pub fn set_colour_from_warmth(self, of: Entity, on: bool) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.colour_from_warmth = on,
+            AnyLight::Spot(mut l) => l.colour_from_warmth = on,
+        })
+        .is_some()
+    }
+
+    /// False if it isn't a light, or shines its colour alone. Unreal:
+    /// `ULightComponent::bUseTemperature`.
+    pub fn colour_from_warmth(self, of: Entity) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.colour_from_warmth,
+            AnyLight::Spot(l) => l.colour_from_warmth,
+        })
+        .unwrap_or(false)
+    }
+
+    /// A point light's tube: metres along its object's X axis (0 is a bulb, at
+    /// most [`MOST_TUBE_LENGTH`], NaN as 0), for light bars and neon tubes,
+    /// until play stops. False if `of` isn't a point light (a spot light has
+    /// none). Unreal: `UPointLightComponent::SetSourceLength`.
+    pub fn set_tube_length(self, of: Entity, metres: f32) -> bool {
+        let metres = if metres.is_nan() { 0.0 } else { metres.clamp(0.0, MOST_TUBE_LENGTH) };
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) if l.angle.is_none() => {
+                l.length = metres;
+                true
+            }
+            AnyLight::Point(_) | AnyLight::Spot(_) => false,
+        })
+        .unwrap_or(false)
+    }
+
+    /// 0 if it isn't a point light, or is a bulb. Unreal:
+    /// `UPointLightComponent::SourceLength`.
+    pub fn tube_length(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.length,
+            AnyLight::Spot(_) => 0.0,
+        })
+        .unwrap_or(0.0)
+    }
 }
 
 #[cfg(test)]
@@ -271,7 +343,7 @@ mod tests {
     use crate::{
         actor::ActorContext,
         level::{spawn_object, LevelObjectData, ObjectKind},
-        render::LightMobility,
+        render::{LightMobility, WHITE_WARMTH},
         testing::{run, stop, test_app},
     };
 
@@ -327,6 +399,18 @@ mod tests {
         assert!(!ctx.components().get::<NosSpotLight>(torch).unwrap().shadows);
         assert!(!ctx.light().fades_evenly(torch), "as a real lamp unless told");
         assert!(ctx.light().set_fades_evenly(torch, true) && ctx.light().fades_evenly(torch));
+        assert_eq!(ctx.light().warmth(torch), 6500.0, "white unless set");
+        assert!(!ctx.light().colour_from_warmth(torch), "its own colour unless told");
+        for (set, kept) in [(2700.0, 2700.0), (100.0, 1000.0), (f32::INFINITY, 15000.0), (f32::NAN, 6500.0)] {
+            assert!(ctx.light().set_warmth(torch, set));
+            assert_eq!(ctx.light().warmth(torch), kept, "{set}");
+        }
+        ctx.light().set_warmth(torch, 1900.0);
+        assert!(ctx.light().set_colour_from_warmth(torch, true) && ctx.light().colour_from_warmth(torch));
+        let spot = ctx.components().get::<NosSpotLight>(torch).unwrap();
+        let shining = spot.shining_colour().to_linear();
+        assert!(shining.red > shining.green && shining.blue < 0.01, "a candle's orange: {shining:?}");
+        assert!(!ctx.light().set_tube_length(torch, 1.0) && ctx.light().tube_length(torch) == 0.0, "a spot has no tube");
 
         stop(&mut app);
         assert!(spot_query(&mut app).is_empty(), "taken away on Stop");
@@ -336,8 +420,10 @@ mod tests {
     #[test]
     fn placed_lights_are_set_and_put_back_on_stop() {
         let mut app = test_app(60.0);
-        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 0.0, shadows: false, fog_glow: 3.0, fades_evenly: true };
-        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false };
+        let (warmth, colour_from_warmth) = (2700.0, true);
+        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 1.5, shadows: false, fog_glow: 3.0, fades_evenly: true, warmth, colour_from_warmth };
+        let (warmth, colour_from_warmth) = (WHITE_WARMTH, false);
+        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false, warmth, colour_from_warmth };
         let lamp = LevelObjectData { flicker: true, ..LevelObjectData::new("Lamp", Transform::IDENTITY, point) };
         let lamp = spawn_object(app.world_mut(), &lamp);
         let spot = spawn_object(app.world_mut(), &LevelObjectData::new("Spot", Transform::IDENTITY, spot));
@@ -366,11 +452,28 @@ mod tests {
         assert!(!ctx.light().set_fades_evenly(nothing, true) && !ctx.light().fades_evenly(nothing), "not a light");
         assert!(!ctx.light().set_fog_glow(nothing, 1.0) && ctx.light().fog_glow(nothing) == 0.0, "not a light");
         assert!(!ctx.light().set_cast_shadows(nothing, true) && !ctx.light().casts_shadows(nothing), "not a light");
+        assert_eq!(ctx.light().warmth(lamp), 2700.0, "as placed");
+        assert!(ctx.light().colour_from_warmth(lamp), "as placed");
+        assert!(ctx.light().set_warmth(spot, 8000.0) && ctx.light().set_colour_from_warmth(spot, true));
+        assert_eq!((ctx.light().warmth(spot), ctx.light().colour_from_warmth(spot)), (8000.0, true));
+        assert!(!ctx.light().set_warmth(nothing, 2000.0) && ctx.light().warmth(nothing) == 0.0, "not a light");
+        assert!(!ctx.light().set_colour_from_warmth(nothing, true) && !ctx.light().colour_from_warmth(nothing), "not a light");
+        assert_eq!(ctx.light().tube_length(lamp), 1.5, "as placed");
+        for (set, kept) in [(3.0, 3.0), (-1.0, 0.0), (f32::NAN, 0.0), (f32::INFINITY, MOST_TUBE_LENGTH)] {
+            assert!(ctx.light().set_tube_length(lamp, set));
+            assert_eq!(ctx.light().tube_length(lamp), kept, "{set}");
+        }
+        ctx.light().set_tube_length(lamp, 3.0);
+        assert!(!ctx.light().set_tube_length(spot, 1.0) && ctx.light().tube_length(spot) == 0.0, "a placed spot has no tube");
+        assert!(!ctx.light().set_tube_length(nothing, 1.0) && ctx.light().tube_length(nothing) == 0.0, "not a light");
 
         stop(&mut app);
         let light = app.world().get::<NosPointLight>(lamp).unwrap();
         assert_eq!((light.intensity, light.color), (1.0, Color::srgb(1.0, 1.0, 1.0)), "as placed again");
         assert!(!light.shadows, "its Shadows as placed");
+        assert_eq!((light.warmth, light.colour_from_warmth, light.length), (2700.0, true, 1.5), "its Warmth and tube as placed");
+        let spot_light = app.world().get::<NosPointLight>(spot).unwrap();
+        assert_eq!((spot_light.warmth, spot_light.colour_from_warmth), (WHITE_WARMTH, false));
         assert_eq!(app.world().get::<NosPointLight>(spot).unwrap().angle, Some(30.0));
         assert!(app.world().get::<LightHidden>(lamp).is_none());
     }

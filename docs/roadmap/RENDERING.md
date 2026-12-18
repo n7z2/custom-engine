@@ -604,9 +604,9 @@ useful ones taken in our own names (rule 15). Lights already have Brightness
 Length), Cone, Shadows, Mobility (Cast Static / Dynamic Shadows), Fog glow
 (Volumetric Scattering Intensity), Fades evenly (Use Inverse Squared Falloff off)
 and Flickers.
-- [ ] Warmth in kelvin, with "Colour from warmth" (Use Temperature, Temperature):
+- [x] Warmth in kelvin, with "Colour from warmth" (Use Temperature, Temperature):
       believable lamps at once (candle about 1900 K, old bulb 2700 K, tube 4000 K,
-      moonlight about 8000 K). Only works out a colour: free, both methods
+      moonlight about 8000 K). Only works out a colour: free, both methods (part 1)
 - [ ] Bulb size (Source Radius): softer shadow edges and wider shiny spots, per
       pixel. Soft edges cost GPU time: measured
 - [ ] Bounce (Indirect Lighting Intensity): how much of its light bounces, in the
@@ -622,9 +622,37 @@ and Flickers.
 - [ ] Light groups 1 to 3 (Lighting Channels): a light lights only objects in its
       groups, set on objects too. The most work of these: its cost measured first
 - [ ] Each in game code, Rust and C++, as the other light settings are; and
-      `set_tube_length` / `tube_length`, missing so far
+      `set_tube_length` / `tube_length`, missing so far (those and Warmth's:
+      part 1)
 - [ ] The Apartment: warmths on its lamps; the flashlight in its own group if the
       player's hands show
+
+### Roadmap item 33 in parts (planned 2026-12-18)
+Each part: its settings in Properties > Light, saved in the level (written only
+when not the default), in game code in Rust and C++ (`NOS_API_VERSION` up),
+tested, a DOCS_TODO line each; a light at the defaults looks exactly as before in
+both lighting methods (pictures and the bake's fingerprint compared).
+- [x] **Part 1: Warmth, and the tube's length from game code.** Colour from
+      warmth and Warmth (1000 to 15000 K, 6500 white, as bright as white),
+      both methods, any light (added spot lights too); `light.set_warmth`,
+      `set_colour_from_warmth`, `set_tube_length` and their getters. Done
+      (`render/warmth.rs`; the C++ in `tests/cpp/LightProbe.cpp`)
+- [ ] **Part 2: how it fades and shines.** Fade curve (with Fades evenly per
+      pixel, and per vertex, where every light fades evenly); Shine, its shiny
+      spots per pixel; Bounce, its share of the bake's bounce, and per pixel
+      where there's a bounce (look first at what Bevy gives; else with item
+      39's lightmaps)
+      Also, from part 1's review: a light's shape in the viewport drawn in the
+      colour it shines (`shining_colour`, `gizmo.rs`), and `set_tube_length`'s
+      comment saying a baked light stays as baked
+- [ ] **Part 3: its shadows per pixel.** Bulb size (soft edges, wider shiny
+      spots; the cost measured); Shadow offset and Shadow offset on slopes in an
+      Advanced fold (today's fixed values their defaults); Shadows in fog
+- [ ] **Part 4: Light groups 1 to 3.** Its cost measured first (both methods:
+      the dynamic lights per vertex, the bake, Bevy's lights); a light lights
+      only objects in its groups, set on lights and objects, in game code
+- [ ] **Part 5: the Apartment.** Warmths on its lamps; the flashlight in its own
+      group if the player's hands show; pictures both ways
 
 Left out on purpose:
 - Intensity Units: lights are set by eye, and per-vertex light isn't physical, so

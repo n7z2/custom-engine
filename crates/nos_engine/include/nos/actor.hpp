@@ -1535,6 +1535,24 @@ public:
     /// False if it isn't a light, or fades as a real lamp's. Unreal:
     /// bUseInverseSquaredFalloff, turned off.
     bool fades_evenly(Entity of) const { return api().light_fades_evenly(ctx(), of.bits()); }
+    /// Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue; NaN as 6500,
+    /// white): a candle about 1900, an old bulb 2700, a tube 4000, moonlight
+    /// about 8000. Its light takes that colour (times its own) once
+    /// set_colour_from_warmth is on; a baked light's stays in the walls as
+    /// baked. Unreal: SetTemperature.
+    bool set_warmth(Entity of, float kelvin) { return api().light_set_warmth(ctx(), of.bits(), kelvin); }
+    /// 6500 (white) unless set; 0 if it isn't a light. Unreal: Temperature.
+    float warmth(Entity of) const { return api().light_warmth(ctx(), of.bits()); }
+    /// Whether it shines its colour times its Warmth's colour (true) or its
+    /// colour alone; both lighting methods. Unreal: SetUseTemperature.
+    bool set_colour_from_warmth(Entity of, bool on) { return api().light_set_colour_from_warmth(ctx(), of.bits(), on); }
+    /// False if it isn't a light, or shines its colour alone. Unreal: bUseTemperature.
+    bool colour_from_warmth(Entity of) const { return api().light_colour_from_warmth(ctx(), of.bits()); }
+    /// A point light's tube: metres along its X axis, 0 (a bulb) to 50, for
+    /// light bars and neon tubes; false for any other light. Unreal: SetSourceLength.
+    bool set_tube_length(Entity of, float metres) { return api().light_set_tube_length(ctx(), of.bits(), metres); }
+    /// 0 if it isn't a point light, or is a bulb. Unreal: SourceLength.
+    float tube_length(Entity of) const { return api().light_tube_length(ctx(), of.bits()); }
 };
 
 /// `sky`: the level's time of day, its sun's shadows, how much the sun shows in

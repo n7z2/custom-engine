@@ -1788,14 +1788,29 @@ fn the_flashlight_switches_with_f_and_follows_the_view() {
 fn cpp_lights_are_added_set_and_read_back() {
     let mut app = test_app_with(60.0, GamePlugin);
     app.add_cpp_game(light_probe_test_classes);
-    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("LightProbe", &[("other", "\"Box\"")]));
+    let fields = [("other", "\"Box\""), ("lamp", "\"Bar\"")];
+    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("LightProbe", &fields));
     let probe = spawn_object(app.world_mut(), &probe);
     let mut thing = solid(Shape::Cuboid { size: [0.2; 3] }, Transform::IDENTITY);
     thing.name = "Box".into();
     spawn_object(app.world_mut(), &thing);
+    let bar = ObjectKind::PointLight {
+        color: [1.0; 3],
+        intensity: 1.0,
+        range: 4.0,
+        mode: nos_engine::render::LightMobility::Dynamic,
+        length: 0.0,
+        shadows: true,
+        fog_glow: 1.0,
+        fades_evenly: false,
+        warmth: nos_engine::render::WHITE_WARMTH,
+        colour_from_warmth: false,
+    };
+    let bar = spawn_object(app.world_mut(), &LevelObjectData::new("Bar", Transform::IDENTITY, bar));
     run(&mut app, 0.1);
     let tags = app.world().get::<nos_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
-    assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight"]);
+    assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight", "Warmth", "Tube"]);
+    assert_eq!(app.world().get::<NosPointLight>(bar).unwrap().length, 1.25, "the bar's tube, from C++");
 }
 
 #[test]
@@ -2005,6 +2020,8 @@ fn night(hours: Option<f32>, fields: &[(&str, &str)]) -> Vec<LevelObjectData> {
         shadows: true,
         fog_glow: 1.0,
         fades_evenly: false,
+        warmth: nos_engine::render::WHITE_WARMTH,
+        colour_from_warmth: false,
     };
     let mut all = vec![("light_source", "\"Moonlight\""), ("window", "\"Window\"")];
     all.extend(fields);

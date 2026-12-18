@@ -50,7 +50,7 @@ use crate::{
 /// Raised when anything the engine and a game's library share changes
 /// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
 /// `engine.h` has the same number, and a library built with another is refused.
-pub const NOS_API_VERSION: u32 = 44;
+pub const NOS_API_VERSION: u32 = 45;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -844,6 +844,12 @@ pub struct NosApi {
     pub light_fog_glow: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_fades_evenly: extern "C" fn(Ctx, u64, bool) -> bool,
     pub light_fades_evenly: extern "C" fn(Ctx, u64) -> bool,
+    pub light_set_warmth: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_warmth: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_colour_from_warmth: extern "C" fn(Ctx, u64, bool) -> bool,
+    pub light_colour_from_warmth: extern "C" fn(Ctx, u64) -> bool,
+    pub light_set_tube_length: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_tube_length: extern "C" fn(Ctx, u64) -> f32,
     /// Hours; false if the level has no Sky.
     pub sky_set_time_of_day: extern "C" fn(Ctx, f32) -> bool,
     /// Hours; -1 without one.
@@ -1556,6 +1562,24 @@ extern "C" fn api_light_set_fades_evenly(ctx: Ctx, of: u64, on: bool) -> bool {
 extern "C" fn api_light_fades_evenly(ctx: Ctx, of: u64) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().fades_evenly(e)))
 }
+extern "C" fn api_light_set_warmth(ctx: Ctx, of: u64, kelvin: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_warmth(e, kelvin)))
+}
+extern "C" fn api_light_warmth(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().warmth(e)))
+}
+extern "C" fn api_light_set_colour_from_warmth(ctx: Ctx, of: u64, on: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_colour_from_warmth(e, on)))
+}
+extern "C" fn api_light_colour_from_warmth(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().colour_from_warmth(e)))
+}
+extern "C" fn api_light_set_tube_length(ctx: Ctx, of: u64, metres: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_tube_length(e, metres)))
+}
+extern "C" fn api_light_tube_length(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().tube_length(e)))
+}
 
 // sky
 extern "C" fn api_sky_set_time_of_day(ctx: Ctx, hours: f32) -> bool {
@@ -1971,6 +1995,12 @@ static API: NosApi = NosApi {
     light_fog_glow: api_light_fog_glow,
     light_set_fades_evenly: api_light_set_fades_evenly,
     light_fades_evenly: api_light_fades_evenly,
+    light_set_warmth: api_light_set_warmth,
+    light_warmth: api_light_warmth,
+    light_set_colour_from_warmth: api_light_set_colour_from_warmth,
+    light_colour_from_warmth: api_light_colour_from_warmth,
+    light_set_tube_length: api_light_set_tube_length,
+    light_tube_length: api_light_tube_length,
     sky_set_time_of_day: api_sky_set_time_of_day,
     sky_time_of_day: api_sky_time_of_day,
     sky_set_sun_shadows: api_sky_set_sun_shadows,
@@ -2920,6 +2950,14 @@ mod tests {
         assert!(!(API.light_fades_evenly)(ctx, t));
         assert!((API.light_set_fades_evenly)(ctx, t, true) && (API.light_fades_evenly)(ctx, t));
         assert!(!(API.light_set_fades_evenly)(ctx, 0, true) && !(API.light_fades_evenly)(ctx, 0), "nothing");
+        assert_eq!((API.light_warmth)(ctx, t), 6500.0, "white");
+        assert!((API.light_set_warmth)(ctx, t, 2700.0) && (API.light_warmth)(ctx, t) == 2700.0);
+        assert!(!(API.light_set_warmth)(ctx, 0, 2700.0) && (API.light_warmth)(ctx, 0) == 0.0, "nothing");
+        assert!(!(API.light_colour_from_warmth)(ctx, t));
+        assert!((API.light_set_colour_from_warmth)(ctx, t, true) && (API.light_colour_from_warmth)(ctx, t));
+        assert!(!(API.light_set_colour_from_warmth)(ctx, 0, true) && !(API.light_colour_from_warmth)(ctx, 0), "nothing");
+        assert!(!(API.light_set_tube_length)(ctx, t, 2.0) && (API.light_tube_length)(ctx, t) == 0.0, "a spot has no tube");
+        assert!(!(API.light_set_tube_length)(ctx, 0, 2.0) && (API.light_tube_length)(ctx, 0) == 0.0, "nothing");
         assert!(!(API.light_set_cast_shadows)(ctx, 0, true) && !(API.light_casts_shadows)(ctx, 0), "nothing");
 
         assert_eq!((API.camera_arm_object)(ctx), 0, "no player, no arm");

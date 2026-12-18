@@ -1411,6 +1411,12 @@ by freezing the editor.
       window's surface 0.3 s, its pipelines waited for). G and Tube length
       don't freeze in a shown window either (`--show-window`): they wait for
       the user's word on how they freeze
+- [ ] **Follow-up: walls blink out as the first bake lands** (found in item 33
+      part 1; from the code and a picture, not yet seen by a person). Per
+      vertex, a baked mesh needs another pipeline than the unlit one, and isn't
+      drawn until that's compiled (30 to 80 ms in the log). Keep the old mesh
+      until the lit pipelines are ready, or compile them while the bake runs;
+      not by compiling in place, a hitch. Looked at first with `--show-window`
 
 ## 12. Sequencer
 - [x] Sequencer with keys for objects and bones

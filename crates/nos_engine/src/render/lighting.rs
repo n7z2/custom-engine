@@ -362,7 +362,7 @@ fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: S
     match light.angle {
         None => {
             let mut point = PointLight {
-                color: light.color,
+                color: light.shining_colour(),
                 intensity,
                 range: light.range,
                 radius,
@@ -379,7 +379,7 @@ fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: S
             RealTimeLight::Point(point)
         }
         Some(angle) => {
-            let mut spot = spot(light.color, intensity, light.range, angle, shadows, light.fades_evenly);
+            let mut spot = spot(light.shining_colour(), intensity, light.range, angle, shadows, light.fades_evenly);
             if let Some(key) = tube {
                 spot.shadow_depth_bias = -key;
             }
@@ -587,7 +587,7 @@ fn light_per_pixel(
     }
     for (entity, light, hidden, now) in &spots {
         let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) };
-        let wanted = spot(light.color, intensity, light.range, light.angle, light.shadows && !hidden && quality.casts(), light.fades_evenly);
+        let wanted = spot(light.shining_colour(), intensity, light.range, light.angle, light.shadows && !hidden && quality.casts(), light.fades_evenly);
         if !now.is_some_and(|s| same_spot(s, &wanted)) {
             commands.entity(entity).insert(wanted);
         }
@@ -832,6 +832,25 @@ mod tests {
         let RealTimeLight::Point(even) = real_time_light(&light, false, 1, ShadowQuality::Medium, None) else { panic!() };
         let RealTimeLight::Point(real) = real_time_light(&NosPointLight::default(), false, 1, ShadowQuality::Medium, None) else { panic!() };
         assert!(!same_point(&even, &real), "switched, it's taken over");
+    }
+
+    #[test]
+    fn warmth_colours_a_light_in_both_lighting_methods() {
+        let own = Color::srgb(0.2, 0.6, 1.0);
+        let per_pixel = |light: &NosPointLight| match real_time_light(light, false, 1, ShadowQuality::Medium, None) {
+            RealTimeLight::Point(point) => point.color,
+            RealTimeLight::Spot(spot) => spot.color,
+        };
+        let per_vertex = |light: &NosPointLight| crate::render::Lamp::new(light, &GlobalTransform::IDENTITY).color;
+        for angle in [None, Some(30.0)] {
+            let light = NosPointLight { color: own, intensity: 1.0, angle, warmth: 1900.0, ..default() };
+            assert_eq!(per_pixel(&light), own, "its own colour until Colour from warmth is on");
+            assert_eq!(per_vertex(&light), crate::render::linear_rgb(own));
+            let warm = NosPointLight { colour_from_warmth: true, ..light };
+            assert_eq!(per_pixel(&warm), warm.shining_colour());
+            assert_eq!(per_vertex(&warm), crate::render::linear_rgb(warm.shining_colour()));
+            assert!(per_vertex(&warm).x > per_vertex(&light).x && per_vertex(&warm).z < 0.01, "orange: {}", per_vertex(&warm));
+        }
     }
 
     #[test]

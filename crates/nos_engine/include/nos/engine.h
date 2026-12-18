@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 44
+#define NOS_API_VERSION 45
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -596,6 +596,19 @@ struct NosApi {
        Unreal: SetUseInverseSquaredFalloff, turned off. */
     bool (*light_set_fades_evenly)(void*, NosEntity of, bool on);
     bool (*light_fades_evenly)(void*, NosEntity of);
+    /* Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue), 6500 white
+       until set (NaN as 6500): its colour once light_set_colour_from_warmth is
+       on. The getter gives 0 if it isn't a light. Unreal: SetTemperature. */
+    bool (*light_set_warmth)(void*, NosEntity of, float kelvin);
+    float (*light_warmth)(void*, NosEntity of);
+    /* Whether it shines its colour times its Warmth's colour, or its colour
+       alone; both lighting methods. Unreal: SetUseTemperature. */
+    bool (*light_set_colour_from_warmth)(void*, NosEntity of, bool on);
+    bool (*light_colour_from_warmth)(void*, NosEntity of);
+    /* A point light's tube, metres along its X axis, 0 (a bulb) to 50; false
+       and 0 for any other light. Unreal: SetSourceLength. */
+    bool (*light_set_tube_length)(void*, NosEntity of, float metres);
+    float (*light_tube_length)(void*, NosEntity of);
 
     /* The time of day in hours, 0 to 24 (more or less goes round), until play
        stops: the sky, sun or moon, ambient light, fog and clouds of that time.

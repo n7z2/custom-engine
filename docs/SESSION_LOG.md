@@ -5,6 +5,60 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 130, a light's Warmth, and tubes from game code (item 33 part 1)
+
+**Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 1)
+- **Warmth** in kelvin (1000 to 15000, 6500 white) with **Colour from warmth**
+  on point and spot lights: the light shines its Colour times its Warmth's
+  colour, as bright as white (`render/warmth.rs`), in both lighting methods (the
+  bake, moving objects' light, dynamic lights, the real-time lights). In
+  Properties > Light (Warmth greyed until the switch is on), saved in the level
+  only when set. Unreal: Use Temperature, Temperature, multiplied by Light Color
+  as there
+- Game code, Rust and C++ (`NOS_API_VERSION` 45): `light.set_warmth` / `warmth`,
+  `set_colour_from_warmth` / `colour_from_warmth`, `set_tube_length` /
+  `tube_length` (a point light's, 0 to 50 m)
+- Pictures (`--screenshot`, `--ui-screenshot`) compile each render pipeline in
+  the frame that needs it (`settings::draws_all_at_once`): a per-vertex picture
+  from the editor was taken as the light landed, its walls not drawn yet, as
+  their pipelines for baked light were still compiling. Not with `--frame-times`
+- Tests: warmth 2, light.rs' two light tests and the level's extended, both
+  methods taking the Warmth 1, the Properties rows 1, the C API's, C++ through
+  LightProbe ("Warmth", "Tube"), pictures' pipelines 1
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`, final
+code): `cargo.exe build`: finished, no warnings; `cargo.exe test --workspace
+--lib --bins --tests`: 26 test targets, 855 passed, 0 failed, 1 ignored (the
+measurement)
+
+**Checked by eye** (`target/s128/i33/`)
+- `now-early-1900-pv.png`, `late-2700-pv.png`, `warm-per-pixel.png`: the kitchen
+  with every lamp at 1900 or 2700 K, both methods: orange from a white lamp,
+  green from the cyan tube, as a Colour times a Warmth gives. 1900 K has
+  next to no blue (0.0004 of linear sRGB, never below 0): right, not a fault
+- `ui-off.png`, `ui-on.png`: the rows, Warmth greyed while the switch is off
+- **Defaults look as before**, against pictures from the code before this: per
+  vertex (`head-*-pv.png`, `now-*-pv.png`) and per pixel
+  (`before-per-pixel.png`, `now-a-pp.png`) no pixel differs by more than 10 of
+  255, one step of the dither, as two runs of one build do. The bake's
+  fingerprint is the same, `0443c0fd62a54c5d`, in the runs where it repeats: it
+  varies from run to run in the old build too (4 of its 8 runs gave that one)
+
+**Unverified**
+- Warmth typed or dragged by hand in Properties (the rows drawn and pasted into
+  in a test; pictures only otherwise)
+- The baked light's last digits change from run to run, before this too
+  (probably the order the models load in; not looked into). Not seen in the
+  pictures; left as it is
+- The same gap shows for a person: after the first bake of a session in the
+  editor the static things aren't drawn until their pipelines are compiled (30
+  to 80 ms in the log). From item 32 part 2's bake in the background; not
+  looked at in a shown window, and left as it is
+
+**Next**: item 33 part 2 (Fade curve, Shine, Bounce).
+
+---
+
 ## 2026-12-18: Session 129, what else measuring found (item 32 part 3)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 32 in parts", part 3)

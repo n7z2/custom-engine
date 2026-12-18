@@ -30,7 +30,11 @@ pub mod sky;
 pub mod texture_layers;
 pub mod time_of_day;
 pub mod volumetric_fog;
+mod warmth;
 pub mod wind;
+
+pub use warmth::{LEAST_WARMTH, MOST_WARMTH, WHITE_WARMTH};
+pub(crate) use warmth::clamp_warmth;
 
 use std::collections::HashMap;
 
@@ -275,10 +279,29 @@ pub struct NosPointLight {
     /// distance), which is very bright close by: for one that shines on things
     /// right in front of it. Unreal: Use Inverse Squared Falloff, turned off.
     pub fades_evenly: bool,
+    /// Its Warmth in kelvin ([`LEAST_WARMTH`] to [`MOST_WARMTH`], white at
+    /// [`WHITE_WARMTH`]): the colour it shines with `colour_from_warmth`.
+    /// Unreal: Temperature.
+    pub warmth: f32,
+    /// Shines its `color` times its Warmth's colour (both lighting methods).
+    /// Unreal: Use Temperature.
+    pub colour_from_warmth: bool,
+}
+
+impl NosPointLight {
+    /// The colour it shines: its `color`, times its Warmth's colour when
+    /// `colour_from_warmth` is on (else `color` itself).
+    pub fn shining_colour(&self) -> Color {
+        warmth::shining_colour(self.color, self.warmth, self.colour_from_warmth)
+    }
 }
 
 /// The most a light's `fog_glow` can be.
 pub const MOST_FOG_GLOW: f32 = 100.0;
+
+/// The longest a tube light can be, in metres (its `length`: Properties' Tube
+/// length, `light.set_tube_length`).
+pub const MOST_TUBE_LENGTH: f32 = 50.0;
 
 /// A light's `fog_glow` kept in range; something that isn't a number is 0, as
 /// below 0 is.
@@ -308,7 +331,7 @@ impl Lamp {
             position,
             axis: rotation * Vec3::X * light.length / 2.0,
             forward: rotation * Vec3::NEG_Z,
-            color: linear_rgb(light.color) * light.intensity,
+            color: linear_rgb(light.shining_colour()) * light.intensity,
             range: light.range,
             edge: light.angle.map_or(-2.0, |angle| angle.to_radians().cos()),
             shadows: light.shadows,
@@ -343,6 +366,8 @@ impl Default for NosPointLight {
             shadows: true,
             fog_glow: 1.0,
             fades_evenly: false,
+            warmth: WHITE_WARMTH,
+            colour_from_warmth: false,
         }
     }
 }
@@ -369,6 +394,17 @@ pub struct NosSpotLight {
     pub fog_glow: f32,
     /// As [`NosPointLight::fades_evenly`] (`light.set_fades_evenly`).
     pub fades_evenly: bool,
+    /// As [`NosPointLight::warmth`] (`light.set_warmth`).
+    pub warmth: f32,
+    /// As [`NosPointLight::colour_from_warmth`] (`light.set_colour_from_warmth`).
+    pub colour_from_warmth: bool,
+}
+
+impl NosSpotLight {
+    /// As [`NosPointLight::shining_colour`].
+    pub fn shining_colour(&self) -> Color {
+        warmth::shining_colour(self.color, self.warmth, self.colour_from_warmth)
+    }
 }
 
 impl Default for NosSpotLight {
@@ -381,6 +417,8 @@ impl Default for NosSpotLight {
             shadows: true,
             fog_glow: 1.0,
             fades_evenly: false,
+            warmth: WHITE_WARMTH,
+            colour_from_warmth: false,
         }
     }
 }
@@ -765,7 +803,7 @@ fn sync_material_uniforms(
     if let Some((spot, transform, _)) = spots.into_iter().find(|(.., visible)| visible.get()) {
         spot_pos = transform.translation().extend(spot.range);
         spot_dir = transform.forward().extend(spot.angle.to_radians().cos());
-        spot_color = (linear_rgb(spot.color) * spot.intensity).extend(1.0);
+        spot_color = (linear_rgb(spot.shining_colour()) * spot.intensity).extend(1.0);
     }
     let mut point_pos = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut point_color = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];

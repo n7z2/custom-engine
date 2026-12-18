@@ -163,6 +163,8 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
                 ..default()
             }
             .into(),
+            // Nothing missing from a picture as its pipeline is still compiled.
+            synchronous_pipeline_compilation: settings::draws_all_at_once(&std::env::args().collect::<Vec<_>>()),
             ..default()
         })
         .add(bevy::pbr::wireframe::WireframePlugin::default())

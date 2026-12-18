@@ -21,7 +21,7 @@ use nos_engine::{
         screen_effect::{EffectSetting, EffectShaders},
         time_of_day::DayNow,
         wind::{MOST_SWAY, MOST_SWAY_SPEED, MOST_WIND},
-        MOST_FOG_GLOW, MOST_GLOW_BRIGHTNESS,
+        LEAST_WARMTH, MOST_FOG_GLOW, MOST_GLOW_BRIGHTNESS, MOST_TUBE_LENGTH, MOST_WARMTH, WHITE_WARMTH,
     },
     volume::TriggerFilter,
 };
@@ -1300,14 +1300,27 @@ impl Panel<'_, '_> {
             _ => return,
         };
         let kind = &mut object.kind;
-        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly inverse squared falloff mobility baked dynamic flicker", |ui, _| {
+        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly inverse squared falloff mobility baked dynamic flicker warmth temperature kelvin", |ui, _| {
             grid(ui, "light", |ui| {
-                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, .. }
-                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, .. }) = kind
+                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth, .. }
+                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth, .. }) = kind
                 else {
                     return;
                 };
                 field(ui, "Colour", "", color, &[1.0, 0.85, 0.6], |ui, c| rgb(ui, "light_colour", c));
+                let hint = "It shines its Colour times the colour of its Warmth, in both lighting methods";
+                field(ui, "Colour from warmth", hint, colour_from_warmth, &false, |ui, v| {
+                    ui.checkbox(v, "");
+                });
+                let on = *colour_from_warmth;
+                let hint = "Its colour in kelvin, with Colour from warmth: a candle about 1900 K, an old bulb 2700 K, \
+                    a tube 4000 K, 6500 K white, moonlight about 8000 K";
+                let name = |ui: &mut egui::Ui| {
+                    ui.add_enabled(on, egui::Label::new("Warmth")).on_hover_text(hint).on_disabled_hover_text(hint);
+                };
+                field_row(ui, "Warmth", hint, name, warmth, Some(&WHITE_WARMTH), |ui, v| {
+                    greyed_unless(ui, on, |ui| ui.add(number(ui, v, 10.0, LEAST_WARMTH..=MOST_WARMTH, " K").max_decimals(0)));
+                });
                 field(ui, "Brightness", "", intensity, &1.5, |ui, v| {
                     ui.add(number(ui, v, 0.02, 0.0..=50.0, ""));
                 });
@@ -1349,7 +1362,7 @@ impl Panel<'_, '_> {
                     }),
                     ObjectKind::PointLight { length, .. } => {
                         field(ui, "Tube length", "0 is a bulb. Along the X axis", length, &0.0, |ui, v| {
-                            ui.add(number(ui, v, 0.02, 0.0..=50.0, " m"));
+                            ui.add(number(ui, v, 0.02, 0.0..=MOST_TUBE_LENGTH, " m"));
                         });
                     }
                     _ => {}
@@ -2223,15 +2236,15 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         };
     }
     if let (
-        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, .. }
-        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, .. },
-        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, .. }
-        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, .. },
-        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, .. }
-        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, .. },
+        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, warmth: w, colour_from_warmth: u, .. }
+        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, warmth: w, colour_from_warmth: u, .. },
+        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, warmth: w0, colour_from_warmth: u0, .. }
+        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, warmth: w0, colour_from_warmth: u0, .. },
+        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, warmth: w1, colour_from_warmth: u1, .. }
+        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, warmth: w1, colour_from_warmth: u1, .. },
     ) = (&mut *to, before, after)
     {
-        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1, e e0 e1);
+        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1, e e0 e1, w w0 w1, u u0 u1);
     }
     match (to, before, after) {
         (PointLight { length: l, .. }, PointLight { length: l0, .. }, PointLight { length: l1, .. }) => {
@@ -3189,7 +3202,7 @@ mod tests {
 
     fn lamp(name: &str, intensity: f32, range: f32) -> LevelObjectData {
         let (color, mode) = ([1.0; 3], LightMobility::Baked);
-        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false };
+        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
         LevelObjectData::new(name, Transform::from_xyz(1.0, 0.0, 0.0), kind)
     }
 
@@ -3729,7 +3742,7 @@ mod tests {
             .init_resource::<ActorRegistry>();
         let world = app.world_mut();
         let lamp = |name: &str, color| {
-            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false };
+            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
             LevelObjectData::new(name, Transform::default(), kind)
         };
         let red = spawn_object(world, &lamp("Red", [1.0, 0.0, 0.0]));
@@ -4962,7 +4975,7 @@ mod tests {
             lamp
         };
         let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
-        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false };
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
         let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
         copy_changes_to(&mut spot, &bright(1.0), &bright(4.0), false);
         assert!(matches!(spot.kind, ObjectKind::SpotLight { fog_glow: 4.0, intensity: 3.0, .. }), "{:?}", spot.kind);
@@ -4980,6 +4993,41 @@ mod tests {
         property_menu::choose_in_open_menu(&ctx, property_menu::Action::Paste);
         frame();
         assert_eq!(*object.borrow(), bright(0.5));
+    }
+
+    #[test]
+    fn a_lights_warmth_has_rows_and_goes_over_to_other_lights() {
+        let warm = |on: bool, kelvin: f32| {
+            let mut lamp = lamp("Lamp", 1.0, 5.0);
+            let ObjectKind::PointLight { warmth, colour_from_warmth, .. } = &mut lamp.kind else { unreachable!() };
+            (*warmth, *colour_from_warmth) = (kelvin, on);
+            lamp
+        };
+        assert_eq!(warm(false, WHITE_WARMTH), lamp("Lamp", 1.0, 5.0), "white and off, as a new light");
+        let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, warmth: WHITE_WARMTH, colour_from_warmth: false };
+        let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
+        copy_changes_to(&mut spot, &warm(false, WHITE_WARMTH), &warm(true, 2700.0), false);
+        assert!(matches!(spot.kind, ObjectKind::SpotLight { warmth: 2700.0, colour_from_warmth: true, intensity: 3.0, .. }), "{:?}", spot.kind);
+
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        for on in [false, true] {
+            let object = RefCell::new(warm(on, 2700.0));
+            let draw = |panel: &mut Panel, _: &mut Commands| panel.light(&mut object.borrow_mut());
+            let frame = || panel_frame_input(&ctx, "1900", default(), &default(), draw).2;
+            frame();
+            let rows = frame();
+            for name in ["Colour from warmth", "Warmth"] {
+                assert!(rows.iter().any(|(text, _)| text == name), "{name}, greyed out or not");
+            }
+            property_menu::open_menu_of(&ctx, "Warmth");
+            frame();
+            property_menu::choose_in_open_menu(&ctx, property_menu::Action::Paste);
+            frame();
+            assert_eq!(*object.borrow(), warm(on, 1900.0), "pasted");
+        }
     }
 
     #[test]

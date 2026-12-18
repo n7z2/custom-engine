@@ -146,6 +146,8 @@ pub fn demo_level() -> Level {
             shadows: true,
             fog_glow: 1.0,
             fades_evenly: false,
+            warmth: crate::render::WHITE_WARMTH,
+            colour_from_warmth: false,
         },
     );
     torch.orbit = Some(OrbitData {
@@ -168,6 +170,8 @@ pub fn demo_level() -> Level {
             shadows: true,
             fog_glow: 1.0,
             fades_evenly: false,
+            warmth: crate::render::WHITE_WARMTH,
+            colour_from_warmth: false,
         },
     ));
 
