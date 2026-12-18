@@ -72,8 +72,14 @@
 //! * `--play` presses Play, to see the game's own classes at work: its widgets
 //!   over the view, what they say. `--bake-lighting` runs Build > Bake
 //!   Lighting, `--hot-reload` Build > Hot Reload (at frame 30, so `--play`
-//!   plays with the game's C++ loaded again), and `--toasts` shows one toast of each kind (information,
-//!   pending, success, fail) with texts the editor uses (`toast`).
+//!   plays with the game's C++ loaded again), `--build-cpp` Build > Build C++
+//!   (at frame 30: take the picture later to see it built, or failed, with
+//!   Messages), `--build-question` shows the question a missing game library
+//!   asks as the editor starts (never asked otherwise in these runs; nothing
+//!   is built unless Build is clicked), `--messages-output` shows Messages'
+//!   Output (everything the build said), and `--toasts` shows one toast of
+//!   each kind (information, pending, success, fail) with texts the editor
+//!   uses (`toast`).
 //!
 //! The flags' names before the editor had its own (`--details-menu`,
 //! `--content-drawer`...) still work for a while, with a warning: [`OLD_FLAGS`].
@@ -249,6 +255,8 @@ struct AutoScreenshot {
     play: bool,
     bake_lighting: bool,
     hot_reload: bool,
+    build_cpp: bool,
+    messages_output: bool,
     toasts: bool,
     scale_lock: bool,
     properties_menu: Option<String>,
@@ -295,6 +303,8 @@ impl AutoScreenshot {
             play: args.iter().any(|a| a == "--play"),
             bake_lighting: args.iter().any(|a| a == "--bake-lighting"),
             hot_reload: args.iter().any(|a| a == "--hot-reload"),
+            build_cpp: args.iter().any(|a| a == "--build-cpp"),
+            messages_output: args.iter().any(|a| a == "--messages-output"),
             toasts: args.iter().any(|a| a == "--toasts"),
             scale_lock: args.iter().any(|a| a == "--scale-lock"),
             properties_menu: value_after("--properties-menu"),
@@ -394,6 +404,9 @@ fn auto_screenshot(
     // Before the others, so `--play` plays with the classes reloaded.
     if auto.hot_reload && auto.elapsed == 30 {
         commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::HotReload));
+    }
+    if auto.build_cpp && auto.elapsed == 30 {
+        commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BuildCpp));
     }
     if auto.elapsed == 60 {
         if let Some(ctx) = contexts.try_ctx_mut().filter(|_| auto.scale_lock) {
@@ -535,6 +548,9 @@ fn auto_screenshot(
         }
         if auto.bake_lighting {
             commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BakeLighting));
+        }
+        if auto.messages_output {
+            state.cpp_build.view = crate::build_cpp::MessagesView::Output;
         }
         if auto.toasts {
             use crate::toast::ToastKind;

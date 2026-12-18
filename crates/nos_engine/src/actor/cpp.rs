@@ -22,7 +22,7 @@ use bevy::{ecs::entity_disabling::Disabled, prelude::*};
 use ron::{value::Number, Value};
 
 pub use super::cpp_game::{
-    cpp_game_file, load_cpp_game_library, CppBuild, CppGameError, CppGameLibraries, CppGameLibrary, BINARIES_DIR,
+    cpp_game_file, load_cpp_game_library, CppBuild, CppGameError, CppGameFailure, CppGameLibraries, CppGameLibrary, BINARIES_DIR,
     CPP_GAME_SETTLE, NOS_GAME_BUILD_DEBUG, NOS_GAME_BUILD_RELEASE,
 };
 pub use super::hot_reload::{reload_cpp_game, CppHotReload, CppHotReloadReport, CppReloadOutcome};
@@ -2298,7 +2298,7 @@ impl CppAppExt for App {
         // SAFETY: `entry` is the game's NOS_GAME_CLASSES function, built into
         // the program, whose class tables live as long as it.
         for table in unsafe { class_tables(entry) } {
-            add_class(self.world_mut(), ClassRef { table, _library: None });
+            let _ = add_class(self.world_mut(), ClassRef { table, _library: None });
         }
         self
     }
@@ -2314,7 +2314,7 @@ impl CppAppExt for App {
                 if let Some(note) = &game.note {
                     warn!("{}: {note}", game.file.display());
                 }
-                classes = add_library(self.world_mut(), game);
+                classes = add_library(self.world_mut(), game).0;
             }
             Err(error) => error!("{error}"),
         }
@@ -2355,21 +2355,26 @@ unsafe fn class_tables(entry: CppGameEntry) -> Vec<*const NosClass> {
 }
 
 /// Adds every class of a loaded library to the registry, each keeping the
-/// library loaded; gives the names of those added (one whose constructor
-/// throws is left out).
-pub(crate) fn add_library(world: &mut World, game: &CppGameLibrary) -> Vec<String> {
-    let Some(code) = &game.code else { return Vec::new() };
+/// library loaded; gives the names of those added, and of those left out
+/// because their constructor threw.
+pub(crate) fn add_library(world: &mut World, game: &CppGameLibrary) -> (Vec<String>, Vec<String>) {
+    let Some(code) = &game.code else { return Default::default() };
     // SAFETY: the library's own NOS_GAME_CLASSES, checked to be of this API
     // version; each table is kept with the library (`ClassRef`).
     let tables = unsafe { class_tables(code.entry) };
-    tables
-        .into_iter()
-        .filter_map(|table| add_class(world, ClassRef { table, _library: Some(code.library.clone()) }))
-        .collect()
+    let (mut added, mut left_out) = (Vec::new(), Vec::new());
+    for table in tables {
+        match add_class(world, ClassRef { table, _library: Some(code.library.clone()) }) {
+            Ok(name) => added.push(name),
+            Err(name) => left_out.push(name),
+        }
+    }
+    (added, left_out)
 }
 
-/// Registers one C++ class; gives its name, or none if its constructor threw.
-fn add_class(world: &mut World, class: ClassRef) -> Option<String> {
+/// Registers one C++ class; gives its name, or, if its constructor threw (so
+/// it's left out), its name as the error.
+fn add_class(world: &mut World, class: ClassRef) -> Result<String, String> {
     let table = class.get();
     let name = text(table.name).to_owned();
 
@@ -2377,7 +2382,7 @@ fn add_class(world: &mut World, class: ClassRef) -> Option<String> {
     let ptr = (table.create)();
     if ptr.is_null() {
         error!("C++ class {name}: its constructor threw an exception, so it's left out");
-        return None;
+        return Err(name);
     }
     let mut defaults: Vec<(String, Value)> =
         fields(table).iter().enumerate().map(|(i, field)| (text(field.name).to_owned(), get_field(table, ptr, i))).collect();
@@ -2424,9 +2429,14 @@ fn add_class(world: &mut World, class: ClassRef) -> Option<String> {
         let object = Object { class: class.clone(), ptr };
         for (i, field) in fields(table).iter().enumerate() {
             // Fields the level doesn't mention keep their default; fields the
-            // class no longer has are ignored, as for Rust classes.
+            // class no longer has are ignored, as for Rust classes; a value of
+            // another kind (the field's kind changed since the level was
+            // saved) too, with a warning, as Unreal skips a property whose
+            // type changed.
             if let Some(value) = data.fields.get(text(field.name)) {
-                set_field(table, object.ptr, i, value)?;
+                if let Err(why) = set_field(table, object.ptr, i, value) {
+                    warn!("{}: {why}; the class's default is used (the field's kind changed?)", text(table.name));
+                }
             }
         }
         entity.insert(CppActor(Arc::new(object)));
@@ -2435,7 +2445,7 @@ fn add_class(world: &mut World, class: ClassRef) -> Option<String> {
     super::field_info::check(&name, &defaults, &arrays, &objects, &mut info);
     let actor = ActorClass { defaults, arrays, objects, info, insert, end: end_cpp_actor, call: call_cpp };
     world.resource_mut::<ActorRegistry>().0.insert(name.clone(), actor);
-    Some(name)
+    Ok(name)
 }
 
 #[cfg(test)]
@@ -2674,12 +2684,18 @@ mod tests {
         assert_eq!(log, ["begin a 2 3 false", "routine 1 step 0", "event poke", "routine 1 step 3", "timer 1", "end"]);
         assert_eq!(ASKED.load(std::sync::atomic::Ordering::Relaxed), 3, "asked once a frame until true");
 
-        // A value of the wrong kind is refused, as for Rust classes.
+        // A value of another kind (the field's kind changed since the level
+        // was saved, by a Hot Reload) is skipped with a warning, the class's
+        // default used: the object is still made, as Unreal skips a property
+        // whose type changed. The fields that fit are set.
         let mut wrong = ActorData::new("Fake");
         wrong.set("on", "\"yes\"").unwrap();
+        wrong.set("count", "7").unwrap();
         let insert = app.world().resource::<ActorRegistry>().0["Fake"].insert.clone();
         let e = app.world_mut().spawn_empty().id();
-        assert!(insert(&mut app.world_mut().entity_mut(e), &wrong).is_err());
+        assert!(insert(&mut app.world_mut().entity_mut(e), &wrong).is_ok(), "made");
+        let made = fake(app.world().get::<CppActor>(e).expect("made").0.ptr);
+        assert_eq!((made.count, made.on), (7, false), "count set, on its default");
     }
 
     #[test]
@@ -2793,11 +2809,15 @@ mod tests {
         let set = LISTS_SET.lock().unwrap().clone().unwrap();
         assert_eq!(set, (vec![1.0, 0.5], vec!["Hall".into(), "".into(), "Hall".into()]));
 
-        // Not a list, or a list of the wrong kind: refused, as for Rust classes.
+        // Not a list, or a list of another kind: skipped, the default kept
+        // (the class isn't given it), the object made.
         for (field, value) in [("delays", "2.0"), ("names", "[1]"), ("delays", r#"["x"]"#)] {
+            *LISTS_SET.lock().unwrap() = None;
             let mut wrong = ActorData::new("FakeLists");
             wrong.set(field, value).unwrap();
-            assert!(insert(&mut app.world_mut().entity_mut(e), &wrong).is_err(), "{field} = {value}");
+            let e = app.world_mut().spawn_empty().id();
+            assert!(insert(&mut app.world_mut().entity_mut(e), &wrong).is_ok(), "{field} = {value}");
+            assert!(LISTS_SET.lock().unwrap().is_none(), "not set: {field} = {value}");
         }
     }
 

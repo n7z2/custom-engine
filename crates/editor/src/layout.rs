@@ -55,27 +55,32 @@ pub enum EditorTab {
     /// The person's own settings for the editor (Edit > Preferences; Unreal's
     /// Editor Preferences), in a window of its own as Project Settings.
     Preferences,
+    /// The errors and warnings of the last build of the game's C++, and what
+    /// it said (Unreal's Message Log).
+    Messages,
 }
 
 impl EditorTab {
     /// Every tab, in the order of the Window menu.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Viewport,
         Self::Assets,
         Self::Properties,
         Self::Scene,
         Self::LevelSettings,
         Self::Timeline,
+        Self::Messages,
     ];
 
     /// Every tab: [`Self::ALL`] and the windows opened from a menu.
-    pub const EVERY: [Self; 8] = [
+    pub const EVERY: [Self; 9] = [
         Self::Viewport,
         Self::Assets,
         Self::Properties,
         Self::Scene,
         Self::LevelSettings,
         Self::Timeline,
+        Self::Messages,
         Self::ProjectSettings,
         Self::Preferences,
     ];
@@ -91,6 +96,7 @@ impl EditorTab {
             Self::Timeline => "Timeline",
             Self::ProjectSettings => "Project Settings",
             Self::Preferences => "Preferences",
+            Self::Messages => "Messages",
         }
     }
 
@@ -104,6 +110,7 @@ impl EditorTab {
             Self::Timeline => icons::FILM_STRIP,
             Self::ProjectSettings => icons::GEAR_SIX,
             Self::Preferences => icons::USER_GEAR,
+            Self::Messages => icons::LIST_BULLETS,
         }
     }
 
@@ -243,13 +250,15 @@ impl Default for EditorLayout {
 }
 
 /// Where a tab goes that has never been open and isn't in the default layout:
-/// Assets and the Timeline in one stack under the viewport (between Scene and
+/// Assets, the Timeline and Messages in one stack under the viewport (between Scene and
 /// Properties, which stay full height), as Unreal docks them.
 fn first_homes(tab: EditorTab) -> Vec<Home> {
     let under_viewport = Home::Beside { tabs: vec![EditorTab::Viewport], side: Side::Below, fraction: 0.7 };
     match tab {
-        EditorTab::Assets => vec![Home::With(vec![EditorTab::Timeline]), under_viewport],
-        EditorTab::Timeline => vec![Home::With(vec![EditorTab::Assets]), under_viewport],
+        EditorTab::Assets => vec![Home::With(vec![EditorTab::Timeline, EditorTab::Messages]), under_viewport],
+        EditorTab::Timeline => vec![Home::With(vec![EditorTab::Assets, EditorTab::Messages]), under_viewport],
+        // Under the viewport too, as Unreal docks its Message Log.
+        EditorTab::Messages => vec![Home::With(vec![EditorTab::Assets, EditorTab::Timeline]), under_viewport],
         _ => Vec::new(),
     }
 }
@@ -702,6 +711,7 @@ impl TabViewer for Tabs<'_> {
             EditorTab::Timeline => run_panel!(self.world, ui, crate::ui::ui_sequencer),
             EditorTab::ProjectSettings => run_panel!(self.world, ui, crate::project_settings::ui_project_settings),
             EditorTab::Preferences => run_panel!(self.world, ui, crate::preferences::ui_preferences),
+            EditorTab::Messages => run_panel!(self.world, ui, crate::build_cpp::ui_messages),
         }
     }
 
@@ -1509,10 +1519,20 @@ mod tests {
     #[test]
     fn the_tabs_have_our_own_names() {
         let titles = EditorTab::ALL.map(EditorTab::title);
-        assert_eq!(titles, ["Viewport", "Assets", "Properties", "Scene", "Level Settings", "Timeline"]);
-        assert_eq!(EditorTab::EVERY[..6], EditorTab::ALL, "every tab: the panels, then the windows");
-        assert_eq!(EditorTab::EVERY[6].title(), "Project Settings");
-        assert_eq!(EditorTab::EVERY[7].title(), "Preferences");
+        assert_eq!(titles, ["Viewport", "Assets", "Properties", "Scene", "Level Settings", "Timeline", "Messages"]);
+        assert_eq!(EditorTab::EVERY[..7], EditorTab::ALL, "every tab: the panels, then the windows");
+        assert_eq!(EditorTab::EVERY[7].title(), "Project Settings");
+        assert_eq!(EditorTab::EVERY[8].title(), "Preferences");
+    }
+
+    #[test]
+    fn messages_open_under_the_viewport_beside_assets_and_the_timeline() {
+        let mut layout = EditorLayout::default();
+        assert!(!layout.is_open(EditorTab::Messages), "not in the default layout: opened by a failed build or Window");
+        layout.open(EditorTab::Messages);
+        assert!(layout.is_in_front(EditorTab::Messages) && !layout.is_floating(EditorTab::Messages));
+        layout.open(EditorTab::Assets);
+        assert!(layout.stack_of(EditorTab::Assets).contains(&EditorTab::Messages), "in one stack");
     }
 
     #[test]

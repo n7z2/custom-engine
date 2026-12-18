@@ -167,6 +167,14 @@ impl Toasts {
         }
     }
 
+    /// A new sub-text for a toast still on screen (Unreal's `SetSubText`): a
+    /// pending one's progress.
+    pub fn set_sub_text(&mut self, id: ToastId, sub_text: impl Into<String>) {
+        if let Some(toast) = self.list.iter_mut().find(|t| t.id == id) {
+            toast.sub_text = sub_text.into();
+        }
+    }
+
     /// Moves the clock on and drops the toasts that have faded out.
     pub fn tick(&mut self, now: f64) {
         self.now = now;
@@ -236,7 +244,7 @@ pub fn watch_game_code(hot: Option<ResMut<CppHotReload>>) {
 pub fn hot_reload_toast(report: &CppHotReloadReport) -> (ToastKind, String, String) {
     let file = report.file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     match &report.outcome {
-        CppReloadOutcome::Reloaded { classes, note, fields_gone, classes_gone } => {
+        CppReloadOutcome::Reloaded { classes, note, fields_gone, classes_gone, left_out } => {
             let mut said = vec![format!("{file}: {} classes", classes.len())];
             if !fields_gone.is_empty() {
                 said.push(format!("Fields gone: {}", fields_gone.join(", ")));
@@ -244,9 +252,19 @@ pub fn hot_reload_toast(report: &CppHotReloadReport) -> (ToastKind, String, Stri
             if !classes_gone.is_empty() {
                 said.push(format!("Classes gone: {}", classes_gone.join(", ")));
             }
+            if !left_out.is_empty() {
+                said.push(format!("Left out, their constructor threw an exception: {}", left_out.join(", ")));
+            }
             said.extend(note.clone());
-            (ToastKind::Success, "Reloaded the game's C++".to_string(), said.join("\n"))
+            // A class left out is a mistake in the code: a failure to be read.
+            let kind = if left_out.is_empty() { ToastKind::Success } else { ToastKind::Fail };
+            (kind, "Reloaded the game's C++".to_string(), said.join("\n"))
         }
+        CppReloadOutcome::WaitsForFile => (
+            ToastKind::Info,
+            "Hot Reload waits for the file".to_string(),
+            format!("{file} is still being written: reloaded once it's whole"),
+        ),
         CppReloadOutcome::WaitsForPlayToStop => {
             let why = if report.by_hand { "asked" } else { "built again" };
             (ToastKind::Info, "Hot Reload waits for Play to stop".to_string(), format!("{file} ({why}): reloaded when you stop"))
@@ -406,6 +424,7 @@ fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: ToastKind, now: f6
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nos_engine::actor::cpp::CppGameFailure;
 
     #[test]
     fn a_hot_reload_says_what_it_did_in_our_words() {
@@ -415,13 +434,32 @@ mod tests {
             note: None,
             fields_gone: vec!["Door.creak".into()],
             classes_gone: vec!["Bell".into()],
+            left_out: vec![],
         };
         let (kind, text, sub_text) = hot_reload_toast(&report(false, reloaded));
         assert_eq!((kind, text.as_str()), (ToastKind::Success, "Reloaded the game's C++"));
         assert_eq!(sub_text, "Game.dll: 2 classes\nFields gone: Door.creak\nClasses gone: Bell");
+        // A class whose constructor threw: said, as a failure, not as gone.
+        let threw = CppReloadOutcome::Reloaded {
+            classes: vec!["Door".into()],
+            note: None,
+            fields_gone: vec![],
+            classes_gone: vec![],
+            left_out: vec!["Lamp".into()],
+        };
+        let (kind, _, sub_text) = hot_reload_toast(&report(false, threw));
+        assert_eq!(kind, ToastKind::Fail);
+        assert_eq!(sub_text, "Game.dll: 1 classes\nLeft out, their constructor threw an exception: Lamp");
+        let (kind, text, sub_text) = hot_reload_toast(&report(true, CppReloadOutcome::WaitsForFile));
+        assert_eq!((kind, text.as_str()), (ToastKind::Info, "Hot Reload waits for the file"));
+        assert_eq!(sub_text, "Game.dll is still being written: reloaded once it's whole");
         let (kind, text, sub_text) = hot_reload_toast(&report(true, CppReloadOutcome::WaitsForPlayToStop));
         assert_eq!((kind, text.as_str(), sub_text.as_str()), (ToastKind::Info, "Hot Reload waits for Play to stop", "Game.dll (asked): reloaded when you stop"));
-        let error = CppGameError { file: "C:/game/Binaries/Game.dll".into(), message: "it was built for engine API 1".into() };
+        let error = CppGameError {
+            file: "C:/game/Binaries/Game.dll".into(),
+            failure: CppGameFailure::OtherVersion,
+            message: "it was built for engine API 1".into(),
+        };
         let (kind, text, sub_text) = hot_reload_toast(&report(false, CppReloadOutcome::Failed(error)));
         assert_eq!(kind, ToastKind::Fail);
         assert_eq!((text.as_str(), sub_text.as_str()), ("Hot Reload failed: the game's C++ is as it was", "Game.dll: it was built for engine API 1"));
@@ -432,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_game_library_that_didnt_load_is_a_failure_with_why() {
-        let error = CppGameError { file: "C:/game/Binaries/Game.dll".into(), message: "it isn't there".into() };
+        let error = CppGameError { file: "C:/game/Binaries/Game.dll".into(), failure: CppGameFailure::Missing, message: "it isn't there".into() };
         let (kind, text, sub_text) = game_code_toast(&Err(error)).unwrap();
         assert_eq!((kind, text.as_str(), sub_text.as_str()), (ToastKind::Fail, "Couldn't load the game's C++", "Game.dll: it isn't there"));
     }

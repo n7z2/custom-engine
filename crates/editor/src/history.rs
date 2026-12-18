@@ -585,6 +585,7 @@ mod tests {
             note: None,
             fields_gone: vec!["Lamp.flicker".into()],
             classes_gone: vec![],
+            left_out: vec![],
         };
         world.send_event(CppHotReloadReport { file: "Game.dll".into(), by_hand: false, outcome });
         world.run_system_once(follow_hot_reload).unwrap();

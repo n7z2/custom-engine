@@ -108,7 +108,8 @@ folder; it needs the user's word first (below), so it doesn't hold up the others
   left; a failed build keeps the old one. Decided (`actor/hot_reload.rs`):
   - **The editor watches, the game's exe doesn't.** `CppHotReload::watch` (off by
     default, the editor turns it on) looks at each library's file 4 times a second;
-    by hand: Build > C++ > Hot Reload, Ctrl+Alt+F11 (`CppHotReload::reload_now`),
+    by hand: Build > C++ > Hot Reload (Ctrl+Alt+F11 until part 3 gave it to
+    Build C++) (`CppHotReload::reload_now`),
     which reloads even an unchanged file. Each outcome is a `CppHotReloadReport`, a
     toast in the editor ("Reloaded the game's C++", "Hot Reload waits for Play to
     stop", "Hot Reload failed: the game's C++ is as it was"). Unreal watched a
@@ -156,10 +157,65 @@ folder; it needs the user's word first (below), so it doesn't hold up the others
     B; back to A, the class and field B added gone; a file open for writing isn't
     loaded; changed while playing it waits and reloads as Play stops; by hand when
     unchanged
-- [ ] Part 3, building from the editor: a Build button in the top bar and Tools >
-  Build C++ (`nos_build_tool`), then Hot Reload; the compiler's errors and warnings in
-  a list the editor shows (Unreal: Output Log, Message Log), "the game's code is
-  missing or built for another version: build it now?" at start
+- [x] Part 3, building from the editor (Unreal: the Compile button, Live Coding's
+  compile and its progress toast, the Message Log). Decided (`crates/editor/src/
+  build_cpp.rs`, `nos_build_tool`'s `job.rs` and `messages.rs`):
+  - **Build > C++ > Build C++, not Tools:** our Build menu already has a C++
+    section (Hot Reload), and building is what that menu does; Unreal's Tools menu
+    holds New C++ Class and Open Visual Studio, which part 4 puts there. Under it
+    **Cancel Build** and Hot Reload; the top bar's **Build** button beside Save (a
+    hammer, a spinner while it builds), as Unreal 4 had Compile on its toolbar.
+    **Ctrl+Alt+F11 is now Build C++** (Unreal's Live Coding keys build, then
+    reload); Hot Reload alone has no keys (the watcher does it as a library is
+    built). To undo: `shortcuts.rs`, `defaults()`, one line
+  - **In the background:** `nos_build_tool::BuildJob` runs CMake's two steps in a
+    thread, line by line; the editor goes on, a pending toast says seconds, the
+    line it's on and "Build > Cancel Build stops it" (our toasts take no clicks,
+    so no Cancel button in them). Cancel stops only what the build started: on
+    Windows each step joins a job object, closed with `TerminateJobObject`, so
+    the compiler and linker CMake started go with it. A second Build while one
+    runs starts nothing ("Already building"); closing the editor stops a build
+  - **Hot Reload takes over:** the watcher is held while building (a library half
+    linked is never looked at), then let go; a library that changed is loaded by
+    it once whole. Nothing changed: "Nothing changed: the C++ loaded is up to
+    date". A failed build keeps the old code (a failed link deletes the file:
+    then nothing is loaded until it's built), with a failure toast, and opens
+    Messages
+  - **Messages** (Unreal's Message Log, our name; a panel of the Window menu,
+    under the viewport with Assets and the Timeline): the last build's errors,
+    warnings and notes in order, each once, its place a link; a click opens the
+    file at the line in Visual Studio (`devenv /Edit file /Command "Edit.GoTo
+    n"`), else VS Code (`--goto file:line:column`), else the system's program;
+    never in a test or a run nobody is at. **Output** shows every line; every
+    line also goes into the log (target `nos_build`): there's no Console panel
+    yet (EDITOR.md 11). Read: Visual C++'s `file(line,column): error C2065:`
+    with its indented notes, the linker's `Keypad.obj : error LNK2019:`,
+    MSBuild's (its ` [x.vcxproj]` left out), CMake's `CMake Error at file:line`
+    with the lines under it, the header tool's, GCC's and Clang's; tested on
+    output taken from real builds of a broken copy of the Apartment
+  - **Where it builds:** CMake's build folder `build/` beside the game's
+    CMakeLists.txt (the one its comment names, gitignored for the Apartment),
+    RelWithDebInfo as `build.rs` builds it; the header tool is the engine's
+    (`NosGame.cmake` finds it). Unreal: `Intermediate/Build`
+  - **As the editor starts,** a library missing or built for another version
+    (`CppGameFailure::Missing`, `OtherVersion`: what building mends; a broken
+    one isn't asked about) is asked about: "Build the game's C++?", Build / Not
+    now. Never in a run nobody is at, which never builds by itself either
+  - Part 2's review, fixed: a class whose constructor throws in a reload is said
+    to be left out (`Reloaded { left_out }`, a failure toast), not "gone"; a file
+    dated ahead (another clock) counts as written; a reload asked while the file
+    is written says so once (`WaitsForFile`) and is looked at 4 times a second,
+    not every frame, as is one waiting for Play to stop; the file is opened
+    sharing read and delete (a linker renaming over it); `CppGameLibraries`
+    follows each reload; a C++ field in a level whose kind changed is skipped at
+    Play with a warning, the object still made
+  - Tested: the parser on real output (MSVC 14.51 through MSBuild 18.8, CMake
+    4.3.1, the header tool), the job with a fake build tool (steps, failure,
+    a missing program, cancel stopping a program it started at once), the
+    editor's builds (works and changes a library, fails with errors, fails with
+    nothing listed, a second while one runs, cancel), the question's states, the
+    code editor's command lines; the fixes with real libraries
+    (`GameProbeBThrows`)
 - [ ] Part 4, Tools > New C++ Class (a parent class, a name, the `.h` and `.cpp` made,
   listed in the game's classes file, Open in Visual Studio / VS Code) and a C++
   Classes folder in Assets, its classes dragged into the level

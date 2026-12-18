@@ -1361,7 +1361,9 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
 - [ ] A profiler window: time per system and per class over the last seconds
       (Unreal Insights, simply)
 - [ ] Message Log: problems found in the level (missing assets, events whose
-      target is gone), with a button to select the object (Unreal's Map Check)
+      target is gone), with a button to select the object (Unreal's Map Check).
+      **Messages** has the build's errors and warnings since roadmap item 31
+      part 3; the level's problems would be a second page in it
 
 ## 12. Sequencer
 - [x] Sequencer with keys for objects and bones
@@ -1501,3 +1503,9 @@ a game needs them:
       window with what each reload did (Unreal's Enable Live Coding and its
       console; for now always on, said in toasts and the log), left out of roadmap
       item 31 part 2
+- [ ] Build C++: Preferences > Source Code Editor to choose Visual Studio, VS
+      Code or another (Unreal's Source Code Editor; for now the first found),
+      a Build C++ dropdown beside the top bar's button (the configuration, Debug
+      or RelWithDebInfo, and Live Coding's options), and Messages' extras:
+      search, filter by errors / warnings, Clear, Copy, a click on a linker
+      error finding its function (left out of roadmap item 31 part 3)

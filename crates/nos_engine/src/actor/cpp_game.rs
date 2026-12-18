@@ -118,7 +118,31 @@ impl Drop for OpenLibrary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CppGameError {
     pub file: PathBuf,
+    /// What kind of failure: building the game's C++ again mends some.
+    pub failure: CppGameFailure,
     pub message: String,
+}
+
+/// Why a C++ game's library couldn't be loaded, as far as building it again
+/// goes (Unreal: `EModuleLoadResult`, and the editor's "missing or built with
+/// a different engine version" check as it starts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CppGameFailure {
+    /// There's no file: not built yet, or a failed link deleted it.
+    Missing,
+    /// Built for another API version of the engine, or before versions were
+    /// checked.
+    OtherVersion,
+    /// Anything else: not a library for this computer, a DLL it needs
+    /// missing, not a game's, an exception as it started or made its classes.
+    Other,
+}
+
+impl CppGameFailure {
+    /// Whether building the game's C++ again would mend it.
+    pub fn needs_building(self) -> bool {
+        matches!(self, Self::Missing | Self::OtherVersion)
+    }
 }
 
 impl fmt::Display for CppGameError {
@@ -129,11 +153,36 @@ impl fmt::Display for CppGameError {
 
 impl std::error::Error for CppGameError {}
 
-/// Each C++ game library the app tried to load
+/// Each C++ game library the app loaded
 /// ([`CppAppExt::load_cpp_game`](super::cpp::CppAppExt::load_cpp_game)) and how
-/// it went, in that order, for the editor to show.
+/// it is now, in that order, for the editor to show: the library in use, or
+/// why there's none. A Hot Reload changes it: the new library, or, if that
+/// failed, the one still in use (and the failure if none is).
 #[derive(Resource, Default, Debug)]
 pub struct CppGameLibraries(pub Vec<Result<CppGameLibrary, CppGameError>>);
+
+impl CppGameLibraries {
+    /// How the library `file` is now, if the app loaded it.
+    pub fn get(&self, file: &Path) -> Option<&Result<CppGameLibrary, CppGameError>> {
+        self.0.iter().find(|loaded| file_of(loaded) == file)
+    }
+
+    /// Puts how `file` is now in its place (or last, if it's new to the list).
+    pub(crate) fn set(&mut self, now: Result<CppGameLibrary, CppGameError>) {
+        let file = file_of(&now).to_path_buf();
+        match self.0.iter_mut().find(|loaded| file_of(loaded) == file) {
+            Some(place) => *place = now,
+            None => self.0.push(now),
+        }
+    }
+}
+
+fn file_of(loaded: &Result<CppGameLibrary, CppGameError>) -> &Path {
+    match loaded {
+        Ok(game) => &game.file,
+        Err(error) => &error.file,
+    }
+}
 
 /// Where the running project's C++ library called `name` is built: in
 /// `Binaries/` beside its `project.ron`, `Name.dll` on Windows (`libName.so` on
@@ -153,7 +202,7 @@ struct Tried {
     file: PathBuf,
     stamp: Stamp,
     /// What it gave, told, with the library while anything keeps it loaded.
-    result: Result<(CppGameLibrary, Weak<OpenLibrary>, CppGameEntry), String>,
+    result: Result<(CppGameLibrary, Weak<OpenLibrary>, CppGameEntry), (CppGameFailure, String)>,
 }
 
 /// Every library loaded so far: the same file, unchanged, isn't loaded twice
@@ -169,6 +218,14 @@ pub(crate) fn stamp_of(file: &Path) -> Result<Stamp, String> {
     Ok((metadata.modified().ok(), metadata.len()))
 }
 
+/// A file that can't be read: [`CppGameFailure::Missing`] if it isn't there.
+pub(crate) fn missing_or_other(file: &Path) -> CppGameFailure {
+    match std::fs::metadata(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => CppGameFailure::Missing,
+        _ => CppGameFailure::Other,
+    }
+}
+
 /// Seconds a library file must be left alone, after it was last written,
 /// before it's loaded again: a compiler may still be writing it.
 pub const CPP_GAME_SETTLE: Duration = Duration::from_secs(1);
@@ -179,8 +236,15 @@ pub const CPP_GAME_SETTLE: Duration = Duration::from_secs(1);
 /// is seen this way.
 pub(crate) fn is_settled(file: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(file) else { return false };
-    let old_enough = metadata.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= CPP_GAME_SETTLE);
-    old_enough && nobody_writes(file)
+    metadata.modified().is_ok_and(old_enough) && nobody_writes(file)
+}
+
+/// Whether a file written at `written` was left alone for [`CPP_GAME_SETTLE`].
+/// A time still to come (another computer's clock, a network drive) counts as
+/// long ago: it would never settle, and whether it's open to write still says
+/// if it's being written.
+fn old_enough(written: SystemTime) -> bool {
+    written.elapsed().map_or(true, |age| age >= CPP_GAME_SETTLE)
 }
 
 /// Whether `file` can be opened with nobody else allowed to write it: not if
@@ -191,8 +255,9 @@ fn nobody_writes(file: &Path) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // FILE_SHARE_READ only.
-        options.share_mode(1);
+        // FILE_SHARE_READ and FILE_SHARE_DELETE, not FILE_SHARE_WRITE: a
+        // linker that renames its finished file over this one isn't stopped.
+        options.share_mode(1 | 4);
     }
     options.open(file).is_ok()
 }
@@ -208,12 +273,13 @@ pub fn load_cpp_game_library(file: &Path) -> Result<CppGameLibrary, CppGameError
 /// Loads `file` as [`load_cpp_game_library`] does, `again`: a new copy even if
 /// it's loaded already and unchanged, for a Hot Reload by hand.
 pub(crate) fn load(file: &Path, again: bool) -> Result<CppGameLibrary, CppGameError> {
-    let fail = |message: String| CppGameError { file: file.to_path_buf(), message };
-    let stamp = stamp_of(file).map_err(fail)?;
+    let fail = |(failure, message): (CppGameFailure, String)| CppGameError { file: file.to_path_buf(), failure, message };
+    let other = |message: String| (CppGameFailure::Other, message);
+    let stamp = stamp_of(file).map_err(|message| fail((missing_or_other(file), message)))?;
     let mut tried = TRIED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(earlier) = tried.iter().find(|t| t.file == file && t.stamp == stamp) {
         match &earlier.result {
-            Err(message) if !again => return Err(fail(message.clone())),
+            Err(why) if !again => return Err(fail(why.clone())),
             Ok((told, library, entry)) if !again => {
                 if let Some(library) = library.upgrade() {
                     return Ok(CppGameLibrary { code: Some(GameCode { library, entry: *entry }), ..told.clone() });
@@ -223,8 +289,8 @@ pub(crate) fn load(file: &Path, again: bool) -> Result<CppGameLibrary, CppGameEr
         }
     }
     tried.retain(|t| !(t.file == file && t.stamp == stamp));
-    let copy = copy_to_load(file).map_err(|e| fail(format!("it couldn't be copied to be loaded: {e}")))?;
-    let result = open(&copy, file.parent().unwrap_or(Path::new("."))).and_then(|library| {
+    let copy = copy_to_load(file).map_err(|e| fail(other(format!("it couldn't be copied to be loaded: {e}"))))?;
+    let result = open(&copy, file.parent().unwrap_or(Path::new("."))).map_err(other).and_then(|library| {
         // SAFETY: these are the functions engine.h gives these names to, with
         // these signatures; they're used only while `library` is loaded.
         let exports = unsafe {
@@ -389,21 +455,25 @@ struct Exports {
 /// checks): how it was built, its classes' names, a note, and its classes' entry.
 /// Nothing but the version is called before the version matches: a library of
 /// another version may lay out `NosClass`, its values or its numbers otherwise.
-fn check(exports: &Exports, engine_debug: bool) -> Result<(CppBuild, Vec<String>, Option<String>, CppGameEntry), String> {
+fn check(
+    exports: &Exports,
+    engine_debug: bool,
+) -> Result<(CppBuild, Vec<String>, Option<String>, CppGameEntry), (CppGameFailure, String)> {
     let Some(classes) = exports.classes else {
-        return Err("it isn't a game's library: it has no nos_game_classes (NOS_GAME_CLASSES, in one of the \
-                    game's .cpp files, makes it)"
-            .to_string());
+        let why = "it isn't a game's library: it has no nos_game_classes (NOS_GAME_CLASSES, in one of the \
+                   game's .cpp files, makes it)";
+        return Err((CppGameFailure::Other, why.to_string()));
     };
     let Some(api_version) = exports.api_version else {
-        return Err("it was built before the engine checked versions (it has no nos_game_api_version): build the \
-                    game's C++ again"
-            .to_string());
+        let why = "it was built before the engine checked versions (it has no nos_game_api_version): build the \
+                   game's C++ again";
+        return Err((CppGameFailure::OtherVersion, why.to_string()));
     };
     let version = api_version();
     if version != NOS_API_VERSION {
-        return Err(format!(
-            "it was built for engine API {version}, and this engine's is {NOS_API_VERSION}: build the game's C++ again"
+        return Err((
+            CppGameFailure::OtherVersion,
+            format!("it was built for engine API {version}, and this engine's is {NOS_API_VERSION}: build the game's C++ again"),
         ));
     }
     let build = match exports.build.map(|build| build()) {
@@ -415,11 +485,10 @@ fn check(exports: &Exports, engine_debug: bool) -> Result<(CppBuild, Vec<String>
     let list = unsafe { classes(&mut count) };
     if list.is_null() {
         let said = exports.error.map(|error| text(error())).unwrap_or_default();
-        return Err(if said.is_empty() {
-            "it gave no classes".to_string()
-        } else {
-            format!("a C++ exception while making its classes: {said}")
-        });
+        return Err((
+            CppGameFailure::Other,
+            if said.is_empty() { "it gave no classes".to_string() } else { format!("a C++ exception while making its classes: {said}") },
+        ));
     }
     // SAFETY: `count` pointers to class tables, which live as long as the library.
     let names = unsafe { std::slice::from_raw_parts(list, count as usize) }
@@ -475,7 +544,11 @@ mod tests {
     }
 
     fn checked(exports: &Exports, engine_debug: bool) -> Result<(CppBuild, Vec<String>, Option<String>), String> {
-        check(exports, engine_debug).map(|(build, names, note, _)| (build, names, note))
+        check(exports, engine_debug).map(|(build, names, note, _)| (build, names, note)).map_err(|(_, why)| why)
+    }
+
+    fn failure(exports: &Exports) -> CppGameFailure {
+        check(exports, true).err().map(|(failure, _)| failure).expect("refused")
     }
 
     #[test]
@@ -488,6 +561,10 @@ mod tests {
         assert!(checked(&before, true).unwrap_err().contains("built before the engine checked versions"));
         let not_a_game = Exports { classes: None, ..exports(no_classes) };
         assert!(checked(&not_a_game, true).unwrap_err().contains("isn't a game's library"));
+        // Building again mends another version, not a library that isn't a game's.
+        assert_eq!((failure(&old), failure(&before)), (CppGameFailure::OtherVersion, CppGameFailure::OtherVersion));
+        assert_eq!((failure(&not_a_game), failure(&exports(no_classes))), (CppGameFailure::Other, CppGameFailure::Other));
+        assert!(CppGameFailure::Missing.needs_building() && !CppGameFailure::Other.needs_building());
     }
 
     #[test]
@@ -516,13 +593,47 @@ mod tests {
         let missing = load_cpp_game_library(&dir.join("Nothing.dll")).unwrap_err();
         assert!(missing.message.contains("isn't there. Build the game's C++ first"), "{missing}");
         assert!(missing.to_string().starts_with("Couldn't load the game's C++ ("), "{missing}");
+        assert_eq!(missing.failure, CppGameFailure::Missing);
         let text = dir.join(format!("Text{}", std::env::consts::DLL_SUFFIX));
         std::fs::write(&text, "not a library").unwrap();
         let wrong = load_cpp_game_library(&text).unwrap_err();
         #[cfg(windows)]
         assert!(wrong.message.contains("isn't a library this computer can load"), "{wrong}");
+        assert_eq!(wrong.failure, CppGameFailure::Other);
         // Asked again, unchanged: the same answer, nothing loaded again.
         assert_eq!(load_cpp_game_library(&text).unwrap_err(), wrong);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_dated_in_the_future_counts_as_settled() {
+        let now = SystemTime::now();
+        assert!(!old_enough(now), "just written");
+        assert!(old_enough(now - CPP_GAME_SETTLE - Duration::from_millis(10)));
+        assert!(old_enough(now + Duration::from_secs(3600)), "another clock: else it never settles");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_open_to_write_isnt_settled_but_one_open_to_rename_is() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("nos_cpp_game_settle_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Game.dll");
+        std::fs::write(&file, "built").unwrap();
+        assert!(nobody_writes(&file));
+        {
+            // A linker writing it.
+            let _writing = std::fs::OpenOptions::new().write(true).share_mode(1 | 2 | 4).open(&file).unwrap();
+            assert!(!nobody_writes(&file));
+        }
+        {
+            // A linker about to rename its finished file over it: reading
+            // and deleting (GENERIC_READ, DELETE), not writing.
+            let _renaming =
+                std::fs::OpenOptions::new().access_mode(0x8000_0000 | 0x0001_0000).share_mode(1 | 4).open(&file).unwrap();
+            assert!(nobody_writes(&file));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -543,6 +654,18 @@ mod tests {
         let system = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\version.dll");
         let error = load_cpp_game_library(&system).unwrap_err();
         assert!(error.message.contains("isn't a game's library: it has no nos_game_classes"), "{error}");
+    }
+
+    #[test]
+    fn the_libraries_list_says_how_each_is_now() {
+        let error = |file: &str, failure| CppGameError { file: file.into(), failure, message: "why".into() };
+        let mut list = CppGameLibraries::default();
+        list.set(Err(error("A.dll", CppGameFailure::Missing)));
+        list.set(Err(error("B.dll", CppGameFailure::Other)));
+        list.set(Err(error("A.dll", CppGameFailure::OtherVersion)));
+        assert_eq!(list.0.len(), 2, "in its place");
+        assert_eq!(list.get(Path::new("A.dll")).and_then(|l| l.as_ref().err()).map(|e| e.failure), Some(CppGameFailure::OtherVersion));
+        assert!(list.get(Path::new("C.dll")).is_none());
     }
 
     #[test]

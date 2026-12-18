@@ -86,7 +86,8 @@ fn build_test_classes(include: &Path, out: &Path) {
 
 /// Game libraries for the tests of loading one (tests/game_library.rs), each
 /// from tests/dll/GameProbe.cpp, built by the compiler itself into OUT_DIR/dll:
-/// as it is, changed (GameProbeB, for Hot Reload), as a debug build, for an
+/// as it is, changed (GameProbeB, for Hot Reload; GameProbeBThrows, its Probe's
+/// constructor throwing), as a debug build, for an
 /// older API, with a class that throws, and needing a DLL of its own
 /// (GameProbeHelper.cpp): beside it (GameProbeNeeds), or built in a folder of
 /// its own and then deleted (GameProbeOrphan).
@@ -122,9 +123,10 @@ fn build_test_libraries(include: &Path, out: &Path) {
         let output = command.output().expect("the C++ compiler runs");
         assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stdout));
     };
-    let ways: [(&str, &[&str]); 5] = [
+    let ways: [(&str, &[&str]); 6] = [
         ("GameProbe", &["/MD"]),
         ("GameProbeB", &["/MD", "/DNOS_PROBE_B"]),
+        ("GameProbeBThrows", &["/MD", "/DNOS_PROBE_B", "/DNOS_PROBE_CTOR_THROWS"]),
         ("GameProbeDebug", &["/MDd", "/D_DEBUG"]),
         ("GameProbeOld", &["/MD", "/DNOS_PROBE_OLD_API"]),
         ("GameProbeThrows", &["/MD", "/DNOS_PROBE_THROWS"]),

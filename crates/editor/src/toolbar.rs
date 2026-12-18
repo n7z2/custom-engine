@@ -1,8 +1,9 @@
 //! The editor's top bar, our own layout (rule 15): one bar where Unreal 5.8 has
 //! a menu row and a toolbar row. The menus on the left; in the middle the Play
 //! group (Play and its options while editing, Stop and the options while
-//! playing); on the right Save, Create (Unreal's Quick Add) and Select (the mode
-//! selector). Only what this editor can do is on it: Simulate and Export come
+//! playing); on the right Save, Build (the game's C++: Unreal's Compile
+//! button), Create (Unreal's Quick Add) and Select (the mode selector). Only
+//! what this editor can do is on it: Simulate and Export come
 //! with their roadmap items (what Unreal has and we don't yet:
 //! [EDITOR.md](../../../docs/roadmap/EDITOR.md) 1).
 //!
@@ -22,6 +23,8 @@ use crate::{
 pub enum Tool {
     /// Save Level.
     Save,
+    /// Build C++ (a spinner while it builds).
+    Build,
     /// The mode selector (Unreal's "Selection Mode"; ours is Select).
     Mode,
     /// Create (Unreal's Quick Add): everything that can be put in the level
@@ -38,6 +41,7 @@ impl Tool {
     pub fn command(self) -> Option<MenuCommand> {
         match self {
             Self::Save => Some(MenuCommand::SaveLevel),
+            Self::Build => Some(MenuCommand::BuildCpp),
             Self::Play => Some(MenuCommand::Play),
             Self::Stop => Some(MenuCommand::Stop),
             Self::Mode | Self::Create | Self::PlayOptions => None,
@@ -62,7 +66,7 @@ pub fn play_group(playing: bool) -> [Tool; 2] {
 }
 
 /// The right of the top bar, from left to right.
-pub const RIGHT_GROUP: [Tool; 3] = [Tool::Save, Tool::Create, Tool::Mode];
+pub const RIGHT_GROUP: [Tool; 4] = [Tool::Save, Tool::Build, Tool::Create, Tool::Mode];
 
 /// Every button and dropdown of the top bar from left to right (after the
 /// menus): the Play group, then the right group.
@@ -141,7 +145,7 @@ pub fn dropdown(tool: Tool) -> Vec<Line> {
             lines
         }
         Tool::Create => vec![Line::CreateMenu],
-        Tool::Save | Tool::Play | Tool::Stop => Vec::new(),
+        Tool::Save | Tool::Build | Tool::Play | Tool::Stop => Vec::new(),
     }
 }
 
@@ -274,9 +278,17 @@ fn draw_tool(
         let enabled = command.why_not(now).is_none();
         let icon = if matches!(tool, Tool::Play | Tool::Stop) { "" } else { command.icon() };
         let button = egui::Button::new(egui::RichText::new(icon).size(19.0).color(theme::TEXT)).min_size(BUTTON);
+        let building = tool == Tool::Build && now.building;
+        // While building: a spinner where the hammer was, greyed (a second
+        // click starts nothing; the tooltip says how to cancel).
+        let button = if building { egui::Button::new("").min_size(BUTTON) } else { button };
         let response = ui.add_enabled(enabled, button);
         if matches!(tool, Tool::Play | Tool::Stop) {
             paint_play_icon(ui, tool, response.rect, enabled);
+        }
+        if building {
+            let spinner = egui::Rect::from_center_size(response.rect.center(), egui::vec2(16.0, 16.0));
+            ui.put(spinner, egui::Spinner::new().size(16.0).color(theme::ACCENT));
         }
         let tip = command.tooltip(now);
         let response = if enabled { response.on_hover_text(tip) } else { response.on_disabled_hover_text(tip) };
@@ -344,10 +356,10 @@ mod tests {
     fn play_in_the_middle_and_save_create_select_on_the_right() {
         use Tool::*;
         assert_eq!(play_group(false), [Play, PlayOptions]);
-        assert_eq!(RIGHT_GROUP, [Save, Create, Mode]);
-        assert_eq!(tools(false), [Play, PlayOptions, Save, Create, Mode]);
+        assert_eq!(RIGHT_GROUP, [Save, Build, Create, Mode]);
+        assert_eq!(tools(false), [Play, PlayOptions, Save, Build, Create, Mode]);
         // While playing, Stop stands where Play was; Play isn't there.
-        assert_eq!(tools(true), [Stop, PlayOptions, Save, Create, Mode]);
+        assert_eq!(tools(true), [Stop, PlayOptions, Save, Build, Create, Mode]);
         assert_eq!(Tool::named("create"), Some(Create));
         assert_eq!(Tool::named("play-options"), Some(PlayOptions));
         assert_eq!(Tool::named("select"), Some(Mode));
@@ -359,6 +371,7 @@ mod tests {
         assert_eq!(Tool::Save.command(), Some(MenuCommand::SaveLevel));
         assert_eq!(Tool::Play.command(), Some(MenuCommand::Play));
         assert_eq!(Tool::Stop.command(), Some(MenuCommand::Stop));
+        assert_eq!(Tool::Build.command(), Some(MenuCommand::BuildCpp));
         for tool in [Tool::Mode, Tool::Create, Tool::PlayOptions] {
             assert_eq!(tool.command(), None, "{tool:?} is a dropdown");
             assert!(!dropdown(tool).is_empty());
@@ -380,6 +393,8 @@ mod tests {
         let playing = MenuContext { playing: true, ..default() };
         assert_eq!(MenuCommand::Stop.tooltip(&playing), "Stop (Esc)");
         assert_eq!(MenuCommand::SaveLevel.tooltip(&playing), "Save Level (Ctrl+S)\nNot while playing");
+        let building = MenuContext { building: true, can_build: true, ..default() };
+        assert_eq!(MenuCommand::BuildCpp.tooltip(&building), "Build C++ (Ctrl+Alt+F11)\nAlready building: Build > Cancel Build stops it");
     }
 
     #[test]
@@ -484,11 +499,12 @@ mod tests {
         let play = play.expect("Play's triangle");
         assert!((play.x - 800.0).abs() < 30.0, "Play at {play:?}");
         assert!(*menus.last().unwrap() < play.x);
-        // Save, Create and Select on the right, in that order.
+        // Save, Build, Create and Select on the right, in that order.
         let save = x_of(&texts, MenuCommand::SaveLevel.icon());
+        let build = x_of(&texts, MenuCommand::BuildCpp.icon());
         let create = x_of(&texts, "Create");
         let select = x_of(&texts, "Select");
-        assert!(play.x < save && save < create && create < select, "{save} {create} {select}");
+        assert!(play.x < save && save < build && build < create && create < select, "{save} {build} {create} {select}");
         assert!(select > 1500.0, "against the right edge: {select}");
         // While playing, Stop in Play's place and no Play.
         let (_, play, _) = top_bar(1600.0, true);

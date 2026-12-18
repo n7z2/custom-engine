@@ -3,7 +3,8 @@
 // runtime), for an older engine API, with a class whose fields() throws,
 // needing a DLL of its own (GameProbeHelper.cpp), there beside it or not, and
 // changed, for Hot Reload (NOS_PROBE_B: Probe with a field gone, one added and
-// another way of starting, and a class more).
+// another way of starting, and a class more; with NOS_PROBE_CTOR_THROWS too,
+// Probe's constructor throws).
 #include <nos/actor.hpp>
 
 #include <stdexcept>
@@ -19,6 +20,9 @@ extern "C" __declspec(dllimport) float probe_helper_speed();
 
 class Probe : public nos::Actor {
 public:
+#ifdef NOS_PROBE_CTOR_THROWS
+    Probe() { throw std::runtime_error("Probe: no constructor today"); }
+#endif
 #ifdef NOS_PROBE_NEEDS_HELPER
     float speed = probe_helper_speed();
 #else

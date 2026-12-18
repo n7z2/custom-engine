@@ -2340,6 +2340,7 @@ dependencies = [
  "bevy_egui",
  "egui-phosphor",
  "egui_dock",
+ "nos_build_tool",
  "nos_engine",
  "ron",
  "serde",

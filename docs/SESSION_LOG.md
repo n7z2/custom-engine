@@ -5,6 +5,83 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 125, building the game's C++ from the editor (item 31 part 3)
+
+**Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts", part 3: what was decided
+and why)
+- `nos_build_tool`: `BuildJob` (new `job.rs`) runs CMake's two steps (`GameBuild::steps`)
+  in a thread, line by line; `cancel()` stops only what it started (a Windows job
+  object), a dropped job too. `messages.rs` (new): `MessageParser` / `parse_output` read
+  Visual C++'s, the linker's, MSBuild's, CMake's, the header tool's, GCC's and Clang's
+  messages into `BuildMessage`s (file, line, column, code, text); `find_visual_studio()`
+- Editor (`build_cpp.rs`, new): **Build > C++ > Build C++** (Ctrl+Alt+F11, taken from Hot
+  Reload, as Unreal's Live Coding keys build then reload) and **Cancel Build**, not Tools
+  (our Build menu has the C++ section; Tools gets New C++ Class in part 4); the top bar's
+  **Build** (a spinner while building). Pending toast with seconds, the line it's on and
+  "Build > Cancel Build stops it"; then "Built the game's C++" (Hot Reload loads it: the
+  watcher is held while building), "Build failed: the game's C++ is as it was", "Build
+  cancelled". A second Build does nothing but say so
+- **Messages** (Window > Messages, under the viewport with Assets): the last build's
+  errors, warnings and notes, a click on the place opens the file at the line in Visual
+  Studio, else VS Code, else the system's program (never in tests or hidden runs);
+  Output: every line (also in the log). Opened by a failed build
+- As the editor starts: "Build the game's C++?" (Build / Not now) when a library is
+  missing or built for another version (`CppGameFailure`), never in hidden runs, which
+  never build by themselves. Flags `--build-cpp`, `--build-question`, `--messages-output`
+- Part 2's review: a class whose constructor throws in a reload is "left out", not
+  "gone"; a file dated ahead counts as written; a reload asked while the file is written
+  says so once (`WaitsForFile`); no more looking every frame (also while waiting for
+  Stop with the file deleted); share mode read | delete; `CppGameLibraries` follows each
+  reload; a C++ field in a level whose kind changed is skipped at Play with a warning
+- Later (EDITOR.md): choosing the code editor, a Build dropdown, Messages' search,
+  filters, Clear and Copy
+- Tests: nos_build_tool 11 (the parser on real output from a broken copy of the
+  Apartment, the job with `cmd.exe` as a fake tool: steps, failure, a missing program,
+  cancel), editor 8 (builds with a fake tool: works, fails, fails with nothing listed,
+  second build, cancel; the question's states; the code editor's command lines; the
+  Messages panel's home), engine 3, game_library 3 with real DLLs (`GameProbeBThrows`)
+- Built and tested with the Windows `cargo.exe` (from WSL): `cargo.exe build` finished,
+  `cargo.exe test --workspace --lib --bins --tests --no-fail-fast`: everything not drawn
+  on the GPU passed (editor 296 + 2 + 6, nos_build_tool 14, nos_derive 2, engine 356,
+  cpp_parity 3, manual 14, old_name 2, nos_header_tool 7, the test level's classes 73,
+  game_library 8, woods 3: 786); the 25 GPU picture tests (copies, leaves, picture,
+  texture_layers, volumetric_fog, wind) timed out waiting for the GPU ("no picture came
+  back", wgpu "timed out while waiting on the last successful submission"): the GPU was
+  ~95% busy with the user's browser and the desktop at the time. Nothing in them is
+  changed by this session; in the first full run only 1 of them failed. Run again by
+  the coordinator with `cargo.exe test -p nos_engine --test copies --test picture
+  --test texture_layers --test leaves --test volumetric_fog --test wind` once the GPU
+  was free (36%): all 25 `ok` (copies 3, leaves 5, picture 3, texture_layers 3,
+  volumetric_fog 5, wind 6), the same as a build of 5ffb50a in its own folder.
+
+**Checked by eye** (hidden runs, `screenshots/s125/`, on a copy of `test_level/` in
+`target/s125/proj` with a broken `Door.cpp` and `Keypad.cpp`: nothing wrote to
+`test_level/` or `.editor`)
+- `a-building.png`: Build menu while building (Build C++ greyed, Cancel Build), the top
+  bar's spinner, "Building the game's C++, 4 s · Checking File Globs"
+- `b-failed-build.png`: a real failed MSVC build: Messages opened under the viewport,
+  3 warnings and an error with its notes, each with its place (taken before "1 errors"
+  was mended); `c-failed-build-hover.png`: again (Door.cpp already built, so only the
+  error): "Build C++ failed in 4 s: 1 error, 0 warnings"
+- `d-build-question.png`: the library taken away: "Build the game's C++? Apartment.dll
+  isn't built yet", Build / Not now
+- `e-built-and-reloaded.png`: built from nothing: "succeeded, 0 errors, 3 warnings", Hot
+  Reload loaded it (13 classes, in the log); `f-built-toasts-output.png`: Output, and
+  "Reloaded the game's C++" fading; `g-window-menu.png`: Window > Messages
+
+**Unverified**
+- A click on a message opening Visual Studio at the line (`devenv /Edit` with
+  `/Command "Edit.GoTo n"`: tested as a command line, never run), VS Code's `--goto`
+- Ctrl+Alt+F11 and Cancel Build by hand (the flag runs the menu's command; cancel tested
+  with a fake tool); Build / Not now clicked by hand
+- A build with Ninja or another generator than Visual Studio's; a game without
+  Visual Studio (VS Code or the system's program)
+
+**Next**: item 31 part 4, Tools > New C++ Class and a C++ Classes folder. Part 5 waits
+for the user's word.
+
+---
+
 ## 2026-12-18: Session 124, Hot Reload of the game's C++ (item 31 part 2)
 
 **Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts", part 2: what was decided

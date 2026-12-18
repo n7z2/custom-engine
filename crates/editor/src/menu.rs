@@ -98,14 +98,20 @@ pub enum MenuCommand {
     ProjectSettings,
     /// Edit > Preferences: opens the person's own settings for the editor.
     Preferences,
-    /// Build > Hot Reload (Ctrl+Alt+F11): the game's C++ loaded again
-    /// (Unreal's Live Coding; while playing, when play stops).
+    /// Build > Hot Reload: the game's C++ loaded again as it's built
+    /// (Unreal's Live Coding without its compile; while playing, when play stops).
     HotReload,
+    /// Build > Build C++ and the top bar's Build (Ctrl+Alt+F11): the game's
+    /// C++ built in the background, then Hot Reload (Unreal's Compile button,
+    /// Live Coding's compile).
+    BuildCpp,
+    /// Build > Cancel Build: stops the build running.
+    CancelBuild,
 }
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -128,6 +134,8 @@ impl MenuCommand {
         Self::ProjectSettings,
         Self::Preferences,
         Self::HotReload,
+        Self::BuildCpp,
+        Self::CancelBuild,
     ];
 
     /// Its words in the menu (Unreal's lines, in our own words: rule 15).
@@ -155,6 +163,8 @@ impl MenuCommand {
             Self::ProjectSettings => "Project Settings...",
             Self::Preferences => "Preferences...",
             Self::HotReload => "Hot Reload",
+            Self::BuildCpp => "Build C++",
+            Self::CancelBuild => "Cancel Build",
         }
     }
 
@@ -181,6 +191,8 @@ impl MenuCommand {
             Self::ProjectSettings => icons::GEAR_SIX,
             Self::Preferences => icons::USER_GEAR,
             Self::HotReload => icons::ARROWS_CLOCKWISE,
+            Self::BuildCpp => icons::HAMMER,
+            Self::CancelBuild => icons::X_SQUARE,
         }
     }
 
@@ -217,9 +229,13 @@ impl MenuCommand {
         match self {
             Play if now.playing => Some("Already playing"),
             Stop if !now.playing => Some("Not playing"),
+            BuildCpp if now.building => Some("Already building: Build > Cancel Build stops it"),
+            BuildCpp if !now.can_build => Some("The project has no C++ to build (no CMakeLists.txt in its folder)"),
+            CancelBuild if !now.building => Some("Nothing is being built"),
             // Project Settings and Preferences can change while playing, as in
-            // Unreal; Hot Reload is asked then, and done when play stops.
-            NewLevel(_) | Exit | Play | Stop | ProjectSettings | Preferences | HotReload => None,
+            // Unreal; Hot Reload is asked then, and done when play stops; a
+            // build runs while playing, as Unreal's, and reloads at Stop.
+            NewLevel(_) | Exit | Play | Stop | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild => None,
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
@@ -259,6 +275,10 @@ pub struct MenuContext {
     /// The viewport camera flies (right mouse button held): the keys are its
     /// (Preferences > Shortcuts > Flying), as in Unreal's viewport.
     pub flying: bool,
+    /// The game's C++ is being built (Build C++).
+    pub building: bool,
+    /// The project has C++ to build (a CMakeLists.txt).
+    pub can_build: bool,
 }
 
 impl MenuContext {
@@ -275,6 +295,8 @@ impl MenuContext {
             picking_colour: state.colour_picker.open,
             colour_changed: state.colour_picker.changed,
             flying: false,
+            building: state.cpp_build.is_running(),
+            can_build: crate::build_cpp::has_cpp(&crate::build_cpp::project_dir()),
         }
     }
 }
@@ -331,7 +353,15 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
         ],
         Menu::Window => vec![Panels],
         Menu::Tools => vec![Heading("AUDIO"), Submenu(icons::SPEAKER_HIGH, "Sound Volumes", vec![SoundVolumes])],
-        Menu::Build => vec![Heading("LIGHTING"), Command(C::BakeLighting), Separator, Heading("C++"), Command(C::HotReload)],
+        Menu::Build => vec![
+            Heading("LIGHTING"),
+            Command(C::BakeLighting),
+            Separator,
+            Heading("C++"),
+            Command(C::BuildCpp),
+            Command(C::CancelBuild),
+            Command(C::HotReload),
+        ],
         Menu::Select => vec![
             Heading("SELECTION"),
             Command(C::SelectAll),
@@ -583,6 +613,8 @@ pub fn run(world: &mut World, command: MenuCommand) {
                 world.resource_mut::<EditorState>().toasts.info("The project has no C++ to reload");
             }
         },
+        BuildCpp => crate::build_cpp::start_build(world),
+        CancelBuild => crate::build_cpp::cancel_build(world),
     }
 }
 
@@ -681,7 +713,7 @@ mod tests {
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
         assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Preferences, C::ProjectSettings]);
-        assert_eq!(lines(Menu::Build), [C::BakeLighting, C::HotReload]);
+        assert_eq!(lines(Menu::Build), [C::BakeLighting, C::BuildCpp, C::CancelBuild, C::HotReload]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
         assert!(entries(Menu::File).contains(&Entry::Submenu(icons::FOLDER_OPEN, "Open Level", vec![Entry::LevelList])));
@@ -714,7 +746,8 @@ mod tests {
         assert_eq!(text(C::Duplicate), "Ctrl+D");
         assert_eq!(text(C::Delete), "Delete");
         assert_eq!(text(C::BakeLighting), "Ctrl+Shift+;");
-        assert_eq!(text(C::HotReload), "Ctrl+Alt+F11", "Unreal's Live Coding keys");
+        assert_eq!(text(C::BuildCpp), "Ctrl+Alt+F11", "Unreal's Live Coding keys: build, then reload");
+        assert_eq!((text(C::HotReload), text(C::CancelBuild)), (String::new(), String::new()));
         assert_eq!(text(C::SelectAll), "Ctrl+A");
         assert_eq!(text(C::DeselectAll), "Esc");
         assert_eq!(text(C::InvertSelection), "Ctrl+I");
@@ -743,7 +776,7 @@ mod tests {
 
     #[test]
     fn each_shortcut_runs_the_command_its_menu_line_shows() {
-        let now = MenuContext { selected: 1, undo: Some("Move".into()), redo: Some("Move".into()), ..default() };
+        let now = MenuContext { selected: 1, undo: Some("Move".into()), redo: Some("Move".into()), can_build: true, ..default() };
         let playing = MenuContext { playing: true, ..now.clone() };
         for command in MenuCommand::ALL {
             let now = if command == MenuCommand::Stop { &playing } else { &now };
@@ -926,6 +959,14 @@ mod tests {
         assert_eq!(C::Stop.why_not(&playing), None);
         assert_eq!(C::Play.why_not(&playing), Some("Already playing"));
         assert_eq!(C::HotReload.why_not(&playing), None, "asked while playing, done when play stops");
+        // Build C++: once at a time, only with C++ to build; while playing too.
+        assert_eq!(C::BuildCpp.why_not(&nothing), Some("The project has no C++ to build (no CMakeLists.txt in its folder)"));
+        let can = MenuContext { can_build: true, playing: true, ..default() };
+        assert_eq!(C::BuildCpp.why_not(&can), None);
+        assert_eq!(C::CancelBuild.why_not(&can), Some("Nothing is being built"));
+        let building = MenuContext { building: true, ..can };
+        assert_eq!(C::BuildCpp.why_not(&building), Some("Already building: Build > Cancel Build stops it"));
+        assert_eq!(C::CancelBuild.why_not(&building), None);
     }
 
     #[test]
@@ -996,9 +1037,15 @@ mod tests {
         assert!(said, "says why nothing is baked");
         world.remove_resource::<ActiveLightingMethod>();
 
-        // No C++ game: said so.
+        // No C++ game: said so, nothing built (the editor's own folder has no CMakeLists.txt).
         run(&mut world, C::HotReload);
         let said = world.resource::<EditorState>().toasts.list().iter().any(|t| t.text == "The project has no C++ to reload");
+        assert!(said);
+        run(&mut world, C::BuildCpp);
+        let said = world.resource::<EditorState>().toasts.list().iter().any(|t| t.text == "No C++ to build");
+        assert!(said && !world.resource::<EditorState>().cpp_build.is_running());
+        run(&mut world, C::CancelBuild);
+        let said = world.resource::<EditorState>().toasts.list().iter().any(|t| t.text == "Nothing is being built");
         assert!(said);
 
         let next = |world: &World| match world.resource::<NextState<EngineMode>>() {

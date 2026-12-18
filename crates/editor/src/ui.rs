@@ -94,6 +94,8 @@ pub struct EditorState {
     /// The colour picker at the end of the last UI pass: open, whether Esc is
     /// its own, and a command waiting for it to end (`colour_picker::Status`).
     pub colour_picker: crate::colour_picker::Status,
+    /// Building the game's C++ (Build C++), its messages, the start-up question.
+    pub cpp_build: crate::build_cpp::CppBuilds,
 }
 
 /// What happens to the open level next.

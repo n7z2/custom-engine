@@ -14,8 +14,8 @@ use bevy::prelude::*;
 use nos_engine::{
     actor::{
         cpp::{
-            cpp_game_file, load_cpp_game_library, reload_cpp_game, CppAppExt, CppBuild, CppGameLibraries,
-            CppHotReload, CppHotReloadReport, CppReloadOutcome,
+            cpp_game_file, load_cpp_game_library, reload_cpp_game, CppAppExt, CppBuild, CppGameFailure,
+            CppGameLibraries, CppHotReload, CppHotReloadReport, CppReloadOutcome,
         },
         ActorData, ActorRegistry,
     },
@@ -263,4 +263,95 @@ fn a_changed_library_is_reloaded_once_whole_and_after_play() {
     assert_eq!(copies_loaded(&file), 1);
     play(&mut app);
     assert_eq!(started(&app, placed).0, ["A", "red"], "A, the colour gone with B: its default");
+}
+
+/// The classes the libraries list says `file` has now, or why it has none.
+fn listed(app: &App, file: &Path) -> Result<Vec<String>, CppGameFailure> {
+    match app.world().resource::<CppGameLibraries>().get(file).expect("listed") {
+        Ok(game) => Ok(game.classes.clone()),
+        Err(error) => Err(error.failure),
+    }
+}
+
+#[test]
+fn a_class_whose_constructor_throws_in_a_reload_is_said_to_be_left_out() {
+    let file = hot_library("ctor", "HotProbeCtor");
+    build_as(&file, "GameProbe");
+    let mut app = test_app(60.0);
+    app.load_cpp_game(&file);
+    stop(&mut app);
+    let placed = place_probe(&mut app);
+    build_as(&file, "GameProbeBThrows");
+    let CppReloadOutcome::Reloaded { classes, classes_gone, left_out, .. } = reload_cpp_game(app.world_mut(), &file) else {
+        panic!("B loads, but for Probe")
+    };
+    assert_eq!(classes, ["Newcomer"]);
+    assert_eq!((classes_gone, left_out), (vec![], vec!["Probe".to_string()]), "not gone: its constructor threw");
+    assert!(!app.world().resource::<ActorRegistry>().0.contains_key("Probe"));
+    assert!(app.world().get::<ActorData>(placed).unwrap().fields.contains_key("colour_name"), "its objects keep their data");
+    // Built again without the mistake: back, the data kept.
+    build_as(&file, "GameProbe");
+    let CppReloadOutcome::Reloaded { classes, left_out, .. } = reload_cpp_game(app.world_mut(), &file) else { panic!("A loads") };
+    assert_eq!((classes, left_out), (vec!["Probe".to_string()], vec![]));
+    play(&mut app);
+    assert_eq!(started(&app, placed).0, ["A", "blue"]);
+}
+
+#[test]
+fn the_libraries_list_follows_each_reload() {
+    let file = hot_library("listed", "HotProbeListed");
+    let mut app = test_app(60.0);
+    // Not built yet as the editor starts.
+    app.load_cpp_game(&file);
+    assert_eq!(listed(&app, &file), Err(CppGameFailure::Missing));
+    app.world_mut().resource_mut::<CppHotReload>().watch = true;
+    stop(&mut app);
+    // Then built (the editor's Build C++): loaded, listed.
+    build_as(&file, "GameProbe");
+    std::thread::sleep(Duration::from_millis(300));
+    app.update();
+    assert!(matches!(reports(&mut app).as_slice(), [CppHotReloadReport { outcome: CppReloadOutcome::Reloaded { .. }, .. }]));
+    assert_eq!(listed(&app, &file), Ok(vec!["Probe".to_string()]));
+    assert!(app.world().resource::<ActorRegistry>().0.contains_key("Probe"));
+    // Built for another API: that's refused, and the list still says what's in use.
+    build_as(&file, "GameProbeOld");
+    let CppReloadOutcome::Failed(old) = reload_cpp_game(app.world_mut(), &file) else { panic!("refused") };
+    assert_eq!(old.failure, CppGameFailure::OtherVersion);
+    assert_eq!(listed(&app, &file), Ok(vec!["Probe".to_string()]), "A is still the one in use");
+    build_as(&file, "GameProbeB");
+    reload_cpp_game(app.world_mut(), &file);
+    assert_eq!(listed(&app, &file), Ok(vec!["Newcomer".to_string(), "Probe".to_string()]));
+    assert_eq!(app.world().resource::<CppGameLibraries>().0.len(), 1, "one line for the file");
+}
+
+#[test]
+fn a_reload_asked_while_the_file_is_written_says_so_once_and_one_dated_ahead_loads() {
+    let file = hot_library("asked", "HotProbeAsked");
+    build_as(&file, "GameProbe");
+    let mut app = test_app(60.0);
+    app.load_cpp_game(&file);
+    stop(&mut app);
+    let look = || std::thread::sleep(Duration::from_millis(300));
+
+    // Asked (Ctrl+Alt+F11) while a linker writes it: said once, then waits.
+    let bytes = std::fs::read(probe("GameProbeB")).unwrap();
+    let mut writing = std::fs::File::create(&file).unwrap();
+    std::io::Write::write_all(&mut writing, &bytes).unwrap();
+    app.world_mut().resource_mut::<CppHotReload>().reload_now();
+    app.update();
+    let waits = reports(&mut app);
+    assert!(matches!(waits.as_slice(), [CppHotReloadReport { by_hand: true, outcome: CppReloadOutcome::WaitsForFile, .. }]), "{waits:?}");
+    for _ in 0..3 {
+        look();
+        app.update();
+    }
+    assert!(reports(&mut app).is_empty(), "said once");
+    // Written, and dated an hour ahead (another computer's clock): loaded all the same.
+    writing.set_modified(SystemTime::now() + Duration::from_secs(3600)).unwrap();
+    drop(writing);
+    look();
+    app.update();
+    let done = reports(&mut app);
+    assert!(matches!(done.as_slice(), [CppHotReloadReport { by_hand: true, outcome: CppReloadOutcome::Reloaded { .. }, .. }]), "{done:?}");
+    assert!(app.world().resource::<ActorRegistry>().0.contains_key("Newcomer"));
 }

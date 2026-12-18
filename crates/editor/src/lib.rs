@@ -18,6 +18,7 @@
 mod array_field;
 mod asset_picker;
 mod autosave;
+mod build_cpp;
 mod camera;
 mod colour_picker;
 mod content;
@@ -112,6 +113,8 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_systems(Startup, toast::watch_game_code)
         // After the reload (Update), before the history looks again (PreUpdate).
         .add_systems(Update, toast::report_hot_reload)
+        // Build C++: the build followed, and as the editor starts, asked about.
+        .add_systems(Update, (build_cpp::follow_build, build_cpp::ask_to_build))
         .add_systems(PostUpdate, history::follow_hot_reload)
         .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings.before(nos_engine::render::lighting::ChooseLightingMethod), viewport::fit_picture, layout::save_layout))
         .add_systems(Update, (preferences::save_preferences, preferences::apply_interface))
@@ -128,6 +131,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                     layout::ui_dock,
                     toast::ui_toasts,
                     ui::ui_unsaved,
+                    build_cpp::ui_build_question,
                     autosave::ui_recover,
                     object_picker::end_eyedropper,
                     colour_picker::end_colour_picker,

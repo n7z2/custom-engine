@@ -13,6 +13,15 @@
 //! let build = nos_build_tool::GameBuild::new("my_game", "my_game/build", "RelWithDebInfo");
 //! let output = nos_build_tool::build_game(&build)?;
 //! ```
+//!
+//! The editor builds in the background instead ([`job::BuildJob`], with
+//! [`GameBuild::steps`]) and lists the errors and warnings ([`messages`]).
+
+pub mod job;
+pub mod messages;
+
+pub use job::{BuildEnd, BuildEvent, BuildJob, BuildStep};
+pub use messages::{parse_output, BuildMessage, MessageParser, Severity};
 
 use std::{
     fmt,
@@ -44,15 +53,33 @@ fn on_path(name: &str) -> Option<PathBuf> {
 /// Visual Studio's CMake ("C++ CMake tools for Windows", part of its C++
 /// workload), from the newest installation that has it.
 fn visual_studio_cmake() -> Option<PathBuf> {
+    vswhere(&["-products", "*", "-prerelease", "-sort", "-find", VISUAL_STUDIO_CMAKE])
+}
+
+/// The newest Visual Studio's own program (`devenv.exe`), to open a file in;
+/// none if there's none (Build Tools have none). Found with `vswhere`.
+pub fn find_visual_studio() -> Option<PathBuf> {
+    vswhere(&["-prerelease", "-sort", "-property", "productPath"]).filter(|path| {
+        path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("devenv.exe"))
+    })
+}
+
+/// The first file Visual Studio's `vswhere` names that's there.
+fn vswhere(args: &[&str]) -> Option<PathBuf> {
     if !cfg!(windows) {
         return None;
     }
     let program_files = std::env::var_os("ProgramFiles(x86)").map(PathBuf::from)?;
     let vswhere = program_files.join(r"Microsoft Visual Studio\Installer\vswhere.exe");
-    let output = Command::new(vswhere)
-        .args(["-products", "*", "-prerelease", "-sort", "-find", VISUAL_STUDIO_CMAKE])
-        .output()
-        .ok()?;
+    let mut command = Command::new(vswhere);
+    command.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW, from the editor too.
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command.output().ok()?;
     String::from_utf8_lossy(&output.stdout).lines().map(|line| PathBuf::from(line.trim())).find(|path| path.is_file())
 }
 
@@ -103,6 +130,15 @@ impl GameBuild {
         let dir = self.build_dir.display().to_string();
         vec!["--build".into(), dir, "--config".into(), self.config.clone(), "--parallel".into()]
     }
+
+    /// The two runs of `cmake` that build it, "set up" and "build", for a
+    /// [`BuildJob`] (Unreal: the editor running UnrealBuildTool).
+    pub fn steps(&self, cmake: &Path) -> Vec<BuildStep> {
+        [("set up", self.configure_args()), ("build", self.build_args())]
+            .into_iter()
+            .map(|(name, args)| BuildStep { name: name.into(), program: cmake.to_path_buf(), args })
+            .collect()
+    }
 }
 
 /// A build that didn't work: what went wrong, and what CMake and the compiler said.
@@ -127,14 +163,16 @@ impl std::error::Error for BuildError {}
 /// Builds `build` with the CMake [`find_cmake`] finds: sets its build folder up,
 /// then builds. Gives what CMake and the compiler said (warnings among it).
 pub fn build_game(build: &GameBuild) -> Result<String, BuildError> {
-    let cmake = find_cmake().ok_or_else(|| BuildError {
-        message: format!(
-            "CMake wasn't found: install Visual Studio's \"Desktop development with C++\" (it brings CMake), \
-             or CMake itself, or set {CMAKE_VARIABLE} to its cmake.exe"
-        ),
-        output: String::new(),
-    })?;
+    let cmake = find_cmake().ok_or_else(|| BuildError { message: no_cmake(), output: String::new() })?;
     build_game_with(&cmake, build)
+}
+
+/// What's said when [`find_cmake`] finds none.
+pub fn no_cmake() -> String {
+    format!(
+        "CMake wasn't found: install Visual Studio's \"Desktop development with C++\" (it brings CMake), \
+         or CMake itself, or set {CMAKE_VARIABLE} to its cmake.exe"
+    )
 }
 
 /// [`build_game`] with this CMake.
@@ -172,6 +210,9 @@ mod tests {
         let build = GameBuild::new("game", "game/build", "Release").set("NOS_SOMETHING", cmake_path(Path::new(r"C:\a\b")));
         assert_eq!(build.configure_args(), ["-S", "game", "-B", "game/build", "-DCMAKE_BUILD_TYPE=Release", "-DNOS_SOMETHING=C:/a/b"]);
         assert_eq!(build.build_args(), ["--build", "game/build", "--config", "Release", "--parallel"]);
+        let steps = build.steps(Path::new("cmake.exe"));
+        assert_eq!(steps.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["set up", "build"]);
+        assert_eq!((steps[0].args.clone(), steps[1].args.clone()), (build.configure_args(), build.build_args()));
     }
 
     #[test]

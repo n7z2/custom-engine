@@ -16,6 +16,8 @@ bevy = { workspace = true, features = ["file_watcher"] }
 bevy_egui = { workspace = true }
 transform-gizmo-egui = "0.6"
 nos_engine = { workspace = true }
+# Builds the game's C++ (Build > Build C++), lists the compiler's messages.
+nos_build_tool = { workspace = true }
 ron = { workspace = true }
 serde = { workspace = true }
 egui-phosphor = "0.9"

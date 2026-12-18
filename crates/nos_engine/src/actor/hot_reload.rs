@@ -37,7 +37,7 @@ use std::{
 use bevy::prelude::*;
 
 use super::{
-    cpp::{add_library, CppGameError},
+    cpp::{add_library, CppGameError, CppGameLibraries},
     cpp_game::{self, Stamp},
     ActorClass, ActorData, ActorRegistry,
 };
@@ -57,6 +57,9 @@ pub struct CppHotReload {
     by_hand: bool,
     games: Vec<Watched>,
     next_look: Option<Instant>,
+    /// Play was running at the last look: a reload waiting for it is due as
+    /// soon as it stops.
+    was_playing: bool,
 }
 
 /// A library loaded with `load_cpp_game`, and where its reloading is.
@@ -70,6 +73,8 @@ struct Watched {
     by_hand: bool,
     /// Whole and due, waiting for play to stop.
     waiting: bool,
+    /// Asked by hand while the file was still being written: said once.
+    told_unsettled: bool,
 }
 
 impl CppHotReload {
@@ -85,7 +90,14 @@ impl CppHotReload {
         if let Some(i) = self.games.iter().position(|game| game.file == file) {
             return &mut self.games[i];
         }
-        self.games.push(Watched { file: file.to_path_buf(), classes: Vec::new(), tried: None, by_hand: false, waiting: false });
+        self.games.push(Watched {
+            file: file.to_path_buf(),
+            classes: Vec::new(),
+            tried: None,
+            by_hand: false,
+            waiting: false,
+            told_unsettled: false,
+        });
         self.games.last_mut().expect("just added")
     }
 }
@@ -107,6 +119,9 @@ pub struct CppHotReloadReport {
 pub enum CppReloadOutcome {
     /// Play is running: it reloads when play stops.
     WaitsForPlayToStop,
+    /// Asked by hand while the file is still being written (by a linker):
+    /// it reloads once the file is whole. Said once.
+    WaitsForFile,
     Reloaded {
         /// Its classes now, as the editor shows them.
         classes: Vec<String>,
@@ -117,6 +132,9 @@ pub enum CppReloadOutcome {
         fields_gone: Vec<String>,
         /// Classes it no longer has. Their objects keep their data.
         classes_gone: Vec<String>,
+        /// Classes it has whose constructor threw an exception: left out, as
+        /// if gone, until it's built again. Their objects keep their data.
+        left_out: Vec<String>,
     },
     /// It couldn't be loaded: the library loaded before is still the one used.
     Failed(CppGameError),
@@ -161,22 +179,28 @@ pub fn reload_cpp_game(world: &mut World, file: &Path) -> CppReloadOutcome {
     let loaded = cpp_game::load(file, true);
     let mut hot = world.resource_mut::<CppHotReload>();
     let game = hot.game(file);
-    (game.tried, game.waiting, game.by_hand) = (stamp, false, false);
+    (game.tried, game.waiting, game.by_hand, game.told_unsettled) = (stamp, false, false, false);
     let game = match loaded {
         Ok(game) => game,
         Err(error) => {
             warn!("Hot Reload: {error}. The game's C++ loaded before is kept");
+            // How it is now: the library still in use, else this failure.
+            let mut libraries = world.get_resource_or_init::<CppGameLibraries>();
+            if !libraries.get(file).is_some_and(|now| now.is_ok()) {
+                libraries.set(Err(error.clone()));
+            }
             return CppReloadOutcome::Failed(error);
         }
     };
-    let old_names = std::mem::take(&mut hot.game(file).classes);
+    world.get_resource_or_init::<CppGameLibraries>().set(Ok(game.told()));
+    let old_names = std::mem::take(&mut world.resource_mut::<CppHotReload>().game(file).classes);
 
     // The old classes out (kept until the end, to compare), the new ones in.
     let old: Vec<(String, ActorClass)> = {
         let mut registry = world.resource_mut::<ActorRegistry>();
         old_names.iter().filter_map(|name| registry.0.remove(name).map(|class| (name.clone(), class))).collect()
     };
-    let names = add_library(world, &game);
+    let (names, left_out) = add_library(world, &game);
     world.resource_mut::<CppHotReload>().game(file).classes = names.clone();
 
     let registry = world.resource::<ActorRegistry>();
@@ -184,7 +208,9 @@ pub fn reload_cpp_game(world: &mut World, file: &Path) -> CppReloadOutcome {
     let mut classes_gone = Vec::new();
     for (name, before) in &old {
         let Some(now) = registry.0.get(name).filter(|_| names.contains(name)) else {
-            classes_gone.push(name.clone());
+            if !left_out.contains(name) {
+                classes_gone.push(name.clone());
+            }
             continue;
         };
         for (field, _) in &before.defaults {
@@ -216,20 +242,23 @@ pub fn reload_cpp_game(world: &mut World, file: &Path) -> CppReloadOutcome {
     if let Some(note) = &game.note {
         warn!("{}: {note}", file.display());
     }
-    CppReloadOutcome::Reloaded { classes: names, note: game.note.clone(), fields_gone, classes_gone }
+    CppReloadOutcome::Reloaded { classes: names, note: game.note.clone(), fields_gone, classes_gone, left_out }
 }
 
-/// Looks at the libraries' files (every [`LOOK_EVERY`], at once when asked by
-/// hand or when play has stopped with a reload waiting) and reloads those that
-/// changed and are whole, or were asked for.
+/// Looks at the libraries' files (every [`LOOK_EVERY`]; at once when asked by
+/// hand, or when play has stopped with a reload waiting) and reloads those
+/// that changed and are whole, or were asked for. One asked for whose file
+/// isn't whole yet is looked at again every [`LOOK_EVERY`], not every frame.
 fn look_at_files(world: &mut World) {
     let playing = world.get_resource::<State<EngineMode>>().is_some_and(|mode| *mode.get() == EngineMode::Playing);
     let now = Instant::now();
     let mut hot = world.resource_mut::<CppHotReload>();
-    if std::mem::take(&mut hot.by_hand) {
+    let asked = std::mem::take(&mut hot.by_hand);
+    if asked {
         hot.games.iter_mut().for_each(|game| game.by_hand = true);
     }
-    let now_due = hot.games.iter().any(|game| game.by_hand || (game.waiting && !playing));
+    let stopped = std::mem::replace(&mut hot.was_playing, playing) && !playing;
+    let now_due = asked || (stopped && hot.games.iter().any(|game| game.waiting));
     if !now_due && hot.next_look.is_some_and(|next| now < next) {
         return;
     }
@@ -247,13 +276,19 @@ fn look_at_files(world: &mut World) {
         match stamp {
             // Asked for by hand and not there: said at once.
             Err(message) if by_hand => {
-                let error = CppGameError { file: game.file.clone(), message };
+                let failure = cpp_game::missing_or_other(&game.file);
+                let error = CppGameError { file: game.file.clone(), failure, message };
                 reports.push(CppHotReloadReport { file: game.file.clone(), by_hand, outcome: CppReloadOutcome::Failed(error) });
                 continue;
             }
-            // Else only once it's whole.
+            // Else only once it's whole; asked by hand, that's said once.
             _ if !cpp_game::is_settled(&game.file) => {
                 game.by_hand |= by_hand;
+                if by_hand && !std::mem::replace(&mut game.told_unsettled, true) {
+                    info!("Hot Reload: {} is still being written; reloaded once it's whole", game.file.display());
+                    let outcome = CppReloadOutcome::WaitsForFile;
+                    reports.push(CppHotReloadReport { file: game.file.clone(), by_hand, outcome });
+                }
                 continue;
             }
             _ => {}
