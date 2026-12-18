@@ -31,3 +31,6 @@ serde = { workspace = true }
 [dev-dependencies]
 # Reads the models' glTF in the tests of the woods.
 serde_json = "1"
+# Makes a class as Tools > New C++ Class does and builds it (tests/new_class.rs).
+nos_build_tool = { workspace = true }
+nos_header_tool = { workspace = true }

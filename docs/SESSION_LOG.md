@@ -24,6 +24,72 @@ the player, stopped by walls, until item 41's navigation.
 
 ---
 
+## 2026-12-18: Session 126, Tools > New C++ Class and Assets > C++ Classes (item 31 part 4)
+
+**Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts", part 4)
+- `nos_build_tool::new_class` (new): `GameSources` (the folder `nos_add_game(Name
+  folder)` names, the `NOS_GAME_CLASSES` file, a class's files and parent),
+  `ParentClass` (`nos::Actor`, `Pawn`, `Character`), `add_class`: `.h` and `.cpp`
+  never written over, listed in order, a classes file made for a game without one
+- Editor (`cpp_classes.rs`, new): **Tools > New C++ Class...** (parent class, a name
+  checked as typed), Create Class makes and lists it, opens both files in Visual
+  Studio or VS Code (never in tests or hidden runs) and runs Build C++, so Hot Reload
+  brings it in; **Tools > Open C++ Project**; **Assets > C++ Classes** below the
+  assets: a tile per class (tooltip: parent and header), dragged into the level or
+  Place in the level as an Empty with the class, double-click opens the header, menu
+  Open .h / .cpp, New C++ Class..., Show in Folder, Copy Path. Flags
+  `--new-cpp-class [Name]`, `--create-cpp-class Name[,Pawn]`, `--folder "C++ Classes"`
+- Part 3's review: the job object ends its programs when closed (KILL_ON_JOB_CLOSE),
+  programs start suspended and join it first, failures said (Cancel then stops the
+  program itself); the code editor looked for off the UI's thread, a message's
+  tooltip worked out only when hovered; `has_cpp` looked at on start and focus, not
+  every frame; the stale comments in `game_library.rs`, `hot_reload.rs`, `cpp.rs`
+- Review fixes: a first class named as the game (whose `.cpp` would be the
+  classes file still to be made) refused, and a new classes file never written
+  over anything; `Nos` and a capital refused (the C API's `NosVec3`...); the classes
+  file written beside and moved over, its line ends kept as they were, found when
+  it isn't UTF-8; a class dropped on a folder does nothing; a double-click opens
+  only the header; MSBuild keeps no workers after our builds
+  (`MSBUILDDISABLENODEREUSE`); a suspended program let run by its main thread's
+  handle (`ChildExt::main_thread_handle`, stable) instead of a thread snapshot
+- Later (EDITOR.md): a game's own class as parent (its fields wouldn't carry over),
+  All Classes, a CMakeLists.txt for a game without C++, folders in C++ Classes
+- Tests: nos_build_tool 7 (names, the folder, listing, parent, making, a first
+  classes file, a job's programs ending with it), editor 6, and
+  `test_level/tests/new_class.rs`: a new game, a class on each engine class built by
+  CMake with no /W4 warnings, two made and built while loaded, Hot Reload brings them
+  in, played on their engine classes
+- Full run after the review fixes (Windows `cargo.exe`, in `target/s126-fix` as the
+  user's editor held `target/debug`): build clean, every test target passes
+
+**Checked by eye** (hidden runs, `screenshots/s126/`, on a copy of `test_level/` in
+`target/s126/proj`: nothing wrote to `test_level/` or its `.editor`)
+- `a-tools-menu.png`: Tools > C++ (New C++ Class..., Open C++ Project) over AUDIO
+- `b-new-class.png`: the window, `nos::Actor` chosen, "Makes src/NewActor.h and
+  src/NewActor.cpp, listed in src/Game.cpp, then builds it";
+  `c-new-class-taken.png`: "There's a class called Door already", Create Class greyed
+- `d-cpp-classes.png`, `f-class-tooltip.png`: C++ Classes with the Apartment's 13
+  classes, the row below the assets, "C++ class · nos::Actor · src/Door.h";
+  `e-class-menu.png`: a class's menu
+- `g-created-built.png`: `--create-cpp-class Lamp,Pawn`: made, built in 32 s, Hot
+  Reload loaded 14 classes, Lamp chosen in C++ Classes; `i-made-toast.png`: "Made
+  the C++ class Hum" and the build's toast; `h-created-toasts.png`: closing the
+  editor during a build (frame 400, 7 s in): no CMake, MSBuild, cl or link left
+  running afterwards (tasklist)
+
+**Unverified**
+- By hand: dragging a class into the viewport (tested as `objects_of`, and Place in
+  the level's path), a double-click opening the header, Enter in the name field
+- Visual Studio or VS Code actually opening the files or the folder (`devenv /Edit a
+  b`, `devenv folder`, `Code.exe a b`: tested as command lines, never run)
+- An editor that crashes (not closes) during a build: covered by the job's own test
+  (a job closed without Cancel ends its program), not with a real crash
+
+**Next**: item 31 part 5 (the engine's own editor and game exes open a project) waits
+for the user's word.
+
+---
+
 ## 2026-12-18: Session 125, building the game's C++ from the editor (item 31 part 3)
 
 **Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts", part 3: what was decided

@@ -22,6 +22,7 @@ mod build_cpp;
 mod camera;
 mod colour_picker;
 mod content;
+mod cpp_classes;
 mod add;
 mod details;
 mod details_view;
@@ -113,8 +114,10 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_systems(Startup, toast::watch_game_code)
         // After the reload (Update), before the history looks again (PreUpdate).
         .add_systems(Update, toast::report_hot_reload)
-        // Build C++: the build followed, and as the editor starts, asked about.
-        .add_systems(Update, (build_cpp::follow_build, build_cpp::ask_to_build))
+        // Build C++: the build followed, and as the editor starts, asked about;
+        // whether the game has C++, and its code editor looked for off the UI's thread.
+        .add_systems(Update, (build_cpp::follow_build, build_cpp::ask_to_build, build_cpp::note_project_cpp))
+        .add_systems(Startup, build_cpp::find_code_editor_soon)
         .add_systems(PostUpdate, history::follow_hot_reload)
         .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings.before(nos_engine::render::lighting::ChooseLightingMethod), viewport::fit_picture, layout::save_layout))
         .add_systems(Update, (preferences::save_preferences, preferences::apply_interface))
@@ -132,6 +135,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                     toast::ui_toasts,
                     ui::ui_unsaved,
                     build_cpp::ui_build_question,
+                    cpp_classes::ui_new_cpp_class,
                     autosave::ui_recover,
                     object_picker::end_eyedropper,
                     colour_picker::end_colour_picker,

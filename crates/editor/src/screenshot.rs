@@ -44,6 +44,8 @@
 //!   clicked); `--asset-tray` opens the Asset Tray (so do those three when
 //!   Assets isn't docked, until a click elsewhere); `--tray-size 900x320` gives
 //!   it that size and `--tray-auto-hide` ticks its Auto-hide (for this run).
+//!   C++ Classes is `--folder "C++ Classes"`, a class in it `--asset-menu
+//!   "C++ Classes/Door"`.
 //! * **Tabs and the top bar:** `--float-tab "Properties"` floats tabs in windows
 //!   of their own, `--close-tab "Scene"` closes them and `--open-tab "Assets"`
 //!   opens them as the Window menu does (several: "Properties,Timeline");
@@ -77,7 +79,10 @@
 //!   Messages), `--build-question` shows the question a missing game library
 //!   asks as the editor starts (never asked otherwise in these runs; nothing
 //!   is built unless Build is clicked), `--messages-output` shows Messages'
-//!   Output (everything the build said), and `--toasts` shows one toast of
+//!   Output (everything the build said), `--new-cpp-class [Name]` opens Tools >
+//!   New C++ Class (with that name typed), `--create-cpp-class Name[,Pawn]`
+//!   makes that class at frame 30 as its Create Class does (its files, then
+//!   Build C++: run it on a copy of a game), and `--toasts` shows one toast of
 //!   each kind (information, pending, success, fail) with texts the editor
 //!   uses (`toast`).
 //!
@@ -257,6 +262,9 @@ struct AutoScreenshot {
     hot_reload: bool,
     build_cpp: bool,
     messages_output: bool,
+    /// `--new-cpp-class`, and the name after it.
+    new_cpp_class: Option<Option<String>>,
+    create_cpp_class: Option<String>,
     toasts: bool,
     scale_lock: bool,
     properties_menu: Option<String>,
@@ -305,6 +313,8 @@ impl AutoScreenshot {
             hot_reload: args.iter().any(|a| a == "--hot-reload"),
             build_cpp: args.iter().any(|a| a == "--build-cpp"),
             messages_output: args.iter().any(|a| a == "--messages-output"),
+            new_cpp_class: args.iter().any(|a| a == "--new-cpp-class").then(|| value_after("--new-cpp-class").filter(|v| !v.starts_with("--"))),
+            create_cpp_class: value_after("--create-cpp-class"),
             toasts: args.iter().any(|a| a == "--toasts"),
             scale_lock: args.iter().any(|a| a == "--scale-lock"),
             properties_menu: value_after("--properties-menu"),
@@ -407,6 +417,13 @@ fn auto_screenshot(
     }
     if auto.build_cpp && auto.elapsed == 30 {
         commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BuildCpp));
+    }
+    if let (Some(class), 30) = (auto.create_cpp_class.clone(), auto.elapsed) {
+        // The engine class after a comma ("Lamp,Pawn"), else the first.
+        let (name, parent) = class.split_once(',').unwrap_or((&class, ""));
+        let parent = nos_build_tool::ParentClass::ALL.into_iter().find(|p| p.name().eq_ignore_ascii_case(parent.trim()));
+        let (name, parent) = (name.trim().to_owned(), parent.unwrap_or_default());
+        commands.queue(move |world: &mut World| crate::cpp_classes::create_class(world, &name, parent));
     }
     if auto.elapsed == 60 {
         if let Some(ctx) = contexts.try_ctx_mut().filter(|_| auto.scale_lock) {
@@ -525,7 +542,10 @@ fn auto_screenshot(
             }
         }
         if let Some(folder) = &auto.folder {
-            state.content.show(folder);
+            state.content.show(&crate::cpp_classes::from_shown(folder));
+        }
+        if let Some(name) = auto.new_cpp_class.clone() {
+            commands.queue(move |world: &mut World| crate::cpp_classes::open_new_class(world, name));
         }
         for folder in auto.open.iter().flat_map(|f| f.split(',')) {
             state.outliner.open_folder(folder.trim());
@@ -536,8 +556,9 @@ fn auto_screenshot(
             state.selected.set(name.split(',').filter_map(find).map(|(e, _)| e));
         }
         if let Some(path) = &auto.asset_menu {
-            state.content.show(crate::content::parent(path));
-            state.content.open_menu(path);
+            let path = crate::cpp_classes::from_shown(path);
+            state.content.show(crate::content::parent(&path));
+            state.content.open_menu(&path);
         }
         if let Some(path) = auto.delete_asset.clone() {
             state.content.show(crate::content::parent(&path));

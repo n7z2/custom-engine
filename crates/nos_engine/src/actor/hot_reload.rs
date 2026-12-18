@@ -1,7 +1,7 @@
 //! Hot Reload: a game's C++ library loaded again while the editor runs, when its
 //! file changes (built again from Visual Studio, CMake or the editor) or when
-//! asked ([`CppHotReload::reload_now`]: the editor's Build > Hot Reload,
-//! Ctrl+Alt+F11). Unreal: Live Coding, and the hot reload of a game module
+//! asked ([`CppHotReload::reload_now`]: the editor's Build > C++ > Hot
+//! Reload; its Build C++, Ctrl+Alt+F11, builds and then reloads). Unreal: Live Coding, and the hot reload of a game module
 //! whose DLL was built again outside the editor (`IHotReloadModule`).
 //!
 //! - The file is used once it's whole: nothing wrote it for

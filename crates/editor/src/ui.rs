@@ -96,6 +96,8 @@ pub struct EditorState {
     pub colour_picker: crate::colour_picker::Status,
     /// Building the game's C++ (Build C++), its messages, the start-up question.
     pub cpp_build: crate::build_cpp::CppBuilds,
+    /// Tools > New C++ Class's window, while it's open.
+    pub new_cpp_class: Option<crate::cpp_classes::NewClassWindow>,
 }
 
 /// What happens to the open level next.
@@ -442,9 +444,11 @@ pub fn ui_content_browser(
     images: Res<Assets<Image>>,
     mut active: ResMut<ActiveSequence>,
     mode: Res<State<EngineMode>>,
+    libraries: Option<Res<nos_engine::actor::cpp::CppGameLibraries>>,
 ) {
     let editing = *mode.get() == EngineMode::Editing;
-    content_browser(ui, &mut state, &mut commands, &mut active, (&mut thumbs, &images), editing);
+    let classes = crate::cpp_classes::library_classes(libraries.as_deref());
+    content_browser(ui, &mut state, &mut commands, &mut active, (&mut thumbs, &images), editing, classes);
 }
 
 pub fn ui_sequencer(

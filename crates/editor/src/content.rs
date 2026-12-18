@@ -5,8 +5,15 @@
 //! (Doing it in Windows Explorer doesn't.) Deleting first shows what uses it, as
 //! Unreal's Delete Assets window (ours: Delete from Assets, with Delete Anyway
 //! for its Force Delete and Replace and Delete for its Replace References).
+//!
+//! Below the assets, **C++ Classes** (Unreal's C++ Classes folder) lists the
+//! game's C++ classes (`cpp_classes`): dragged into the level, one is placed
+//! as an Empty with the class.
 
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -18,6 +25,7 @@ use nos_engine::{
 
 use crate::{
     camera::EditorCamera,
+    cpp_classes::{class_in, class_path, CppClassList, CLASSES_FOLDER, CLASSES_NAME},
     history::EditorHistory,
     outliner::add_objects,
     references::{self, is_in, Referencer},
@@ -43,6 +51,8 @@ pub enum ContentKind {
     /// A screen effect's shader (`.wgsl`), for a camera's Post Process
     /// Materials. Unreal: a post-process material.
     Shader,
+    /// One of the game's C++ classes, in C++ Classes (not a file of `assets/`).
+    CppClass,
     Other,
 }
 
@@ -57,6 +67,7 @@ impl ContentKind {
             Self::Sequence => icons::FILM_STRIP,
             Self::Image => icons::IMAGE,
             Self::Shader => icons::CIRCLE_HALF,
+            Self::CppClass => icons::CODE,
             Self::Other => icons::FILE,
         }
     }
@@ -69,6 +80,7 @@ impl ContentKind {
             Self::Sound => theme::kind::SOUND,
             Self::Image => theme::kind::IMAGE,
             Self::Shader => theme::kind::SHADER,
+            Self::CppClass => theme::kind::EVENT,
             Self::Other => theme::TEXT_DIM,
         }
     }
@@ -83,12 +95,13 @@ impl ContentKind {
             Self::Video => "Video",
             Self::Sequence => "Sequence",
             Self::Shader => "Shader",
+            Self::CppClass => "C++ Class",
             Self::Other => "File",
         }
     }
 
     pub fn can_place(self) -> bool {
-        matches!(self, Self::Prefab | Self::Model | Self::Sound | Self::Video)
+        matches!(self, Self::Prefab | Self::Model | Self::Sound | Self::Video | Self::CppClass)
     }
 }
 
@@ -127,6 +140,10 @@ pub struct Content {
     /// A file or folder whose right-click menu is shown without a right-click
     /// (screenshots).
     menu_open: Option<String>,
+    /// The game's C++ classes, for C++ Classes.
+    pub classes: CppClassList,
+    /// C++ Classes is shown: the game has C++ or classes of it.
+    show_classes: bool,
 }
 
 /// The Delete from Assets window: what's to go and what uses it.
@@ -158,6 +175,8 @@ impl Default for Content {
             wants_showing: false,
             focused: false,
             menu_open: None,
+            classes: CppClassList::default(),
+            show_classes: false,
         }
     }
 }
@@ -185,6 +204,14 @@ enum Action {
     ShowInExplorer(String),
     /// Put the file's whole path on the disk in the clipboard.
     CopyFilePath(String),
+    /// Open these files of a C++ class in the code editor.
+    OpenCode(Vec<PathBuf>),
+    /// Tools > New C++ Class's window.
+    NewCppClass,
+    /// Windows Explorer at a file that isn't an asset (a class's header).
+    ShowOnDisk(PathBuf),
+    /// Put this text in the clipboard.
+    CopyText(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -207,8 +234,11 @@ pub fn join(folder: &str, name: &str) -> String {
     }
 }
 
+/// The engine looks for it in a fixed place, or it isn't a file of `assets/`
+/// (C++ Classes): it can't be moved, renamed or have folders made in it.
 fn is_fixed(path: &str) -> bool {
-    FIXED.contains(&path.split('/').next().unwrap_or(""))
+    let top = path.split('/').next().unwrap_or("");
+    FIXED.contains(&top) || top == CLASSES_FOLDER
 }
 
 pub fn kind_of(name: &str) -> ContentKind {
@@ -344,8 +374,8 @@ impl Content {
         self.files.sort_by_key(|f| f.path.to_lowercase());
         self.folders.sort_by_key(|f| f.to_lowercase());
         self.scanned = true;
-        // Show the nearest folder that still exists.
-        while !self.folder.is_empty() && !self.folders.contains(&self.folder) {
+        // Show the nearest folder that still exists (C++ Classes always does).
+        while !self.folder.is_empty() && self.folder != CLASSES_FOLDER && !self.folders.contains(&self.folder) {
             self.folder = parent(&self.folder).to_owned();
         }
     }
@@ -503,22 +533,33 @@ fn disk_path(root: &Path, path: &str) -> String {
 
 /// Opens the folder in Windows Explorer, with the file chosen in it.
 fn show_in_explorer(root: &Path, path: &str) -> Result<(), String> {
-    let full = disk_path(root, path);
+    show_on_disk(Path::new(&disk_path(root, path)))
+}
+
+/// Opens Windows Explorer at `full`, a folder, or the folder of a file with
+/// the file chosen in it. Never in a test or a run nobody is at.
+fn show_on_disk(full: &Path) -> Result<(), String> {
+    if cfg!(test) || nos_engine::settings::is_unattended() {
+        return Ok(());
+    }
+    let is_file = full.is_file();
+    let text = full.display().to_string();
     let mut command;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        let text = text.replace('/', "\\");
         command = std::process::Command::new("explorer");
         // Explorer wants the quotes after the comma.
-        if root.join(path).is_file() {
-            command.raw_arg(format!("/select,\"{full}\""));
+        if is_file {
+            command.raw_arg(format!("/select,\"{text}\""));
         } else {
-            command.raw_arg(format!("\"{full}\""));
+            command.raw_arg(format!("\"{text}\""));
         }
     }
     #[cfg(not(windows))]
     {
-        let folder = if root.join(path).is_file() { disk_path(root, parent(path)) } else { full };
+        let folder = if is_file { full.parent().map_or(text.clone(), |p| p.display().to_string()) } else { text };
         command = std::process::Command::new("xdg-open");
         command.arg(folder);
     }
@@ -621,8 +662,12 @@ type Pictures<'a> = &'a mut dyn FnMut(&str, ContentKind) -> Picture;
 
 fn shown_name(path: &str, kind: Option<ContentKind>) -> String {
     let name = file_name(path);
+    if let Some(class) = class_in(path) {
+        return class.to_owned();
+    }
     let name = match kind {
         _ if path.is_empty() => "Assets",
+        _ if path == CLASSES_FOLDER => CLASSES_NAME,
         Some(ContentKind::Prefab) => name.strip_suffix(&format!(".{PREFAB_EXTENSION}")).unwrap_or(name),
         Some(ContentKind::Level) => name.strip_suffix(&format!(".{LEVEL_EXTENSION}")).unwrap_or(name),
         Some(_) => name.rsplit_once('.').map_or(name, |(stem, _)| stem),
@@ -634,8 +679,9 @@ fn shown_name(path: &str, kind: Option<ContentKind>) -> String {
     letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
 
+/// A C++ class isn't a file of the assets: dropped on a folder, nothing happens.
 fn into_folder(path: &str, folder: &str) -> Option<Action> {
-    (parent(path) != folder && path != folder).then(|| Action::Move {
+    (class_in(path).is_none() && parent(path) != folder && path != folder).then(|| Action::Move {
         from: path.to_owned(),
         to: join(folder, file_name(path)),
     })
@@ -659,8 +705,9 @@ fn handle(
             theme::drag_label(ui, icon, &shown_name(path, kind));
         }
     }
-    if folder {
-        if response.dnd_hover_payload::<DraggedAsset>().is_some() {
+    // Assets go into folders; a C++ class only into the level.
+    if folder && path != CLASSES_FOLDER {
+        if response.dnd_hover_payload::<DraggedAsset>().is_some_and(|dragged| class_in(&dragged.0).is_none()) {
             theme::drop_mark(ui, response.rect);
         }
         if let Some(dragged) = response.dnd_release_payload::<DraggedAsset>() {
@@ -716,6 +763,22 @@ fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<Conte
     let keys = |command| keymap.text(crate::shortcuts::Command::Menu(command));
     use crate::menu::MenuCommand;
     let (rename_keys, duplicate_keys, delete_keys) = (keys(MenuCommand::Rename), keys(MenuCommand::Duplicate), keys(MenuCommand::Delete));
+    if let Some(class) = class_in(path) {
+        return class_menu(ui, content, class);
+    }
+    if path == CLASSES_FOLDER {
+        heading(ui, "C++");
+        if entry(ui, icons::FILE_PLUS, "New C++ Class...", "", true) {
+            action = Some(Action::NewCppClass);
+        }
+        heading(ui, "ON DISK");
+        let folder = content.classes.entries.iter().find_map(|e| e.files.header.as_ref()?.parent().map(Path::to_path_buf));
+        let folder = folder.unwrap_or_else(crate::build_cpp::project_dir);
+        if entry(ui, icons::FOLDER_OPEN, "Show in Folder", "", true) {
+            action = Some(Action::ShowOnDisk(folder));
+        }
+        return action;
+    }
     if let Some(kind) = kind {
         // What this kind of asset does, then Unreal's sections.
         if kind == ContentKind::Sound || kind.can_place() {
@@ -788,6 +851,38 @@ fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<Conte
     action
 }
 
+/// The right-click menu of a class in C++ Classes: place it, open its code,
+/// make another.
+fn class_menu(ui: &mut egui::Ui, content: &Content, class: &str) -> Option<Action> {
+    let mut action = None;
+    let entry = |ui: &mut egui::Ui, icon: &str, label: &str, enabled: bool| theme::menu_row(ui, icon, label, "", enabled).clicked();
+    let files = content.classes.get(class).map(|e| e.files.clone()).unwrap_or_default();
+    heading(ui, "USE");
+    if entry(ui, icons::PLUS, "Place in the level", true) {
+        action = Some(Action::Place(class_path(class)));
+    }
+    heading(ui, "CODE");
+    for (file, ending) in [(&files.header, "h"), (&files.source, "cpp")] {
+        let name = file.as_ref().and_then(|f| f.file_name()).map_or_else(|| format!("{class}.{ending}"), |f| f.to_string_lossy().into_owned());
+        if entry(ui, icons::CODE, &format!("Open {name}"), file.is_some()) {
+            action = file.clone().map(|f| Action::OpenCode(vec![f]));
+        }
+    }
+    if entry(ui, icons::FILE_PLUS, "New C++ Class...", true) {
+        action = Some(Action::NewCppClass);
+    }
+    heading(ui, "ON DISK");
+    if let Some(header) = &files.header {
+        if entry(ui, icons::FOLDER_OPEN, "Show in Folder", true) {
+            action = Some(Action::ShowOnDisk(header.clone()));
+        }
+        if entry(ui, icons::CLIPBOARD_TEXT, "Copy Path", true) {
+            action = Some(Action::CopyText(header.display().to_string()));
+        }
+    }
+    action
+}
+
 /// A section's name in a menu, as Unreal's.
 fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(3.0);
@@ -828,6 +923,7 @@ fn folder_tree(ui: &mut egui::Ui, content: &mut Content, at: &str, depth: usize)
 }
 
 /// A card with a picture and a name.
+/// `about`: the line under its name in its tooltip, if not its kind and path.
 fn tile(
     ui: &mut egui::Ui,
     path: &str,
@@ -835,6 +931,7 @@ fn tile(
     size: f32,
     selected: bool,
     pictures: Pictures,
+    about: Option<&str>,
 ) -> egui::Response {
     let (_, rect) = ui.allocate_space(egui::vec2(size, size + 40.0));
     let id = egui::Id::new(("content_tile", path));
@@ -878,9 +975,10 @@ fn tile(
     match kind {
         Some(kind) if !ui.ctx().dragged_id().is_some_and(|d| d == id) => response.on_hover_ui(|ui| {
             ui.label(egui::RichText::new(&name).strong());
-            ui.weak(format!("{} · {path}", kind.label()));
+            ui.weak(about.map_or_else(|| format!("{} · {path}", kind.label()), str::to_owned));
             match kind {
                 ContentKind::Level | ContentKind::Sequence => ui.weak("Double-click to open"),
+                ContentKind::CppClass => ui.weak("Drag into the level; double-click to open its code"),
                 _ if kind.can_place() => ui.weak("Drag into the level, or double-click"),
                 _ => ui.weak("Choose it in the settings of an object"),
             };
@@ -1037,7 +1135,10 @@ fn delete_window(ctx: &egui::Context, content: &mut Content) -> Option<Action> {
 /// Assets > Meshes > Kitchen
 fn breadcrumbs(ui: &mut egui::Ui, content: &mut Content) -> Option<Action> {
     let mut steps = vec![String::new()];
-    for part in content.folder.split('/').filter(|p| !p.is_empty()) {
+    if content.folder == CLASSES_FOLDER {
+        steps = vec![CLASSES_FOLDER.to_owned()];
+    }
+    for part in content.folder.split('/').filter(|p| !p.is_empty() && *p != CLASSES_FOLDER) {
         steps.push(join(steps.last().map_or("", String::as_str), part));
     }
     let mut action = None;
@@ -1053,13 +1154,79 @@ fn breadcrumbs(ui: &mut egui::Ui, content: &mut Content) -> Option<Action> {
         if response.clicked() {
             action = Some(Action::Show(step.clone()));
         }
-        if response.dnd_hover_payload::<DraggedAsset>().is_some() {
+        if step == CLASSES_FOLDER {
+            continue;
+        }
+        if response.dnd_hover_payload::<DraggedAsset>().is_some_and(|dragged| class_in(&dragged.0).is_none()) {
             theme::drop_mark(ui, response.rect);
         }
         if let Some(dragged) = response.dnd_release_payload::<DraggedAsset>() {
             action = into_folder(&dragged.0, step);
         }
     }
+    action
+}
+
+/// C++ Classes in the folder tree, below the assets (Unreal's, below Content).
+fn classes_row(ui: &mut egui::Ui, content: &mut Content) -> Option<Action> {
+    let row = Row {
+        depth: 0,
+        open: None,
+        icon: icons::FOLDER,
+        color: theme::kind::EVENT,
+        text: CLASSES_NAME,
+        note: "",
+        selected: content.folder == CLASSES_FOLDER,
+        faded: false,
+        room: 0.0,
+    };
+    let (response, _) = row.show(ui, egui::Id::new("content_cpp_classes"));
+    let response = response.on_hover_text("The game's C++ classes: drag one into the level");
+    let mut action = handle(ui, content, &response, CLASSES_FOLDER, None);
+    if response.clicked() {
+        action = Some(Action::Show(CLASSES_FOLDER.to_owned()));
+    }
+    action
+}
+
+/// What C++ Classes shows: a tile for each class (its search too).
+fn class_tiles(ui: &mut egui::Ui, content: &mut Content, pictures: Pictures) -> Option<Action> {
+    let search = content.search.trim().to_lowercase();
+    let entries: Vec<_> = content.classes.entries.iter().filter(|e| e.name.to_lowercase().contains(&search)).cloned().collect();
+    if entries.is_empty() {
+        ui.add_space(24.0);
+        ui.vertical_centered(|ui| {
+            ui.label(egui::RichText::new(if search.is_empty() {
+                "The game has no C++ classes yet.\nTools > New C++ Class makes one."
+            } else {
+                "Nothing found in this folder"
+            }).color(theme::TEXT_DIM));
+        });
+        return None;
+    }
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        for entry in &entries {
+            let path = class_path(&entry.name);
+            let selected = content.selected.as_deref() == Some(path.as_str());
+            let about = entry.about();
+            let response = tile(ui, &path, Some(ContentKind::CppClass), content.tile, selected, pictures, Some(&about));
+            if response.clicked() || response.secondary_clicked() {
+                content.selected = Some(path.clone());
+            }
+            if selected && std::mem::take(&mut content.scroll_to_selected) {
+                response.scroll_to_me(None);
+            }
+            action = handle(ui, content, &response, &path, Some(ContentKind::CppClass)).or(action.take());
+            action = forced_menu(ui, content, &response, &path, Some(ContentKind::CppClass)).or(action.take());
+            // As Unreal's: its header opens.
+            if response.double_clicked() {
+                action = Some(entry.code_file().map_or_else(|| Action::Place(path.clone()), |file| Action::OpenCode(vec![file])));
+            }
+        }
+    });
+    content.scroll_to_selected = false;
     action
 }
 
@@ -1114,11 +1281,18 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
         .show_inside(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 action = folder_tree(ui, content, "", 0).or(action.take());
+                if content.show_classes {
+                    action = classes_row(ui, content).or(action.take());
+                }
             });
         });
     let frame = egui::Frame::default().inner_margin(egui::Margin { left: 8, ..default() });
     egui::CentralPanel::default().frame(frame).show_inside(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            if content.folder == CLASSES_FOLDER {
+                action = class_tiles(ui, content, pictures).or(action.take());
+                return;
+            }
             let search = content.search.trim().to_lowercase();
             let deep = !search.is_empty() || content.only.is_some();
             let shown = |path: &str| match deep {
@@ -1156,7 +1330,7 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
                     .chain(files.iter().map(|f| (&f.path, Some(f.kind))))
                 {
                     let selected = content.selected.as_ref() == Some(path);
-                    let response = tile(ui, path, kind, content.tile, selected, pictures);
+                    let response = tile(ui, path, kind, content.tile, selected, pictures, None);
                     if response.clicked() || response.secondary_clicked() {
                         content.selected = Some(path.clone());
                     }
@@ -1204,6 +1378,10 @@ fn focus_and_keys(ui: &egui::Ui, content: &mut Content, area: egui::Rect, editin
         return None;
     }
     let path = content.selected.clone()?;
+    // A C++ class's files are the code editor's to rename or delete, as in Unreal.
+    if class_in(&path).is_some() {
+        return None;
+    }
     // The person's keys for Delete, Duplicate and Rename (Preferences > Shortcuts).
     let keymap = crate::shortcuts::keymap(ctx);
     let key = |command| keymap.consume(crate::shortcuts::Command::Menu(command), ctx);
@@ -1220,6 +1398,7 @@ fn focus_and_keys(ui: &egui::Ui, content: &mut Content, area: egui::Rect, editin
     None
 }
 
+/// `classes`: the C++ classes of the game's libraries (`cpp_classes::library_classes`).
 pub fn content_browser(
     ui: &mut egui::Ui,
     state: &mut EditorState,
@@ -1227,11 +1406,15 @@ pub fn content_browser(
     active: &mut ActiveSequence,
     (thumbs, images): (&mut Thumbnails, &Assets<Image>),
     editing: bool,
+    classes: Vec<String>,
 ) {
     let root = assets_root();
-    if !state.content.scanned {
+    let again = !state.content.scanned;
+    if again {
         state.content.scan(&root);
     }
+    state.content.classes.follow(classes, again);
+    state.content.show_classes = state.cpp_build.has_cpp || !state.content.classes.entries.is_empty();
     let mut pictures = |path: &str, kind| thumbs.picture(path, kind, images);
     let Some(action) = panel(ui, &mut state.content, editing, &mut pictures) else {
         return;
@@ -1284,6 +1467,22 @@ pub fn content_browser(
             state.toasts.info(format!("Copied {full}"));
             return;
         }
+        Action::CopyText(text) => {
+            ui.ctx().copy_text(text.clone());
+            state.toasts.info(format!("Copied {text}"));
+            return;
+        }
+        Action::OpenCode(files) => {
+            let names: Vec<String> = files.iter().filter_map(|f| f.file_name()).map(|f| f.to_string_lossy().into_owned()).collect();
+            let opened = crate::build_cpp::open_files_in_code_editor(&files);
+            state.toasts.result(opened.map(|()| format!("Opening {} in {}", names.join(" and "), crate::build_cpp::code_editor_name())));
+            return;
+        }
+        Action::NewCppClass => {
+            commands.queue(|world: &mut World| crate::cpp_classes::open_new_class(world, None));
+            return;
+        }
+        Action::ShowOnDisk(path) => show_on_disk(&path).map(|()| format!("Showing {}", path.display())),
         Action::Move { from, to } => move_asset(&root, &from, &to).map(|count| {
             if let Some(folder) = after_move(&state.content.folder, &from, &to) {
                 state.content.folder = folder;
@@ -1334,6 +1533,12 @@ pub fn look_for_new_files(
 
 /// What placing this file adds, around 0, 0, 0 on the floor.
 fn objects_of(path: &str, animated: bool) -> Result<Vec<LevelObjectData>, String> {
+    // A C++ class: an Empty with it, as Create > Custom Scripts adds one.
+    if let Some(class) = class_in(path) {
+        let mut object = LevelObjectData::new(class, Transform::IDENTITY, ObjectKind::Empty);
+        object.actor = Some(nos_engine::actor::ActorData::new(class));
+        return Ok(vec![object]);
+    }
     let kind = kind_of(file_name(path));
     let one = |kind, height: f32| {
         let name = shown_name(path, Some(kind_of(file_name(path))));
@@ -1818,6 +2023,63 @@ mod tests {
         let click = egui::Event::PointerButton { pos: away, button: egui::PointerButton::Primary, pressed: true, modifiers: default() };
         frame(&ctx, &mut content, vec![click]);
         assert_eq!(content.menu_open, None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cpp_classes_are_listed_placed_and_their_code_opened() {
+        use crate::cpp_classes::CppClassEntry;
+        let root = assets("classes");
+        let mut content = Content::default();
+        content.scan(&root);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let has = |texts: &[(String, egui::Pos2)], label: &str| texts.iter().any(|(t, _)| t.ends_with(label));
+        let files = nos_build_tool::ClassFiles {
+            header: Some(root.join("Door.h")),
+            source: Some(root.join("Door.cpp")),
+            parent: Some("nos::Pawn".into()),
+        };
+        content.classes.entries = vec![CppClassEntry { name: "Door".into(), files, header_shown: "src/Door.h".into() }];
+
+        // Below the assets, only for a game with C++.
+        let texts = (0..3).map(|_| frame(&ctx, &mut content, vec![]).1).last().unwrap();
+        assert!(!has(&texts, CLASSES_NAME));
+        content.show_classes = true;
+        let texts = (0..3).map(|_| frame(&ctx, &mut content, vec![]).1).last().unwrap();
+        let row = texts.iter().find(|(t, _)| t == CLASSES_NAME).expect("in the tree").1;
+        let click = |pressed| egui::Event::PointerButton { pos: row, button: egui::PointerButton::Primary, pressed, modifiers: default() };
+        frame(&ctx, &mut content, vec![egui::Event::PointerMoved(row)]);
+        frame(&ctx, &mut content, vec![click(true)]);
+        let (action, _) = frame(&ctx, &mut content, vec![click(false)]);
+        assert_eq!(action, Some(Action::Show(CLASSES_FOLDER.into())));
+
+        // Its classes, a tile each, with their own menu: no Rename or Delete.
+        content.show(CLASSES_FOLDER);
+        content.open_menu(&class_path("Door"));
+        let texts = (0..3).map(|_| frame(&ctx, &mut content, vec![]).1).last().unwrap();
+        assert!(has(&texts, "Door"));
+        for label in ["USE", "Place in the level", "CODE", "Open Door.h", "Open Door.cpp", "New C++ Class...", "ON DISK", "Show in Folder", "Copy Path"] {
+            assert!(has(&texts, label), "{label} in the class's menu: {texts:?}");
+        }
+        for label in ["Rename", "Duplicate", "Delete", "New Folder"] {
+            assert!(!has(&texts, label), "no {label}: {texts:?}");
+        }
+        content.menu_open = None;
+        // Looking for new files keeps it on show; nothing moves into it or out.
+        content.scan(&root);
+        assert_eq!(content.folder, CLASSES_FOLDER);
+        assert!(is_fixed(CLASSES_FOLDER) && is_fixed(&class_path("Door")));
+        assert_eq!(shown_name(CLASSES_FOLDER, None), CLASSES_NAME);
+        assert_eq!(shown_name(&class_path("Door"), Some(ContentKind::CppClass)), "Door");
+        assert!(into_folder(&class_path("Door"), "Meshes").is_none(), "a class dropped on a folder stays");
+        assert!(into_folder("Props/Box.glb", "Meshes").is_some());
+
+        // Placed: an Empty with the class, as Create > Custom Scripts adds it.
+        let placed = objects_of(&class_path("Door"), false).unwrap();
+        assert_eq!(placed.len(), 1);
+        assert_eq!((placed[0].name.as_str(), &placed[0].kind), ("Door", &ObjectKind::Empty));
+        assert_eq!(placed[0].actor.as_ref().map(|a| a.class.as_str()), Some("Door"));
         std::fs::remove_dir_all(root).unwrap();
     }
 

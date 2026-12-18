@@ -36,11 +36,11 @@ Sound groups' volumes from game code are new in both languages:
 - [x] Hot reload: rebuild while the editor runs, classes update (Unreal Live Coding; item 31 part 2)
 ## 4. Comfort
 - [ ] Field tooltips in Details from the C++ comments
-- [ ] Editor: **Tools > New C++ Class** makes the `.h` and `.cpp` from a parent class,
-      "Open in Visual Studio / VS Code", as in Unreal
-- [ ] A "C++ Classes" folder in the Content Browser: the game's classes, dragged into
-      the level like assets
-- [ ] Build the game's C++ from the editor's toolbar, errors in the Output Log
+- [x] Editor: **Tools > New C++ Class** makes the `.h` and `.cpp` from a parent class,
+      "Open in Visual Studio / VS Code", as in Unreal (item 31 part 4)
+- [x] A "C++ Classes" folder in the Content Browser: the game's classes, dragged into
+      the level like assets (item 31 part 4)
+- [x] Build the game's C++ from the editor's toolbar, errors in Messages (item 31 part 3)
 - [ ] Debugging guide: breakpoints in C++ with Visual Studio attached to the editor
 - [ ] Your own data shared between classes (a game's health or inventory, written
       in the game, rule 13)
@@ -216,9 +216,19 @@ folder; it needs the user's word first (below), so it doesn't hold up the others
     nothing listed, a second while one runs, cancel), the question's states, the
     code editor's command lines; the fixes with real libraries
     (`GameProbeBThrows`)
-- [ ] Part 4, Tools > New C++ Class (a parent class, a name, the `.h` and `.cpp` made,
+- [x] Part 4, Tools > New C++ Class (a parent class, a name, the `.h` and `.cpp` made,
   listed in the game's classes file, Open in Visual Studio / VS Code) and a C++
-  Classes folder in Assets, its classes dragged into the level
+  Classes folder in Assets, its classes dragged into the level. Done
+  (`nos_build_tool`'s `new_class.rs`, the editor's `cpp_classes.rs`): the window
+  takes `nos::Actor`, `Pawn` or `Character` (named as in C++) and a name checked as
+  typed; Create Class writes `.h` / `.cpp` into the folder `nos_add_game` names, lists
+  the class in the `NOS_GAME_CLASSES` file, opens both in the code editor and runs
+  Build C++, so Hot Reload brings it in; Tools > Open C++ Project; Assets > C++
+  Classes (below the assets) places a class as an Empty with it, a double-click opens
+  its header. Only the engine's classes as parents for now (a game class's fields
+  wouldn't carry over: EDITOR.md "Later"). Part 3's review fixed (the job ends its
+  programs when closed, the code editor looked for off the UI's thread, `has_cpp`
+  cached). Tested end to end: `test_level/tests/new_class.rs`
 - [ ] Part 5, the engine's own editor and game exes open a project (`--project
   folder`, its `project.ron`, `assets/` and `Binaries/`), so a game's folder has no
   Rust: the Apartment's `Cargo.toml`, `build.rs`, `lib.rs` and launchers go, its Rust

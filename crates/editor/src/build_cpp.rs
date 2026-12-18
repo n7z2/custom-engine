@@ -104,6 +104,10 @@ pub struct CppBuilds {
     /// and what's wrong with it.
     pub question: Vec<(String, String)>,
     pub view: MessagesView,
+    /// The game has C++ (a CMakeLists.txt in its folder): looked at as the
+    /// editor starts, when its window comes back to the front, and after
+    /// New C++ Class ([`note_project_cpp`]), not every frame.
+    pub has_cpp: bool,
 }
 
 struct Running {
@@ -305,6 +309,20 @@ pub fn start_build(world: &mut World) {
     let mut state = world.resource_mut::<EditorState>();
     let state = &mut *state;
     state.cpp_build.start(job, &project, &libraries, watched, &mut state.toasts);
+}
+
+/// Looks whether the game has C++ ([`CppBuilds::has_cpp`]): as the editor
+/// starts and when its window comes to the front again (a CMakeLists.txt
+/// may have come meanwhile), as the Assets panel looks for new files.
+pub fn note_project_cpp(mut focus: EventReader<bevy::window::WindowFocused>, mut state: ResMut<EditorState>, mut looked: Local<bool>) {
+    let focused = focus.read().any(|event| event.focused);
+    if std::mem::replace(&mut *looked, true) && !focused {
+        return;
+    }
+    let has = has_cpp(&project_dir());
+    if state.cpp_build.has_cpp != has {
+        state.cpp_build.has_cpp = has;
+    }
 }
 
 /// Build > Cancel Build.
@@ -513,9 +531,12 @@ fn message_row(ui: &mut egui::Ui, index: usize, message: &BuildMessage) -> bool 
             ui.label(egui::RichText::new(icon).size(15.0).color(colour));
             let place = message.place();
             if !place.is_empty() {
-                let file = message.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default();
-                let hint = format!("{file}\nOpen it here in {}", code_editor_name());
-                if ui.link(place).on_hover_text(hint).clicked() {
+                // Worked out only while it's hovered.
+                let hint = |ui: &mut egui::Ui| {
+                    let file = message.file.as_ref().map(|f| f.display().to_string()).unwrap_or_default();
+                    ui.label(format!("{file}\nOpen it here in {}", code_editor_name()));
+                };
+                if ui.link(place).on_hover_ui(hint).clicked() {
                     clicked = true;
                 }
             }
@@ -544,10 +565,24 @@ pub enum CodeEditor {
     System,
 }
 
+/// The code editor, once it's been looked for ([`code_editor`]).
+static FOUND: std::sync::OnceLock<CodeEditor> = std::sync::OnceLock::new();
+
+/// Looks for the code editor in the background (`vswhere` takes a moment),
+/// as the editor starts, so nothing waits for it on the UI's thread. Not in
+/// a test or a run nobody is at, where nothing is opened.
+pub fn find_code_editor_soon() {
+    if cfg!(test) || nos_engine::settings::is_unattended() || FOUND.get().is_some() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("nos code editor".into()).spawn(|| {
+        code_editor();
+    });
+}
+
 /// Visual Studio if it's there, else VS Code, else the system's program;
-/// looked for once.
+/// looked for once (it waits for [`find_code_editor_soon`] if that's looking).
 pub fn code_editor() -> &'static CodeEditor {
-    static FOUND: std::sync::OnceLock<CodeEditor> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
         if let Some(devenv) = nos_build_tool::find_visual_studio() {
             return CodeEditor::VisualStudio(devenv);
@@ -564,11 +599,14 @@ pub fn code_editor() -> &'static CodeEditor {
     })
 }
 
-fn code_editor_name() -> &'static str {
-    match code_editor() {
-        CodeEditor::VisualStudio(_) => "Visual Studio",
-        CodeEditor::VsCode(_) => "VS Code",
-        CodeEditor::System => "the program the system opens it with",
+/// What opens the game's code, as it's said: never waits for it to be
+/// found ("the code editor" until it is).
+pub fn code_editor_name() -> &'static str {
+    match FOUND.get() {
+        Some(CodeEditor::VisualStudio(_)) => "Visual Studio",
+        Some(CodeEditor::VsCode(_)) => "VS Code",
+        Some(CodeEditor::System) => "the program the system opens it with",
+        None => "the code editor",
     }
 }
 
@@ -596,21 +634,62 @@ pub fn open_command(editor: &CodeEditor, file: &Path, line: Option<u32>, column:
     }
 }
 
+/// The program and its arguments that open several `files` (a class's `.h`
+/// and `.cpp`), or a folder (the game's, its CMakeLists.txt's: Visual Studio
+/// and VS Code open it as a project), in `editor`.
+pub fn open_files_command(editor: &CodeEditor, files: &[PathBuf]) -> (PathBuf, Vec<String>) {
+    let texts = files.iter().map(|f| f.display().to_string());
+    match editor {
+        // A folder alone: Visual Studio's Open Folder.
+        CodeEditor::VisualStudio(devenv) if files.len() == 1 && files[0].is_dir() => (devenv.clone(), texts.collect()),
+        CodeEditor::VisualStudio(devenv) => (devenv.clone(), std::iter::once("/Edit".to_string()).chain(texts).collect()),
+        CodeEditor::VsCode(code) => (code.clone(), texts.collect()),
+        CodeEditor::System => (PathBuf::from("explorer.exe"), texts.take(1).collect()),
+    }
+}
+
 /// Opens `file` at `line` in the code editor found ([`code_editor`]). Never in
 /// a test or a run nobody is at.
 pub fn open_in_code_editor(file: &Path, line: Option<u32>, column: Option<u32>) -> Result<(), String> {
-    if cfg!(test) || nos_engine::settings::is_unattended() {
-        return Ok(());
-    }
     if !file.exists() {
         return Err(format!("{} isn't there", file.display()));
     }
+    if cfg!(test) || nos_engine::settings::is_unattended() {
+        return Ok(());
+    }
     let (program, args) = open_command(code_editor(), file, line, column);
-    std::process::Command::new(&program)
-        .args(&args)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Couldn't open {}: {e}", file.display()))
+    spawn(&program, &args, &file.display().to_string())
+}
+
+/// Opens `files` (or a folder) in the code editor found, together. Never in a
+/// test or a run nobody is at. Tools > Open C++ Project, and a new class's files.
+pub fn open_files_in_code_editor(files: &[PathBuf]) -> Result<(), String> {
+    if let Some(missing) = files.iter().find(|f| !f.exists()) {
+        return Err(format!("{} isn't there", missing.display()));
+    }
+    if files.is_empty() || cfg!(test) || nos_engine::settings::is_unattended() {
+        return Ok(());
+    }
+    let (program, args) = open_files_command(code_editor(), files);
+    let what = files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", ");
+    spawn(&program, &args, &what)
+}
+
+fn spawn(program: &Path, args: &[String], what: &str) -> Result<(), String> {
+    std::process::Command::new(program).args(args).spawn().map(|_| ()).map_err(|e| format!("Couldn't open {what}: {e}"))
+}
+
+/// Tools > Open C++ Project: the game's folder (its CMakeLists.txt) in Visual
+/// Studio, else VS Code, else the system's file browser. Unreal: Tools >
+/// Open Visual Studio.
+pub fn open_cpp_project(world: &mut World) {
+    let project = project_dir();
+    let result = if has_cpp(&project) {
+        open_files_in_code_editor(std::slice::from_ref(&project)).map(|()| format!("Opening {} in {}", project.display(), code_editor_name()))
+    } else {
+        Err(format!("{} has no CMakeLists.txt: the game has no C++ to open", project.display()))
+    };
+    world.resource_mut::<EditorState>().toasts.result(result);
 }
 
 #[cfg(test)]
@@ -754,8 +833,27 @@ mod tests {
         assert_eq!(open_command(&code, file, Some(7), Some(5)).1, ["--goto", r"C:\game\src\Door.cpp:7:5"]);
         assert_eq!(open_command(&code, file, None, None).1, ["--goto", r"C:\game\src\Door.cpp"]);
         assert_eq!(open_command(&CodeEditor::System, file, Some(7), None), ("explorer.exe".into(), vec![r"C:\game\src\Door.cpp".to_string()]));
-        // In a test nothing is opened.
-        assert_eq!(open_in_code_editor(file, Some(7), None), Ok(()));
+        // In a test nothing is opened; a file that isn't there is said.
+        let here = std::env::current_exe().unwrap();
+        assert_eq!(open_in_code_editor(&here, Some(7), None), Ok(()));
+        assert!(open_in_code_editor(Path::new(r"C:\nowhere\Door.cpp"), Some(7), None).unwrap_err().ends_with("isn't there"));
+    }
+
+    #[test]
+    fn a_new_class_and_the_project_open_together_in_the_code_editor() {
+        let files = [PathBuf::from(r"C:\game\src\Lamp.h"), PathBuf::from(r"C:\game\src\Lamp.cpp")];
+        let devenv = CodeEditor::VisualStudio(r"C:\VS\devenv.exe".into());
+        assert_eq!(open_files_command(&devenv, &files).1, ["/Edit", r"C:\game\src\Lamp.h", r"C:\game\src\Lamp.cpp"]);
+        let code = CodeEditor::VsCode(r"C:\Code\Code.exe".into());
+        assert_eq!(open_files_command(&code, &files).1, [r"C:\game\src\Lamp.h", r"C:\game\src\Lamp.cpp"]);
+        // A folder: Visual Studio's Open Folder, VS Code's folder.
+        let folder = std::env::temp_dir();
+        assert_eq!(open_files_command(&devenv, std::slice::from_ref(&folder)).1, [folder.display().to_string()]);
+        assert_eq!(open_files_command(&CodeEditor::System, std::slice::from_ref(&folder)), ("explorer.exe".into(), vec![folder.display().to_string()]));
+        assert_eq!(open_files_in_code_editor(std::slice::from_ref(&folder)), Ok(()), "never opened in a test");
+        // Never looked for in a test, so never waited for.
+        find_code_editor_soon();
+        assert_eq!(code_editor_name(), "the code editor");
     }
 
     #[test]

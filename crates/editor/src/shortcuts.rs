@@ -305,6 +305,8 @@ impl Command {
             M::BuildCpp,
             M::CancelBuild,
             M::HotReload,
+            M::NewCppClass,
+            M::OpenCppProject,
             M::Play,
             M::Stop,
         ]));
@@ -321,6 +323,7 @@ impl Command {
             Self::Menu(M::SaveLevelAs) => "Save Level As",
             Self::Menu(M::ProjectSettings) => "Project Settings",
             Self::Menu(M::Preferences) => "Preferences",
+            Self::Menu(M::NewCppClass) => "New C++ Class",
             Self::Menu(command) => command.label(),
             Self::View(view) => match view {
                 ViewType::Perspective => "Perspective",
@@ -355,7 +358,7 @@ impl Command {
         match self {
             Self::Menu(M::NewLevel(_) | M::SaveLevel | M::SaveLevelAs | M::Exit) => Group::Level,
             Self::Menu(M::ProjectSettings | M::Preferences) | Self::AssetTray => Group::Windows,
-            Self::Menu(M::BakeLighting | M::BuildCpp | M::CancelBuild | M::HotReload) => Group::Build,
+            Self::Menu(M::BakeLighting | M::BuildCpp | M::CancelBuild | M::HotReload | M::NewCppClass | M::OpenCppProject) => Group::Build,
             Self::Menu(M::Play | M::Stop) | Self::FreeMouse => Group::Play,
             Self::Menu(_) => Group::Edit,
             Self::View(_) => Group::Views,
@@ -372,7 +375,14 @@ impl Command {
             Self::Menu(MenuCommand::Stop) | Self::FreeMouse => When::Playing,
             Self::Fly(_) => When::Flying,
             // While playing too: it waits for play to stop (a build runs at once).
-            Self::Screenshot | Self::Menu(MenuCommand::HotReload | MenuCommand::BuildCpp | MenuCommand::CancelBuild) => {
+            Self::Screenshot
+            | Self::Menu(
+                MenuCommand::HotReload
+                | MenuCommand::BuildCpp
+                | MenuCommand::CancelBuild
+                | MenuCommand::NewCppClass
+                | MenuCommand::OpenCppProject,
+            ) => {
                 When::Always
             }
             _ => When::Editing,
@@ -397,6 +407,8 @@ impl Command {
             // Hot Reload alone (the watcher does it as a library is built) has none.
             Self::Menu(M::BuildCpp) => vec![Chord::ctrl(F11).alt()],
             Self::Menu(M::HotReload | M::CancelBuild) => vec![],
+            // Unreal has none for them either.
+            Self::Menu(M::NewCppClass | M::OpenCppProject) => vec![],
             Self::Menu(M::SelectAll) => vec![Chord::ctrl(KeyA)],
             Self::Menu(M::DeselectAll) => vec![Chord::key(Escape)],
             Self::Menu(M::InvertSelection) => vec![Chord::ctrl(KeyI)],
@@ -457,6 +469,8 @@ impl Command {
             Self::Menu(M::HotReload) => "HotReload",
             Self::Menu(M::BuildCpp) => "BuildCpp",
             Self::Menu(M::CancelBuild) => "CancelBuild",
+            Self::Menu(M::NewCppClass) => "NewCppClass",
+            Self::Menu(M::OpenCppProject) => "OpenCppProject",
             Self::Menu(M::SelectAll) => "SelectAll",
             Self::Menu(M::DeselectAll) => "DeselectAll",
             Self::Menu(M::InvertSelection) => "InvertSelection",

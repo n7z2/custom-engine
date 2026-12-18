@@ -2429,10 +2429,10 @@ fn add_class(world: &mut World, class: ClassRef) -> Result<String, String> {
         let object = Object { class: class.clone(), ptr };
         for (i, field) in fields(table).iter().enumerate() {
             // Fields the level doesn't mention keep their default; fields the
-            // class no longer has are ignored, as for Rust classes; a value of
-            // another kind (the field's kind changed since the level was
-            // saved) too, with a warning, as Unreal skips a property whose
-            // type changed.
+            // class no longer has are ignored (Rust classes ignore those too);
+            // a value of another kind (the field's kind changed since the
+            // level was saved) is skipped with a warning, as Unreal skips a
+            // property whose type changed (a Rust class refuses the object).
             if let Some(value) = data.fields.get(text(field.name)) {
                 if let Err(why) = set_field(table, object.ptr, i, value) {
                     warn!("{}: {why}; the class's default is used (the field's kind changed?)", text(table.name));

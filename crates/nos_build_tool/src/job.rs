@@ -141,14 +141,16 @@ fn run_steps(steps: &[BuildStep], group: &Group, sender: &Sender<BuildEvent>) ->
     for step in steps {
         let _ = sender.send(BuildEvent::Step(step.name.clone()));
         let mut command = Command::new(&step.program);
+        // On Windows without a console window (the compiler never opens one).
         command.args(&step.args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW: the compiler never opens a console window.
-            command.creation_flags(0x0800_0000);
+        // MSBuild's workers end with the build (its job is closed then), so none
+        // is left for another build, Visual Studio's, to take up and lose.
+        command.env("MSBUILDDISABLENODEREUSE", "1");
+        let started = group.spawn(&mut command);
+        if let Some(note) = group.take_note() {
+            let _ = sender.send(BuildEvent::Line(format!("warning: {note}")));
         }
-        let mut child = match group.spawn(&mut command) {
+        let mut child = match started {
             Ok(Some(child)) => child,
             Ok(None) => return BuildEnd::Cancelled,
             Err(e) => return BuildEnd::Failed(format!("couldn't run {} ({}): {e}", program_name(step), step.program.display())),
@@ -213,40 +215,138 @@ fn read_lines(reader: Box<dyn Read + Send>, lines: &Sender<BuildEvent>) {
 }
 
 /// The programs a build started, to be stopped together: a Windows job object
-/// (each program CMake starts is in it too); elsewhere the program running now.
+/// (each program CMake starts is in it too: MSBuild and the worker nodes it
+/// leaves running, cl, link and Visual C++'s PDB server, mspdbsrv, so Cancel
+/// ends those this build started as well); elsewhere the program running now.
+/// The job is closed with the build, and Windows then ends what's left in it
+/// (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`): an editor that crashed or was
+/// ended leaves no compiler running either.
 struct Group {
     state: Mutex<GroupState>,
 }
 
 struct GroupState {
     stopped: bool,
-    /// The job object's handle (Windows).
+    /// The job object's handle (Windows), 0 if none could be made.
     #[cfg(windows)]
     job: usize,
+    /// The program running now, if it couldn't join the job (its handle,
+    /// open while it's here: [`Group::ended`] takes it away first): Cancel
+    /// ends that one, not what it started.
+    #[cfg(windows)]
+    outside: Option<usize>,
+    /// Said once in the build's output: Cancel can't stop everything.
+    note: Option<String>,
     /// The program running now (elsewhere).
     #[cfg(not(windows))]
     running: Option<u32>,
 }
 
 #[cfg(windows)]
-#[link(name = "kernel32")]
-extern "system" {
-    fn CreateJobObjectW(attributes: *mut std::ffi::c_void, name: *const u16) -> *mut std::ffi::c_void;
-    fn AssignProcessToJobObject(job: *mut std::ffi::c_void, process: *mut std::ffi::c_void) -> i32;
-    fn TerminateJobObject(job: *mut std::ffi::c_void, exit_code: u32) -> i32;
-    fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+mod win {
+    use std::ffi::c_void;
+
+    pub type Handle = *mut c_void;
+
+    /// `JOBOBJECT_BASIC_LIMIT_INFORMATION`.
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct BasicLimits {
+        pub per_process_user_time_limit: i64,
+        pub per_job_user_time_limit: i64,
+        pub limit_flags: u32,
+        pub minimum_working_set_size: usize,
+        pub maximum_working_set_size: usize,
+        pub active_process_limit: u32,
+        pub affinity: usize,
+        pub priority_class: u32,
+        pub scheduling_class: u32,
+    }
+
+    /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`.
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct ExtendedLimits {
+        pub basic: BasicLimits,
+        /// `IO_COUNTERS`.
+        pub io: [u64; 6],
+        pub process_memory_limit: usize,
+        pub job_memory_limit: usize,
+        pub peak_process_memory_used: usize,
+        pub peak_job_memory_used: usize,
+    }
+
+    pub const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
+    pub const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    pub const CREATE_SUSPENDED: u32 = 0x4;
+    pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> Handle;
+        pub fn SetInformationJobObject(job: Handle, class: i32, info: *const c_void, length: u32) -> i32;
+        pub fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        pub fn TerminateJobObject(job: Handle, exit_code: u32) -> i32;
+        pub fn TerminateProcess(process: Handle, exit_code: u32) -> i32;
+        pub fn CloseHandle(handle: Handle) -> i32;
+        pub fn ResumeThread(thread: Handle) -> u32;
+        pub fn GetLastError() -> u32;
+    }
+
+    /// A new job object whose programs Windows ends when it's closed; 0 and
+    /// why if it couldn't be made.
+    pub fn new_job() -> Result<usize, String> {
+        // SAFETY: no attributes, no name: a new job object of this process's.
+        let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
+        if job.is_null() {
+            // SAFETY: no arguments.
+            return Err(format!("Windows couldn't make a job object (error {})", unsafe { GetLastError() }));
+        }
+        let mut limits = ExtendedLimits::default();
+        limits.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: the job just made; `limits` is the struct this class takes, with its size.
+        let set = unsafe {
+            SetInformationJobObject(
+                job,
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                (&limits as *const ExtendedLimits).cast(),
+                std::mem::size_of::<ExtendedLimits>() as u32,
+            )
+        };
+        if set == 0 {
+            // SAFETY: no arguments; then the handle closed once.
+            let error = unsafe { GetLastError() };
+            unsafe { CloseHandle(job) };
+            return Err(format!("Windows couldn't set up the job object (error {error})"));
+        }
+        Ok(job as usize)
+    }
+
+    /// Lets `child`, started suspended, run. False if it couldn't.
+    pub fn resume(child: &std::process::Child) -> bool {
+        use std::os::windows::{io::AsRawHandle, process::ChildExt};
+        // SAFETY: the main thread's handle, open as long as `child` is.
+        unsafe { ResumeThread(child.main_thread_handle().as_raw_handle()) != u32::MAX }
+    }
 }
 
 impl Group {
     fn new() -> Self {
         #[cfg(windows)]
-        // SAFETY: no attributes, no name: a new job object of this process's.
-        let job = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) } as usize;
+        let (job, note) = match win::new_job() {
+            Ok(job) => (job, None),
+            Err(why) => (0, Some(format!("{why}: Cancel stops only the program running, not those it started"))),
+        };
+        #[cfg(not(windows))]
+        let note = None;
         Self {
             state: Mutex::new(GroupState {
                 stopped: false,
                 #[cfg(windows)]
                 job,
+                #[cfg(windows)]
+                outside: None,
+                note,
                 #[cfg(not(windows))]
                 running: None,
             }),
@@ -259,32 +359,64 @@ impl Group {
 
     /// Starts `command` in the group, unless it was stopped (`None`). Held
     /// locked, so a stop can't come between the start and joining the group.
+    /// On Windows it starts suspended, joins the job, then runs, so nothing
+    /// it starts can be outside the job.
     fn spawn(&self, command: &mut Command) -> std::io::Result<Option<std::process::Child>> {
-        #[cfg_attr(windows, allow(unused_mut))]
         let mut state = self.lock();
         if state.stopped {
             return Ok(None);
         }
-        let child = command.spawn()?;
         #[cfg(windows)]
         {
-            use std::os::windows::io::AsRawHandle;
-            if state.job != 0 {
-                // SAFETY: the job's handle, and the child's, both open.
-                unsafe { AssignProcessToJobObject(state.job as *mut _, child.as_raw_handle()) };
+            use std::os::windows::{io::AsRawHandle, process::CommandExt};
+            command.creation_flags(win::CREATE_NO_WINDOW | if state.job != 0 { win::CREATE_SUSPENDED } else { 0 });
+            let mut child = command.spawn()?;
+            if state.job == 0 {
+                state.outside = Some(child.as_raw_handle() as usize);
+                return Ok(Some(child));
             }
+            // SAFETY: the job's handle, and the child's, both open.
+            let joined = unsafe { win::AssignProcessToJobObject(state.job as *mut _, child.as_raw_handle()) } != 0;
+            if !joined {
+                // SAFETY: no arguments.
+                let error = unsafe { win::GetLastError() };
+                state.note.get_or_insert(format!(
+                    "{} couldn't join the build's job object (Windows error {error}): Cancel stops only it, not what it starts",
+                    command.get_program().to_string_lossy()
+                ));
+                state.outside = Some(child.as_raw_handle() as usize);
+            }
+            if !win::resume(&child) {
+                let _ = child.kill();
+                let _ = child.wait();
+                state.outside = None;
+                return Err(std::io::Error::other("it was started but Windows couldn't let it run"));
+            }
+            Ok(Some(child))
         }
         #[cfg(not(windows))]
         {
+            let child = command.spawn()?;
             state.running = Some(child.id());
+            Ok(Some(child))
         }
-        Ok(Some(child))
     }
 
+    /// What's to be said about the group, once.
+    fn take_note(&self) -> Option<String> {
+        self.lock().note.take()
+    }
+
+    /// `child`, which `spawn` gave, has ended (before it's dropped).
     fn ended(&self, _child: &std::process::Child) {
+        let mut state = self.lock();
+        #[cfg(windows)]
+        {
+            state.outside = None;
+        }
         #[cfg(not(windows))]
         {
-            self.lock().running = None;
+            state.running = None;
         }
     }
 
@@ -296,9 +428,15 @@ impl Group {
         let mut state = self.lock();
         state.stopped = true;
         #[cfg(windows)]
-        if state.job != 0 {
-            // SAFETY: the job's handle, open until the group is dropped.
-            unsafe { TerminateJobObject(state.job as *mut _, 1) };
+        {
+            if state.job != 0 {
+                // SAFETY: the job's handle, open until the group is dropped.
+                unsafe { win::TerminateJobObject(state.job as *mut _, 1) };
+            }
+            if let Some(process) = state.outside {
+                // SAFETY: the child's handle, open while it's kept here.
+                unsafe { win::TerminateProcess(process as *mut _, 1) };
+            }
         }
         #[cfg(not(windows))]
         if let Some(pid) = state.running {
@@ -313,9 +451,10 @@ impl Drop for Group {
         {
             let job = self.lock().job;
             if job != 0 {
-                // SAFETY: closed once; the programs in it go on (they were
-                // stopped already if the build was cancelled).
-                unsafe { CloseHandle(job as *mut _) };
+                // SAFETY: closed once. Windows ends what's still in it
+                // (KILL_ON_JOB_CLOSE): only a build that ended or was
+                // cancelled is dropped, so that's nothing, or what it left.
+                unsafe { win::CloseHandle(job as *mut _) };
             }
         }
     }
@@ -352,6 +491,14 @@ mod tests {
         assert!(said.iter().position(|e| *e == BuildEvent::Step("build".into())) > said.iter().position(|e| *e == BuildEvent::Line("configured".into())));
     }
 
+    /// MSBuild leaves no worker for another build to take up: the build's
+    /// job ends them.
+    #[test]
+    fn msbuild_keeps_no_workers_for_later() {
+        let said = BuildJob::start(vec![step("build", "echo reuse %MSBUILDDISABLENODEREUSE%")]).wait(Duration::from_secs(30));
+        assert_eq!(lines(&said), ["reuse 1"]);
+    }
+
     #[test]
     fn a_failing_step_ends_it_with_why_and_the_next_doesnt_run() {
         let mut job = BuildJob::start(vec![step("build", "echo Door.cpp(7,5): error C2065: oops& exit 2"), step("never", "echo never")]);
@@ -386,5 +533,26 @@ mod tests {
         assert_eq!(end(&said), Some(&BuildEnd::Cancelled), "{said:?}");
         assert!(asked.elapsed() < Duration::from_secs(10), "stopped, not waited for: {:?}", asked.elapsed());
         assert!(!lines(&said).contains(&"not stopped") && !said.contains(&BuildEvent::Step("next".into())));
+    }
+
+    /// The job closed without a cancel (the editor crashed or was ended):
+    /// Windows ends what's in it, a program started inside one too.
+    #[test]
+    fn what_a_build_started_ends_with_its_job() {
+        let group = Group::new();
+        assert_eq!(group.take_note(), None, "the job object was made and set up");
+        let cmd = std::env::var_os("ComSpec").unwrap_or_else(|| "cmd.exe".into());
+        let mut command = Command::new(cmd);
+        command.args(["/d", "/c", "ping -n 60 127.0.0.1 >nul"]).stdout(Stdio::null());
+        let mut child = group.spawn(&mut command).unwrap().expect("started");
+        assert_eq!(group.take_note(), None, "it joined the job");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(child.try_wait().unwrap().is_none(), "it runs (started suspended, then let go)");
+        drop(group);
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "ended with the job");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }

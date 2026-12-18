@@ -255,7 +255,7 @@ fn a_changed_library_is_reloaded_once_whole_and_after_play() {
     assert!(!app.world().resource::<ActorRegistry>().0.contains_key("Newcomer"));
     assert_eq!(copies_loaded(&file), 1, "B's objects were gone with play: B unloaded");
 
-    // By hand (Ctrl+Alt+F11), unchanged: loaded again all the same.
+    // By hand (Build > C++ > Hot Reload), unchanged: loaded again all the same.
     app.world_mut().resource_mut::<CppHotReload>().reload_now();
     app.update();
     let by_hand = reports(&mut app);
@@ -333,7 +333,7 @@ fn a_reload_asked_while_the_file_is_written_says_so_once_and_one_dated_ahead_loa
     stop(&mut app);
     let look = || std::thread::sleep(Duration::from_millis(300));
 
-    // Asked (Ctrl+Alt+F11) while a linker writes it: said once, then waits.
+    // Asked by hand (Build > C++ > Hot Reload) while a linker writes it: said once, then waits.
     let bytes = std::fs::read(probe("GameProbeB")).unwrap();
     let mut writing = std::fs::File::create(&file).unwrap();
     std::io::Write::write_all(&mut writing, &bytes).unwrap();

@@ -15,13 +15,16 @@
 //! ```
 //!
 //! The editor builds in the background instead ([`job::BuildJob`], with
-//! [`GameBuild::steps`]) and lists the errors and warnings ([`messages`]).
+//! [`GameBuild::steps`]) and lists the errors and warnings ([`messages`]); its
+//! Tools > New C++ Class makes a class's files ([`new_class`]).
 
 pub mod job;
 pub mod messages;
+pub mod new_class;
 
 pub use job::{BuildEnd, BuildEvent, BuildJob, BuildStep};
 pub use messages::{parse_output, BuildMessage, MessageParser, Severity};
+pub use new_class::{ClassFiles, GameSources, NewClass, ParentClass};
 
 use std::{
     fmt,

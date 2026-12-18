@@ -107,11 +107,17 @@ pub enum MenuCommand {
     BuildCpp,
     /// Build > Cancel Build: stops the build running.
     CancelBuild,
+    /// Tools > New C++ Class: a class's `.h` and `.cpp` made from a parent
+    /// class, then built (Unreal's New C++ Class wizard).
+    NewCppClass,
+    /// Tools > Open C++ Project: the game's C++ folder in Visual Studio or VS
+    /// Code (Unreal's Open Visual Studio).
+    OpenCppProject,
 }
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -136,6 +142,8 @@ impl MenuCommand {
         Self::HotReload,
         Self::BuildCpp,
         Self::CancelBuild,
+        Self::NewCppClass,
+        Self::OpenCppProject,
     ];
 
     /// Its words in the menu (Unreal's lines, in our own words: rule 15).
@@ -165,6 +173,8 @@ impl MenuCommand {
             Self::HotReload => "Hot Reload",
             Self::BuildCpp => "Build C++",
             Self::CancelBuild => "Cancel Build",
+            Self::NewCppClass => "New C++ Class...",
+            Self::OpenCppProject => "Open C++ Project",
         }
     }
 
@@ -193,6 +203,8 @@ impl MenuCommand {
             Self::HotReload => icons::ARROWS_CLOCKWISE,
             Self::BuildCpp => icons::HAMMER,
             Self::CancelBuild => icons::X_SQUARE,
+            Self::NewCppClass => icons::FILE_PLUS,
+            Self::OpenCppProject => icons::CODE,
         }
     }
 
@@ -232,10 +244,13 @@ impl MenuCommand {
             BuildCpp if now.building => Some("Already building: Build > Cancel Build stops it"),
             BuildCpp if !now.can_build => Some("The project has no C++ to build (no CMakeLists.txt in its folder)"),
             CancelBuild if !now.building => Some("Nothing is being built"),
+            NewCppClass | OpenCppProject if !now.can_build => Some("The project has no C++ yet (no CMakeLists.txt in its folder)"),
             // Project Settings and Preferences can change while playing, as in
             // Unreal; Hot Reload is asked then, and done when play stops; a
-            // build runs while playing, as Unreal's, and reloads at Stop.
-            NewLevel(_) | Exit | Play | Stop | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild => None,
+            // build runs while playing, as Unreal's, and reloads at Stop; so
+            // a new class can be made then too.
+            NewLevel(_) | Exit | Play | Stop | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild | NewCppClass
+            | OpenCppProject => None,
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
@@ -296,7 +311,7 @@ impl MenuContext {
             colour_changed: state.colour_picker.changed,
             flying: false,
             building: state.cpp_build.is_running(),
-            can_build: crate::build_cpp::has_cpp(&crate::build_cpp::project_dir()),
+            can_build: state.cpp_build.has_cpp,
         }
     }
 }
@@ -352,7 +367,14 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Command(C::ProjectSettings),
         ],
         Menu::Window => vec![Panels],
-        Menu::Tools => vec![Heading("AUDIO"), Submenu(icons::SPEAKER_HIGH, "Sound Volumes", vec![SoundVolumes])],
+        Menu::Tools => vec![
+            Heading("C++"),
+            Command(C::NewCppClass),
+            Command(C::OpenCppProject),
+            Separator,
+            Heading("AUDIO"),
+            Submenu(icons::SPEAKER_HIGH, "Sound Volumes", vec![SoundVolumes]),
+        ],
         Menu::Build => vec![
             Heading("LIGHTING"),
             Command(C::BakeLighting),
@@ -615,6 +637,8 @@ pub fn run(world: &mut World, command: MenuCommand) {
         },
         BuildCpp => crate::build_cpp::start_build(world),
         CancelBuild => crate::build_cpp::cancel_build(world),
+        NewCppClass => crate::cpp_classes::open_new_class(world, None),
+        OpenCppProject => crate::build_cpp::open_cpp_project(world),
     }
 }
 
@@ -718,7 +742,7 @@ mod tests {
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
         assert!(entries(Menu::File).contains(&Entry::Submenu(icons::FOLDER_OPEN, "Open Level", vec![Entry::LevelList])));
         assert_eq!(entries(Menu::Window), [Entry::Panels]);
-        assert!(commands_in(&entries(Menu::Tools)).is_empty());
+        assert_eq!(commands_in(&entries(Menu::Tools)), [C::NewCppClass, C::OpenCppProject]);
         // Every command is somewhere in the bar or on the main toolbar.
         let mut all: Vec<_> = Menu::ALL.into_iter().flat_map(lines).collect();
         for playing in [false, true] {

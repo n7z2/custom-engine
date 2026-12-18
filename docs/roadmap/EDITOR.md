@@ -1509,3 +1509,10 @@ a game needs them:
       or RelWithDebInfo, and Live Coding's options), and Messages' extras:
       search, filter by errors / warnings, Clear, Copy, a click on a linker
       error finding its function (left out of roadmap item 31 part 3)
+- [ ] New C++ Class: a game's own class as the parent (needs a class's fields
+      to take its parent's: `nos::Fields` adding a parent's list), the classes
+      Unreal lists under All Classes, a subfolder or public / private choice, and
+      making the CMakeLists.txt for a game with no C++ yet (Unreal makes its
+      project files); C++ Classes: a folder per library and per subfolder of the
+      sources, Create C++ class derived from a game's class, a class's own
+      picture (left out of roadmap item 31 part 4)
