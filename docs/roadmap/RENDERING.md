@@ -40,7 +40,7 @@ fog, textures with mipmaps.
       (6, part 1). The old fixed 960x672, F9 and `--res` are gone
 - [ ] Switches: vertex jitter, affine textures, palettes, interlacing
 - [ ] Glow and blur the PS2 way
-- [ ] Lightmaps for big flat surfaces
+- [ ] Lightmaps for big flat surfaces: section 9 (roadmap item 39)
 ## 5. Big levels
 - [ ] Level of detail, distance culling
 - [ ] Streaming of textures and level parts
@@ -642,3 +642,34 @@ Left out on purpose:
   the cutscenes item cover them. Inverse Exposure Blend: no automatic exposure.
   Force Cached Shadows: caching is the engine's own job (item 32). Ray End Bias: for
   ray tracing; a lamp's own shade is left out with its object's Blocks light
+
+## 9. Lightmaps: baked lights per pixel (roadmap item 39)
+Asked by the user: lights that never move or change, baked the old-school way so
+per-pixel lighting costs little while playing (Unreal: Static lights, Lightmass,
+Build Lighting). Per vertex, Baked lights are already baked into vertex colours;
+this gives the per-pixel method the same, with sharper baked shadows on big flat
+walls and floors than their few vertices can hold.
+- [ ] A light's Mobility **Baked** (Light section) also means baked per pixel: its
+      direct light, soft shadows and bounce go into lightmaps, a texture per object
+      (Bevy: `Lightmap`), made by Build > Bake Lighting as the vertex colours are.
+      Nothing of it is worked out while playing. **Dynamic** lights (the
+      flashlight, anything game code moves or switches) stay real time and add on
+      top; **Both** keeps its baked light and adds its live shine
+- [ ] A second UV set per model for its lightmap (Unreal: Light Map Coordinate
+      Index): from Blender (the [Blender guide](../blender_guide.md) says how), or
+      made by the engine when a model has none; shapes get their own
+- [ ] Lightmap resolution per object (Unreal: Light Map Resolution), with a
+      project default, and a view mode showing how dense it is
+- [ ] Moving things (the player, doors, props with physics) lit by the baked
+      lights through light probes in a grid over the level, baked at the same time
+      (Unreal: Volumetric Lightmap; Bevy: irradiance volumes), so they don't stand
+      out unlit or wrongly lit
+- [ ] The sun and moon: time of day moves them, so a level using it keeps them
+      Dynamic; a fixed sky can bake them
+- [ ] Shiny spots: baked lights give none per pixel (as Unreal's Static lights
+      without reflection captures); Both keeps them where wanted
+- [ ] Each Mobility from game code as it is now; baked lights refuse moving or
+      changing while playing with a warning, as Unreal's Static lights
+- [ ] The Apartment: its lamps baked per pixel, the flashlight live; frame times
+      measured against live per-pixel and per-vertex lighting; bake time and
+      lightmap memory written down; the README's pictures
