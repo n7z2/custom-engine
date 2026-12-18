@@ -2270,6 +2270,12 @@ private:
 
 namespace detail {
 
+/// What went wrong making the game's classes, for nos_game_error: "" if nothing.
+inline std::string& game_error() {
+    static std::string text;
+    return text;
+}
+
 template <class T, class = void>
 struct has_fields : std::false_type {};
 template <class T>
@@ -2296,9 +2302,9 @@ template <class T>
 struct Class {
     static const Fields<T>& fields() {
         static const Fields<T> f = [] {
-            Fields<T> f;
-            if constexpr (has_fields<T>::value) T::fields(f);
-            return f;
+            Fields<T> made;
+            if constexpr (has_fields<T>::value) T::fields(made);
+            return made;
         }();
         return f;
     }
@@ -2328,7 +2334,15 @@ struct Class {
     }
     static T& self(void* o) { return *static_cast<T*>(o); }
 
-    static void* create() { return new T(); }
+    /// Null if its constructor threw: the engine leaves the class, or the
+    /// object, out (an exception mustn't cross into the engine).
+    static void* create() {
+        try {
+            return new T();
+        } catch (...) {
+            return nullptr;
+        }
+    }
     static void destroy(void* o) { delete static_cast<T*>(o); }
     /// An array's elements as get_field hands them over, until its next call.
     static std::vector<NosValue>& items() {
@@ -2487,10 +2501,47 @@ const NosClass* class_of(const char* name, FieldComments comments = {}) {
 /// nos_header_tool and included the header it made, nos_field_comments.h.
 #define NOS_CLASS(T) ::nos::class_of<T>(#T, ::nos::game_field_comments(0))
 
-/// Hands the game's classes to the engine. Once per game, in one .cpp file.
-#define NOS_GAME_CLASSES(...)                                                    \
-    extern "C" const NosClass* const* nos_game_classes(uint32_t* count) {        \
-        static const NosClass* const list[] = {__VA_ARGS__};                     \
-        *count = static_cast<uint32_t>(sizeof(list) / sizeof(list[0]));          \
-        return list;                                                             \
-    }
+/// A function the game's library gives the engine (engine.h lists them).
+#if defined(_WIN32)
+#define NOS_GAME_EXPORT extern "C" __declspec(dllexport)
+#else
+#define NOS_GAME_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+
+/// How the game's code is built, for nos_game_build: with Visual C++'s debug
+/// runtime (_DEBUG; a CMake Debug build) or, with other compilers, without
+/// NDEBUG, it's NOS_GAME_BUILD_DEBUG.
+#if defined(_MSC_VER)
+#if defined(_DEBUG)
+#define NOS_GAME_BUILD NOS_GAME_BUILD_DEBUG
+#else
+#define NOS_GAME_BUILD NOS_GAME_BUILD_RELEASE
+#endif
+#elif defined(NDEBUG)
+#define NOS_GAME_BUILD NOS_GAME_BUILD_RELEASE
+#else
+#define NOS_GAME_BUILD NOS_GAME_BUILD_DEBUG
+#endif
+
+/// Hands the game's classes to the engine, with the API version and build it
+/// was made with (engine.h, "What a game's library gives the engine"). Once per
+/// game, in one .cpp file. An exception while making the classes (in a class's
+/// fields()) is caught and its text given to the engine.
+#define NOS_GAME_CLASSES(...)                                                        \
+    NOS_GAME_EXPORT const NosClass* const* nos_game_classes(uint32_t* count) {       \
+        *count = 0;                                                                  \
+        try {                                                                        \
+            static const NosClass* const list[] = {__VA_ARGS__};                     \
+            *count = static_cast<uint32_t>(sizeof(list) / sizeof(list[0]));          \
+            ::nos::detail::game_error().clear();                                     \
+            return list;                                                             \
+        } catch (const std::exception& e) {                                          \
+            ::nos::detail::game_error() = e.what();                                  \
+        } catch (...) {                                                              \
+            ::nos::detail::game_error() = "an exception that isn't a std::exception"; \
+        }                                                                            \
+        return nullptr;                                                              \
+    }                                                                                \
+    NOS_GAME_EXPORT uint32_t nos_game_api_version(void) { return NOS_API_VERSION; }  \
+    NOS_GAME_EXPORT uint32_t nos_game_build(void) { return NOS_GAME_BUILD; }         \
+    NOS_GAME_EXPORT const char* nos_game_error(void) { return ::nos::detail::game_error().c_str(); }

@@ -7,7 +7,11 @@
 //! numbers, flat structs and text, so the same works for a C++ DLL later.
 //!
 //! The C side of every struct here is in `include/nos/engine.h`: change both
-//! together, and raise [`NOS_API_VERSION`] when the API table changes.
+//! together, and raise [`NOS_API_VERSION`] when anything the engine and a game's
+//! library share changes: [`NosApi`], [`NosClass`], and every struct and enum
+//! number that crosses the border. A game's library is built apart and may be
+//! older than the engine; the version is all that tells them apart
+//! (`tests/cpp_parity.rs` pins `engine.h` to it).
 
 use std::{
     ffi::{c_char, c_void, CStr, CString},
@@ -17,6 +21,10 @@ use std::{
 use bevy::{ecs::entity_disabling::Disabled, prelude::*};
 use ron::{value::Number, Value};
 
+pub use super::cpp_game::{
+    cpp_game_file, load_cpp_game_library, CppBuild, CppGameError, CppGameLibraries, CppGameLibrary, BINARIES_DIR,
+    NOS_GAME_BUILD_DEBUG, NOS_GAME_BUILD_RELEASE,
+};
 use super::{
     end_actor_with, group, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, Begun, Call,
     routines::StepKind, Driver, FieldInfo, LogLevel, PlaySet, RoutineHandle, StopSet, TimerHandle, Unit,
@@ -38,7 +46,9 @@ use crate::{
     EngineMode,
 };
 
-/// Raised when [`NosApi`] changes; `engine.h` has the same number.
+/// Raised when anything the engine and a game's library share changes
+/// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
+/// `engine.h` has the same number, and a library built with another is refused.
 pub const NOS_API_VERSION: u32 = 44;
 
 // --- What crosses the border (mirrored in engine.h) ---
@@ -2258,6 +2268,13 @@ pub trait CppAppExt {
     /// Makes every class of a C++ game available to levels and the editor,
     /// like [`super::ActorAppExt::add_actor`] does for one Rust class.
     fn add_cpp_game(&mut self, entry: CppGameEntry) -> &mut Self;
+
+    /// Loads a C++ game's library (`Binaries/Name.dll`, [`cpp_game_file`]) and
+    /// adds its classes as [`add_cpp_game`](Self::add_cpp_game) does; what went
+    /// wrong, if it can't (not built, built for another API version...), is
+    /// logged and kept in [`CppGameLibraries`] for the editor to show. Unreal:
+    /// `FModuleManager::LoadModule`.
+    fn load_cpp_game(&mut self, file: impl AsRef<std::path::Path>) -> &mut Self;
 }
 
 impl CppAppExt for App {
@@ -2286,6 +2303,23 @@ impl CppAppExt for App {
             .add_systems(Update, run_cpp_actors.in_set(PlaySet::Actors))
             .add_systems(OnExit(EngineMode::Playing), end_all_cpp_actors.in_set(StopSet::EndPlay))
     }
+
+    fn load_cpp_game(&mut self, file: impl AsRef<std::path::Path>) -> &mut Self {
+        let loaded = load_cpp_game_library(file.as_ref());
+        match &loaded {
+            Ok(game) => {
+                info!("Loaded the game's C++ from {} ({} classes)", game.file.display(), game.classes.len());
+                if let Some(note) = &game.note {
+                    warn!("{}: {note}", game.file.display());
+                }
+                self.add_cpp_game(game.entry);
+            }
+            Err(error) => error!("{error}"),
+        }
+        self.init_resource::<CppGameLibraries>();
+        self.world_mut().resource_mut::<CppGameLibraries>().0.push(loaded);
+        self
+    }
 }
 
 #[derive(Resource, Default)]
@@ -2295,7 +2329,13 @@ fn add_class(app: &mut App, class: &'static NosClass) {
     let name = text(class.name).to_owned();
     let class = ClassRef(class);
 
-    let sample = Object { class, ptr: (class.0.create)() };
+    // Null: its constructor threw (`actor.hpp` catches it), so it's left out.
+    let ptr = (class.0.create)();
+    if ptr.is_null() {
+        error!("C++ class {name}: its constructor threw an exception, so it's left out");
+        return;
+    }
+    let sample = Object { class, ptr };
     let mut defaults: Vec<(String, Value)> = fields(class.0)
         .iter()
         .enumerate()
@@ -2330,7 +2370,11 @@ fn add_class(app: &mut App, class: &'static NosClass) {
             }
             other => return Err(format!("can't be built on \"{other}\"; only on Pawn or Character")),
         }
-        let object = Object { class, ptr: (class.0.create)() };
+        let ptr = (class.0.create)();
+        if ptr.is_null() {
+            return Err("its C++ constructor threw an exception".to_string());
+        }
+        let object = Object { class, ptr };
         for (i, field) in fields(class.0).iter().enumerate() {
             // Fields the level doesn't mention keep their default; fields the
             // class no longer has are ignored, as for Rust classes.

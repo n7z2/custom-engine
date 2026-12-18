@@ -1,5 +1,10 @@
 /* The engine's C interface for game code. Mirrors crates/nos_engine/src/actor/cpp.rs:
- * change both together, and raise NOS_API_VERSION when NosApi changes.
+ * change both together, and raise NOS_API_VERSION when anything the engine and a
+ * game's library share changes: NosApi, NosClass, and every struct and enum number
+ * in this file. A game's library is built apart (Binaries/<Name>.dll) and may be
+ * older than the engine: the version is all that tells them apart, so a library
+ * built before is refused rather than run wrongly (tests/cpp_parity.rs pins this
+ * file to the version).
  * C++ games include <nos/actor.hpp> instead, which wraps all of this. */
 #ifndef NOS_ENGINE_H
 #define NOS_ENGINE_H
@@ -800,6 +805,8 @@ typedef struct NosClass {
     /* What the class is built on: "Pawn", "Character" (walks, collides, climbs
        steps), or NULL for a plain actor. */
     const char* base;
+    /* A new object of the class; NULL if its constructor threw (the engine
+       leaves the class, or the object, out). */
     void* (*create)(void);
     void (*destroy)(void* object);
     void (*get_field)(void* object, uint32_t index, NosValue* out);
@@ -833,6 +840,21 @@ typedef struct NosClass {
        a character's walking was stopped: it's moved, not pushed). */
     void (*on_hit)(void* object, NosContext* ctx, NosEntity other, NosVec3 point, NosVec3 normal, float impulse);
 } NosClass;
+
+/* What a game's library (Binaries/<Name>.dll) gives the engine, by these names;
+   NOS_GAME_CLASSES in actor.hpp makes them all:
+     const NosClass* const* nos_game_classes(uint32_t* count)
+         its classes, `count` of them; NULL if making them threw (nos_game_error)
+     uint32_t nos_game_api_version(void)
+         the NOS_API_VERSION it was built with: the engine calls nothing else of
+         a library built for another (so the version goes up with any change to
+         what this file shares, not only NosApi)
+     uint32_t nos_game_build(void)
+         NOS_GAME_BUILD_DEBUG or NOS_GAME_BUILD_RELEASE
+     const char* nos_game_error(void)
+         what nos_game_classes caught, "" if nothing */
+#define NOS_GAME_BUILD_RELEASE 0
+#define NOS_GAME_BUILD_DEBUG 1
 
 #ifdef __cplusplus
 }

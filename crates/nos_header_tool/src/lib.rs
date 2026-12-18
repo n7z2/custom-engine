@@ -4,7 +4,9 @@
 //! as Unreal's header tool does for a `UPROPERTY`'s comment. A tooltip given in
 //! code (`f.add(...).tooltip("...")`) still wins.
 //!
-//! A game's `build.rs` runs it before compiling its classes, with the paths of
+//! A game built with CMake runs it as a program (`nos_header_tool <folder> <out
+//! folder>`, [`run`]; the engine's `cmake/NosGame.cmake` does). A game's
+//! `build.rs` can call it instead, before compiling its classes, with the paths of
 //! its headers, and adds the folder it wrote to to the include path; the file
 //! with `NOS_GAME_CLASSES` includes the header (guide: `docs/manual/Cpp.md`,
 //! "Tooltips from comments"):
@@ -75,6 +77,19 @@ pub fn write_field_comments(headers: &[impl AsRef<Path>], out_dir: impl AsRef<Pa
         std::fs::write(&path, text)?;
     }
     Ok(path)
+}
+
+/// What the header tool does as a program (`nos_header_tool <folder> <out
+/// folder>`), as the engine's `cmake/NosGame.cmake` runs it before compiling a
+/// game: reads the headers in the folder and writes [`HEADER_NAME`] into the out
+/// folder, made if it isn't there; gives that file's path, or what's wrong.
+pub fn run(args: &[String]) -> Result<PathBuf, String> {
+    let [folder, out] = args else {
+        return Err(format!("needs two folders, the headers' and where to write {HEADER_NAME}: nos_header_tool <folder> <out folder>"));
+    };
+    let headers = headers_in(folder).map_err(|e| format!("can't read the folder {folder}: {e}"))?;
+    std::fs::create_dir_all(out).map_err(|e| format!("can't make the folder {out}: {e}"))?;
+    write_field_comments(&headers, out).map_err(|e| e.to_string())
 }
 
 /// The C++ header giving `comments` to the engine's `actor.hpp`: a
@@ -746,6 +761,23 @@ mod tests {
 
     fn one(class: &str, field: &str, text: &str) -> (String, String, String) {
         (class.into(), field.into(), text.into())
+    }
+
+    #[test]
+    fn as_a_program_it_writes_the_header_of_a_folder() {
+        let dir = std::env::temp_dir().join(format!("nos_header_tool_run_{}", std::process::id()));
+        let (headers, out) = (dir.join("src"), dir.join("out/made"));
+        std::fs::create_dir_all(&headers).unwrap();
+        std::fs::write(headers.join("Lamp.h"), "struct Lamp {\n    /// How far it lights.\n    float range;\n};\n").unwrap();
+        let args = [headers.display().to_string(), out.display().to_string()];
+        let written = run(&args).unwrap();
+        assert_eq!(written, out.join(HEADER_NAME));
+        assert!(std::fs::read_to_string(&written).unwrap().contains("\"How far it lights.\""));
+        // Wrong arguments and a missing folder say what's wrong.
+        assert!(run(&args[..1]).unwrap_err().contains("needs two folders"));
+        let missing = [dir.join("none").display().to_string(), out.display().to_string()];
+        assert!(run(&missing).unwrap_err().contains("can't read the folder"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

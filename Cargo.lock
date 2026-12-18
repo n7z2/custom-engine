@@ -4075,6 +4075,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0676bb32a98c1a483ce53e500a81ad9c3d5b3f7c920c28c24e9cb0980d0b5bc8"
 
 [[package]]
+name = "nos_build_tool"
+version = "0.1.0"
+
+[[package]]
 name = "nos_derive"
 version = "0.1.0"
 dependencies = [
@@ -4092,6 +4096,7 @@ dependencies = [
  "crossbeam-channel",
  "ffmpeg-next",
  "kira",
+ "libloading",
  "naga",
  "naga_oil",
  "nos_derive",
@@ -5983,6 +5988,7 @@ dependencies = [
  "bevy",
  "cc",
  "editor",
+ "nos_build_tool",
  "nos_engine",
  "nos_header_tool",
  "serde",

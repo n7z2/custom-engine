@@ -31,3 +31,9 @@ __pycache__/
 /test_level/assets/leaves_test
 /test_level/assets/levels/LeavesTest.level.ron
 /test_level/assets/levels/LeavesTestOff.level.ron
+# A game's built C++ (Binaries/ beside its CMakeLists.txt), CMake's build folders
+# (the command line's, Visual Studio's Open Folder) and Visual Studio's own
+Binaries/
+/test_level/build/
+/test_level/out/
+.vs/

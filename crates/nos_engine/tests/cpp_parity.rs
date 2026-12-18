@@ -2,7 +2,8 @@
 //! `pub fn` of an `ActorContext` group, `src/actor/*.rs`) has a C++ method of
 //! the same name in the same group of `include/nos/actor.hpp`, and the C table
 //! the two sides share (`NosApi`) lists the same functions in the same order,
-//! under the same version, in `cpp.rs` and `engine.h`.
+//! under the same version, in `cpp.rs` and `engine.h`; and what a game's library
+//! shares with the engine (`engine.h`, comments left out) is pinned to that version.
 
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -135,4 +136,50 @@ fn the_c_table_is_the_same_on_both_sides() {
     let header = read("include/nos/engine.h");
     let version = header.split("#define NOS_API_VERSION ").nth(1).unwrap().lines().next().unwrap().trim();
     assert_eq!(version, nos_engine::actor::cpp::NOS_API_VERSION.to_string(), "NOS_API_VERSION differs");
+}
+
+/// `engine.h` without its comments and with its spaces made one: what a game's
+/// library is built against, whatever the wording of its notes.
+fn shared_text(header: &str) -> String {
+    let mut out = String::new();
+    let mut rest = header;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.find("*/").map_or("", |end| &after[end + 2..]);
+            out.push(' ');
+        } else if let Some(after) = rest.strip_prefix("//") {
+            rest = after.find('\n').map_or("", |end| &after[end..]);
+        } else {
+            let c = rest.chars().next().unwrap();
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// FNV-1a, 64 bits: a fingerprint that stays the same from one Rust to the next.
+fn fingerprint(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// What the engine and a game's library share (every struct, enum number and
+/// function of `engine.h`) is pinned to `NOS_API_VERSION`: a game's library is
+/// built apart and may be older than the engine, and only the version tells
+/// them apart. Changing anything in `engine.h` but its comments fails here until
+/// the version goes up (both files) and the pair below is written again.
+#[test]
+fn what_a_game_library_shares_is_pinned_to_the_api_version() {
+    let shared = fingerprint(&shared_text(&read("include/nos/engine.h")));
+    let version = nos_engine::actor::cpp::NOS_API_VERSION;
+    assert_eq!(
+        (version, shared),
+        (44, 0xca86_dce1_044a_19fe),
+        "engine.h changed (not only its comments): raise NOS_API_VERSION in cpp.rs and engine.h, then pin \
+         ({}, {shared:#x}) here",
+        version + 1
+    );
+    // Comments and spacing don't count; a number does.
+    assert_eq!(shared_text("a /* note */ b // more\n  c"), "a b c");
+    assert_ne!(fingerprint("#define NOS_X 1"), fingerprint("#define NOS_X 2"));
 }

@@ -14,10 +14,13 @@ name = "apartment-editor"
 path = "src/bin/apartment-editor.rs"
 
 [build-dependencies]
-# Compiles the classes, which are C++ (src/*.cpp).
-cc = "1"
+# Builds the classes, which are C++ (src/*.cpp), into Binaries/Apartment.dll
+# with CMake (CMakeLists.txt).
+nos_build_tool = { workspace = true }
 # Reads the /// comments above their fields, as tooltips for Details.
 nos_header_tool = { workspace = true }
+# Compiles what only the tests use (tests/cpp, tests/dll).
+cc = "1"
 
 [dependencies]
 bevy = { workspace = true }

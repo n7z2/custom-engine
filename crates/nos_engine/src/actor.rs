@@ -24,6 +24,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 mod attach;
 pub mod class_fields;
 pub mod cpp;
+mod cpp_game;
 mod field_info;
 mod forces;
 pub mod group;

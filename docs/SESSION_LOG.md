@@ -5,6 +5,101 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 123, the game's C++ as a library of its own (item 31 part 1)
+
+**Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts": the five parts, what was
+decided and why)
+- Item 31 split into 5 parts: 1 the library, 2 Hot Reload, 3 building from the editor,
+  4 New C++ Class and a C++ Classes folder, 5 the engine's own exes opening a project
+  (no Rust left in the game's folder; needs the user's word, as scripts and the
+  agents' instructions name `--bin apartment-editor`)
+- Part 1: the Apartment's classes are built by CMake (`test_level/CMakeLists.txt`,
+  four lines, with the engine's `crates/nos_engine/cmake/NosGame.cmake`) into
+  `test_level/Binaries/Apartment.dll`; its editor and game load it
+  (`app.load_cpp_game(cpp_game_file("Apartment"))`, `actor/cpp_game.rs`), a copy of it
+  from the temp folder so it can be built again while they run. The library's API
+  version is checked before anything else of it is called; how it was built is read
+- `NOS_GAME_CLASSES` also makes `nos_game_api_version`, `nos_game_build`,
+  `nos_game_error`, and catches an exception while making the classes; a class whose
+  constructor throws is left out (`create` gives NULL). C API version unchanged (44):
+  `NosApi` didn't change
+- Every failure in words, logged and as a failure toast in the editor ("Couldn't load
+  the game's C++"): no file, not a library for this computer, a library it needs
+  missing, failed as it started, not a game's, another API version or built before
+  versions were checked, an exception making the classes. A debug build loads, with a
+  note in a release engine
+- Tools: `nos_header_tool` is also a program (CMake runs it); `nos_build_tool` (new
+  crate) finds CMake (`CMAKE`, the PATH, else Visual Studio's own with `vswhere`) and
+  builds a game; the Apartment's `build.rs` builds the library with it on every `cargo
+  build` (RelWithDebInfo; Release for `--release`), so `cargo run -p test_level --bin
+  apartment-editor` and the tests work as before. Its two Rust launchers stay (part 5)
+- Found: Visual Studio 2026 Community (CMake 4.3.1, Ninja, MSVC 14.51) and Build Tools
+  2026 (no CMake); nothing on the PATH; no clang. Nothing installed
+- Warnings the old `cc` build hid, now shown: `actor.hpp` shadowed a name (fixed),
+  `Keypad.cpp` a local named like the `screen` group (renamed), `sscanf` (MSVC's
+  deprecation off in `NosGame.cmake`)
+- Tests: engine 6 (`actor/cpp_game.rs`: fake exports for the version, the exception's
+  text, a debug build's note; a missing file, a text file, a library of Windows'),
+  header tool 1, build tool 3, editor 1; `test_level/tests/game_library.rs` 3: the
+  Apartment's library (13 classes, a tooltip from `Door.h`), four libraries built from
+  `tests/dll/GameProbe.cpp` (as it is, debug, API 1, a class that throws) and a class
+  whose constructor throws (`tests/cpp/Thrower.cpp`)
+- Built and tested with the Windows `cargo.exe` (from WSL), on 88b0479 with these
+  changes, after the review's fixes: `cargo.exe build` finished, `cargo.exe test
+  --workspace --lib --bins --tests` all passed (editor 286 + 2 + 6, nos_build_tool 3,
+  nos_derive 2, engine 352, copies 3, cpp_parity 3, leaves 5, manual 14, old_name 2,
+  picture 3, texture_layers 3, volumetric_fog 5, wind 6, nos_header_tool 7, the test
+  level's classes 73, game_library 3, woods 3; 781 in all). The game built the new way
+  too: `cmake -S test_level -B target/s123/direct` and `cmake --build
+  target/s123/direct --config Debug` (Visual Studio's CMake 4.3.1), and after review
+  again in a fresh folder with RelWithDebInfo, no warnings
+- After review: `NOS_API_VERSION` goes up when anything the engine and a library share
+  changes (`NosApi`, `NosClass`, every struct and enum number in `engine.h`), said in
+  `engine.h`, `cpp.rs` and `cpp_game.rs`; `tests/cpp_parity.rs` pins `engine.h`
+  (comments left out) to 44 and fails on a change until the version goes up. Rule
+  11's last line (the user's) still says "When `NosApi` changes": suggested instead,
+  "When anything the engine and a game's library share changes (`NosApi`, `NosClass`,
+  every struct and enum number in `engine.h`), `NOS_API_VERSION` goes up in both
+  files: a library built before is then refused, not run wrongly"
+- After review: DLLs a game's library needs are found in its `Binaries/` (the copy is
+  loaded with Windows' safe search and that folder added), tested with a probe
+  needing a DLL beside it and one whose DLL is gone; copies younger than 10 s aren't
+  cleared; CMake runs the newer of the engine's two header tools, looked for at
+  every configure; `build.rs` says why it runs once more after writing the library
+- After review: Play in the editor of 88b0479, on the same copy, shows Characters 3
+  and 106 objects too (`h-old-editor-play-pp.png` against `g-editor-play-pp.png`), and
+  the same view: as before
+
+**Checked by eye** (hidden runs, `screenshots/s123/`, the editor and game on a copy of
+`test_level/` in `target/s123/proj`, so nothing wrote to it or to `.editor`; the
+editor with `--lighting` every run, the game with the copy's project, per pixel at High)
+- The game exe with a Debug build made by CMake alone (`cmake -S test_level -B ...`,
+  `cmake --build ... --config Debug`; the header tool run by CMake):
+  `a-game-debug-dll.png`, the living room as before, 13 classes loaded
+- The editor with that library: the Bedroom Door's Game Class fields with their
+  units and names (`b-editor-door-pp.png`, `c-editor-door-class.png`), and the
+  tooltip from `Door.h`'s comment (`d-editor-door-tooltip.png`); Play with cargo's
+  build, the classes' widgets made (`g-editor-play-pp.png`)
+- The failure toasts: no library (`e-editor-no-library.png`), one built for API 1
+  (`f-editor-old-api.png`); the editor goes on without the classes
+
+**Unverified**
+- A release editor (`cargo build --release`) with a debug library: the note is tested
+  with fake exports only
+- A global object whose constructor throws: tried with a small program, not the
+  editor. The library fails to load (said), and the program then crashes as it closes
+  (Visual C++'s runtime left half started): can't be helped from outside, the message
+  says so
+- Building again while the editor runs (the copy should let it), by hand; Visual
+  Studio's Open Folder and VS Code opening `test_level/` (only CMake from the command
+  line was run); a machine with no Visual Studio CMake (the build says what to install)
+- Compared with a build of 88b0479 at Play only (the same view and Scene), not in
+  every room or in the game exe
+
+**Next**: item 31 part 2, Hot Reload. Part 5 waits for the user's word.
+
+---
+
 ## 2026-12-18: Session 122, woods outside the Apartment's window (item 30 part 4, item 30 done)
 
 **Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts", part 4: what

@@ -25,13 +25,13 @@ void Keypad::make_widget() {
     widgets.set_alignment(column, nos::Align::Fill, nos::Align::Start);
 
     // The display: what's typed, in green.
-    nos::Entity screen = widgets.add(column, nos::WidgetType::Box, "Display");
-    widgets.set_alignment(screen, nos::Align::Fill, nos::Align::Start);
-    widgets.set_size(screen, 0.0f, 15.0f);
-    widgets.set_padding(screen, 3.0f, 2.0f, 3.0f, 2.0f);
-    widgets.set_colour(screen, {0.0f, 0.05f, 0.0f});
-    widgets.set_edge(screen, 0.5f, {0.3f, 0.5f, 0.3f});
-    display = widgets.add(screen, nos::WidgetType::Text, "Code");
+    nos::Entity readout = widgets.add(column, nos::WidgetType::Box, "Display");
+    widgets.set_alignment(readout, nos::Align::Fill, nos::Align::Start);
+    widgets.set_size(readout, 0.0f, 15.0f);
+    widgets.set_padding(readout, 3.0f, 2.0f, 3.0f, 2.0f);
+    widgets.set_colour(readout, {0.0f, 0.05f, 0.0f});
+    widgets.set_edge(readout, 0.5f, {0.3f, 0.5f, 0.3f});
+    display = widgets.add(readout, nos::WidgetType::Text, "Code");
     widgets.set_alignment(display, nos::Align::Centre, nos::Align::Centre);
     widgets.set_font(display, "", 10.0f);
     widgets.set_colour(display, {0.4f, 1.0f, 0.4f});

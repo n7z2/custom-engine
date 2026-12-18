@@ -17,7 +17,10 @@
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use nos_engine::prelude::*;
+use nos_engine::{
+    actor::cpp::{CppGameError, CppGameLibraries, CppGameLibrary},
+    prelude::*,
+};
 
 use crate::{
     theme::{self, icons},
@@ -190,6 +193,36 @@ impl Toasts {
 }
 
 // ---------------------------------------------------------------------------
+// The game's C++, loaded as the editor starts
+// ---------------------------------------------------------------------------
+
+/// What to say about a C++ game library the engine tried to load: why it
+/// couldn't (a failure), or a note though it works (information); nothing when
+/// all is well. Unreal says so in a window as it starts.
+pub fn game_code_toast(loaded: &Result<CppGameLibrary, CppGameError>) -> Option<(ToastKind, String, String)> {
+    let file_name = |file: &std::path::Path| file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    match loaded {
+        Err(error) => Some((
+            ToastKind::Fail,
+            "Couldn't load the game's C++".to_string(),
+            format!("{}: {}", file_name(&error.file), error.message),
+        )),
+        Ok(game) => game.note.as_ref().map(|note| (ToastKind::Info, format!("Loaded {}", file_name(&game.file)), note.clone())),
+    }
+}
+
+/// Shows [`game_code_toast`] for each library the engine tried to load, once.
+pub fn report_game_code(mut state: ResMut<EditorState>, libraries: Option<Res<CppGameLibraries>>, mut told: Local<usize>) {
+    let Some(libraries) = libraries else { return };
+    for loaded in libraries.0.iter().skip(*told) {
+        if let Some((kind, text, sub_text)) = game_code_toast(loaded) {
+            state.toasts.push(kind, text, sub_text);
+        }
+    }
+    *told = libraries.0.len();
+}
+
+// ---------------------------------------------------------------------------
 // Work that ends later: the level's saving, building lighting, baking a clip
 // ---------------------------------------------------------------------------
 
@@ -328,6 +361,13 @@ fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: ToastKind, now: f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_library_that_didnt_load_is_a_failure_with_why() {
+        let error = CppGameError { file: "C:/game/Binaries/Game.dll".into(), message: "it isn't there".into() };
+        let (kind, text, sub_text) = game_code_toast(&Err(error)).unwrap();
+        assert_eq!((kind, text.as_str(), sub_text.as_str()), (ToastKind::Fail, "Couldn't load the game's C++", "Game.dll: it isn't there"));
+    }
 
     #[test]
     fn toasts_queue_oldest_first_and_each_kind_keeps_its_own() {

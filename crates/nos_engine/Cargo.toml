@@ -15,6 +15,8 @@ video-ffmpeg = ["dep:ffmpeg-next"]
 bevy = { workspace = true }
 # #[derive(ClassFields)] for actor classes.
 nos_derive = { workspace = true }
+# Loads a C++ game's library (`actor/cpp_game.rs`); wgpu uses it already.
+libloading = "0.8"
 avian3d = { workspace = true }
 # Mixer tracks, filters and reverb, which Bevy's own audio doesn't have.
 kira = { version = "0.12", default-features = false, features = ["cpal", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
