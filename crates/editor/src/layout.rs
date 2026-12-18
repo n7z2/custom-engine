@@ -596,55 +596,59 @@ pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
     let reveal = state.content.take_show_request();
     state.viewport_hovered = false;
 
-    world.resource_scope(|world, mut layout: Mut<EditorLayout>| {
-        // The person's keys (Preferences > Shortcuts), taken from egui so they aren't typed.
-        if crate::shortcuts::take_key(&ctx, crate::shortcuts::Command::AssetTray) {
-            layout.content_drawer();
-        }
-        if let Some(tab) = asked {
-            layout.open(tab);
-        }
-        // A file just made (Save as asset, Duplicate): shown, as Unreal syncs
-        // the Content Browser to it.
-        if reveal {
-            layout.show_content_browser();
-        }
-        layout.remember_homes();
-        // Our words, set each frame: a saved layout carries egui_dock's own.
-        set_tab_menu_words(&mut layout.bypass_change_detection().dock);
-        // Between the toolbar and the status bar: where the drawer slides up.
-        let area = ctx.available_rect();
-        // The dark gaps between and around the rounded panels.
-        ctx.layer_painter(egui::LayerId::background()).rect_filled(area, 0.0, theme::BG_DARKEST);
-        // The panels end where the Asset Tray starts (and scroll), instead of
-        // going on under it.
-        let tray = ctx.animate_bool_with_time(egui::Id::new("content_drawer_up"), layout.is_drawer_open(), 0.12);
-        if tray > 0.0 {
-            let height = tray_space(area, &layout.drawer_settings, tray);
-            egui::TopBottomPanel::bottom("asset_tray_space")
-                .exact_height(height)
-                .frame(egui::Frame::NONE)
-                .show_separator_line(false)
-                .resizable(false)
-                .show(&ctx, |_| {});
-        }
-        let mut tabs = Tabs { world, shown: Vec::new() };
-        DockArea::new(&mut layout.bypass_change_detection().dock)
-            .id(egui::Id::new("editor_dock"))
-            .style(dock_style(&ctx.style()))
-            .show_close_buttons(true)
-            .show_add_buttons(false)
-            .tab_context_menus(true)
-            .show_leaf_close_all_buttons(false)
-            .show_leaf_collapse_buttons(false)
-            .show(&ctx, &mut tabs);
-        plain_pointer_over_tabs(&ctx, &layout.dock);
-        let mut shown = tabs.shown;
-        if content_drawer(&ctx, world, &mut layout, area) {
-            shown.push(EditorTab::Assets);
-        }
-        after_tabs(world, &shown);
-    });
+    world.resource_scope(|world, mut layout: Mut<EditorLayout>| draw_layout(&ctx, world, &mut layout, asked, reveal));
+}
+
+/// The panels where the layout puts them and the Asset Tray, after what was
+/// asked for: a tab to open, Assets shown for a file just made (`reveal`).
+fn draw_layout(ctx: &egui::Context, world: &mut World, layout: &mut Mut<EditorLayout>, asked: Option<EditorTab>, reveal: bool) {
+    // The person's keys (Preferences > Shortcuts), taken from egui so they aren't typed.
+    if crate::shortcuts::take_key(ctx, crate::shortcuts::Command::AssetTray) {
+        layout.content_drawer();
+    }
+    if let Some(tab) = asked {
+        layout.open(tab);
+    }
+    // A file just made (Save as asset, Duplicate): shown, as Unreal syncs
+    // the Content Browser to it.
+    if reveal {
+        layout.show_content_browser();
+    }
+    layout.remember_homes();
+    // Our words, set each frame: a saved layout carries egui_dock's own.
+    set_tab_menu_words(&mut layout.bypass_change_detection().dock);
+    // Between the toolbar and the status bar: where the drawer slides up.
+    let area = ctx.available_rect();
+    // The dark gaps between and around the rounded panels.
+    ctx.layer_painter(egui::LayerId::background()).rect_filled(area, 0.0, theme::BG_DARKEST);
+    // The panels end where the Asset Tray starts (and scroll), instead of
+    // going on under it.
+    let tray = tray_up(ctx, layout);
+    if tray > 0.0 {
+        let height = tray_space(area, &layout.drawer_settings, tray);
+        egui::TopBottomPanel::bottom("asset_tray_space")
+            .exact_height(height)
+            .frame(egui::Frame::NONE)
+            .show_separator_line(false)
+            .resizable(false)
+            .show(ctx, |_| {});
+    }
+    let mut tabs = Tabs { world, shown: Vec::new() };
+    DockArea::new(&mut layout.bypass_change_detection().dock)
+        .id(egui::Id::new("editor_dock"))
+        .style(dock_style(&ctx.style()))
+        .show_close_buttons(true)
+        .show_add_buttons(false)
+        .tab_context_menus(true)
+        .show_leaf_close_all_buttons(false)
+        .show_leaf_collapse_buttons(false)
+        .show(ctx, &mut tabs);
+    plain_pointer_over_tabs(ctx, &layout.dock);
+    let mut shown = tabs.shown;
+    if content_drawer(ctx, world, layout, area, tray) {
+        shown.push(EditorTab::Assets);
+    }
+    after_tabs(world, &shown);
 }
 
 /// A tab shows the plain pointer, as the editor's buttons do and Unreal's tabs:
@@ -787,6 +791,16 @@ fn drawer_rect(area: egui::Rect, settings: &DrawerSettings, shown: f32) -> egui:
     egui::Rect::from_min_size(egui::pos2(area.left(), top), size)
 }
 
+/// How much of the tray is up this frame (0 down, 1 up), sliding when it goes
+/// up or down. Once Assets is docked as a tab it's down at once: both show the
+/// same widgets, which can only be drawn once in a frame (egui stops the
+/// program otherwise, in a build with debug checks).
+fn tray_up(ctx: &egui::Context, layout: &EditorLayout) -> f32 {
+    let docked = layout.dock.find_tab(&EditorTab::Assets).is_some();
+    let seconds = if docked { 0.0 } else { 0.12 };
+    ctx.animate_bool_with_time(egui::Id::new("content_drawer_up"), layout.is_drawer_open(), seconds)
+}
+
 /// How much of the bottom of `area` the tray takes when `shown` (0 down, 1 up)
 /// of it is up: the panels above end there.
 fn tray_space(area: egui::Rect, settings: &DrawerSettings, shown: f32) -> f32 {
@@ -871,10 +885,10 @@ fn auto_hide(away_since: &mut Option<f64>, now: f64, on_it: bool) -> bool {
 /// clicked or an asset is dragged out of it (to drop it in the level), with
 /// **Dock in Layout** to keep it as a tab. The user's choices on top: an
 /// Auto-hide box (down when the mouse leaves it), and edges to drag for its
-/// height and width. Whether it was drawn.
-fn content_drawer(ctx: &egui::Context, world: &mut World, layout: &mut EditorLayout, area: egui::Rect) -> bool {
+/// height and width. `shown` of it is up ([`tray_up`], as the panels were drawn).
+/// Whether it was drawn.
+fn content_drawer(ctx: &egui::Context, world: &mut World, layout: &mut EditorLayout, area: egui::Rect, shown: f32) -> bool {
     let open = layout.is_drawer_open();
-    let shown = ctx.animate_bool_with_time(egui::Id::new("content_drawer_up"), open, 0.12);
     if shown <= 0.0 {
         layout.away_since = None;
         return false;
@@ -1135,6 +1149,66 @@ mod tests {
         assert_eq!(tray_space(area, &settings, 1.0), 200.0, "up: its whole height");
         assert_eq!(tray_space(area, &settings, 0.5), 100.0, "sliding: what's up so far");
         assert_eq!(tray_space(area, &settings, 0.0), 0.0, "down: none");
+    }
+
+    /// The editor's panels drawn frame after frame (only Assets can be, in
+    /// this world), 0.02 s apart; whether the Asset Tray was drawn.
+    struct DockTest {
+        ctx: egui::Context,
+        world: World,
+        time: f64,
+    }
+
+    impl DockTest {
+        fn new() -> Self {
+            let mut world = World::new();
+            world.init_resource::<EditorState>();
+            world.init_resource::<crate::thumbs::Thumbnails>();
+            world.init_resource::<Assets<Image>>();
+            world.init_resource::<nos_engine::prelude::ActiveSequence>();
+            world.insert_resource(State::new(nos_engine::EngineMode::Editing));
+            // Assets alone, as the other panels need more of the editor.
+            world.insert_resource(EditorLayout { dock: DockState::new(vec![EditorTab::Viewport]), ..EditorLayout::default() });
+            Self { ctx: egui::Context::default(), world, time: 0.0 }
+        }
+
+        fn frame(&mut self, change: impl FnOnce(&mut EditorLayout)) -> bool {
+            self.time += 0.02;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            change(&mut self.world.resource_mut::<EditorLayout>());
+            let world = &mut self.world;
+            let output = self.ctx.run(input, |ctx| {
+                world.resource_scope(|world, mut layout: Mut<EditorLayout>| draw_layout(ctx, world, &mut layout, None, false));
+            });
+            output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text().ends_with("Asset Tray")))
+        }
+    }
+
+    #[test]
+    fn docking_assets_while_the_tray_is_up_never_draws_both() {
+        // Drawn twice in a frame, Assets' widgets have one id in two places,
+        // which egui stops the program for in a build with debug checks.
+        for dock in [EditorLayout::dock_drawer as fn(&mut EditorLayout), |layout| layout.open(EditorTab::Assets)] {
+            let mut test = DockTest::new();
+            assert!(!test.frame(|_| {}));
+            test.frame(EditorLayout::content_drawer);
+            assert!((0..10).map(|_| test.frame(|_| {})).last().unwrap(), "up");
+            assert!(!test.frame(dock), "gone at once, not sliding down over its own tab");
+            // Closed by its tab as soon as it's docked: the tray stays away.
+            assert!(!test.frame(|layout| layout.close(EditorTab::Assets)));
+            for _ in 0..10 {
+                assert!(!test.frame(|_| {}));
+            }
+            // Up again with Ctrl+Space, and down, it slides as before.
+            test.frame(EditorLayout::content_drawer);
+            assert!((0..10).map(|_| test.frame(|_| {})).last().unwrap(), "up again");
+            assert!(test.frame(EditorLayout::content_drawer), "sliding down");
+            assert!(!(0..10).map(|_| test.frame(|_| {})).last().unwrap(), "down");
+        }
     }
 
     fn where_is(layout: &EditorLayout, tab: EditorTab) -> Option<(SurfaceIndex, NodeIndex)> {
