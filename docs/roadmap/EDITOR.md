@@ -1497,3 +1497,7 @@ a game needs them:
 - [ ] Wind: an arrow in the viewport for where the level's wind blows to (Unreal's
       Wind Directional Source is an actor with one; for now a number in Level
       Settings), left out of roadmap item 30 part 3a
+- [ ] Hot Reload: a Preferences switch to stop watching the game's C++, and a
+      window with what each reload did (Unreal's Enable Live Coding and its
+      console; for now always on, said in toasts and the log), left out of roadmap
+      item 31 part 2

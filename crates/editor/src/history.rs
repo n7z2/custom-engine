@@ -14,6 +14,10 @@ use std::collections::BTreeMap;
 use bevy::{input::InputSystem, prelude::*};
 use bevy_egui::{egui, EguiContexts};
 use nos_engine::{
+    actor::{
+        cpp::{CppHotReloadReport, CppReloadOutcome},
+        ActorRegistry,
+    },
     bake::BakeCountdown,
     level::{apply_object, object_data, EnvironmentData},
     prelude::*,
@@ -162,6 +166,27 @@ impl EditorHistory {
         if let Some(baseline) = &mut self.baseline {
             baseline.objects.values_mut().for_each(change);
         }
+    }
+}
+
+/// After a Hot Reload, the objects the undo history remembers lose the fields
+/// their classes lost, as the placed ones did ([`ActorClass::fit`](nos_engine::actor::ActorClass::fit)), without
+/// that being a step: the history and what's unsaved stay as they were, and
+/// undoing never brings back a field its class no longer has. Runs after the
+/// reload (`PostUpdate`) and before the history next looks for changes.
+pub fn follow_hot_reload(
+    mut reports: EventReader<CppHotReloadReport>,
+    registry: Option<Res<ActorRegistry>>,
+    mut history: ResMut<EditorHistory>,
+) {
+    for report in reports.read() {
+        let (CppReloadOutcome::Reloaded { classes, .. }, Some(registry)) = (&report.outcome, &registry) else { continue };
+        history.for_each_object(|object| {
+            let Some(actor) = object.actor.as_mut().filter(|actor| classes.contains(&actor.class)) else { return };
+            if let Some(class) = registry.0.get(&actor.class) {
+                class.fit(actor);
+            }
+        });
     }
 }
 
@@ -522,6 +547,56 @@ mod tests {
     }
     fn set_x(world: &mut World, e: Entity, x: f32) {
         world.get_mut::<Transform>(e).unwrap().translation.x = x;
+    }
+
+    /// A Rust class, as a reloaded C++ one would be left in the registry.
+    #[derive(Component, Default, serde::Serialize, serde::Deserialize, nos_engine::actor::ClassFields)]
+    #[serde(default)]
+    struct Lamp {
+        brightness: f32,
+    }
+
+    impl nos_engine::actor::Actor for Lamp {}
+
+    #[test]
+    fn a_hot_reload_changes_what_the_history_remembers_without_a_step() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nos_engine::actor::{ActorAppExt, ActorData};
+        let mut world = test_world();
+        let mut app = App::new();
+        app.add_actor::<Lamp>();
+        world.insert_resource(app.world_mut().remove_resource::<ActorRegistry>().unwrap());
+        world.init_resource::<Events<CppHotReloadReport>>();
+        update_history(&mut world);
+        let mut actor = ActorData::new("Lamp");
+        actor.set("brightness", "2.0").unwrap();
+        actor.set("flicker", "true").unwrap();
+        let e = spawn_object(&mut world, &cube().with_actor(actor));
+        update_history(&mut world);
+        set_x(&mut world, e, 3.0);
+        update_history(&mut world);
+        let unsaved = world.resource::<EditorHistory>().unsaved();
+        assert_eq!(steps(&world), (2, 0));
+
+        // The class lost `flicker`: the engine took it off the placed object and said so.
+        world.get_mut::<ActorData>(e).unwrap().fields.remove("flicker");
+        let outcome = CppReloadOutcome::Reloaded {
+            classes: vec!["Lamp".into()],
+            note: None,
+            fields_gone: vec!["Lamp.flicker".into()],
+            classes_gone: vec![],
+        };
+        world.send_event(CppHotReloadReport { file: "Game.dll".into(), by_hand: false, outcome });
+        world.run_system_once(follow_hot_reload).unwrap();
+        update_history(&mut world);
+        assert_eq!(steps(&world), (2, 0), "not a step");
+        assert_eq!(world.resource::<EditorHistory>().unsaved(), unsaved, "unsaved as it was");
+        undo(&mut world);
+        let fields = |world: &mut World| objects(world)[0].actor.as_ref().unwrap().fields.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(objects(&mut world)[0].transform.translation[0], 0.0, "the move undone");
+        assert_eq!(fields(&mut world), ["brightness"], "and the field the class lost not back");
+        redo(&mut world);
+        assert_eq!(fields(&mut world), ["brightness"]);
     }
 
     #[test]

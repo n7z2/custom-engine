@@ -848,7 +848,8 @@ typedef struct NosClass {
      uint32_t nos_game_api_version(void)
          the NOS_API_VERSION it was built with: the engine calls nothing else of
          a library built for another (so the version goes up with any change to
-         what this file shares, not only NosApi)
+         what this file shares, not only NosApi). Its own name and signature
+         never change: they're how a library of any version is told apart
      uint32_t nos_game_build(void)
          NOS_GAME_BUILD_DEBUG or NOS_GAME_BUILD_RELEASE
      const char* nos_game_error(void)

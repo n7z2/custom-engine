@@ -23,8 +23,9 @@ use ron::{value::Number, Value};
 
 pub use super::cpp_game::{
     cpp_game_file, load_cpp_game_library, CppBuild, CppGameError, CppGameLibraries, CppGameLibrary, BINARIES_DIR,
-    NOS_GAME_BUILD_DEBUG, NOS_GAME_BUILD_RELEASE,
+    CPP_GAME_SETTLE, NOS_GAME_BUILD_DEBUG, NOS_GAME_BUILD_RELEASE,
 };
+pub use super::hot_reload::{reload_cpp_game, CppHotReload, CppHotReloadReport, CppReloadOutcome};
 use super::{
     end_actor_with, group, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, Begun, Call,
     routines::StepKind, Driver, FieldInfo, LogLevel, PlaySet, RoutineHandle, StopSet, TimerHandle, Unit,
@@ -2048,13 +2049,26 @@ static API: NosApi = NosApi {
 
 // --- C++ objects in the world ---
 
-/// A class table from C++; it lives as long as the program.
-#[derive(Clone, Copy)]
-struct ClassRef(&'static NosClass);
+/// A class table from C++, and the library it's in, kept loaded by this (none
+/// for classes built into the program, which live as long as it).
+#[derive(Clone)]
+pub(crate) struct ClassRef {
+    table: *const NosClass,
+    _library: Option<Arc<super::cpp_game::OpenLibrary>>,
+}
 
-// SAFETY: a class table is constant data and functions.
+// SAFETY: a class table is constant data and functions, kept alive by `library`.
 unsafe impl Send for ClassRef {}
 unsafe impl Sync for ClassRef {}
+
+impl ClassRef {
+    fn get(&self) -> &NosClass {
+        // SAFETY: a table the game handed over, alive while its library is,
+        // which `self` keeps loaded.
+        unsafe { &*self.table }
+    }
+
+}
 
 /// One C++ object, deleted with its last handle.
 struct Object {
@@ -2068,7 +2082,8 @@ unsafe impl Sync for Object {}
 
 impl Drop for Object {
     fn drop(&mut self) {
-        (self.class.0.destroy)(self.ptr);
+        // Before `class` lets its library go.
+        (self.class.get().destroy)(self.ptr);
     }
 }
 
@@ -2079,7 +2094,7 @@ pub struct CppActor(Arc<Object>);
 impl CppActor {
     /// The class's name.
     pub fn class(&self) -> &str {
-        text(self.0.class.0.name)
+        text(self.0.class.get().name)
     }
 }
 
@@ -2092,7 +2107,7 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
     let Some(object) = world.get::<CppActor>(e).map(|a| a.0.clone()) else {
         return;
     };
-    let class = object.class.0;
+    let class = object.class.get();
     let mut actor_ctx = ActorContext { ecs: world, entity: e };
     let mut ctx = NosContext {
         api: &API,
@@ -2132,7 +2147,7 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
 
 const DRIVER: Driver = Driver {
     call: call_cpp,
-    ticks: |world, e| world.get::<CppActor>(e).is_some_and(|a| a.0.class.0.ticks),
+    ticks: |world, e| world.get::<CppActor>(e).is_some_and(|a| a.0.class.get().ticks),
     remove: |entity| {
         entity.remove::<CppActor>();
     },
@@ -2279,45 +2294,33 @@ pub trait CppAppExt {
 
 impl CppAppExt for App {
     fn add_cpp_game(&mut self, entry: CppGameEntry) -> &mut Self {
-        let mut count = 0u32;
-        // SAFETY: `entry` is the game's NOS_GAME_CLASSES function, which gives
-        // `count` pointers to class tables that live as long as the program.
-        let list = unsafe { entry(&mut count) };
-        let classes: Vec<&'static NosClass> = if list.is_null() {
-            Vec::new()
-        } else {
-            unsafe { std::slice::from_raw_parts(list, count as usize) }
-                .iter()
-                .filter_map(|class| unsafe { class.as_ref() })
-                .collect()
-        };
-        self.init_resource::<ActorRegistry>();
-        for class in classes {
-            add_class(self, class);
+        add_cpp_systems(self);
+        // SAFETY: `entry` is the game's NOS_GAME_CLASSES function, built into
+        // the program, whose class tables live as long as it.
+        for table in unsafe { class_tables(entry) } {
+            add_class(self.world_mut(), ClassRef { table, _library: None });
         }
-        // One set of systems runs every C++ class, however many games add theirs.
-        if self.world().contains_resource::<CppSystems>() {
-            return self;
-        }
-        self.init_resource::<CppSystems>()
-            .add_systems(Update, run_cpp_actors.in_set(PlaySet::Actors))
-            .add_systems(OnExit(EngineMode::Playing), end_all_cpp_actors.in_set(StopSet::EndPlay))
+        self
     }
 
     fn load_cpp_game(&mut self, file: impl AsRef<std::path::Path>) -> &mut Self {
-        let loaded = load_cpp_game_library(file.as_ref());
+        add_cpp_systems(self);
+        let file = file.as_ref();
+        let loaded = load_cpp_game_library(file);
+        let mut classes = Vec::new();
         match &loaded {
             Ok(game) => {
                 info!("Loaded the game's C++ from {} ({} classes)", game.file.display(), game.classes.len());
                 if let Some(note) = &game.note {
                     warn!("{}: {note}", game.file.display());
                 }
-                self.add_cpp_game(game.entry);
+                classes = add_library(self.world_mut(), game);
             }
             Err(error) => error!("{error}"),
         }
+        super::hot_reload::add(self, file, classes);
         self.init_resource::<CppGameLibraries>();
-        self.world_mut().resource_mut::<CppGameLibraries>().0.push(loaded);
+        self.world_mut().resource_mut::<CppGameLibraries>().0.push(loaded.map(|game| game.told()));
         self
     }
 }
@@ -2325,36 +2328,80 @@ impl CppAppExt for App {
 #[derive(Resource, Default)]
 struct CppSystems;
 
-fn add_class(app: &mut App, class: &'static NosClass) {
-    let name = text(class.name).to_owned();
-    let class = ClassRef(class);
-
-    // Null: its constructor threw (`actor.hpp` catches it), so it's left out.
-    let ptr = (class.0.create)();
-    if ptr.is_null() {
-        error!("C++ class {name}: its constructor threw an exception, so it's left out");
+/// One set of systems runs every C++ class, however many games add theirs.
+fn add_cpp_systems(app: &mut App) {
+    app.init_resource::<ActorRegistry>();
+    if app.world().contains_resource::<CppSystems>() {
         return;
     }
-    let sample = Object { class, ptr };
-    let mut defaults: Vec<(String, Value)> = fields(class.0)
-        .iter()
-        .enumerate()
-        .map(|(i, field)| (text(field.name).to_owned(), get_field(class.0, sample.ptr, i)))
-        .collect();
+    app.init_resource::<CppSystems>()
+        .add_systems(Update, run_cpp_actors.in_set(PlaySet::Actors))
+        .add_systems(OnExit(EngineMode::Playing), end_all_cpp_actors.in_set(StopSet::EndPlay));
+}
+
+/// The class tables `entry` gives.
+///
+/// # Safety
+/// `entry` is a game's NOS_GAME_CLASSES function, of this API version; the
+/// tables are used only while it's loaded.
+unsafe fn class_tables(entry: CppGameEntry) -> Vec<*const NosClass> {
+    let mut count = 0u32;
+    let list = unsafe { entry(&mut count) };
+    if list.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: it gives `count` pointers to class tables.
+    unsafe { std::slice::from_raw_parts(list, count as usize) }.iter().copied().filter(|class| !class.is_null()).collect()
+}
+
+/// Adds every class of a loaded library to the registry, each keeping the
+/// library loaded; gives the names of those added (one whose constructor
+/// throws is left out).
+pub(crate) fn add_library(world: &mut World, game: &CppGameLibrary) -> Vec<String> {
+    let Some(code) = &game.code else { return Vec::new() };
+    // SAFETY: the library's own NOS_GAME_CLASSES, checked to be of this API
+    // version; each table is kept with the library (`ClassRef`).
+    let tables = unsafe { class_tables(code.entry) };
+    tables
+        .into_iter()
+        .filter_map(|table| add_class(world, ClassRef { table, _library: Some(code.library.clone()) }))
+        .collect()
+}
+
+/// Registers one C++ class; gives its name, or none if its constructor threw.
+fn add_class(world: &mut World, class: ClassRef) -> Option<String> {
+    let table = class.get();
+    let name = text(table.name).to_owned();
+
+    // Null: its constructor threw (`actor.hpp` catches it), so it's left out.
+    let ptr = (table.create)();
+    if ptr.is_null() {
+        error!("C++ class {name}: its constructor threw an exception, so it's left out");
+        return None;
+    }
+    let mut defaults: Vec<(String, Value)> =
+        fields(table).iter().enumerate().map(|(i, field)| (text(field.name).to_owned(), get_field(table, ptr, i))).collect();
     defaults.sort_by(|a, b| a.0.cmp(&b.0));
-    drop(sample);
-    let arrays = fields(class.0)
+    (table.destroy)(ptr);
+    let arrays = fields(table)
         .iter()
         .filter_map(|field| Some((text(field.name).to_owned(), array_kind(field.kind)?)))
         .collect();
-    let objects = fields(class.0)
+    let objects = fields(table)
         .iter()
         .filter(|field| field.kind & !NOS_ARRAY == NOS_OBJECT)
         .map(|field| (text(field.name).to_owned(), text(field.object_class).to_owned()))
         .collect();
+    // Only fields something is said about.
+    let mut info = fields(table)
+        .iter()
+        .map(|field| (text(field.name).to_owned(), field.info(&name)))
+        .filter(|(_, info)| *info != FieldInfo::NONE)
+        .collect();
 
     let insert = Arc::new(move |entity: &mut EntityWorldMut, data: &super::ActorData| {
-        match text(class.0.base) {
+        let table = class.get();
+        match text(table.base) {
             "" => {}
             // Like `#[require(Pawn)]` on a Rust class.
             "Pawn" => {
@@ -2370,30 +2417,25 @@ fn add_class(app: &mut App, class: &'static NosClass) {
             }
             other => return Err(format!("can't be built on \"{other}\"; only on Pawn or Character")),
         }
-        let ptr = (class.0.create)();
+        let ptr = (table.create)();
         if ptr.is_null() {
             return Err("its C++ constructor threw an exception".to_string());
         }
-        let object = Object { class, ptr };
-        for (i, field) in fields(class.0).iter().enumerate() {
+        let object = Object { class: class.clone(), ptr };
+        for (i, field) in fields(table).iter().enumerate() {
             // Fields the level doesn't mention keep their default; fields the
             // class no longer has are ignored, as for Rust classes.
             if let Some(value) = data.fields.get(text(field.name)) {
-                set_field(class.0, object.ptr, i, value)?;
+                set_field(table, object.ptr, i, value)?;
             }
         }
         entity.insert(CppActor(Arc::new(object)));
         Ok(())
     });
-    // Only fields something is said about.
-    let mut info = fields(class.0)
-        .iter()
-        .map(|field| (text(field.name).to_owned(), field.info(&name)))
-        .filter(|(_, info)| *info != FieldInfo::NONE)
-        .collect();
     super::field_info::check(&name, &defaults, &arrays, &objects, &mut info);
     let actor = ActorClass { defaults, arrays, objects, info, insert, end: end_cpp_actor, call: call_cpp };
-    app.world_mut().resource_mut::<ActorRegistry>().0.insert(name, actor);
+    world.resource_mut::<ActorRegistry>().0.insert(name.clone(), actor);
+    Some(name)
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use nos_engine::{prelude::*, sound::SoundVolumes};
+use nos_engine::{actor::cpp::CppHotReload, prelude::*, sound::SoundVolumes};
 
 use crate::{
     history::{EditorHistory, HistoryRequest},
@@ -98,11 +98,14 @@ pub enum MenuCommand {
     ProjectSettings,
     /// Edit > Preferences: opens the person's own settings for the editor.
     Preferences,
+    /// Build > Hot Reload (Ctrl+Alt+F11): the game's C++ loaded again
+    /// (Unreal's Live Coding; while playing, when play stops).
+    HotReload,
 }
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -124,6 +127,7 @@ impl MenuCommand {
         Self::Stop,
         Self::ProjectSettings,
         Self::Preferences,
+        Self::HotReload,
     ];
 
     /// Its words in the menu (Unreal's lines, in our own words: rule 15).
@@ -150,6 +154,7 @@ impl MenuCommand {
             Self::Stop => "Stop",
             Self::ProjectSettings => "Project Settings...",
             Self::Preferences => "Preferences...",
+            Self::HotReload => "Hot Reload",
         }
     }
 
@@ -175,6 +180,7 @@ impl MenuCommand {
             Self::Stop => icons::STOP,
             Self::ProjectSettings => icons::GEAR_SIX,
             Self::Preferences => icons::USER_GEAR,
+            Self::HotReload => icons::ARROWS_CLOCKWISE,
         }
     }
 
@@ -211,8 +217,9 @@ impl MenuCommand {
         match self {
             Play if now.playing => Some("Already playing"),
             Stop if !now.playing => Some("Not playing"),
-            // Project Settings and Preferences can change while playing, as in Unreal.
-            NewLevel(_) | Exit | Play | Stop | ProjectSettings | Preferences => None,
+            // Project Settings and Preferences can change while playing, as in
+            // Unreal; Hot Reload is asked then, and done when play stops.
+            NewLevel(_) | Exit | Play | Stop | ProjectSettings | Preferences | HotReload => None,
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
@@ -324,7 +331,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
         ],
         Menu::Window => vec![Panels],
         Menu::Tools => vec![Heading("AUDIO"), Submenu(icons::SPEAKER_HIGH, "Sound Volumes", vec![SoundVolumes])],
-        Menu::Build => vec![Heading("LIGHTING"), Command(C::BakeLighting)],
+        Menu::Build => vec![Heading("LIGHTING"), Command(C::BakeLighting), Separator, Heading("C++"), Command(C::HotReload)],
         Menu::Select => vec![
             Heading("SELECTION"),
             Command(C::SelectAll),
@@ -569,6 +576,13 @@ pub fn run(world: &mut World, command: MenuCommand) {
         }
         ProjectSettings => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::ProjectSettings),
         Preferences => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::Preferences),
+        HotReload => match world.get_resource_mut::<CppHotReload>() {
+            // Said by the toasts as it's done (`toast::report_hot_reload`).
+            Some(mut hot) => hot.reload_now(),
+            None => {
+                world.resource_mut::<EditorState>().toasts.info("The project has no C++ to reload");
+            }
+        },
     }
 }
 
@@ -667,7 +681,7 @@ mod tests {
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
         assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Preferences, C::ProjectSettings]);
-        assert_eq!(lines(Menu::Build), [C::BakeLighting]);
+        assert_eq!(lines(Menu::Build), [C::BakeLighting, C::HotReload]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
         assert!(entries(Menu::File).contains(&Entry::Submenu(icons::FOLDER_OPEN, "Open Level", vec![Entry::LevelList])));
@@ -700,6 +714,7 @@ mod tests {
         assert_eq!(text(C::Duplicate), "Ctrl+D");
         assert_eq!(text(C::Delete), "Delete");
         assert_eq!(text(C::BakeLighting), "Ctrl+Shift+;");
+        assert_eq!(text(C::HotReload), "Ctrl+Alt+F11", "Unreal's Live Coding keys");
         assert_eq!(text(C::SelectAll), "Ctrl+A");
         assert_eq!(text(C::DeselectAll), "Esc");
         assert_eq!(text(C::InvertSelection), "Ctrl+I");
@@ -910,6 +925,7 @@ mod tests {
         assert_eq!(C::Exit.why_not(&playing), None);
         assert_eq!(C::Stop.why_not(&playing), None);
         assert_eq!(C::Play.why_not(&playing), Some("Already playing"));
+        assert_eq!(C::HotReload.why_not(&playing), None, "asked while playing, done when play stops");
     }
 
     #[test]
@@ -979,6 +995,11 @@ mod tests {
         let said = world.resource::<EditorState>().toasts.list().iter().any(|t| t.text.starts_with("Lit per pixel"));
         assert!(said, "says why nothing is baked");
         world.remove_resource::<ActiveLightingMethod>();
+
+        // No C++ game: said so.
+        run(&mut world, C::HotReload);
+        let said = world.resource::<EditorState>().toasts.list().iter().any(|t| t.text == "The project has no C++ to reload");
+        assert!(said);
 
         let next = |world: &World| match world.resource::<NextState<EngineMode>>() {
             NextState::Pending(mode) => Some(*mode),

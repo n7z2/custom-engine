@@ -12,8 +12,15 @@
 //!
 //! A copy of the file is loaded, from the system's temp folder, so the game's C++
 //! can be built again while the editor runs (Windows locks a library that's
-//! loaded). It stays loaded until the program ends: its classes' tables are the
-//! engine's from then on.
+//! loaded), and loaded again (`hot_reload`). A loaded library stays loaded as
+//! long as anything of it is left: its classes in the registry, an object of
+//! one of them. When the last goes, it's unloaded and its copy deleted.
+//!
+//! The DLLs a game ships beside its library in `Binaries/` (FMOD, Steam) aren't
+//! copied: Windows loads them from there and keeps them locked while the
+//! library is loaded. They're other people's and don't change while the editor
+//! runs; one a game builds itself and changes while the editor runs can't be
+//! written over until the editor is closed (or the game's library is unloaded).
 
 use std::{
     ffi::{c_char, CStr},
@@ -21,9 +28,9 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU32, Ordering},
-        Mutex,
+        Arc, Mutex, Weak,
     },
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use bevy::prelude::*;
@@ -46,7 +53,7 @@ pub enum CppBuild {
 }
 
 /// A C++ game's library, loaded.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CppGameLibrary {
     /// The file it was loaded from (a copy of it was loaded).
     pub file: PathBuf,
@@ -55,7 +62,56 @@ pub struct CppGameLibrary {
     pub classes: Vec<String>,
     /// Something to know though it works: a debug build in a release engine.
     pub note: Option<String>,
+    /// The library itself, kept loaded by this; none in what's only told
+    /// ([`CppGameLibraries`]), so that doesn't keep it.
+    pub(crate) code: Option<GameCode>,
+}
+
+impl fmt::Debug for CppGameLibrary {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("CppGameLibrary")
+            .field("file", &self.file)
+            .field("build", &self.build)
+            .field("classes", &self.classes)
+            .field("note", &self.note)
+            .field("loaded", &self.code.is_some())
+            .finish()
+    }
+}
+
+impl CppGameLibrary {
+    /// The same, without keeping the library loaded: what's kept to be told.
+    pub(crate) fn told(&self) -> Self {
+        Self { code: None, ..self.clone() }
+    }
+}
+
+/// A loaded library's classes, and what keeps it loaded.
+#[derive(Clone)]
+pub(crate) struct GameCode {
+    pub(crate) library: Arc<OpenLibrary>,
     pub(crate) entry: CppGameEntry,
+}
+
+/// A copy of a game's library, loaded. Dropped with the last thing of it (its
+/// classes' tables, its objects): then unloaded, its folder no longer searched
+/// for DLLs, and the copy deleted.
+pub(crate) struct OpenLibrary {
+    library: Option<libloading::Library>,
+    copy: PathBuf,
+    /// Windows' `AddDllDirectory` cookie for `Binaries/`, removed with it.
+    search: Option<usize>,
+}
+
+impl Drop for OpenLibrary {
+    fn drop(&mut self) {
+        // Unloads it: its global objects' destructors run.
+        drop(self.library.take());
+        if let Some(cookie) = self.search.take() {
+            stop_searching(cookie);
+        }
+        let _ = std::fs::remove_file(&self.copy);
+    }
 }
 
 /// A C++ game's library that couldn't be loaded, and why.
@@ -89,61 +145,108 @@ pub fn cpp_game_file(name: &str) -> PathBuf {
     project.join(BINARIES_DIR).join(file)
 }
 
+/// A file's time of change and length: it changed if these did.
+pub(crate) type Stamp = (Option<SystemTime>, u64);
+
 /// One file loaded (or tried) in this program, as it was then.
 struct Tried {
     file: PathBuf,
-    stamp: (Option<SystemTime>, u64),
-    result: Result<CppGameLibrary, String>,
+    stamp: Stamp,
+    /// What it gave, told, with the library while anything keeps it loaded.
+    result: Result<(CppGameLibrary, Weak<OpenLibrary>, CppGameEntry), String>,
 }
 
-/// Every library loaded so far: the same file, unchanged, isn't loaded twice.
+/// Every library loaded so far: the same file, unchanged, isn't loaded twice
+/// while the first is still loaded.
 static TRIED: Mutex<Vec<Tried>> = Mutex::new(Vec::new());
+
+/// A file's [`Stamp`], or what's wrong with it, in words.
+pub(crate) fn stamp_of(file: &Path) -> Result<Stamp, String> {
+    let metadata = std::fs::metadata(file).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => "it isn't there. Build the game's C++ first, with its CMakeLists.txt".to_string(),
+        _ => format!("it can't be read: {e}"),
+    })?;
+    Ok((metadata.modified().ok(), metadata.len()))
+}
+
+/// Seconds a library file must be left alone, after it was last written,
+/// before it's loaded again: a compiler may still be writing it.
+pub const CPP_GAME_SETTLE: Duration = Duration::from_secs(1);
+
+/// Whether `file` is there, whole: nothing wrote it in the last
+/// [`CPP_GAME_SETTLE`], and nothing has it open to write (a linker writing
+/// it). Unreal waits for its build to end; a library built from Visual Studio
+/// is seen this way.
+pub(crate) fn is_settled(file: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(file) else { return false };
+    let old_enough = metadata.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= CPP_GAME_SETTLE);
+    old_enough && nobody_writes(file)
+}
+
+/// Whether `file` can be opened with nobody else allowed to write it: not if
+/// something has it open to write.
+fn nobody_writes(file: &Path) -> bool {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ only.
+        options.share_mode(1);
+    }
+    options.open(file).is_ok()
+}
 
 /// Loads the C++ game library `file` (a copy of it) and checks it: its API
 /// version first, then how it was built and its classes. The same file loaded
-/// again, unchanged, gives the same library (or the same error). Unreal:
-/// `FModuleManager::LoadModuleWithFailureReason`.
+/// again, unchanged, gives the same library (or the same error) while that one
+/// is still loaded. Unreal: `FModuleManager::LoadModuleWithFailureReason`.
 pub fn load_cpp_game_library(file: &Path) -> Result<CppGameLibrary, CppGameError> {
+    load(file, false)
+}
+
+/// Loads `file` as [`load_cpp_game_library`] does, `again`: a new copy even if
+/// it's loaded already and unchanged, for a Hot Reload by hand.
+pub(crate) fn load(file: &Path, again: bool) -> Result<CppGameLibrary, CppGameError> {
     let fail = |message: String| CppGameError { file: file.to_path_buf(), message };
-    let metadata = std::fs::metadata(file).map_err(|e| {
-        fail(match e.kind() {
-            io::ErrorKind::NotFound => {
-                "it isn't there. Build the game's C++ first, with its CMakeLists.txt".to_string()
-            }
-            _ => format!("it can't be read: {e}"),
-        })
-    })?;
-    let stamp = (metadata.modified().ok(), metadata.len());
+    let stamp = stamp_of(file).map_err(fail)?;
     let mut tried = TRIED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(earlier) = tried.iter().find(|t| t.file == file && t.stamp == stamp) {
-        return earlier.result.clone().map_err(fail);
+        match &earlier.result {
+            Err(message) if !again => return Err(fail(message.clone())),
+            Ok((told, library, entry)) if !again => {
+                if let Some(library) = library.upgrade() {
+                    return Ok(CppGameLibrary { code: Some(GameCode { library, entry: *entry }), ..told.clone() });
+                }
+            }
+            _ => {}
+        }
     }
+    tried.retain(|t| !(t.file == file && t.stamp == stamp));
     let copy = copy_to_load(file).map_err(|e| fail(format!("it couldn't be copied to be loaded: {e}")))?;
-    let opened = open(&copy, file.parent().unwrap_or(Path::new(".")));
-    if opened.is_err() {
-        let _ = std::fs::remove_file(&copy);
-    }
-    let result = opened.and_then(|library| {
+    let result = open(&copy, file.parent().unwrap_or(Path::new("."))).and_then(|library| {
         // SAFETY: these are the functions engine.h gives these names to, with
-        // these signatures; the library stays loaded for good (`open`).
+        // these signatures; they're used only while `library` is loaded.
         let exports = unsafe {
             Exports {
-                api_version: export(library, b"nos_game_api_version\0"),
-                build: export(library, b"nos_game_build\0"),
-                classes: export(library, b"nos_game_classes\0"),
-                error: export(library, b"nos_game_error\0"),
+                api_version: export(library.get(), b"nos_game_api_version\0"),
+                build: export(library.get(), b"nos_game_build\0"),
+                classes: export(library.get(), b"nos_game_classes\0"),
+                error: export(library.get(), b"nos_game_error\0"),
             }
         };
-        check(&exports, cfg!(debug_assertions))
+        // A library that fails its checks is unloaded here, with `library`.
+        let (build, classes, note, entry) = check(&exports, cfg!(debug_assertions))?;
+        Ok(CppGameLibrary { file: file.to_path_buf(), build, classes, note, code: Some(GameCode { library, entry }) })
     });
-    let result = result.map(|(build, classes, note, entry)| CppGameLibrary {
-        file: file.to_path_buf(),
-        build,
-        classes,
-        note,
-        entry,
-    });
-    tried.push(Tried { file: file.to_path_buf(), stamp, result: result.clone() });
+    let kept = match &result {
+        Ok(game) => {
+            let code = game.code.as_ref().expect("just loaded");
+            Ok((game.told(), Arc::downgrade(&code.library), code.entry))
+        }
+        Err(message) => Err(message.clone()),
+    };
+    tried.push(Tried { file: file.to_path_buf(), stamp, result: kept });
     result.map_err(fail)
 }
 
@@ -178,17 +281,25 @@ fn made_lately(entry: &std::fs::DirEntry) -> bool {
     made.ok().and_then(|made| made.elapsed().ok()).is_none_or(|age| age < LATELY)
 }
 
-/// Loads the library at `copy`, for good. The libraries it needs are looked for
-/// in `beside` (the original's folder, `Binaries/`: a game ships its own
-/// there), then where Windows' own safe search looks: the exe's folder and
-/// System32 (not the PATH).
-fn open(copy: &Path, beside: &Path) -> Result<&'static libloading::Library, String> {
+impl OpenLibrary {
+    fn get(&self) -> &libloading::Library {
+        self.library.as_ref().expect("loaded until dropped")
+    }
+}
+
+/// Loads the library at `copy`, until the last [`Arc`] of it goes (then the
+/// copy is deleted too; also if it can't be loaded). The libraries it needs
+/// are looked for in `beside` (the original's folder, `Binaries/`: a game ships
+/// its own there), then where Windows' own safe search looks: the exe's folder
+/// and System32 (not the PATH).
+fn open(copy: &Path, beside: &Path) -> Result<Arc<OpenLibrary>, String> {
+    let mut open = OpenLibrary { library: None, copy: copy.to_path_buf(), search: None };
     // SAFETY: loading runs the library's start-up code (its global objects'
     // constructors), which is the game's own.
     #[cfg(windows)]
     let library = {
         use libloading::os::windows::{Library, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS};
-        search_in(beside);
+        open.search = search_in(beside);
         unsafe { Library::load_with_flags(copy, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) }.map(libloading::Library::from)
     };
     #[cfg(not(windows))]
@@ -196,27 +307,41 @@ fn open(copy: &Path, beside: &Path) -> Result<&'static libloading::Library, Stri
         let _ = beside;
         unsafe { libloading::Library::new(copy) }
     };
-    match library {
-        Ok(library) => Ok(Box::leak(Box::new(library))),
-        Err(error) => Err(load_error(&error)),
-    }
+    // On a failure, `open` is dropped here: the folder isn't searched, the copy goes.
+    open.library = Some(library.map_err(|error| load_error(&error))?);
+    Ok(Arc::new(open))
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn AddDllDirectory(new_directory: *const u16) -> *mut std::ffi::c_void;
+    fn RemoveDllDirectory(cookie: *mut std::ffi::c_void) -> i32;
 }
 
 /// Adds `folder` to where libraries loaded with
-/// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` look for the libraries they need, for the
-/// rest of the program (Windows' `AddDllDirectory`).
+/// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` look for the libraries they need
+/// (Windows' `AddDllDirectory`), until [`stop_searching`] with what it gives.
 #[cfg(windows)]
-fn search_in(folder: &Path) {
+fn search_in(folder: &Path) -> Option<usize> {
     use std::os::windows::ffi::OsStrExt;
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn AddDllDirectory(new_directory: *const u16) -> *mut std::ffi::c_void;
-    }
-    let Ok(folder) = std::path::absolute(folder) else { return };
+    let folder = std::path::absolute(folder).ok()?;
     let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: a NUL-terminated absolute path; a null result (no such folder)
     // only means nothing more is searched.
-    unsafe { AddDllDirectory(wide.as_ptr()) };
+    let cookie = unsafe { AddDllDirectory(wide.as_ptr()) };
+    (!cookie.is_null()).then_some(cookie as usize)
+}
+
+/// Takes a folder [`search_in`] added out of the search again.
+fn stop_searching(cookie: usize) {
+    // SAFETY: a cookie AddDllDirectory gave, removed once.
+    #[cfg(windows)]
+    unsafe {
+        RemoveDllDirectory(cookie as *mut std::ffi::c_void)
+    };
+    #[cfg(not(windows))]
+    let _ = cookie;
 }
 
 /// Why the system couldn't load a library, in words.
@@ -246,8 +371,9 @@ fn load_error(error: &libloading::Error) -> String {
 /// An export of `library` by `name` (NUL-terminated), if it has one.
 ///
 /// # Safety
-/// `T` must be the signature `engine.h` gives that name.
-unsafe fn export<T: Copy>(library: &'static libloading::Library, name: &[u8]) -> Option<T> {
+/// `T` must be the signature `engine.h` gives that name, and it's only used
+/// while `library` is loaded.
+unsafe fn export<T: Copy>(library: &libloading::Library, name: &[u8]) -> Option<T> {
     unsafe { library.get::<T>(name) }.ok().map(|symbol| *symbol)
 }
 

@@ -71,7 +71,8 @@
 //!   its submenu, `view-mode` or `show`) shows that menu open (`viewport`).
 //! * `--play` presses Play, to see the game's own classes at work: its widgets
 //!   over the view, what they say. `--bake-lighting` runs Build > Bake
-//!   Lighting, and `--toasts` shows one toast of each kind (information,
+//!   Lighting, `--hot-reload` Build > Hot Reload (at frame 30, so `--play`
+//!   plays with the game's C++ loaded again), and `--toasts` shows one toast of each kind (information,
 //!   pending, success, fail) with texts the editor uses (`toast`).
 //!
 //! The flags' names before the editor had its own (`--details-menu`,
@@ -247,6 +248,7 @@ struct AutoScreenshot {
     tray_auto_hide: bool,
     play: bool,
     bake_lighting: bool,
+    hot_reload: bool,
     toasts: bool,
     scale_lock: bool,
     properties_menu: Option<String>,
@@ -292,6 +294,7 @@ impl AutoScreenshot {
             open_tab: value_after("--open-tab"),
             play: args.iter().any(|a| a == "--play"),
             bake_lighting: args.iter().any(|a| a == "--bake-lighting"),
+            hot_reload: args.iter().any(|a| a == "--hot-reload"),
             toasts: args.iter().any(|a| a == "--toasts"),
             scale_lock: args.iter().any(|a| a == "--scale-lock"),
             properties_menu: value_after("--properties-menu"),
@@ -387,6 +390,10 @@ fn auto_screenshot(
 ) {
     if let (Some(position), Ok(window), 60..=63) = (auto.hover, window.single(), auto.elapsed) {
         cursor.write(bevy::window::CursorMoved { window, position, delta: None });
+    }
+    // Before the others, so `--play` plays with the classes reloaded.
+    if auto.hot_reload && auto.elapsed == 30 {
+        commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::HotReload));
     }
     if auto.elapsed == 60 {
         if let Some(ctx) = contexts.try_ctx_mut().filter(|_| auto.scale_lock) {

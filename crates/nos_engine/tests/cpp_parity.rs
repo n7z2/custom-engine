@@ -172,13 +172,15 @@ fn fingerprint(text: &str) -> u64 {
 fn what_a_game_library_shares_is_pinned_to_the_api_version() {
     let shared = fingerprint(&shared_text(&read("include/nos/engine.h")));
     let version = nos_engine::actor::cpp::NOS_API_VERSION;
-    assert_eq!(
-        (version, shared),
-        (44, 0xca86_dce1_044a_19fe),
-        "engine.h changed (not only its comments): raise NOS_API_VERSION in cpp.rs and engine.h, then pin \
-         ({}, {shared:#x}) here",
-        version + 1
+    let pinned = (44, 0xca86_dce1_044a_19fe);
+    // The fingerprint takes in the version's own line, so it's read after the
+    // version went up.
+    assert!(
+        (version, shared) == pinned || version != pinned.0,
+        "engine.h changed (not only its comments): raise NOS_API_VERSION in cpp.rs and engine.h first, then run \
+         this test again: it says what to pin here"
     );
+    assert_eq!((version, shared), pinned, "NOS_API_VERSION is now {version}: pin ({version}, {shared:#x}) here");
     // Comments and spacing don't count; a number does.
     assert_eq!(shared_text("a /* note */ b // more\n  c"), "a b c");
     assert_ne!(fingerprint("#define NOS_X 1"), fingerprint("#define NOS_X 2"));

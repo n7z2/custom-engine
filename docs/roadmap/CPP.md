@@ -33,7 +33,7 @@ Sound groups' volumes from game code are new in both languages:
 - [ ] The game builds as its own `.dll` / `.so` with CMake or Visual Studio; no Rust in its folder
       (built by CMake: item 31 part 1; no Rust: part 5)
 - [x] The editor and the game's `.exe` load it; the API version is checked (item 31 part 1)
-- [ ] Hot reload: rebuild while the editor runs, classes update (Unreal Live Coding)
+- [x] Hot reload: rebuild while the editor runs, classes update (Unreal Live Coding; item 31 part 2)
 ## 4. Comfort
 - [ ] Field tooltips in Details from the C++ comments
 - [ ] Editor: **Tools > New C++ Class** makes the `.h` and `.cpp` from a parent class,
@@ -102,10 +102,60 @@ folder; it needs the user's word first (below), so it doesn't hold up the others
     so `cargo run -p test_level --bin apartment-editor` and the tests work as before;
     its test classes (`tests/cpp`) are still compiled into the tests. Its two Rust
     launchers stay for now (part 5)
-- [ ] Part 2, Hot Reload while the editor runs (Unreal: Live Coding, Ctrl+Alt+F11):
+- [x] Part 2, Hot Reload while the editor runs (Unreal: Live Coding, Ctrl+Alt+F11):
   a new copy of the library loaded when the file changes, every placed object of its
   classes made again with its fields kept, the old one unloaded once nothing of it is
-  left; a failed build keeps the old one
+  left; a failed build keeps the old one. Decided (`actor/hot_reload.rs`):
+  - **The editor watches, the game's exe doesn't.** `CppHotReload::watch` (off by
+    default, the editor turns it on) looks at each library's file 4 times a second;
+    by hand: Build > C++ > Hot Reload, Ctrl+Alt+F11 (`CppHotReload::reload_now`),
+    which reloads even an unchanged file. Each outcome is a `CppHotReloadReport`, a
+    toast in the editor ("Reloaded the game's C++", "Hot Reload waits for Play to
+    stop", "Hot Reload failed: the game's C++ is as it was"). Unreal watched a
+    module's DLL the same way (its old Hot Reload); Live Coding builds as well,
+    which is part 3 here
+  - **A file is used once it's whole:** not written for 1 s (`CPP_GAME_SETTLE`)
+    and not open for writing by anything (a linker): a half-written DLL is never
+    loaded. A library that fails to load or fails its checks (a broken build,
+    another API version, a class that throws making the classes) leaves the old one
+    as it was, with why; it's tried again when the file changes again, or by hand
+  - **While editing,** a placed object is only its data (its C++ object is made when
+    play starts), so a reload swaps the classes in the registry: each object keeps
+    its fields by name, one the class no longer has or of another kind is dropped
+    (`ActorClass::fit`, Unreal's copy by name after a reload), a new one has its
+    default; a class gone leaves its objects' data alone ("no such class" at Play,
+    as for a Rust class taken out). The undo history gets the same (the editor's
+    `history::follow_hot_reload`, not a step): undo, redo and what's unsaved stay
+    as they were. The level's file keeps a dropped field until it's saved
+  - **While playing, it waits until Play stops** (said once), then reloads. Why: the
+    objects of play hold state in memory laid out by the old classes, with their
+    timers, widgets, routines and the `std::function`s they keep, which a changed
+    class can't take over; ending them early would end the play session. Unreal's
+    Live Coding patches functions in place during play, which keeps that memory
+    but can't change a class's fields either. To change it: `reload_cpp_game` in
+    `hot_reload.rs` is where play is checked; stopping play first there would
+    reload at once
+  - **The old library is unloaded once nothing of it is left:** each class in the
+    registry and each object of one keeps it (an `Arc`); when the last goes,
+    Windows unloads it (its globals' destructors run), its `Binaries/` folder is
+    taken out of the DLL search (`RemoveDllDirectory` with the cookie
+    `AddDllDirectory` gave) and its copy deleted. While editing that's at once;
+    after Play, when Stop has removed play's objects. The engine never keeps a
+    pointer into a library apart from these (the C++ side's callbacks all go
+    through its class table)
+  - **DLLs a game ships in `Binaries/` (FMOD, Steam) aren't copied:** Windows loads
+    them from there and keeps them locked while the game's library is loaded.
+    They're other people's and don't change while the editor runs; one a game
+    builds itself can't be written over while its library is loaded (said in
+    `cpp_game.rs`, and the manual will say it). Copying them too would break those
+    that look for their own files beside them
+  - Tested with real libraries (`test_level/tests/game_library.rs`): `GameProbe`
+    and `GameProbeB` (Probe with a field gone, one added and another `on_begin`,
+    and a class more): fields kept and dropped, the new way at Play, the old copy
+    gone (Windows can't delete a loaded DLL); a broken file and one for API 1 keep
+    B; back to A, the class and field B added gone; a file open for writing isn't
+    loaded; changed while playing it waits and reloads as Play stops; by hand when
+    unchanged
 - [ ] Part 3, building from the editor: a Build button in the top bar and Tools >
   Build C++ (`nos_build_tool`), then Hot Reload; the compiler's errors and warnings in
   a list the editor shows (Unreal: Output Log, Message Log), "the game's code is

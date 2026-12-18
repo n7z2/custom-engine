@@ -5,6 +5,72 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 124, Hot Reload of the game's C++ (item 31 part 2)
+
+**Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts", part 2: what was decided
+and why)
+- `actor/hot_reload.rs` (new): `CppHotReload` (`watch`, off unless the editor turns it
+  on; `reload_now()`), `reload_cpp_game(world, file)`, the `CppHotReloadReport` event
+  (`WaitsForPlayToStop`, `Reloaded { classes, note, fields_gone, classes_gone }`,
+  `Failed`). A library's file is looked at 4 times a second and used once it's whole
+  (not written for 1 s, `CPP_GAME_SETTLE`, and open for writing by nothing). A new copy
+  is loaded and checked; if it fails (broken, another API version, a class that throws
+  making the classes) the old one stays, with why
+- While editing a placed object is only its data, so a reload swaps the classes in the
+  registry; each object keeps its fields by name, one gone or of another kind is dropped
+  (`ActorClass::fit`), a new one has its default. The editor does the same to the undo
+  history without a step (`history::follow_hot_reload`): undo, redo and "to save" stay
+- While playing it waits until Play stops (one toast), then reloads: play's objects hold
+  state in memory laid out by the old classes. How to change it is in CPP.md
+- A library is unloaded when nothing of it is left (an `Arc` in each class table and
+  object): its copy deleted, its `Binaries/` taken out of the DLL search with the cookie
+  (`RemoveDllDirectory`, the part 1 review's point). DLLs a game ships in `Binaries/`
+  stay loaded from there, locked while the editor runs: said in `cpp_game.rs` and CPP.md
+- Editor: Build > C++ > Hot Reload, Ctrl+Alt+F11 (works while playing: waits), toasts
+  "Reloaded the game's C++", "Hot Reload waits for Play to stop", "Hot Reload failed:
+  the game's C++ is as it was"; `--hot-reload` (frame 30, so `--play` plays after it).
+  Later (EDITOR.md): a switch to stop watching, a window of reloads
+- The game's exe doesn't reload (it never turns `watch` on, and plays from start to end)
+- Part 1 review's other points: `cpp_parity.rs` now says to raise `NOS_API_VERSION`
+  first and run again, then prints the pair to pin; `engine.h` says
+  `nos_game_api_version`'s name and signature never change
+- Tests: `test_level/tests/game_library.rs` 2 more with real DLLs (`GameProbeB`, built
+  by `build.rs` from `GameProbe.cpp` with `NOS_PROBE_B`): fields kept and dropped, B's
+  `on_begin` at Play, the old copy gone; a broken file and API 1 keep B; back to A, the
+  class and field gone; a file open for writing not loaded; changed while playing it
+  waits, said once, reloads at Stop; by hand when unchanged. Engine 1
+  (`ActorClass::fit`), editor 2 (the toasts' words, the history)
+- Built and tested with the Windows `cargo.exe` (from WSL), on dc2eaba with these
+  changes: `cargo.exe build` finished, `cargo.exe test --workspace --lib --bins --tests`
+  all passed (editor 288 + 2 + 6, nos_build_tool 3, nos_derive 2, engine 353, copies 3,
+  cpp_parity 3, leaves 5, manual 14, old_name 2, picture 3, texture_layers 3,
+  volumetric_fog 5, wind 6, nos_header_tool 7, the test level's classes 73,
+  game_library 5, woods 3; 786 in all)
+
+**Checked by eye** (hidden runs, `screenshots/s124/`, on a copy of `test_level/` in
+`target/s124/proj`: nothing wrote to `test_level/` or `.editor`; `--lighting` every run)
+- `a-hot-reload.png`: Build > Hot Reload: "Reloaded the game's C++, Apartment.dll: 13
+  classes", "0 to save"; `b-build-menu.png`: Build > C++ > Hot Reload, Ctrl+Alt+F11
+- `c-reload-then-play.png`: reloaded, then Play: the classes' widgets made, Characters 3,
+  106 objects, as session 123's Play; `d-door-class-after-reload.png`: the Bedroom
+  Door's Game Class fields after a reload, the same as session 123's picture
+- `e-failed-build-kept.png`: the library written over with an API 1 one while the editor
+  ran: seen by the watcher, "Hot Reload failed: the game's C++ is as it was" with why
+- `f-built-while-playing.png`: written again while playing: Play goes on, the toast
+  "Hot Reload waits for Play to stop" (caught as it fades)
+
+**Unverified**
+- A real build from Visual Studio or CMake while the editor runs (the file was written
+  over by a script); the reload after a Stop in the editor itself (tested in code only);
+  Ctrl+Alt+F11 pressed by hand (the flag runs the menu's command)
+- A game DLL with threads of its own, or one that pins itself: then it isn't unloaded
+  and its copy stays (cleared by a later run)
+- The game exe: unchanged but for the library being unloaded as it closes
+
+**Next**: item 31 part 3, building from the editor. Part 5 waits for the user's word.
+
+---
+
 ## 2026-12-18: Session 123, the game's C++ as a library of its own (item 31 part 1)
 
 **Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts": the five parts, what was

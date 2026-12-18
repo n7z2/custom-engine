@@ -107,6 +107,12 @@ pub fn run<M>(game: impl Plugins<M>) {
         .add_systems(Startup, (setup_editor, (viewport::setup_grid, gizmo::setup_light_shapes).chain(), viewport::load_settings))
         .add_systems(Update, (ui::remember_last_level, ui::leave_level, content::look_for_new_files))
         .add_systems(Update, (toast::report_work, toast::report_game_code, status_bar::update_window_title, colour_picker::save_colours, details_view::save_options))
+        // Hot Reload: the game's C++ watched, what each reload did said and kept in the undo history.
+        .add_event::<nos_engine::actor::cpp::CppHotReloadReport>()
+        .add_systems(Startup, toast::watch_game_code)
+        // After the reload (Update), before the history looks again (PreUpdate).
+        .add_systems(Update, toast::report_hot_reload)
+        .add_systems(PostUpdate, history::follow_hot_reload)
         .add_systems(Update, (viewport::save_settings, viewport::apply_draw_settings.before(nos_engine::render::lighting::ChooseLightingMethod), viewport::fit_picture, layout::save_layout))
         .add_systems(Update, (preferences::save_preferences, preferences::apply_interface))
         // Project Settings' Screen rows and Render Scale used at once.

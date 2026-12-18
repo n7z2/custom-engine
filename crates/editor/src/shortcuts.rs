@@ -298,7 +298,7 @@ impl Command {
         all.extend(DrawMode::ALL.iter().copied().map(Self::DrawMode));
         all.extend(Fly::ALL.map(Self::Fly));
         all.push(Self::AssetTray);
-        all.extend(menu(&[M::ProjectSettings, M::Preferences, M::BakeLighting, M::Play, M::Stop]));
+        all.extend(menu(&[M::ProjectSettings, M::Preferences, M::BakeLighting, M::HotReload, M::Play, M::Stop]));
         all.push(Self::FreeMouse);
         all
     }
@@ -346,7 +346,7 @@ impl Command {
         match self {
             Self::Menu(M::NewLevel(_) | M::SaveLevel | M::SaveLevelAs | M::Exit) => Group::Level,
             Self::Menu(M::ProjectSettings | M::Preferences) | Self::AssetTray => Group::Windows,
-            Self::Menu(M::BakeLighting) => Group::Build,
+            Self::Menu(M::BakeLighting | M::HotReload) => Group::Build,
             Self::Menu(M::Play | M::Stop) | Self::FreeMouse => Group::Play,
             Self::Menu(_) => Group::Edit,
             Self::View(_) => Group::Views,
@@ -362,7 +362,8 @@ impl Command {
         match self {
             Self::Menu(MenuCommand::Stop) | Self::FreeMouse => When::Playing,
             Self::Fly(_) => When::Flying,
-            Self::Screenshot => When::Always,
+            // While playing too: it waits for play to stop.
+            Self::Screenshot | Self::Menu(MenuCommand::HotReload) => When::Always,
             _ => When::Editing,
         }
     }
@@ -381,6 +382,8 @@ impl Command {
             Self::Menu(M::Duplicate) => vec![Chord::ctrl(KeyD)],
             Self::Menu(M::Delete) => vec![Chord::key(Delete)],
             Self::Menu(M::BakeLighting) => vec![Chord::ctrl(Semicolon).shift()],
+            // Unreal's Live Coding.
+            Self::Menu(M::HotReload) => vec![Chord::ctrl(F11).alt()],
             Self::Menu(M::SelectAll) => vec![Chord::ctrl(KeyA)],
             Self::Menu(M::DeselectAll) => vec![Chord::key(Escape)],
             Self::Menu(M::InvertSelection) => vec![Chord::ctrl(KeyI)],
@@ -438,6 +441,7 @@ impl Command {
             Self::Menu(M::Duplicate) => "Duplicate",
             Self::Menu(M::Delete) => "Delete",
             Self::Menu(M::BakeLighting) => "BakeLighting",
+            Self::Menu(M::HotReload) => "HotReload",
             Self::Menu(M::SelectAll) => "SelectAll",
             Self::Menu(M::DeselectAll) => "DeselectAll",
             Self::Menu(M::InvertSelection) => "InvertSelection",

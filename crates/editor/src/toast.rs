@@ -18,7 +18,7 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use nos_engine::{
-    actor::cpp::{CppGameError, CppGameLibraries, CppGameLibrary},
+    actor::cpp::{CppGameError, CppGameLibraries, CppGameLibrary, CppHotReload, CppHotReloadReport, CppReloadOutcome},
     prelude::*,
 };
 
@@ -222,6 +222,51 @@ pub fn report_game_code(mut state: ResMut<EditorState>, libraries: Option<Res<Cp
     *told = libraries.0.len();
 }
 
+/// The editor watches the game's C++ libraries and reloads one when it's built
+/// again (Hot Reload; the game's exe doesn't).
+pub fn watch_game_code(hot: Option<ResMut<CppHotReload>>) {
+    if let Some(mut hot) = hot {
+        hot.watch = true;
+    }
+}
+
+/// What to say about a Hot Reload (Unreal's Live Coding notification, in our
+/// words): reloaded, with what its classes lost; waiting for Play to stop; or
+/// failed, the C++ loaded before kept.
+pub fn hot_reload_toast(report: &CppHotReloadReport) -> (ToastKind, String, String) {
+    let file = report.file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    match &report.outcome {
+        CppReloadOutcome::Reloaded { classes, note, fields_gone, classes_gone } => {
+            let mut said = vec![format!("{file}: {} classes", classes.len())];
+            if !fields_gone.is_empty() {
+                said.push(format!("Fields gone: {}", fields_gone.join(", ")));
+            }
+            if !classes_gone.is_empty() {
+                said.push(format!("Classes gone: {}", classes_gone.join(", ")));
+            }
+            said.extend(note.clone());
+            (ToastKind::Success, "Reloaded the game's C++".to_string(), said.join("\n"))
+        }
+        CppReloadOutcome::WaitsForPlayToStop => {
+            let why = if report.by_hand { "asked" } else { "built again" };
+            (ToastKind::Info, "Hot Reload waits for Play to stop".to_string(), format!("{file} ({why}): reloaded when you stop"))
+        }
+        CppReloadOutcome::Failed(error) => (
+            ToastKind::Fail,
+            "Hot Reload failed: the game's C++ is as it was".to_string(),
+            format!("{file}: {}", error.message),
+        ),
+    }
+}
+
+/// Shows [`hot_reload_toast`] for each Hot Reload.
+pub fn report_hot_reload(mut state: ResMut<EditorState>, mut reports: EventReader<CppHotReloadReport>) {
+    for report in reports.read() {
+        let (kind, text, sub_text) = hot_reload_toast(report);
+        state.toasts.push(kind, text, sub_text);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Work that ends later: the level's saving, building lighting, baking a clip
 // ---------------------------------------------------------------------------
@@ -361,6 +406,29 @@ fn draw_icon(painter: &egui::Painter, rect: egui::Rect, kind: ToastKind, now: f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hot_reload_says_what_it_did_in_our_words() {
+        let report = |by_hand, outcome| CppHotReloadReport { file: "C:/game/Binaries/Game.dll".into(), by_hand, outcome };
+        let reloaded = CppReloadOutcome::Reloaded {
+            classes: vec!["Door".into(), "Lamp".into()],
+            note: None,
+            fields_gone: vec!["Door.creak".into()],
+            classes_gone: vec!["Bell".into()],
+        };
+        let (kind, text, sub_text) = hot_reload_toast(&report(false, reloaded));
+        assert_eq!((kind, text.as_str()), (ToastKind::Success, "Reloaded the game's C++"));
+        assert_eq!(sub_text, "Game.dll: 2 classes\nFields gone: Door.creak\nClasses gone: Bell");
+        let (kind, text, sub_text) = hot_reload_toast(&report(true, CppReloadOutcome::WaitsForPlayToStop));
+        assert_eq!((kind, text.as_str(), sub_text.as_str()), (ToastKind::Info, "Hot Reload waits for Play to stop", "Game.dll (asked): reloaded when you stop"));
+        let error = CppGameError { file: "C:/game/Binaries/Game.dll".into(), message: "it was built for engine API 1".into() };
+        let (kind, text, sub_text) = hot_reload_toast(&report(false, CppReloadOutcome::Failed(error)));
+        assert_eq!(kind, ToastKind::Fail);
+        assert_eq!((text.as_str(), sub_text.as_str()), ("Hot Reload failed: the game's C++ is as it was", "Game.dll: it was built for engine API 1"));
+        for word in ["Live Coding", "Unreal"] {
+            assert!(!text.contains(word) && !sub_text.contains(word), "our own words (rule 15)");
+        }
+    }
 
     #[test]
     fn a_game_library_that_didnt_load_is_a_failure_with_why() {

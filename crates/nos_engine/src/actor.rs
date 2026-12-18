@@ -25,6 +25,7 @@ mod attach;
 pub mod class_fields;
 pub mod cpp;
 mod cpp_game;
+mod hot_reload;
 mod field_info;
 mod forces;
 pub mod group;
@@ -350,6 +351,44 @@ impl ActorClass {
     /// none. Unreal: `UObject::CanEditChange`, from the `EditCondition`.
     pub fn can_edit(&self, name: &str, data: &ActorData) -> bool {
         field_info::condition_met(self.info(name), &data.fields, &self.defaults)
+    }
+
+    /// Drops the fields of `data` this class doesn't have, or that hold another
+    /// kind of value than its own (a number where it now has a text); every
+    /// other field keeps its value. Gives the names of those dropped, in order.
+    /// What a class changed by a Hot Reload does to the objects placed with it
+    /// ([`reload_cpp_game`](cpp::reload_cpp_game)); a field it has gained has
+    /// its default, as fields the level doesn't mention do. Unreal: the values
+    /// copied by name when objects are made again after a reload
+    /// (`UEngine::CopyPropertiesForUnrelatedObjects`).
+    pub fn fit(&self, data: &mut ActorData) -> Vec<String> {
+        let dropped: Vec<String> =
+            data.fields.iter().filter(|(name, value)| !self.fits(name, value)).map(|(name, _)| name.clone()).collect();
+        for name in &dropped {
+            data.fields.remove(name);
+        }
+        dropped
+    }
+
+    /// Whether `value` can be the class's field `name`.
+    fn fits(&self, name: &str, value: &Value) -> bool {
+        let Some((_, default)) = self.defaults.iter().find(|(n, _)| n == name) else {
+            return false;
+        };
+        let one = |kind: FieldKind, value: &Value| match kind {
+            FieldKind::Float | FieldKind::Int => matches!(value, Value::Number(_)),
+            FieldKind::Bool => matches!(value, Value::Bool(_)),
+            FieldKind::Text => matches!(value, Value::String(_)),
+            // A name, or the object found for it.
+            FieldKind::Object => matches!(value, Value::String(_) | Value::Map(_)),
+        };
+        if let Some(kind) = self.arrays.get(name) {
+            return matches!(value, Value::Seq(items) if items.iter().all(|item| one(*kind, item)));
+        }
+        if self.objects.contains_key(name) {
+            return one(FieldKind::Object, value);
+        }
+        std::mem::discriminant(default) == std::mem::discriminant(value)
     }
 }
 
@@ -1107,6 +1146,25 @@ mod tests {
         spawn_object(app.world_mut(), &data);
         run(&mut app, 0.1);
         assert_eq!(app.world().resource::<Log>().0, [r#"[1.0, 0.5] [7, 3] [true, false] ["Hall", ""]"#]);
+    }
+
+    #[test]
+    fn fields_that_no_longer_fit_a_class_are_dropped() {
+        let mut app = app();
+        app.add_actor::<Lists>().add_actor::<Pointer>();
+        let registry = app.world().resource::<ActorRegistry>();
+        let mut lists = ActorData::new("Lists");
+        for (field, value) in [("delays", "[1, 0.5]"), ("codes", r#"["seven"]"#), ("names", "[]"), ("gone", "true"), ("pair", "(1, 2)")] {
+            lists.set(field, value).unwrap();
+        }
+        assert_eq!(registry.0["Lists"].fit(&mut lists), ["codes", "gone"], "an array of texts where it has numbers, and one it hasn't");
+        assert_eq!(lists.fields.keys().collect::<Vec<_>>(), ["delays", "names", "pair"], "the others keep their values");
+        let mut pointer = ActorData::new("Pointer");
+        for (field, value) in [("target", r#""Lamp""#), ("probe", "3"), ("others", r#"["Sofa"]"#)] {
+            pointer.set(field, value).unwrap();
+        }
+        assert_eq!(registry.0["Pointer"].fit(&mut pointer), ["probe"], "a number where it names an object");
+        assert!(registry.0["Pointer"].fit(&mut pointer).is_empty(), "nothing more");
     }
 
     /// A class with fields naming other objects (Unreal's `TObjectPtr<AActor>`):

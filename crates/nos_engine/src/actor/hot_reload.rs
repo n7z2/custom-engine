@@ -1,0 +1,272 @@
+//! Hot Reload: a game's C++ library loaded again while the editor runs, when its
+//! file changes (built again from Visual Studio, CMake or the editor) or when
+//! asked ([`CppHotReload::reload_now`]: the editor's Build > Hot Reload,
+//! Ctrl+Alt+F11). Unreal: Live Coding, and the hot reload of a game module
+//! whose DLL was built again outside the editor (`IHotReloadModule`).
+//!
+//! - The file is used once it's whole: nothing wrote it for
+//!   [`CPP_GAME_SETTLE`](super::cpp::CPP_GAME_SETTLE) and nothing has it open to
+//!   write, so a library a linker is still writing isn't loaded.
+//! - A new copy is loaded and checked as at start (`cpp_game`). If it can't be
+//!   (a failed build, another API version, a class that throws while the
+//!   classes are made), the old one stays as it was, and the reason is told.
+//! - Else the old library's classes leave the registry and the new one's come
+//!   in. Each placed object keeps its fields by name; one the class no longer
+//!   has, or of another kind, is dropped ([`ActorClass::fit`]); a new one has
+//!   its default. An object whose class is gone keeps its data (Play then says
+//!   there's no such class, as for a Rust class taken out).
+//! - While editing there are no C++ objects: a placed object is its data, and
+//!   its class's object is made from it when play starts. So nothing is left
+//!   of the old library once the registry lets it go, and it's unloaded then.
+//! - **While playing, it waits until play stops.** The objects of play keep
+//!   their state in memory laid out by the old classes, with their timers,
+//!   widgets, routines and the functions they hold, which a changed class
+//!   can't take over. Unreal's Live Coding patches the functions in place
+//!   while playing, which keeps that memory but can't change a class's
+//!   fields. To reload at once instead, stop play first (the editor's Stop):
+//!   [`reload_cpp_game`] is where that choice is made.
+//! - A game's exe doesn't watch its library ([`CppHotReload::watch`] is off
+//!   unless the editor turns it on), and plays from start to end, so it never
+//!   reloads.
+
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use bevy::prelude::*;
+
+use super::{
+    cpp::{add_library, CppGameError},
+    cpp_game::{self, Stamp},
+    ActorClass, ActorData, ActorRegistry,
+};
+use crate::EngineMode;
+
+/// How often the libraries' files are looked at.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// Hot Reload of the C++ game libraries the app loaded
+/// ([`load_cpp_game`](super::cpp::CppAppExt::load_cpp_game)). Unreal:
+/// `ILiveCodingModule`, `IHotReloadModule`.
+#[derive(Resource, Default)]
+pub struct CppHotReload {
+    /// Reload a library when its file changes. Off in a game's exe; the editor
+    /// turns it on. Unreal: the editor reloading a module built outside it.
+    pub watch: bool,
+    by_hand: bool,
+    games: Vec<Watched>,
+    next_look: Option<Instant>,
+}
+
+/// A library loaded with `load_cpp_game`, and where its reloading is.
+struct Watched {
+    file: PathBuf,
+    /// Its classes in the registry.
+    classes: Vec<String>,
+    /// The file as it was when last loaded or tried: changed if it differs.
+    tried: Option<Stamp>,
+    /// Asked by hand.
+    by_hand: bool,
+    /// Whole and due, waiting for play to stop.
+    waiting: bool,
+}
+
+impl CppHotReload {
+    /// Loads every C++ game library again, once its file is whole, even if it
+    /// hasn't changed; while playing, when play stops. Each outcome is a
+    /// [`CppHotReloadReport`]. Unreal: `ILiveCodingModule::Compile`
+    /// (Ctrl+Alt+F11).
+    pub fn reload_now(&mut self) {
+        self.by_hand = true;
+    }
+
+    fn game(&mut self, file: &Path) -> &mut Watched {
+        if let Some(i) = self.games.iter().position(|game| game.file == file) {
+            return &mut self.games[i];
+        }
+        self.games.push(Watched { file: file.to_path_buf(), classes: Vec::new(), tried: None, by_hand: false, waiting: false });
+        self.games.last_mut().expect("just added")
+    }
+}
+
+/// What a Hot Reload of one library did: sent for each library reloaded or
+/// tried, by hand or because its file changed. Unreal: `IHotReloadInterface::
+/// OnHotReload`, and Live Coding's notification.
+#[derive(Event, Clone, Debug)]
+pub struct CppHotReloadReport {
+    /// The library's file.
+    pub file: PathBuf,
+    /// Asked with [`CppHotReload::reload_now`], not seen to change.
+    pub by_hand: bool,
+    pub outcome: CppReloadOutcome,
+}
+
+/// How a Hot Reload went.
+#[derive(Clone, Debug)]
+pub enum CppReloadOutcome {
+    /// Play is running: it reloads when play stops.
+    WaitsForPlayToStop,
+    Reloaded {
+        /// Its classes now, as the editor shows them.
+        classes: Vec<String>,
+        /// Something to know though it works: a debug build in a release engine.
+        note: Option<String>,
+        /// Fields its classes no longer have, as `Class.field`: dropped from
+        /// the objects placed with them.
+        fields_gone: Vec<String>,
+        /// Classes it no longer has. Their objects keep their data.
+        classes_gone: Vec<String>,
+    },
+    /// It couldn't be loaded: the library loaded before is still the one used.
+    Failed(CppGameError),
+}
+
+/// Adds the library `file` to those Hot Reload looks after, as
+/// `load_cpp_game` loaded it, with the classes it registered.
+pub(crate) fn add(app: &mut App, file: &Path, classes: Vec<String>) {
+    if !app.world().contains_resource::<CppHotReload>() {
+        app.init_resource::<CppHotReload>().add_event::<CppHotReloadReport>().add_systems(Update, look_at_files);
+    }
+    let tried = cpp_game::stamp_of(file).ok();
+    let mut hot = app.world_mut().resource_mut::<CppHotReload>();
+    let game = hot.game(file);
+    game.classes.extend(classes);
+    // As it was when loaded (or tried and failed): only a change, or asking,
+    // loads it again.
+    game.tried = tried;
+}
+
+/// Loads the C++ game library `file` (one the app loaded with
+/// [`load_cpp_game`](super::cpp::CppAppExt::load_cpp_game), which adds the
+/// systems its classes run in) again, now, as [`CppHotReload`] does when it
+/// changes: a new copy, checked; its classes in the registry instead of
+/// those it had, the objects placed with them keeping their fields
+/// ([`ActorClass::fit`]); the old library unloaded once nothing of it is left.
+/// If it can't be loaded, the one loaded before stays. While playing it only
+/// waits (said in the outcome), and [`CppHotReload`] reloads it when play stops.
+/// Unreal: `IHotReloadInterface::DoHotReloadFromEditor`.
+pub fn reload_cpp_game(world: &mut World, file: &Path) -> CppReloadOutcome {
+    world.init_resource::<CppHotReload>();
+    world.init_resource::<ActorRegistry>();
+    let playing = world.get_resource::<State<EngineMode>>().is_some_and(|mode| *mode.get() == EngineMode::Playing);
+    if playing {
+        let mut hot = world.resource_mut::<CppHotReload>();
+        if !std::mem::replace(&mut hot.game(file).waiting, true) {
+            info!("Hot Reload: {} is reloaded when play stops", file.display());
+        }
+        return CppReloadOutcome::WaitsForPlayToStop;
+    }
+    let stamp = cpp_game::stamp_of(file).ok();
+    let loaded = cpp_game::load(file, true);
+    let mut hot = world.resource_mut::<CppHotReload>();
+    let game = hot.game(file);
+    (game.tried, game.waiting, game.by_hand) = (stamp, false, false);
+    let game = match loaded {
+        Ok(game) => game,
+        Err(error) => {
+            warn!("Hot Reload: {error}. The game's C++ loaded before is kept");
+            return CppReloadOutcome::Failed(error);
+        }
+    };
+    let old_names = std::mem::take(&mut hot.game(file).classes);
+
+    // The old classes out (kept until the end, to compare), the new ones in.
+    let old: Vec<(String, ActorClass)> = {
+        let mut registry = world.resource_mut::<ActorRegistry>();
+        old_names.iter().filter_map(|name| registry.0.remove(name).map(|class| (name.clone(), class))).collect()
+    };
+    let names = add_library(world, &game);
+    world.resource_mut::<CppHotReload>().game(file).classes = names.clone();
+
+    let registry = world.resource::<ActorRegistry>();
+    let mut fields_gone = Vec::new();
+    let mut classes_gone = Vec::new();
+    for (name, before) in &old {
+        let Some(now) = registry.0.get(name).filter(|_| names.contains(name)) else {
+            classes_gone.push(name.clone());
+            continue;
+        };
+        for (field, _) in &before.defaults {
+            if !now.defaults.iter().any(|(f, _)| f == field) {
+                fields_gone.push(format!("{name}.{field}"));
+            }
+        }
+    }
+
+    // Each placed object of its classes keeps what still fits.
+    world.resource_scope(|world, registry: Mut<ActorRegistry>| {
+        let mut placed = world.query::<&mut ActorData>();
+        for mut data in placed.iter_mut(world) {
+            let Some(class) = registry.0.get(&data.class).filter(|_| names.contains(&data.class)) else { continue };
+            let mut fitted = data.bypass_change_detection().clone();
+            if !class.fit(&mut fitted).is_empty() {
+                *data = fitted;
+            }
+        }
+    });
+    // The old classes go: with them, the last of the old library.
+    drop(old);
+    info!(
+        "Hot Reload: loaded the game's C++ again from {} ({} classes{})",
+        file.display(),
+        names.len(),
+        if fields_gone.is_empty() { String::new() } else { format!("; fields gone: {}", fields_gone.join(", ")) }
+    );
+    if let Some(note) = &game.note {
+        warn!("{}: {note}", file.display());
+    }
+    CppReloadOutcome::Reloaded { classes: names, note: game.note.clone(), fields_gone, classes_gone }
+}
+
+/// Looks at the libraries' files (every [`LOOK_EVERY`], at once when asked by
+/// hand or when play has stopped with a reload waiting) and reloads those that
+/// changed and are whole, or were asked for.
+fn look_at_files(world: &mut World) {
+    let playing = world.get_resource::<State<EngineMode>>().is_some_and(|mode| *mode.get() == EngineMode::Playing);
+    let now = Instant::now();
+    let mut hot = world.resource_mut::<CppHotReload>();
+    if std::mem::take(&mut hot.by_hand) {
+        hot.games.iter_mut().for_each(|game| game.by_hand = true);
+    }
+    let now_due = hot.games.iter().any(|game| game.by_hand || (game.waiting && !playing));
+    if !now_due && hot.next_look.is_some_and(|next| now < next) {
+        return;
+    }
+    hot.next_look = Some(now + LOOK_EVERY);
+    let watch = hot.watch;
+    let mut due = Vec::new();
+    let mut reports = Vec::new();
+    for game in &mut hot.games {
+        let stamp = cpp_game::stamp_of(&game.file);
+        let changed = watch && stamp.as_ref().ok() != game.tried.as_ref();
+        if !(changed || game.by_hand || game.waiting) {
+            continue;
+        }
+        let by_hand = std::mem::take(&mut game.by_hand);
+        match stamp {
+            // Asked for by hand and not there: said at once.
+            Err(message) if by_hand => {
+                let error = CppGameError { file: game.file.clone(), message };
+                reports.push(CppHotReloadReport { file: game.file.clone(), by_hand, outcome: CppReloadOutcome::Failed(error) });
+                continue;
+            }
+            // Else only once it's whole.
+            _ if !cpp_game::is_settled(&game.file) => {
+                game.by_hand |= by_hand;
+                continue;
+            }
+            _ => {}
+        }
+        if playing && game.waiting && !by_hand {
+            continue; // said already
+        }
+        due.push((game.file.clone(), by_hand));
+    }
+    for (file, by_hand) in due {
+        // While playing: only waits (said once, and again when asked by hand).
+        let outcome = reload_cpp_game(world, &file);
+        reports.push(CppHotReloadReport { file, by_hand, outcome });
+    }
+    world.send_event_batch(reports);
+}
