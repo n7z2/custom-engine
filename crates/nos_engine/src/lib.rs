@@ -183,16 +183,18 @@ pub fn asset_plugin() -> AssetPlugin {
 ///
 /// Hidden, without the focus, when the run is
 /// [unattended](settings::is_unattended): a window without the focus can't take
-/// the mouse either.
+/// the mouse either. Shown but still without the focus with `--show-window`
+/// ([`settings::shows_window`]).
 pub fn window_plugin(title: &str) -> WindowPlugin {
     let shown = !settings::is_unattended();
     let args: Vec<String> = std::env::args().collect();
+    let visible = shown || settings::shows_window(&args);
     let size = settings::window_size_arg(&args).map_or(Vec2::new(1600.0, 900.0), |size| size.as_vec2());
     WindowPlugin {
         primary_window: Some(Window {
             title: title.to_string(),
             resolution: size.into(),
-            visible: shown,
+            visible,
             focused: shown,
             ..default()
         }),

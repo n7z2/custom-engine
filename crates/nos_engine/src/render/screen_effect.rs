@@ -519,6 +519,35 @@ pub fn check_effect_shader(shader: &Shader, shaders: &Assets<Shader>) -> Result<
     Ok(Some(settings))
 }
 
+/// `file` (`id`) and the shaders it imports, and what those import: what
+/// [`check_effect_shader`] reads of it, each with its [`source_hash`].
+fn shaders_read(id: AssetId<Shader>, file: &Shader, shaders: &Assets<Shader>) -> HashMap<AssetId<Shader>, u64> {
+    let modules: HashMap<&ShaderImport, AssetId<Shader>> = shaders.iter().map(|(id, s)| (s.import_path(), id)).collect();
+    let mut read = HashMap::new();
+    if let Some(hash) = source_hash(Some(file)) {
+        read.insert(id, hash);
+    }
+    let mut imports: Vec<&ShaderImport> = file.imports().collect();
+    while let Some(import) = imports.pop() {
+        let Some(&id) = modules.get(import) else { continue };
+        let Some(shader) = shaders.get(id).filter(|_| !read.contains_key(&id)) else { continue };
+        read.extend(source_hash(Some(shader)).map(|hash| (id, hash)));
+        imports.extend(shader.imports());
+    }
+    read
+}
+
+/// What a shader is, as far as checking it goes: its source, its module's
+/// name and its definitions. `None` for none.
+fn source_hash(shader: Option<&Shader>) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let shader = shader?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    shader.source.as_str().hash(&mut hasher);
+    format!("{:?} {:?}", shader.import_path(), shader.shader_defs).hash(&mut hasher);
+    Some(hasher.finish())
+}
+
 /// Adds the module `import` names, after those it imports itself. `None`: a
 /// file imported by path isn't loaded yet (it will be: wait).
 fn add_import(
@@ -669,6 +698,12 @@ struct EffectShader {
     problem: Option<String>,
     /// Checked since it was loaded or last changed.
     checked: bool,
+    /// The shaders its last check read (its file and what it imports, by
+    /// name or path, and what those import), each with its source's hash
+    /// ([`source_hash`]): loaded again as it was, it isn't checked again.
+    reads: HashMap<AssetId<Shader>, u64>,
+    /// How many times it was checked, for tests.
+    checks: u32,
 }
 
 impl EffectShaders {
@@ -702,35 +737,51 @@ fn load_effect_shaders(
     for effect in effects.iter().flat_map(|e| &e.0).chain(in_volumes).filter(|e| !e.shader.trim().is_empty()) {
         if !shaders.shaders.contains_key(&effect.shader) {
             let file = server.load(&effect.shader);
-            let shader = EffectShader { file, drawn: None, settings: None, problem: None, checked: false };
+            let shader = EffectShader { file, drawn: None, settings: None, problem: None, checked: false, reads: HashMap::new(), checks: 0 };
             shaders.shaders.insert(effect.shader.clone(), shader);
         }
     }
 }
 
-/// Checks each effect's shader file once it's loaded, and all of them again
-/// when any shader is loaded or changes (its file, or one it imports). One
-/// that passes becomes what's drawn; the renderer compiles it again only when
-/// its source is new.
+/// Checks each effect's shader file once it's loaded, and again when a shader
+/// it reads changes (its file, or one it imports); one that didn't pass, when
+/// any shader is loaded or changes (what it lacked may have come). One that
+/// passes becomes what's drawn; the renderer compiles it again only when its
+/// source is new. Bevy's own shaders, loaded in the first frames, don't make
+/// those that passed be checked again (each check compiles the shader).
 pub(super) fn check_effect_shaders(
     mut events: EventReader<AssetEvent<Shader>>,
     mut assets: ResMut<Assets<Shader>>,
     mut shaders: ResMut<EffectShaders>,
 ) {
     let ours: HashSet<AssetId<Shader>> = shaders.shaders.values().filter_map(|s| s.drawn.as_ref().map(Handle::id)).collect();
-    let changed = events.read().any(|event| match event {
-        AssetEvent::Added { id } | AssetEvent::Modified { id } | AssetEvent::LoadedWithDependencies { id } => !ours.contains(id),
-        _ => false,
-    });
+    let changed: HashSet<AssetId<Shader>> = events
+        .read()
+        .filter_map(|event| match event {
+            AssetEvent::Added { id } | AssetEvent::Modified { id } | AssetEvent::LoadedWithDependencies { id } => {
+                (!ours.contains(id)).then_some(*id)
+            }
+            _ => None,
+        })
+        .collect();
     for (path, effect) in &mut shaders.shaders {
-        if effect.checked && !changed {
+        let passed = effect.problem.is_none() && effect.settings.is_some();
+        let again = if passed {
+            let read_changed = |(id, was): (&AssetId<Shader>, &u64)| changed.contains(id) && source_hash(assets.get(*id)) != Some(*was);
+            effect.reads.iter().any(read_changed)
+        } else {
+            !changed.is_empty()
+        };
+        if effect.checked && !again {
             continue;
         }
         let Some(file) = assets.get(&effect.file).cloned() else { continue };
+        effect.checks += 1;
         match check_effect_shader(&file, &assets) {
             // Waits for a file it imports.
             Ok(None) => continue,
             Ok(Some(settings)) => {
+                effect.reads = shaders_read(effect.file.id(), &file, &assets);
                 match &effect.drawn {
                     None => effect.drawn = Some(assets.add(file)),
                     Some(drawn) => {
@@ -1152,11 +1203,20 @@ mod tests {
         assert_eq!(names(&app).unwrap(), ["grain", "centre", "tint"], "the drawn one's settings");
         assert_eq!(drawn_source(&app).as_deref(), Some(second.as_str()));
 
-        // Another shader loaded: checked again, not compiled again when it's the same.
+        // Fixed. Loaded again as it is: not checked again. A shader it
+        // imports changed: checked again, not compiled again when it's the
+        // same. Another shader loaded: not checked again (Bevy's own, loaded in
+        // the first frames, would each time).
         load(&mut app, &file, &second);
         assert_eq!(app.world().resource::<EffectShaders>().problem("Shaders/Test.wgsl"), None, "fixed");
+        let checks = |app: &App| app.world().resource::<EffectShaders>().shaders["Shaders/Test.wgsl"].checks;
+        let before = checks(&app);
+        load(&mut app, &file, &second);
+        assert_eq!(checks(&app), before, "the same file again");
         app.world_mut().resource_mut::<Events<AssetEvent<Shader>>>().clear();
-        app.world_mut().resource_mut::<Assets<Shader>>().add(Shader::from_wgsl("", "Other.wgsl"));
+        let mut module = app.world().resource::<Assets<Shader>>().get(&IMPORT_SHADER).unwrap().clone();
+        module.source = Source::Wgsl(format!("{}\n// changed\n", module.source.as_str()).into());
+        app.world_mut().resource_mut::<Assets<Shader>>().insert(IMPORT_SHADER.id(), module);
         let drawn = app.world().resource::<EffectShaders>().shaders["Shaders/Test.wgsl"].drawn.as_ref().unwrap().id();
         let mut reader = app.world_mut().resource_mut::<Events<AssetEvent<Shader>>>().get_cursor();
         for _ in 0..3 {
@@ -1165,6 +1225,16 @@ mod tests {
             let again = reader.read(events).any(|e| *e == AssetEvent::Modified { id: drawn });
             assert!(!again, "the renderer isn't given the same shader again");
         }
+        assert_eq!(checks(&app), before + 1, "what it imports changed");
+        app.world_mut().resource_mut::<Assets<Shader>>().add(Shader::from_wgsl("", "Other.wgsl"));
+        (0..3).for_each(|_| app.update());
+        assert_eq!(checks(&app), before + 1, "a shader it doesn't read");
+        // With a mistake, any shader that comes may be what it lacks.
+        load(&mut app, &file, &broken);
+        let before = checks(&app);
+        app.world_mut().resource_mut::<Assets<Shader>>().add(Shader::from_wgsl("", "Another.wgsl"));
+        (0..3).for_each(|_| app.update());
+        assert_eq!(checks(&app), before + 1, "checked again");
     }
 
     /// A screen effect's source as a game writes one: `settings` are the

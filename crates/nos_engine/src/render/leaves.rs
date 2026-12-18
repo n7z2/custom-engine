@@ -21,17 +21,18 @@
 
 use bevy::{
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
-    platform::collections::HashMap,
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     render::{
         mesh::VertexAttributeValues,
         render_resource::{Face, TextureDimension, TextureFormat, TextureUsages},
     },
     math::{Affine3A, Vec3A},
+    tasks::{ComputeTaskPool, TaskPool},
 };
 use serde::{Deserialize, Serialize};
 
-use super::{texture_layers::pixels, NosMaterial, NosRenderSettings};
+use super::{mipmap::PreparedTextures, texture_layers::pixels, NosMaterial, NosRenderSettings};
 
 /// A part whose normals point out of its object's crown, worked out as it's drawn
 /// ([`SurfaceLeaves::crown`]).
@@ -223,31 +224,61 @@ pub(crate) fn keep_full(
     mut images: ResMut<Assets<Image>>,
     mut events: EventReader<AssetEvent<Image>>,
     settings: Res<NosRenderSettings>,
+    prepared: Res<PreparedTextures>,
     mut full: Local<Full>,
+    mut being_prepared: Local<HashSet<AssetId<Image>>>,
 ) {
+    // Prepared (`mipmap::prepare_textures`), maybe after its picture here was
+    // made: that changed nothing it's made from (its own pixels, how it
+    // repeats), so it isn't made again. Its `Modified` events come now or next
+    // frame.
+    being_prepared.extend(prepared.0.iter().copied());
+    let mut passed = HashSet::new();
     for event in events.read() {
-        // Its file was read (again), or it was prepared after
-        // (`mipmap::prepare_textures`), which may come a frame later.
-        if let AssetEvent::LoadedWithDependencies { id } | AssetEvent::Modified { id } = event {
-            full.0.remove(id);
+        match event {
+            // Its file was read (again).
+            AssetEvent::LoadedWithDependencies { id } => {
+                full.0.remove(id);
+            }
+            AssetEvent::Modified { id } if being_prepared.contains(id) => {
+                passed.insert(*id);
+            }
+            // Changed in some other way.
+            AssetEvent::Modified { id } => {
+                full.0.remove(id);
+            }
+            _ => {}
         }
     }
-    let wanted: Vec<(AssetId<NosMaterial>, Handle<Image>)> =
-        materials.iter().filter_map(|(id, material)| Some((id, material.full_texture_of.clone()?))).collect();
+    being_prepared.retain(|id| !passed.contains(id));
+    // Without smaller copies there's nothing to keep full.
+    let wanted: Vec<(AssetId<NosMaterial>, Handle<Image>)> = materials
+        .iter()
+        .filter_map(|(id, material)| Some((id, material.full_texture_of.clone()?)))
+        .filter(|(_, source)| settings.mipmaps && images.contains(source))
+        .collect();
+    // Those to make, each on a thread of the compute pool, side by side: a
+    // level's arrive together.
+    let mut to_make: Vec<AssetId<Image>> = wanted.iter().map(|(_, source)| source.id()).filter(|id| !full.0.contains_key(id)).collect();
+    to_make.sort_unstable();
+    to_make.dedup();
+    let sharp = settings.force_nearest_textures;
+    let pictures = ComputeTaskPool::get_or_init(TaskPool::default).scope(|scope| {
+        for id in &to_make {
+            let source = images.get(*id);
+            scope.spawn(async move { source.and_then(|source| full_picture(source, sharp)) });
+        }
+    });
+    let mut new = HashMap::new();
+    for (id, picture) in to_make.into_iter().zip(pictures) {
+        if picture.is_none() {
+            warn!("A texture doesn't stay full far away: its picture is of a kind that can't be changed (PNG can)");
+        }
+        new.insert(id, picture.map(|picture| images.add(picture)));
+    }
     let mut used = Full::default();
     for (id, source) in wanted {
-        // Without smaller copies there's nothing to keep full.
-        if !settings.mipmaps || !images.contains(&source) {
-            continue;
-        }
-        let made = used.0.get(&source.id()).or_else(|| full.0.get(&source.id())).cloned();
-        let made = made.unwrap_or_else(|| {
-            let picture = images.get(&source).and_then(|source| full_picture(source, settings.force_nearest_textures));
-            if picture.is_none() {
-                warn!("A texture doesn't stay full far away: its picture is of a kind that can't be changed (PNG can)");
-            }
-            picture.map(|picture| images.add(picture))
-        });
+        let made = full.0.get(&source.id()).or_else(|| new.get(&source.id())).cloned().flatten();
         used.0.insert(source.id(), made.clone());
         // Looked at first: `get_mut` alone marks the material changed.
         if made.is_some() && materials.get(id).is_some_and(|material| material.texture != made) {
@@ -493,6 +524,7 @@ mod tests {
             .init_asset::<NosMaterial>()
             .register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE))
             .init_resource::<NosRenderSettings>()
+            .init_resource::<super::super::mipmap::PreparedTextures>()
             .add_systems(Update, (super::super::mipmap::prepare_textures, keep_full).chain());
         let server = app.world().resource::<AssetServer>().clone();
         let texture = server.load::<Image>("blades.png");
@@ -508,14 +540,16 @@ mod tests {
                 let copy = world.resource::<Assets<Image>>().get(&shown).filter(|_| shown != texture);
                 if let Some(copy) = copy.filter(|copy| copy.data.as_ref().unwrap()[3] == first) {
                     let ImageSampler::Descriptor(sampler) = copy.sampler.clone() else { panic!() };
-                    return sampler;
+                    return (sampler, shown.id());
                 }
             }
             panic!("no copy made");
         };
-        let sampler = copy_once(255);
-        // What follows the load comes a little later, and changes nothing.
-        let later = (0..10).map(|_| copy_once(255)).last().unwrap();
+        let (sampler, made) = copy_once(255);
+        // What follows the load comes a little later, and changes nothing: not
+        // made again as it's prepared (its smaller copies added).
+        let (later, still) = (0..10).map(|_| copy_once(255)).last().unwrap();
+        assert_eq!(made, still, "made once");
         for sampler in [sampler, later] {
             let as_wanted = (sampler.mag_filter, sampler.min_filter, sampler.address_mode_u, sampler.address_mode_v);
             use {ImageAddressMode::Repeat, ImageFilterMode::*};
@@ -525,7 +559,8 @@ mod tests {
         let new = Image::new_fill(Extent3d { width: 16, height: 16, depth_or_array_layers: 1 }, TextureDimension::D2, &[0; 4], TextureFormat::Rgba8UnormSrgb, default());
         new.try_into_dynamic().unwrap().save(folder.join("blades.png")).unwrap();
         server.reload("blades.png");
-        assert!(matches!(copy_once(0).mag_filter, ImageFilterMode::Nearest), "loaded again");
+        let (sampler, again) = copy_once(0);
+        assert!(matches!(sampler.mag_filter, ImageFilterMode::Nearest) && again != made, "loaded again");
         let _ = std::fs::remove_dir_all(folder);
     }
 

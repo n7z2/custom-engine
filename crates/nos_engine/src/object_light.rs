@@ -25,7 +25,7 @@ pub struct ObjectLightPlugin;
 
 impl Plugin for ObjectLightPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<MovingObjectLights>().add_systems(
             PostUpdate,
             light_moving_objects
                 .after(TransformSystem::TransformPropagate)
@@ -43,6 +43,21 @@ const FADE_PER_SECOND: f32 = 10.0;
 
 /// How many ways a moving object looks around it for light.
 const RAYS: u32 = 24;
+
+/// The light [`light_moving_objects`] worked out for each moving object, and
+/// what from, so it's worked out again only when that changed: the object
+/// moved, or a baked light, the level's light or the bake changed (then for
+/// all). Unreal: a primitive's indirect lighting is updated when its transform
+/// or a light is marked dirty, not every frame.
+#[derive(Resource, Default)]
+pub(crate) struct MovingObjectLights {
+    lamps: Vec<Lamp>,
+    environment: Option<NosEnvironment>,
+    /// By object: where its middle was, and the light there.
+    lit: HashMap<Entity, (Vec3, ObjectLight)>,
+    /// How many times an object's light was worked out, for tests.
+    worked_out: usize,
+}
 
 /// Baked light arriving at one point.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -180,6 +195,7 @@ fn light_moving_objects(
     mode: Res<State<EngineMode>>,
     occluders: Res<StaticOccluders>,
     env: EnvironmentNow,
+    mut remembered: ResMut<MovingObjectLights>,
     lights: Query<(&NosPointLight, &GlobalTransform), Without<Mesh3d>>,
     mut meshes: Query<
         (Entity, &mut GlobalTransform, Option<&Aabb>, Option<&mut MeshTag>, Option<&ModelCopy>),
@@ -212,9 +228,26 @@ fn light_moving_objects(
             *sum = (sum.0 + transform.transform_point(middle), sum.1 + 1.0);
         }
     }
+    // What lights them all changed: each worked out again.
+    let remembered = &mut *remembered;
+    if occluders.is_changed() || remembered.lamps != lights || remembered.environment.as_ref() != Some(&*env) {
+        remembered.lit.clear();
+        remembered.lamps.clone_from(&lights);
+        remembered.environment = Some(env.clone());
+    }
+    remembered.lit.retain(|root, _| middles.contains_key(root));
     let mut tags = HashMap::new();
     for (root, (sum, count)) in middles {
-        let target = light_at(&[sum / count], all_around(RAYS), &occluders, &env, &lights, None);
+        let middle = sum / count;
+        let target = match remembered.lit.get(&root) {
+            Some((at, light)) if *at == middle => *light,
+            _ => {
+                let light = light_at(&[middle], all_around(RAYS), &occluders, &env, &lights, None);
+                remembered.lit.insert(root, (middle, light));
+                remembered.worked_out += 1;
+                light
+            }
+        };
         let light = match current.get(root) {
             Ok(now) if *mode.get() == EngineMode::Playing => {
                 now.lerp(target, (FADE_PER_SECOND * time.delta_secs()).min(1.0))
@@ -250,6 +283,7 @@ fn light_moving_objects(
 mod tests {
     use super::*;
     use bevy::math::Affine3A;
+    use crate::level::ObjectKind;
 
     #[test]
     fn walls_keep_light_out_and_direction_points_at_the_lamp() {
@@ -265,6 +299,57 @@ mod tests {
         let behind = light_at(&[Vec3::X * 3.0], all_around(RAYS), &occluders, &env, &red, None);
         assert_eq!(behind.color, Vec3::ZERO);
         assert_ne!(behind.pack(), 0, "0 means no light was worked out");
+    }
+
+    /// Nothing that moved, nothing worked out again; an object that moved, a
+    /// light that changed or a new bake, worked out again.
+    #[test]
+    fn moving_objects_light_is_worked_out_again_only_when_something_changed() {
+        let mut app = App::new();
+        let wall = Mesh::from(Cuboid::new(0.2, 4.0, 8.0));
+        let occluders = || StaticOccluders::new([(&wall, Affine3A::from_translation(Vec3::X * 2.0))].into_iter());
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(EngineMode::Editing)
+            .init_resource::<Time>()
+            .insert_resource(occluders())
+            .insert_resource(NosEnvironment { sun_intensity: 0.0, ..default() })
+            .init_resource::<MovingObjectLights>()
+            .add_systems(Update, light_moving_objects);
+        let red = NosPointLight { color: Color::srgb(1.0, 0.0, 0.0), intensity: 1.0, mode: LightMobility::Baked, ..default() };
+        let lamp = app.world_mut().spawn((red, GlobalTransform::IDENTITY)).id();
+        let object = app.world_mut().spawn((LevelObject(ObjectKind::Empty), GlobalTransform::IDENTITY)).id();
+        let part = (Mesh3d::default(), MeshMaterial3d::<NosMaterial>::default(), ChildOf(object));
+        let part = app.world_mut().spawn((part, GlobalTransform::from_translation(Vec3::X))).id();
+        let run = |app: &mut App| {
+            app.update();
+            let world = app.world();
+            let light = *world.get::<ObjectLight>(object).unwrap();
+            assert_eq!(world.get::<MeshTag>(part).unwrap().0, light.pack());
+            (world.resource::<MovingObjectLights>().worked_out, light.color.x)
+        };
+        let (first, lit) = run(&mut app);
+        assert_eq!(first, 1);
+        assert!(lit > 0.5, "{lit}");
+        assert_eq!(run(&mut app), (1, lit), "nothing changed");
+        assert_eq!(run(&mut app), (1, lit), "nothing changed");
+
+        app.world_mut().entity_mut(part).insert(GlobalTransform::from_translation(Vec3::X * 3.0));
+        let (worked_out, behind) = run(&mut app);
+        assert_eq!(worked_out, 2, "moved");
+        assert!(behind < lit, "behind the wall: {behind}");
+        assert_eq!(run(&mut app), (2, behind));
+
+        app.world_mut().get_mut::<NosPointLight>(lamp).unwrap().intensity = 3.0;
+        assert_eq!(run(&mut app).0, 3, "a light changed");
+        app.world_mut().resource_mut::<NosEnvironment>().ambient_intensity += 0.5;
+        assert_eq!(run(&mut app).0, 4, "the level's light changed");
+        app.world_mut().insert_resource(occluders());
+        assert_eq!(run(&mut app).0, 5, "baked again");
+        assert_eq!(run(&mut app).0, 5);
+
+        app.world_mut().entity_mut(object).despawn();
+        app.update();
+        assert!(app.world().resource::<MovingObjectLights>().lit.is_empty(), "what's gone is forgotten");
     }
 
     #[test]

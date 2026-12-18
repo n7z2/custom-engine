@@ -1396,12 +1396,21 @@ by freezing the editor.
       worst frame 46 ms; the same fingerprints in the runs compared). Only the
       editor bakes in the background: a game waits for its light as a level
       opens, as before (`BakeSettings::in_background`), so it never shows unlit
-- [ ] **Part 3: what else measuring finds**, each with numbers before and
+- [x] **Part 3: what else measuring finds**, each with numbers before and
       after: `light_moving_objects` works out every moving object's light each
       frame though nothing moved (1 ms per vertex); the first frames' surface
       and texture work (0.3 s, Bevy's and mipmaps) on opening a level; and G and
       Tube length again once the user says how they freeze (a visible window,
-      which hidden runs aren't)
+      which hidden runs aren't). Done: a moving object's light worked out again
+      only when it moved or a baked light, the level's light or the bake
+      changed (1.4 ms a frame to none); opening a level, textures' smaller
+      copies and leaf textures' full ones made side by side on the compute
+      pool, the leaf ones once, not again as the mipmaps come (97 ms to 11-16,
+      40 + 51 to 23-27), screen effects checked once each, not again for each
+      shader Bevy loads (84 ms to 32-50). What's left of opening is Bevy's (the
+      window's surface 0.3 s, its pipelines waited for). G and Tube length
+      don't freeze in a shown window either (`--show-window`): they wait for
+      the user's word on how they freeze
 
 ## 12. Sequencer
 - [x] Sequencer with keys for objects and bones

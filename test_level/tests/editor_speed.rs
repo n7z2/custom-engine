@@ -121,7 +121,7 @@ fn a_static_shape_s_size_dragged_bakes_its_light_without_a_freeze() {
     let lit_after = said[dragged..].contains("Baked vertex lighting");
     let pictured = said[dragged..].find("Auto screenshot").zip(said[dragged..].find("Baked vertex lighting"));
     assert!(lit_after && pictured.is_some_and(|(picture, baked)| baked < picture), "lit after the edit, then the picture:\n{said}");
-    // From the level's first bake on (opening the window and the first
-    // textures are slow by themselves: roadmap item 32 part 3) to the picture.
+    // From the level's first bake on to the picture (the first frames open
+    // the window, Bevy's surface and pipelines: about half a second).
     no_freeze_in(&frames, 8.., 320);
 }

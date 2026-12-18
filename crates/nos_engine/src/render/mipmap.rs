@@ -5,55 +5,90 @@ use bevy::{
     platform::collections::HashSet,
     prelude::*,
     render::render_resource::{TextureDimension, TextureFormat},
+    tasks::{ComputeTaskPool, TaskPool},
 };
 
 use super::NosRenderSettings;
 
 /// Runs once each time a texture is loaded: also again, when its file or its
 /// model's changes while the editor runs. Ones made in code (videos, the screen)
-/// are left alone.
+/// are left alone. A level's textures arrive together: each is prepared on a
+/// thread of the compute pool, side by side (Unreal builds mipmaps on many
+/// threads too, as it imports).
 pub(super) fn prepare_textures(
     mut events: EventReader<AssetEvent<Image>>,
     settings: Res<NosRenderSettings>,
     server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut prepared: Local<HashSet<AssetId<Image>>>,
+    mut done: ResMut<PreparedTextures>,
 ) {
+    done.0.clear();
+    let mut pictures: Vec<(AssetId<Image>, Image)> = Vec::new();
     for event in events.read() {
         let id = match event {
             AssetEvent::Added { id } => {
                 prepared.insert(*id);
-                id
+                *id
             }
             // Comes with each load, the first time before `Added`.
-            AssetEvent::LoadedWithDependencies { id } if prepared.contains(id) => id,
+            AssetEvent::LoadedWithDependencies { id } if prepared.contains(id) => *id,
             AssetEvent::Removed { id } => {
                 prepared.remove(id);
                 continue;
             }
             _ => continue,
         };
-        if server.get_path(*id).is_none() || images.get(*id).is_none_or(is_prepared) {
+        if pictures.iter().any(|(taken, _)| *taken == id)
+            || server.get_path(id).is_none()
+            || images.get(id).is_none_or(is_prepared)
+        {
             continue;
         }
-        let Some(image) = images.get_mut(*id) else { continue };
-        let mipped = settings.mipmaps && add_mipmaps(image);
-        if settings.force_nearest_textures {
-            let mut sampler = match &image.sampler {
-                // Keep how it repeats, as set in Blender.
-                ImageSampler::Descriptor(sampler) => sampler.clone(),
-                ImageSampler::Default => ImageSamplerDescriptor {
-                    address_mode_u: ImageAddressMode::Repeat,
-                    address_mode_v: ImageAddressMode::Repeat,
-                    ..default()
-                },
-            };
-            let far = if mipped { ImageFilterMode::Linear } else { ImageFilterMode::Nearest };
-            sampler.mag_filter = ImageFilterMode::Nearest;
-            sampler.min_filter = far;
-            sampler.mipmap_filter = far;
-            image.sampler = ImageSampler::Descriptor(sampler);
+        // Taken out while it's worked on, and put back after.
+        let Some(image) = images.get_mut(id) else { continue };
+        pictures.push((id, std::mem::take(image)));
+    }
+    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+    pool.scope(|scope| {
+        for (_, image) in &mut pictures {
+            let settings = &settings;
+            scope.spawn(async move { prepare(image, settings) });
         }
+    });
+    for (id, image) in pictures {
+        if let Some(slot) = images.get_mut(id) {
+            *slot = image;
+            done.0.push(id);
+        }
+    }
+}
+
+/// The textures [`prepare_textures`] prepared this frame. Their `Modified`
+/// events follow: what only reads their pixels can let those pass, as their
+/// own pixels stay as they were (smaller copies are added after them).
+#[derive(Resource, Default)]
+pub(crate) struct PreparedTextures(pub Vec<AssetId<Image>>);
+
+/// Smaller copies (Project Settings > Rendering > Mipmaps) and, with Sharp
+/// Textures, sharp up close and smooth far away.
+fn prepare(image: &mut Image, settings: &NosRenderSettings) {
+    let mipped = settings.mipmaps && add_mipmaps(image);
+    if settings.force_nearest_textures {
+        let mut sampler = match &image.sampler {
+            // Keep how it repeats, as set in Blender.
+            ImageSampler::Descriptor(sampler) => sampler.clone(),
+            ImageSampler::Default => ImageSamplerDescriptor {
+                address_mode_u: ImageAddressMode::Repeat,
+                address_mode_v: ImageAddressMode::Repeat,
+                ..default()
+            },
+        };
+        let far = if mipped { ImageFilterMode::Linear } else { ImageFilterMode::Nearest };
+        sampler.mag_filter = ImageFilterMode::Nearest;
+        sampler.min_filter = far;
+        sampler.mipmap_filter = far;
+        image.sampler = ImageSampler::Descriptor(sampler);
     }
 }
 
@@ -161,6 +196,59 @@ mod tests {
         assert!((127..=128).contains(&small[1]), "{small:?}");
     }
 
+    /// A level's textures arrive together: each prepared as it would be alone.
+    #[test]
+    fn textures_that_arrive_together_are_each_prepared() {
+        use bevy::image::{CompressedImageFormats, ImageLoader};
+        let folder = std::env::temp_dir().join(format!("nos_mipmaps_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let sizes = [(4, 4, 3), (16, 8, 5), (2, 32, 6), (1, 1, 1), (64, 64, 7)];
+        let pictures: Vec<Image> = sizes
+            .iter()
+            .enumerate()
+            .map(|(i, &(width, height, _))| {
+                let pixels = (0..width * height).flat_map(|p| [(p * 37 + i as u32 * 11) as u8, (p * 13) as u8, 200, 255]).collect();
+                let size = Extent3d { width, height, depth_or_array_layers: 1 };
+                Image::new(size, TextureDimension::D2, pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default())
+            })
+            .collect();
+        for (i, picture) in pictures.iter().enumerate() {
+            picture.clone().try_into_dynamic().unwrap().save(folder.join(format!("{i}.png"))).unwrap();
+        }
+        let mut app = App::new();
+        let files = AssetPlugin { file_path: folder.to_string_lossy().into_owned(), watch_for_changes_override: Some(false), ..default() };
+        app.add_plugins((MinimalPlugins, files))
+            .init_asset::<Image>()
+            .register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE))
+            .init_resource::<NosRenderSettings>()
+            .init_resource::<PreparedTextures>()
+            .add_systems(Update, prepare_textures);
+        let server = app.world().resource::<AssetServer>().clone();
+        let handles: Vec<Handle<Image>> = (0..sizes.len()).map(|i| server.load(format!("{i}.png"))).collect();
+        let mut together = 0;
+        for _ in 0..400 {
+            app.update();
+            together = together.max(app.world().resource::<PreparedTextures>().0.len());
+            let images = app.world().resource::<Assets<Image>>();
+            if handles.iter().all(|h| images.get(h).is_some_and(|i| matches!(i.sampler, ImageSampler::Descriptor(_)))) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        app.update();
+        let images = app.world().resource::<Assets<Image>>();
+        for ((handle, picture), &(_, _, levels)) in handles.iter().zip(pictures).zip(&sizes) {
+            let mut alone = picture;
+            add_mipmaps(&mut alone);
+            let prepared = images.get(handle).unwrap();
+            assert_eq!(prepared.texture_descriptor.mip_level_count, levels);
+            assert_eq!(prepared.data, alone.data, "{handle:?} as prepared alone");
+            assert!(matches!(&prepared.sampler, ImageSampler::Descriptor(s) if matches!(s.mag_filter, ImageFilterMode::Nearest)));
+        }
+        assert!(together >= 1, "said which were prepared");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     #[test]
     fn a_texture_loaded_again_is_prepared_again() {
         use bevy::image::{CompressedImageFormats, ImageLoader};
@@ -179,6 +267,7 @@ mod tests {
             .init_asset::<Image>()
             .register_asset_loader(ImageLoader::new(CompressedImageFormats::NONE))
             .init_resource::<NosRenderSettings>()
+            .init_resource::<PreparedTextures>()
             .add_systems(Update, prepare_textures);
         let server = app.world().resource::<AssetServer>().clone();
         let texture = server.load::<Image>("grass.png");

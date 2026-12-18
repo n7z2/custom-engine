@@ -400,6 +400,15 @@ fn unattended_arg(args: &[String]) -> bool {
     args.iter().any(|a| matches!(a.as_str(), "--unattended" | "--screenshot" | "--ui-screenshot"))
 }
 
+/// Whether an [unattended](is_unattended) run's window is shown, with
+/// `--show-window`: on the screen (drawn to it as a window someone uses is),
+/// but still without the keyboard and the mouse, and silent. For measuring what
+/// a hidden window doesn't. Unreal: an `-unattended` run without
+/// `-RenderOffscreen`.
+pub fn shows_window(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--show-window")
+}
+
 /// What an unattended run's window is given: never full screen, which would
 /// take the focus (and change the monitor's mode), but as big.
 fn without_full_screen(settings: &ScreenSettings, monitor: Option<&Monitor>) -> ScreenSettings {
@@ -719,6 +728,8 @@ mod tests {
         assert!(unattended(&["game", "--screenshot", "out.png"]));
         assert!(unattended(&["editor", "--ui-screenshot", "out.png"]));
         assert!(unattended(&["game", "--unattended"]));
+        let shown = |list: &[&str]| shows_window(&list.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert!(shown(&["editor", "--unattended", "--show-window"]) && !shown(&["editor", "--unattended"]));
     }
 
     #[test]

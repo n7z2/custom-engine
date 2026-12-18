@@ -5,6 +5,77 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 129, what else measuring found (item 32 part 3)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 32 in parts", part 3)
+- `object_light`: a moving object's light is worked out again only when it
+  moved, or a baked light, the level's light or the bake changed
+  (`MovingObjectLights`, by object: its middle and its light); the same inputs
+  give the same light, so nothing looks different. Unreal: lighting caches
+  updated when a transform or a light is dirty
+- Opening a level: textures' smaller copies made side by side on the compute
+  pool (`mipmap::prepare_textures`), and leaf textures' full ones
+  (`leaves::keep_full`), these once: they were made again a frame later, as
+  the mipmaps' `Modified` came (`PreparedTextures` says which were prepared);
+  a screen effect's shader checked again only when its file or one it imports
+  changed (by their sources' hash), not for every shader Bevy loads
+- `--show-window` (`settings::shows_window`): an unattended run's window shown,
+  still without the keyboard and mouse, silent; for measuring what a hidden one
+  doesn't
+- Tests: object_light 1 new (worked out again only when moved, a light, the
+  level's light or the bake changed; forgotten when gone), mipmap 1 new (textures
+  together each as prepared alone), leaves' file test (the picture made once),
+  the effect check test (not checked again for the same file or a shader it
+  doesn't read; again when an import changes, or for any while broken), the flag 1
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`, final
+code): `cargo.exe build`: finished, no warnings; `cargo.exe test --workspace
+--lib --bins --tests`: 26 test targets, 850 passed, 0 failed, 1 ignored (the
+measurement); editor_speed's two tests among them
+
+**Measured** (hidden editor runs, the Apartment per vertex from the kitchen;
+per system from builds with Bevy's tracing in `target/s128/trace`, frame times
+also from plain builds; outputs in `target/s128/p3`)
+- `light_moving_objects`: before 1.4 ms a frame (among the five slowest systems
+  in 217 of 231 frames); after, in 1 of 231. PostUpdate 4.8 / 5.0 ms a frame
+  before, 3.8 / 4.2 after (two plain runs each)
+- Opening: `prepare_textures` 97 ms to 11-16; `keep_full` 40 + 51 ms (two
+  frames) to 23-27 (one); `check_effect_shaders` 15 + 28 + 41 ms to 13 + 20 or
+  27 + 23 (each of the two effects compiled once). Plain builds, frames 1-6:
+  994 / 917 ms before, 745 / 770 after (frame 3: 271 / 242 to 160 / 186;
+  frame 4: 114 / 123 to 27 / 26)
+- What's left of opening is Bevy's: the window's surface (`create_surfaces`
+  280-440 ms), its upscaling pipeline waited for (85-236 ms), spawning scenes
+  (50-85 ms); per pixel also our picture pipeline, waited for as Bevy's is so
+  the first frames aren't drawn without tone mapping (`prepare_pictures`, 313
+  ms once). `remember_last_level` takes 5 ms, not 80 as part 1 thought. Left as
+  they are
+- G and Tube length in a **shown** window (`--show-window`, both lighting
+  methods, the same presses and drag as editor_speed): no freeze. Per pixel
+  frames 140-320 34.8 ms on average (hidden: about 22), the worst 71 (before
+  G), around G at most 54, the drag 41, Tube length reached 5.13 m; per vertex
+  9.9 ms, the worst 22. No hitch after the first frames in either
+
+**Checked by eye** (`target/s128/p3/`): `after-pv3.png`, `plain-after-1.png` the
+kitchen per vertex as before (pictures before and after differ only by the
+dither, at most 10 of 255, and the toast's bake time, as two runs of the old
+build do); `shown-per-pixel.png` Tube length 5.13 m after the drag in the shown
+window; `game-pv2.png` the game per vertex as part 2's (only the CCTV monitor's
+picture, the rain and the dither differ)
+
+**Unverified**
+- G and Tube length: still no freeze in any run, hidden or shown. The user's
+  editor has the focus, a real mouse and sound, which these runs don't: they
+  wait for the user's word on how they freeze (item 32 stays open for that)
+- A moving object's light while playing (it fades to the light worked out,
+  as before; tested in code, not looked at while something moves)
+- Leaf textures far away: made by the same function, once (tested); not looked at
+
+**Next**: item 32's G and Tube length when the user says how they freeze; else
+the next item in the roadmap.
+
+---
+
 ## 2026-12-18: Session 128, Bake Lighting without a freeze (item 32 part 2)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 32 in parts", part 2)

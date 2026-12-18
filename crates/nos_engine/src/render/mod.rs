@@ -94,6 +94,7 @@ impl Plugin for NosRenderPlugin {
             ..default()
         })
         .init_resource::<NosEnvironment>()
+        .init_resource::<mipmap::PreparedTextures>()
         .insert_resource(switches)
         .register_type::<NosPointLight>()
         .register_type::<NosSpotLight>()
@@ -286,7 +287,7 @@ pub(crate) fn clamp_fog_glow(share: f32) -> f32 {
 }
 
 /// [`NosPointLight`] ready for calculations.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Lamp {
     pub position: Vec3,
     /// From the middle to one end.
