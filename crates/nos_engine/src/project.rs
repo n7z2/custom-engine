@@ -4,8 +4,16 @@
 //! The editor's Project Settings window (Edit > Project Settings) shows them and
 //! saves the file at each change ([`ProjectSettings::save`]); it can also be
 //! written by hand. A missing file, or a missing line in it, means the default.
+//!
+//! The folder `project.ron` is in is the project, as Unreal's is its `.uproject`
+//! file's: the engine's own editor and game exes open one with `--project folder`
+//! ([`open_project_in_args`]), so a game's folder holds its settings, `assets/`,
+//! C++ and `Binaries/`, and nothing of the engine's.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -14,6 +22,81 @@ use crate::{level::EnvironmentData, render::{lighting::{LightingMethod, ShadowQu
 
 /// The project file's name, in the folder that holds `assets/`.
 pub const PROJECT_FILE: &str = "project.ron";
+
+/// The command line's flag for the project to open, its folder (or its
+/// `project.ron`) after it. Unreal: `UnrealEditor.exe Game.uproject`.
+pub const PROJECT_FLAG: &str = "--project";
+
+/// The project this program has open: one, from its start to its end, as
+/// everything read from it (settings, assets, C++) is.
+static OPENED: OnceLock<PathBuf> = OnceLock::new();
+
+/// The folder of the project [`open_project`] opened; none if it opened none (a
+/// finished game beside its exe, a crate run with its own `assets/`).
+pub fn opened_project() -> Option<&'static Path> {
+    OPENED.get().map(PathBuf::as_path)
+}
+
+/// The running game's folder: where its `project.ron`, `assets/`, C++ and
+/// `Binaries/` are. Unreal: `FPaths::ProjectDir`.
+pub fn project_dir() -> PathBuf {
+    let assets = crate::asset_root();
+    assets.parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+/// The project at `path` (its folder, or its `project.ron`), whole, from where
+/// the program was started; why it can't be opened, in words: it isn't there,
+/// has no `project.ron`, or one that can't be read (opened anyway, its settings
+/// would be the defaults, and be saved over it).
+pub fn find_project(path: &Path) -> Result<PathBuf, String> {
+    let whole = std::path::absolute(path).map_err(|e| format!("\"{}\" isn't a folder: {e}", path.display()))?;
+    let names_file = whole.file_name().is_some_and(|name| name == PROJECT_FILE) && !whole.is_dir();
+    let folder = if names_file { whole.parent().map(Path::to_path_buf).unwrap_or_default() } else { whole };
+    if !folder.is_dir() {
+        return Err(format!("There's no project folder {}", folder.display()));
+    }
+    let file = folder.join(PROJECT_FILE);
+    if !file.is_file() {
+        return Err(format!(
+            "{} isn't a project: it has no {PROJECT_FILE} (its settings; a file with only () in it is enough to start one)",
+            folder.display()
+        ));
+    }
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("Couldn't read {}: {e}", file.display()))?;
+    ProjectSettings::from_ron(&text).map_err(|e| format!("Couldn't read {}: {e}", file.display()))?;
+    Ok(folder)
+}
+
+/// Opens the project at `path` ([`find_project`]) for this program: its
+/// settings, `assets/`, C++ and the editor's own files for it are read from
+/// there from now on. Called before the app is made, as everything after reads
+/// from it; a program opens one, so a second, other one is refused. Gives its
+/// folder. Unreal: the `.uproject` on the command line, `FPaths::SetProjectFilePath`.
+pub fn open_project(path: &Path) -> Result<PathBuf, String> {
+    let folder = find_project(path)?;
+    let opened = OPENED.get_or_init(|| folder.clone());
+    if *opened != folder {
+        return Err(format!("Couldn't open {}: {} is open already", folder.display(), opened.display()));
+    }
+    Ok(folder)
+}
+
+/// The path after the command line's [`PROJECT_FLAG`] (the last one, if there
+/// are several, so one can be added to a script's); none without it.
+pub fn project_in_args(args: &[String]) -> Result<Option<PathBuf>, String> {
+    let Some(at) = args.iter().rposition(|arg| arg == PROJECT_FLAG) else { return Ok(None) };
+    match args.get(at + 1).filter(|path| !path.trim().is_empty() && !path.starts_with("--")) {
+        Some(path) => Ok(Some(PathBuf::from(path))),
+        None => Err(format!("{PROJECT_FLAG} needs the project's folder after it: {PROJECT_FLAG} my_game")),
+    }
+}
+
+/// Opens the project the command line names ([`project_in_args`],
+/// [`open_project`]), if it names one: whether it did.
+pub fn open_project_in_args(args: &[String]) -> Result<bool, String> {
+    let Some(path) = project_in_args(args)? else { return Ok(false) };
+    open_project(&path).map(|_| true)
+}
 
 /// Smallest and largest [`ProjectRendering::render_scale`].
 pub const RENDER_SCALE_RANGE: (f32, f32) = (0.1, 1.0);
@@ -383,8 +466,7 @@ pub fn clamp_color_levels(levels: f32) -> f32 {
 impl ProjectSettings {
     /// The running game's `project.ron`, beside its `assets/` folder.
     pub fn file() -> PathBuf {
-        let assets = crate::asset_root();
-        assets.parent().map(Path::to_path_buf).unwrap_or_default().join(PROJECT_FILE)
+        project_dir().join(PROJECT_FILE)
     }
 
     /// The game's name: [`ProjectDescription::name`], or the project folder's.
@@ -392,7 +474,7 @@ impl ProjectSettings {
         if !self.description.name.trim().is_empty() {
             return self.description.name.trim().to_string();
         }
-        let folder = Self::file().parent().and_then(|dir| dir.file_name()).map(|n| n.to_string_lossy().to_string());
+        let folder = project_dir().file_name().map(|n| n.to_string_lossy().to_string());
         folder.filter(|n| !n.is_empty()).unwrap_or_else(|| "Game".to_string())
     }
 
@@ -634,6 +716,41 @@ mod tests {
         assert_eq!(ProjectSound::default().group("").name, "", "no groups: none");
         assert_eq!(clamp_group_volume(f32::NAN), 1.0);
         assert_eq!(clamp_group_volume(-1.0), 0.0);
+    }
+
+    #[test]
+    fn a_project_is_found_by_its_folder_or_its_file_or_why_not_is_said() {
+        let dir = std::env::temp_dir().join(format!("nos_engine_find_project_{}", std::process::id()));
+        let (game, empty, broken) = (dir.join("my game"), dir.join("empty"), dir.join("broken"));
+        for folder in [&game, &empty, &broken] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(game.join(PROJECT_FILE), "()").unwrap();
+        std::fs::write(broken.join(PROJECT_FILE), "(levels: (start_level: 3))").unwrap();
+        assert_eq!(find_project(&game), Ok(game.clone()));
+        assert_eq!(find_project(&game.join(PROJECT_FILE)), Ok(game.clone()), "its project.ron, as Unreal's .uproject");
+
+        let nowhere = find_project(&dir.join("nowhere")).unwrap_err();
+        assert!(nowhere.starts_with("There's no project folder ") && nowhere.contains("nowhere"), "{nowhere}");
+        assert!(find_project(&dir.join("nowhere").join(PROJECT_FILE)).unwrap_err().starts_with("There's no project folder "));
+        let not_one = find_project(&empty).unwrap_err();
+        assert!(not_one.contains("isn't a project: it has no project.ron"), "{not_one}");
+        let unread = find_project(&broken).unwrap_err();
+        assert!(unread.starts_with("Couldn't read ") && unread.contains("1:"), "the file and the place in it: {unread}");
+        assert!(find_project(Path::new("")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_project_on_the_command_line() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(project_in_args(&args(&["editor", "--level", "x"])), Ok(None));
+        assert_eq!(project_in_args(&args(&["editor", "--project", "my game", "--play"])), Ok(Some("my game".into())));
+        assert_eq!(project_in_args(&args(&["editor", "--project", "a", "--project", "b"])), Ok(Some("b".into())), "the last");
+        for missing in [&["editor", "--project"][..], &["editor", "--project", "--play"], &["editor", "--project", ""]] {
+            assert!(project_in_args(&args(missing)).unwrap_err().starts_with("--project needs the project's folder"));
+        }
+        assert_eq!(open_project_in_args(&args(&["editor"])), Ok(false), "nothing opened");
     }
 
     #[test]

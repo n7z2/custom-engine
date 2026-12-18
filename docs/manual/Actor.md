@@ -302,7 +302,8 @@ data, the comment above a property its `ToolTip`
 app.add_actor::<T>()
 ```
 Makes the class available to levels and the editor, under the struct's name. Call
-it in your game's plugin (`test_level/src/lib.rs` for the test level).
+it in your game's plugin, the one given to `editor::run` (a game with Rust classes
+has an editor of its own; the test level's are C++).
 
 **Example**
 ```rust

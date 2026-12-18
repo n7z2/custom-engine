@@ -17,9 +17,10 @@ const FREEZE_MS: f32 = 250.0;
 /// The Properties row dragged by its name, which drags its number.
 const TUBE_LENGTH: &str = "Tube length";
 
-/// The game's folder, copied (its assets, settings and built classes).
+/// The game's folder, copied (its assets, settings and built classes,
+/// as a finished game has them).
 fn copy_of_the_game(name: &str) -> PathBuf {
-    let game = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let game = apartment_tests::open_the_apartment();
     let copy = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&copy);
     for part in ["assets", "Binaries"] {
@@ -64,9 +65,8 @@ fn time_the_editor(name: &str, lighting: &str, object: &str, what: &[&str]) -> (
     // What it says goes to a file, shown only when it fails.
     let log = game.join("editor.log");
     let output = std::fs::File::create(&log).unwrap();
-    let status = std::process::Command::new(env!("CARGO_BIN_EXE_apartment-editor"))
-        .env("BEVY_ASSET_ROOT", &game)
-        .current_dir(&game)
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_apartment-test-editor"))
+        .args([Path::new("--project"), &game])
         .stdout(output.try_clone().unwrap())
         .stderr(output)
         .args(["--ui-screenshot", &picture.to_string_lossy(), "--frames", "340"])
@@ -78,6 +78,7 @@ fn time_the_editor(name: &str, lighting: &str, object: &str, what: &[&str]) -> (
         .unwrap();
     let said = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(status.success(), "the editor ended with {status}:\n{said}");
+    assert!(said.contains("Loaded the game's C++ from"), "the project's library, found in its Binaries/:\n{said}");
     assert!(saved.exists(), "the level wasn't saved:\n{said}");
     (Level::load(&saved).unwrap(), frame_times(&times), said)
 }

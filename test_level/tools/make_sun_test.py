@@ -14,7 +14,7 @@ Writes `assets/cutout_test/` (the fence, make_cutout_test.py's) and
 `assets/levels/SunTest.level.ron`, not kept in git. Open the level in the
 editor, per pixel (View Mode > Lighting Method), or:
 
-    cargo run -p test_level --bin apartment-editor -- --lighting per-pixel
+    cargo run --bin editor -- --project test_level --lighting per-pixel
         --level test_level/assets/levels/SunTest.level.ron --camera 0,2.2,9,0,-8 --screenshot screenshots/sun.png
 """
 import argparse

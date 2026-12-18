@@ -1,12 +1,13 @@
 //! Unreal-style editor for nos_engine.
 //!
-//! A game runs it with its own classes, like Unreal's "<Game>Editor" target:
+//! The engine's own editor (`main.rs`, [`start`]) opens any project, like
+//! `UnrealEditor.exe Game.uproject`: `cargo run --bin editor -- --project my_game`.
+//! Without one it has no game classes, and is on `crates/editor/assets/`. A game
+//! with classes in Rust makes an editor of its own with them:
 //!
 //! ```ignore
 //! fn main() { editor::run(my_game::GamePlugin) }
 //! ```
-//!
-//! `cargo run -p editor` runs it with no game classes, on `crates/editor/assets/`.
 //!
 //! Layout, as Unreal's (`layout`): menu bar (`menu`), main toolbar (`toolbar`), then
 //! tabs that dock, float and close: Viewport 1 (the real game image, with its
@@ -73,8 +74,21 @@ fn editor_asset_plugin() -> AssetPlugin {
     AssetPlugin { watch_for_changes_override: Some(true), ..nos_engine::asset_plugin() }
 }
 
+/// The engine's own editor, as its exe runs it: opens the project the command
+/// line names (`--project folder`, [`nos_engine::project::open_project_in_args`])
+/// with its C++, or no game without one. A project that can't be opened is
+/// said, and nothing opens. Gives the program's exit code.
+pub fn start() -> std::process::ExitCode {
+    if let Err(why) = nos_engine::project::open_project_in_args(&screenshot::args()) {
+        eprintln!("{}: {why}", status_bar::EDITOR_TITLE);
+        return std::process::ExitCode::FAILURE;
+    }
+    run(nos_engine::actor::cpp::ProjectCppPlugin);
+    std::process::ExitCode::SUCCESS
+}
+
 /// Opens the editor with `game`: the game's plugins (its actor classes), or `()`.
-/// Assets come from the `assets/` folder of the crate being run.
+/// Assets come from the open project's `assets/`, else from the crate being run's.
 pub fn run<M>(game: impl Plugins<M>) {
     App::new()
         .add_plugins(default_plugins(status_bar::EDITOR_TITLE).set(WindowPlugin {

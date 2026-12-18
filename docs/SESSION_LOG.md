@@ -5,6 +5,62 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 131, the engine's exes open a project (item 31 part 5, its last)
+
+**Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts", part 5)
+- `editor --project my_game` opens a game's folder (its `project.ron`, `assets/`,
+  C++ and `Binaries/`) in the engine's own editor, `nos_game --project my_game`
+  (new crate) runs it without the editor; a finished game is `nos_game.exe`
+  beside its project. One that isn't there, has no `project.ron` or a broken one is
+  said, and nothing opens. Without `--project` the editor has no game, as before.
+  Unreal: `UnrealEditor.exe Game.uproject`, `-game`
+- `nos_build_tool my_game` builds a game's C++ as Build C++ does (Unreal:
+  `Build.bat`); `run.cmd` and `run.sh` run it first, with the same words as before
+- `test_level/` has no Rust but its tests, the package `apartment_tests` in
+  `test_level/tests/`; gone: its `Cargo.toml`, `build.rs`, `lib.rs` and the
+  `apartment` and `apartment-editor` exes
+- Tests: a project found or why not, the command line's, its libraries (named or
+  found), the build tool's build and what it can't build, both exes refusing a bad
+  project and opening a small one, the game also beside its exe: 10 new, none dropped.
+  `editor_speed.rs` now opens its copy of the Apartment with `--project`
+- From the review: `run.cmd` ends with cargo's exit code when started with
+  `cmd /c` too, as `run.sh` does (a bare `exit /b` in a block or after `||` gave 0);
+  its project folder may have a space; a test that a second, different project is
+  refused; the editor's and the game's tests each in a folder of their own (a file
+  left by one failed the other's the second time they were run)
+- A bug fixed beside it (`crates/editor/src/layout.rs`): the editor closed itself, in a
+  build with debug checks, when Assets became a tab while the Asset Tray was up
+  (Dock as Tab, Window > Assets): the tray, sliding down, and the tab drew the same
+  widgets. The tray is now gone at once; a test that panicked before
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`, final
+code): `cargo.exe build`: finished; `cargo.exe test --workspace --lib --bins
+--tests`: 30 test targets, 866 passed, 0 failed, 1 ignored (the measurement)
+
+**Checked by eye** (`target/s128/i31p5/`)
+- `editor.png`: `run.cmd --level test_level/assets/levels/Apartment.level.ron`, the
+  Apartment; `game.png`: `run.cmd game`; `engine.png`: `run.sh engine`, no game
+- On a copy of the Apartment in another folder, with a space in its name:
+  `question.png`, "Build the game's C++?" for a library not built yet;
+  `newclass.png`, a new C++ class made, built in 7 s and brought in by Hot Reload
+- `docked.png`: `--folder Meshes --open-tab Assets`, which closed the editor before:
+  Assets docked, no tray over it
+- `run.cmd`'s exit codes, a copy of it run with `cmd /c` and a stand-in for cargo, its
+  project folder with a space: each step of `test`, `engine`, `game` and no word
+  failing gives cargo's 101, all going well 0
+
+**Unverified**
+- `run.sh wsl` (it needs Linux's cargo, rule 12); `run.cmd test` with the real
+  cargo (its line is the one run by hand)
+- The menus used by hand in the editor started this way, Dock as Tab with the tray up
+  among them (flags, pictures and a test only)
+- Found, in code this didn't touch: `Stalker.cpp` line 87 gives a C++ warning when it's
+  compiled (a local `screen` hides the actor's group); left as it is
+
+**Next**: item 33 part 2 (Fade curve, Shine, Bounce).
+
+---
+
 ## 2026-12-18: Session 130, a light's Warmth, and tubes from game code (item 33 part 1)
 
 **Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 1)

@@ -1,12 +1,13 @@
-//! Builds the Apartment's classes, which are written in C++ (`src/*.cpp`), into
-//! the library its editor and game load, `Binaries/Apartment.dll`, with its own
-//! `CMakeLists.txt`, as building it from Visual Studio or CMake does: the engine's
-//! build tool runs CMake. The engine's header tool reads the `///` comments above
-//! their fields (`src/*.h`) into `nos_field_comments.h` first, which `Game.cpp`
-//! includes: Details shows them as the fields' tooltips.
+//! Builds what the Apartment's tests need. First the Apartment's own classes
+//! (`../src/*.cpp`) into `../Binaries/Apartment.dll` with its `CMakeLists.txt`, so
+//! the tests run on the code as it is: the game itself doesn't need this, it's
+//! built by the editor's Build C++, `run.cmd` or CMake. The engine's header tool
+//! reads the `///` comments above their fields into `nos_field_comments.h` first,
+//! which `Game.cpp` includes, as tooltips: here its library, as its exe may not
+//! be built yet.
 //!
-//! Then what only the tests use: classes compiled into them (`tests/cpp`), and
-//! game libraries built in several ways (`tests/dll`).
+//! Then what only the tests use: classes compiled into them (`cpp/`), and game
+//! libraries built in several ways (`dll/`).
 
 use std::{
     path::{Path, PathBuf},
@@ -14,7 +15,7 @@ use std::{
 };
 
 fn main() {
-    let include = Path::new("../crates/nos_engine/include");
+    let include = Path::new("../../crates/nos_engine/include");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     build_game(&out);
     println!("cargo:rerun-if-changed={}", include.display());
@@ -26,13 +27,14 @@ fn main() {
 fn build_game(out: &Path) {
     let comments = out.join("comments");
     std::fs::create_dir_all(&comments).expect("OUT_DIR can be written to");
-    let headers = nos_header_tool::headers_in("src").expect("src/ can be read");
+    let headers = nos_header_tool::headers_in("../src").expect("src/ can be read");
     nos_header_tool::write_field_comments(&headers, &comments).expect("the field comments can be written");
     // An optimised build with what a debugger needs, as `cc` built the classes
     // before; Release for `cargo build --release`.
     let config = if std::env::var("PROFILE").as_deref() == Ok("release") { "Release" } else { "RelWithDebInfo" };
     let source = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
-    let build = nos_build_tool::GameBuild::new(&source, out.join("cmake"), config)
+    let source = source.parent().expect("tests/ is in the game's folder");
+    let build = nos_build_tool::GameBuild::new(source, out.join("cmake"), config)
         .set("NOS_FIELD_COMMENTS_DIR", nos_build_tool::cmake_path(&comments));
     match nos_build_tool::build_game(&build) {
         Ok(said) => {
@@ -42,7 +44,7 @@ fn build_game(out: &Path) {
         }
         Err(error) => panic!("{error}"),
     }
-    for entry in std::fs::read_dir("src").unwrap().flatten() {
+    for entry in std::fs::read_dir("../src").unwrap().flatten() {
         let path = entry.path();
         if matches!(path.extension().and_then(|e| e.to_str()), Some("cpp" | "h")) {
             println!("cargo:rerun-if-changed={}", path.display());
@@ -53,23 +55,23 @@ fn build_game(out: &Path) {
     // once more after every build that wrote the library (cargo sees it newer
     // than this run's start): CMake then finds nothing to do and leaves it as it
     // is, so it's a few seconds, once. Cheaper than missing a deleted library.
-    println!("cargo:rerun-if-changed=src");
-    println!("cargo:rerun-if-changed=CMakeLists.txt");
-    println!("cargo:rerun-if-changed=../crates/nos_engine/cmake");
-    println!("cargo:rerun-if-changed=Binaries/Apartment.dll");
+    println!("cargo:rerun-if-changed=../src");
+    println!("cargo:rerun-if-changed=../CMakeLists.txt");
+    println!("cargo:rerun-if-changed=../../crates/nos_engine/cmake");
+    println!("cargo:rerun-if-changed=../Binaries/Apartment.dll");
     println!("cargo:rerun-if-env-changed={}", nos_build_tool::CMAKE_VARIABLE);
 }
 
-/// Classes only the tests use (tests/cpp), not the Apartment's, with their own
+/// Classes only the tests use (cpp/), not the Apartment's, with their own
 /// field comments (in a folder of their own), compiled into the tests.
 fn build_test_classes(include: &Path, out: &Path) {
     let tests_out = out.join("tests");
     std::fs::create_dir_all(&tests_out).expect("OUT_DIR can be written to");
-    let test_headers = nos_header_tool::headers_in("tests/cpp").expect("tests/cpp can be read");
+    let test_headers = nos_header_tool::headers_in("cpp").expect("cpp/ can be read");
     nos_header_tool::write_field_comments(&test_headers, &tests_out).expect("the field comments can be written");
     let mut tests = cc::Build::new();
     tests.cpp(true).std("c++17").include(include).include(&tests_out).warnings(true);
-    for entry in std::fs::read_dir("tests/cpp").unwrap().flatten() {
+    for entry in std::fs::read_dir("cpp").unwrap().flatten() {
         let path = entry.path();
         match path.extension().and_then(|e| e.to_str()) {
             Some("cpp") => {
@@ -80,12 +82,12 @@ fn build_test_classes(include: &Path, out: &Path) {
         }
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    println!("cargo:rerun-if-changed=tests/cpp");
-    tests.compile("test_level_test_classes");
+    println!("cargo:rerun-if-changed=cpp");
+    tests.compile("apartment_test_classes");
 }
 
-/// Game libraries for the tests of loading one (tests/game_library.rs), each
-/// from tests/dll/GameProbe.cpp, built by the compiler itself into OUT_DIR/dll:
+/// Game libraries for the tests of loading one (game_library.rs), each
+/// from dll/GameProbe.cpp, built by the compiler itself into OUT_DIR/dll:
 /// as it is, changed (GameProbeB, for Hot Reload; GameProbeBThrows, its Probe's
 /// constructor throwing), as a debug build, for an
 /// older API, with a class that throws, and needing a DLL of its own
@@ -94,7 +96,7 @@ fn build_test_classes(include: &Path, out: &Path) {
 fn build_test_libraries(include: &Path, out: &Path) {
     let dir = out.join("dll");
     std::fs::create_dir_all(&dir).expect("OUT_DIR can be written to");
-    let (source, helper) = (Path::new("tests/dll/GameProbe.cpp"), Path::new("tests/dll/GameProbeHelper.cpp"));
+    let (source, helper) = (Path::new("dll/GameProbe.cpp"), Path::new("dll/GameProbeHelper.cpp"));
     println!("cargo:rerun-if-changed={}", source.display());
     println!("cargo:rerun-if-changed={}", helper.display());
     println!("cargo:rustc-env=NOS_TEST_LIBRARIES={}", dir.display());

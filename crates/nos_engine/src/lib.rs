@@ -58,8 +58,8 @@ use bevy::{
     prelude::*,
 };
 
-/// Asset folder, relative to the crate running: each game keeps its assets in an
-/// `assets/` folder next to its `Cargo.toml`, like Unreal's `Content/`.
+/// Asset folder, in the game's own: each game keeps its assets in an `assets/`
+/// folder beside its `project.ron`, like Unreal's `Content/`.
 pub const ASSET_DIR: &str = "assets";
 
 /// Whether the world is being edited or played.
@@ -110,9 +110,13 @@ impl Plugin for NosEnginePlugin {
     }
 }
 
-/// Absolute path of the `assets/` folder, resolved the same way Bevy's asset
-/// server does (`BEVY_ASSET_ROOT`, else `CARGO_MANIFEST_DIR`, else the exe dir).
+/// Absolute path of the `assets/` folder: the [open project's](project::open_project),
+/// else resolved the same way Bevy's asset server does (`BEVY_ASSET_ROOT`, else
+/// `CARGO_MANIFEST_DIR`, else the exe dir: a finished game's, beside its exe).
 pub fn asset_root() -> std::path::PathBuf {
+    if let Some(project) = project::opened_project() {
+        return project.join(ASSET_DIR);
+    }
     std::env::var_os("BEVY_ASSET_ROOT")
         .or_else(|| std::env::var_os("CARGO_MANIFEST_DIR"))
         .map(std::path::PathBuf::from)
@@ -126,7 +130,7 @@ pub fn asset_root() -> std::path::PathBuf {
 }
 
 /// Bevy's default plugins configured for the PS2 look (nearest filtering)
-/// and the running crate's `assets/` folder.
+/// and the game's `assets/` folder ([`asset_root`]).
 pub fn default_plugins(title: &str) -> PluginGroupBuilder {
     DefaultPlugins
         .build()
@@ -170,12 +174,17 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
         .add(bevy::pbr::wireframe::WireframePlugin::default())
 }
 
-/// Assets from the running crate's `assets/` folder, its files not watched: a
-/// game doesn't see its files change. The editor watches them (hot reload:
+/// Assets from the game's `assets/` folder ([`asset_root`]), its files not
+/// watched: a game doesn't see its files change. The editor watches them (hot reload:
 /// a shader saved is drawn again at once), as Unreal recompiles shaders in
 /// its editor, not in a packaged game.
 pub fn asset_plugin() -> AssetPlugin {
-    AssetPlugin { file_path: ASSET_DIR.to_string(), watch_for_changes_override: Some(false), ..default() }
+    // An open project's is given whole, which Bevy takes as it is.
+    let folder = match project::opened_project() {
+        Some(_) => asset_root().to_string_lossy().into_owned(),
+        None => ASSET_DIR.to_string(),
+    };
+    AssetPlugin { file_path: folder, watch_for_changes_override: Some(false), ..default() }
 }
 
 /// The window, made before anything knows the monitor's scale: 1600 by 900

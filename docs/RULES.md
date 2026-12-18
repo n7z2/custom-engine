@@ -114,13 +114,16 @@ Apartment is in `test_level/`, like a game project next to the engine in Unreal:
 
 ```
 test_level/
-  src/        the test level's classes (Door, Stalker, the camcorder…), a crate that
+  project.ron its settings; `--project test_level` opens it in the engine's own
+              editor and game exes
+  src/        the test level's classes (Door, Stalker, the camcorder…), C++ that
               only uses engine functions
   assets/     its meshes, textures, sounds, videos, levels, prefabs, shaders
+  tests/      its automatic tests, a crate of their own (the only Rust there)
 ```
 
 - `crates/nos_engine` and `crates/editor` never name a test level file, class or
-  asset. Deleting `test_level/` (and its line in the root `Cargo.toml`'s `members`,
+  asset. Deleting `test_level/` (and its tests' line in the root `Cargo.toml`'s `members`,
   which Cargo needs) must leave an engine and editor that still build, run and pass
   their tests.
 - Any look or behaviour of one game (a VHS overlay, a door, a monster) is built in

@@ -4,7 +4,7 @@
 #     cmake -S test_level -B test_level/build
 #     cmake --build test_level/build --config RelWithDebInfo
 #
-# `cargo build` builds it too (build.rs), for the Apartment's editor, game and tests.
+# The editor (Build > C++ > Build C++) and run.cmd build it too, in the same folder.
 cmake_minimum_required(VERSION 3.20)
 project(Apartment CXX)
 set(NOS_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." CACHE PATH "The engine's folder")

@@ -222,6 +222,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
+name = "apartment_tests"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "cc",
+ "editor",
+ "nos_build_tool",
+ "nos_engine",
+ "nos_header_tool",
+ "serde_json",
+]
+
+[[package]]
 name = "approx"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4100,12 +4113,21 @@ dependencies = [
  "libloading",
  "naga",
  "naga_oil",
+ "nos_build_tool",
  "nos_derive",
  "ron",
  "serde",
  "serde_json",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "nos_game"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "nos_engine",
 ]
 
 [[package]]
@@ -5981,20 +6003,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
-]
-
-[[package]]
-name = "test_level"
-version = "0.1.0"
-dependencies = [
- "bevy",
- "cc",
- "editor",
- "nos_build_tool",
- "nos_engine",
- "nos_header_tool",
- "serde",
- "serde_json",
 ]
 
 [[package]]

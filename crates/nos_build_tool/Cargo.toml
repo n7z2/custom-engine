@@ -1,6 +1,6 @@
 [package]
 name = "nos_build_tool"
-description = "Build tool for C++ games: finds CMake (on the PATH, or the one Visual Studio brings) and builds a game's C++ into the library the editor and the game load, as Unreal's build tool builds a project's game module. No dependencies; called from a game's build.rs, later from the editor."
+description = "Build tool for C++ games: finds CMake (on the PATH, or the one Visual Studio brings) and builds a game's C++ into the library the editor and the game load, as Unreal's build tool builds a project's game module. No dependencies; used by the editor, and as a program for scripts (nos_build_tool <the game's folder>)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

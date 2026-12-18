@@ -226,7 +226,7 @@ header too. It reads the text without compiling it: a field made by a macro, or
 inside `#if`, isn't seen; `fields` written in the `.cpp` only finds fields named
 as their members; a field of a base class gets no comment. A game that doesn't
 run it (or doesn't include the header) simply has no tooltips from comments.
-The Apartment's `build.rs` runs it on `test_level/src/*.h`; every Apartment
+The Apartment's CMake build runs it on `test_level/src/*.h`; every Apartment
 field's tooltip is its comment.
 
 **Unity:** none (`[Tooltip("...")]` only) · **Unreal:** UnrealHeaderTool, which
@@ -443,7 +443,7 @@ structs and text cross between them, so calls cost a few nanoseconds. An
 exception thrown in an event is caught and logged instead of crashing the editor;
 a bad pointer can still crash it.
 
-For now the test level compiles its C++ into its Rust binaries (`test_level/build.rs`,
-with g++ on Linux and Visual Studio's compiler on Windows), after the header tool
-has read its headers' field comments. Building a game as
-its own DLL is [roadmap/CPP.md](../roadmap/CPP.md) step 3.
+The test level's C++ is built by CMake (`test_level/CMakeLists.txt`) into its own
+library, `test_level/Binaries/Apartment.dll`, after the header tool has read its
+headers' field comments; the engine's editor and game exes load it
+([roadmap/CPP.md](../roadmap/CPP.md) step 3).

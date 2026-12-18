@@ -40,8 +40,8 @@ pub fn test_app_with<M>(fps: f64, plugins: impl Plugins<M>) -> App {
     app.add_plugins((
         MinimalPlugins,
         TransformPlugin,
-        // Files aren't watched in tests, as in a game.
-        AssetPlugin { watch_for_changes_override: Some(false), ..default() },
+        // As a game's: the open project's files, not watched.
+        crate::asset_plugin(),
         StatesPlugin,
         InputPlugin,
     ))
@@ -108,9 +108,10 @@ const FULLSCREEN_STAND_IN: &str = "
 /// An app that loads and checks screen effects' shaders as the engine does
 /// (`EffectShaders`, `check_effect_shader`), without a GPU: with the engine's
 /// `nos::screen_effect` and Bevy's full-screen vertex shader module to import.
-/// Files come from the running crate's `assets/` and aren't watched.
+/// Files come from the game's `assets/` ([`asset_root`](crate::asset_root)) and
+/// aren't watched.
 pub fn screen_effect_app() -> App {
-    screen_effect_app_with(AssetPlugin { watch_for_changes_override: Some(false), ..default() })
+    screen_effect_app_with(crate::asset_plugin())
 }
 
 /// [`screen_effect_app`] with files from where `assets` says, watched if it

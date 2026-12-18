@@ -14,7 +14,9 @@
 //! let output = nos_build_tool::build_game(&build)?;
 //! ```
 //!
-//! The editor builds in the background instead ([`job::BuildJob`], with
+//! As a program, `nos_build_tool <the game's folder>` builds a game from the
+//! command line or a script ([`run`]), with no Rust in the game's folder. The
+//! editor builds in the background instead ([`job::BuildJob`], with
 //! [`GameBuild::steps`]) and lists the errors and warnings ([`messages`]); its
 //! Tools > New C++ Class makes a class's files ([`new_class`]).
 
@@ -35,6 +37,17 @@ use std::{
 /// The environment variable that names the CMake to use, before the PATH's and
 /// Visual Studio's.
 pub const CMAKE_VARIABLE: &str = "CMAKE";
+
+/// CMake's build folder, in a game's folder beside its CMakeLists.txt, shared by
+/// the editor, this program and the command line; another on Linux, as a
+/// folder CMake set up on Windows (the same disk, seen from WSL) can't be used
+/// there. Unreal: `Intermediate/Build/Win64`, `Intermediate/Build/Linux`.
+pub const BUILD_FOLDER: &str = if cfg!(windows) { "build" } else { "build-linux" };
+/// The configuration built: optimised, with what a debugger needs (Unreal's
+/// Development).
+pub const BUILD_CONFIG: &str = "RelWithDebInfo";
+/// `NosGame.cmake`'s setting for the engine's header tool to run.
+const HEADER_TOOL_SETTING: &str = "NOS_HEADER_TOOL";
 
 /// Where Visual Studio keeps its CMake, in its installation folder.
 const VISUAL_STUDIO_CMAKE: &str = r"Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe";
@@ -105,6 +118,22 @@ pub struct GameBuild {
 impl GameBuild {
     pub fn new(source: impl Into<PathBuf>, build_dir: impl Into<PathBuf>, config: impl Into<String>) -> Self {
         Self { source: source.into(), build_dir: build_dir.into(), config: config.into(), settings: Vec::new() }
+    }
+
+    /// The build of the game in `project` as the editor and this program make
+    /// it, both the same, so neither builds again what the other built: in its
+    /// [`BUILD_FOLDER`], [`BUILD_CONFIG`], with the header tool of the engine
+    /// this program is part of (beside its exe), else the one `NosGame.cmake`
+    /// finds (said each time: CMake keeps the last setting).
+    pub fn of_project(project: &Path) -> Self {
+        let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_path_buf()));
+        Self::of_project_with(project, beside.as_deref())
+    }
+
+    fn of_project_with(project: &Path, engine: Option<&Path>) -> Self {
+        let tool = engine.map(|dir| dir.join(format!("nos_header_tool{}", std::env::consts::EXE_SUFFIX)));
+        let tool = tool.filter(|file| file.is_file()).map(|file| cmake_path(&file)).unwrap_or_default();
+        Self::new(project, project.join(BUILD_FOLDER), BUILD_CONFIG).set(HEADER_TOOL_SETTING, tool)
     }
 
     /// A setting for CMake (`-DNAME=value`), as the game's `CMakeLists.txt` or
@@ -204,9 +233,77 @@ pub fn build_game_with(cmake: &Path, build: &GameBuild) -> Result<String, BuildE
     Ok(said)
 }
 
+/// The program: builds the C++ of the game whose folder is its one argument
+/// ([`GameBuild::of_project`]), each line given to `say` as it's said. A game
+/// without C++ (no `CMakeLists.txt`) is fine, with nothing to build. Why it
+/// couldn't, in words. Unreal: `Build.bat`, UnrealBuildTool's command line.
+pub fn run(args: &[String], mut say: impl FnMut(&str)) -> Result<(), String> {
+    let [project] = args else {
+        return Err("give it the game's folder: nos_build_tool my_game".to_string());
+    };
+    let project = std::path::absolute(project).map_err(|e| format!("\"{project}\" isn't a folder: {e}"))?;
+    if !project.is_dir() {
+        return Err(format!("there's no folder {}", project.display()));
+    }
+    if !project.join("CMakeLists.txt").is_file() {
+        say(&format!("{} has no CMakeLists.txt: no C++ to build", project.display()));
+        return Ok(());
+    }
+    let cmake = find_cmake().ok_or_else(no_cmake)?;
+    run_steps(GameBuild::of_project(&project).steps(&cmake), say)
+}
+
+fn run_steps(steps: Vec<BuildStep>, mut say: impl FnMut(&str)) -> Result<(), String> {
+    let mut job = BuildJob::start(steps);
+    loop {
+        for event in job.wait(std::time::Duration::from_millis(100)) {
+            match event {
+                BuildEvent::Step(_) => {}
+                BuildEvent::Line(line) => say(&line),
+                BuildEvent::Finished(BuildEnd::Succeeded) => return Ok(()),
+                BuildEvent::Finished(BuildEnd::Failed(why)) => return Err(why),
+                BuildEvent::Finished(BuildEnd::Cancelled) => return Err("the build was cancelled".to_string()),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_projects_build_is_the_same_everywhere_with_its_engines_header_tool() {
+        let dir = std::env::temp_dir().join(format!("nos_build_tool_project_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let game = Path::new("game");
+        let none = GameBuild::of_project_with(game, Some(&dir));
+        assert_eq!((none.build_dir.clone(), none.config.as_str()), (game.join(BUILD_FOLDER), "RelWithDebInfo"));
+        assert_eq!(none.settings, [("NOS_HEADER_TOOL".to_string(), String::new())], "not the one kept from before");
+        let tool = dir.join(format!("nos_header_tool{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&tool, "").unwrap();
+        let with = GameBuild::of_project_with(game, Some(&dir));
+        assert_eq!(with.settings, [("NOS_HEADER_TOOL".to_string(), cmake_path(&tool))]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_program_says_what_it_cant_build() {
+        let dir = std::env::temp_dir().join(format!("nos_build_tool_run_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut said = Vec::new();
+        let mut run_on = |args: &[&Path]| {
+            let args: Vec<String> = args.iter().map(|a| a.display().to_string()).collect();
+            run(&args, |line| said.push(line.to_string()))
+        };
+        assert!(run_on(&[]).unwrap_err().contains("the game's folder"));
+        assert!(run_on(&[&dir.join("nowhere")]).unwrap_err().starts_with("there's no folder"));
+        assert_eq!(run_on(&[&dir]), Ok(()), "a game without C++");
+        assert!(said[0].ends_with("no C++ to build"), "{said:?}");
+        let gone = BuildStep { name: "build".into(), program: dir.join("gone.exe"), args: Vec::new() };
+        assert!(run_steps(vec![gone], |_| {}).is_err(), "a step that can't run");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn cmake_is_given_the_folders_the_configuration_and_the_settings() {

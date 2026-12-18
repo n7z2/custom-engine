@@ -14,16 +14,16 @@ use bevy::prelude::*;
 use nos_engine::{
     actor::{
         cpp::{
-            cpp_game_file, load_cpp_game_library, reload_cpp_game, CppAppExt, CppBuild, CppGameFailure,
-            CppGameLibraries, CppHotReload, CppHotReloadReport, CppReloadOutcome,
+            cpp_game_file, load_cpp_game_library, project_cpp_files, reload_cpp_game, CppAppExt, CppBuild,
+            CppGameFailure, CppGameLibraries, CppHotReload, CppHotReloadReport, CppReloadOutcome,
         },
         ActorData, ActorRegistry,
     },
     level::{spawn_object, LevelObjectData, ObjectKind, Tags},
-    testing::{run, stop, test_app, test_app_with},
+    testing::{run, stop, test_app},
     EngineMode,
 };
-use test_level::GamePlugin;
+use apartment_tests::{open_the_apartment, test_app_with, GamePlugin};
 
 extern "C" {
     /// The test-only C++ classes in tests/cpp/Thrower.cpp.
@@ -36,6 +36,8 @@ fn probe(name: &str) -> PathBuf {
 
 #[test]
 fn the_apartment_is_a_library_of_its_own() {
+    let project = open_the_apartment();
+    assert_eq!(project_cpp_files(&project), [cpp_game_file("Apartment")], "what its CMakeLists.txt names");
     let game = load_cpp_game_library(&cpp_game_file("Apartment")).unwrap();
     assert!(game.file.ends_with("Binaries/Apartment.dll"), "{}", game.file.display());
     let expected = [
@@ -47,7 +49,7 @@ fn the_apartment_is_a_library_of_its_own() {
     // Debug): the tests have debug checks, so no note either way.
     assert_eq!(game.note, None);
 
-    // The editor and the game load it with the game's plugin: its classes are
+    // The editor and the game load it with the project: its classes are
     // there, with their tooltips from the headers' comments, and nothing's wrong.
     let app = test_app_with(60.0, GamePlugin);
     let libraries = &app.world().resource::<CppGameLibraries>().0;

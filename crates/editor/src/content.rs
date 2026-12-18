@@ -773,7 +773,7 @@ fn menu(ui: &mut egui::Ui, content: &mut Content, path: &str, kind: Option<Conte
         }
         heading(ui, "ON DISK");
         let folder = content.classes.entries.iter().find_map(|e| e.files.header.as_ref()?.parent().map(Path::to_path_buf));
-        let folder = folder.unwrap_or_else(crate::build_cpp::project_dir);
+        let folder = folder.unwrap_or_else(nos_engine::project::project_dir);
         if entry(ui, icons::FOLDER_OPEN, "Show in Folder", "", true) {
             action = Some(Action::ShowOnDisk(folder));
         }

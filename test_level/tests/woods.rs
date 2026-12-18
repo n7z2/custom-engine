@@ -2,6 +2,7 @@
 //! read from the level and the models' files, without a window.
 
 use bevy::prelude::*;
+use apartment_tests::{asset_root, level_path};
 use nos_engine::{
     copies::LEAST_COPIES,
     prelude::*,

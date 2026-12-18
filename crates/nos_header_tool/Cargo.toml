@@ -1,6 +1,6 @@
 [package]
 name = "nos_header_tool"
-description = "Build-time tool for C++ games: reads the /// comments above the fields in a game's class headers and writes them into a header the game compiles, so Details shows them as tooltips (as Unreal's header tool does). No dependencies; run by the engine's cmake/NosGame.cmake as a program, or called from a game's build.rs."
+description = "Build-time tool for C++ games: reads the /// comments above the fields in a game's class headers and writes them into a header the game compiles, so Details shows them as tooltips (as Unreal's header tool does). No dependencies; run by the engine's cmake/NosGame.cmake as a program, or called from a build.rs."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

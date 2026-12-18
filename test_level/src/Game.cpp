@@ -14,7 +14,7 @@
 #include "ScreenOptions.h"
 #include "Stalker.h"
 // The /// comments above their fields, read by the engine's header tool when
-// building (build.rs): the fields' tooltips in Details.
+// building: the fields' tooltips in Details.
 #include "nos_field_comments.h"
 
 NOS_GAME_CLASSES(

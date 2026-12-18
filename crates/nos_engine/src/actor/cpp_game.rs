@@ -35,7 +35,8 @@ use std::{
 
 use bevy::prelude::*;
 
-use super::cpp::{CppGameEntry, NOS_API_VERSION};
+use super::cpp::{CppAppExt, CppGameEntry, NOS_API_VERSION};
+use crate::project::project_dir;
 
 /// `nos_game_build`'s answer for a release build (`engine.h`).
 pub const NOS_GAME_BUILD_RELEASE: u32 = 0;
@@ -189,9 +190,51 @@ fn file_of(loaded: &Result<CppGameLibrary, CppGameError>) -> &Path {
 /// Linux), as `nos_add_game(Name ...)` in its `CMakeLists.txt` makes it. Unreal:
 /// `FModuleManager::GetModuleFilename`.
 pub fn cpp_game_file(name: &str) -> PathBuf {
-    let project = crate::asset_root().parent().map(Path::to_path_buf).unwrap_or_default();
+    library_in(&project_dir(), name)
+}
+
+fn library_in(project: &Path, name: &str) -> PathBuf {
     let file = format!("{}{name}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     project.join(BINARIES_DIR).join(file)
+}
+
+/// The C++ game libraries of the project in `project`: the one its
+/// `CMakeLists.txt` names (`nos_add_game(Name src)`), whether it's built yet or
+/// not; without one (a finished game ships none), every game's library in its
+/// `Binaries/`, the other DLLs there (FMOD, Steam) left out. None if it has no
+/// C++. Unreal: the modules a `.uproject` lists.
+pub fn project_cpp_files(project: &Path) -> Vec<PathBuf> {
+    if let Ok(sources) = nos_build_tool::GameSources::find(project) {
+        return vec![library_in(project, &sources.name)];
+    }
+    let Ok(entries) = std::fs::read_dir(project.join(BINARIES_DIR)) else { return Vec::new() };
+    let is_library = |file: &PathBuf| {
+        file.extension().is_some_and(|e| e.eq_ignore_ascii_case(std::env::consts::DLL_EXTENSION)) && exports_classes(file)
+    };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).filter(is_library).collect();
+    files.sort();
+    files
+}
+
+/// Whether the library `file` names `nos_game_classes`, what every game's
+/// exports: read from the file, as loading it would run it.
+fn exports_classes(file: &Path) -> bool {
+    let export = b"nos_game_classes\0";
+    std::fs::read(file).is_ok_and(|bytes| bytes.windows(export.len()).any(|at| at == export))
+}
+
+/// Loads the running project's C++ ([`project_cpp_files`], of [`project_dir`]),
+/// for an exe that opens any project: the engine's own editor and game. A
+/// project without C++ adds nothing. Unreal: the engine loading a project's
+/// modules as it starts.
+pub struct ProjectCppPlugin;
+
+impl Plugin for ProjectCppPlugin {
+    fn build(&self, app: &mut App) {
+        for file in project_cpp_files(&project_dir()) {
+            app.load_cpp_game(file);
+        }
+    }
 }
 
 /// A file's time of change and length: it changed if these did.
@@ -549,6 +592,26 @@ mod tests {
 
     fn failure(exports: &Exports) -> CppGameFailure {
         check(exports, true).err().map(|(failure, _)| failure).expect("refused")
+    }
+
+    #[test]
+    fn a_projects_libraries_are_the_one_cmake_names_or_the_games_in_binaries() {
+        let dir = std::env::temp_dir().join(format!("nos_project_cpp_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(BINARIES_DIR)).unwrap();
+        assert!(project_cpp_files(&dir).is_empty(), "no C++");
+        assert!(project_cpp_files(&dir.join("nowhere")).is_empty());
+        // A finished game: its library, not the DLL it ships beside it.
+        let (lamp, fmod) = (library_in(&dir, "Lamp"), library_in(&dir, "fmod"));
+        std::fs::write(&lamp, b"MZ..\0nos_game_api_version\0nos_game_classes\0..").unwrap();
+        std::fs::write(&fmod, b"MZ..\0FMOD_System_Create\0..").unwrap();
+        std::fs::write(dir.join(BINARIES_DIR).join("Lamp.pdb"), b"nos_game_classes\0").unwrap();
+        assert_eq!(project_cpp_files(&dir), [lamp]);
+        // With its CMakeLists.txt: what that builds, built or not, and nothing
+        // left in Binaries/ from an older name.
+        std::fs::write(dir.join("CMakeLists.txt"), "# a game\nnos_add_game(Hall src)\n").unwrap();
+        assert_eq!(project_cpp_files(&dir), [library_in(&dir, "Hall")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

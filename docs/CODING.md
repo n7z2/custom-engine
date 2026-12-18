@@ -2,9 +2,9 @@
 
 A game's code lives in its own folder next to the engine, like an Unreal project:
 the test level's is **`test_level/`** (`src/` for code, `assets/` for files). Its
-`apartment-editor` binary runs the editor with the game's classes
-(`editor::run(test_level::GamePlugin)`), and `apartment` runs the game on its own,
-so a class you write shows up in the editor after a rebuild.
+classes are built into a library in `Binaries/`, and the engine's own `editor` and
+`nos_game` exes open the folder with `--project test_level` (`run.cmd` does it all),
+so a class you write shows up in the editor once it's built (Build C++).
 
 ## Coming from Unreal
 
@@ -17,7 +17,7 @@ so a class you write shows up in the editor after a rebuild.
 | `UActorComponent` | a Bevy `Component` |
 | `class AStalker : public ACharacter` | `class Stalker : public nos::Character` (Rust: `#[require(Character)]`) |
 | `UPROPERTY(EditAnywhere)` | `f.add("name", &T::member)` in `fields` (Rust: any field of the struct, with `#[derive(ClassFields)]`) |
-| UnrealHeaderTool reading the comment above a `UPROPERTY` as its tooltip | the engine's header tool (`nos_header_tool`, run by the game's `build.rs`) reading the `///` comment above a C++ field; `#[derive(ClassFields)]` in Rust |
+| UnrealHeaderTool reading the comment above a `UPROPERTY` as its tooltip | the engine's header tool (`nos_header_tool`, run by the game's CMake build) reading the `///` comment above a C++ field; `#[derive(ClassFields)]` in Rust |
 | `BeginPlay`, `Tick(DeltaSeconds)`, `EndPlay` | `on_begin()`, `on_tick(dt)`, `on_end()` |
 | `GetActorLocation()`, `ActorHasTag()`, `GetWorld()->...` | the class's members, grouped by system: `transform.location()`, `tags.has(e, "Door")`, `world.find("Door")` (Rust: `ctx.transform().location()`) |
 | Interact interface, "press E" widget | the game's own: a class (on an object of its own next to the Player) using `camera.view_point()`, `physics.cast_ray`, tags and `events.send(e, "use")`, and a screen widget (the Apartment's `Hands`) |

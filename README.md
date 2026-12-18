@@ -106,9 +106,13 @@ crates/nos_engine/         runtime (use this from your game)
   src/demo.rs              test level
 crates/nos_derive/         #[derive(ClassFields)] for Rust classes: field kinds, /// comments as tooltips
 crates/nos_header_tool/    build-time tool: a C++ game's /// field comments as tooltips (as Unreal's header tool)
-crates/editor/             the editor, a library a game runs with its classes (and on its own, with none)
+crates/nos_build_tool/     builds a game's C++ with CMake, for the editor and scripts
+crates/editor/             the editor: opens any game with `--project`, or none
+crates/nos_game/           the game exe: runs any game on its own, without the editor
 test_level/                the Apartment, made like a game using the engine (rule 9); the engine never names it
-  src/                     its classes (Door, Stalker…), the standalone game and its editor
+  project.ron              its settings; `--project test_level` opens it
+  src/                     its classes (Door, Stalker…), in C++
+  tests/                   its automatic tests (the only Rust there)
   assets/                  Meshes/ and Textures/ per room, Lights/ Sounds/ Characters/ Events/, levels/ videos/ sequences/
   tools/                   Blender scripts that make its furniture and textures
 tools/blender/             general Blender helper scripts
@@ -164,10 +168,14 @@ build goes to `~/.cargo-target`, apart from the Windows one.
 ### 2. Run
 
 ```bash
-cargo run -p test_level --bin apartment-editor  # the editor, with the Apartment
-cargo run -p test_level --bin apartment         # the game, no editor
-cargo run -p editor                             # the editor with no game
+cargo build                                        # the engine and its tools
+cargo run --bin nos_build_tool -- test_level       # the Apartment's C++ (run.cmd does these two itself)
+cargo run --bin editor -- --project test_level     # the editor, with the Apartment
+cargo run --bin nos_game -- --project test_level   # the game, no editor
+cargo run --bin editor                             # the editor with no game
 ```
+
+`--project` takes any game's folder: its `project.ron`, `assets/`, C++ and `Binaries/`.
 
 The first build takes a few minutes (Bevy is big); after that it's quick.
 
@@ -200,7 +208,7 @@ The demo level (File → New Demo) has a TV showing a test pattern. For real vid
 
 ```bash
 sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libavdevice-dev clang
-cargo run -p test_level --bin apartment-editor --features editor/video-ffmpeg
+cargo run --bin editor --features editor/video-ffmpeg -- --project test_level
 ```
 
 Drop an `.mp4`/`.webm` in `test_level/assets/videos/`, then drag it from the Content Browser into the level.
@@ -209,7 +217,7 @@ Drop an `.mp4`/`.webm` in `test_level/assets/videos/`, then drag it from the Con
 
 ```bash
 python3 test_level/tools/make_texture_test.py path/to/blender   # once, about 40 MB
-cargo run -p test_level --bin apartment -- --level test_level/assets/levels/TextureTest.level.ron
+cargo run --bin nos_game -- --project test_level --level test_level/assets/levels/TextureTest.level.ron
 ```
 
 The same room with textures of 5, 10 and 22 pixels per cm. **1 / 2 / 3** switch

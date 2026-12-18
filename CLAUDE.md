@@ -37,8 +37,8 @@ editor (`crates/editor`). See README.md for features and layout.
   as its own task.
 - Engine features go in `nos_engine` as a plugin per module; editor-only UI
   goes in `crates/editor`.
-- A game's assets live in `assets/` next to its `Cargo.toml` (`ASSET_DIR` =
-  `assets`, relative to the crate being run): the Apartment's in `test_level/assets/`.
+- A game's assets live in `assets/` next to its `project.ron` (`ASSET_DIR` =
+  `assets`, in the folder `--project` opens): the Apartment's in `test_level/assets/`.
 - Engine and editor are checked with `cargo build`/`test` at the root, always with
   the Windows `cargo.exe` (as in `run.cmd`; starting it from the WSL2 shell is fine),
   never WSL2's Linux `cargo` (rule 12).

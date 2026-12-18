@@ -17,7 +17,7 @@ Writes `assets/cutout_test/` (the fence, make_cutout_test.py's) and
 `assets/levels/FogTest.level.ron`, not kept in git. The level is lit per pixel
 whatever the project says. Open it in the editor, or:
 
-    cargo run -p test_level --bin apartment-editor --
+    cargo run --bin editor -- --project test_level
         --level test_level/assets/levels/FogTest.level.ron --camera 0,1.7,3.6,0,-4 --screenshot screenshots/fog.png
 """
 import argparse

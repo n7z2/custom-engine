@@ -18,10 +18,13 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use nos_build_tool::{ClassFiles, GameSources, ParentClass};
-use nos_engine::actor::{cpp::CppGameLibraries, ActorRegistry};
+use nos_engine::{
+    actor::{cpp::CppGameLibraries, ActorRegistry},
+    project::project_dir,
+};
 
 use crate::{
-    build_cpp::{open_files_in_code_editor, project_dir},
+    build_cpp::open_files_in_code_editor,
     theme::{self, icons},
     toast::ToastKind,
     ui::EditorState,

@@ -1562,6 +1562,9 @@ a game needs them:
       or RelWithDebInfo, and Live Coding's options), and Messages' extras:
       search, filter by errors / warnings, Clear, Copy, a click on a linker
       error finding its function (left out of roadmap item 31 part 3)
+- [ ] File > Open Project, New Project and the recent ones (Unreal's project
+      browser); for now `--project folder` as the editor starts (left out of
+      roadmap item 31 part 5)
 - [ ] New C++ Class: a game's own class as the parent (needs a class's fields
       to take its parent's: `nos::Fields` adding a parent's list), the classes
       Unreal lists under All Classes, a subfolder or public / private choice, and

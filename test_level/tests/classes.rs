@@ -1,19 +1,19 @@
 //! Plays small levels without a window to check the game's classes.
 
 use bevy::{input::ButtonState, prelude::*};
-use test_level::GamePlugin;
+use apartment_tests::{asset_root, level_path, project_file, test_app_with, GamePlugin};
 use nos_engine::{
     level::{collect_level, replace_level},
     prelude::*,
     project::ProjectSettings,
-    testing::{check_sounds, floor, key, player_camera, run, solid, stop, test_app_with},
+    testing::{check_sounds, floor, key, player_camera, run, solid, stop},
 };
 
 /// A test app with the Apartment's classes and its project settings (its keys:
 /// Project Settings > Input in `project.ron`), as the game starts.
 fn game_app<M>(plugins: impl bevy::app::Plugins<M>) -> App {
     let mut app = test_app_with(60.0, plugins);
-    app.insert_resource(ProjectSettings::load(&ProjectSettings::file()));
+    app.insert_resource(ProjectSettings::load(&project_file()));
     app
 }
 
@@ -272,7 +272,7 @@ fn door_doesnt_wait_for_other_moving_parts() {
     // The Apartment's "Door Sweep" filter (Project Settings > Collision):
     // characters and physics objects stop a door, other movable objects don't
     // (another door swinging into it would leave both waiting).
-    let project = ProjectSettings::load(&ProjectSettings::file());
+    let project = ProjectSettings::load(&project_file());
     let sweep = project.collision.trigger_filter("Door Sweep").expect("the Apartment's filter");
     assert_eq!(nos_engine::volume::CollisionKind::ALL.map(|k| sweep.counts(k)), [true, true, false]);
 
@@ -679,9 +679,10 @@ fn the_apartments_shaders_compile_as_screen_effects() {
     use nos_engine::render::screen_effect::check_effect_shader;
     // Checked as the engine checks a shader before drawing it (and again on
     // each save in the editor): one that didn't pass wouldn't be drawn.
+    let shaders = asset_root().join("Shaders");
     let app = nos_engine::testing::screen_effect_app();
     let mut checked = 0;
-    for entry in std::fs::read_dir(asset_root().join("Shaders")).unwrap().flatten() {
+    for entry in std::fs::read_dir(shaders).unwrap().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !name.ends_with(".wgsl") {
             continue;
@@ -1978,14 +1979,14 @@ fn cpp_object_fields_are_shown_and_given_the_objects_they_name() {
 
 #[test]
 fn the_apartment_starts_in_its_project_start_level() {
-    let project = ProjectSettings::load(&ProjectSettings::file());
+    let project = ProjectSettings::load(&project_file());
     assert_eq!(project.name(), "Apartment", "Project Settings > Description");
     let start = nos_engine::level::level_to_start(&project, &["apartment".to_owned()]).expect("a start level");
     assert_eq!(start, level_path("Apartment"), "Project Settings > Levels");
     assert!(Level::load(&start).is_ok(), "{} opens", start.display());
     assert_eq!(project.editor_start_level(), Some(start), "the editor opens the same one first");
     // As the editor's Project Settings window saves it: the file is unchanged.
-    let text = std::fs::read_to_string(ProjectSettings::file()).unwrap();
+    let text = std::fs::read_to_string(project_file()).unwrap();
     assert_eq!(text.replace("\r\n", "\n"), project.to_ron());
 }
 
@@ -2224,7 +2225,7 @@ fn the_prompt_and_e_follow_the_key_bound_to_use() {
 #[test]
 fn the_apartments_keys_come_from_its_project() {
     use nos_engine::input_actions::{InputActions, InputKey};
-    let project = ProjectSettings::load(&ProjectSettings::file());
+    let project = ProjectSettings::load(&project_file());
     let contexts: Vec<_> = project.input.contexts.iter().map(|c| (c.name.as_str(), c.on_at_start)).collect();
     assert_eq!(
         contexts,
@@ -2324,7 +2325,7 @@ fn every_prefab_can_be_placed() {
 #[test]
 fn every_apartment_sound_plays_in_one_of_its_groups() {
     // Project Settings > Sound: the Apartment's groups, Effects the default.
-    let project = ProjectSettings::load(&ProjectSettings::file()).sound;
+    let project = ProjectSettings::load(&project_file()).sound;
     assert_eq!(project.group_names(), ["Effects", "Ambience", "Music", "Voice", "Interface"]);
     assert_eq!(project.find_group("").map(|g| g.name.as_str()), Some("Effects"), "a sound in none plays in Effects");
     let ambience = project.group("Ambience");
@@ -2955,7 +2956,7 @@ fn cpp_field_info_reaches_details_as_cpp_says_it() {
     let options = &registry.0["ScreenOptions"];
     assert!(options.info("start_rebinding").edit_condition_hides);
     // Their tooltips are the /// comments above the fields in their headers,
-    // read by the engine's header tool when building (build.rs).
+    // read by the engine's header tool when building.
     assert_eq!(registry.0["Door"].info("angle").tooltip, "Degrees it opens.");
     assert_eq!(registry.0["Notice"].info("lines").tooltip, "A row each; an empty one for a gap.");
     // Names as Unreal shows them, or as the class says.

@@ -29,7 +29,10 @@ use std::{
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use nos_build_tool::{BuildEnd, BuildEvent, BuildJob, BuildMessage, GameBuild, MessageParser, Severity};
-use nos_engine::actor::cpp::{CppGameLibraries, CppHotReload};
+use nos_engine::{
+    actor::cpp::{CppGameLibraries, CppHotReload},
+    project::project_dir,
+};
 
 use crate::{
     layout::EditorTab,
@@ -37,20 +40,6 @@ use crate::{
     toast::{ToastId, ToastKind, Toasts},
     ui::EditorState,
 };
-
-/// CMake's build folder, in the game's folder beside its CMakeLists.txt (the
-/// one its comment names for the command line, so the two share it).
-pub const BUILD_FOLDER: &str = "build";
-/// The configuration built: optimised, with what a debugger needs (as a
-/// launcher's `build.rs` builds it with `nos_build_tool`; Unreal's Development).
-pub const BUILD_CONFIG: &str = "RelWithDebInfo";
-
-/// The running game's folder: where its CMakeLists.txt, `assets/` and
-/// `Binaries/` are.
-pub fn project_dir() -> PathBuf {
-    let assets = nos_engine::asset_root();
-    assets.parent().map(Path::to_path_buf).unwrap_or(assets)
-}
 
 /// Whether the game has C++ to build: a CMakeLists.txt in its folder.
 pub fn has_cpp(project: &Path) -> bool {
@@ -136,7 +125,7 @@ impl CppBuilds {
             toasts.info("Already building the game's C++");
             return false;
         }
-        info!("Building the game's C++ in {} ({BUILD_CONFIG})", project.display());
+        info!("Building the game's C++ in {} ({})", project.display(), nos_build_tool::BUILD_CONFIG);
         self.messages.clear();
         self.output.clear();
         let toast = toasts.pending("Building the game's C++");
@@ -301,7 +290,7 @@ pub fn start_build(world: &mut World) {
         state.open_tab = Some(EditorTab::Messages);
         return;
     };
-    let build = GameBuild::new(&project, project.join(BUILD_FOLDER), BUILD_CONFIG);
+    let build = GameBuild::of_project(&project);
     let libraries = library_files(world);
     // Held while it builds: a library half-linked is never looked at.
     let watched = world.get_resource_mut::<CppHotReload>().is_some_and(|mut hot| std::mem::replace(&mut hot.watch, false));

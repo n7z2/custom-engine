@@ -1,0 +1,14 @@
+[package]
+name = "nos_game"
+description = "The engine's own game exe: runs any project's game on its own, without the editor (Unreal's Game.uproject -game, and the UnrealGame a packaged game is made from)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+video-ffmpeg = ["nos_engine/video-ffmpeg"]
+
+[dependencies]
+bevy = { workspace = true }
+nos_engine = { workspace = true }

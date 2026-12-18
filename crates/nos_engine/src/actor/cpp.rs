@@ -22,8 +22,8 @@ use bevy::{ecs::entity_disabling::Disabled, prelude::*};
 use ron::{value::Number, Value};
 
 pub use super::cpp_game::{
-    cpp_game_file, load_cpp_game_library, CppBuild, CppGameError, CppGameFailure, CppGameLibraries, CppGameLibrary, BINARIES_DIR,
-    CPP_GAME_SETTLE, NOS_GAME_BUILD_DEBUG, NOS_GAME_BUILD_RELEASE,
+    cpp_game_file, load_cpp_game_library, project_cpp_files, CppBuild, CppGameError, CppGameFailure, CppGameLibraries,
+    CppGameLibrary, ProjectCppPlugin, BINARIES_DIR, CPP_GAME_SETTLE, NOS_GAME_BUILD_DEBUG, NOS_GAME_BUILD_RELEASE,
 };
 pub use super::hot_reload::{reload_cpp_game, CppHotReload, CppHotReloadReport, CppReloadOutcome};
 use super::{

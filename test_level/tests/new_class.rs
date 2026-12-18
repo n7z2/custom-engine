@@ -24,7 +24,7 @@ fn new_game(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let lists = format!(
         "cmake_minimum_required(VERSION 3.20)\nproject({name} CXX)\nset(NOS_ENGINE_DIR \"{}\" CACHE PATH \"The engine's folder\")\n\
          include(\"${{NOS_ENGINE_DIR}}/crates/nos_engine/cmake/NosGame.cmake\")\nnos_add_game({name} src)\n",
@@ -35,7 +35,7 @@ fn new_game(name: &str) -> PathBuf {
 }
 
 /// Builds the game as the editor's Build C++ does (RelWithDebInfo), its field
-/// comments made first as a game's build.rs makes them; what it said.
+/// comments made first with the header tool's library; what it said.
 fn build(dir: &Path) -> String {
     let comments = dir.join("comments");
     std::fs::create_dir_all(&comments).unwrap();

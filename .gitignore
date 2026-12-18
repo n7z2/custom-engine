@@ -35,5 +35,6 @@ __pycache__/
 # (the command line's, Visual Studio's Open Folder) and Visual Studio's own
 Binaries/
 /test_level/build/
+/test_level/build-linux/
 /test_level/out/
 .vs/

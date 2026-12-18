@@ -30,8 +30,8 @@ Sound groups' volumes from game code are new in both languages:
 - [ ] Each new Rust function after this gets its C++ version at once (rule 11)
 - [ ] Manual pages show a C++ line under every Rust one
 ## 3. The game as a DLL
-- [ ] The game builds as its own `.dll` / `.so` with CMake or Visual Studio; no Rust in its folder
-      (built by CMake: item 31 part 1; no Rust: part 5)
+- [x] The game builds as its own `.dll` / `.so` with CMake or Visual Studio; no Rust in its folder
+      (built by CMake: item 31 part 1; no Rust but its tests: part 5)
 - [x] The editor and the game's `.exe` load it; the API version is checked (item 31 part 1)
 - [x] Hot reload: rebuild while the editor runs, classes update (Unreal Live Coding; item 31 part 2)
 ## 4. Comfort
@@ -229,11 +229,28 @@ folder; it needs the user's word first (below), so it doesn't hold up the others
   wouldn't carry over: EDITOR.md "Later"). Part 3's review fixed (the job ends its
   programs when closed, the code editor looked for off the UI's thread, `has_cpp`
   cached). Tested end to end: `test_level/tests/new_class.rs`
-- [ ] Part 5, the engine's own editor and game exes open a project (`--project
+- [x] Part 5, the engine's own editor and game exes open a project (`--project
   folder`, its `project.ron`, `assets/` and `Binaries/`), so a game's folder has no
-  Rust: the Apartment's `Cargo.toml`, `build.rs`, `lib.rs` and launchers go, its Rust
-  tests (the engine's test functions are Rust) stay as a test package of their own.
-  Needs the user's word: `run.cmd`, scripts and the agents' instructions name `-p
-  test_level --bin apartment-editor`
+  Rust (the user's word: yes, with `run.cmd` and the scripts). Decided:
+  - **`editor --project my_game`**, the folder or its `project.ron` (Unreal:
+    `UnrealEditor.exe Game.uproject`), opened before the app is made
+    (`project::open_project`): settings, assets, C++ and `.editor/` are that
+    folder's, whatever folder it's started from. Without it, no game, as before
+  - **`nos_game --project my_game`** (a crate of its own, so a game has nothing of
+    the editor's) runs the game without the editor (Unreal: `-game`). Without
+    `--project` it opens the project it's beside: a finished game is this exe,
+    renamed, with its `project.ron`, `assets/` and `Binaries/`
+  - A folder that isn't there, has no `project.ron`, or one that can't be read (with
+    the place in it) is said, and nothing opens: opened anyway, the defaults would be
+    saved over it
+  - **Which library:** the one the project's `CMakeLists.txt` names (asked about if it
+    isn't built); without one, every library in `Binaries/` that exports
+    `nos_game_classes`, so FMOD's or Steam's beside it isn't taken for one
+  - **The C++ is built by the engine's tool,** `nos_build_tool my_game` (Unreal:
+    `Build.bat`), the same build in the same folder as Build C++
+    (`GameBuild::of_project`), with the header tool beside its own exe. `run.cmd` and
+    `run.sh` run it before the editor or the game (1.5 s when nothing changed)
+  - The Apartment's tests are the package `apartment_tests` in `test_level/tests/`,
+    the only Rust left there; its `build.rs` builds the Apartment's C++ for the tests
 - Later (section 4): field tooltips are done (the header tool); the debugging guide
   and data shared between classes stay in section 4

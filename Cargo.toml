@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-# The engine and editor, then the game projects. Deleting test_level/ means
-# deleting its name here too; nothing else names it (rule 9).
-members = ["crates/*", "test_level"]
+# The engine, the editor and the game exe, then the test level's tests. Deleting
+# test_level/ means deleting its name here too; nothing else names it (rule 9).
+members = ["crates/*", "test_level/tests"]
 
 [workspace.package]
 version = "0.1.0"

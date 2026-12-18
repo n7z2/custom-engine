@@ -9,7 +9,9 @@
 #     include("${NOS_ENGINE_DIR}/crates/nos_engine/cmake/NosGame.cmake")
 #     nos_add_game(MyGame src)
 #
-# Then open the folder in Visual Studio (File > Open > Folder) or VS Code, or:
+# Then build it from the editor (Build > C++ > Build C++), open the folder in Visual
+# Studio (File > Open > Folder) or VS Code, run the engine's build tool on it
+# (`cargo run --bin nos_build_tool -- my_game`), or:
 #
 #     cmake -S . -B build
 #     cmake --build build --config RelWithDebInfo
@@ -29,11 +31,11 @@ set(NOS_ENGINE_INCLUDE "${NOS_ENGINE_ROOT}/crates/nos_engine/include")
 # Binaries/<Name>.dll. The file with NOS_GAME_CLASSES includes nos_field_comments.h,
 # made from the folder's headers.
 #
-# Settings: NOS_HEADER_TOOL, the header tool to run (otherwise the newer of the
-# engine's target/release and target/debug ones, looked for again at every
-# configure, so a stale one isn't kept); NOS_FIELD_COMMENTS_DIR, a folder where
-# nos_field_comments.h is written already (a build from a game's build.rs does
-# that), so the header tool isn't run.
+# Settings: NOS_HEADER_TOOL, the header tool to run (the editor and the engine's
+# build tool give theirs; otherwise, or if it's gone, the newer of the engine's
+# target/release and target/debug ones, looked for again at every configure, so a
+# stale one isn't kept); NOS_FIELD_COMMENTS_DIR, a folder where
+# nos_field_comments.h is written already, so the header tool isn't run.
 function(nos_add_game name folder)
     get_filename_component(folder "${folder}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     file(GLOB sources CONFIGURE_DEPENDS "${folder}/*.cpp")
@@ -67,7 +69,8 @@ function(nos_add_game name folder)
         target_include_directories(${name} PRIVATE "${NOS_FIELD_COMMENTS_DIR}")
     else()
         set(header_tool "${NOS_HEADER_TOOL}")
-        if(NOT header_tool)
+        if(NOT header_tool OR NOT EXISTS "${header_tool}")
+            set(header_tool "")
             foreach(profile release debug)
                 set(built "${NOS_ENGINE_ROOT}/target/${profile}/nos_header_tool${CMAKE_EXECUTABLE_SUFFIX}")
                 if(EXISTS "${built}" AND (NOT header_tool OR "${built}" IS_NEWER_THAN "${header_tool}"))
