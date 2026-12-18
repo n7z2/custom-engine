@@ -596,3 +596,49 @@ foliage) is left for later.
       (`convert_gltf_materials`, `render/mod.rs`), not `NosMaterial`'s matte
       default of 1; and shapes placed in the level can't be given a roughness
       (always matte per pixel), wanted with "Material settings in the editor"
+
+## 8. Light settings (roadmap item 33)
+Asked by the user: Unreal's point and spot light properties looked through, the
+useful ones taken in our own names (rule 15). Lights already have Brightness
+(Unreal: Intensity), Colour, Reach (Attenuation Radius), Tube length (Source
+Length), Cone, Shadows, Mobility (Cast Static / Dynamic Shadows), Fog glow
+(Volumetric Scattering Intensity), Fades evenly (Use Inverse Squared Falloff off)
+and Flickers.
+- [ ] Warmth in kelvin, with "Colour from warmth" (Use Temperature, Temperature):
+      believable lamps at once (candle about 1900 K, old bulb 2700 K, tube 4000 K,
+      moonlight about 8000 K). Only works out a colour: free, both methods
+- [ ] Bulb size (Source Radius): softer shadow edges and wider shiny spots, per
+      pixel. Soft edges cost GPU time: measured
+- [ ] Bounce (Indirect Lighting Intensity): how much of its light bounces, in the
+      bake and per pixel, so a strong neon doesn't colour the whole room
+- [ ] Fade curve (Light Falloff Exponent): with Fades evenly, how fast it dies off
+      toward its Reach
+- [ ] Shine (Specular Scale): its shiny spots per pixel, for a flat matte look
+- [ ] Shadow offset and Shadow offset on slopes, in an Advanced fold (Shadow Bias,
+      Shadow Slope Bias): against speckled or floating shadows, per light. Bevy has
+      both (`shadow_depth_bias`, `shadow_normal_bias`)
+- [ ] Shadows in fog (Cast Volumetric Shadow): off saves time where nobody sees the
+      light's shaft
+- [ ] Light groups 1 to 3 (Lighting Channels): a light lights only objects in its
+      groups, set on objects too. The most work of these: its cost measured first
+- [ ] Each in game code, Rust and C++, as the other light settings are; and
+      `set_tube_length` / `tube_length`, missing so far
+- [ ] The Apartment: warmths on its lamps; the flashlight in its own group if the
+      player's hands show
+
+Left out on purpose:
+- Intensity Units: lights are set by eye, and per-vertex light isn't physical, so
+  candelas or lumens would mean nothing. Soft Source Radius: Bulb size covers it.
+  Affects World: Visible does it, also while playing. Diffuse Scale: it's Brightness
+- Shadow Resolution Scale, Shadow Filter Sharpen: Shadow Quality sets them for all
+  lights, so the cost stays predictable
+- Contact shadows (all four settings): not in Bevy; later, if a level needs them
+- Cast Translucent Shadows, Affect Translucent Lighting: see-through surfaces cast
+  no shadow on purpose, and are lit like the rest
+- Transmission, Cast Deep Shadow, Deep Shadow Layer Distribution: no skin-like
+  materials or hair strands. Ray tracing, MegaLights, Nanite settings: none of those
+  here, and not the PS2 look
+- View Lighting Channels, Cast Shadows From Cinematic Objects Only: Light groups and
+  the cutscenes item cover them. Inverse Exposure Blend: no automatic exposure.
+  Force Cached Shadows: caching is the engine's own job (item 32). Ray End Bias: for
+  ray tracing; a lamp's own shade is left out with its object's Blocks light
