@@ -638,12 +638,32 @@ pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
             .show_leaf_close_all_buttons(false)
             .show_leaf_collapse_buttons(false)
             .show(&ctx, &mut tabs);
+        plain_pointer_over_tabs(&ctx, &layout.dock);
         let mut shown = tabs.shown;
         if content_drawer(&ctx, world, &mut layout, area) {
             shown.push(EditorTab::Assets);
         }
         after_tabs(world, &shown);
     });
+}
+
+/// A tab shows the plain pointer, as the editor's buttons do and Unreal's tabs:
+/// the move cursor only once it's dragged. egui_dock gives every tab a grabbing
+/// hand, which Windows shows as its move cursor. Only over the tab bars: what's
+/// dragged inside a panel (a list item's handle, a colour) keeps its hand.
+fn plain_pointer_over_tabs<Tab>(ctx: &egui::Context, dock: &DockState<Tab>) {
+    let Some(pointer) = ctx.pointer_hover_pos() else { return };
+    let over_tabs = dock.iter_all_nodes().any(|(_, node)| match node {
+        Node::Leaf { rect, viewport, .. } => rect.contains(pointer) && pointer.y < viewport.top(),
+        _ => false,
+    });
+    if over_tabs {
+        ctx.output_mut(|output| {
+            if output.cursor_icon == egui::CursorIcon::Grab {
+                output.cursor_icon = egui::CursorIcon::Default;
+            }
+        });
+    }
 }
 
 /// The tab's right-click menu: Close Tab as Unreal's, and Undock (egui_dock's
@@ -1049,6 +1069,64 @@ pub fn save_layout(layout: Res<EditorLayout>, mut frames: Local<u32>, mut writte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Draws tabs in a dock as the editor does, with the mouse at `pointer`
+    /// (held down when `pressed`), and gives the cursor it shows. Each panel
+    /// has a colour to drag, as Properties' colour pickers have.
+    fn cursor_over_tabs(ctx: &egui::Context, pointer: egui::Pos2, pressed: bool, dock: &mut DockState<&'static str>) -> egui::CursorIcon {
+        struct Names;
+        impl TabViewer for Names {
+            type Tab = &'static str;
+            fn title(&mut self, tab: &mut &'static str) -> egui::WidgetText {
+                (*tab).into()
+            }
+            fn ui(&mut self, ui: &mut egui::Ui, tab: &mut &'static str) {
+                ui.dnd_drag_source(egui::Id::new(("colour", *tab)), *tab, |ui| {
+                    ui.allocate_exact_size(egui::vec2(80.0, 30.0), egui::Sense::hover());
+                });
+            }
+        }
+        let mut events = vec![egui::Event::PointerMoved(pointer)];
+        if pressed {
+            let button = egui::PointerButton::Primary;
+            events.push(egui::Event::PointerButton { pos: pointer, button, pressed, modifiers: Default::default() });
+        }
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let input = egui::RawInput { events, screen_rect: Some(screen), ..Default::default() };
+        let output = ctx.run(input, |ctx| {
+            DockArea::new(dock).show(ctx, &mut Names);
+            plain_pointer_over_tabs(ctx, dock);
+        });
+        output.platform_output.cursor_icon
+    }
+
+    #[test]
+    fn a_tab_shows_the_plain_pointer_until_it_is_dragged() {
+        let ctx = egui::Context::default();
+        let mut dock = DockState::new(vec!["Properties", "Level Settings"]);
+        let over_tab = egui::pos2(30.0, 10.0);
+        let mut cursor = egui::CursorIcon::Default;
+        for _ in 0..3 {
+            cursor = cursor_over_tabs(&ctx, over_tab, false, &mut dock);
+        }
+        assert_eq!(cursor, egui::CursorIcon::Default, "hovered");
+        cursor_over_tabs(&ctx, over_tab, true, &mut dock);
+        for step in 1..=6 {
+            cursor = cursor_over_tabs(&ctx, over_tab + egui::vec2(0.0, 20.0 * step as f32), false, &mut dock);
+        }
+        assert_eq!(cursor, egui::CursorIcon::Grabbing, "dragged");
+    }
+
+    #[test]
+    fn what_is_dragged_inside_a_panel_keeps_its_hand() {
+        let ctx = egui::Context::default();
+        let mut dock = DockState::new(vec!["Properties", "Level Settings"]);
+        let mut cursor = egui::CursorIcon::Default;
+        for _ in 0..3 {
+            cursor = cursor_over_tabs(&ctx, egui::pos2(20.0, 50.0), false, &mut dock);
+        }
+        assert_eq!(cursor, egui::CursorIcon::Grab);
+    }
 
     #[test]
     fn panels_end_where_the_asset_tray_starts() {

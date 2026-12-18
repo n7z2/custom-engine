@@ -21,6 +21,8 @@ avian3d = { workspace = true }
 # Mixer tracks, filters and reverb, which Bevy's own audio doesn't have.
 kira = { version = "0.12", default-features = false, features = ["cpal", "mp3", "ogg", "vorbis", "flac", "wav", "pcm"] }
 crossbeam-channel = "0.5"
+# Each system's time from Bevy's spans (`frame_timing`); Bevy's own logging uses it.
+tracing = "0.1"
 serde = { workspace = true }
 ron = { workspace = true }
 # Copies listed in a model's file (`models/listed_copies.rs`); Bevy's glTF loader

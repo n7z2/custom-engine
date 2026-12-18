@@ -60,6 +60,8 @@ struct MenuState {
     /// What the row being drawn takes from a paste, by the pasted value's text
     /// (an asset picker: assets of its kind only), for [`row`].
     paste_check: Option<PasteCheck>,
+    /// Where each row seen was last drawn, by name ([`place_of`]).
+    places: std::collections::HashMap<String, egui::Rect>,
 }
 
 /// What a value pasted into a row, as text, is stored as: the value's text as
@@ -99,6 +101,12 @@ pub fn end_frame(ctx: &egui::Context) -> Option<String> {
 /// right-click would (screenshots, `--properties-menu`).
 pub fn open_menu_of(ctx: &egui::Context, name: &str) {
     with(ctx, |s| s.open_named = Some((name.to_owned(), false)));
+}
+
+/// Where the last row called `name` was drawn: its name, then its value, out
+/// to the panel's edge (hidden runs drag a row by its name, `--drag`).
+pub fn place_of(ctx: &egui::Context, name: &str) -> Option<egui::Rect> {
+    with(ctx, |s| s.places.get(name).copied())
 }
 
 /// Opens the menu of the section called `title`, as a right-click on its title
@@ -218,6 +226,9 @@ pub fn row_with_id<T: Serialize + DeserializeOwned + Clone + PartialEq>(
         let check = s.paste_check.take();
         if in_section {
             s.rows.push((name.to_owned(), text.clone()));
+        }
+        if !unseen && !ui.is_sizing_pass() {
+            s.places.insert(name.to_owned(), rect);
         }
         let line = s.pasting.as_mut().filter(|_| editable && in_section).and_then(|lines| {
             let at = lines.iter().position(|(n, _)| n == name)?;

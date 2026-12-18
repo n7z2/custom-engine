@@ -1365,6 +1365,36 @@ are the game's, in its `project.ron` beside `assets/` (read by the engine,
       **Messages** has the build's errors and warnings since roadmap item 31
       part 3; the level's problems would be a second page in it
 
+### Roadmap item 32 in parts (planned 2026-12-18)
+Speed in the editor, measured first. Unreal: `stat unit` (Frame, Game, Draw), its
+hitch log, the CSV profiler (`-csvCaptureFrames`) and Unreal Insights; a setting
+changes without a hitch, and lighting is rebuilt when asked (Build Lighting), not
+by freezing the editor.
+- [x] **Part 1: measuring, a hidden run that times, the tabs' cursor.**
+      `nos_engine::frame_timing`: every frame timed whole and by main schedule,
+      the render world's time beside it (`FrameTimes`); a frame over 100 ms is
+      a hitch in the log, with its slowest systems in a build with Bevy's
+      tracing (`--features bevy/trace`, also Tracy's); `--frame-times FILE`
+      writes every frame as CSV at exit. Editor flags `--press "G@150"`,
+      `--drag "x,y,dx,dy@frame"` or from a Properties row's name (the window's
+      own input, as a hand) and
+      `--save-level FILE@frame`. `test_level/tests/editor_speed.rs` times G
+      twice and a Tube length drag in both lighting methods. Tabs show the
+      plain pointer until dragged (over the tab bars only). Found (session log): G and Tube length don't
+      freeze in hidden runs; a Static shape's Size (any change to a Static
+      shape's mesh) freezes the editor 1.3 s per vertex, the bake afterwards
+- [ ] **Part 2: Bake Lighting without a freeze.** The bake after an edit
+      worked out off the editor's thread (Bevy's async compute pool), the old
+      light kept until the new arrives, a newer edit starting it again;
+      dragging a shape's Size added to the hidden run. Pictures compared
+      before and after (the same light)
+- [ ] **Part 3: what else measuring finds**, each with numbers before and
+      after: `light_moving_objects` works out every moving object's light each
+      frame though nothing moved (1 ms per vertex); the first frames' surface
+      and texture work (0.3 s, Bevy's and mipmaps) on opening a level; and G and
+      Tube length again once the user says how they freeze (a visible window,
+      which hidden runs aren't)
+
 ## 12. Sequencer
 - [x] Sequencer with keys for objects and bones
 - [ ] Camera cuts, events and sounds on the timeline

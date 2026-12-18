@@ -7,10 +7,18 @@
 //!   Handy for checking visuals from a terminal or in CI.
 //! * `--ui-screenshot out.png [--frames N]` saves the whole editor window
 //!   instead, panels included, at the window's size in real pixels.
-//! * `--save-level FILE` saves the current level at frame 60 (testing).
+//! * `--save-level FILE` saves the current level at frame 60 (testing; at
+//!   another with `FILE@frame`).
 //! * `--pick X,Y` simulates a viewport click at render-target pixel X,Y
 //!   (at frame 60), to test selection without a mouse.
 //! * `--light-shapes` keeps the shapes of lights in the picture.
+//! * `--press "G@150,Ctrl+Z@200"` presses those keys at those frames (60
+//!   without an `@`), and `--drag "x,y,dx,dy@frame"` drags with the left
+//!   button from x,y by dx,dy (logical pixels) over a second, as a hand would
+//!   (`--drag "Tube length,200,0@250"`: from that Properties row's name, which
+//!   drags its number):
+//!   through the window's own input. With the engine's `--frame-times FILE`,
+//!   a hidden run that times what they do (`frame_timing`).
 //! * `--hover X,Y` puts the mouse there in the window (logical pixels, from
 //!   frame 60), to see what hovering shows (a tooltip: take the picture at
 //!   `--frames 150`).
@@ -155,7 +163,7 @@ impl Plugin for ScreenshotPlugin {
             }
         }
         app.insert_resource(AutoScreenshot::from_args())
-            .add_systems(Update, (screenshot_hotkey, auto_screenshot));
+            .add_systems(Update, (screenshot_hotkey, auto_screenshot, simulated_input.after(auto_screenshot)));
         if std::env::args().any(|a| a == "--ui-screenshot") {
             app.add_systems(Startup, set_up_mirror).add_systems(
                 PostUpdate,
@@ -245,7 +253,8 @@ struct AutoScreenshot {
     elapsed: u32,
     requested: bool,
     pick: Option<Vec2>,
-    save_level: Option<PathBuf>,
+    /// `--save-level`: the file, and the frame.
+    save_level: Option<(PathBuf, u32)>,
     folder: Option<String>,
     select: Option<String>,
     open: Option<String>,
@@ -287,6 +296,10 @@ struct AutoScreenshot {
     preferences_listen: Option<String>,
     preferences_press: Option<String>,
     hover: Option<Vec2>,
+    /// `--press`: keys, and the frame they're pressed at.
+    presses: Vec<(crate::shortcuts::Chord, u32)>,
+    /// `--drag`: from, by, and the frame it starts at.
+    drag: Option<(DragFrom, Vec2, u32)>,
 }
 
 impl AutoScreenshot {
@@ -340,10 +353,12 @@ impl AutoScreenshot {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
             }),
+            presses: value_after("--press").map_or_else(Vec::new, |v| presses(&v)),
+            drag: value_after("--drag").and_then(|v| drag(&v)),
             asset_tray: args.iter().any(|a| a == "--asset-tray"),
             tray_size: value_after("--tray-size"),
             tray_auto_hide: args.iter().any(|a| a == "--tray-auto-hide"),
-            save_level: value_after("--save-level").map(PathBuf::from),
+            save_level: value_after("--save-level").map(|v| file_at_frame(&v)),
             pick: value_after("--pick").and_then(|v| {
                 let (x, y) = v.split_once(',')?;
                 Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
@@ -352,6 +367,132 @@ impl AutoScreenshot {
                 .and_then(|f| f.parse().ok())
                 .unwrap_or(90),
             ..default()
+        }
+    }
+}
+
+/// The frame after an `@`, else 60 as the other flags': `("G", 60)` for "G".
+fn at_frame(text: &str) -> (&str, Option<u32>) {
+    match text.rsplit_once('@') {
+        Some((what, frame)) => (what.trim(), frame.trim().parse().ok()),
+        None => (text.trim(), Some(60)),
+    }
+}
+
+/// `--save-level "out/a.level.ron@330"`: a file, saved at that frame (60
+/// without one; an `@` followed by anything but a number is the file's).
+fn file_at_frame(text: &str) -> (PathBuf, u32) {
+    match text.rsplit_once('@').and_then(|(file, frame)| Some((file, frame.trim().parse().ok()?))) {
+        Some((file, frame)) => (PathBuf::from(file), frame),
+        None => (PathBuf::from(text), 60),
+    }
+}
+
+/// `--press "G@150,Ctrl+Z@200"`: keys as Preferences > Shortcuts writes them.
+fn presses(text: &str) -> Vec<(crate::shortcuts::Chord, u32)> {
+    let read = |press: &str| {
+        let (keys, frame) = at_frame(press);
+        let chord = crate::shortcuts::Chord::parse(keys).zip(frame);
+        if chord.is_none() {
+            warn!("--press: can't read {press:?} (keys, then @ and a frame: \"G@150\")");
+        }
+        chord
+    };
+    text.split(',').filter_map(read).collect()
+}
+
+/// Where a `--drag` starts.
+#[derive(Clone, Debug, PartialEq)]
+enum DragFrom {
+    /// In the window, logical pixels.
+    At(Vec2),
+    /// On the name of the Properties row called so, where it was last drawn.
+    Row(String),
+}
+
+/// `--drag "x,y,dx,dy@frame"` (logical pixels), or `"Row name,dx,dy@frame"`.
+fn drag(text: &str) -> Option<(DragFrom, Vec2, u32)> {
+    let (parts, frame) = at_frame(text);
+    let parts: Vec<&str> = parts.split(',').map(str::trim).collect();
+    let numbers: Option<Vec<f32>> = parts.iter().map(|n| n.parse().ok()).collect();
+    let by = |dx: &str, dy: &str| Some(Vec2::new(dx.parse().ok()?, dy.parse().ok()?));
+    let read = match (numbers.as_deref(), parts.as_slice(), frame) {
+        (Some(&[x, y, dx, dy]), _, Some(frame)) => Some((DragFrom::At(Vec2::new(x, y)), Vec2::new(dx, dy), frame)),
+        (None, &[row, dx, dy], Some(frame)) => by(dx, dy).map(|by| (DragFrom::Row(row.to_owned()), by, frame)),
+        _ => None,
+    };
+    if read.is_none() {
+        warn!("--drag: can't read {text:?} (from x,y or a Properties row's name, by dx,dy, then @ and a frame: \"Tube length,200,0@150\")");
+    }
+    read
+}
+
+/// How many frames a `--drag` moves for, as a hand would in about a second.
+const DRAG_FRAMES: u32 = 60;
+
+/// `--press` and `--drag`: keys and the mouse as if a hand were on them, the
+/// window's own input (so the editor reads them as it reads a person's). For
+/// timing what they do in a hidden run (`--frame-times`).
+fn simulated_input(
+    auto: Res<AutoScreenshot>,
+    mut contexts: EguiContexts,
+    egui_scale: Query<&EguiContextSettings, With<PrimaryWindow>>,
+    mut from: Local<Option<Vec2>>,
+    window: Query<Entity, With<PrimaryWindow>>,
+    mut keys: EventWriter<bevy::input::keyboard::KeyboardInput>,
+    mut cursor: EventWriter<bevy::window::CursorMoved>,
+    mut buttons: EventWriter<bevy::input::mouse::MouseButtonInput>,
+) {
+    use bevy::input::{keyboard::{Key, KeyboardInput, NativeKey}, mouse::MouseButtonInput, ButtonState};
+    let Ok(window) = window.single() else { return };
+    let frame = auto.elapsed;
+    for (chord, at) in &auto.presses {
+        let state = match frame {
+            f if f == *at => ButtonState::Pressed,
+            f if f == at.saturating_add(1) => ButtonState::Released,
+            _ => continue,
+        };
+        let modifiers = [(chord.ctrl, KeyCode::ControlLeft), (chord.shift, KeyCode::ShiftLeft), (chord.alt, KeyCode::AltLeft)];
+        let held = modifiers.into_iter().filter(|(on, _)| *on).map(|(_, key)| key);
+        let mut all: Vec<KeyCode> = held.chain([chord.key]).collect();
+        if state == ButtonState::Released {
+            all.reverse();
+        }
+        for key_code in all {
+            let logical_key = Key::Unidentified(NativeKey::Unidentified);
+            keys.write(KeyboardInput { key_code, logical_key, state, text: None, repeat: false, window });
+        }
+        info!("Simulated {} of {}", if state == ButtonState::Pressed { "press" } else { "release" }, chord.text());
+    }
+    if let Some((start, by, at)) = &auto.drag {
+        let (by, at) = (*by, *at);
+        let button = |state| MouseButtonInput { button: MouseButton::Left, state, window };
+        let step = frame.wrapping_sub(at);
+        if step == 0 {
+            *from = match start {
+                DragFrom::At(at) => Some(*at),
+                // On its name, a little in from the left: that drags its number.
+                DragFrom::Row(name) => {
+                    let place = contexts.try_ctx_mut().and_then(|ctx| crate::property_menu::place_of(ctx, name));
+                    if place.is_none() {
+                        warn!("--drag: no Properties row called {name} is shown");
+                    }
+                    // egui's points are the window's at Preferences' Interface Size.
+                    let scale = egui_scale.single().map_or(1.0, |s| s.scale_factor);
+                    place.map(|rect| Vec2::new(rect.left() + 12.0, rect.center().y) * scale)
+                }
+            };
+        }
+        let Some(from) = *from else { return };
+        if step <= DRAG_FRAMES + 1 {
+            let moved = by * (step.saturating_sub(1).min(DRAG_FRAMES) as f32 / DRAG_FRAMES as f32);
+            cursor.write(bevy::window::CursorMoved { window, position: from + moved, delta: None });
+        }
+        if step == 1 {
+            buttons.write(button(ButtonState::Pressed));
+            info!("Simulated drag from {from} by {by}");
+        } else if step == DRAG_FRAMES + 1 {
+            buttons.write(button(ButtonState::Released));
         }
     }
 }
@@ -410,6 +551,9 @@ fn auto_screenshot(
 ) {
     if let (Some(position), Ok(window), 60..=63) = (auto.hover, window.single(), auto.elapsed) {
         cursor.write(bevy::window::CursorMoved { window, position, delta: None });
+    }
+    if let Some((path, _)) = auto.save_level.clone().filter(|(_, at)| *at == auto.elapsed) {
+        levels.write(nos_engine::prelude::LevelCommand::Save(path));
     }
     // Before the others, so `--play` plays with the classes reloaded.
     if auto.hot_reload && auto.elapsed == 30 {
@@ -564,9 +708,6 @@ fn auto_screenshot(
             state.content.show(crate::content::parent(&path));
             commands.queue(move |world: &mut World| crate::content::ask_delete(world, path));
         }
-        if let Some(path) = auto.save_level.clone() {
-            levels.write(nos_engine::prelude::LevelCommand::Save(path));
-        }
         if auto.bake_lighting {
             commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::BakeLighting));
         }
@@ -587,12 +728,13 @@ fn auto_screenshot(
         }
     }
     let Some(path) = auto.path.clone() else {
-        if auto.elapsed <= 60 {
-            auto.elapsed += 1;
-        }
+        auto.elapsed = auto.elapsed.saturating_add(1);
         return;
     };
-    state.game_view = mirror.is_empty() && !std::env::args().any(|a| a == "--light-shapes");
+    // Once: `--press "G"` may show them again.
+    if auto.elapsed == 0 {
+        state.game_view = mirror.is_empty() && !std::env::args().any(|a| a == "--light-shapes");
+    }
     auto.elapsed += 1;
     if auto.requested || auto.elapsed < auto.frames {
         return;
@@ -640,6 +782,20 @@ mod tests {
         let given = line(&["editor", "--details-menu", "Mass", "--content-drawer", "--frames", "90", "--properties-search", "lamp"]);
         let read = line(&["editor", "--properties-menu", "Mass", "--asset-tray", "--frames", "90", "--properties-search", "lamp"]);
         assert_eq!(renamed(given), read);
+    }
+
+    #[test]
+    fn keys_drags_and_saving_are_read_with_their_frames() {
+        let read = presses("G@150, Ctrl+Z@200,Alt+G");
+        let keys: Vec<(String, u32)> = read.iter().map(|(chord, at)| (chord.text(), *at)).collect();
+        assert_eq!(keys, [("G".to_owned(), 150), ("Ctrl+Z".to_owned(), 200), ("Alt+G".to_owned(), 60)]);
+        assert!(presses("Nope@3").is_empty());
+        assert_eq!(drag("1363,579,200,0@150"), Some((DragFrom::At(Vec2::new(1363.0, 579.0)), Vec2::new(200.0, 0.0), 150)));
+        assert_eq!(drag("Tube length, 200,0@250"), Some((DragFrom::Row("Tube length".into()), Vec2::new(200.0, 0.0), 250)));
+        assert_eq!(drag("1,2,3"), None);
+        assert_eq!(drag("Tube length,200"), None);
+        assert_eq!(file_at_frame("out/a.level.ron@330"), (PathBuf::from("out/a.level.ron"), 330));
+        assert_eq!(file_at_frame("me@home/a.level.ron"), (PathBuf::from("me@home/a.level.ron"), 60));
     }
 
     #[test]

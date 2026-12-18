@@ -482,6 +482,8 @@ mod tests {
         rows: Vec<egui::Rect>,
         carets: Vec<egui::Pos2>,
         boxes: Vec<egui::Pos2>,
+        /// The cursor shown.
+        cursor: egui::CursorIcon,
     }
 
     fn draw(ctx: &egui::Context, tags: &mut Vec<String>, events: Vec<egui::Event>, show: bool) -> Drawn {
@@ -490,13 +492,21 @@ mod tests {
 
     /// [`draw`], `clipboard` being the system clipboard's text for a paste.
     fn draw_with(ctx: &egui::Context, tags: &mut Vec<String>, events: Vec<egui::Event>, show: bool, clipboard: Option<&str>) -> Drawn {
-        let mut drawn = Drawn { add: egui::Pos2::ZERO, empty: egui::Pos2::ZERO, handles: vec![], rows: vec![], carets: vec![], boxes: vec![] };
+        let mut drawn = Drawn {
+            add: egui::Pos2::ZERO,
+            empty: egui::Pos2::ZERO,
+            handles: vec![],
+            rows: vec![],
+            carets: vec![],
+            boxes: vec![],
+            cursor: egui::CursorIcon::Default,
+        };
         let input = egui::RawInput {
             events,
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 600.0))),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        let output = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 if !show {
                     return;
@@ -509,6 +519,7 @@ mod tests {
                 property_menu::end_frame(ctx);
             });
         });
+        drawn.cursor = output.platform_output.cursor_icon;
         let at = |id: egui::Id| ctx.read_response(id).map(|r| r.rect);
         let array = array_id("tags", egui::Id::NULL);
         drawn.add = at(array.with("add")).map_or(egui::Pos2::ZERO, |r| r.center());
@@ -539,6 +550,17 @@ mod tests {
 
     fn key(key: egui::Key) -> egui::Event {
         egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }
+    }
+
+    #[test]
+    fn an_items_handle_shows_the_hand_that_moves_it() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut tags = words(&["Door", "Old"]);
+        draw(&ctx, &mut tags, vec![], true);
+        let handle = draw(&ctx, &mut tags, vec![], true).handles[1];
+        draw(&ctx, &mut tags, vec![egui::Event::PointerMoved(handle)], true);
+        assert_eq!(draw(&ctx, &mut tags, vec![], true).cursor, egui::CursorIcon::Grab);
     }
 
     #[test]

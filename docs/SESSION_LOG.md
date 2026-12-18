@@ -5,6 +5,63 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 127, measuring the editor's speed (item 32 part 1)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 32 in parts", part 1)
+- `nos_engine::frame_timing` (new): each frame timed whole, by main schedule and
+  the render world (`FrameTimes`); a frame over 100 ms is a "Hitch:" line in the
+  log, with its five slowest systems in a build with Bevy's tracing
+  (`--features bevy/trace`); `--frame-times FILE` writes every frame as CSV at exit
+- Editor flags `--press "G@150"`, `--drag "x,y,dx,dy@frame"` or `--drag "Tube
+  length,200,0@250"` (from a Properties row's name, which drags its number;
+  through the window's own input, as a hand), `--save-level FILE@frame`; a screenshot run hides the
+  editor's shapes only at its start, so G can show them again
+- `test_level/tests/editor_speed.rs`: the Apartment hidden, in both lighting
+  methods, G twice and Tube length dragged 1.2 to over 3 m; no frame may take
+  250 ms (24 s, on a copy of the game's folder)
+- Tabs show the plain pointer until dragged (egui_dock's hand is Windows' move
+  cursor), only over the tab bars: what's dragged inside a panel (a list item's
+  handle, a colour) keeps its hand
+- The marks between schedules run single-threaded: about 5 µs a frame for all
+  of them instead of about 30 (`what_the_marks_cost`, Bevy's minimal plugins,
+  several runs: 1.5 to 8.5 against 26 to 35)
+- Tests: frame_timing 4 (and the measurement, ignored), the flags 1, the cursor 2,
+  a list handle's hand 1, editor_speed 1. Full run
+  (Windows `cargo.exe`, in `target/s126-fix` as the user's editor held
+  `target/debug`), after the review's fixes: build clean, 26 test targets, 838
+  passed, none failed, 1 ignored (the measurement)
+
+**Measured** (hidden runs, the kitchen from `--camera 0,1.6,1,0,-10`, Ceiling Tube
+Light selected; the project's Per-pixel lighting at High as it is, and Per-vertex
+with `--lighting per-vertex`; frames 140 to 320, nothing fixed yet)
+- G, twice: per pixel 21.6 ms a frame on average, the slowest 42.5 (the graphics
+  card: 8.5 ms waiting for the window's picture); per vertex 7.5, slowest 15.9.
+  No hitch around either press, from inside or outside the building
+- Tube length dragged to 5.06 m: per pixel 22 to 44 ms while dragging (a 5 m tube
+  is 12 lights per pixel), per vertex no change; no hitch. The baked Neon Tube
+  Light Kitchen the same
+- Found instead: a Static shape's Size dragged (Breakfast Bar, per vertex)
+  freezes the editor **1294 ms** 20 frames after the drag, the bake
+  (`bake_vertex_lighting`), as on opening a level (1.2 to 1.4 s); per pixel it
+  waits. Part 2 moves it off the editor's thread
+- Also: `light_moving_objects` 1.0 ms every frame per vertex though nothing
+  moves; opening a level, Bevy's window surface 250 ms, mipmaps 100 ms,
+  `remember_last_level` 80 ms (part 3)
+
+**Checked by eye** (`screenshots/s127/`, on a copy of `test_level/` in
+`target/s127/proj`): `a-g-inside.png` G hid the grid and shapes; `b-tube-pp.png`
+Tube length 5.06 m after the drag (and 5.13 m dragged by the row's name, the
+test's own `after.png`); `a-g-pv.png` shapes back after G twice
+
+**Unverified**
+- The two freezes the user saw (G, Tube length) don't happen in hidden runs: a
+  visible window with the focus, a real mouse and sound are what differ. To ask
+- The cursor over tabs by hand (no cursor in pictures; tested with egui)
+
+**Next**: item 32 part 2, the bake after an edit off the editor's thread.
+
+---
+
 ## 2026-12-18: The Stalker is seen only by the player, and catches on touch (asked by the user)
 
 **Done** (the Apartment's own C++, `test_level/src/Stalker.cpp`; no engine change)

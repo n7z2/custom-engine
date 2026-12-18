@@ -31,6 +31,7 @@ pub mod cctv;
 pub mod character;
 pub mod copies;
 pub mod demo;
+pub mod frame_timing;
 pub mod input_actions;
 pub mod level;
 pub mod look;
@@ -86,7 +87,7 @@ impl Plugin for NosEnginePlugin {
             app.insert_resource(WinitSettings { focused_mode: UpdateMode::Continuous, unfocused_mode: UpdateMode::Continuous });
         }
         app.insert_state(self.start_mode).add_plugins((
-            (settings::SettingsPlugin, render::NosRenderPlugin),
+            (settings::SettingsPlugin, render::NosRenderPlugin, frame_timing::FrameTimingPlugin),
             bake::BakePlugin,
             shadows::BlobShadowPlugin,
             video::VideoTexturePlugin,
@@ -150,6 +151,8 @@ pub fn default_plugins(title: &str) -> PluginGroupBuilder {
         // upgrading Bevy.
         .set(bevy::log::LogPlugin {
             filter: format!("{},bevy_pbr::render::mesh_view_bindings=error", bevy::log::DEFAULT_FILTER),
+            // Each system's time, for a hitch's log line (`frame_timing`).
+            custom_layer: frame_timing::system_times_layer,
             ..default()
         })
         .set(window_plugin(title))
