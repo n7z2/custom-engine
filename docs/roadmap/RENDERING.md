@@ -607,8 +607,8 @@ and Flickers.
 - [x] Warmth in kelvin, with "Colour from warmth" (Use Temperature, Temperature):
       believable lamps at once (candle about 1900 K, old bulb 2700 K, tube 4000 K,
       moonlight about 8000 K). Only works out a colour: free, both methods (part 1)
-- [ ] Bulb size (Source Radius): softer shadow edges and wider shiny spots, per
-      pixel. Soft edges cost GPU time: measured
+- [x] Bulb size (Source Radius): softer shadow edges and wider shiny spots, per
+      pixel. Soft edges cost GPU time: measured (part 3)
 - [x] Bounce (Indirect Lighting Intensity): how much of its light bounces, in the
       bake and per pixel, so a strong neon doesn't colour the whole room (part 2;
       a spot light's per pixel waits for item 39's lightmaps)
@@ -616,11 +616,11 @@ and Flickers.
       toward its Reach (part 2)
 - [x] Shine (Specular Scale): its shiny spots per pixel, for a flat matte look
       (part 2)
-- [ ] Shadow offset and Shadow offset on slopes, in an Advanced fold (Shadow Bias,
+- [x] Shadow offset and Shadow offset on slopes, in an Advanced fold (Shadow Bias,
       Shadow Slope Bias): against speckled or floating shadows, per light. Bevy has
-      both (`shadow_depth_bias`, `shadow_normal_bias`)
-- [ ] Shadows in fog (Cast Volumetric Shadow): off saves time where nobody sees the
-      light's shaft
+      both (`shadow_depth_bias`, `shadow_normal_bias`) (part 3)
+- [x] Shadows in fog (Cast Volumetric Shadow): off saves time where nobody sees the
+      light's shaft (part 3)
 - [ ] Light groups 1 to 3 (Lighting Channels): a light lights only objects in its
       groups, set on objects too. The most work of these: its cost measured first
 - [ ] Each in game code, Rust and C++, as the other light settings are; and
@@ -649,15 +649,29 @@ both lighting methods (pictures and the bake's fingerprint compared).
       (`render/light_settings.rs`; recheck when Bevy is upgraded). Also, from
       part 1's review: a light's shape drawn in the colour it shines, and
       `set_tube_length`'s comment
-- [ ] **Part 3: its shadows per pixel.** Bulb size (soft edges, wider shiny
-      spots; the cost measured); Shadow offset and Shadow offset on slopes in an
-      Advanced fold (today's fixed values their defaults); Shadows in fog
-      Also, from part 2's review: Bounce's hint in Properties saying a spot light's
-      doesn't show per pixel yet, and `LightLooks::bounce`'s comment (a placed spot
-      light's is sent too, the shader doesn't read it)
+- [x] **Part 3: its shadows per pixel.** Bulb size (metres across, 0 to 2, 0 as
+      before): soft edges and wider shiny spots, tubes too. Soft edges are our own
+      (`render/soft_shadows.wgsl`): Bevy's are experimental, take a size in no unit
+      (a 10 cm bulb does nothing) and are grainy without temporal anti-aliasing.
+      Hard with Shadow Quality Low; volumetric fog's shadows stay as they were.
+      Shadow offset (0 to 0.5 m) and on slopes (0 to 10 shadow map pixels) in an
+      Advanced fold, each kind of light's values as before its defaults; Shadows in
+      fog. `set_` / getters of each, Rust and C++. Cost: SESSION_LOG, session 133.
+      Also, from part 2's review: Bounce's hint and `LightLooks::bounce`'s comment
+      - Later: soft edges for shadows in volumetric fog, and for the sun's
+      - Later: under a big bulb a thin thing's faint shadow is dotted (16 places
+        looked at); more places would cost more
 - [ ] **Part 4: Light groups 1 to 3.** Its cost measured first (both methods:
       the dynamic lights per vertex, the bake, Bevy's lights); a light lights
-      only objects in its groups, set on lights and objects, in game code
+      only objects in its groups, set on lights and objects, in game code.
+      First, two small things from part 3's review:
+      - the same bake every run: `bake_vertex_lighting` takes its surfaces and
+        lamps in query order, which follows loading, so the fingerprint changes
+        (probably; from the code, not tested): sort both by something steady
+        from the level
+      - the hints and comments say what fog does with the new settings (Bulb size
+        doesn't soften its shadows, Shadow offset moves them, on slopes does
+        nothing there), and that a slope offset's pixel is about 1.4 map pixels
 - [ ] **Part 5: the Apartment.** Warmths on its lamps; the flashlight in its own
       group if the player's hands show; pictures both ways
 

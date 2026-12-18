@@ -5,6 +5,62 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 133, a light's shadows per pixel (item 33 part 3)
+
+**Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 3)
+- **Bulb size** (metres across, 0 to 2, 0 as before): shadow edges softer the
+  further from what casts them, and wider shiny spots; point, tube and spot
+  lights. Unreal: Source Radius, half of it. The soft edges are our own
+  (`render/soft_shadows.wgsl`): Bevy's are experimental, take a size in no unit and
+  are grainy without temporal anti-aliasing. With Shadow Quality Low edges stay
+  hard, and volumetric fog's shadows are as before
+- **Shadow offset** (0 to 0.5 m; 0.04, a spot light's 0.02) and **Shadow offset on
+  slopes** (0 to 10 shadow map pixels; 1, a spot light's 1.8) in a new Advanced fold.
+  Unreal: Shadow Bias, Shadow Slope Bias
+- **Shadows in fog** (on as before). Unreal: Cast Volumetric Shadow
+- In Properties > Light, greyed out where they do nothing (per vertex, Shadows or
+  Shadow Quality off, no volumetric fog in the level); in the level only when set;
+  `light.set_bulb_size`, `set_shadow_offset`, `set_shadow_offset_on_slopes`,
+  `set_shadows_in_fog` and their getters in Rust and C++ (`NOS_API_VERSION` 47)
+- From part 2's review: Bounce's hint and `LightLooks::bounce`'s comment
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`, final
+code): `cargo.exe build`: finished; `cargo.exe test --workspace --lib --bins
+--tests`: 30 test targets, 880 passed, 0 failed, 1 ignored (the measurement)
+
+**Measured** (per pixel, 2400 x 1350, vsync off, runs turn about, median frame;
+`target/s128/i33p3/times*`)
+- The Apartment's living room, 4 runs each: before 30.8 ms, now 31.4 at the
+  defaults (one build's runs differ by up to 3). All 14 lights with a bulb of 0.1 m:
+  38.9 (+7.5), of 0.4 m: 46.7 (+15). One of them (the TV, 0.2 m; 3 runs): no cost seen
+- FogTest, its 3 shadowed lights at 0.3 m: 13.1 to 15.1 ms. So soft edges for the few
+  lights where they show, not for all
+- Shadows in fog off on all lights: the Apartment 31.4 to 27.1 ms, FogTest 13.2 to
+  12.9 (within its spread)
+- All the Apartment's but the one bulb's were measured just before the last shader
+  change, which only skips a spot light's soft shadow outside its cone: at most too high
+
+**Checked by eye** (`target/s128/i33p3/`)
+- At the defaults against the code before, flicker off: living room, bedroom and a
+  spot light per pixel the same to the last pixel, the kitchen but for its TV's noise;
+  three views per vertex as far apart as two runs of one build
+- Every light at Bulb size 0.1 and 0.4, a spot and a tube light in FogTest, both
+  offsets at 0 (stripes) and high (light comes through), Shadows in fog on and off.
+  Under a big bulb a thin thing's faint shadow is dotted
+- `sheet-ui.png`: the rows per pixel and per vertex, Advanced folded and open;
+  `game.png`: the game with its C++ built anew
+
+**Unverified**
+- Dragging the new rows, opening Advanced and undoing with the mouse
+- Speed on a weaker graphics card
+- Seen, not from this part: the bake's fingerprint for the Apartment differs from
+  run to run, in the build before too (`0443c0fd62a54c5d` 3 of 6 in all when run one at
+  a time), the pictures by at most 10 of 255
+
+**Next**: item 33 part 4 (Light groups, its cost measured first)
+
+---
+
 ## 2026-12-18: Session 132, how a light fades and shines (item 33 part 2)
 
 **Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 2)

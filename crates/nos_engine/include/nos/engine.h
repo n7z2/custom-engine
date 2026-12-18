@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 46
+#define NOS_API_VERSION 47
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -614,6 +614,28 @@ struct NosApi {
        SetIndirectLightingIntensity. */
     bool (*light_set_bounce)(void*, NosEntity of, float share);
     float (*light_bounce)(void*, NosEntity of);
+    /* How big what shines is, lit per pixel: metres across, 0 (a point) until
+       set (NaN as 0), at most 2. Bigger has softer shadow edges and wider shiny
+       spots. The getter gives 0 if it isn't a light. Unreal: SetSourceRadius,
+       half of it. */
+    bool (*light_set_bulb_size)(void*, NosEntity of, float metres);
+    float (*light_bulb_size)(void*, NosEntity of);
+    /* Where its shadows are looked up, lit per pixel: metres towards the light,
+       0 to 0.5; 0.04 until set, a spot light's 0.02 (NaN as that). More against
+       speckles, less where shadows don't touch what casts them. The getter
+       gives 0 if it isn't a light. Unreal: SetShadowBias. */
+    bool (*light_set_shadow_offset)(void*, NosEntity of, float metres);
+    float (*light_shadow_offset)(void*, NosEntity of);
+    /* The same off the surface the way it faces, in shadow map pixels, 0 to 10;
+       1 until set, a spot light's 1.8 (NaN as that). Against stripes where its
+       light only grazes a surface. Unreal: SetShadowSlopeBias. */
+    bool (*light_set_shadow_offset_on_slopes)(void*, NosEntity of, float pixels);
+    float (*light_shadow_offset_on_slopes)(void*, NosEntity of);
+    /* Whether its shadows cut its light in volumetric fog (on until set); off
+       saves time where nobody sees it. The getter gives false if it isn't a
+       light. Unreal: SetCastVolumetricShadow. */
+    bool (*light_set_shadows_in_fog)(void*, NosEntity of, bool on);
+    bool (*light_shadows_in_fog)(void*, NosEntity of);
     /* Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue), 6500 white
        until set (NaN as 6500): its colour once light_set_colour_from_warmth is
        on. The getter gives 0 if it isn't a light. Unreal: SetTemperature. */

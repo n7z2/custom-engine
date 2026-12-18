@@ -50,7 +50,7 @@ use crate::{
 /// Raised when anything the engine and a game's library share changes
 /// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
 /// `engine.h` has the same number, and a library built with another is refused.
-pub const NOS_API_VERSION: u32 = 46;
+pub const NOS_API_VERSION: u32 = 47;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -850,6 +850,14 @@ pub struct NosApi {
     pub light_shine: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_bounce: extern "C" fn(Ctx, u64, f32) -> bool,
     pub light_bounce: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_bulb_size: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_bulb_size: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_shadow_offset: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_shadow_offset: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_shadow_offset_on_slopes: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_shadow_offset_on_slopes: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_shadows_in_fog: extern "C" fn(Ctx, u64, bool) -> bool,
+    pub light_shadows_in_fog: extern "C" fn(Ctx, u64) -> bool,
     pub light_set_warmth: extern "C" fn(Ctx, u64, f32) -> bool,
     pub light_warmth: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_colour_from_warmth: extern "C" fn(Ctx, u64, bool) -> bool,
@@ -1586,6 +1594,30 @@ extern "C" fn api_light_set_bounce(ctx: Ctx, of: u64, share: f32) -> bool {
 extern "C" fn api_light_bounce(ctx: Ctx, of: u64) -> f32 {
     with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().bounce(e)))
 }
+extern "C" fn api_light_set_bulb_size(ctx: Ctx, of: u64, metres: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_bulb_size(e, metres)))
+}
+extern "C" fn api_light_bulb_size(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().bulb_size(e)))
+}
+extern "C" fn api_light_set_shadow_offset(ctx: Ctx, of: u64, metres: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_shadow_offset(e, metres)))
+}
+extern "C" fn api_light_shadow_offset(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().shadow_offset(e)))
+}
+extern "C" fn api_light_set_shadow_offset_on_slopes(ctx: Ctx, of: u64, pixels: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_shadow_offset_on_slopes(e, pixels)))
+}
+extern "C" fn api_light_shadow_offset_on_slopes(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().shadow_offset_on_slopes(e)))
+}
+extern "C" fn api_light_set_shadows_in_fog(ctx: Ctx, of: u64, on: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_shadows_in_fog(e, on)))
+}
+extern "C" fn api_light_shadows_in_fog(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().shadows_in_fog(e)))
+}
 extern "C" fn api_light_set_warmth(ctx: Ctx, of: u64, kelvin: f32) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_warmth(e, kelvin)))
 }
@@ -2025,6 +2057,14 @@ static API: NosApi = NosApi {
     light_shine: api_light_shine,
     light_set_bounce: api_light_set_bounce,
     light_bounce: api_light_bounce,
+    light_set_bulb_size: api_light_set_bulb_size,
+    light_bulb_size: api_light_bulb_size,
+    light_set_shadow_offset: api_light_set_shadow_offset,
+    light_shadow_offset: api_light_shadow_offset,
+    light_set_shadow_offset_on_slopes: api_light_set_shadow_offset_on_slopes,
+    light_shadow_offset_on_slopes: api_light_shadow_offset_on_slopes,
+    light_set_shadows_in_fog: api_light_set_shadows_in_fog,
+    light_shadows_in_fog: api_light_shadows_in_fog,
     light_set_warmth: api_light_set_warmth,
     light_warmth: api_light_warmth,
     light_set_colour_from_warmth: api_light_set_colour_from_warmth,
@@ -2987,6 +3027,15 @@ mod tests {
         assert!(!(API.light_set_fade_curve)(ctx, 0, 8.0) && (API.light_fade_curve)(ctx, 0) == 0.0, "nothing");
         assert!(!(API.light_set_shine)(ctx, 0, 0.5) && (API.light_shine)(ctx, 0) == 0.0, "nothing");
         assert!(!(API.light_set_bounce)(ctx, 0, 2.0) && (API.light_bounce)(ctx, 0) == 0.0, "nothing");
+        assert_eq!(((API.light_bulb_size)(ctx, t), (API.light_shadow_offset)(ctx, t), (API.light_shadow_offset_on_slopes)(ctx, t)), (0.0, 0.02, 1.8), "as every spot");
+        assert!((API.light_set_bulb_size)(ctx, t, 0.3) && (API.light_bulb_size)(ctx, t) == 0.3);
+        assert!((API.light_set_shadow_offset)(ctx, t, 0.1) && (API.light_shadow_offset)(ctx, t) == 0.1);
+        assert!((API.light_set_shadow_offset_on_slopes)(ctx, t, 3.0) && (API.light_shadow_offset_on_slopes)(ctx, t) == 3.0);
+        assert!((API.light_shadows_in_fog)(ctx, t) && (API.light_set_shadows_in_fog)(ctx, t, false) && !(API.light_shadows_in_fog)(ctx, t));
+        assert!(!(API.light_set_bulb_size)(ctx, 0, 0.3) && (API.light_bulb_size)(ctx, 0) == 0.0, "nothing");
+        assert!(!(API.light_set_shadow_offset)(ctx, 0, 0.1) && (API.light_shadow_offset)(ctx, 0) == 0.0, "nothing");
+        assert!(!(API.light_set_shadow_offset_on_slopes)(ctx, 0, 3.0) && (API.light_shadow_offset_on_slopes)(ctx, 0) == 0.0, "nothing");
+        assert!(!(API.light_set_shadows_in_fog)(ctx, 0, true) && !(API.light_shadows_in_fog)(ctx, 0), "nothing");
         assert_eq!((API.light_warmth)(ctx, t), 6500.0, "white");
         assert!((API.light_set_warmth)(ctx, t, 2700.0) && (API.light_warmth)(ctx, t) == 2700.0);
         assert!(!(API.light_set_warmth)(ctx, 0, 2700.0) && (API.light_warmth)(ctx, 0) == 0.0, "nothing");

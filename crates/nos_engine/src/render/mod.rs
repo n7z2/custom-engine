@@ -34,8 +34,11 @@ mod light_settings;
 mod warmth;
 pub mod wind;
 
-pub use light_settings::{FADE_CURVE, LEAST_FADE_CURVE, MOST_BOUNCE, MOST_FADE_CURVE, MOST_SHINE};
-pub(crate) use light_settings::{clamp_bounce, clamp_fade_curve, clamp_shine};
+pub use light_settings::{
+    FADE_CURVE, LEAST_FADE_CURVE, MOST_BOUNCE, MOST_BULB_SIZE, MOST_FADE_CURVE, MOST_SHADOW_OFFSET, MOST_SHADOW_OFFSET_ON_SLOPES, MOST_SHINE, SHADOW_OFFSET,
+    SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES,
+};
+pub(crate) use light_settings::{clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine};
 pub use warmth::{LEAST_WARMTH, MOST_WARMTH, WHITE_WARMTH};
 pub(crate) use warmth::clamp_warmth;
 
@@ -296,6 +299,28 @@ pub struct NosPointLight {
     /// light a point light gets back from the room ([`lighting::BOUNCED_LIGHT`];
     /// a spot light gets none). Unreal: Indirect Lighting Intensity.
     pub bounce: f32,
+    /// Lit per pixel, how big what shines is: metres across, 0 for a point, at
+    /// most [`MOST_BULB_SIZE`]. The bigger, the softer its shadows' edges, the
+    /// more so the further from what casts them (not with Shadow Quality Low,
+    /// [`lighting::ShadowQuality`]), and the wider its shiny spots. A tube is as
+    /// thick. Unreal: Source Radius, which is half of it.
+    pub bulb_size: f32,
+    /// Lit per pixel, how far towards the light its shadows are looked up, in
+    /// metres, so that surfaces don't shadow themselves: more against speckles,
+    /// less where shadows don't touch what casts them. [`SHADOW_OFFSET`] until
+    /// set (a level's Spot Light [`SPOT_SHADOW_OFFSET`]), at most
+    /// [`MOST_SHADOW_OFFSET`]. Unreal: Shadow Bias.
+    pub shadow_offset: f32,
+    /// As `shadow_offset`, but off the surface the way it faces, in pixels of the
+    /// shadow map: against stripes where light only grazes it.
+    /// [`SHADOW_OFFSET_ON_SLOPES`] until set (a level's Spot Light
+    /// [`SPOT_SHADOW_OFFSET_ON_SLOPES`]), at most
+    /// [`MOST_SHADOW_OFFSET_ON_SLOPES`]. Unreal: Shadow Slope Bias.
+    pub shadow_offset_on_slopes: f32,
+    /// Whether its shadows cut its light in volumetric fog (per pixel, with
+    /// `shadows`); off, it shines through things there, which takes less time.
+    /// Unreal: Cast Volumetric Shadow.
+    pub shadows_in_fog: bool,
     /// Its Warmth in kelvin ([`LEAST_WARMTH`] to [`MOST_WARMTH`], white at
     /// [`WHITE_WARMTH`]): the colour it shines with `colour_from_warmth`.
     /// Unreal: Temperature.
@@ -392,6 +417,10 @@ impl Default for NosPointLight {
             fade_curve: FADE_CURVE,
             shine: 1.0,
             bounce: 1.0,
+            bulb_size: 0.0,
+            shadow_offset: SHADOW_OFFSET,
+            shadow_offset_on_slopes: SHADOW_OFFSET_ON_SLOPES,
+            shadows_in_fog: true,
             warmth: WHITE_WARMTH,
             colour_from_warmth: false,
         }
@@ -424,6 +453,17 @@ pub struct NosSpotLight {
     pub fade_curve: f32,
     /// As [`NosPointLight::shine`] (`light.set_shine`).
     pub shine: f32,
+    /// As [`NosPointLight::bulb_size`] (`light.set_bulb_size`).
+    pub bulb_size: f32,
+    /// As [`NosPointLight::shadow_offset`], [`SPOT_SHADOW_OFFSET`] until set
+    /// (`light.set_shadow_offset`).
+    pub shadow_offset: f32,
+    /// As [`NosPointLight::shadow_offset_on_slopes`],
+    /// [`SPOT_SHADOW_OFFSET_ON_SLOPES`] until set
+    /// (`light.set_shadow_offset_on_slopes`).
+    pub shadow_offset_on_slopes: f32,
+    /// As [`NosPointLight::shadows_in_fog`] (`light.set_shadows_in_fog`).
+    pub shadows_in_fog: bool,
     /// As [`NosPointLight::warmth`] (`light.set_warmth`).
     pub warmth: f32,
     /// As [`NosPointLight::colour_from_warmth`] (`light.set_colour_from_warmth`).
@@ -449,6 +489,10 @@ impl Default for NosSpotLight {
             fades_evenly: false,
             fade_curve: FADE_CURVE,
             shine: 1.0,
+            bulb_size: 0.0,
+            shadow_offset: SPOT_SHADOW_OFFSET,
+            shadow_offset_on_slopes: SPOT_SHADOW_OFFSET_ON_SLOPES,
+            shadows_in_fog: true,
             warmth: WHITE_WARMTH,
             colour_from_warmth: false,
         }

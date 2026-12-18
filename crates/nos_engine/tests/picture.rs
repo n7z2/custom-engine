@@ -4,11 +4,14 @@
 mod drawing;
 
 use bevy::prelude::*;
-use drawing::{color_at, Drawing};
+use drawing::{color_at, Drawing, SIZE};
 use nos_engine::{
     prelude::*,
     project::ProjectSettings,
-    render::{lighting::LightingMethodOverride, picture::tone_map},
+    render::{
+        lighting::{LightingMethodOverride, ShadowQuality},
+        picture::tone_map,
+    },
     settings::UserSettings,
 };
 
@@ -226,4 +229,128 @@ fn a_lights_bounce_is_what_comes_back_per_pixel() {
         assert!(none < 0.001 && usual > 0.05, "{length} m: {none}, {usual}");
         assert!((threefold / usual - 3.0).abs() < 0.15, "{length} m: {threefold} of {usual}");
     }
+}
+
+#[derive(Clone, Copy)]
+enum ShadowedBy {
+    Point,
+    Tube,
+    Spot,
+}
+
+/// How wide the edge of a shadow down the view's middle is, in pixels, with how
+/// bright its middle and the wall beside it are.
+fn shadow_edge(view: &mut Drawing) -> (usize, f32, f32) {
+    let picture = view.draw();
+    let row: Vec<f32> = (SIZE.x / 2..SIZE.x - 2).map(|x| color_at(&picture, (x as f32 + 0.5) / SIZE.x as f32, 0.5).x).collect();
+    let lit = row.iter().copied().fold(0.0, f32::max);
+    let first = |share: f32| row.iter().position(|value| *value > lit * share).unwrap();
+    (first(0.9) - first(0.1), row[0], lit)
+}
+
+/// The bigger its bulb, the softer a light's shadows' edges; those of a light
+/// without one as Bevy's, hard with Shadow Quality Low; and a lit surface doesn't
+/// shadow itself.
+#[test]
+fn a_bigger_bulb_has_softer_shadows() {
+    for by in [ShadowedBy::Point, ShadowedBy::Tube, ShadowedBy::Spot] {
+        let mut view = Drawing::new(dark());
+        view.look(|p| p.shoulder = Some(0.0));
+        view.solid(Vec3::new(40.0, 40.0, 0.1), Vec3::new(0.0, 0.0, -4.05), default());
+        // The view is behind the light, which lights nothing of the post it sees.
+        let post = view.solid(Vec3::new(0.5, 8.0, 0.02), Vec3::new(0.0, 0.0, -2.5), NosMaterial { base_color: Color::BLACK, ..default() });
+        let place = Transform::from_xyz(0.0, 0.0, -1.0);
+        let lamp = match by {
+            ShadowedBy::Spot => {
+                let light = NosSpotLight { color: Color::WHITE, intensity: 0.3, range: 12.0, angle: 60.0, fades_evenly: true, ..default() };
+                view.app.world_mut().spawn((light, place)).id()
+            }
+            // A tube up and down, so along the post: only its thickness is across.
+            ShadowedBy::Point | ShadowedBy::Tube => {
+                let length = if matches!(by, ShadowedBy::Tube) { 0.6 } else { 0.0 };
+                let up = place.with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+                let light = NosPointLight { color: Color::WHITE, intensity: 0.3, range: 12.0, length, fades_evenly: true, bounce: 0.0, ..default() };
+                view.app.world_mut().spawn((light, up)).id()
+            }
+        };
+        let with = |view: &mut Drawing, bulb: f32| {
+            let mut light = view.app.world_mut().entity_mut(lamp);
+            if let Some(mut light) = light.get_mut::<NosPointLight>() {
+                light.bulb_size = bulb;
+            } else {
+                light.get_mut::<NosSpotLight>().unwrap().bulb_size = bulb;
+            }
+            shadow_edge(view)
+        };
+        let name = ["point", "tube", "spot"][by as usize];
+        let (usual, dark, lit) = with(&mut view, 0.0);
+        assert!(dark < 0.005 && lit > 0.05 && usual <= 3, "{name}: {usual} pixels, {dark} to {lit}");
+        let (small, small_dark, small_lit) = with(&mut view, 0.1);
+        let (big, big_dark, big_lit) = with(&mut view, 0.3);
+        assert!(small > usual && big > small * 2, "{name}: {usual}, {small}, {big} pixels");
+        // As far from the post as the post is from the light: its edge is as wide
+        // as the bulb, 0.3 m at 4 m from the view.
+        let wide = 0.3 / 4.0 * SIZE.y as f32 / 2.0 / 30f32.to_radians().tan();
+        assert!((big as f32) > wide * 0.4 && (big as f32) < wide * 1.2, "{name}: {big} of {wide} pixels");
+        assert!(small_dark < 0.005 && big_dark < 0.005 && (small_lit - lit).abs() < 0.01 && (big_lit - lit).abs() < 0.01, "{name}: the middle dark, the wall lit");
+        assert_eq!(with(&mut view, 0.0), (usual, dark, lit), "{name}: as it was");
+
+        view.app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::Low;
+        assert!(with(&mut view, 0.3).0 <= 2, "{name}: hard edges");
+        view.app.world_mut().resource_mut::<ProjectSettings>().rendering.shadow_quality = ShadowQuality::Medium;
+
+        // Nothing in its way: the wall is as bright with any bulb, even where the
+        // light only grazes it.
+        view.app.world_mut().despawn(post);
+        with(&mut view, 0.0);
+        let point = view.draw();
+        with(&mut view, 1.0);
+        let bulb = view.draw();
+        for (x, y) in [(0.5, 0.5), (0.05, 0.5), (0.95, 0.1), (0.3, 0.9), (0.7, 0.02)] {
+            let (before, after) = (color_at(&point, x, y).x, color_at(&bulb, x, y).x);
+            assert!((before - after).abs() < 0.01, "{name}: {after} of {before} at {x}, {y}");
+        }
+    }
+}
+
+/// A light's Bulb size widens its shiny spot.
+#[test]
+fn a_bigger_bulb_has_a_wider_shiny_spot() {
+    let mut view = Drawing::new(dark());
+    view.look(|p| p.shoulder = Some(0.0));
+    let glossy = NosMaterial { base_color: Color::linear_rgb(0.1, 0.0, 0.0), roughness: 0.25, ..default() };
+    view.solid(Vec3::new(40.0, 40.0, 0.1), Vec3::new(0.0, 0.0, -3.05), glossy);
+    let light = NosPointLight { color: Color::WHITE, intensity: 0.2, range: 9.0, shadows: false, bounce: 0.0, ..default() };
+    let lamp = view.app.world_mut().spawn((light, Transform::default())).id();
+    // Only the spot is green.
+    let mut wide = |bulb: f32| {
+        view.app.world_mut().get_mut::<NosPointLight>(lamp).unwrap().bulb_size = bulb;
+        let picture = view.draw();
+        let row: Vec<f32> = (0..SIZE.x).map(|x| color_at(&picture, (x as f32 + 0.5) / SIZE.x as f32, 0.5).y).collect();
+        let most = row.iter().copied().fold(0.0, f32::max);
+        row.iter().filter(|value| **value > most / 2.0).count()
+    };
+    let (point, bulb) = (wide(0.0), wide(1.0));
+    assert!(bulb as f32 > point as f32 * 1.4, "{point}, {bulb} pixels");
+    assert_eq!(wide(0.0), point, "as it was");
+}
+
+/// A light's Shadow offset lets its light through what's thinner.
+#[test]
+fn a_shadow_starts_where_its_offset_says() {
+    let mut view = Drawing::new(dark());
+    view.look(|p| p.shoulder = Some(0.0));
+    view.solid(Vec3::new(40.0, 40.0, 0.1), Vec3::new(0.0, 0.0, -4.05), default());
+    // 10 cm in front of the wall, and black: its shadow is seen beside it.
+    view.solid(Vec3::new(1.0, 8.0, 0.02), Vec3::new(0.0, 0.0, -3.9), NosMaterial { base_color: Color::BLACK, ..default() });
+    let light = NosPointLight { color: Color::WHITE, intensity: 0.3, range: 12.0, bounce: 0.0, fades_evenly: true, ..default() };
+    let lamp = view.app.world_mut().spawn((light, Transform::from_xyz(-3.0, 0.0, -2.0))).id();
+    let mut beside = |offset: f32| {
+        view.app.world_mut().get_mut::<NosPointLight>(lamp).unwrap().shadow_offset = offset;
+        // 5 cm past its edge on the wall.
+        color_at(&view.draw(), 0.5 + 0.56 / 4.0 / 2.0 / (30f32.to_radians().tan() * 4.0 / 3.0), 0.5).x
+    };
+    let (usual, through) = (beside(0.04), beside(0.4));
+    assert!(usual < 0.005 && through > 0.03, "{usual}, {through}");
+    assert_eq!(beside(0.04), usual, "as it was");
 }

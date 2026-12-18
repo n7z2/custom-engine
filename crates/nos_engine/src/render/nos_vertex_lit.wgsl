@@ -17,7 +17,8 @@
 //   only then. Lights that cast shadows darken what's in their shadow, their
 //   bounced light too, so neither goes through walls; a tube light's row of
 //   lights is shadowed from its middle (our own light loop, as Bevy's
-//   `apply_pbr_lighting` with the same functions, for that).
+//   `apply_pbr_lighting` with the same functions, for that). A light with a Bulb
+//   size has soft-edged shadows (`soft_shadows.wgsl`).
 // * With SCREEN_SPACE_AMBIENT_OCCLUSION (Bevy's switch, set with ours:
 //   `ambient_occlusion.rs`) the light from all around, ambient and bounced, is
 //   darkened where things close by are in its way.
@@ -72,6 +73,7 @@
 }
 #import bevy_pbr::mesh_view_bindings::{view_transmission_texture, view_transmission_sampler}
 #import nos::volumetric_fog::fog_at
+#import nos::soft_shadows::{soft_point_shadow, soft_spot_shadow}
 #ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
 #import bevy_pbr::mesh_view_bindings::screen_space_ambient_occlusion_texture
 #endif
@@ -671,6 +673,49 @@ fn tube_shadow_of(light_id: u32, first: u32, end: u32, shadow_from: u32) -> u32 
     return NO_SHADOW;
 }
 
+// Where each pixel starts looking around a soft shadow's edge, as an angle: in the
+// pattern colours dither in, so its edge is as even as they are.
+fn shadow_turn(in: NosVertexOutput) -> f32 {
+    return bayer4(in.clip_position.xy) * 6.2831853;
+}
+
+// How far light `light_id`'s bulb reaches from its middle if its shadows have soft
+// edges, else 0: written below 0 where Bevy has the size for its own
+// (`light_settings.rs`). None with Shadow Quality Low, whose edges are hard.
+fn soft_bulb(light_id: u32) -> f32 {
+#ifdef SHADOW_FILTER_METHOD_HARDWARE_2X2
+    return 0.0;
+#else
+    return -clusterable_objects.data[light_id].soft_shadow_size;
+#endif
+}
+
+// How much of point light `light_id`'s light arrives at this pixel past what's in
+// its way, 0 to 1.
+fn point_shadow(light_id: u32, in: NosVertexOutput, n: vec3<f32>) -> f32 {
+    let side = shadow_side(n, clusterable_objects.data[light_id].position_radius.xyz - in.world_position);
+    let bulb = soft_bulb(light_id);
+    if bulb > 0.0 {
+        return soft_point_shadow(light_id, in.world_position, side, bulb, shadow_turn(in), metallic_roughness_sampler);
+    }
+    return shadows::fetch_point_shadow(light_id, vec4<f32>(in.world_position, 1.0), side);
+}
+
+// As `point_shadow`, of a spot light.
+fn spot_shadow(light_id: u32, in: NosVertexOutput, n: vec3<f32>) -> f32 {
+    let light = &clusterable_objects.data[light_id];
+    let side = shadow_side(n, (*light).position_radius.xyz - in.world_position);
+    let bulb = soft_bulb(light_id);
+    if bulb > 0.0 {
+        if !in_spot_cone(light_id, in.world_position) {
+            // No light of its there to look up a shadow for.
+            return 1.0;
+        }
+        return soft_spot_shadow(light_id, in.world_position, side, spot_direction(light_id), bulb, shadow_turn(in));
+    }
+    return shadows::fetch_spot_shadow(light_id, vec4<f32>(in.world_position, 1.0), side, (*light).shadow_map_near_z);
+}
+
 // Bevy's `point_light` (for a surface with no clear coat), with its shiny spot
 // times its Shine (`shine`, less 1, from `light_looks`): in one go, so a light's
 // Shine costs next to nothing. Recheck when Bevy is upgraded.
@@ -771,7 +816,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
             let caster = tube_shadow_of(light_id, first_point, first_spot, shadow_from);
             if caster != NO_SHADOW {
                 if caster != shadow_from {
-                    shadow = shadows::fetch_point_shadow(caster, world_position, shadow_side(n, clusterable_objects.data[caster].position_radius.xyz - in.world_position));
+                    shadow = point_shadow(caster, in, n);
                     shadow_from = caster;
                 }
                 lit = shadow;
@@ -797,8 +842,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
             }
             if caster != NO_SHADOW {
                 if caster != shadow_from {
-                    let near_z = clusterable_objects.data[caster].shadow_map_near_z;
-                    shadow = shadows::fetch_spot_shadow(caster, world_position, shadow_side(n, clusterable_objects.data[caster].position_radius.xyz - in.world_position), near_z);
+                    shadow = spot_shadow(caster, in, n);
                     shadow_from = caster;
                 }
                 lit = shadow;

@@ -271,6 +271,12 @@ pub fn section_shows(ui: &mut egui::Ui, title: &str, rows: impl FnOnce(&mut egui
     counted.is_some_and(|(shown, rows)| shown > 0 || (rows == 0 && !favourites))
 }
 
+/// Whether only some rows show now: changed ones (Show Only Changed), or the
+/// pinned.
+pub fn picks_rows(ui: &egui::Ui) -> bool {
+    with(ui.ctx(), |f| f.on || f.favourites_pass)
+}
+
 /// Whether the row `name` is drawn, `modified` saying if its value differs
 /// from its default (a row without a default counts as modified). While a
 /// section is counted ([`section_shows`]) this counts it and gives false.

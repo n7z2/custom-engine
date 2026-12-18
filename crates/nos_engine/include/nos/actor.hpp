@@ -1556,6 +1556,34 @@ public:
     bool set_bounce(Entity of, float share) { return api().light_set_bounce(ctx(), of.bits(), share); }
     /// 1 unless set; 0 if it isn't a placed light. Unreal: IndirectLightingIntensity.
     float bounce(Entity of) const { return api().light_bounce(ctx(), of.bits()); }
+    /// How big what shines is, lit per pixel: metres across, 0 (a point) to 2 (NaN
+    /// as 0). The bigger, the softer its shadows' edges, the more so the further
+    /// from what casts them, and the wider its shiny spots; a tube is as thick.
+    /// With the project's Shadow Quality Low edges stay hard. Soft edges take the
+    /// graphics card longer. Unreal: SetSourceRadius, half of it.
+    bool set_bulb_size(Entity of, float metres) { return api().light_set_bulb_size(ctx(), of.bits(), metres); }
+    /// 0 unless set, or if it isn't a light. Unreal: SourceRadius, half of it.
+    float bulb_size(Entity of) const { return api().light_bulb_size(ctx(), of.bits()); }
+    /// Where its shadows are looked up, lit per pixel: metres towards the light, 0
+    /// to 0.5 (NaN as its kind's usual). More against speckles on lit surfaces,
+    /// less where shadows don't touch what casts them. Unreal: SetShadowBias.
+    bool set_shadow_offset(Entity of, float metres) { return api().light_set_shadow_offset(ctx(), of.bits(), metres); }
+    /// Unless set, 0.04 for a point or tube light and 0.02 for a spot light; 0 if
+    /// it isn't a light. Unreal: ShadowBias.
+    float shadow_offset(Entity of) const { return api().light_shadow_offset(ctx(), of.bits()); }
+    /// As set_shadow_offset, off the surface the way it faces, in pixels of the
+    /// shadow map, 0 to 10: against stripes where its light only grazes a surface.
+    /// Unreal: SetShadowSlopeBias.
+    bool set_shadow_offset_on_slopes(Entity of, float pixels) { return api().light_set_shadow_offset_on_slopes(ctx(), of.bits(), pixels); }
+    /// Unless set, 1 for a point or tube light and 1.8 for a spot light; 0 if it
+    /// isn't a light. Unreal: ShadowSlopeBias.
+    float shadow_offset_on_slopes(Entity of) const { return api().light_shadow_offset_on_slopes(ctx(), of.bits()); }
+    /// Whether its shadows cut its light in volumetric fog (lit per pixel, where
+    /// there is such fog and it casts shadows). Off, its light there goes through
+    /// things, which saves time where nobody sees it. Unreal: SetCastVolumetricShadow.
+    bool set_shadows_in_fog(Entity of, bool on) { return api().light_set_shadows_in_fog(ctx(), of.bits(), on); }
+    /// On unless set; false if it isn't a light. Unreal: bCastVolumetricShadow.
+    bool shadows_in_fog(Entity of) const { return api().light_shadows_in_fog(ctx(), of.bits()); }
     /// Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue; NaN as 6500,
     /// white): a candle about 1900, an old bulb 2700, a tube 4000, moonlight
     /// about 8000. Its light takes that colour (times its own) once

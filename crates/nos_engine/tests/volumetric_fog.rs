@@ -113,6 +113,17 @@ fn a_lamps_cone_shows_in_fog_and_whats_in_its_way_cuts_it() {
     let through = at(&scene.draw(), OPEN);
     assert!(through > open * 0.6, "no shadows: {through} of {open}");
     scene.lamp().shadows = true;
+    // The same with only its Shadows in fog off, while what's under it stays dark;
+    // a Bulb size changes nothing there.
+    scene.lamp().shadows_in_fog = false;
+    let through = at(&scene.draw(), OPEN);
+    assert!(through > open * 0.6, "no shadows in fog: {through} of {open}");
+    scene.lamp().shadows_in_fog = true;
+    let before = scene.draw();
+    scene.lamp().bulb_size = 0.4;
+    let after = scene.draw();
+    assert!((at(&after, OPEN) - at(&before, OPEN)).abs() < 0.002 && at(&after, OPEN) < open * 0.2, "{}", at(&after, OPEN));
+    scene.lamp().bulb_size = 0.0;
     scene.app.world_mut().despawn(plate);
 
     // Something nearer than the fog's light hides it.

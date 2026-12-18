@@ -9,7 +9,10 @@ use bevy::prelude::*;
 use super::{group::LightGroup, StopSet};
 use crate::{
     demo::DemoFlicker,
-    render::{clamp_bounce, clamp_fade_curve, clamp_fog_glow, clamp_shine, clamp_warmth, LightHidden, NosPointLight, NosSpotLight, MOST_TUBE_LENGTH},
+    render::{
+        clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_fog_glow, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine, clamp_warmth, LightHidden,
+        NosPointLight, NosSpotLight, MOST_TUBE_LENGTH, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES,
+    },
     EngineMode,
 };
 
@@ -339,6 +342,102 @@ impl LightGroup<'_, '_> {
         .unwrap_or(0.0)
     }
 
+    /// How big what shines is, lit per pixel: metres across, 0 (a point) to 2 (NaN
+    /// as 0), until play stops. The bigger, the softer its shadows' edges, the
+    /// more so the further from what casts them, and the wider its shiny spots; a
+    /// tube is as thick. With the project's Shadow Quality Low edges stay hard.
+    /// Soft edges take the graphics card longer. False if `of` isn't a light.
+    /// Unreal: `UPointLightComponent::SetSourceRadius`, half of it.
+    pub fn set_bulb_size(self, of: Entity, metres: f32) -> bool {
+        let metres = clamp_bulb_size(metres);
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.bulb_size = metres,
+            AnyLight::Spot(mut l) => l.bulb_size = metres,
+        })
+        .is_some()
+    }
+
+    /// 0 unless set, or if it isn't a light. Unreal:
+    /// `UPointLightComponent::SourceRadius`, half of it.
+    pub fn bulb_size(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.bulb_size,
+            AnyLight::Spot(l) => l.bulb_size,
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// Where its shadows are looked up, lit per pixel: metres towards the light, 0
+    /// to 0.5 (NaN as its kind's usual), until play stops. More against speckles
+    /// on lit surfaces, less where shadows don't touch what casts them. False if
+    /// `of` isn't a light. Unreal: `ULightComponent::SetShadowBias`.
+    pub fn set_shadow_offset(self, of: Entity, metres: f32) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => {
+                let usual = if l.angle.is_some() { SPOT_SHADOW_OFFSET } else { SHADOW_OFFSET };
+                l.shadow_offset = clamp_shadow_offset(metres, usual);
+            }
+            AnyLight::Spot(mut l) => l.shadow_offset = clamp_shadow_offset(metres, SPOT_SHADOW_OFFSET),
+        })
+        .is_some()
+    }
+
+    /// Unless set, 0.04 for a point or tube light and 0.02 for a spot light; 0 if
+    /// it isn't a light. Unreal: `ULightComponent::ShadowBias`.
+    pub fn shadow_offset(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.shadow_offset,
+            AnyLight::Spot(l) => l.shadow_offset,
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// As `set_shadow_offset`, off the surface the way it faces, in pixels of the
+    /// shadow map, 0 to 10: against stripes where its light only grazes a surface.
+    /// False if `of` isn't a light. Unreal: `ULightComponent::SetShadowSlopeBias`.
+    pub fn set_shadow_offset_on_slopes(self, of: Entity, pixels: f32) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => {
+                let usual = if l.angle.is_some() { SPOT_SHADOW_OFFSET_ON_SLOPES } else { SHADOW_OFFSET_ON_SLOPES };
+                l.shadow_offset_on_slopes = clamp_shadow_offset_on_slopes(pixels, usual);
+            }
+            AnyLight::Spot(mut l) => l.shadow_offset_on_slopes = clamp_shadow_offset_on_slopes(pixels, SPOT_SHADOW_OFFSET_ON_SLOPES),
+        })
+        .is_some()
+    }
+
+    /// Unless set, 1 for a point or tube light and 1.8 for a spot light; 0 if it
+    /// isn't a light. Unreal: `ULightComponent::ShadowSlopeBias`.
+    pub fn shadow_offset_on_slopes(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.shadow_offset_on_slopes,
+            AnyLight::Spot(l) => l.shadow_offset_on_slopes,
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// Whether its shadows cut its light in volumetric fog, until play stops (lit
+    /// per pixel, where there is such fog and it casts shadows). Off, its light
+    /// there goes through things, which saves time where nobody sees it. False if
+    /// `of` isn't a light. Unreal: `ULightComponentBase::SetCastVolumetricShadow`.
+    pub fn set_shadows_in_fog(self, of: Entity, on: bool) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.shadows_in_fog = on,
+            AnyLight::Spot(mut l) => l.shadows_in_fog = on,
+        })
+        .is_some()
+    }
+
+    /// On unless set; false if it isn't a light. Unreal:
+    /// `ULightComponentBase::bCastVolumetricShadow`.
+    pub fn shadows_in_fog(self, of: Entity) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.shadows_in_fog,
+            AnyLight::Spot(l) => l.shadows_in_fog,
+        })
+        .unwrap_or(false)
+    }
+
     /// Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue; NaN as 6500,
     /// white), until play stops: a candle about 1900, an old bulb 2700, a tube
     /// 4000, moonlight about 8000. Its light takes that colour (times its own)
@@ -487,6 +586,14 @@ mod tests {
             assert_eq!((ctx.light().fade_curve(torch), ctx.light().shine(torch)), (curve, shine), "{set}");
         }
         assert!(!ctx.light().set_bounce(torch, 1.0) && ctx.light().bounce(torch) == 0.0, "never baked, and none per pixel");
+        assert_eq!((ctx.light().bulb_size(torch), ctx.light().shadows_in_fog(torch)), (0.0, true), "as every light");
+        let offsets = |ctx: &mut ActorContext| (ctx.light().shadow_offset(torch), ctx.light().shadow_offset_on_slopes(torch));
+        assert_eq!(offsets(&mut ctx), (0.02, 1.8), "as every spot light");
+        for (set, bulb, kept) in [(0.25, 0.25, (0.25, 0.25)), (-1.0, 0.0, (0.0, 0.0)), (f32::INFINITY, 2.0, (0.5, 10.0)), (f32::NAN, 0.0, (0.02, 1.8))] {
+            assert!(ctx.light().set_bulb_size(torch, set) && ctx.light().set_shadow_offset(torch, set) && ctx.light().set_shadow_offset_on_slopes(torch, set));
+            assert_eq!((ctx.light().bulb_size(torch), offsets(&mut ctx)), (bulb, kept), "{set}");
+        }
+        assert!(ctx.light().set_shadows_in_fog(torch, false) && !ctx.light().shadows_in_fog(torch));
         ctx.light().set_warmth(torch, 1900.0);
         assert!(ctx.light().set_colour_from_warmth(torch, true) && ctx.light().colour_from_warmth(torch));
         let spot = ctx.components().get::<NosSpotLight>(torch).unwrap();
@@ -503,9 +610,9 @@ mod tests {
     fn placed_lights_are_set_and_put_back_on_stop() {
         let mut app = test_app(60.0);
         let (warmth, colour_from_warmth) = (2700.0, true);
-        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 1.5, shadows: false, fog_glow: 3.0, fades_evenly: true, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth, colour_from_warmth };
+        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 1.5, shadows: false, fog_glow: 3.0, fades_evenly: true, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: crate::render::SHADOW_OFFSET, shadow_offset_on_slopes: crate::render::SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth, colour_from_warmth };
         let (warmth, colour_from_warmth) = (WHITE_WARMTH, false);
-        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth, colour_from_warmth };
+        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: crate::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: crate::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth, colour_from_warmth };
         let lamp = LevelObjectData { flicker: true, ..LevelObjectData::new("Lamp", Transform::IDENTITY, point) };
         let lamp = spawn_object(app.world_mut(), &lamp);
         let spot = spawn_object(app.world_mut(), &LevelObjectData::new("Spot", Transform::IDENTITY, spot));
@@ -548,6 +655,19 @@ mod tests {
         for (set, kept) in [(-1.0, 0.0), (f32::INFINITY, 6.0), (f32::NAN, 1.0)] {
             assert!(ctx.light().set_bounce(lamp, set) && ctx.light().bounce(lamp) == kept, "{set}");
         }
+        for (light, usual) in [(lamp, (0.04, 1.0)), (spot, (0.02, 1.8))] {
+            let offsets = |ctx: &mut ActorContext| (ctx.light().shadow_offset(light), ctx.light().shadow_offset_on_slopes(light));
+            assert_eq!((ctx.light().bulb_size(light), offsets(&mut ctx), ctx.light().shadows_in_fog(light)), (0.0, usual, true), "as placed");
+            assert!(ctx.light().set_shadow_offset(light, f32::NAN) && ctx.light().set_shadow_offset_on_slopes(light, f32::NAN));
+            assert_eq!(offsets(&mut ctx), usual, "its kind's");
+            assert!(ctx.light().set_bulb_size(light, 0.3) && ctx.light().set_shadows_in_fog(light, false));
+            assert!(ctx.light().set_shadow_offset(light, 0.1) && ctx.light().set_shadow_offset_on_slopes(light, 3.0));
+            assert_eq!((ctx.light().bulb_size(light), offsets(&mut ctx), ctx.light().shadows_in_fog(light)), (0.3, (0.1, 3.0), false));
+        }
+        assert!(!ctx.light().set_bulb_size(nothing, 1.0) && ctx.light().bulb_size(nothing) == 0.0, "not a light");
+        assert!(!ctx.light().set_shadow_offset(nothing, 0.1) && ctx.light().shadow_offset(nothing) == 0.0, "not a light");
+        assert!(!ctx.light().set_shadow_offset_on_slopes(nothing, 1.0) && ctx.light().shadow_offset_on_slopes(nothing) == 0.0, "not a light");
+        assert!(!ctx.light().set_shadows_in_fog(nothing, true) && !ctx.light().shadows_in_fog(nothing), "not a light");
         assert!(!ctx.light().set_fade_curve(nothing, 1.0) && ctx.light().fade_curve(nothing) == 0.0, "not a light");
         assert!(!ctx.light().set_shine(nothing, 1.0) && ctx.light().shine(nothing) == 0.0, "not a light");
         assert!(!ctx.light().set_bounce(nothing, 1.0) && ctx.light().bounce(nothing) == 0.0, "not a light");
@@ -566,6 +686,8 @@ mod tests {
         assert!(!light.shadows, "its Shadows as placed");
         assert_eq!((light.warmth, light.colour_from_warmth, light.length), (2700.0, true, 1.5), "its Warmth and tube as placed");
         assert_eq!((light.fade_curve, light.shine, light.bounce), (2.0, 1.0, 1.0), "how it fades and shines as placed");
+        let shadowed = (light.bulb_size, light.shadow_offset, light.shadow_offset_on_slopes, light.shadows_in_fog);
+        assert_eq!(shadowed, (0.0, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, true), "and its shadows");
         let spot_light = app.world().get::<NosPointLight>(spot).unwrap();
         assert_eq!((spot_light.warmth, spot_light.colour_from_warmth), (WHITE_WARMTH, false));
         assert_eq!(app.world().get::<NosPointLight>(spot).unwrap().angle, Some(30.0));

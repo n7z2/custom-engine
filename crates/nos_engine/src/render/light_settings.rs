@@ -1,7 +1,8 @@
 //! What a light can be told that Bevy's lights can't: its **Fade curve** (how it
-//! dies off towards its Reach), its **Shine** (its shiny spots) and its
-//! **Bounce** (how much of its light comes back from what it lights). Unreal:
-//! Light Falloff Exponent, Specular Scale and Indirect Lighting Intensity.
+//! dies off towards its Reach), its **Shine** (its shiny spots), its **Bounce**
+//! (how much of its light comes back from what it lights) and its **Bulb size**
+//! (how soft its shadows' edges are). Unreal: Light Falloff Exponent, Specular
+//! Scale, Indirect Lighting Intensity and Source Radius.
 //!
 //! Lit per vertex, [`Lamp`](super::Lamp) has the curve and the bake the bounce.
 //! Lit per pixel, the lights are Bevy's and have no place for any of these, but
@@ -11,12 +12,21 @@
 //! means "as every light". Read by `light_looks` and `bounced_from` in
 //! `nos_vertex_lit.wgsl` and by `volumetric_fog.wgsl`.
 //!
+//! The Bulb size goes where Bevy keeps the size for its own soft shadows, which
+//! are left switched off (`experimental_pbr_pcss`): they take a size in no unit
+//! (a bulb of 10 cm does nothing) and are grainy without temporal anti-aliasing.
+//! Ours (`soft_shadows.wgsl`) are told by a size below 0, which Bevy's shadows
+//! take as none, so volumetric fog, which uses those, needs no care. Bevy's lights
+//! have a place for the other settings of a light's shadows
+//! ([`NosPointLight::shadow_offset`] and on slopes).
+//!
 //! This leans on Bevy 0.16's insides: how those numbers lie in memory, and that
 //! nothing else uses them. Recheck when Bevy is upgraded (a test draws each).
 
 use std::collections::HashMap;
 
 use bevy::{
+    asset::{load_internal_asset, weak_handle},
     pbr::{GlobalClusterableObjectMeta, GpuClusterableObject, GpuClusterableObjects},
     prelude::*,
     render::{
@@ -37,6 +47,25 @@ pub const MOST_FADE_CURVE: f32 = 16.0;
 pub const MOST_SHINE: f32 = 2.0;
 /// The most a light's Bounce can be.
 pub const MOST_BOUNCE: f32 = 6.0;
+/// The biggest a light's bulb can be, in metres across.
+pub const MOST_BULB_SIZE: f32 = 2.0;
+/// Where a point or tube light's shadows are looked up until set, in metres
+/// towards it: half of Bevy's own 0.08, which let light through anything thinner
+/// than 8 cm along its way (stripes of light beside a cupboard door).
+pub const SHADOW_OFFSET: f32 = 0.04;
+/// As [`SHADOW_OFFSET`], how far off the surface, in shadow map pixels: more than
+/// Bevy's 0.6, to make up for it.
+pub const SHADOW_OFFSET_ON_SLOPES: f32 = 1.0;
+/// As [`SHADOW_OFFSET`], for a spot light: Bevy's own.
+pub const SPOT_SHADOW_OFFSET: f32 = SpotLight::DEFAULT_SHADOW_DEPTH_BIAS;
+/// As [`SHADOW_OFFSET_ON_SLOPES`], for a spot light: Bevy's own.
+pub const SPOT_SHADOW_OFFSET_ON_SLOPES: f32 = SpotLight::DEFAULT_SHADOW_NORMAL_BIAS;
+/// The most a light's Shadow offset can be, in metres.
+pub const MOST_SHADOW_OFFSET: f32 = 0.5;
+/// The most a light's Shadow offset on slopes can be, in shadow map pixels.
+pub const MOST_SHADOW_OFFSET_ON_SLOPES: f32 = 10.0;
+
+const SOFT_SHADOWS: Handle<Shader> = weak_handle!("7c1f4e0a-93d5-4b7e-a2c8-5de09b36f411");
 
 /// A setting kept between `least` and `most`; something that isn't a number is
 /// `usual`.
@@ -60,6 +89,21 @@ pub(crate) fn clamp_bounce(share: f32) -> f32 {
     kept_in(share, 0.0, MOST_BOUNCE, 1.0)
 }
 
+pub(crate) fn clamp_bulb_size(metres: f32) -> f32 {
+    kept_in(metres, 0.0, MOST_BULB_SIZE, 0.0)
+}
+
+/// `usual`: the kind of light's ([`SHADOW_OFFSET`], [`SPOT_SHADOW_OFFSET`]).
+pub(crate) fn clamp_shadow_offset(metres: f32, usual: f32) -> f32 {
+    kept_in(metres, 0.0, MOST_SHADOW_OFFSET, usual)
+}
+
+/// `usual`: the kind of light's ([`SHADOW_OFFSET_ON_SLOPES`],
+/// [`SPOT_SHADOW_OFFSET_ON_SLOPES`]).
+pub(crate) fn clamp_shadow_offset_on_slopes(pixels: f32, usual: f32) -> f32 {
+    kept_in(pixels, 0.0, MOST_SHADOW_OFFSET_ON_SLOPES, usual)
+}
+
 /// `light` with `left` of the way to its Reach to go (1 at the light, 0 at its
 /// Reach), faded along its Fade `curve`. As `faded` in `nos_vertex_lit.wgsl`.
 pub(crate) fn faded(light: Vec3, left: f32, curve: f32) -> Vec3 {
@@ -78,22 +122,26 @@ struct LightLooks {
     curve: f32,
     /// Shine less 1.
     shine: f32,
-    /// Bounce less 1, only for point lights: a spot's isn't shown per pixel.
+    /// Bounce less 1. A placed spot light's is sent too, but the shader doesn't
+    /// read it: only a point light's shows per pixel. Always 0 for a
+    /// [`NosSpotLight`], which has none.
     bounce: f32,
+    /// The Bulb size, metres across.
+    bulb: f32,
 }
 
 impl LightLooks {
-    fn new(fades_evenly: bool, curve: f32, shine: f32, bounce: f32) -> Self {
+    fn new(fades_evenly: bool, curve: f32, shine: f32, bounce: f32, bulb: f32) -> Self {
         let curve = if fades_evenly { clamp_fade_curve(curve) - FADE_CURVE } else { 0.0 };
-        Self { curve, shine: clamp_shine(shine) - 1.0, bounce: clamp_bounce(bounce) - 1.0 }
+        Self { curve, shine: clamp_shine(shine) - 1.0, bounce: clamp_bounce(bounce) - 1.0, bulb: clamp_bulb_size(bulb) }
     }
 
     fn of_point(light: &NosPointLight) -> Self {
-        Self::new(light.fades_evenly, light.fade_curve, light.shine, light.bounce)
+        Self::new(light.fades_evenly, light.fade_curve, light.shine, light.bounce, light.bulb_size)
     }
 
     fn of_spot(light: &NosSpotLight) -> Self {
-        Self::new(light.fades_evenly, light.fade_curve, light.shine, 1.0)
+        Self::new(light.fades_evenly, light.fade_curve, light.shine, 1.0, light.bulb_size)
     }
 
     /// In Bevy's two numbers left over: the curve (as a share of its most, in the
@@ -107,6 +155,13 @@ impl LightLooks {
         bytes[4..].copy_from_slice(&self.bounce.to_le_bytes());
         bytes
     }
+
+    /// Where Bevy keeps the size for its own soft shadows: how far the bulb
+    /// reaches from its middle, below 0 (the module's description says why).
+    /// Bevy's 0 for none.
+    fn packed_bulb(self) -> [u8; 4] {
+        (0.0 - self.bulb / 2.0).to_le_bytes()
+    }
 }
 
 /// Every light whose settings aren't every light's, in the render world.
@@ -117,6 +172,7 @@ pub(super) struct LightSettingsPlugin;
 
 impl Plugin for LightSettingsPlugin {
     fn build(&self, app: &mut App) {
+        load_internal_asset!(app, SOFT_SHADOWS, "soft_shadows.wgsl", Shader::from_wgsl);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
             .init_resource::<ChangedLooks>()
@@ -156,6 +212,12 @@ fn left_over(index: usize) -> u64 {
     (index as u64 + 1) * size - 8
 }
 
+/// Where in it the size for Bevy's soft shadows is (`soft_shadow_size`): before
+/// `shadow_map_near_z` and the two left over.
+fn soft_shadow_size(index: usize) -> u64 {
+    left_over(index) - 8
+}
+
 fn write_light_looks(looks: Res<ChangedLooks>, lights: Res<GlobalClusterableObjectMeta>, queue: Res<RenderQueue>) {
     if looks.0.is_empty() {
         return;
@@ -169,6 +231,9 @@ fn write_light_looks(looks: Res<ChangedLooks>, lights: Res<GlobalClusterableObje
         let Some(place) = lights.entity_to_index.get(entity).map(|index| left_over(*index)) else { continue };
         if place + 8 <= buffer.size() {
             queue.write_buffer(buffer, place, &look.packed());
+            if look.bulb > 0.0 {
+                queue.write_buffer(buffer, soft_shadow_size(lights.entity_to_index[entity]), &look.packed_bulb());
+            }
         }
     }
 }
@@ -182,6 +247,11 @@ mod tests {
         assert_eq!([0.0, 1.0, 2.0, 99.0, f32::NAN].map(clamp_fade_curve), [LEAST_FADE_CURVE, 1.0, 2.0, MOST_FADE_CURVE, FADE_CURVE]);
         assert_eq!([-1.0, 0.0, 0.4, f32::INFINITY, f32::NAN].map(clamp_shine), [0.0, 0.0, 0.4, MOST_SHINE, 1.0]);
         assert_eq!([-1.0, 0.0, 3.0, f32::INFINITY, f32::NAN].map(clamp_bounce), [0.0, 0.0, 3.0, MOST_BOUNCE, 1.0]);
+        assert_eq!([-1.0, 0.1, f32::INFINITY, f32::NAN].map(clamp_bulb_size), [0.0, 0.1, MOST_BULB_SIZE, 0.0]);
+        let offset = |metres: f32| clamp_shadow_offset(metres, SPOT_SHADOW_OFFSET);
+        assert_eq!([-1.0, 0.1, f32::INFINITY, f32::NAN].map(offset), [0.0, 0.1, MOST_SHADOW_OFFSET, SPOT_SHADOW_OFFSET]);
+        let slopes = |pixels: f32| clamp_shadow_offset_on_slopes(pixels, SHADOW_OFFSET_ON_SLOPES);
+        assert_eq!([-1.0, 3.0, f32::INFINITY, f32::NAN].map(slopes), [0.0, 3.0, MOST_SHADOW_OFFSET_ON_SLOPES, SHADOW_OFFSET_ON_SLOPES]);
     }
 
     #[test]
@@ -205,7 +275,7 @@ mod tests {
         let curved = NosPointLight { fade_curve: 8.0, ..default() };
         assert_eq!(LightLooks::of_point(&curved), default());
         let even = LightLooks::of_point(&NosPointLight { fades_evenly: true, shine: 0.0, bounce: 0.0, ..curved });
-        assert_eq!(even, LightLooks { curve: 6.0, shine: -1.0, bounce: -1.0 });
+        assert_eq!(even, LightLooks { curve: 6.0, shine: -1.0, bounce: -1.0, bulb: 0.0 });
 
         let halves = |look: LightLooks| {
             let bytes = look.packed();
@@ -214,8 +284,11 @@ mod tests {
         };
         let (curve, shine, bounce) = halves(even);
         assert!((curve - 6.0).abs() < 1e-3 && shine == -1.0 && bounce == -1.0, "{curve}, {shine}, {bounce}");
-        let low = LightLooks::new(true, LEAST_FADE_CURVE, MOST_SHINE, MOST_BOUNCE);
+        let low = LightLooks::new(true, LEAST_FADE_CURVE, MOST_SHINE, MOST_BOUNCE, 0.0);
         assert!((halves(low).0 + 1.5).abs() < 1e-3 && halves(low).1 == 1.0 && halves(low).2 == 5.0);
+        let bulb = |bulb_size: f32| LightLooks::of_spot(&NosSpotLight { bulb_size, ..default() });
+        assert_eq!(f32::from_le_bytes(bulb(0.3).packed_bulb()), -0.15, "half of it, told from Bevy's");
+        assert_eq!((bulb(0.3).packed(), bulb(0.0).packed_bulb()), ([0; 8], [0; 4]));
     }
 
     /// The numbers the shaders unpack with, and where they're written.
@@ -223,6 +296,7 @@ mod tests {
     fn the_shaders_read_what_is_written() {
         assert_eq!(GpuClusterableObject::min_size().get(), 80, "Bevy's light changed: is there still room in it?");
         assert_eq!((left_over(0), left_over(2)), (72, 232));
+        assert_eq!(soft_shadow_size(1), 144);
         let unpacked = format!("unpack2x16snorm((*light).texture_index).x * {:.1}", MOST_FADE_CURVE - FADE_CURVE);
         for shader in [include_str!("nos_vertex_lit.wgsl"), include_str!("volumetric_fog.wgsl")] {
             assert!(shader.contains(&unpacked), "{unpacked}");

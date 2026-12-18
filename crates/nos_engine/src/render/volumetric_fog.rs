@@ -20,7 +20,9 @@
 //!    much as its Fog glow says ([`NosPointLight::fog_glow`],
 //!    [`NosEnvironment::sun_fog_glow`](super::NosEnvironment::sun_fog_glow)), shadowed as it
 //!    shadows surfaces: not at all when its shadows, or the project's, are off.
-//!    A tube light's parts share its one shadow map.
+//!    Nor when its Shadows in fog are ([`NosPointLight::shadows_in_fog`]), which
+//!    saves looking them up in every cell it reaches. A tube light's parts share
+//!    its one shadow map.
 //! 2. `add_up` (`volumetric_fog_sum.wgsl`) adds the cells up from the eye
 //!    outwards: the light the fog up to there sends, and how much it hides.
 //!
@@ -229,10 +231,25 @@ fn shadow_casters<'a>(lights: impl Iterator<Item = (u32, &'a ExtractedPointLight
         .collect()
 }
 
-/// How much each real-time light shows in fog, those that don't as they are
-/// (1); worked out only while a view has fog.
+/// How a real-time light shows in fog.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct InFog {
+    /// Times its light ([`NosPointLight::fog_glow`]).
+    glow: f32,
+    /// Cut by its shadows, if it has any ([`NosPointLight::shadows_in_fog`]).
+    shadowed: bool,
+}
+
+impl Default for InFog {
+    fn default() -> Self {
+        Self { glow: 1.0, shadowed: true }
+    }
+}
+
+/// How each light shows in fog that doesn't as it is; worked out only while a
+/// view has fog.
 #[derive(Resource, Default)]
-struct FogGlows(HashMap<Entity, f32>);
+struct LightsInFog(HashMap<Entity, InFog>);
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -247,7 +264,7 @@ impl Plugin for VolumetricFogPlugin {
         load_internal_asset!(app, SUM_SHADER, "volumetric_fog_sum.wgsl", Shader::from_wgsl);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
-            .init_resource::<FogGlows>()
+            .init_resource::<LightsInFog>()
             .init_resource::<SpecializedRenderPipelines<LightPipeline>>()
             .add_systems(ExtractSchedule, extract)
             .add_systems(
@@ -288,11 +305,11 @@ struct Prepared {
 #[derive(Component)]
 struct LightPipelineId(CachedRenderPipelineId);
 
-/// The view's fog, and how much each light shows in it.
+/// The view's fog, and how each light shows in it.
 #[allow(clippy::type_complexity)]
 fn extract(
     mut commands: Commands,
-    mut glows: ResMut<FogGlows>,
+    mut in_fog: ResMut<LightsInFog>,
     cameras: Extract<Query<(RenderEntity, Option<&VolumetricFog>), With<Camera3d>>>,
     views: Query<(), With<Extracted>>,
     lights: Extract<
@@ -319,15 +336,16 @@ fn extract(
             None => {}
         }
     }
-    glows.0.clear();
+    in_fog.0.clear();
     if !any {
         return;
     }
     for (entity, point, spot, part) in &lights {
         let tube = part.and_then(|part| tubes.get(part.light).ok());
-        let glow = point.or(tube).map(|l| l.fog_glow).or(spot.map(|l| l.fog_glow)).unwrap_or(1.0);
-        if glow != 1.0 {
-            glows.0.insert(entity, glow);
+        let placed = point.or(tube).map(|l| InFog { glow: l.fog_glow, shadowed: l.shadows_in_fog });
+        let look = placed.or(spot.map(|l| InFog { glow: l.fog_glow, shadowed: l.shadows_in_fog })).unwrap_or_default();
+        if look != default() {
+            in_fog.0.insert(entity, look);
         }
     }
 }
@@ -340,7 +358,7 @@ fn prepare(
     views: Query<(Entity, &Extracted, &ExtractedCamera, &ExtractedView)>,
     lights: Query<(Entity, &ExtractedPointLight)>,
     indices: Res<GlobalClusterableObjectMeta>,
-    glows: Res<FogGlows>,
+    in_fog: Res<LightsInFog>,
     glass: Res<ViewSortedRenderPhases<Transmissive3d>>,
     (light_pipeline, sum): (Res<LightPipeline>, Res<SumPipelines>),
     mut textures: ResMut<TextureCache>,
@@ -351,7 +369,7 @@ fn prepare(
     }
     let lamps = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("volumetric_fog_lamps"),
-        contents: &lamp_numbers(&lights, &indices, &glows),
+        contents: &lamp_numbers(&lights, &indices, &in_fog),
         usage: BufferUsages::STORAGE,
     });
     for (entity, Extracted(fog), camera, view) in &views {
@@ -421,14 +439,15 @@ fn prepare(
 
 /// `fog_lamps` in `volumetric_fog.wgsl`, as its bytes: each of Bevy's lights at
 /// its place in their list. At least one, as a buffer can't be empty.
-fn lamp_numbers(lights: &Query<(Entity, &ExtractedPointLight)>, indices: &GlobalClusterableObjectMeta, glows: &FogGlows) -> Vec<u8> {
+fn lamp_numbers(lights: &Query<(Entity, &ExtractedPointLight)>, indices: &GlobalClusterableObjectMeta, in_fog: &LightsInFog) -> Vec<u8> {
     let listed = indices.entity_to_index.iter().filter_map(|(entity, index)| lights.get(*entity).ok().map(|(_, l)| (*index as u32, l)));
     let casters = shadow_casters(listed);
     let count = indices.entity_to_index.values().max().map_or(1, |most| most + 1);
     let mut numbers = vec![[0f32.to_bits(), NO_SHADOW]; count];
     for (entity, index) in indices.entity_to_index.iter() {
-        let glow = glows.0.get(entity).copied().unwrap_or(1.0);
-        numbers[*index] = [glow.to_bits(), casters.get(&(*index as u32)).copied().unwrap_or(NO_SHADOW)];
+        let look = in_fog.0.get(entity).copied().unwrap_or_default();
+        let caster = casters.get(&(*index as u32)).copied().filter(|_| look.shadowed);
+        numbers[*index] = [look.glow.to_bits(), caster.unwrap_or(NO_SHADOW)];
     }
     numbers.into_iter().flatten().flat_map(u32::to_le_bytes).collect()
 }

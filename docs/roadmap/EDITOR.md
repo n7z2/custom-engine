@@ -1470,6 +1470,8 @@ a game needs them:
 - [ ] A screen effect's colour setting opened out into its R, G, B (, A) number
       rows under the swatch, as Unreal's vector parameter can be (left out of
       roadmap item 20 part 5; the swatch opens the colour picker, which has them)
+- [ ] A light's Bulb size drawn round it in the viewport, as Unreal's source
+      radius is (left out of roadmap item 33 part 3)
 - [ ] Project Settings: Export... / Import... of a section's settings (left out
       of roadmap item 22 part 1)
 - [ ] Project Settings: a right-click menu on its rows (Copy, Paste, Reset to

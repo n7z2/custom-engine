@@ -5,7 +5,8 @@
 // "NotALight" if the setters refuse an object that isn't one (`other`, by name);
 // "Warmth" if its Warmth and Colour from warmth read back; "Tube" if a placed
 // point light (`lamp`, by name) takes a tube length and the spot refuses one;
-// "Looks" if Fade curve, Shine and Bounce (the placed one's only) read back.
+// "Looks" if Fade curve, Shine and Bounce (the placed one's only) read back;
+// "Shadows" if Bulb size, both shadow offsets and Shadows in fog do.
 #include <nos/actor.hpp>
 
 class LightProbe : public nos::Actor {
@@ -53,6 +54,16 @@ public:
             light.fade_curve(thing) == 0.0f && !light.set_shine(thing, 1.0f) && light.shine(thing) == 0.0f &&
             !light.set_bounce(thing, 1.0f) && light.bounce(thing) == 0.0f) {
             tags.add(self, "Looks");
+        }
+        if (light.bulb_size(self) == 0.0f && light.set_bulb_size(self, 0.25f) && light.bulb_size(self) == 0.25f &&
+            light.shadow_offset(self) == 0.02f && light.set_shadow_offset(self, 0.125f) && light.shadow_offset(self) == 0.125f &&
+            light.shadow_offset_on_slopes(self) == 1.8f && light.set_shadow_offset_on_slopes(self, 3.0f) &&
+            light.shadow_offset_on_slopes(self) == 3.0f && light.shadows_in_fog(self) && light.set_shadows_in_fog(self, false) &&
+            !light.shadows_in_fog(self) && bulb && light.shadow_offset(bulb) == 0.04f && light.shadow_offset_on_slopes(bulb) == 1.0f &&
+            light.set_bulb_size(bulb, 0.5f) && !light.set_bulb_size(thing, 1.0f) && !light.set_shadow_offset(thing, 0.1f) &&
+            light.shadow_offset(thing) == 0.0f && !light.set_shadow_offset_on_slopes(thing, 1.0f) &&
+            light.shadow_offset_on_slopes(thing) == 0.0f && !light.set_shadows_in_fog(thing, true) && !light.shadows_in_fog(thing)) {
+            tags.add(self, "Shadows");
         }
     }
 };

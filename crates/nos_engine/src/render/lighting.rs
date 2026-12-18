@@ -42,10 +42,12 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use super::{
+    clamp_bulb_size, clamp_shadow_offset, clamp_shadow_offset_on_slopes,
     draw_mode::{DrawMode, ShowFlags},
     fog_shown,
     time_of_day::EnvironmentNow,
-    LightHidden, NosEnvironment, NosMaterial, NosPointLight, NosSpotLight,
+    LightHidden, NosEnvironment, NosMaterial, NosPointLight, NosSpotLight, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET,
+    SPOT_SHADOW_OFFSET_ON_SLOPES,
 };
 use crate::{project::ProjectSettings, shadows::Effect};
 
@@ -95,7 +97,8 @@ impl LightingMethod {
 pub enum ShadowQuality {
     /// No real-time shadows: light goes through walls, the cheapest.
     Off,
-    /// Small shadow maps with hard edges, the sun's only near the camera.
+    /// Small shadow maps with hard edges whatever a light's Bulb size, the sun's
+    /// only near the camera.
     Low,
     /// Bevy's own sizes, soft edges.
     #[default]
@@ -337,14 +340,39 @@ pub fn tube_light_part_offset(length: f32, parts: usize, index: usize) -> f32 {
     -length / 2.0 + share * (index as f32 + 0.5)
 }
 
-/// How far towards a point light its shadow map is read, in metres, so a surface
-/// doesn't shadow itself: half of Bevy's own 0.08, which let light through
-/// anything thinner than 8 cm along its way (stripes of light beside a cupboard
-/// door). Unreal: a light's Shadow Bias.
-const POINT_SHADOW_DEPTH_BIAS: f32 = 0.04;
-/// As [`POINT_SHADOW_DEPTH_BIAS`], how far off the surface, in shadow map
-/// pixels: more than Bevy's 0.6, to make up for it. Unreal: Shadow Slope Bias.
-const POINT_SHADOW_NORMAL_BIAS: f32 = 1.0;
+/// What's the same in a placed light and one from game code of how big its bulb is
+/// and where its shadows start, as Bevy's lights take it.
+struct BulbAndOffsets {
+    /// From the bulb's middle to its edge.
+    radius: f32,
+    offset: f32,
+    on_slopes: f32,
+}
+
+impl BulbAndOffsets {
+    fn of_point(light: &NosPointLight) -> Self {
+        let (offset, on_slopes) = match light.angle {
+            None => (SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES),
+            Some(_) => (SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES),
+        };
+        Self::new(light.bulb_size, (light.shadow_offset, offset), (light.shadow_offset_on_slopes, on_slopes))
+    }
+
+    fn of_spot(light: &NosSpotLight) -> Self {
+        let (offset, on_slopes) = (SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES);
+        Self::new(light.bulb_size, (light.shadow_offset, offset), (light.shadow_offset_on_slopes, on_slopes))
+    }
+
+    /// Each offset with its kind of light's usual one. Never below 0: that's a
+    /// tube's key ([`tube_shadow_key`]).
+    fn new(bulb_size: f32, (offset, usual): (f32, f32), (on_slopes, usual_on_slopes): (f32, f32)) -> Self {
+        Self {
+            radius: clamp_bulb_size(bulb_size) / 2.0,
+            offset: clamp_shadow_offset(offset, usual),
+            on_slopes: clamp_shadow_offset_on_slopes(on_slopes, usual_on_slopes),
+        }
+    }
+}
 
 /// Whether a light casts real-time shadows: its Shadows are on, it's shown and
 /// `quality` draws any (a light switched off draws no shadow maps).
@@ -353,7 +381,8 @@ fn casts_shadows(light: &NosPointLight, hidden: bool, quality: ShadowQuality) ->
 }
 
 /// Ours as Bevy's: a spot if it has an angle, else a point; `share` of its
-/// light (a part of a tube light), as big as that part's piece of the tube.
+/// light (a part of a tube light), as big as that part's piece of the tube, or
+/// as its bulb where that's bigger.
 /// It casts shadows as [`casts_shadows`] says, except a part of a tube light,
 /// which casts none of its own: with `tube` (its tube's [`tube_shadow_key`])
 /// it's shadowed by its tube's [`tube_shadow_light`], which the per-pixel
@@ -361,7 +390,8 @@ fn casts_shadows(light: &NosPointLight, hidden: bool, quality: ShadowQuality) ->
 fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: ShadowQuality, tube: Option<f32>) -> RealTimeLight {
     let share = share.max(1);
     let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) / share as f32 };
-    let radius = light.length / share as f32 / 2.0;
+    let look = BulbAndOffsets::of_point(light);
+    let radius = (light.length / share as f32 / 2.0).max(look.radius);
     let shadows = share == 1 && casts_shadows(light, hidden, quality);
     match light.angle {
         None => {
@@ -371,8 +401,8 @@ fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: S
                 range: light.range,
                 radius,
                 shadows_enabled: shadows,
-                shadow_depth_bias: POINT_SHADOW_DEPTH_BIAS,
-                shadow_normal_bias: POINT_SHADOW_NORMAL_BIAS,
+                shadow_depth_bias: look.offset,
+                shadow_normal_bias: look.on_slopes,
                 // See [`spot`].
                 affects_lightmapped_mesh_diffuse: !light.fades_evenly,
                 ..default()
@@ -383,7 +413,7 @@ fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: S
             RealTimeLight::Point(point)
         }
         Some(angle) => {
-            let mut spot = spot(light.shining_colour(), intensity, light.range, angle, shadows, light.fades_evenly);
+            let mut spot = spot(light.shining_colour(), intensity, light.range, angle, shadows, light.fades_evenly, look);
             if let Some(key) = tube {
                 spot.shadow_depth_bias = -key;
             }
@@ -400,7 +430,8 @@ fn real_time_light(light: &NosPointLight, hidden: bool, share: usize, quality: S
 /// Read by `tube_shadow_of` in `nos_vertex_lit.wgsl`.
 ///
 /// This leans on Bevy 0.16's insides: a light's radius only goes to its
-/// `soft_shadow_size` when soft shadows are on (we don't turn them on), and an
+/// `soft_shadow_size` when soft shadows are on (we don't turn them on; what's
+/// written there for a Bulb size is `light_settings.rs`'s), and an
 /// unshadowed light's bias is passed through unused. Recheck both when Bevy is
 /// upgraded.
 pub fn tube_shadow_key(light: Entity) -> f32 {
@@ -420,18 +451,19 @@ fn tube_shadow_light(light: &NosPointLight, hidden: bool, quality: ShadowQuality
         return None;
     }
     let range = light.range + light.length / 2.0;
+    let look = BulbAndOffsets { radius: key, ..BulbAndOffsets::of_point(light) };
     Some(match light.angle {
         None => RealTimeLight::Point(PointLight {
             color: Color::BLACK,
             intensity: 0.0,
             range,
-            radius: key,
+            radius: look.radius,
             shadows_enabled: true,
-            shadow_depth_bias: POINT_SHADOW_DEPTH_BIAS,
-            shadow_normal_bias: POINT_SHADOW_NORMAL_BIAS,
+            shadow_depth_bias: look.offset,
+            shadow_normal_bias: look.on_slopes,
             ..default()
         }),
-        Some(angle) => RealTimeLight::Spot(SpotLight { radius: key, ..spot(Color::BLACK, 0.0, range, angle, true, false) }),
+        Some(angle) => RealTimeLight::Spot(spot(Color::BLACK, 0.0, range, angle, true, false, look)),
     })
 }
 
@@ -441,7 +473,7 @@ fn tube_shadow_light(light: &NosPointLight, hidden: bool, quality: ShadowQuality
 /// One that `fades_evenly` is told to our shaders by Bevy's switch for light on
 /// lightmapped things: we have no lightmaps, and it's the only free one a light
 /// takes to the graphics card. Recheck when Bevy is upgraded.
-fn spot(color: Color, intensity: f32, range: f32, angle: f32, shadows: bool, fades_evenly: bool) -> SpotLight {
+fn spot(color: Color, intensity: f32, range: f32, angle: f32, shadows: bool, fades_evenly: bool, look: BulbAndOffsets) -> SpotLight {
     let outer = angle.to_radians().clamp(0.0, PI / 2.0);
     SpotLight {
         color,
@@ -449,7 +481,10 @@ fn spot(color: Color, intensity: f32, range: f32, angle: f32, shadows: bool, fad
         range,
         outer_angle: outer,
         inner_angle: outer * 0.5,
+        radius: look.radius,
         shadows_enabled: shadows,
+        shadow_depth_bias: look.offset,
+        shadow_normal_bias: look.on_slopes,
         affects_lightmapped_mesh_diffuse: !fades_evenly,
         ..default()
     }
@@ -467,6 +502,7 @@ fn same_point(a: &PointLight, b: &PointLight) -> bool {
         && a.radius == b.radius
         && a.shadows_enabled == b.shadows_enabled
         && a.shadow_depth_bias == b.shadow_depth_bias
+        && a.shadow_normal_bias == b.shadow_normal_bias
         && a.affects_lightmapped_mesh_diffuse == b.affects_lightmapped_mesh_diffuse
 }
 
@@ -479,6 +515,7 @@ fn same_spot(a: &SpotLight, b: &SpotLight) -> bool {
         && a.inner_angle == b.inner_angle
         && a.shadows_enabled == b.shadows_enabled
         && a.shadow_depth_bias == b.shadow_depth_bias
+        && a.shadow_normal_bias == b.shadow_normal_bias
         && a.affects_lightmapped_mesh_diffuse == b.affects_lightmapped_mesh_diffuse
 }
 
@@ -591,7 +628,7 @@ fn light_per_pixel(
     }
     for (entity, light, hidden, now) in &spots {
         let intensity = if hidden { 0.0 } else { lumens(light.intensity, light.range) };
-        let wanted = spot(light.shining_colour(), intensity, light.range, light.angle, light.shadows && !hidden && quality.casts(), light.fades_evenly);
+        let wanted = spot(light.shining_colour(), intensity, light.range, light.angle, light.shadows && !hidden && quality.casts(), light.fades_evenly, BulbAndOffsets::of_spot(light));
         if !now.is_some_and(|s| same_spot(s, &wanted)) {
             commands.entity(entity).insert(wanted);
         }
@@ -1117,7 +1154,7 @@ mod tests {
         assert_eq!(casts(&mut app), [true, false, true, true], "on by default, as Unreal's; off where a light says");
         let world = app.world();
         let bias = |e: Entity| world.get::<PointLight>(e).map(|l| (l.shadow_depth_bias, l.shadow_normal_bias)).unwrap();
-        let ours = (POINT_SHADOW_DEPTH_BIAS, POINT_SHADOW_NORMAL_BIAS);
+        let ours = (SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES);
         assert_eq!((bias(bulb), bias(tube)), (ours, ours), "a tube's shadow light too");
         assert!(!world.get::<PointLight>(off).unwrap().shadows_enabled, "switched off: no shadow maps drawn");
         assert!(!world.get::<SpotLight>(torch_off).unwrap().shadows_enabled, "a flashlight switched off neither");
@@ -1142,10 +1179,36 @@ mod tests {
         let world = app.world_mut();
         assert!(world.get::<PointLight>(tube).is_none());
         let biases: Vec<f32> = world.query_filtered::<&PointLight, With<TubeLightPart>>().iter(world).map(|p| p.shadow_depth_bias).collect();
-        assert!(biases.iter().all(|&b| b == POINT_SHADOW_DEPTH_BIAS), "{biases:?}");
+        assert!(biases.iter().all(|&b| b == SHADOW_OFFSET), "{biases:?}");
         app.world_mut().get_mut::<NosPointLight>(tube).unwrap().shadows = true;
         app.update();
         assert!(app.world().get::<PointLight>(tube).is_some_and(|p| p.shadows_enabled));
+
+        // Its own offsets, a tube's on its shadow light, and a bulb's size (a tube's
+        // on its parts). One below 0 would be a tube's key.
+        let world = app.world_mut();
+        let set = |light: &mut NosPointLight, offset: f32| {
+            (light.shadow_offset, light.shadow_offset_on_slopes, light.bulb_size) = (offset, 3.0, 0.4);
+        };
+        set(&mut world.get_mut::<NosPointLight>(bulb).unwrap(), -2.0);
+        set(&mut world.get_mut::<NosPointLight>(tube).unwrap(), 0.1);
+        set(&mut world.get_mut::<NosPointLight>(spot_lamp).unwrap(), f32::NAN);
+        {
+            let mut torch = world.get_mut::<NosSpotLight>(torch).unwrap();
+            (torch.shadow_offset, torch.shadow_offset_on_slopes, torch.bulb_size) = (0.1, 3.0, 0.4);
+        }
+        app.update();
+        let world = app.world_mut();
+        let point = |e: Entity| world.get::<PointLight>(e).map(|l| (l.shadow_depth_bias, l.shadow_normal_bias, l.radius)).unwrap();
+        assert_eq!((point(bulb), point(tube)), ((0.0, 3.0, 0.2), (0.1, 3.0, key)));
+        let spot = |e: Entity| world.get::<SpotLight>(e).map(|l| (l.shadow_depth_bias, l.shadow_normal_bias, l.radius)).unwrap();
+        assert_eq!((spot(spot_lamp), spot(torch)), ((SPOT_SHADOW_OFFSET, 3.0, 0.2), (0.1, 3.0, 0.2)));
+        let parts = world.query_filtered::<&PointLight, With<TubeLightPart>>().iter(world).map(|p| p.radius).collect::<Vec<_>>();
+        assert!(parts.iter().all(|&radius| radius == 0.2), "as thick as its bulb: {parts:?}");
+        // Only one of them changed is seen too.
+        app.world_mut().get_mut::<NosPointLight>(bulb).unwrap().shadow_offset_on_slopes = 4.0;
+        app.update();
+        assert_eq!(app.world().get::<PointLight>(bulb).unwrap().shadow_normal_bias, 4.0);
 
         // Switched by game code, then the project's quality changes.
         app.world_mut().get_mut::<NosSpotLight>(torch).unwrap().shadows = false;

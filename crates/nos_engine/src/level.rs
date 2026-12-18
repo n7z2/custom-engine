@@ -35,7 +35,7 @@ use crate::{
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
     project::ProjectSettings,
-    render::{lighting::{CastsNoShadow, LightingMethod}, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_bounce, clamp_fade_curve, clamp_fog_glow, clamp_shine, clamp_warmth, FADE_CURVE, WHITE_WARMTH},
+    render::{lighting::{CastsNoShadow, LightingMethod}, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_fog_glow, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine, clamp_warmth, FADE_CURVE, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES, WHITE_WARMTH},
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
     video::{VideoScreen, VideoSource},
@@ -525,6 +525,22 @@ pub enum ObjectKind {
         /// written at 1.
         #[serde(default = "default_one", skip_serializing_if = "is_one")]
         bounce: f32,
+        /// How big what shines is, metres across ([`NosPointLight::bulb_size`]);
+        /// not written at 0.
+        #[serde(default, skip_serializing_if = "is_none_of_it")]
+        bulb_size: f32,
+        /// Where its shadows start ([`NosPointLight::shadow_offset`]); not written
+        /// at every such light's.
+        #[serde(default = "usual_shadow_offset", skip_serializing_if = "is_usual_shadow_offset")]
+        shadow_offset: f32,
+        /// The same on slopes ([`NosPointLight::shadow_offset_on_slopes`]); not
+        /// written at every such light's.
+        #[serde(default = "usual_offset_on_slopes", skip_serializing_if = "is_usual_offset_on_slopes")]
+        shadow_offset_on_slopes: f32,
+        /// Its shadows cut its light in volumetric fog
+        /// ([`NosPointLight::shadows_in_fog`]); not written when on.
+        #[serde(default = "default_true", skip_serializing_if = "Clone::clone")]
+        shadows_in_fog: bool,
         /// Its Warmth in kelvin ([`NosPointLight::warmth`]); not written at white's.
         #[serde(default = "white_warmth", skip_serializing_if = "is_white_warmth")]
         warmth: f32,
@@ -561,6 +577,22 @@ pub enum ObjectKind {
         /// written at 1.
         #[serde(default = "default_one", skip_serializing_if = "is_one")]
         bounce: f32,
+        /// How big what shines is, metres across ([`NosPointLight::bulb_size`]);
+        /// not written at 0.
+        #[serde(default, skip_serializing_if = "is_none_of_it")]
+        bulb_size: f32,
+        /// Where its shadows start ([`NosPointLight::shadow_offset`]); not written
+        /// at every such light's.
+        #[serde(default = "usual_spot_shadow_offset", skip_serializing_if = "is_usual_spot_shadow_offset")]
+        shadow_offset: f32,
+        /// The same on slopes ([`NosPointLight::shadow_offset_on_slopes`]); not
+        /// written at every such light's.
+        #[serde(default = "usual_spot_offset_on_slopes", skip_serializing_if = "is_usual_spot_offset_on_slopes")]
+        shadow_offset_on_slopes: f32,
+        /// Its shadows cut its light in volumetric fog
+        /// ([`NosPointLight::shadows_in_fog`]); not written when on.
+        #[serde(default = "default_true", skip_serializing_if = "Clone::clone")]
+        shadows_in_fog: bool,
         /// Its Warmth in kelvin ([`NosPointLight::warmth`]); not written at white's.
         #[serde(default = "white_warmth", skip_serializing_if = "is_white_warmth")]
         warmth: f32,
@@ -652,6 +684,42 @@ fn usual_fade_curve() -> f32 {
 
 fn is_usual_fade_curve(curve: &f32) -> bool {
     *curve == FADE_CURVE
+}
+
+fn is_none_of_it(value: &f32) -> bool {
+    *value == 0.0
+}
+
+fn usual_shadow_offset() -> f32 {
+    SHADOW_OFFSET
+}
+
+fn is_usual_shadow_offset(metres: &f32) -> bool {
+    *metres == SHADOW_OFFSET
+}
+
+fn usual_offset_on_slopes() -> f32 {
+    SHADOW_OFFSET_ON_SLOPES
+}
+
+fn is_usual_offset_on_slopes(pixels: &f32) -> bool {
+    *pixels == SHADOW_OFFSET_ON_SLOPES
+}
+
+fn usual_spot_shadow_offset() -> f32 {
+    SPOT_SHADOW_OFFSET
+}
+
+fn is_usual_spot_shadow_offset(metres: &f32) -> bool {
+    *metres == SPOT_SHADOW_OFFSET
+}
+
+fn usual_spot_offset_on_slopes() -> f32 {
+    SPOT_SHADOW_OFFSET_ON_SLOPES
+}
+
+fn is_usual_spot_offset_on_slopes(pixels: &f32) -> bool {
+    *pixels == SPOT_SHADOW_OFFSET_ON_SLOPES
 }
 
 fn white_warmth() -> f32 {
@@ -1266,26 +1334,30 @@ pub fn replace_level(world: &mut World, level: &Level) {
 
 fn light_from_kind(kind: &ObjectKind) -> Option<NosPointLight> {
     match *kind {
-        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth } => {
+        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth } => {
             let (color, fog_glow, warmth) = (from_srgb3(color), clamp_fog_glow(fog_glow), clamp_warmth(warmth));
             let (fade_curve, shine, bounce) = (clamp_fade_curve(fade_curve), clamp_shine(shine), clamp_bounce(bounce));
-            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth })
+            let (bulb_size, shadow_offset) = (clamp_bulb_size(bulb_size), clamp_shadow_offset(shadow_offset, SHADOW_OFFSET));
+            let shadow_offset_on_slopes = clamp_shadow_offset_on_slopes(shadow_offset_on_slopes, SHADOW_OFFSET_ON_SLOPES);
+            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth })
         }
-        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth } => {
+        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth } => {
             let (color, angle, fog_glow, warmth) = (from_srgb3(color), Some(angle), clamp_fog_glow(fog_glow), clamp_warmth(warmth));
             let (fade_curve, shine, bounce) = (clamp_fade_curve(fade_curve), clamp_shine(shine), clamp_bounce(bounce));
-            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth })
+            let (bulb_size, shadow_offset) = (clamp_bulb_size(bulb_size), clamp_shadow_offset(shadow_offset, SPOT_SHADOW_OFFSET));
+            let shadow_offset_on_slopes = clamp_shadow_offset_on_slopes(shadow_offset_on_slopes, SPOT_SHADOW_OFFSET_ON_SLOPES);
+            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth })
         }
         _ => None,
     }
 }
 
 fn light_to_kind(light: &NosPointLight, intensity: f32) -> ObjectKind {
-    let NosPointLight { range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth, .. } = *light;
+    let NosPointLight { range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, .. } = *light;
     let color = srgb3(light.color);
     match light.angle {
-        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth },
-        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth },
+        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth },
+        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth },
     }
 }
 
@@ -1723,22 +1795,31 @@ mod tests {
         let old = "PointLight(color: (1.0, 1.0, 1.0), intensity: 1.0, range: 5.0, mode: Baked)";
         let mut kind: ObjectKind = ron::from_str(old).unwrap();
         let written = ron::to_string(&kind).unwrap();
-        for unset in ["fog_glow", "fades_evenly", "fade_curve", "shine", "bounce", "warmth", "colour_from_warmth"] {
+        for unset in ["fog_glow", "fades_evenly", "fade_curve", "shine", "bounce", "bulb_size", "shadow_offset", "shadows_in_fog", "warmth", "colour_from_warmth"] {
             assert!(!written.contains(unset), "written only when set: {written}");
         }
-        let ObjectKind::PointLight { length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth, .. } = &mut kind else {
+        let ObjectKind::PointLight { length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, .. } = &mut kind else {
             panic!("{kind:?}");
         };
         assert_eq!((*length, *shadows, *fog_glow, *fades_evenly), (0.0, true, 1.0, false));
         assert_eq!((*warmth, *colour_from_warmth), (WHITE_WARMTH, false), "white, and its own colour");
         assert_eq!((*fade_curve, *shine, *bounce), (FADE_CURVE, 1.0, 1.0), "as every light");
+        assert_eq!((*bulb_size, *shadow_offset, *shadow_offset_on_slopes, *shadows_in_fog), (0.0, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, true));
         (*fade_curve, *shine, *bounce) = (8.0, 0.25, 3.0);
+        (*bulb_size, *shadow_offset, *shadow_offset_on_slopes, *shadows_in_fog) = (0.1, 0.02, 2.5, false);
         (*length, *shadows, *fog_glow, *fades_evenly, *warmth, *colour_from_warmth) = (2.0, false, 0.5, true, 2700.0, true);
         let written = ron::to_string(&kind).unwrap();
         assert!(written.contains("fog_glow:0.5") && written.contains("fade_curve:8.0") && written.contains("shine:0.25") && written.contains("bounce:3.0"), "{written}");
+        for set in ["bulb_size:0.1", "shadow_offset:0.02", "shadow_offset_on_slopes:2.5", "shadows_in_fog:false"] {
+            assert!(written.contains(set), "{set}: {written}");
+        }
         assert!(written.contains("warmth:2700.0") && written.contains("colour_from_warmth:true"), "{written}");
 
         let spot = "SpotLight(color: (0.0, 0.0, 1.0), intensity: 2.0, range: 5.0, angle: 30.0, mode: Dynamic)";
+        let placed = light_from_kind(&ron::from_str(spot).unwrap()).unwrap();
+        assert_eq!((placed.shadow_offset, placed.shadow_offset_on_slopes), (SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES), "a spot light's own");
+        let written = ron::to_string(&ron::from_str::<ObjectKind>(spot).unwrap()).unwrap();
+        assert!(!written.contains("shadow_offset") && !written.contains("bulb_size") && !written.contains("in_fog"), "{written}");
         for kind in [kind, ron::from_str(spot).unwrap()] {
             let mut world = World::new();
             let id = world.spawn(light_from_kind(&kind).unwrap()).id();

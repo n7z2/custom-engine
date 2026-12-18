@@ -742,6 +742,10 @@ mod tests {
             fade_curve: nos_engine::render::FADE_CURVE,
             shine: 1.0,
             bounce: 1.0,
+            bulb_size: 0.0,
+            shadow_offset: nos_engine::render::SHADOW_OFFSET,
+            shadow_offset_on_slopes: nos_engine::render::SHADOW_OFFSET_ON_SLOPES,
+            shadows_in_fog: true,
             warmth: nos_engine::render::WHITE_WARMTH,
             colour_from_warmth: false,
         };
@@ -790,6 +794,10 @@ mod tests {
                 fade_curve: nos_engine::render::FADE_CURVE,
                 shine: 1.0,
                 bounce: 1.0,
+                bulb_size: 0.0,
+                shadow_offset: nos_engine::render::SHADOW_OFFSET,
+                shadow_offset_on_slopes: nos_engine::render::SHADOW_OFFSET_ON_SLOPES,
+                shadows_in_fog: true,
                 warmth: nos_engine::render::WHITE_WARMTH,
                 colour_from_warmth: false,
             };
