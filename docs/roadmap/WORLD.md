@@ -84,9 +84,9 @@ Blender"). The engine shows them well:
 - [x] Many copies of a model (grass, plants, trees scattered in Blender) drawn in
       batches; small ones hidden with distance
 - [x] Wind sway as a material option
-- [ ] Cut-out leaves and grass sorted and lit right in both lighting methods
+- [x] Cut-out leaves and grass sorted and lit right in both lighting methods
 - [x] Big areas split into chunks in Blender so far parts can be skipped
-- [ ] The Apartment: a small yard or patch of woods outside, from Blender
+- [x] The Apartment: a small yard or patch of woods outside, from Blender
 
 ### Roadmap item 30 in parts (planned 2026-12-17)
 Each part builds, passes the tests, and leaves what's there as it was in both
@@ -214,7 +214,10 @@ lighting methods.
   - The LeavesTest level (`test_level/tools/make_leaves_test.py`, and LeavesTestOff
     without the settings): wet grass, a wood with fog and a gap for the moon, a lamp,
     a cloth seen from its back
-- [ ] Part 4, the Apartment's yard or woods. To know: ground cut into squares of about
+- [x] Part 4, the Apartment's yard or woods (`test_level/tools/make_woods.py`, which
+  makes `Meshes/Outside/woods_ground.glb`, `woods_trees.glb` and the ground's layer
+  textures in `Textures/Outside/`; placed as Woods Ground and Woods Trees in the
+  Outside folder). To know: ground cut into squares of about
   half a metre takes baked light and painted edges well;
   `test_level/tools/make_layers_test.py` is an example of such ground
   - Decided with the user: woods, seen from the living room window. A strip of wet
@@ -225,6 +228,38 @@ lighting methods.
     stay. Per pixel, a few branches at the gap's edges may cast swaying shadows inside
   - To look at only for now: no way out, nothing to walk on. Walking in it is later,
     if the user asks
+  - Done so: ground from the wall to 45 m out, 64 m wide, in 16 chunks (half-metre
+    squares up to 16 m out, metre squares beyond, the edge between them without
+    cracks), painted wet grass, forest floor and mud (Texture Layers); 2600 clumps of
+    wet grass near the house and along the moon's way, lit as the ground, both sides,
+    full far away, swaying, thinned out from 14 to 22 m (where the fog has them);
+    spruces and alders (139 and 85 copies) from 9.5 to 44 m, lit as round crowns,
+    swaying. The level's own wind (none set, so 1 to +X, as the rain blows). Both
+    models have No collision. No engine change
+  - The gap: worked out by the script from the level's Night Sky (03:14) to Passing
+    Night's `until` (04:30), through the window's opening: no tree stands in the
+    moon's way, crowns reach into its edges by 0.25 m at most. No branch shadow was
+    seen inside: the shaft and the window's shadow are as they were, at 03:14 and 04:30
+  - Wet is Roughness 0.35 (grass) and 0.45 (ground) in the files: per pixel the moon
+    glints on them; per vertex they're dark. Needles are 0.8: wet needles looked like
+    snow. The rain was already there and falls on to the grass by the window
+  - Cost (dev build, hidden 1920x1080, no vsync, the woods shown and hidden in turns
+    within one run, medians; the old build of 7569839 for "before"): baked light
+    1.1 s before, 1.5 s after (47,142 vertices, was 40,546), and 14 ms for the copies.
+    Facing the window per vertex 6.1 ms before, 8.8 with the woods (7.1 hidden); per
+    pixel at Medium 14.3 before, 18.7; at High 17.0, 24.4. Facing into the room per
+    vertex 6.1 before, 8.0; per pixel at High 27.0 before, 30.7: the trees cast the
+    moon's shadows even when out of view (about 1 ms of it the alders', 1 ms the
+    spruces'). 4,200 clumps packed against the wall cost 2.7 ms per vertex where
+    2,600 spread further cost 0.4 (the grass alone): grass close to the camera is
+    what costs
+  - Cast shadows off for the Copies of Grass was tried (the ground shown and hidden
+    in turns, per pixel at High): facing the room 1.5 ms for the ground with their
+    shadows, 0.0 without; facing the window 3.4 and 2.3. Per vertex no difference
+    (within noise). Left on: without them the moonlit grass seen from the window is a
+    flat pale sheet, not blades
+  - Through hairline gaps where walls meet, a few pixels now show the dark woods
+    where the sky's black was (old, in the walls; "Known" below)
 
 Later (left out of part 3b):
 - [ ] Light through leaves (Unreal's Two Sided Foliage subsurface colour): the back
@@ -277,6 +312,26 @@ Known (found in review of part 1, not fixed yet):
 - [ ] When another texture is chosen for a layer, the ground shows without its layers
       until that file has loaded (read in the code, not seen): keep the old ones until
       then
+
+Known (found in part 4, older):
+- [ ] Where the Apartment's walls meet there are hairline gaps a pixel wide that show
+      what's outside (a few dark dots at corners, seen in pixel comparisons only)
+- [ ] The woods cost per pixel even when not in view, as they cast the moon's shadows
+      into the room's cascades (about 3.7 ms at High): a cheaper way for far casters
+      (Unreal's distance field shadows, or shadows cached for what doesn't move)
+- [ ] Lit per vertex the woods cost about 1.9 ms facing away from them (8.0 against
+      6.1 before), and hidden they still leave 7.1 against 6.1 facing the window:
+      cause not found (not their drawing alone, as hidden they still cost; more
+      baked vertices and a few thousand copies' entities are guesses, not measured)
+- [ ] Lit per pixel, a bright line a few pixels high runs across the ground at the
+      fog's end (22 m in the Apartment: at the foot of the far trees in the gap).
+      It moves with the fog's end (at 30 m it's there) and goes with the fog far
+      off, or with rough ground; it isn't the ground's end (ground out to 120 m
+      changed nothing), nor volumetric fog, bloom or ambient occlusion. A guess,
+      not proven: the sun's shadows stop at the fog's end (`sun_cascades`), so the
+      wet ground just there is lit by the moon without the trees' shadows and its
+      glint shows through the last of the fog. A fix in the engine: shadows
+      reaching a little past the fog's end, or the fog full a little before it
 
 Known (found in part 2, older):
 - [ ] Lit per vertex, Wireframe and Lit Wireframe draw stray lines for everything

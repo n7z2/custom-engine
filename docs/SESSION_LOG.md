@@ -5,6 +5,84 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 122, woods outside the Apartment's window (item 30 part 4, item 30 done)
+
+**Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts", part 4: what
+was decided, and the costs)
+- `test_level/tools/make_woods.py` (Blender 5.0, background, runs again the same) makes
+  `Meshes/Outside/woods_ground.glb` (16 chunks of ground painted wet grass, forest
+  floor and mud, and 2600 clumps of wet grass) and `woods_trees.glb` (139 spruces and
+  85 alders as copies), textures of 256 px drawn in the script (`Textures/Outside/`).
+  Placed in the Apartment as Woods Ground and Woods Trees (folder Outside): Texture
+  Layers, Copies of ... with Leaves of their own (the ground for grass, a round crown
+  for trees), both sides, full far away, sway; grass thinned out by the fog's end; No
+  collision. The level's wind is the default (as the rain blows). No engine change
+- The gap: the script reads the Night Sky and Passing Night from the level and keeps
+  the moon's way through the window clear from 03:14 to 04:30
+- Tests (`test_level/tests/woods.rs`, 3, `serde_json` for the tests only): the moon's
+  way past every tree's lower half at nine times (fails when the way is turned 11
+  degrees), ground below the horizon wherever the window looks and the rain falling
+  on it, the settings and wet materials
+- README: the window pictures retaken (the per-pixel one at Medium, as the others), its
+  caption and the shaft's words
+- `make_woods.py` run twice after review: all nine files the same both times (md5),
+  and the same as those in the README pictures
+- Built and tested with the Windows `cargo.exe` (from WSL), on 7569839 with these
+  changes, after the review's fixes: `cargo.exe build` finished, `cargo.exe test --workspace --lib --bins --tests`
+  all passed (editor 285 + 2 + 6, engine 345, copies 3, cpp_parity 2, leaves 5, manual
+  14, old_name 2, picture 3, texture_layers 3, volumetric_fog 5, wind 6, nos_derive 2,
+  nos_header_tool 6, the test level's classes 73, woods 3; 765 in all)
+
+**Measured** (dev build, hidden 1920x1080, no vsync, a temporary program swapping the
+woods shown and hidden every 120 frames within one run, medians of 1200 frames each;
+"before" a separate build of 7569839 with its own target and assets)
+- Baked light: 1.1 s before, 1.5 s after (6 runs each), and 14 ms for the copies
+- Facing the window: per vertex 6.1 ms before, 8.8 after (7.1 with the woods hidden);
+  per pixel at Medium 14.3 before, 18.7 after; at High (the project now) 17.0, 24.4
+- Facing into the room: per vertex 6.1, 8.0; per pixel at High 27.0, 30.7, the trees'
+  shadows in the moon's cascades even out of view (each kind about 1 ms)
+- Grass packed against the wall (4,200 clumps) cost 2.7 ms per vertex; spread further
+  (2,600) 0.4 ms (the grass alone): kept the latter
+- After review: Cast shadows off for the Copies of Grass (the ground swapped shown and
+  hidden, per pixel at High): facing the room 1.5 ms for the ground with their
+  shadows, 0.0 without; facing the window 3.4 and 2.3; per vertex no difference. Left
+  on: without them the moonlit grass from the window is a flat pale sheet
+  (`x-win-per-pixel-pair.png`, `x-out-per-pixel-pair.png`)
+
+**Checked by eye** (hidden runs, `screenshots/s122/`; the editor with `--lighting` in
+every run, from a copy of `test_level/` so nothing wrote to it or to `.editor`)
+- The woods from inside and from the window outward in both methods
+  (`e-outside-pp.png`, `k-outside-pp.png`, `k-window-pv.png`, `e-window-pp.png`): the
+  moon in the gap, silhouettes in fog, wet grass glinting per pixel, the rain over it
+- Inside against the old build, six views in both methods (`f-*-old.png`, `m-*-new.png`,
+  `cmp-*.png`): outside the window the same but for run-to-run noise (old against old
+  differs as much) and 4 to 6 pixels where walls meet (below); the shaft and the
+  window's shadow on the floor as before, at 03:14 and 04:30 (`cmp-late-floor-*.png`)
+- README pictures (`n-readme-*.png`, `o-readme-window-pp-medium-480.png`); Properties of
+  Woods Ground (`p-properties-ground.png`) and Woods Trees (`p-properties-trees.png`)
+
+**Found, not fixed** ("Known" in World building)
+- Hairline gaps where the walls meet now show a few dark pixels of the woods
+- The trees cost per pixel even out of view, for their shadows (about 3.7 ms at High)
+- Per vertex the woods cost about 1.9 ms facing away, and 1 ms even hidden: cause not
+  found
+- Per pixel a bright line across the ground at the fog's end (found in review): it
+  moves with the fog's end and goes with rough ground; not the ground's end (ground
+  out to 120 m tried, changed nothing, taken out again), nor volumetric fog, bloom
+  or ambient occlusion (each switched off in a run). A guess: the sun's shadows stop
+  at the fog's end. Engine, so left (`r-line.png`, `s-line.png`, `w-out-fog30-pp.png`)
+
+**Unverified**
+- No branch shadows sway at the shaft's edges: the gap came out clean, so that "may"
+  wasn't seen
+- Looking at it while playing, walking about the room; the sway as it moves (single
+  pictures); other graphics cards; a release build's times; the TV static and the
+  rain differ run to run, so those parts weren't compared
+
+**Next**: item 31, C++ 3 and 4 (the game as a DLL, hot reload).
+
+---
+
 ## 2026-12-17: Session 121, leaves and grass lit and drawn right (item 30 part 3b)
 
 **Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts"). Properties >

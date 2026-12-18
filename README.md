@@ -31,8 +31,8 @@ the engine, 16-bit colour with dither, fog, nothing touched up afterwards.
 | Living room and kitchen, lit by the neon sign and tube lights | Neon light baked into the walls and sofa |
 | ![Kitchen](docs/images/apartment-kitchen-2026-12b.png) | ![Security monitor](docs/images/apartment-cctv-2026-12b.png) |
 | Kitchen under a fluorescent strip | A security camera in the storage room, live on a monitor |
-| ![Bedroom](docs/images/apartment-bedroom-2026-12b.png) | ![Rain outside the window](docs/images/apartment-window-2026-12b.png) |
-| Bedroom by the bedside lamp | Night sky, clouds and rain outside the window |
+| ![Bedroom](docs/images/apartment-bedroom-2026-12b.png) | ![Woods outside the window](docs/images/apartment-window-2026-12b.png) |
+| Bedroom by the bedside lamp | Rain on wet grass and dark woods outside the window, the night sky through a gap in the trees |
 
 ### Per-vertex vs per-pixel
 
@@ -43,7 +43,8 @@ shadows baked into the vertices; **per-pixel** on the right, real-time lights
 with highlights, the sofa's normal and roughness maps, a share of each
 lamp's light bounced back from the room, real-time shadows, and the effects:
 tone mapping, bloom around the neon, ambient occlusion in the corners and
-volumetric fog, the moonlight's shaft through the window (tone mapping on,
+volumetric fog, the moonlight's shaft through the window from a gap in the woods
+outside (tone mapping on,
 the others at Medium, as they start). Straight from the editor's viewport, scaled down to 480 px wide.
 
 | Per-vertex | Per-pixel |

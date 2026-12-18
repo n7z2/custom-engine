@@ -5986,6 +5986,7 @@ dependencies = [
  "nos_engine",
  "nos_header_tool",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

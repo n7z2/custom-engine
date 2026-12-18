@@ -2404,6 +2404,82 @@
             kind: Particles((rate: 450.0, life: (0.9, 1.0), area: (10.0, 0.5, 10.0), speed: (0.6, -9.0, 0.0), spread: 0.3, gravity: 0.0, drag: 0.0, wander: 0.0, size: (0.012, 0.012), color: (0.65, 0.72, 0.85, 0.35), end_color: (0.65, 0.72, 0.85, 0.35), texture: None, glow: true, add: false, streak: 0.05)),
         ),
         (
+            name: "Woods Ground",
+            folder: "Outside",
+            transform: (
+                translation: (0.0, 0.0, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Model(
+                path: "Meshes/Outside/woods_ground.glb",
+                animated: false,
+                autoplay: None,
+            ),
+            static_geometry: true,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+            look: (
+                layers: (
+                    red: (
+                        texture: Some("Textures/Outside/forest_floor.png"),
+                        tiling: (1.0, 1.0),
+                    ),
+                    green: (
+                        texture: Some("Textures/Outside/mud.png"),
+                        tiling: (1.0, 1.0),
+                    ),
+                ),
+            ),
+            no_collision: true,
+            copies: [
+                (
+                    mesh: "Grass",
+                    hide: Some((from: 14.0, gone: 22.0)),
+                    sway: Some((distance: 0.06, speed: 0.6)),
+                    leaves: Some((lit_as: Ground, both_sides: true, full_far_away: true)),
+                ),
+            ],
+        ),
+        (
+            name: "Woods Trees",
+            folder: "Outside",
+            transform: (
+                translation: (0.0, 0.0, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            kind: Model(
+                path: "Meshes/Outside/woods_trees.glb",
+                animated: false,
+                autoplay: None,
+            ),
+            static_geometry: true,
+            blob_shadow: None,
+            orbit: None,
+            flicker: false,
+            physics: None,
+            footsteps: "",
+            actor: None,
+            no_collision: true,
+            copies: [
+                (
+                    mesh: "Alder",
+                    sway: Some((distance: 0.35, speed: 0.22)),
+                    leaves: Some((lit_as: Crown, both_sides: true, full_far_away: true)),
+                ),
+                (
+                    mesh: "Spruce",
+                    sway: Some((distance: 0.25, speed: 0.18)),
+                    leaves: Some((lit_as: Crown, both_sides: true, full_far_away: true)),
+                ),
+            ],
+        ),
+        (
             name: "Passing Night",
             folder: "Outside",
             transform: (
