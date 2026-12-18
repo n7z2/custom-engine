@@ -121,6 +121,7 @@ fn copies_lit_per_vertex_are_as_bright_as_a_baked_wall_beside_them() {
     view.app.world_mut().entity_mut(baked).insert(StaticGeometry);
     view.draw();
     view.app.world_mut().resource_mut::<BakeCountdown>().0 = Some(1);
+    nos_engine::testing::until_baked(&mut view.app);
     let image = view.draw();
     let (copy, wall) = (color_at(&image, 0.3, 0.5).y, color_at(&image, 0.93, 0.5).y);
     assert!(wall > 0.1 && (copy / wall - 1.0).abs() < 0.2, "{copy} beside {wall}");

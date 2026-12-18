@@ -27,7 +27,7 @@ use crate::{
     copies::{CopyChoices, CopySettings, HideBeyond},
     anim::AnimatedModel,
     asset_root,
-    bake::{clear_static, BakeCountdown, StaticGeometry},
+    bake::{clear_static, BakeCountdown, LightingBuild, StaticGeometry},
     look::{Look, MadeOf},
     particles::Particles,
     render::{picture::PictureSettings, post_process_volume::PostProcessVolume, sky::{Clouds, Sky}, wind::Wind},
@@ -1201,6 +1201,10 @@ pub fn replace_level(world: &mut World, level: &Level) {
         spawn_object(world, object);
     }
     world.resource_mut::<BakeCountdown>().0 = Some(3);
+    // The old level's bake is dropped: its light can't land on this one.
+    if let Some(mut build) = world.get_resource_mut::<LightingBuild>() {
+        build.drop_bake();
+    }
     world.resource_mut::<CurrentLevel>().generation += 1;
     // If this happens while playing, wait for the new level's collision.
     if let Some(mut ready) = world.get_resource_mut::<CollisionReady>() {

@@ -89,6 +89,8 @@ pub fn run<M>(game: impl Plugins<M>) {
         // (Unreal keeps the editor's apart too); Play's changes go at Stop.
         .insert_resource(editor_settings())
         .add_plugins((NosEnginePlugin::default(), DemoPlugin, screenshot::ScreenshotPlugin, history::HistoryPlugin, autosave::AutosavePlugin, thumbs::ThumbnailPlugin))
+        // Light is baked while the editor goes on (a game waits for it).
+        .insert_resource(nos_engine::bake::BakeSettings { in_background: true, ..default() })
         .add_plugins(game)
         .init_resource::<EditorState>()
         .insert_resource(colour_picker::SavedColours::load())

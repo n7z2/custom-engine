@@ -1383,11 +1383,19 @@ by freezing the editor.
       plain pointer until dragged (over the tab bars only). Found (session log): G and Tube length don't
       freeze in hidden runs; a Static shape's Size (any change to a Static
       shape's mesh) freezes the editor 1.3 s per vertex, the bake afterwards
-- [ ] **Part 2: Bake Lighting without a freeze.** The bake after an edit
+- [x] **Part 2: Bake Lighting without a freeze.** The bake after an edit
       worked out off the editor's thread (Bevy's async compute pool), the old
       light kept until the new arrives, a newer edit starting it again;
       dragging a shape's Size added to the hidden run. Pictures compared
-      before and after (the same light)
+      before and after (the same light). Done: `bake::LightingBuild` (the level
+      taken as it is, driven from a thread of its own, worked out in turns on
+      the compute pool, the light shown
+      on meshes that didn't change meanwhile), "Baking lighting" with its
+      percent for a bake over 0.3 s, `--screenshot` waiting for the light,
+      `--drag "Size/X,..."`; the level-open bake too (1.8 s freezes gone, the
+      worst frame 46 ms; the same fingerprints in the runs compared). Only the
+      editor bakes in the background: a game waits for its light as a level
+      opens, as before (`BakeSettings::in_background`), so it never shows unlit
 - [ ] **Part 3: what else measuring finds**, each with numbers before and
       after: `light_moving_objects` works out every moving object's light each
       frame though nothing moved (1 ms per vertex); the first frames' surface
@@ -1546,3 +1554,6 @@ a game needs them:
       project files); C++ Classes: a folder per library and per subfolder of the
       sources, Create C++ class derived from a game's class, a class's own
       picture (left out of roadmap item 31 part 4)
+- [ ] The "Baking lighting" toast: a Cancel link that stops the bake, and the
+      bake started only by hand while a setting says so (Unreal's lighting
+      build notification's Cancel; left out of roadmap item 32 part 2)

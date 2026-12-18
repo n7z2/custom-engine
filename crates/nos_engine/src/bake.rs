@@ -7,6 +7,13 @@
 //! the vertex colour as lighting. This is exactly how a lot of PS2 games
 //! stored their lighting.
 //!
+//! In the editor the bake runs in the background ([`LightingBuild`],
+//! [`BakeSettings::in_background`]), as Unreal builds lighting: the level is
+//! taken as it is when the bake starts, the light is worked out on a thread of
+//! its own while the frames go on, and the light it had stays until the new
+//! arrives. A bake asked for while one runs drops that one. A game waits for
+//! the light instead, as a level opens.
+//!
 //! Only for per-vertex lighting ([`crate::render::lighting`]): while the
 //! picture is lit per pixel a bake asked for waits, and runs once it's lit per
 //! vertex again.
@@ -17,7 +24,14 @@
 //! Tip: vertex lighting needs vertices! Subdivide floors / walls in Blender
 //! (or use `.subdivisions()` on primitives) where you want shadow detail.
 
-use std::{ops::Range, time::Instant};
+use std::{
+    ops::Range,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 
 use avian3d::parry::{
     math::Point,
@@ -25,6 +39,7 @@ use avian3d::parry::{
     shape::{FeatureId, TriMesh},
 };
 use bevy::{
+    ecs::system::SystemParam,
     math::Affine3A,
     platform::collections::HashMap,
     prelude::*,
@@ -32,7 +47,7 @@ use bevy::{
         mesh::{Indices, VertexAttributeValues},
         primitives::Aabb,
     },
-    tasks::{ComputeTaskPool, ParallelSlice},
+    tasks::{futures_lite::future, ComputeTaskPool, TaskPool},
 };
 
 use crate::copies::{casts_baked_shadow, ModelCopy};
@@ -53,6 +68,7 @@ impl Plugin for BakePlugin {
             .init_resource::<BakeSettings>()
             .init_resource::<BakeReport>()
             .init_resource::<BakeCountdown>()
+            .init_resource::<LightingBuild>()
             .add_systems(Startup, bake_on_startup)
             .register_type::<StaticGeometry>()
             .add_systems(
@@ -93,6 +109,10 @@ pub struct BakeSettings {
     /// Size of the lamps, in metres. Larger is softer.
     pub light_radius: f32,
     pub bake_on_startup: bool,
+    /// Bake while the frames go on, the light it had kept until the new
+    /// arrives ([`LightingBuild`]): the editor's way. Off (a game's), the frame
+    /// that asks waits for the light, so nothing is ever shown unlit.
+    pub in_background: bool,
 }
 
 impl Default for BakeSettings {
@@ -108,6 +128,7 @@ impl Default for BakeSettings {
             bounce_samples: 64,
             bounce_strength: 1.0,
             bake_on_startup: true,
+            in_background: false,
         }
     }
 }
@@ -432,80 +453,275 @@ fn average_colors(material: &NosMaterial, mesh: &Mesh, images: &Assets<Image>) -
     }
 }
 
-/// One mesh on its way through the baker.
-struct Surface {
+/// The lighting bake, Build > Bake Lighting's and the one after each edit to
+/// what's static. With [`BakeSettings::in_background`] (the editor) it runs on
+/// a thread of its own ("lighting bake", its per-vertex work on the compute
+/// pool), and the light there was stays until the new arrives. A bake asked for
+/// while one runs drops that one: the newest edit wins. Unreal: building
+/// lighting in the background, with its progress shown (`FStaticLightingManager`).
+#[derive(Resource, Default)]
+pub struct LightingBuild {
+    job: Option<BakeJob>,
+    /// Asked for and not started: it waits while the picture is lit per pixel.
+    asked: bool,
+    /// How many bakes failed (the light stayed as it was), for whoever says so.
+    pub failures: u32,
+}
+
+impl LightingBuild {
+    /// Whether light is being baked now.
+    pub fn is_running(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// How far the running bake is, from 0 to 1.
+    pub fn progress(&self) -> Option<f32> {
+        self.job.as_ref().map(|job| job.progress.fraction())
+    }
+
+    /// How long the running bake has taken so far.
+    pub fn running_for(&self) -> Option<Duration> {
+        self.job.as_ref().map(|job| job.started.elapsed())
+    }
+
+    /// Drops the bake running and one asked for: the level they were for has
+    /// gone (another opened), so their light never lands.
+    pub fn drop_bake(&mut self) {
+        (self.job, self.asked) = (None, false);
+    }
+}
+
+/// Whether the level's baked light is still to come: a bake counted down to
+/// ([`BakeCountdown`]) or running ([`LightingBuild`]). A picture taken by a
+/// hidden run waits while it's busy.
+#[derive(SystemParam)]
+pub struct BakeStatus<'w> {
+    countdown: Option<Res<'w, BakeCountdown>>,
+    build: Option<Res<'w, LightingBuild>>,
+}
+
+impl BakeStatus<'_> {
+    pub fn is_busy(&self) -> bool {
+        let counting = self.countdown.as_ref().is_some_and(|countdown| countdown.0.is_some());
+        counting || self.build.as_ref().is_some_and(|build| build.is_running())
+    }
+
+    /// Whether a picture due now waits for the light: while it's busy, and for
+    /// at most [`LIGHT_WAIT`] from when it was first due (`due`, kept by the
+    /// caller), so a model that never loads doesn't hold it for ever.
+    pub fn holds_picture(&self, due: &mut Option<Instant>) -> bool {
+        if !self.is_busy() {
+            return false;
+        }
+        if due.get_or_insert_with(Instant::now).elapsed() < LIGHT_WAIT {
+            return true;
+        }
+        warn!("The picture is taken without waiting longer for the light to be baked");
+        false
+    }
+}
+
+/// How long a picture waits for the light at most ([`BakeStatus::holds_picture`]).
+pub const LIGHT_WAIT: Duration = Duration::from_secs(60);
+
+/// How far a bake is, shared with its work in the background.
+#[derive(Default)]
+struct BakeProgress {
+    /// Vertices worked out, each once for each of the two passes.
+    done: AtomicUsize,
+    total: usize,
+    /// A newer bake replaced it: the work stops.
+    dropped: AtomicBool,
+}
+
+impl BakeProgress {
+    fn fraction(&self) -> f32 {
+        match self.total {
+            0 => 1.0,
+            total => (self.done.load(Ordering::Relaxed) as f32 / total as f32).min(1.0),
+        }
+    }
+
+    fn is_dropped(&self) -> bool {
+        self.dropped.load(Ordering::Relaxed)
+    }
+}
+
+/// How a bake ended.
+enum BakeEnd {
+    Baked(BakeOutput),
+    /// It panicked: the light stays as it was.
+    Failed,
+}
+
+/// A bake running on its own thread. Dropping it stops its work.
+struct BakeJob {
+    /// Filled by the thread when it's done, taken by [`bake_vertex_lighting`].
+    end: Arc<std::sync::Mutex<Option<BakeEnd>>>,
+    progress: Arc<BakeProgress>,
+    started: Instant,
+}
+
+impl BakeJob {
+    fn start(input: BakeInput) -> Self {
+        let total = input.vertices_to_do();
+        Self::run(total, move |progress| bake(&input, progress))
+    }
+
+    /// Does `work` on a thread of its own, not one of Bevy's pools (the async
+    /// compute pool compiles shaders, and may have one thread).
+    fn run(total: usize, work: impl FnOnce(&BakeProgress) -> Option<BakeOutput> + Send + 'static) -> Self {
+        let progress = Arc::new(BakeProgress { total, ..default() });
+        let end = Arc::new(std::sync::Mutex::new(None));
+        let (working, ending) = (progress.clone(), end.clone());
+        let finish = move |ended: BakeEnd| *ending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(ended);
+        let thread = std::thread::Builder::new().name("lighting bake".into()).spawn(move || {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&working))) {
+                Ok(Some(output)) => finish(BakeEnd::Baked(output)),
+                // Dropped: nobody waits for it.
+                Ok(None) => {}
+                Err(_) => finish(BakeEnd::Failed),
+            }
+        });
+        if let Err(error) = thread {
+            error!("Can't start baking the lighting: {error}");
+            *end.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(BakeEnd::Failed);
+        }
+        Self { end, progress, started: Instant::now() }
+    }
+
+    /// How it ended, once it has.
+    fn take_end(&self) -> Option<BakeEnd> {
+        self.end.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
+    }
+}
+
+impl Drop for BakeJob {
+    fn drop(&mut self) {
+        self.progress.dropped.store(true, Ordering::Relaxed);
+    }
+}
+
+/// One mesh to bake, as it was when the bake started.
+struct SurfaceInput {
     entity: Entity,
-    mesh: Handle<Mesh>,
-    normals: Vec<[f32; 3]>,
-    /// Where rays start, and the normal there, in the world.
-    vertices: Vec<(Vec3, Vec3)>,
+    /// The mesh it showed: the light goes only onto an object still showing it.
+    shown: AssetId<Mesh>,
+    mesh: Arc<Mesh>,
+    affine: Affine3A,
+    /// Whether it stops light ([`CastsNoShadow`]).
+    blocks: bool,
     /// Of each vertex, or one for all ([`average_colors`]).
     colors: Vec<Vec3>,
 }
 
-/// Spreads work over all processor cores.
-fn per_vertex(surface: &Surface, light: impl Fn(Vec3, Vec3) -> Vec3 + Sync) -> Vec<Vec3> {
-    let pool = ComputeTaskPool::get_or_init(Default::default);
-    surface
-        .vertices
-        .par_chunk_map(pool, 64, |_, chunk| {
-            chunk.iter().map(|(at, normal)| light(*at, *normal)).collect::<Vec<_>>()
-        })
-        .concat()
+/// What a bake needs, taken from the level when it starts: the rest is worked
+/// out in the background from this alone.
+struct BakeInput {
+    surfaces: Vec<SurfaceInput>,
+    /// Copies in the way of light, all meshes of one after each other.
+    shading: Vec<(Entity, Arc<Mesh>, Affine3A)>,
+    lamps: Vec<Lamp>,
+    to_sun: Vec3,
+    sun: Vec3,
+    sun_shadows: bool,
+    ambient: Vec3,
+    settings: BakeSettings,
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn bake_vertex_lighting(
-    mut commands: Commands,
-    mut requests: EventReader<BakeLightingRequest>,
-    meshes: Res<Assets<Mesh>>,
-    materials: Res<Assets<NosMaterial>>,
-    images: Res<Assets<Image>>,
-    statics: Query<
-        (Entity, &Mesh3d, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>),
-        With<StaticGeometry>,
-    >,
-    lights: Query<(&NosPointLight, &GlobalTransform)>,
-    env: EnvironmentNow,
-    settings: Res<BakeSettings>,
-    mut report: ResMut<BakeReport>,
-    method: Option<Res<ActiveLightingMethod>>,
-    switched_off: Query<(), With<CastsNoShadow>>,
-    parents: Query<&ChildOf>,
-    has_own: Query<(), With<OwnMesh>>,
-    (copies, stays): (Query<(Entity, &ModelCopy, &Mesh3d, &GlobalTransform, &Aabb, Option<&Sways>)>, Query<(), With<StaticGeometry>>),
-    mut waiting: Local<bool>,
-) {
-    if !requests.is_empty() {
-        requests.clear();
-        *waiting = true;
+impl BakeInput {
+    /// Vertices worked out in all: each once for each of the two passes.
+    fn vertices_to_do(&self) -> usize {
+        2 * self.surfaces.iter().map(|s| s.mesh.count_vertices()).sum::<usize>()
     }
-    // Lit per pixel, nothing uses baked light: it waits until it does.
-    if !*waiting || lighting::per_pixel(method) {
-        return;
+}
+
+/// The light of an object that showed `shown` when the bake started: a colour
+/// for each vertex, and the normals they were baked with.
+struct BakedMesh {
+    entity: Entity,
+    shown: AssetId<Mesh>,
+    colors: Vec<[f32; 4]>,
+    normals: Vec<[f32; 3]>,
+}
+
+/// What a finished bake gives.
+struct BakeOutput {
+    meshes: Vec<BakedMesh>,
+    occluders: StaticOccluders,
+    vertices: usize,
+    /// Of every vertex's light, in no order: the same light, the same number.
+    fingerprint: u64,
+}
+
+/// One mesh on its way through the baker.
+struct Surface<'a> {
+    input: &'a SurfaceInput,
+    normals: Vec<[f32; 3]>,
+    /// Where rays start, and the normal there, in the world.
+    vertices: Vec<(Vec3, Vec3)>,
+}
+
+/// Works out `light` at every vertex, spread over all processor cores in small
+/// turns, with what the frames need going in between them: the editor keeps
+/// going while it bakes. `None` as soon as the bake is dropped.
+fn per_vertex(
+    vertices: &[(Vec3, Vec3)],
+    light: impl Fn(Vec3, Vec3) -> Vec3 + Sync,
+    progress: &BakeProgress,
+) -> Option<Vec<Vec3>> {
+    const TURN: usize = 64;
+    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
+    let turns: Vec<&[(Vec3, Vec3)]> = vertices.chunks(TURN).collect();
+    let next = AtomicUsize::new(0);
+    let workers = pool.thread_num().saturating_sub(1).clamp(1, turns.len().max(1));
+    let (turns, next, light) = (&turns, &next, &light);
+    let done: Vec<Vec<(usize, Vec<Vec3>)>> = pool.scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(async move {
+                let mut done = Vec::new();
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(turn) = turns.get(i).filter(|_| !progress.is_dropped()) else { return done };
+                    done.push((i, turn.iter().map(|(at, normal)| light(*at, *normal)).collect::<Vec<_>>()));
+                    progress.done.fetch_add(turn.len(), Ordering::Relaxed);
+                    // Systems the frame started meanwhile go first.
+                    future::yield_now().await;
+                }
+            });
+        }
+    });
+    if progress.is_dropped() {
+        return None;
     }
-    *waiting = false;
-    let start = Instant::now();
+    let mut done: Vec<(usize, Vec<Vec3>)> = done.into_iter().flatten().collect();
+    done.sort_unstable_by_key(|(i, _)| *i);
+    Some(done.into_iter().flat_map(|(_, light)| light).collect())
+}
+
+/// The same number for the same light: every vertex's colour, in no order.
+fn fingerprint(mut colors: Vec<[u32; 4]>) -> u64 {
+    colors.sort_unstable();
+    colors.iter().flatten().fold(0xcbf2_9ce4_8422_2325, |hash, bits| (hash ^ *bits as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// Works out the light of everything in `input`, on the thread it's called on
+/// and the compute pool ([`per_vertex`]). `None` if the bake was dropped first.
+fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
+    let settings = &input.settings;
     let bias = settings.shadow_bias;
 
     // Only static geometry occludes, and only what casts shadows stops light;
     // copies that do are in its way too ([`crate::copies`]).
-    let mut shading: Vec<_> = copies
-        .iter()
-        .filter(|(_, copy, _, at, bounds, sways)| stays.contains(copy.object) && casts_baked_shadow(Sways::at_rest(*sways, bounds), at))
-        .filter(|(entity, ..)| casts_shadow(*entity, &switched_off, &parents))
-        .filter_map(|(_, copy, mesh, at, ..)| Some((copy.copy(), meshes.get(&mesh.0)?, at.affine())))
-        .collect();
-    shading.sort_by_key(|(copy, ..)| *copy);
-    let objects = statics.iter().filter_map(|(entity, mesh, transform, _)| {
-        Some((meshes.get(&mesh.0)?, transform.affine(), casts_shadow(entity, &switched_off, &parents)))
-    });
-    let mut occluders = StaticOccluders::with_blockers(objects, shading.into_iter());
+    let objects = input.surfaces.iter().map(|s| (&*s.mesh, s.affine, s.blocks));
+    let shading = input.shading.iter().map(|(copy, mesh, affine)| (*copy, &**mesh, *affine));
+    let mut occluders = StaticOccluders::with_blockers(objects, shading);
     // The same meshes in the same order.
-    let surfaces: Vec<Surface> = statics
+    let surfaces: Vec<Surface> = input
+        .surfaces
         .iter()
-        .filter_map(|(entity, mesh3d, transform, material)| {
-            let mesh = meshes.get(&mesh3d.0)?;
+        .filter_map(|input| {
+            let mesh = &input.mesh;
             let Some(VertexAttributeValues::Float32x3(positions)) =
                 mesh.attribute(Mesh::ATTRIBUTE_POSITION)
             else {
@@ -515,7 +731,7 @@ pub(crate) fn bake_vertex_lighting(
                 Some(VertexAttributeValues::Float32x3(n)) => n.clone(),
                 _ => vec![[0.0, 1.0, 0.0]; positions.len()],
             };
-            let affine = transform.affine();
+            let affine = input.affine;
             let world: Vec<Vec3> = positions
                 .iter()
                 .map(|p| affine.transform_point3(Vec3::from(*p)))
@@ -531,21 +747,11 @@ pub(crate) fn bake_vertex_lighting(
                     (at + step + normal * bias, normal)
                 })
                 .collect();
-            let colors = material
-                .and_then(|m| materials.get(&m.0))
-                .map_or_else(|| vec![Vec3::ONE], |m| average_colors(m, mesh, &images));
-            Some(Surface { entity, mesh: mesh3d.0.clone(), normals, vertices, colors })
+            Some(Surface { input, normals, vertices })
         })
         .collect();
 
-    let lamps: Vec<Lamp> = lights
-        .iter()
-        .filter(|(l, _)| l.mode != LightMobility::Dynamic)
-        .map(|(l, t)| Lamp::new(l, t))
-        .collect();
-    let to_sun = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
-    let sun = linear_rgb(env.sun_color) * env.sun_intensity;
-    let ambient = linear_rgb(env.ambient_color) * env.ambient_intensity;
+    let (lamps, to_sun, sun, ambient) = (&input.lamps, input.to_sun, input.sun, input.ambient);
     let ao_dirs = hemisphere_dirs(if ambient == Vec3::ZERO { 0 } else { settings.ao_samples });
     let spread = disc(settings.shadow_samples.max(1));
     let samples = spread.len() as f32;
@@ -554,7 +760,7 @@ pub(crate) fn bake_vertex_lighting(
     let direct: Vec<Vec<Vec3>> = surfaces
         .iter()
         .map(|surface| {
-            per_vertex(surface, |origin, normal| {
+            per_vertex(&surface.vertices, |origin, normal| {
                 // Where shadow rays start: around the vertex, but not past a
                 // wall it touches.
                 let (t, b) = normal.any_orthonormal_pair();
@@ -574,14 +780,14 @@ pub(crate) fn bake_vertex_lighting(
                 let mut light = Vec3::ZERO;
                 let facing = normal.dot(to_sun);
                 if facing > 0.0 && sun != Vec3::ZERO {
-                    let blocked = if env.sun_shadows {
+                    let blocked = if input.sun_shadows {
                         starts.iter().filter(|s| occluders.hit_within(**s, to_sun, 1.0e4)).count()
                     } else {
                         0
                     };
                     light += sun * facing * (1.0 - blocked as f32 / samples);
                 }
-                for lamp in &lamps {
+                for lamp in lamps {
                     if (lamp.position - origin).length() > lamp.range + lamp.axis.length() {
                         continue;
                     }
@@ -608,22 +814,25 @@ pub(crate) fn bake_vertex_lighting(
                     }
                 }
                 light
-            })
+            }, progress)
         })
-        .collect();
+        .collect::<Option<_>>()?;
 
     // Light reflected once by everything else, and what's left of the ambient.
     occluders.bounced = surfaces
         .iter()
         .zip(&direct)
         .flat_map(|(surface, light)| {
-            let colors = surface.colors.iter().chain(std::iter::repeat(&surface.colors[0]));
+            let colors = &surface.input.colors;
+            let colors = colors.iter().chain(std::iter::repeat(&colors[0]));
             light.iter().zip(colors).map(|(light, color)| *light * *color)
         })
         .collect();
     let bounce_dirs = hemisphere_dirs(settings.bounce_samples);
+    let mut meshes = Vec::with_capacity(surfaces.len());
+    let mut every_color = Vec::new();
     for (surface, direct) in surfaces.iter().zip(&direct) {
-        let indirect = per_vertex(surface, |origin, normal| {
+        let indirect = per_vertex(&surface.vertices, |origin, normal| {
             let (t, b) = normal.any_orthonormal_pair();
             let turn = |d: &Vec3| t * d.x + b * d.y + normal * d.z;
             let mut light = ambient;
@@ -637,7 +846,7 @@ pub(crate) fn bake_vertex_lighting(
             let reflected: Vec3 =
                 bounce_dirs.iter().filter_map(|d| occluders.bounced_light(origin, turn(d))).sum();
             light + reflected * settings.bounce_strength / bounce_dirs.len().max(1) as f32
-        });
+        }, progress)?;
         let colors: Vec<[f32; 4]> = direct
             .iter()
             .zip(indirect)
@@ -645,89 +854,395 @@ pub(crate) fn bake_vertex_lighting(
                 (*direct + indirect).min(Vec3::splat(2.0)).extend(1.0).to_array()
             })
             .collect();
-
-        // Meshes are often shared (instanced) – give each baked entity its own copy.
-        let Some(mut baked) = meshes.get(&surface.mesh).cloned() else {
-            continue;
-        };
-        let brightness: Vec<f32> = colors.iter().map(|c| c[0] + c[1] + c[2]).collect();
-        turn_diagonals(&mut baked, &brightness, &surface.normals);
-        // As it came, kept: its painted colours make way for the light, and what's
-        // chosen later (texture layers, other normals) starts from it.
-        let own = (!has_own.contains(surface.entity)).then(|| OwnMesh(surface.mesh.clone()));
-        baked.remove_attribute(texture_layers::SECOND_COLORS);
-        baked.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-        let entity = surface.entity;
-        commands.queue(move |world: &mut World| {
-            let handle = world.resource_mut::<Assets<Mesh>>().add(baked);
-            if let Ok(mut e) = world.get_entity_mut(entity) {
-                e.insert((Mesh3d(handle), LightBaked));
-                if let Some(own) = own {
-                    e.insert(own);
-                }
-            }
-        });
+        every_color.extend(colors.iter().map(|c| c.map(f32::to_bits)));
+        let (entity, shown, normals) = (surface.input.entity, surface.input.shown, surface.normals.clone());
+        meshes.push(BakedMesh { entity, shown, colors, normals });
     }
-    let mesh_count = surfaces.len();
-    let vertex_count = surfaces.iter().map(|s| s.vertices.len()).sum();
+    let vertices = surfaces.iter().map(|s| s.vertices.len()).sum();
+    Some(BakeOutput { meshes, occluders, vertices, fingerprint: fingerprint(every_color) })
+}
 
-    commands.insert_resource(occluders);
+/// Writes `colors` into `mesh` as its light, turning its squares' diagonals
+/// along the shadows. False if it hasn't the vertices they were baked for.
+fn write_light(mesh: &mut Mesh, colors: Vec<[f32; 4]>, normals: &[[f32; 3]]) -> bool {
+    if mesh.count_vertices() != colors.len() || normals.len() != colors.len() {
+        return false;
+    }
+    let brightness: Vec<f32> = colors.iter().map(|c| c[0] + c[1] + c[2]).collect();
+    turn_diagonals(mesh, &brightness, normals);
+    mesh.remove_attribute(texture_layers::SECOND_COLORS);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    true
+}
 
-    *report = BakeReport {
-        meshes: mesh_count,
-        vertices: vertex_count,
-        millis: start.elapsed().as_secs_f32() * 1000.0,
+/// Shows a bake's light on its object, written into the mesh it shows now (so
+/// what changed in it meanwhile stays), if that's still the mesh the bake
+/// started from and the object is still static. An object whose mesh changed
+/// meanwhile (its shape edited) is lit by the bake that change asks for.
+fn put_light_on(world: &mut World, baked: BakedMesh) {
+    let Ok(entity) = world.get_entity(baked.entity) else { return };
+    if !entity.contains::<StaticGeometry>() {
+        return; // made movable meanwhile
+    }
+    let Some(shown) = entity.get::<Mesh3d>().filter(|mesh| mesh.0.id() == baked.shown).map(|mesh| mesh.0.clone()) else {
+        return;
     };
+    let (own, has_own) = (entity.contains::<LightBaked>(), entity.contains::<OwnMesh>());
+    let mut meshes = world.resource_mut::<Assets<Mesh>>();
+    // Baked before: the mesh is its own, lit anew where it is.
+    if own {
+        if let Some(mesh) = meshes.get_mut(&shown) {
+            write_light(mesh, baked.colors, &baked.normals);
+        }
+        return;
+    }
+    // Meshes are often shared (instanced): each baked object gets its own copy.
+    let Some(mut mesh) = meshes.get(&shown).cloned() else { return };
+    if !write_light(&mut mesh, baked.colors, &baked.normals) {
+        return;
+    }
+    let handle = meshes.add(mesh);
+    let mut entity = world.entity_mut(baked.entity);
+    entity.insert((Mesh3d(handle), LightBaked));
+    // As it came, kept: its painted colours make way for the light, and what's
+    // chosen later (texture layers, other normals) starts from it.
+    if !has_own {
+        entity.insert(OwnMesh(shown));
+    }
+}
+
+/// Starts a bake when one is asked for (dropping one still running), and shows
+/// its light when it's done: in the background, or in this frame
+/// ([`BakeSettings::in_background`]).
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn bake_vertex_lighting(
+    mut commands: Commands,
+    mut requests: EventReader<BakeLightingRequest>,
+    meshes: Res<Assets<Mesh>>,
+    materials: Res<Assets<NosMaterial>>,
+    images: Res<Assets<Image>>,
+    statics: Query<
+        (Entity, &Mesh3d, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>),
+        With<StaticGeometry>,
+    >,
+    lights: Query<(&NosPointLight, &GlobalTransform)>,
+    env: EnvironmentNow,
+    settings: Res<BakeSettings>,
+    mut report: ResMut<BakeReport>,
+    method: Option<Res<ActiveLightingMethod>>,
+    switched_off: Query<(), With<CastsNoShadow>>,
+    parents: Query<&ChildOf>,
+    (copies, stays): (Query<(Entity, &ModelCopy, &Mesh3d, &GlobalTransform, &Aabb, Option<&Sways>)>, Query<(), With<StaticGeometry>>),
+    mut build: ResMut<LightingBuild>,
+) {
+    if !requests.is_empty() {
+        requests.clear();
+        build.asked = true;
+    }
+    let mut ended = None;
+    // Lit per pixel, nothing uses baked light: it waits until it does.
+    if build.asked && !lighting::per_pixel(method) {
+        build.asked = false;
+        // Each mesh taken once, however many show it.
+        let mut taken: HashMap<AssetId<Mesh>, Arc<Mesh>> = default();
+        let mut take = |handle: &Handle<Mesh>| -> Option<Arc<Mesh>> {
+            if let Some(mesh) = taken.get(&handle.id()) {
+                return Some(mesh.clone());
+            }
+            let mesh = Arc::new(meshes.get(handle)?.clone());
+            taken.insert(handle.id(), mesh.clone());
+            Some(mesh)
+        };
+        let mut shading: Vec<_> = copies
+            .iter()
+            .filter(|(_, copy, _, at, bounds, sways)| stays.contains(copy.object) && casts_baked_shadow(Sways::at_rest(*sways, bounds), at))
+            .filter(|(entity, ..)| casts_shadow(*entity, &switched_off, &parents))
+            .filter_map(|(_, copy, mesh, at, ..)| Some((copy.copy(), take(&mesh.0)?, at.affine())))
+            .collect();
+        shading.sort_by_key(|(copy, ..)| *copy);
+        let surfaces = statics
+            .iter()
+            .filter_map(|(entity, mesh3d, transform, material)| {
+                let mesh = take(&mesh3d.0)?;
+                let colors = material
+                    .and_then(|m| materials.get(&m.0))
+                    .map_or_else(|| vec![Vec3::ONE], |m| average_colors(m, &mesh, &images));
+                let blocks = casts_shadow(entity, &switched_off, &parents);
+                Some(SurfaceInput { entity, shown: mesh3d.0.id(), mesh, affine: transform.affine(), blocks, colors })
+            })
+            .collect();
+        let lamps = lights
+            .iter()
+            .filter(|(l, _)| l.mode != LightMobility::Dynamic)
+            .map(|(l, t)| Lamp::new(l, t))
+            .collect();
+        let input = BakeInput {
+            surfaces,
+            shading,
+            lamps,
+            to_sun: (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y),
+            sun: linear_rgb(env.sun_color) * env.sun_intensity,
+            sun_shadows: env.sun_shadows,
+            ambient: linear_rgb(env.ambient_color) * env.ambient_intensity,
+            settings: settings.clone(),
+        };
+        // The newest edit wins: a bake still running is dropped, its light never shown.
+        build.job = None;
+        if settings.in_background {
+            build.job = Some(BakeJob::start(input));
+        } else {
+            // A game: this frame waits for the light.
+            let (started, progress) = (Instant::now(), BakeProgress { total: input.vertices_to_do(), ..default() });
+            let output = bake(&input, &progress).expect("not dropped");
+            ended = Some((BakeEnd::Baked(output), started));
+        }
+    }
+
+    let ended = ended.or_else(|| build.job.as_ref().and_then(|job| Some((job.take_end()?, job.started))));
+    let Some((end, started)) = ended else { return };
+    let millis = started.elapsed().as_secs_f32() * 1000.0;
+    build.job = None;
+    let BakeEnd::Baked(BakeOutput { meshes: baked, occluders, vertices, fingerprint }) = end else {
+        build.failures += 1;
+        error!("Baking the lighting failed: the light is as it was");
+        return;
+    };
+    let mesh_count = baked.len();
+    for baked in baked {
+        commands.queue(move |world: &mut World| put_light_on(world, baked));
+    }
+    commands.insert_resource(occluders);
+    *report = BakeReport { meshes: mesh_count, vertices, millis };
     info!(
         "Baked vertex lighting: {} meshes, {} vertices in {:.1} ms",
         report.meshes, report.vertices, report.millis
     );
+    debug!("Baked light's fingerprint: {fingerprint:016x}");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::NosEnvironment;
+    use crate::{render::NosEnvironment, testing::until_baked};
+
+    /// The bake on its own, in the background as in the editor, in the level
+    /// `environment`.
+    fn bake_app(environment: NosEnvironment) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<NosMaterial>()
+            .init_asset::<Image>()
+            .insert_resource(environment)
+            .insert_resource(BakeSettings { in_background: true, ..default() })
+            .init_resource::<BakeReport>()
+            .init_resource::<LightingBuild>()
+            .add_event::<BakeLightingRequest>()
+            .add_systems(Update, bake_vertex_lighting);
+        app
+    }
+
+
+    /// The light baked into `entity`'s mesh, at its first vertex.
+    fn light_of(app: &App, entity: Entity) -> Option<[f32; 4]> {
+        let mesh = app.world().get::<Mesh3d>(entity)?;
+        let mesh = app.world().resource::<Assets<Mesh>>().get(&mesh.0)?;
+        match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(colors)) => Some(colors[0]),
+            _ => None,
+        }
+    }
+
+    /// A floor with enough vertices that baking it takes a while.
+    fn fine_floor(app: &mut App) -> Entity {
+        let mesh = Plane3d::default().mesh().size(8.0, 8.0).subdivisions(150);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+        app.world_mut().spawn((StaticGeometry, Mesh3d(mesh), GlobalTransform::IDENTITY)).id()
+    }
 
     #[test]
     fn a_bake_waits_while_the_picture_is_lit_per_pixel() {
         use crate::render::lighting::LightingMethod;
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Mesh>()
-            .init_asset::<NosMaterial>()
-            .init_asset::<Image>()
-            .init_resource::<NosEnvironment>()
-            .init_resource::<BakeSettings>()
-            .init_resource::<BakeReport>()
-            .insert_resource(ActiveLightingMethod(LightingMethod::PerPixel))
-            .add_event::<BakeLightingRequest>()
-            .add_systems(Update, bake_vertex_lighting);
+        let mut app = bake_app(default());
+        app.insert_resource(ActiveLightingMethod(LightingMethod::PerPixel));
         app.world_mut().send_event(BakeLightingRequest);
         app.update();
         app.update();
+        assert!(!app.world().resource::<LightingBuild>().is_running());
         assert!(!app.world().contains_resource::<StaticOccluders>(), "nothing baked per pixel");
 
         app.world_mut().resource_mut::<ActiveLightingMethod>().0 = LightingMethod::PerVertex;
         app.update();
+        until_baked(&mut app);
         assert!(app.world().contains_resource::<StaticOccluders>(), "baked once lit per vertex again");
         app.world_mut().remove_resource::<StaticOccluders>();
         app.update();
+        assert!(!app.world().resource::<LightingBuild>().is_running());
         assert!(!app.world().contains_resource::<StaticOccluders>(), "only once");
     }
 
     #[test]
+    fn the_light_comes_in_the_background_and_the_old_stays_until_then() {
+        let mut app = bake_app(NosEnvironment { sun_direction: Vec3::NEG_Y, ..default() });
+        let floor = fine_floor(&mut app);
+        app.world_mut().send_event(BakeLightingRequest);
+        let asked = Instant::now();
+        app.update();
+        let (frame, build) = (asked.elapsed(), app.world().resource::<LightingBuild>());
+        assert!(build.is_running(), "baked in the background, not in the frame");
+        assert!(build.progress().is_some_and(|p| p < 1.0) && build.running_for().is_some());
+        assert_eq!(light_of(&app, floor), None, "no light before it's done");
+        until_baked(&mut app);
+        let took = Duration::from_secs_f32(app.world().resource::<BakeReport>().millis / 1000.0);
+        assert!(frame < took / 2, "the frame took {frame:?}, the bake {took:?}");
+        let first = light_of(&app, floor).expect("lit");
+        let report = app.world().resource::<BakeReport>();
+        assert_eq!((report.meshes, report.vertices), (1, 152 * 152));
+
+        // Baked again, with the sun off: the old light until the new arrives.
+        app.world_mut().resource_mut::<NosEnvironment>().sun_intensity = 0.0;
+        app.world_mut().send_event(BakeLightingRequest);
+        app.update();
+        assert!(app.world().resource::<LightingBuild>().is_running());
+        assert_eq!(light_of(&app, floor), Some(first), "kept while it bakes");
+        until_baked(&mut app);
+        let dark = light_of(&app, floor).unwrap();
+        assert!(dark[1] < first[1] * 0.5, "{dark:?} after {first:?}");
+    }
+
+    #[test]
+    fn a_newer_bake_drops_the_one_running() {
+        let mut app = bake_app(NosEnvironment { sun_direction: Vec3::NEG_Y, ..default() });
+        let floor = fine_floor(&mut app);
+        app.world_mut().send_event(BakeLightingRequest);
+        app.update();
+        let older = app.world().resource::<LightingBuild>().job.as_ref().unwrap().progress.clone();
+        // An edit while it bakes: the sun goes out, and a bake is asked for again.
+        app.world_mut().resource_mut::<NosEnvironment>().sun_intensity = 0.0;
+        app.world_mut().send_event(BakeLightingRequest);
+        app.update();
+        assert!(older.is_dropped(), "the older one stops");
+        until_baked(&mut app);
+        let sun_off = light_of(&app, floor).unwrap();
+
+        // The same, asked once: the same light.
+        let mut once = bake_app(NosEnvironment { sun_direction: Vec3::NEG_Y, sun_intensity: 0.0, ..default() });
+        let other = fine_floor(&mut once);
+        once.world_mut().send_event(BakeLightingRequest);
+        once.update();
+        until_baked(&mut once);
+        assert_eq!(light_of(&once, other), Some(sun_off), "lit as the newest edit says");
+
+        // A dropped bake's work stops by itself.
+        let dropped = BakeProgress { dropped: AtomicBool::new(true), ..default() };
+        assert_eq!(per_vertex(&[(Vec3::ZERO, Vec3::Y); 300], |_, _| Vec3::ONE, &dropped), None);
+        let going = BakeProgress { total: 300, ..default() };
+        assert_eq!(per_vertex(&[(Vec3::ZERO, Vec3::Y); 300], |at, _| at + Vec3::ONE, &going), Some(vec![Vec3::ONE; 300]));
+        assert_eq!(going.fraction(), 1.0);
+    }
+
+    #[test]
+    fn light_goes_only_onto_the_mesh_it_was_baked_for() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        let mut meshes = world.resource_mut::<Assets<Mesh>>();
+        let (old, new) = (meshes.add(Mesh::from(Cuboid::default())), meshes.add(Mesh::from(Cuboid::default())));
+        let light = |value: f32| BakedMesh { entity: Entity::PLACEHOLDER, shown: old.id(), colors: vec![[value; 4]; 24], normals: vec![[0.0, 1.0, 0.0]; 24] };
+        let same = world.spawn((StaticGeometry, Mesh3d(old.clone()))).id();
+        let edited = world.spawn((StaticGeometry, Mesh3d(new.clone()))).id();
+        let movable = world.spawn(Mesh3d(old.clone())).id();
+        let gone = world.spawn((StaticGeometry, Mesh3d(old.clone()))).id();
+        world.despawn(gone);
+        for entity in [same, edited, movable, gone] {
+            put_light_on(&mut world, BakedMesh { entity, ..light(1.0) });
+        }
+        let lit = world.get::<Mesh3d>(same).unwrap().0.clone();
+        assert!(lit != old && world.entity(same).contains::<LightBaked>(), "its own copy, lit");
+        assert_eq!(world.get::<OwnMesh>(same).map(|own| own.0.id()), Some(old.id()), "as it came, kept");
+        assert_eq!(world.get::<Mesh3d>(edited).unwrap().0, new, "its shape changed meanwhile: the next bake lights it");
+        assert!(!world.entity(edited).contains::<LightBaked>());
+        assert_eq!(world.get::<Mesh3d>(movable).unwrap().0, old, "made movable meanwhile");
+        let colour = |world: &World| match world.resource::<Assets<Mesh>>().get(&lit).unwrap().attribute(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(colors)) => colors[0][0],
+            _ => panic!("no light"),
+        };
+        assert_eq!(colour(&world), 1.0);
+
+        // Baked again: into the mesh it shows now, with what changed in it
+        // while it baked (tangents made meanwhile) kept.
+        world.resource_mut::<Assets<Mesh>>().get_mut(&lit).unwrap().insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; 24]);
+        put_light_on(&mut world, BakedMesh { entity: same, shown: lit.id(), ..light(0.5) });
+        assert_eq!(world.get::<Mesh3d>(same).unwrap().0, lit, "the same mesh");
+        assert_eq!(colour(&world), 0.5);
+        assert!(world.resource::<Assets<Mesh>>().get(&lit).unwrap().attribute(Mesh::ATTRIBUTE_TANGENT).is_some());
+        // Light for other vertices than it has: left as it is.
+        put_light_on(&mut world, BakedMesh { entity: same, shown: lit.id(), colors: vec![[0.2; 4]; 3], normals: vec![[0.0, 1.0, 0.0]; 3] });
+        assert_eq!(colour(&world), 0.5);
+    }
+
+    #[test]
+    fn a_bake_dropped_as_another_level_opens_never_lands() {
+        let mut app = bake_app(NosEnvironment { sun_direction: Vec3::NEG_Y, ..default() });
+        let floor = fine_floor(&mut app);
+        app.world_mut().send_event(BakeLightingRequest);
+        app.update();
+        let running = app.world().resource::<LightingBuild>().job.as_ref().unwrap().progress.clone();
+        app.world_mut().resource_mut::<LightingBuild>().drop_bake();
+        assert!(running.is_dropped());
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(10));
+            app.update();
+        }
+        assert_eq!(light_of(&app, floor), None);
+        assert!(!app.world().contains_resource::<StaticOccluders>());
+    }
+
+    #[test]
+    fn a_game_waits_for_its_light() {
+        let mut app = bake_app(NosEnvironment { sun_direction: Vec3::NEG_Y, ..default() });
+        app.world_mut().resource_mut::<BakeSettings>().in_background = false;
+        let floor = fine_floor(&mut app);
+        app.world_mut().send_event(BakeLightingRequest);
+        app.update();
+        assert!(!app.world().resource::<LightingBuild>().is_running());
+        assert!(light_of(&app, floor).is_some(), "lit in the frame it was asked for");
+    }
+
+    #[test]
+    fn a_bake_that_fails_keeps_the_light_and_says_so() {
+        let mut app = bake_app(default());
+        app.world_mut().resource_mut::<LightingBuild>().job = Some(BakeJob::run(10, |_| panic!("a broken mesh")));
+        let start = Instant::now();
+        while app.world().resource::<LightingBuild>().is_running() {
+            assert!(start.elapsed() < Duration::from_secs(10), "it never ended");
+            std::thread::sleep(Duration::from_millis(1));
+            app.update();
+        }
+        assert_eq!(app.world().resource::<LightingBuild>().failures, 1);
+        assert!(!app.world().contains_resource::<StaticOccluders>());
+        assert_eq!(app.world().resource::<BakeReport>().meshes, 0, "no report of a bake");
+    }
+
+    #[test]
+    fn busy_while_counting_down_or_baking() {
+        let mut app = bake_app(default());
+        fine_floor(&mut app);
+        app.init_resource::<BakeCountdown>();
+        let busy = |app: &mut App| app.world_mut().run_system_cached(|status: BakeStatus| status.is_busy()).unwrap();
+        assert!(!busy(&mut app));
+        app.world_mut().resource_mut::<BakeCountdown>().0 = Some(2);
+        assert!(busy(&mut app), "counting down");
+        app.world_mut().resource_mut::<BakeCountdown>().0 = None;
+        app.world_mut().send_event(BakeLightingRequest);
+        app.update();
+        assert!(busy(&mut app), "baking");
+        until_baked(&mut app);
+        assert!(!busy(&mut app));
+    }
+
+    #[test]
     fn the_sun_is_baked_with_shadows_unless_the_level_says_not() {
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
-            .init_asset::<Mesh>()
-            .init_asset::<NosMaterial>()
-            .init_asset::<Image>()
-            .insert_resource(NosEnvironment { sun_direction: Vec3::NEG_Y, ambient_intensity: 0.0, ..default() })
-            .init_resource::<BakeSettings>()
-            .init_resource::<BakeReport>()
-            .add_event::<BakeLightingRequest>()
-            .add_systems(Update, bake_vertex_lighting);
+        let mut app = bake_app(NosEnvironment { sun_direction: Vec3::NEG_Y, ambient_intensity: 0.0, ..default() });
         let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
         let ground = meshes.add(Plane3d::default().mesh().size(2.0, 2.0));
         let roof = meshes.add(Cuboid::new(8.0, 0.2, 8.0));
@@ -737,6 +1252,7 @@ mod tests {
             app.world_mut().resource_mut::<NosEnvironment>().sun_shadows = shadows;
             app.world_mut().send_event(BakeLightingRequest);
             app.update();
+            until_baked(app);
             let mesh = app.world().get::<Mesh3d>(floor).unwrap();
             let mesh = app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
             let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!() };

@@ -62,6 +62,8 @@ struct MenuState {
     paste_check: Option<PasteCheck>,
     /// Where each row seen was last drawn, by name ([`place_of`]).
     places: std::collections::HashMap<String, egui::Rect>,
+    /// Where each row's value was last drawn, by name ([`value_place_of`]).
+    values: std::collections::HashMap<String, egui::Rect>,
 }
 
 /// What a value pasted into a row, as text, is stored as: the value's text as
@@ -107,6 +109,19 @@ pub fn open_menu_of(ctx: &egui::Context, name: &str) {
 /// to the panel's edge (hidden runs drag a row by its name, `--drag`).
 pub fn place_of(ctx: &egui::Context, name: &str) -> Option<egui::Rect> {
     with(ctx, |s| s.places.get(name).copied())
+}
+
+/// Where the value of the last row called `name` was drawn, after its name
+/// (hidden runs drag one of its numbers: `--drag "Size/X,60,0@250"`).
+pub fn value_place_of(ctx: &egui::Context, name: &str) -> Option<egui::Rect> {
+    with(ctx, |s| s.values.get(name).copied())
+}
+
+/// Notes where the value of the row called `name` is drawn ([`value_place_of`]).
+pub fn value_drawn(ui: &egui::Ui, name: &str, rect: egui::Rect) {
+    if ui.is_visible() && !ui.is_sizing_pass() {
+        with(ui.ctx(), |s| s.values.insert(name.to_owned(), rect));
+    }
 }
 
 /// Opens the menu of the section called `title`, as a right-click on its title

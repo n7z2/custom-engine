@@ -447,6 +447,7 @@ pub(crate) fn field_row<T: Clone + PartialEq + Serialize + DeserializeOwned>(
     ui.end_row();
     let (editable, edited) = shown.inner;
     let rect = row_rect(ui, name.rect.union(shown.response.rect));
+    property_menu::value_drawn(ui, label, shown.response.rect);
     if let Some(new) = property_menu::row(ui, label, rect, value, default, editable) {
         *value = new;
         return false;

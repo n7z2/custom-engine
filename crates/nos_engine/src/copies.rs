@@ -703,9 +703,7 @@ mod tests {
 
     fn bake(app: &mut App) {
         app.world_mut().resource_mut::<BakeCountdown>().0 = Some(1);
-        for _ in 0..4 {
-            app.update();
-        }
+        crate::testing::until_baked(app);
     }
 
     #[test]
@@ -760,6 +758,7 @@ mod tests {
         for _ in 0..30 {
             app.update();
         }
+        crate::testing::until_baked(&mut app);
         assert_eq!(copies(&mut app).len(), 0);
         assert_eq!(app.world().get::<ModelCopies>(object), Some(&found), "still listed, to set it back");
         let baked = app.world_mut().query::<(&Name, &crate::bake::LightBaked)>().iter(app.world()).filter(|(n, _)| n.as_str() == "Grass").count();
@@ -1012,7 +1011,9 @@ mod tests {
         let object = model_with(&mut app, data, Vec3::new(1.0, 4.0, 1.0), &places, &ours);
         let bake = |app: &mut App| {
             app.world_mut().resource_mut::<BakeCountdown>().0 = Some(1);
-            (0..5).for_each(|_| app.update());
+            crate::testing::until_baked(app);
+            // The copies' own light, worked out after.
+            app.update();
             let mut parts = app.world_mut().query::<(&ModelCopy, &MeshTag)>();
             let mut tags: Vec<(Entity, u32)> = parts.iter(app.world()).map(|(copy, tag)| (copy.copy, tag.0)).collect();
             tags.sort();

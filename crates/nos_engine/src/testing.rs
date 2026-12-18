@@ -134,6 +134,19 @@ pub fn run(app: &mut App, seconds: f32) {
     }
 }
 
+/// Frames go on until the level's light is baked: counted down to and baked
+/// in the background ([`crate::bake::BakeStatus`]), for at most a minute.
+pub fn until_baked(app: &mut App) {
+    let start = std::time::Instant::now();
+    app.update();
+    let busy = |app: &mut App| app.world_mut().run_system_cached(|status: crate::bake::BakeStatus| status.is_busy());
+    while busy(app).unwrap_or(false) {
+        assert!(start.elapsed() < crate::bake::LIGHT_WAIT, "the light was never baked");
+        std::thread::sleep(Duration::from_millis(1));
+        app.update();
+    }
+}
+
 /// Presses Stop.
 pub fn stop(app: &mut App) {
     app.world_mut()

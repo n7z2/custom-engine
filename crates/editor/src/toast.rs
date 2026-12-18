@@ -19,6 +19,7 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 use nos_engine::{
     actor::cpp::{CppGameError, CppGameLibraries, CppGameLibrary, CppHotReload, CppHotReloadReport, CppReloadOutcome},
+    bake::LightingBuild,
     prelude::*,
 };
 
@@ -289,14 +290,26 @@ pub fn report_hot_reload(mut state: ResMut<EditorState>, mut reports: EventReade
 // Work that ends later: the level's saving, building lighting, baking a clip
 // ---------------------------------------------------------------------------
 
+/// A bake in the background that has run this long shows a toast with how far
+/// it is; a quicker one (a small level) shows none.
+pub const SHOW_BAKE_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// What the "Baking lighting" toast says under it, for a bake running for
+/// `running_for` and `progress` done (0 to 1): its percent, once it has run
+/// [`SHOW_BAKE_AFTER`].
+pub fn bake_progress_text(running_for: Option<std::time::Duration>, progress: Option<f32>) -> Option<String> {
+    let progress = progress.filter(|_| running_for.is_some_and(|t| t >= SHOW_BAKE_AFTER))?;
+    Some(format!("{:.0}%", (progress * 100.0).clamp(0.0, 100.0).floor()))
+}
+
 /// Turns what the engine reports into toasts: a level saved (or a save or load
-/// that failed), lighting built, a clip baked to the Sequencer.
+/// that failed), lighting being baked and baked, a clip baked to the Sequencer.
 pub fn report_work(
     mut state: ResMut<EditorState>,
     current: Res<CurrentLevel>,
-    report: Res<BakeReport>,
+    (report, build): (Res<BakeReport>, Option<Res<LightingBuild>>),
     (clip_job, active, entities): (Option<Res<SkeletonBakeJob>>, Res<ActiveSequence>, &bevy::ecs::entity::Entities),
-    mut seen: Local<(u32, u32)>,
+    (mut seen, mut bakes_failed): (Local<(u32, u32)>, Local<u32>),
 ) {
     // Saves and loads: the engine's message, as the status bar showed it.
     // `seen` starts at a new `CurrentLevel`'s counts, so a level that failed to
@@ -314,6 +327,23 @@ pub fn report_work(
             state.toasts.fail(message.clone());
         }
         // A level opened, made or recovered shows itself (recovering says so too).
+    }
+    // A bake that takes a while (after an edit, or Build > Bake Lighting) says
+    // how far it is, as Unreal's lighting build does; the editor goes on meanwhile.
+    let shown = build.as_deref().and_then(|build| bake_progress_text(build.running_for(), build.progress()));
+    if let Some(done) = shown {
+        let state = &mut *state;
+        let id = *state.lighting_build.get_or_insert_with(|| state.toasts.pending("Baking lighting"));
+        state.toasts.set_sub_text(id, done);
+    }
+    // A bake that failed: the light is as it was (the log says why).
+    let failures = build.as_deref().map_or(0, |build| build.failures);
+    if std::mem::replace(&mut *bakes_failed, failures) < failures {
+        let (text, sub_text) = ("Couldn't bake the lighting", "The light is as it was: the Console says why");
+        match state.lighting_build.take() {
+            Some(id) => state.toasts.finish(id, ToastKind::Fail, text, sub_text),
+            None => drop(state.toasts.push(ToastKind::Fail, text, sub_text)),
+        }
     }
     if report.is_changed() && state.lighting_build.is_some() {
         let id = state.lighting_build.take().expect("checked");
@@ -633,6 +663,44 @@ mod tests {
         world.resource_mut::<EditorState>().clip_bake = Some((id, "Run".into(), other));
         run(&mut world);
         assert_eq!(toasts(&world).last().unwrap().1, "Couldn't bake Run", "the Sequencer has another clip's keys");
+    }
+
+    #[test]
+    fn a_failed_bake_ends_its_toast() {
+        let mut world = World::new();
+        world.init_resource::<EditorState>();
+        world.init_resource::<CurrentLevel>();
+        world.init_resource::<BakeReport>();
+        world.init_resource::<ActiveSequence>();
+        world.init_resource::<LightingBuild>();
+        let mut system = IntoSystem::into_system(report_work);
+        system.initialize(&mut world);
+        system.run((), &mut world);
+        let id = world.resource_mut::<EditorState>().toasts.pending("Baking lighting");
+        world.resource_mut::<EditorState>().lighting_build = Some(id);
+        world.resource_mut::<LightingBuild>().failures = 1;
+        system.run((), &mut world);
+        let state = world.resource::<EditorState>();
+        assert!(state.lighting_build.is_none());
+        let toast = state.toasts.get(id).unwrap();
+        assert_eq!((toast.kind, toast.text.as_str()), (ToastKind::Fail, "Couldn't bake the lighting"));
+        // One that failed with no toast showing says so too.
+        world.resource_mut::<EditorState>().toasts = Toasts::default();
+        world.resource_mut::<LightingBuild>().failures = 2;
+        system.run((), &mut world);
+        let shown: Vec<_> = world.resource::<EditorState>().toasts.list().iter().map(|t| (t.kind, t.text.clone())).collect();
+        assert_eq!(shown, [(ToastKind::Fail, "Couldn't bake the lighting".to_owned())]);
+        system.run((), &mut world);
+        assert_eq!(world.resource::<EditorState>().toasts.list().len(), 1, "once");
+    }
+
+    #[test]
+    fn a_long_bake_says_how_far_it_is() {
+        use std::time::Duration;
+        assert_eq!(bake_progress_text(None, None), None, "no bake");
+        assert_eq!(bake_progress_text(Some(Duration::from_millis(100)), Some(0.2)), None, "quick ones say nothing");
+        assert_eq!(bake_progress_text(Some(SHOW_BAKE_AFTER), Some(0.426)).as_deref(), Some("42%"));
+        assert_eq!(bake_progress_text(Some(Duration::from_secs(2)), Some(0.999)).as_deref(), Some("99%"), "100% only once baked");
     }
 
     #[test]

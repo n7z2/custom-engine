@@ -5,6 +5,82 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 128, Bake Lighting without a freeze (item 32 part 2)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 32 in parts", part 2)
+- `nos_engine::bake`: in the editor the bake runs in the background
+  (`LightingBuild`, `BakeSettings::in_background`, which the editor turns on):
+  the level taken as it is when it starts (meshes shared, not copied per
+  object), its driver on a thread of its own ("lighting bake", not a Bevy pool,
+  as the async compute pool compiles shaders), the per-vertex work in small
+  turns on the compute pool that let the frame's systems in between; the old
+  light stays until the new arrives, then is written into the mesh each object
+  shows now (its own after the first bake), only if it's still the mesh the
+  bake started from and the object is still static; a bake asked for while one
+  runs drops it (its work stops), and so does opening another level
+  (`drop_bake` in `replace_level`); a failed bake keeps the light, counts
+  (`failures`) and is logged. Covers the bake after an edit, Build > Bake
+  Lighting and opening a level. Unreal: lighting built in the background
+- **A game waits for its light as before** (`in_background` off by default):
+  the frame that opens a level holds for the bake (the game per vertex: frame 7,
+  1566 ms), so it never shows unlit
+- Editor: "Baking lighting" with its percent, a pending toast for a bake over
+  0.3 s, then "Lighting baked", or "Couldn't bake the lighting" if it failed;
+  `--screenshot` (editor and game) waits for the light after its frames, at
+  most a minute (`BakeStatus::holds_picture`), `--no-light-wait` to see the
+  toast; `--drag "Size/X,60,0@250"` drags one number of a row with several;
+  `testing::until_baked` for tests
+- `editor_speed.rs`: the Breakfast Bar's Size X dragged, per vertex: lit after
+  the edit before the picture, no frame over 250 ms from frame 8 to the end.
+  Tests: bake 8 new (in the background, the newer winning, a game waiting,
+  light only on the mesh baked for and into the current one, a failure, a bake
+  dropped as a level opens, busy), toasts 2, `Size/X` read 1; copies' tests
+  wait for the light
+- A debug line "Baked light's fingerprint" (every vertex colour, in no order),
+  to compare bakes (`RUST_LOG=nos_engine::bake=debug`)
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`). The
+first full run didn't happen: drive D: was full and the linker failed (the
+user freed space). After the review's fixes, on the final code:
+`cargo.exe build`: finished, no warnings; `cargo.exe test --workspace --lib
+--bins --tests`: 26 test targets, 848 passed, 0 failed, 1 ignored (the
+measurement), editor_speed's two tests (G and Tube length both ways, and the
+new Size drag) among them and passing
+
+**Measured** (hidden editor runs, the Apartment per vertex from the kitchen,
+Breakfast Bar Size X dragged 2.8 to 3.85 m at frame 250; `target/s128`)
+- Before: opening bakes 1.77 s inside one frame (frame 7: 1812 ms), the drag's
+  bake 1.86 s (frame 331: 1892 ms); frames 5 to the end 20.5 ms on average
+- After (final build): no hitch after frame 4 (window and first textures, part
+  3); frames 5 to the end 10.5 ms on average, the worst 46 ms (frame 39); while
+  the opening bake runs 11.7 ms; around the drag's bake 10.7 ms, worst 38. A
+  bake takes about 1.46 s to arrive
+
+**Checked by eye** (`target/s128/`): `final-toast.png` the editor going on
+while it bakes, "Baking lighting 47%"; `final-bar.png` the bar 3.85 m wide and
+lit, "Lighting baked 87 meshes, 47238 vertices"; `final-game-pv.png` the game
+lit at its first picture
+- The same light: the fingerprints of every vertex colour are the same before
+  and after in the runs compared (the Apartment opened 0443c0fd62a54c5d, after
+  the drag 1cad9f277a2741e6, SunTest, LayersTest, ScatterTest); pictures:
+  SunTest, LayersTest and ScatterTest the same to the pixel; the Apartment's
+  only by the screen's dither (at most 10 of 255, as two runs of the old build
+  differ) and the rain outside
+
+**Unverified**
+- By hand: dragging, undoing and redoing while it bakes in a visible window
+  (tested in code: the newest wins, light only on unchanged meshes)
+- A PC with fewer than 8 cores (its compute pool then shares more with the bake)
+- The Apartment's opening bake isn't always the same, before as after (about 1
+  in 3 runs of each build): something the bake reads changes with time (not the
+  flickering lamps). For part 3
+- In the editor, while the opening bake runs (about 1.5 s) the level shows
+  unlit, as the frozen frame did before
+
+**Next**: item 32 part 3, what else measuring finds.
+
+---
+
 ## 2026-12-18: Session 127, measuring the editor's speed (item 32 part 1)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 32 in parts", part 1)

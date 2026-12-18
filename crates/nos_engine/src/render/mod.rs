@@ -1109,7 +1109,8 @@ fn sync_clear_color(
 /// applies others.
 ///
 /// `--screenshot out.png [--frames N]` saves the window at frame N (90 by
-/// default) and quits, to check a game from a terminal.
+/// default), or once the light is baked if later, and quits, to check a game
+/// from a terminal.
 pub struct NosPresentPlugin;
 
 impl Plugin for NosPresentPlugin {
@@ -1123,17 +1124,22 @@ impl Plugin for NosPresentPlugin {
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
         if let Some(path) = after("--screenshot") {
             let frames = after("--frames").and_then(|f| f.parse().ok()).unwrap_or(90);
-            app.add_systems(Update, move |mut commands: Commands, mut frame: Local<u32>| {
-                *frame += 1;
-                if *frame == frames {
-                    commands
-                        .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
-                        .observe(bevy::render::view::screenshot::save_to_disk(path.clone()))
-                        .observe(|_: Trigger<bevy::render::view::screenshot::ScreenshotCaptured>, mut exit: EventWriter<AppExit>| {
-                            exit.write(AppExit::Success);
-                        });
+            let shot = move |mut commands: Commands,
+                             (mut frame, mut due, mut taken): (Local<u32>, Local<Option<std::time::Instant>>, Local<bool>),
+                             baking: crate::bake::BakeStatus| {
+                *frame = frame.saturating_add(1);
+                if *taken || *frame < frames || baking.holds_picture(&mut due) {
+                    return;
                 }
-            });
+                *taken = true;
+                commands
+                    .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+                    .observe(bevy::render::view::screenshot::save_to_disk(path.clone()))
+                    .observe(|_: Trigger<bevy::render::view::screenshot::ScreenshotCaptured>, mut exit: EventWriter<AppExit>| {
+                        exit.write(AppExit::Success);
+                    });
+            };
+            app.add_systems(Update, shot);
         }
     }
 }

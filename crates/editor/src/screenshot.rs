@@ -3,7 +3,9 @@
 //! * **F12** saves the game view (the screen: the game camera's picture and,
 //!   while playing, the screen widgets over it) to `screenshots/game-<time>.png`.
 //! * `cargo run -p editor -- --screenshot out.png [--frames N]` waits N frames
-//!   (default 90, so baking and the scene can settle), saves, and quits.
+//!   (default 90, so the scene can settle) and for the light to be baked (it
+//!   bakes in the background: `nos_engine::bake::BakeStatus`; not with
+//!   `--no-light-wait`, to see the bake's toast), saves, and quits.
 //!   Handy for checking visuals from a terminal or in CI.
 //! * `--ui-screenshot out.png [--frames N]` saves the whole editor window
 //!   instead, panels included, at the window's size in real pixels.
@@ -16,7 +18,7 @@
 //!   without an `@`), and `--drag "x,y,dx,dy@frame"` drags with the left
 //!   button from x,y by dx,dy (logical pixels) over a second, as a hand would
 //!   (`--drag "Tube length,200,0@250"`: from that Properties row's name, which
-//!   drags its number):
+//!   drags its number; `"Size/X,60,0@250"`: that row's X number):
 //!   through the window's own input. With the engine's `--frame-times FILE`,
 //!   a hidden run that times what they do (`frame_timing`).
 //! * `--hover X,Y` puts the mouse there in the window (logical pixels, from
@@ -252,6 +254,10 @@ struct AutoScreenshot {
     frames: u32,
     elapsed: u32,
     requested: bool,
+    /// When the picture was first due while the light was still being baked.
+    due: Option<std::time::Instant>,
+    /// `--no-light-wait`: taken at its frame, baked or not.
+    no_light_wait: bool,
     pick: Option<Vec2>,
     /// `--save-level`: the file, and the frame.
     save_level: Option<(PathBuf, u32)>,
@@ -323,6 +329,7 @@ impl AutoScreenshot {
             open_tab: value_after("--open-tab"),
             play: args.iter().any(|a| a == "--play"),
             bake_lighting: args.iter().any(|a| a == "--bake-lighting"),
+            no_light_wait: args.iter().any(|a| a == "--no-light-wait"),
             hot_reload: args.iter().any(|a| a == "--hot-reload"),
             build_cpp: args.iter().any(|a| a == "--build-cpp"),
             messages_output: args.iter().any(|a| a == "--messages-output"),
@@ -427,6 +434,16 @@ fn drag(text: &str) -> Option<(DragFrom, Vec2, u32)> {
     read
 }
 
+/// A row's name, and which of its numbers after a slash: `"Size/X"` is the
+/// Size row's first (X, Y, Z), `"Tube length"` the row itself.
+fn row_and_axis(name: &str) -> (&str, Option<usize>) {
+    let axis = |letter: &str| ["X", "Y", "Z"].iter().position(|l| l.eq_ignore_ascii_case(letter.trim()));
+    match name.rsplit_once('/').and_then(|(row, letter)| Some((row.trim(), axis(letter)?))) {
+        Some((row, i)) => (row, Some(i)),
+        None => (name, None),
+    }
+}
+
 /// How many frames a `--drag` moves for, as a hand would in about a second.
 const DRAG_FRAMES: u32 = 60;
 
@@ -471,15 +488,21 @@ fn simulated_input(
         if step == 0 {
             *from = match start {
                 DragFrom::At(at) => Some(*at),
-                // On its name, a little in from the left: that drags its number.
                 DragFrom::Row(name) => {
-                    let place = contexts.try_ctx_mut().and_then(|ctx| crate::property_menu::place_of(ctx, name));
+                    let (row, axis) = row_and_axis(name);
+                    let place = contexts.try_ctx_mut().and_then(|ctx| match axis {
+                        // On its name, a little in from the left: that drags its number.
+                        None => crate::property_menu::place_of(ctx, row).map(|rect| Vec2::new(rect.left() + 12.0, rect.center().y)),
+                        // In that number's box: X, Y and Z share the value's width.
+                        Some(i) => crate::property_menu::value_place_of(ctx, row)
+                            .map(|rect| Vec2::new(rect.left() + rect.width() * i as f32 / 3.0 + 12.0, rect.center().y)),
+                    });
                     if place.is_none() {
-                        warn!("--drag: no Properties row called {name} is shown");
+                        warn!("--drag: no Properties row called {row} is shown");
                     }
                     // egui's points are the window's at Preferences' Interface Size.
                     let scale = egui_scale.single().map_or(1.0, |s| s.scale_factor);
-                    place.map(|rect| Vec2::new(rect.left() + 12.0, rect.center().y) * scale)
+                    place.map(|at| at * scale)
                 }
             };
         }
@@ -543,10 +566,11 @@ fn auto_screenshot(
     mut mode: ResMut<NextState<nos_engine::EngineMode>>,
     mut layout: ResMut<crate::layout::EditorLayout>,
     mut contexts: EguiContexts,
-    (window, mut cursor, mut details): (
+    (window, mut cursor, mut details, baking): (
         Query<Entity, With<PrimaryWindow>>,
         EventWriter<bevy::window::CursorMoved>,
         ResMut<crate::details_view::DetailsViewOptions>,
+        nos_engine::bake::BakeStatus,
     ),
 ) {
     if let (Some(position), Ok(window), 60..=63) = (auto.hover, window.single(), auto.elapsed) {
@@ -739,6 +763,9 @@ fn auto_screenshot(
     if auto.requested || auto.elapsed < auto.frames {
         return;
     }
+    if !auto.no_light_wait && baking.holds_picture(&mut auto.due) {
+        return;
+    }
     auto.requested = true;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(dir);
@@ -792,6 +819,11 @@ mod tests {
         assert!(presses("Nope@3").is_empty());
         assert_eq!(drag("1363,579,200,0@150"), Some((DragFrom::At(Vec2::new(1363.0, 579.0)), Vec2::new(200.0, 0.0), 150)));
         assert_eq!(drag("Tube length, 200,0@250"), Some((DragFrom::Row("Tube length".into()), Vec2::new(200.0, 0.0), 250)));
+        assert_eq!(drag("Size/X,60,0@250"), Some((DragFrom::Row("Size/X".into()), Vec2::new(60.0, 0.0), 250)));
+        assert_eq!(row_and_axis("Size/X"), ("Size", Some(0)));
+        assert_eq!(row_and_axis("Size / z"), ("Size", Some(2)));
+        assert_eq!(row_and_axis("Tube length"), ("Tube length", None));
+        assert_eq!(row_and_axis("Wind/Rain"), ("Wind/Rain", None), "a slash in a name");
         assert_eq!(drag("1,2,3"), None);
         assert_eq!(drag("Tube length,200"), None);
         assert_eq!(file_at_frame("out/a.level.ron@330"), (PathBuf::from("out/a.level.ron"), 330));
