@@ -48,7 +48,7 @@ struct NosMaterial {
     point_pos: array<vec4<f32>, 8>,
     // rgb: colour * intensity
     point_color: array<vec4<f32>, 8>,
-    // xyz: from the middle of a tube light to its end
+    // xyz: from the middle of a tube light to its end, w: its Fade curve
     point_axis: array<vec4<f32>, 8>,
     // xyz: direction a spot light shines, w: cosine of its edge, below -1 for none
     point_dir: array<vec4<f32>, 8>,
@@ -56,6 +56,7 @@ struct NosMaterial {
     spot_pos: vec4<f32>,
     // xyz: direction it shines, w: cosine of the cone's edge
     spot_dir: vec4<f32>,
+    // rgb: colour * intensity, w: its Fade curve, 0 for no spot light
     spot_color: vec4<f32>,
     light_count: u32,
     flags: u32,

@@ -5,6 +5,56 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: Session 132, how a light fades and shines (item 33 part 2)
+
+**Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 2)
+- **Fade curve** (0.5 to 16, 2 as before): (1 - distance / Reach) to this power
+  where a light fades evenly: per vertex always (the bake, moving objects,
+  dynamic lights), per pixel and in volumetric fog with Fades evenly. Unreal:
+  Light Falloff Exponent
+- **Shine** (0 to 2, 1 as before): its shiny spots per pixel. Unreal: Specular Scale
+- **Bounce** (0 to 6, 1 as before): its share of the bake's bounce, and per pixel
+  of a point light's light back from the room (the engine's own 20%; Bevy has no
+  bounce). A spot light's does nothing per pixel until item 39's lightmaps.
+  Unreal: Indirect Lighting Intensity
+- In Properties > Light, greyed out where they do nothing as the viewport is lit;
+  in the level only when set; `light.set_fade_curve` / `fade_curve`, `set_shine` /
+  `shine`, `set_bounce` / `bounce` in Rust and C++ (`NOS_API_VERSION` 46; a light
+  from `add_spot_light` has no Bounce)
+- Per pixel they're written into two numbers Bevy sends with each light and
+  leaves 0 (`render/light_settings.rs`), only for lights that have any set, and the
+  shader works out Bevy's point and spot light itself so Shine costs nothing more
+  (`shone_point`, `shone_spot`). Recheck when Bevy is upgraded (a test draws each)
+- From part 1's review: a light's shape in the viewport is the colour it shines,
+  and `set_tube_length`'s comment says a baked light stays as baked
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`, final
+code): `cargo.exe build`: finished; `cargo.exe test --workspace --lib --bins
+--tests`: 30 test targets, 876 passed, 0 failed, 1 ignored (the measurement)
+
+**Measured** (per pixel, 2400 x 1350, the Apartment without its flicker, its C++ or
+vsync, 4 runs turn about, median frame): the shader before 29.4 ms, now 29.3; the
+runs of one shader differ by up to 1.7, so no cost seen
+
+**Checked by eye** (`target/s128/i33p2/`)
+- At the defaults against the code before, flicker off: two views in both methods and
+  a spot light per pixel, the same (at most 10 of 255, as two runs of one build), and
+  the bake's fingerprint too (`0443c0fd62a54c5d`)
+- Every light at Fade curve 1 and 8, Bounce 0 and 4, both methods, and Shine 0 per
+  pixel, a spot light at Shine 0 and 2: each changes what it should. Fade curve and
+  Bounce were looked at before the shader's last change, which was Shine's only
+- `game.png`: the game with the Apartment's C++ built anew
+- `ui-pp.png`, `ui-pv.png`, `ui-even-pp.png`: the rows, greyed where they do nothing;
+  `Warm-pv.png`: the lights' shapes in the colour they shine
+
+**Unverified**
+- Dragging the new rows, undoing that and changing several lights at once with the mouse
+- Speed on a weaker graphics card
+
+**Next**: item 33 part 3 (Bulb size, the shadow offsets, Shadows in fog)
+
+---
+
 ## 2026-12-18: Session 131, the engine's exes open a project (item 31 part 5, its last)
 
 **Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts", part 5)

@@ -16,12 +16,13 @@ use nos_engine::{
     project::{ProjectSettings, ProjectSound},
     render::{
         leaves::{Leaves, LitAs},
-        lighting::LightingMethod,
+        lighting::{ActiveLightingMethod, LightingMethod},
         picture::{Picture, PictureSetting, PictureSettings},
         screen_effect::{EffectSetting, EffectShaders},
         time_of_day::DayNow,
         wind::{MOST_SWAY, MOST_SWAY_SPEED, MOST_WIND},
-        LEAST_WARMTH, MOST_FOG_GLOW, MOST_GLOW_BRIGHTNESS, MOST_TUBE_LENGTH, MOST_WARMTH, WHITE_WARMTH,
+        FADE_CURVE, LEAST_FADE_CURVE, LEAST_WARMTH, MOST_BOUNCE, MOST_FADE_CURVE, MOST_FOG_GLOW, MOST_GLOW_BRIGHTNESS, MOST_SHINE,
+        MOST_TUBE_LENGTH, MOST_WARMTH, WHITE_WARMTH,
     },
     volume::TriggerFilter,
 };
@@ -76,6 +77,9 @@ struct Files<'w> {
     trigger_filters: Vec<TriggerFilter>,
     /// The sound groups a sound's Group can choose (Project Settings > Sound).
     sound_groups: ProjectSound,
+    /// How the viewport is lit: a light's settings the other method doesn't use
+    /// are greyed out.
+    lighting: LightingMethod,
 }
 
 /// What Triggered By offers: the built-in filters, then the project's.
@@ -203,6 +207,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     files.objects = class_objects(world);
     files.trigger_filters = trigger_filters(world.get_resource::<ProjectSettings>());
     files.sound_groups = world.get_resource::<ProjectSettings>().map(|p| p.sound.clone()).unwrap_or_default();
+    files.lighting = world.get_resource::<ActiveLightingMethod>().map(|method| method.0).unwrap_or_default();
     // Thumbnails are drawn while the world is only read.
     let mut thumbs = world.remove_resource::<Thumbnails>();
     let pictures = thumbs.as_mut().zip(world.get_resource::<Assets<Image>>());
@@ -1300,10 +1305,11 @@ impl Panel<'_, '_> {
             _ => return,
         };
         let kind = &mut object.kind;
-        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly inverse squared falloff mobility baked dynamic flicker warmth temperature kelvin", |ui, _| {
+        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly inverse squared falloff mobility baked dynamic flicker warmth temperature kelvin fade curve exponent shine specular scale bounce indirect", |ui, files| {
+            let is_point = matches!(kind, ObjectKind::PointLight { .. });
             grid(ui, "light", |ui| {
-                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth, .. }
-                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, warmth, colour_from_warmth, .. }) = kind
+                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth, .. }
+                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, warmth, colour_from_warmth, .. }) = kind
                 else {
                     return;
                 };
@@ -1315,11 +1321,8 @@ impl Panel<'_, '_> {
                 let on = *colour_from_warmth;
                 let hint = "Its colour in kelvin, with Colour from warmth: a candle about 1900 K, an old bulb 2700 K, \
                     a tube 4000 K, 6500 K white, moonlight about 8000 K";
-                let name = |ui: &mut egui::Ui| {
-                    ui.add_enabled(on, egui::Label::new("Warmth")).on_hover_text(hint).on_disabled_hover_text(hint);
-                };
-                field_row(ui, "Warmth", hint, name, warmth, Some(&WHITE_WARMTH), |ui, v| {
-                    greyed_unless(ui, on, |ui| ui.add(number(ui, v, 10.0, LEAST_WARMTH..=MOST_WARMTH, " K").max_decimals(0)));
+                field_where(ui, on, "Warmth", hint, warmth, &WHITE_WARMTH, |ui, v| {
+                    ui.add(number(ui, v, 10.0, LEAST_WARMTH..=MOST_WARMTH, " K").max_decimals(0));
                 });
                 field(ui, "Brightness", "", intensity, &1.5, |ui, v| {
                     ui.add(number(ui, v, 0.02, 0.0..=50.0, ""));
@@ -1331,6 +1334,22 @@ impl Panel<'_, '_> {
                     lamp's, very bright close to it. For a light that shines on things right in front of it";
                 field(ui, "Fades evenly", hint, fades_evenly, &false, |ui, v| {
                     ui.checkbox(v, "");
+                });
+                let [fades, shines, bounces] = light_settings_used(files.lighting, is_point, *mode, *fades_evenly);
+                let hint = "How fast the light dies off toward its Reach: 2 as usual, 1 slowly, 8 close to the light only. When lit \
+                    per pixel, only with Fades evenly";
+                field_where(ui, fades, "Fade curve", hint, fade_curve, &FADE_CURVE, |ui, v| {
+                    ui.add(number(ui, v, 0.02, LEAST_FADE_CURVE..=MOST_FADE_CURVE, ""));
+                });
+                let hint = "How strong its shiny spots are, when lit per pixel (per vertex there are none): 0 for none, a flat \
+                    matte look, 1 as a real light's";
+                field_where(ui, shines, "Shine", hint, shine, &1.0, |ui, v| {
+                    ui.add(number(ui, v, 0.01, 0.0..=MOST_SHINE, ""));
+                });
+                let hint = "How much of its light comes back from the walls and floor: 0 none, 1 as a real light's. Baked when lit \
+                    per vertex (a Dynamic light has none), a point light's when lit per pixel";
+                field_where(ui, bounces, "Bounce", hint, bounce, &1.0, |ui, v| {
+                    ui.add(number(ui, v, 0.02, 0.0..=MOST_BOUNCE, ""));
                 });
                 field(ui, "Flickers", "Only dynamic light can: choose Dynamic or Both", flicker, &false, |ui, v| {
                     ui.checkbox(v, "");
@@ -2236,15 +2255,15 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         };
     }
     if let (
-        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, warmth: w, colour_from_warmth: u, .. }
-        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, warmth: w, colour_from_warmth: u, .. },
-        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, warmth: w0, colour_from_warmth: u0, .. }
-        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, warmth: w0, colour_from_warmth: u0, .. },
-        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, warmth: w1, colour_from_warmth: u1, .. }
-        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, warmth: w1, colour_from_warmth: u1, .. },
+        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, fade_curve: v, shine: h, bounce: b, warmth: w, colour_from_warmth: u, .. }
+        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, fade_curve: v, shine: h, bounce: b, warmth: w, colour_from_warmth: u, .. },
+        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, fade_curve: v0, shine: h0, bounce: b0, warmth: w0, colour_from_warmth: u0, .. }
+        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, fade_curve: v0, shine: h0, bounce: b0, warmth: w0, colour_from_warmth: u0, .. },
+        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, fade_curve: v1, shine: h1, bounce: b1, warmth: w1, colour_from_warmth: u1, .. }
+        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, fade_curve: v1, shine: h1, bounce: b1, warmth: w1, colour_from_warmth: u1, .. },
     ) = (&mut *to, before, after)
     {
-        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1, e e0 e1, w w0 w1, u u0 u1);
+        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1, e e0 e1, v v0 v1, h h0 h1, b b0 b1, w w0 w1, u u0 u1);
     }
     match (to, before, after) {
         (PointLight { length: l, .. }, PointLight { length: l0, .. }, PointLight { length: l1, .. }) => {
@@ -2530,6 +2549,32 @@ fn unit_of(info: &FieldInfo) -> &'static str {
         Some(Unit::Percent) => "%",
         Some(Unit::Pixels) => " px",
     }
+}
+
+/// Whether a light's Fade curve, Shine and Bounce do anything, lit by `lighting`.
+fn light_settings_used(lighting: LightingMethod, is_point: bool, mode: LightMobility, fades_evenly: bool) -> [bool; 3] {
+    match lighting {
+        // Every light fades evenly, none has shiny spots, and the bake bounces.
+        LightingMethod::PerVertex => [true, false, mode != LightMobility::Dynamic],
+        LightingMethod::PerPixel => [fades_evenly, true, is_point],
+    }
+}
+
+/// [`field`], its name and value greyed out unless `enabled`: where the setting
+/// does nothing.
+fn field_where<T: Clone + PartialEq + Serialize + DeserializeOwned>(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    label: &str,
+    hint: &str,
+    value: &mut T,
+    default: &T,
+    widget: impl FnOnce(&mut egui::Ui, &mut T),
+) {
+    let name = |ui: &mut egui::Ui| {
+        ui.add_enabled(enabled, egui::Label::new(label)).on_hover_text(hint).on_disabled_hover_text(hint);
+    };
+    field_row(ui, label, hint, name, value, Some(default), |ui, v| greyed_unless(ui, enabled, |ui| widget(ui, v)));
 }
 
 /// Draws `add` greyed out unless `enabled` (a class field whose edit condition
@@ -3202,7 +3247,7 @@ mod tests {
 
     fn lamp(name: &str, intensity: f32, range: f32) -> LevelObjectData {
         let (color, mode) = ([1.0; 3], LightMobility::Baked);
-        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
+        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
         LevelObjectData::new(name, Transform::from_xyz(1.0, 0.0, 0.0), kind)
     }
 
@@ -3742,7 +3787,7 @@ mod tests {
             .init_resource::<ActorRegistry>();
         let world = app.world_mut();
         let lamp = |name: &str, color| {
-            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
+            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
             LevelObjectData::new(name, Transform::default(), kind)
         };
         let red = spawn_object(world, &lamp("Red", [1.0, 0.0, 0.0]));
@@ -4975,7 +5020,7 @@ mod tests {
             lamp
         };
         let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
-        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
         let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
         copy_changes_to(&mut spot, &bright(1.0), &bright(4.0), false);
         assert!(matches!(spot.kind, ObjectKind::SpotLight { fog_glow: 4.0, intensity: 3.0, .. }), "{:?}", spot.kind);
@@ -5005,7 +5050,7 @@ mod tests {
         };
         assert_eq!(warm(false, WHITE_WARMTH), lamp("Lamp", 1.0, 5.0), "white and off, as a new light");
         let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
-        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, warmth: WHITE_WARMTH, colour_from_warmth: false };
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth: WHITE_WARMTH, colour_from_warmth: false };
         let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
         copy_changes_to(&mut spot, &warm(false, WHITE_WARMTH), &warm(true, 2700.0), false);
         assert!(matches!(spot.kind, ObjectKind::SpotLight { warmth: 2700.0, colour_from_warmth: true, intensity: 3.0, .. }), "{:?}", spot.kind);
@@ -5027,6 +5072,64 @@ mod tests {
             property_menu::choose_in_open_menu(&ctx, property_menu::Action::Paste);
             frame();
             assert_eq!(*object.borrow(), warm(on, 1900.0), "pasted");
+        }
+    }
+
+    #[test]
+    fn how_a_light_fades_and_shines_has_rows_greyed_where_they_do_nothing() {
+        use std::cell::RefCell;
+        let set = |light: &mut LevelObjectData, (evenly, baked): (bool, bool), [curve, shines, bounces]: [f32; 3]| {
+            let (ObjectKind::PointLight { mode, fades_evenly, fade_curve, shine, bounce, .. }
+            | ObjectKind::SpotLight { mode, fades_evenly, fade_curve, shine, bounce, .. }) = &mut light.kind
+            else {
+                unreachable!()
+            };
+            *mode = if baked { LightMobility::Baked } else { LightMobility::Dynamic };
+            (*fades_evenly, *fade_curve, *shine, *bounce) = (evenly, curve, shines, bounces);
+        };
+        let point = lamp("Lamp", 1.0, 5.0);
+        let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: FADE_CURVE, shine: 1.0, bounce: 1.0, warmth: WHITE_WARMTH, colour_from_warmth: false };
+        let spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
+        let mut after = point.clone();
+        set(&mut after, (false, true), [8.0, 0.5, 3.0]);
+        let mut other = spot.clone();
+        copy_changes_to(&mut other, &point, &after, false);
+        let mut wanted = spot.clone();
+        set(&mut wanted, (false, false), [8.0, 0.5, 3.0]);
+        assert_eq!(other, wanted, "over to the other lights selected");
+
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        use LightingMethod::{PerPixel, PerVertex};
+        for lighting in [PerVertex, PerPixel] {
+            let files = Files { lighting, ..default() };
+            let object = RefCell::new(point.clone());
+            let draw = |panel: &mut Panel, _: &mut Commands| panel.light(&mut object.borrow_mut());
+            let frame = || panel_frame_input(&ctx, "1.5", default(), &files, draw).2;
+            frame();
+            for name in ["Fade curve", "Shine", "Bounce"] {
+                assert!(frame().iter().any(|(text, _)| text == name), "{name}, greyed out or not");
+                property_menu::open_menu_of(&ctx, name);
+                frame();
+                property_menu::choose_in_open_menu(&ctx, property_menu::Action::Paste);
+                frame();
+            }
+            let mut wanted = point.clone();
+            set(&mut wanted, (false, true), [1.5; 3]);
+            assert_eq!(*object.borrow(), wanted, "{lighting:?}: pasted");
+        }
+
+        let (baked, dynamic, both) = (LightMobility::Baked, LightMobility::Dynamic, LightMobility::Both);
+        for (lighting, is_point, mode, evenly, used) in [
+            (PerVertex, true, baked, false, [true, false, true]),
+            (PerVertex, false, both, false, [true, false, true]),
+            (PerVertex, true, dynamic, true, [true, false, false]),
+            (PerPixel, true, baked, false, [false, true, true]),
+            (PerPixel, true, dynamic, true, [true, true, true]),
+            (PerPixel, false, baked, true, [true, true, false]),
+        ] {
+            assert_eq!(light_settings_used(lighting, is_point, mode, evenly), used, "{lighting:?}, {is_point}, {mode:?}, {evenly}");
         }
     }
 

@@ -164,6 +164,8 @@ fn light_fog(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
         // As surfaces are lit by it (`even_fade` in `nos_vertex_lit.wgsl`).
         let evenly = ((*light).flags & POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT) == 0u;
+        // Its Fade curve less 2 (`light_looks` there), 0 if it isn't set.
+        let curve = unpack2x16snorm((*light).texture_index).x * 14.0;
         let is_spot = i >= ranges.first_spot_light_index_offset;
         var caster = lamp.caster;
         if caster != NO_SHADOW && (clusterable_objects.data[caster].flags & POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
@@ -188,6 +190,9 @@ fn light_fog(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             if evenly {
                 let left = 1.0 - sqrt(share);
                 light_here = 81.0 / 4.0 * left * left * (*light).color_inverse_square_range.w;
+                if curve != 0.0 {
+                    light_here = light_here * pow(max(left, 0.0001), curve);
+                }
             }
             if is_spot {
                 light_here = light_here * in_cone(light_id, way);

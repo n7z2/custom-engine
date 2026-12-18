@@ -137,3 +137,93 @@ fn a_light_that_fades_evenly_does_not_glare_close_by() {
     let (real, even) = (lit(&mut view, 4.67, false), lit(&mut view, 4.67, true));
     assert!((real - even).abs() < even * 0.1, "a third of the way out they're alike: {real}, {even}");
 }
+
+/// Lit per pixel, a light that fades evenly follows its Fade curve as it does
+/// lit per vertex; one that doesn't fade evenly has none.
+#[test]
+fn a_light_fades_along_its_curve_in_both_lighting_methods() {
+    let mut view = Drawing::new(dark());
+    view.look(|p| p.shoulder = Some(0.0));
+    let (intensity, range) = (0.4, 12.0);
+    let light = NosSpotLight { color: Color::WHITE, intensity, range, angle: 40.0, shadows: false, fades_evenly: true, ..default() };
+    let lamp = view.app.world_mut().spawn((light, Transform::default())).id();
+    for away in [1.0, 4.0, 8.0] {
+        let wall = view.solid(Vec3::new(40.0, 40.0, 0.1), Vec3::new(0.0, 0.0, -away - 0.05), default());
+        for curve in [0.5, 1.0, 2.0, 5.0] {
+            view.app.world_mut().get_mut::<NosSpotLight>(lamp).unwrap().fade_curve = curve;
+            let wanted = intensity * (1.0 - away / range).powf(curve);
+            for method in [LightingMethod::PerVertex, LightingMethod::PerPixel] {
+                view.app.insert_resource(LightingMethodOverride(Some(method)));
+                let value = color_at(&view.draw(), 0.5, 0.5).x;
+                assert!((value - wanted).abs() < wanted * 0.15 + 0.004, "{method:?}, {curve} at {away} m: {value}, worked out {wanted}");
+            }
+        }
+        view.app.world_mut().despawn(wall);
+    }
+    view.solid(Vec3::new(40.0, 40.0, 0.1), Vec3::new(0.0, 0.0, -4.05), default());
+    let mut real = |curve: f32| {
+        let mut light = view.app.world_mut().get_mut::<NosSpotLight>(lamp).unwrap();
+        (light.fades_evenly, light.fade_curve) = (false, curve);
+        color_at(&view.draw(), 0.5, 0.5).x
+    };
+    assert_eq!(real(2.0), real(8.0), "as a real lamp's, whatever its curve");
+}
+
+/// A light's Shine scales its shiny spot and nothing else.
+#[test]
+fn a_lights_shine_is_its_shiny_spot() {
+    let mut view = Drawing::new(dark());
+    view.look(|p| p.shoulder = Some(0.0));
+    // Its spot in the middle of a glossy wall; a tube's, of each of its parts.
+    let glossy = NosMaterial { base_color: Color::linear_rgb(0.1, 0.0, 0.0), roughness: 0.4, ..default() };
+    view.solid(Vec3::new(40.0, 40.0, 0.1), Vec3::new(0.0, 0.0, -3.05), glossy);
+    let light = NosPointLight { color: Color::WHITE, intensity: 0.4, range: 9.0, shadows: false, bounce: 0.0, ..default() };
+    let lamp = view.app.world_mut().spawn((light, Transform::default())).id();
+    for length in [0.0, 1.0] {
+        let mut lit = |shine: f32| {
+            let mut light = view.app.world_mut().get_mut::<NosPointLight>(lamp).unwrap();
+            (light.length, light.shine) = (length, shine);
+            color_at(&view.draw(), 0.5, 0.5)
+        };
+        let (none, usual, twice) = (lit(0.0), lit(1.0), lit(2.0));
+        // Only the spot is green: the wall itself is red.
+        assert!(none.y < 0.001 && none.x > 0.002, "{length} m: the wall lit, without a spot: {none}");
+        assert!(usual.y > 0.02 && (twice.y / usual.y - 2.0).abs() < 0.15, "{length} m: {usual}, {twice}");
+        assert!((twice.x - usual.x - (usual.x - none.x)).abs() < 0.01, "{length} m: {none}, {usual}, {twice}");
+        assert_eq!(lit(1.0), usual, "as it was");
+    }
+    // A spot light's the same: straight on, as bright as the point light's.
+    view.app.world_mut().despawn(lamp);
+    let light = NosSpotLight { color: Color::WHITE, intensity: 0.4, range: 9.0, shadows: false, ..default() };
+    let lamp = view.app.world_mut().spawn((light, Transform::default())).id();
+    let mut lit = |shine: f32| {
+        view.app.world_mut().get_mut::<NosSpotLight>(lamp).unwrap().shine = shine;
+        let picture = view.draw();
+        (color_at(&picture, 0.5, 0.5), color_at(&picture, 0.02, 0.5))
+    };
+    let ((none, _), (usual, beside), (twice, _)) = (lit(0.0), lit(1.0), lit(2.0));
+    assert!(none.y < 0.001 && none.x > 0.002, "the wall lit, without a spot: {none}");
+    assert!(usual.y > 0.02 && (twice.y / usual.y - 2.0).abs() < 0.15, "{usual}, {twice}");
+    assert!(beside.max_element() < 0.001, "outside its cone: {beside}");
+}
+
+/// A point light's Bounce scales what comes back from the room: all a wall gets
+/// that faces away from it.
+#[test]
+fn a_lights_bounce_is_what_comes_back_per_pixel() {
+    let mut view = Drawing::new(dark());
+    view.look(|p| p.shoulder = Some(0.0));
+    view.solid(Vec3::new(40.0, 40.0, 0.1), Vec3::new(0.0, 0.0, -3.0), default());
+    let light = NosPointLight { color: Color::WHITE, intensity: 1.0, range: 8.0, shadows: false, ..default() };
+    let lamp = view.app.world_mut().spawn((light, Transform::from_xyz(0.0, 0.0, -5.0))).id();
+    for length in [0.0, 1.0] {
+        let mut lit = |bounce: f32| {
+            let mut light = view.app.world_mut().get_mut::<NosPointLight>(lamp).unwrap();
+            (light.length, light.bounce) = (length, bounce);
+            color_at(&view.draw(), 0.5, 0.5).x
+        };
+        let (none, usual, threefold) = (lit(0.0), lit(1.0), lit(3.0));
+        assert!(none < 0.001 && usual > 0.05, "{length} m: {none}, {usual}");
+        assert!((threefold / usual - 3.0).abs() < 0.15, "{length} m: {threefold} of {usual}");
+    }
+}

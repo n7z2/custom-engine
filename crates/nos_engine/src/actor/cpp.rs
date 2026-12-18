@@ -50,7 +50,7 @@ use crate::{
 /// Raised when anything the engine and a game's library share changes
 /// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
 /// `engine.h` has the same number, and a library built with another is refused.
-pub const NOS_API_VERSION: u32 = 45;
+pub const NOS_API_VERSION: u32 = 46;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -844,6 +844,12 @@ pub struct NosApi {
     pub light_fog_glow: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_fades_evenly: extern "C" fn(Ctx, u64, bool) -> bool,
     pub light_fades_evenly: extern "C" fn(Ctx, u64) -> bool,
+    pub light_set_fade_curve: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_fade_curve: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_shine: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_shine: extern "C" fn(Ctx, u64) -> f32,
+    pub light_set_bounce: extern "C" fn(Ctx, u64, f32) -> bool,
+    pub light_bounce: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_warmth: extern "C" fn(Ctx, u64, f32) -> bool,
     pub light_warmth: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_colour_from_warmth: extern "C" fn(Ctx, u64, bool) -> bool,
@@ -1562,6 +1568,24 @@ extern "C" fn api_light_set_fades_evenly(ctx: Ctx, of: u64, on: bool) -> bool {
 extern "C" fn api_light_fades_evenly(ctx: Ctx, of: u64) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().fades_evenly(e)))
 }
+extern "C" fn api_light_set_fade_curve(ctx: Ctx, of: u64, curve: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_fade_curve(e, curve)))
+}
+extern "C" fn api_light_fade_curve(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().fade_curve(e)))
+}
+extern "C" fn api_light_set_shine(ctx: Ctx, of: u64, share: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_shine(e, share)))
+}
+extern "C" fn api_light_shine(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().shine(e)))
+}
+extern "C" fn api_light_set_bounce(ctx: Ctx, of: u64, share: f32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_bounce(e, share)))
+}
+extern "C" fn api_light_bounce(ctx: Ctx, of: u64) -> f32 {
+    with(ctx, |ctx| entity(of).map_or(0.0, |e| ctx.light().bounce(e)))
+}
 extern "C" fn api_light_set_warmth(ctx: Ctx, of: u64, kelvin: f32) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_warmth(e, kelvin)))
 }
@@ -1995,6 +2019,12 @@ static API: NosApi = NosApi {
     light_fog_glow: api_light_fog_glow,
     light_set_fades_evenly: api_light_set_fades_evenly,
     light_fades_evenly: api_light_fades_evenly,
+    light_set_fade_curve: api_light_set_fade_curve,
+    light_fade_curve: api_light_fade_curve,
+    light_set_shine: api_light_set_shine,
+    light_shine: api_light_shine,
+    light_set_bounce: api_light_set_bounce,
+    light_bounce: api_light_bounce,
     light_set_warmth: api_light_set_warmth,
     light_warmth: api_light_warmth,
     light_set_colour_from_warmth: api_light_set_colour_from_warmth,
@@ -2950,6 +2980,13 @@ mod tests {
         assert!(!(API.light_fades_evenly)(ctx, t));
         assert!((API.light_set_fades_evenly)(ctx, t, true) && (API.light_fades_evenly)(ctx, t));
         assert!(!(API.light_set_fades_evenly)(ctx, 0, true) && !(API.light_fades_evenly)(ctx, 0), "nothing");
+        assert_eq!(((API.light_fade_curve)(ctx, t), (API.light_shine)(ctx, t)), (2.0, 1.0), "as every light");
+        assert!((API.light_set_fade_curve)(ctx, t, 8.0) && (API.light_fade_curve)(ctx, t) == 8.0);
+        assert!((API.light_set_shine)(ctx, t, 0.5) && (API.light_shine)(ctx, t) == 0.5);
+        assert!(!(API.light_set_bounce)(ctx, t, 2.0) && (API.light_bounce)(ctx, t) == 0.0, "an added spot has no bounce");
+        assert!(!(API.light_set_fade_curve)(ctx, 0, 8.0) && (API.light_fade_curve)(ctx, 0) == 0.0, "nothing");
+        assert!(!(API.light_set_shine)(ctx, 0, 0.5) && (API.light_shine)(ctx, 0) == 0.0, "nothing");
+        assert!(!(API.light_set_bounce)(ctx, 0, 2.0) && (API.light_bounce)(ctx, 0) == 0.0, "nothing");
         assert_eq!((API.light_warmth)(ctx, t), 6500.0, "white");
         assert!((API.light_set_warmth)(ctx, t, 2700.0) && (API.light_warmth)(ctx, t) == 2700.0);
         assert!(!(API.light_set_warmth)(ctx, 0, 2700.0) && (API.light_warmth)(ctx, 0) == 0.0, "nothing");

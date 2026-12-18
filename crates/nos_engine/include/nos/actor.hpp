@@ -1535,6 +1535,27 @@ public:
     /// False if it isn't a light, or fades as a real lamp's. Unreal:
     /// bUseInverseSquaredFalloff, turned off.
     bool fades_evenly(Entity of) const { return api().light_fades_evenly(ctx(), of.bits()); }
+    /// How fast its light dies off towards its reach where it fades evenly: lit
+    /// per vertex always, per pixel with set_fades_evenly. 0.5 (bright nearly up
+    /// to its reach) to 16 (gone soon after it leaves the light), 2 for every
+    /// light until set (NaN as 2); a baked light's stays in the walls as baked.
+    /// Unreal: SetLightFalloffExponent.
+    bool set_fade_curve(Entity of, float curve) { return api().light_set_fade_curve(ctx(), of.bits(), curve); }
+    /// 2 unless set; 0 if it isn't a light. Unreal: LightFalloffExponent.
+    float fade_curve(Entity of) const { return api().light_fade_curve(ctx(), of.bits()); }
+    /// How strong its shiny spots are, lit per pixel (per vertex there are none):
+    /// 0 for none, 1 as a real light's, at most 2 (NaN as 1). Unreal: SetSpecularScale.
+    bool set_shine(Entity of, float share) { return api().light_set_shine(ctx(), of.bits(), share); }
+    /// 1 unless set; 0 if it isn't a light. Unreal: SpecularScale.
+    float shine(Entity of) const { return api().light_shine(ctx(), of.bits()); }
+    /// How much of a placed light's light comes back from what it lights: 0 for
+    /// none, 1 as a real light's, at most 6 (NaN as 1). While playing it shows per
+    /// pixel, on a point light's; a baked light's stays in the walls as baked.
+    /// False for a light from add_spot_light, which has none. Unreal:
+    /// SetIndirectLightingIntensity.
+    bool set_bounce(Entity of, float share) { return api().light_set_bounce(ctx(), of.bits(), share); }
+    /// 1 unless set; 0 if it isn't a placed light. Unreal: IndirectLightingIntensity.
+    float bounce(Entity of) const { return api().light_bounce(ctx(), of.bits()); }
     /// Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue; NaN as 6500,
     /// white): a candle about 1900, an old bulb 2700, a tube 4000, moonlight
     /// about 8000. Its light takes that colour (times its own) once
@@ -1549,7 +1570,8 @@ public:
     /// False if it isn't a light, or shines its colour alone. Unreal: bUseTemperature.
     bool colour_from_warmth(Entity of) const { return api().light_colour_from_warmth(ctx(), of.bits()); }
     /// A point light's tube: metres along its X axis, 0 (a bulb) to 50, for
-    /// light bars and neon tubes; false for any other light. Unreal: SetSourceLength.
+    /// light bars and neon tubes; a baked light's light stays in the walls as
+    /// baked. False for any other light. Unreal: SetSourceLength.
     bool set_tube_length(Entity of, float metres) { return api().light_set_tube_length(ctx(), of.bits(), metres); }
     /// 0 if it isn't a point light, or is a bulb. Unreal: SourceLength.
     float tube_length(Entity of) const { return api().light_tube_length(ctx(), of.bits()); }

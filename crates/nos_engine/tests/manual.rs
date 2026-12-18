@@ -961,7 +961,7 @@ fn the_light_examples_work() {
     app.world_mut().spawn(player_camera());
     spawn_object(app.world_mut(), &floor());
     let player = spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
-    let lamp = ObjectKind::PointLight { color: [1.0; 3], intensity: 2.0, range: 5.0, mode: LightMobility::Dynamic, length: 0.0, shadows: false, fog_glow: 1.0, fades_evenly: false, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
+    let lamp = ObjectKind::PointLight { color: [1.0; 3], intensity: 2.0, range: 5.0, mode: LightMobility::Dynamic, length: 0.0, shadows: false, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
     let lamp = spawn_object(app.world_mut(), &LevelObjectData::new("Hall Lamp", Transform::from_xyz(0.0, 2.5, 0.0), lamp));
     let mut data = ActorData::new("Torch");
     data.set("narrow", "true").unwrap();

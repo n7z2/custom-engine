@@ -134,7 +134,7 @@ struct NosMaterial {
     point_pos: array<vec4<f32>, 8>,
     // rgb: colour * intensity
     point_color: array<vec4<f32>, 8>,
-    // xyz: from the middle of a tube light to its end
+    // xyz: from the middle of a tube light to its end, w: its Fade curve
     point_axis: array<vec4<f32>, 8>,
     // xyz: direction a spot light shines, w: cosine of its edge, below -1 for none
     point_dir: array<vec4<f32>, 8>,
@@ -142,6 +142,7 @@ struct NosMaterial {
     spot_pos: vec4<f32>,
     // xyz: direction it shines, w: cosine of the cone's edge
     spot_dir: vec4<f32>,
+    // rgb: colour * intensity, w: its Fade curve, 0 for no spot light
     spot_color: vec4<f32>,
     light_count: u32,
     flags: u32,
@@ -254,6 +255,16 @@ fn sky_or_baked_light(vcol: vec4<f32>, n: vec3<f32>, instance_index: u32) -> vec
     return light;
 }
 
+// How much of a light is left with `left` of the way to its Reach to go (1 at the
+// light, 0 at its Reach), along its Fade `curve`. As `faded` in
+// `light_settings.rs`; the usual curve, 2, without `pow`.
+fn faded(left: f32, curve: f32) -> f32 {
+    if curve == 2.0 {
+        return left * left;
+    }
+    return pow(left, curve);
+}
+
 #ifndef PER_PIXEL
 // All the light at a corner facing `n`: what's baked or from all around, and the
 // dynamic lights, of which it counts how many reach it.
@@ -277,7 +288,7 @@ fn light_at_corner(vcol: vec4<f32>, n: vec3<f32>, at: vec3<f32>, instance_index:
             let inside = (dot(-to_light / max(dist, 0.0001), material.point_dir[i].xyz) - edge) / max(1.0 - edge, 0.0001);
             cone = smoothstep(0.0, 0.7, inside);
         }
-        dynamic_light = dynamic_light + material.point_color[i].rgb * ndl * atten * atten * cone;
+        dynamic_light = dynamic_light + material.point_color[i].rgb * ndl * faded(atten, material.point_axis[i].w) * cone;
         if atten * cone > 0.0 {
             *reaching = *reaching + 1u;
         }
@@ -506,7 +517,7 @@ fn spot_light(in: NosVertexOutput) -> vec3<f32> {
     let cone = smoothstep(0.0, 0.7, inside) * (0.6 + 0.4 * inside);
     let fade = clamp(1.0 - dist / material.spot_pos.w, 0.0, 1.0);
     let facing = max(dot(turned(normalize(in.normal)), dir), 0.0);
-    return material.spot_color.rgb * cone * fade * fade * facing;
+    return material.spot_color.rgb * cone * faded(fade, material.spot_color.a) * facing;
 }
 
 #ifdef NOS_LAYERS
@@ -565,10 +576,29 @@ fn out_of_reach(light_id: u32, position: vec3<f32>) -> bool {
     return dot(offset, offset) * (*light).color_inverse_square_range.w >= 1.0;
 }
 
+// A light's settings Bevy's lights don't have, written into two numbers Bevy
+// sends and leaves 0 (`light_settings.rs`), each less what every light has, so
+// 0 for those that aren't set: x its Fade curve less 2 (0 too if it doesn't fade
+// evenly), y its Shine less 1.
+fn light_looks(light_id: u32) -> vec2<f32> {
+    let light = &clusterable_objects.data[light_id];
+    return vec2<f32>(unpack2x16snorm((*light).texture_index).x * 14.0, unpack2x16snorm((*light).texture_index).y);
+}
+
+// What `1 - distance / range` (`left`) is raised to on top of the usual 2, for a
+// light whose Fade curve is set: 1 for the others. Kept off 0, where a low
+// curve's would be endless: Bevy's light is 0 there.
+fn curved(left: f32, curve: f32) -> f32 {
+    if curve == 0.0 {
+        return 1.0;
+    }
+    return pow(max(left, 0.0001), curve);
+}
+
 // What Bevy's light is multiplied by at `position` for a light that fades evenly
-// (told by a switch of Bevy's, see `spot` in `lighting.rs`); 1 for the others.
-// As `even_fade` there.
-fn even_fade(light_id: u32, position: vec3<f32>) -> f32 {
+// (told by a switch of Bevy's, see `spot` in `lighting.rs`), along its Fade
+// curve (`curve`, from `light_looks`); 1 for the others. As `even_fade` there.
+fn even_fade(light_id: u32, position: vec3<f32>, curve: f32) -> f32 {
     let light = &clusterable_objects.data[light_id];
     if ((*light).flags & POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT) != 0u {
         return 1.0;
@@ -577,7 +607,18 @@ fn even_fade(light_id: u32, position: vec3<f32>) -> f32 {
     // Bevy's light stops growing 1 cm away.
     let share = max(dot(offset, offset), 0.0001) * (*light).color_inverse_square_range.w;
     let rest = (1.0 + sqrt(share)) * (1.0 + share);
-    return 81.0 / 4.0 * share / (rest * rest);
+    return 81.0 / 4.0 * share / (rest * rest) * curved(1.0 - sqrt(share), curve);
+}
+
+// Which way a spot light shines, as Bevy packs it: x and z, and y's sign.
+fn spot_direction(light_id: u32) -> vec3<f32> {
+    let light = &clusterable_objects.data[light_id];
+    var spot_dir = vec3<f32>((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
+    spot_dir.y = sqrt(max(0.0, 1.0 - spot_dir.x * spot_dir.x - spot_dir.z * spot_dir.z));
+    if ((*light).flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u {
+        spot_dir.y = -spot_dir.y;
+    }
+    return spot_dir;
 }
 
 // Whether `position` is in a spot light's cone, so in its shadow map: Bevy's
@@ -586,14 +627,9 @@ fn even_fade(light_id: u32, position: vec3<f32>) -> f32 {
 // The cone's cosine is from what Bevy packs: offset = -cos(outer) * scale.
 fn in_spot_cone(light_id: u32, position: vec3<f32>) -> bool {
     let light = &clusterable_objects.data[light_id];
-    var spot_dir = vec3<f32>((*light).light_custom_data.x, 0.0, (*light).light_custom_data.y);
-    spot_dir.y = sqrt(max(0.0, 1.0 - spot_dir.x * spot_dir.x - spot_dir.z * spot_dir.z));
-    if ((*light).flags & POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE) != 0u {
-        spot_dir.y = -spot_dir.y;
-    }
     let cos_outer = -(*light).light_custom_data.w / (*light).light_custom_data.z;
     let offset = position - (*light).position_radius.xyz;
-    return dot(spot_dir, normalize(offset)) >= cos_outer;
+    return dot(spot_direction(light_id), normalize(offset)) >= cos_outer;
 }
 
 // The way off a surface along which shadows are looked up, so that it doesn't shadow
@@ -633,6 +669,33 @@ fn tube_shadow_of(light_id: u32, first: u32, end: u32, shadow_from: u32) -> u32 
         }
     }
     return NO_SHADOW;
+}
+
+// Bevy's `point_light` (for a surface with no clear coat), with its shiny spot
+// times its Shine (`shine`, less 1, from `light_looks`): in one go, so a light's
+// Shine costs next to nothing. Recheck when Bevy is upgraded.
+fn shone_point(light_id: u32, input: ptr<function, lighting::LightingInput>, shine: f32) -> vec3<f32> {
+    let N = (*input).layers[lighting::LAYER_BASE].N;
+    let V = (*input).V;
+    let light = &clusterable_objects.data[light_id];
+    let light_to_frag = (*light).position_radius.xyz - (*input).P;
+    let L = normalize(light_to_frag);
+    let attenuation = lighting::getDistanceAttenuation(dot(light_to_frag, light_to_frag), (*light).color_inverse_square_range.w);
+
+    let towards_spot = lighting::compute_specular_layer_values_for_point_light(input, lighting::LAYER_BASE, V, light_to_frag, (*light).position_radius.w);
+    var specular_input = lighting::derive_lighting_input(N, V, towards_spot.xyz);
+    let spot = lighting::specular(input, &specular_input, towards_spot.w) * (1.0 + shine);
+
+    var derived = lighting::derive_lighting_input(N, V, L);
+    let diffuse = (*input).diffuse_color * lighting::Fd_Burley(input, &derived);
+    return (diffuse + spot) * (*light).color_inverse_square_range.rgb * (attenuation * derived.NdotL);
+}
+
+// As Bevy's `spot_light`: `shone_point` in its cone.
+fn shone_spot(light_id: u32, input: ptr<function, lighting::LightingInput>, shine: f32) -> vec3<f32> {
+    let light = &clusterable_objects.data[light_id];
+    let cone = saturate(dot(spot_direction(light_id), normalize((*input).P - (*light).position_radius.xyz)) * (*light).light_custom_data.z + (*light).light_custom_data.w);
+    return shone_point(light_id, input, shine) * (cone * cone);
 }
 
 // The surface of colour `surface` lit at this pixel by Bevy's real-time lights
@@ -714,8 +777,9 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
                 lit = shadow;
             }
         }
-        direct = direct + lighting::point_light(light_id, &input, true) * lit * even_fade(light_id, in.world_position);
-        bounced = bounced + bounced_from(light_id, in.world_position) * lit;
+        let looks = light_looks(light_id);
+        direct = direct + shone_point(light_id, &input, looks.y) * lit * even_fade(light_id, in.world_position, looks.x);
+        bounced = bounced + bounced_from(light_id, in.world_position, looks.x) * lit;
     }
     shadow_from = NO_SHADOW;
     let end_spot = ranges.first_reflection_probe_index_offset;
@@ -740,7 +804,8 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
                 lit = shadow;
             }
         }
-        direct = direct + lighting::spot_light(light_id, &input, true) * lit * even_fade(light_id, in.world_position);
+        let looks = light_looks(light_id);
+        direct = direct + shone_spot(light_id, &input, looks.y) * lit * even_fade(light_id, in.world_position, looks.x);
     }
     for (var i = 0u; i < lights.n_directional_lights; i = i + 1u) {
         var lit = 1.0;
@@ -825,12 +890,14 @@ fn lights_here(in: NosVertexOutput) -> u32 {
 // of its intensity, Bevy's there is colour / (π (range / 3)²) through the
 // exposure, 81/4, which `lit_per_pixel` applies. Darkened by the light's
 // shadow there, so it stays in its room (in its shadow there's none either).
-fn bounced_from(light_id: u32, at: vec3<f32>) -> vec3<f32> {
+// Times the light's Bounce, which Bevy's `pad` holds less 1 (`light_settings.rs`),
+// and along its Fade `curve` if it fades evenly.
+fn bounced_from(light_id: u32, at: vec3<f32>, curve: f32) -> vec3<f32> {
     let light = &clusterable_objects.data[light_id];
     let inverse_square_range = (*light).color_inverse_square_range.w;
     let distance = length((*light).position_radius.xyz - at);
     let fade = max(1.0 - distance * sqrt(inverse_square_range), 0.0);
-    return (*light).color_inverse_square_range.rgb * fade * fade * inverse_square_range;
+    return (*light).color_inverse_square_range.rgb * fade * fade * inverse_square_range * curved(fade, curve) * (1.0 + (*light).pad);
 }
 #endif
 

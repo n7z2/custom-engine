@@ -665,18 +665,18 @@ struct Surface<'a> {
 /// Works out `light` at every vertex, spread over all processor cores in small
 /// turns, with what the frames need going in between them: the editor keeps
 /// going while it bakes. `None` as soon as the bake is dropped.
-fn per_vertex(
+fn per_vertex<T: Send + 'static>(
     vertices: &[(Vec3, Vec3)],
-    light: impl Fn(Vec3, Vec3) -> Vec3 + Sync,
+    light: impl Fn(Vec3, Vec3) -> T + Sync,
     progress: &BakeProgress,
-) -> Option<Vec<Vec3>> {
+) -> Option<Vec<T>> {
     const TURN: usize = 64;
     let pool = ComputeTaskPool::get_or_init(TaskPool::default);
     let turns: Vec<&[(Vec3, Vec3)]> = vertices.chunks(TURN).collect();
     let next = AtomicUsize::new(0);
     let workers = pool.thread_num().saturating_sub(1).clamp(1, turns.len().max(1));
     let (turns, next, light) = (&turns, &next, &light);
-    let done: Vec<Vec<(usize, Vec<Vec3>)>> = pool.scope(|scope| {
+    let done: Vec<Vec<(usize, Vec<T>)>> = pool.scope(|scope| {
         for _ in 0..workers {
             scope.spawn(async move {
                 let mut done = Vec::new();
@@ -694,7 +694,7 @@ fn per_vertex(
     if progress.is_dropped() {
         return None;
     }
-    let mut done: Vec<(usize, Vec<Vec3>)> = done.into_iter().flatten().collect();
+    let mut done: Vec<(usize, Vec<T>)> = done.into_iter().flatten().collect();
     done.sort_unstable_by_key(|(i, _)| *i);
     Some(done.into_iter().flat_map(|(_, light)| light).collect())
 }
@@ -756,8 +756,9 @@ fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
     let spread = disc(settings.shadow_samples.max(1));
     let samples = spread.len() as f32;
 
-    // Light straight from the lamps and the sun.
-    let direct: Vec<Vec<Vec3>> = surfaces
+    // Light straight from the lamps and the sun, and how much more (or less) of it
+    // is given back than a real light's (each lamp's Bounce).
+    let direct: Vec<Vec<(Vec3, Vec3)>> = surfaces
         .iter()
         .map(|surface| {
             per_vertex(&surface.vertices, |origin, normal| {
@@ -777,7 +778,7 @@ fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
                     })
                     .collect();
 
-                let mut light = Vec3::ZERO;
+                let (mut light, mut more_back) = (Vec3::ZERO, Vec3::ZERO);
                 let facing = normal.dot(to_sun);
                 if facing > 0.0 && sun != Vec3::ZERO {
                     let blocked = if input.sun_shadows {
@@ -810,10 +811,12 @@ fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
                         if lamp.shadows && occluders.hit_within(*start, way / length, length - bias) {
                             continue;
                         }
-                        light += lamp.reaching(origin - source) * facing / samples;
+                        let arriving = lamp.reaching(origin - source) * facing / samples;
+                        light += arriving;
+                        more_back += arriving * (lamp.bounce - 1.0);
                     }
                 }
-                light
+                (light, more_back)
             }, progress)
         })
         .collect::<Option<_>>()?;
@@ -825,7 +828,7 @@ fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
         .flat_map(|(surface, light)| {
             let colors = &surface.input.colors;
             let colors = colors.iter().chain(std::iter::repeat(&colors[0]));
-            light.iter().zip(colors).map(|(light, color)| *light * *color)
+            light.iter().zip(colors).map(|((light, more_back), color)| (*light + *more_back).max(Vec3::ZERO) * *color)
         })
         .collect();
     let bounce_dirs = hemisphere_dirs(settings.bounce_samples);
@@ -850,7 +853,7 @@ fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
         let colors: Vec<[f32; 4]> = direct
             .iter()
             .zip(indirect)
-            .map(|(direct, indirect)| {
+            .map(|((direct, _), indirect)| {
                 (*direct + indirect).min(Vec3::splat(2.0)).extend(1.0).to_array()
             })
             .collect();
@@ -1270,6 +1273,40 @@ mod tests {
         };
         let (noon, night) = (at(12.0), at(0.0));
         assert!(noon > 0.2 && night < noon * 0.3, "{noon} at noon, {night} at midnight");
+    }
+
+    /// A lamp shining down on the floor: the ceiling only gets what the floor
+    /// gives back.
+    #[test]
+    fn a_lamps_bounce_and_fade_curve_are_baked() {
+        let dark = NosEnvironment { sun_intensity: 0.0, ambient_intensity: 0.0, ..default() };
+        let mut app = bake_app(dark);
+        let plane = app.world_mut().resource_mut::<Assets<Mesh>>().add(Plane3d::default().mesh().size(2.0, 2.0));
+        let upside_down = GlobalTransform::from(Transform::from_xyz(0.0, 2.0, 0.0).with_rotation(Quat::from_rotation_x(std::f32::consts::PI)));
+        let floor = app.world_mut().spawn((StaticGeometry, Mesh3d(plane.clone()), GlobalTransform::IDENTITY)).id();
+        let ceiling = app.world_mut().spawn((StaticGeometry, Mesh3d(plane), upside_down)).id();
+        let light = NosPointLight {
+            color: Color::WHITE, intensity: 0.5, range: 4.0, mode: LightMobility::Baked, angle: Some(80.0), shadows: false, ..default()
+        };
+        let down = GlobalTransform::from(Transform::from_xyz(0.0, 1.0, 0.0).looking_to(Vec3::NEG_Y, Vec3::Z));
+        let lamp = app.world_mut().spawn((light, down)).id();
+        let mut baked = |bounce: f32, fade_curve: f32| {
+            let mut light = app.world_mut().get_mut::<NosPointLight>(lamp).unwrap();
+            (light.bounce, light.fade_curve) = (bounce, fade_curve);
+            app.world_mut().send_event(BakeLightingRequest);
+            app.update();
+            until_baked(&mut app);
+            (light_of(&app, floor).unwrap()[0], light_of(&app, ceiling).unwrap()[0])
+        };
+        let (on_floor, usual) = baked(1.0, 2.0);
+        assert!(on_floor > 0.02 && usual > 0.002, "{on_floor}, {usual}");
+        assert_eq!(baked(0.0, 2.0), (on_floor, 0.0), "the floor as bright, nothing back");
+        let (same, threefold) = baked(3.0, 2.0);
+        assert!(same == on_floor && (threefold / usual - 3.0).abs() < 1e-3, "{threefold} of {usual}");
+        let (slower, _) = baked(1.0, 1.0);
+        let (sooner, _) = baked(1.0, 8.0);
+        assert!(slower > on_floor * 1.3 && sooner < on_floor * 0.2, "{slower}, {on_floor}, {sooner}");
+        assert_eq!(baked(1.0, 2.0), (on_floor, usual), "as it was");
     }
 
     #[test]

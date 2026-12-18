@@ -262,7 +262,8 @@ pub(super) const AMBIENT_SHARE: f32 = 0.452;
 /// gives such light from Lumen or baked indirect light; Bevy has neither
 /// without a bake, so the shader adds it ([`bounced_light`]). Point lights only:
 /// a spot's bounce is where its beam lands, not around it. Fades with distance
-/// as ours do, so the same in both methods.
+/// as ours do, so the same in both methods, and times the light's own Bounce
+/// ([`NosPointLight::bounce`]).
 pub const BOUNCED_LIGHT: f32 = 0.2;
 
 /// How much light a surface gets back from the room at `distance` from one of
@@ -296,10 +297,13 @@ pub fn lumens(intensity: f32, range: f32) -> f32 {
 /// `nos_vertex_lit.wgsl`; the volumetric fog's light fades so too.
 ///
 /// Bevy's is (1 - s²)² / distance², `s` being distance² / range²; the (1 -
-/// distance / range)² in it is divided out, so it holds up to the range.
-pub fn even_fade(range: f32, distance: f32) -> f32 {
+/// distance / range)² in it is divided out, so it holds up to the range. A Fade
+/// `curve` ([`NosPointLight::fade_curve`]) other than the usual
+/// [`FADE_CURVE`](super::FADE_CURVE) is raised to on top.
+pub fn even_fade(range: f32, distance: f32, curve: f32) -> f32 {
     let share = (distance / range).powi(2).min(1.0);
-    81.0 / 4.0 * share / ((1.0 + share.sqrt()) * (1.0 + share)).powi(2)
+    let curved = (1.0 - share.sqrt()).max(1e-4).powf(curve - super::FADE_CURVE);
+    81.0 / 4.0 * share / ((1.0 + share.sqrt()) * (1.0 + share)).powi(2) * curved
 }
 
 /// Lux of Bevy's sun lighting a surface facing it as ours of `intensity` does.
@@ -821,13 +825,17 @@ mod tests {
             (1.0 - share * share).powi(2) / distance.powi(2)
         };
         let matched = range / 3.0;
-        for distance in [0.05, 0.5, 1.0, matched, 9.0, 13.5] {
-            let ours = (1.0 - distance / range).powi(2);
-            let through = bevys(distance) * even_fade(range, distance) * matched * matched * (1.0 - 1.0 / 3.0f32).powi(2);
-            assert!((through - ours).abs() < ours * 1e-3, "{distance}: {through}, {ours}");
+        for curve in [crate::render::FADE_CURVE, crate::render::LEAST_FADE_CURVE, 1.0, 8.0] {
+            let lamp = NosPointLight { color: Color::WHITE, intensity: 1.0, range, fade_curve: curve, ..default() };
+            let lamp = crate::render::Lamp::new(&lamp, &GlobalTransform::IDENTITY);
+            for distance in [0.05, 0.5, 1.0, matched, 9.0, 13.5] {
+                let ours = lamp.reaching(Vec3::X * distance).x;
+                let through = bevys(distance) * even_fade(range, distance, curve) * matched * matched * (1.0 - 1.0 / 3.0f32).powi(2);
+                assert!((through - ours).abs() < ours * 2e-3, "{curve}, {distance}: {through}, {ours}");
+            }
         }
         let shader = include_str!("nos_vertex_lit.wgsl");
-        assert!(shader.contains("return 81.0 / 4.0 * share / (rest * rest);"));
+        assert!(shader.contains("return 81.0 / 4.0 * share / (rest * rest) * curved(1.0 - sqrt(share), curve);"));
         let light = NosPointLight { fades_evenly: true, ..default() };
         let RealTimeLight::Point(even) = real_time_light(&light, false, 1, ShadowQuality::Medium, None) else { panic!() };
         let RealTimeLight::Point(real) = real_time_light(&NosPointLight::default(), false, 1, ShadowQuality::Medium, None) else { panic!() };

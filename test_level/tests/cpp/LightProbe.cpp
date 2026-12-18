@@ -4,7 +4,8 @@
 // what read back right: "Added", "Settings", "Hidden", "OneLight"; and with
 // "NotALight" if the setters refuse an object that isn't one (`other`, by name);
 // "Warmth" if its Warmth and Colour from warmth read back; "Tube" if a placed
-// point light (`lamp`, by name) takes a tube length and the spot refuses one.
+// point light (`lamp`, by name) takes a tube length and the spot refuses one;
+// "Looks" if Fade curve, Shine and Bounce (the placed one's only) read back.
 #include <nos/actor.hpp>
 
 class LightProbe : public nos::Actor {
@@ -44,6 +45,14 @@ public:
         if (bulb && light.set_tube_length(bulb, 1.25f) && light.tube_length(bulb) == 1.25f &&
             !light.set_tube_length(self, 1.0f) && light.tube_length(self) == 0.0f) {
             tags.add(self, "Tube");
+        }
+        if (light.fade_curve(self) == 2.0f && light.set_fade_curve(self, 8.0f) && light.fade_curve(self) == 8.0f &&
+            light.shine(self) == 1.0f && light.set_shine(self, 0.0f) && light.shine(self) == 0.0f &&
+            !light.set_bounce(self, 3.0f) && light.bounce(self) == 0.0f && bulb && light.bounce(bulb) == 1.0f &&
+            light.set_bounce(bulb, 3.0f) && light.bounce(bulb) == 3.0f && !light.set_fade_curve(thing, 1.0f) &&
+            light.fade_curve(thing) == 0.0f && !light.set_shine(thing, 1.0f) && light.shine(thing) == 0.0f &&
+            !light.set_bounce(thing, 1.0f) && light.bounce(thing) == 0.0f) {
+            tags.add(self, "Looks");
         }
     }
 };

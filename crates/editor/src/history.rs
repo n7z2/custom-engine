@@ -739,6 +739,9 @@ mod tests {
             shadows: true,
             fog_glow: 1.0,
             fades_evenly: false,
+            fade_curve: nos_engine::render::FADE_CURVE,
+            shine: 1.0,
+            bounce: 1.0,
             warmth: nos_engine::render::WHITE_WARMTH,
             colour_from_warmth: false,
         };
@@ -784,6 +787,9 @@ mod tests {
                 shadows: true,
                 fog_glow: 1.0,
                 fades_evenly: false,
+                fade_curve: nos_engine::render::FADE_CURVE,
+                shine: 1.0,
+                bounce: 1.0,
                 warmth: nos_engine::render::WHITE_WARMTH,
                 colour_from_warmth: false,
             };

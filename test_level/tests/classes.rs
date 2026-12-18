@@ -1804,13 +1804,16 @@ fn cpp_lights_are_added_set_and_read_back() {
         shadows: true,
         fog_glow: 1.0,
         fades_evenly: false,
+        fade_curve: nos_engine::render::FADE_CURVE,
+        shine: 1.0,
+        bounce: 1.0,
         warmth: nos_engine::render::WHITE_WARMTH,
         colour_from_warmth: false,
     };
     let bar = spawn_object(app.world_mut(), &LevelObjectData::new("Bar", Transform::IDENTITY, bar));
     run(&mut app, 0.1);
     let tags = app.world().get::<nos_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
-    assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight", "Warmth", "Tube"]);
+    assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight", "Warmth", "Tube", "Looks"]);
     assert_eq!(app.world().get::<NosPointLight>(bar).unwrap().length, 1.25, "the bar's tube, from C++");
 }
 
@@ -2021,6 +2024,9 @@ fn night(hours: Option<f32>, fields: &[(&str, &str)]) -> Vec<LevelObjectData> {
         shadows: true,
         fog_glow: 1.0,
         fades_evenly: false,
+        fade_curve: nos_engine::render::FADE_CURVE,
+        shine: 1.0,
+        bounce: 1.0,
         warmth: nos_engine::render::WHITE_WARMTH,
         colour_from_warmth: false,
     };

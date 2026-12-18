@@ -30,9 +30,12 @@ pub mod sky;
 pub mod texture_layers;
 pub mod time_of_day;
 pub mod volumetric_fog;
+mod light_settings;
 mod warmth;
 pub mod wind;
 
+pub use light_settings::{FADE_CURVE, LEAST_FADE_CURVE, MOST_BOUNCE, MOST_FADE_CURVE, MOST_SHINE};
+pub(crate) use light_settings::{clamp_bounce, clamp_fade_curve, clamp_shine};
 pub use warmth::{LEAST_WARMTH, MOST_WARMTH, WHITE_WARMTH};
 pub(crate) use warmth::clamp_warmth;
 
@@ -86,7 +89,7 @@ impl Plugin for NosRenderPlugin {
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
-        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, volumetric_fog::VolumetricFogPlugin, wind::WindPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, volumetric_fog::VolumetricFogPlugin, wind::WindPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin, light_settings::LightSettingsPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
             // Lit per vertex, shadows are baked into vertex colours or drawn as
             // blobs, and there are no Bevy lights, so no shadow maps are drawn;
             // per pixel, the real-time lights whose Shadows are on draw our
@@ -279,6 +282,20 @@ pub struct NosPointLight {
     /// distance), which is very bright close by: for one that shines on things
     /// right in front of it. Unreal: Use Inverse Squared Falloff, turned off.
     pub fades_evenly: bool,
+    /// How fast it dies off towards its range where it fades evenly (lit per
+    /// vertex always, per pixel with `fades_evenly`): its light times what's left
+    /// of the way, 0 to 1, to this power. [`FADE_CURVE`] until set, lower reaches
+    /// further, higher is gone sooner ([`LEAST_FADE_CURVE`] to
+    /// [`MOST_FADE_CURVE`]). Unreal: Light Falloff Exponent.
+    pub fade_curve: f32,
+    /// Lit per pixel, how strong its shiny spots are: 0 none, 1 as a real
+    /// light's, at most [`MOST_SHINE`]. Unreal: Specular Scale.
+    pub shine: f32,
+    /// How much of its light comes back from what it lights: 0 none, 1 as a real
+    /// light's, at most [`MOST_BOUNCE`]. In the bake, and lit per pixel in the
+    /// light a point light gets back from the room ([`lighting::BOUNCED_LIGHT`];
+    /// a spot light gets none). Unreal: Indirect Lighting Intensity.
+    pub bounce: f32,
     /// Its Warmth in kelvin ([`LEAST_WARMTH`] to [`MOST_WARMTH`], white at
     /// [`WHITE_WARMTH`]): the colour it shines with `colour_from_warmth`.
     /// Unreal: Temperature.
@@ -322,6 +339,10 @@ pub(crate) struct Lamp {
     /// Cosine of the cone's edge; below -1 for no cone.
     pub edge: f32,
     pub shadows: bool,
+    /// [`NosPointLight::fade_curve`].
+    pub curve: f32,
+    /// [`NosPointLight::bounce`], for the bake.
+    pub bounce: f32,
 }
 
 impl Lamp {
@@ -335,6 +356,8 @@ impl Lamp {
             range: light.range,
             edge: light.angle.map_or(-2.0, |angle| angle.to_radians().cos()),
             shadows: light.shadows,
+            curve: clamp_fade_curve(light.fade_curve),
+            bounce: clamp_bounce(light.bounce),
         }
     }
 
@@ -350,7 +373,7 @@ impl Lamp {
             let t = (inside / 0.7).min(1.0);
             cone = t * t * (3.0 - 2.0 * t);
         }
-        self.color * fade * fade * cone
+        light_settings::faded(self.color, fade, self.curve) * cone
     }
 }
 
@@ -366,6 +389,9 @@ impl Default for NosPointLight {
             shadows: true,
             fog_glow: 1.0,
             fades_evenly: false,
+            fade_curve: FADE_CURVE,
+            shine: 1.0,
+            bounce: 1.0,
             warmth: WHITE_WARMTH,
             colour_from_warmth: false,
         }
@@ -394,6 +420,10 @@ pub struct NosSpotLight {
     pub fog_glow: f32,
     /// As [`NosPointLight::fades_evenly`] (`light.set_fades_evenly`).
     pub fades_evenly: bool,
+    /// As [`NosPointLight::fade_curve`] (`light.set_fade_curve`).
+    pub fade_curve: f32,
+    /// As [`NosPointLight::shine`] (`light.set_shine`).
+    pub shine: f32,
     /// As [`NosPointLight::warmth`] (`light.set_warmth`).
     pub warmth: f32,
     /// As [`NosPointLight::colour_from_warmth`] (`light.set_colour_from_warmth`).
@@ -417,6 +447,8 @@ impl Default for NosSpotLight {
             shadows: true,
             fog_glow: 1.0,
             fades_evenly: false,
+            fade_curve: FADE_CURVE,
+            shine: 1.0,
             warmth: WHITE_WARMTH,
             colour_from_warmth: false,
         }
@@ -803,7 +835,8 @@ fn sync_material_uniforms(
     if let Some((spot, transform, _)) = spots.into_iter().find(|(.., visible)| visible.get()) {
         spot_pos = transform.translation().extend(spot.range);
         spot_dir = transform.forward().extend(spot.angle.to_radians().cos());
-        spot_color = (linear_rgb(spot.shining_colour()) * spot.intensity).extend(1.0);
+        // Its Fade curve, never 0: that's no spot light.
+        spot_color = (linear_rgb(spot.shining_colour()) * spot.intensity).extend(clamp_fade_curve(spot.fade_curve));
     }
     let mut point_pos = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut point_color = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
@@ -820,7 +853,7 @@ fn sync_material_uniforms(
         let lamp = Lamp::new(light, transform);
         point_pos[count] = lamp.position.extend(lamp.range);
         point_color[count] = lamp.color.extend(1.0);
-        point_axis[count] = lamp.axis.extend(0.0);
+        point_axis[count] = lamp.axis.extend(lamp.curve);
         point_dir[count] = lamp.forward.extend(lamp.edge);
         count += 1;
     }
@@ -1456,7 +1489,7 @@ mod tests {
         app.update();
         let lit = get(&app);
         assert!(!lit.per_pixel && !NosMaterialKey::from(&lit).per_pixel, "per vertex: the PS2 shader");
-        assert_eq!((lit.uniform.light_count, lit.uniform.spot_color.w), (1, 1.0), "the lights per vertex");
+        assert_eq!((lit.uniform.light_count, lit.uniform.spot_color.w), (1, FADE_CURVE), "the lights per vertex, the spot's Fade curve");
 
         app.world_mut().resource_mut::<ActiveLightingMethod>().0 = LightingMethod::PerPixel;
         app.update();

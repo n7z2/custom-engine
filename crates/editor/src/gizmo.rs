@@ -414,6 +414,15 @@ pub fn setup_light_shapes(mut store: ResMut<GizmoConfigStore>) {
     }
 }
 
+/// The colour a light's shape is drawn in: what it shines, so with Colour from
+/// warmth its Warmth shows too, kept as bright as the screen can show (a
+/// Warmth's red or blue can be more) in the same hue.
+fn shape_colour(light: &NosPointLight) -> Color {
+    let shining = light.shining_colour().to_linear();
+    let most = shining.red.max(shining.green).max(shining.blue).max(1.0);
+    LinearRgba::rgb(shining.red / most, shining.green / most, shining.blue / most).into()
+}
+
 /// Shape of every light; the selected one also shows how far it reaches.
 pub fn draw_lights(
     state: Res<EditorState>,
@@ -428,7 +437,7 @@ pub fn draw_lights(
         let (_, rotation, at) = global.to_scale_rotation_translation();
         let alpha = if state.selected.contains(entity) { 1.0 } else { 0.6 };
         let selected = state.selected.main() == Some(entity);
-        let color = light.color.with_alpha(alpha);
+        let color = shape_colour(light).with_alpha(alpha);
         let end = rotation * Vec3::X * light.length / 2.0;
         gizmos.sphere(Isometry3d::from_translation(at), 0.06, color);
         if light.length > 0.0 {
@@ -630,6 +639,17 @@ pub fn draw_selection_bounds(
 mod tests {
     use super::*;
     use bevy::render::mesh::MeshAabb;
+
+    #[test]
+    fn a_lights_shape_is_the_colour_it_shines() {
+        let light = NosPointLight { color: Color::srgb(0.2, 0.6, 1.0), warmth: 1900.0, ..default() };
+        let (drawn, own) = (shape_colour(&light).to_linear(), light.color.to_linear());
+        assert!((drawn.red - own.red).abs() < 1e-5 && (drawn.blue - own.blue).abs() < 1e-5, "its own: {drawn:?}");
+        let warm = NosPointLight { color: Color::WHITE, colour_from_warmth: true, ..light };
+        let (drawn, shining) = (shape_colour(&warm).to_linear(), warm.shining_colour().to_linear());
+        assert!(drawn.red == 1.0 && shining.red > 1.0, "as bright as the screen can show: {drawn:?}");
+        assert!((drawn.green - shining.green / shining.red).abs() < 1e-5, "in the same hue: {drawn:?}, {shining:?}");
+    }
 
     #[test]
     fn free_move_dot_is_where_the_object_is_seen() {

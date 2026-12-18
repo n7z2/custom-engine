@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 45
+#define NOS_API_VERSION 46
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -596,6 +596,24 @@ struct NosApi {
        Unreal: SetUseInverseSquaredFalloff, turned off. */
     bool (*light_set_fades_evenly)(void*, NosEntity of, bool on);
     bool (*light_fades_evenly)(void*, NosEntity of);
+    /* How fast its light dies off towards its reach where it fades evenly (lit
+       per vertex always, per pixel with light_set_fades_evenly): 0.5 (slowly)
+       to 16 (at once), 2 until set (NaN as 2). The getter gives 0 if it isn't a
+       light. Unreal: SetLightFalloffExponent. */
+    bool (*light_set_fade_curve)(void*, NosEntity of, float curve);
+    float (*light_fade_curve)(void*, NosEntity of);
+    /* Its shiny spots, lit per pixel: 0 none, 1 as a real light's until set
+       (NaN as 1), at most 2. The getter gives 0 if it isn't a light. Unreal:
+       SetSpecularScale. */
+    bool (*light_set_shine)(void*, NosEntity of, float share);
+    float (*light_shine)(void*, NosEntity of);
+    /* How much of a placed light's light comes back from what it lights: 0
+       none, 1 until set (NaN as 1), at most 6. While playing, per pixel and of
+       a point light; a baked light's stays as baked. False and 0 for one from
+       light_add_spot_light and what isn't a light. Unreal:
+       SetIndirectLightingIntensity. */
+    bool (*light_set_bounce)(void*, NosEntity of, float share);
+    float (*light_bounce)(void*, NosEntity of);
     /* Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue), 6500 white
        until set (NaN as 6500): its colour once light_set_colour_from_warmth is
        on. The getter gives 0 if it isn't a light. Unreal: SetTemperature. */

@@ -609,11 +609,13 @@ and Flickers.
       moonlight about 8000 K). Only works out a colour: free, both methods (part 1)
 - [ ] Bulb size (Source Radius): softer shadow edges and wider shiny spots, per
       pixel. Soft edges cost GPU time: measured
-- [ ] Bounce (Indirect Lighting Intensity): how much of its light bounces, in the
-      bake and per pixel, so a strong neon doesn't colour the whole room
-- [ ] Fade curve (Light Falloff Exponent): with Fades evenly, how fast it dies off
-      toward its Reach
-- [ ] Shine (Specular Scale): its shiny spots per pixel, for a flat matte look
+- [x] Bounce (Indirect Lighting Intensity): how much of its light bounces, in the
+      bake and per pixel, so a strong neon doesn't colour the whole room (part 2;
+      a spot light's per pixel waits for item 39's lightmaps)
+- [x] Fade curve (Light Falloff Exponent): with Fades evenly, how fast it dies off
+      toward its Reach (part 2)
+- [x] Shine (Specular Scale): its shiny spots per pixel, for a flat matte look
+      (part 2)
 - [ ] Shadow offset and Shadow offset on slopes, in an Advanced fold (Shadow Bias,
       Shadow Slope Bias): against speckled or floating shadows, per light. Bevy has
       both (`shadow_depth_bias`, `shadow_normal_bias`)
@@ -637,17 +639,22 @@ both lighting methods (pictures and the bake's fingerprint compared).
       both methods, any light (added spot lights too); `light.set_warmth`,
       `set_colour_from_warmth`, `set_tube_length` and their getters. Done
       (`render/warmth.rs`; the C++ in `tests/cpp/LightProbe.cpp`)
-- [ ] **Part 2: how it fades and shines.** Fade curve (with Fades evenly per
-      pixel, and per vertex, where every light fades evenly); Shine, its shiny
-      spots per pixel; Bounce, its share of the bake's bounce, and per pixel
-      where there's a bounce (look first at what Bevy gives; else with item
-      39's lightmaps)
-      Also, from part 1's review: a light's shape in the viewport drawn in the
-      colour it shines (`shining_colour`, `gizmo.rs`), and `set_tube_length`'s
-      comment saying a baked light stays as baked
+- [x] **Part 2: how it fades and shines.** Fade curve (0.5 to 16, 2 as before),
+      per vertex, and with Fades evenly per pixel and in volumetric fog; Shine
+      (0 to 2) per pixel; Bounce (0 to 6) in the bake, and per pixel in a point
+      light's light back from the room (Bevy gives no bounce, the engine's own
+      20% is what's scaled). A spot light has none per pixel: with item 39.
+      `set_` / getters of each, Rust and C++. Bevy's lights have no place for
+      them: written into two numbers it sends and leaves 0
+      (`render/light_settings.rs`; recheck when Bevy is upgraded). Also, from
+      part 1's review: a light's shape drawn in the colour it shines, and
+      `set_tube_length`'s comment
 - [ ] **Part 3: its shadows per pixel.** Bulb size (soft edges, wider shiny
       spots; the cost measured); Shadow offset and Shadow offset on slopes in an
       Advanced fold (today's fixed values their defaults); Shadows in fog
+      Also, from part 2's review: Bounce's hint in Properties saying a spot light's
+      doesn't show per pixel yet, and `LightLooks::bounce`'s comment (a placed spot
+      light's is sent too, the shader doesn't read it)
 - [ ] **Part 4: Light groups 1 to 3.** Its cost measured first (both methods:
       the dynamic lights per vertex, the bake, Bevy's lights); a light lights
       only objects in its groups, set on lights and objects, in game code
@@ -694,6 +701,8 @@ walls and floors than their few vertices can hold.
       out unlit or wrongly lit
 - [ ] The sun and moon: time of day moves them, so a level using it keeps them
       Dynamic; a fixed sky can bake them
+- [ ] Each light's Bounce and Fade curve (item 33) in the lightmaps as in the
+      vertex bake, a spot light's Bounce too, which per pixel does nothing yet
 - [ ] Shiny spots: baked lights give none per pixel (as Unreal's Static lights
       without reflection captures); Both keeps them where wanted
 - [ ] Each Mobility from game code as it is now; baked lights refuse moving or

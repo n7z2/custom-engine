@@ -92,6 +92,13 @@ fn a_lamps_cone_shows_in_fog_and_whats_in_its_way_cuts_it() {
     scene.lamp().fades_evenly = true;
     let even = at(&scene.draw(), OPEN);
     assert!(even > open * 0.15 && even < open * 0.5, "{even} from {open}");
+    // Along its Fade curve, as surfaces are lit by it.
+    scene.lamp().fade_curve = 8.0;
+    let sooner = at(&scene.draw(), OPEN);
+    scene.lamp().fade_curve = 0.5;
+    let slower = at(&scene.draw(), OPEN);
+    assert!(sooner < even * 0.6 && slower > even * 1.1, "{sooner}, {even}, {slower}");
+    scene.lamp().fade_curve = 2.0;
     scene.lamp().fades_evenly = false;
     scene.look(|p| p.fog_brightness = Some(0.0));
     assert!(at(&scene.draw(), OPEN) < 0.002, "black smoke");

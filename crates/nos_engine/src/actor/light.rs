@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use super::{group::LightGroup, StopSet};
 use crate::{
     demo::DemoFlicker,
-    render::{clamp_fog_glow, clamp_warmth, LightHidden, NosPointLight, NosSpotLight, MOST_TUBE_LENGTH},
+    render::{clamp_bounce, clamp_fade_curve, clamp_fog_glow, clamp_shine, clamp_warmth, LightHidden, NosPointLight, NosSpotLight, MOST_TUBE_LENGTH},
     EngineMode,
 };
 
@@ -264,6 +264,81 @@ impl LightGroup<'_, '_> {
         .unwrap_or(false)
     }
 
+    /// How fast its light dies off towards its reach where it fades evenly: lit
+    /// per vertex always, per pixel with `set_fades_evenly`. 0.5 (bright nearly
+    /// up to its reach) to 16 (gone soon after it leaves the light), 2 for every
+    /// light until set (NaN as 2), until play stops. A baked light's light stays
+    /// in the walls as baked. False if `of` isn't a light. Unreal:
+    /// `UPointLightComponent::SetLightFalloffExponent`.
+    pub fn set_fade_curve(self, of: Entity, curve: f32) -> bool {
+        let curve = clamp_fade_curve(curve);
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.fade_curve = curve,
+            AnyLight::Spot(mut l) => l.fade_curve = curve,
+        })
+        .is_some()
+    }
+
+    /// 2 unless set; 0 if it isn't a light. Unreal:
+    /// `UPointLightComponent::LightFalloffExponent`.
+    pub fn fade_curve(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.fade_curve,
+            AnyLight::Spot(l) => l.fade_curve,
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// How strong its shiny spots are, lit per pixel (per vertex there are none):
+    /// 0 for none, 1 as a real light's, at most 2 (NaN as 1), until play stops.
+    /// False if `of` isn't a light. Unreal: `ULightComponent::SetSpecularScale`.
+    pub fn set_shine(self, of: Entity, share: f32) -> bool {
+        let share = clamp_shine(share);
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.shine = share,
+            AnyLight::Spot(mut l) => l.shine = share,
+        })
+        .is_some()
+    }
+
+    /// 1 unless set; 0 if it isn't a light. Unreal:
+    /// `ULightComponent::SpecularScale`.
+    pub fn shine(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.shine,
+            AnyLight::Spot(l) => l.shine,
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// How much of a placed light's light comes back from what it lights: 0 for
+    /// none, 1 as a real light's, at most 6 (NaN as 1), until play stops. While
+    /// playing it shows per pixel, on a point light's; a baked light's stays in
+    /// the walls as baked. False if `of` isn't a placed light: one from
+    /// `add_spot_light` has no bounce. Unreal:
+    /// `ULightComponent::SetIndirectLightingIntensity`.
+    pub fn set_bounce(self, of: Entity, share: f32) -> bool {
+        let share = clamp_bounce(share);
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => {
+                l.bounce = share;
+                true
+            }
+            AnyLight::Spot(_) => false,
+        })
+        .unwrap_or(false)
+    }
+
+    /// 1 unless set; 0 if it isn't a placed light. Unreal:
+    /// `ULightComponent::IndirectLightingIntensity`.
+    pub fn bounce(self, of: Entity) -> f32 {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.bounce,
+            AnyLight::Spot(_) => 0.0,
+        })
+        .unwrap_or(0.0)
+    }
+
     /// Its Warmth in kelvin, 1000 (deep orange) to 15000 (blue; NaN as 6500,
     /// white), until play stops: a candle about 1900, an old bulb 2700, a tube
     /// 4000, moonlight about 8000. Its light takes that colour (times its own)
@@ -312,8 +387,9 @@ impl LightGroup<'_, '_> {
 
     /// A point light's tube: metres along its object's X axis (0 is a bulb, at
     /// most [`MOST_TUBE_LENGTH`], NaN as 0), for light bars and neon tubes,
-    /// until play stops. False if `of` isn't a point light (a spot light has
-    /// none). Unreal: `UPointLightComponent::SetSourceLength`.
+    /// until play stops. A baked light's light stays in the walls as baked. False
+    /// if `of` isn't a point light (a spot light has none). Unreal:
+    /// `UPointLightComponent::SetSourceLength`.
     pub fn set_tube_length(self, of: Entity, metres: f32) -> bool {
         let metres = if metres.is_nan() { 0.0 } else { metres.clamp(0.0, MOST_TUBE_LENGTH) };
         self.with(of, |light| match light {
@@ -405,6 +481,12 @@ mod tests {
             assert!(ctx.light().set_warmth(torch, set));
             assert_eq!(ctx.light().warmth(torch), kept, "{set}");
         }
+        assert_eq!((ctx.light().fade_curve(torch), ctx.light().shine(torch)), (2.0, 1.0), "as every light");
+        for (set, curve, shine) in [(1.5, 1.5, 1.5), (0.0, 0.5, 0.0), (f32::INFINITY, 16.0, 2.0), (f32::NAN, 2.0, 1.0)] {
+            assert!(ctx.light().set_fade_curve(torch, set) && ctx.light().set_shine(torch, set));
+            assert_eq!((ctx.light().fade_curve(torch), ctx.light().shine(torch)), (curve, shine), "{set}");
+        }
+        assert!(!ctx.light().set_bounce(torch, 1.0) && ctx.light().bounce(torch) == 0.0, "never baked, and none per pixel");
         ctx.light().set_warmth(torch, 1900.0);
         assert!(ctx.light().set_colour_from_warmth(torch, true) && ctx.light().colour_from_warmth(torch));
         let spot = ctx.components().get::<NosSpotLight>(torch).unwrap();
@@ -421,9 +503,9 @@ mod tests {
     fn placed_lights_are_set_and_put_back_on_stop() {
         let mut app = test_app(60.0);
         let (warmth, colour_from_warmth) = (2700.0, true);
-        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 1.5, shadows: false, fog_glow: 3.0, fades_evenly: true, warmth, colour_from_warmth };
+        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 1.5, shadows: false, fog_glow: 3.0, fades_evenly: true, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth, colour_from_warmth };
         let (warmth, colour_from_warmth) = (WHITE_WARMTH, false);
-        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false, warmth, colour_from_warmth };
+        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, warmth, colour_from_warmth };
         let lamp = LevelObjectData { flicker: true, ..LevelObjectData::new("Lamp", Transform::IDENTITY, point) };
         let lamp = spawn_object(app.world_mut(), &lamp);
         let spot = spawn_object(app.world_mut(), &LevelObjectData::new("Spot", Transform::IDENTITY, spot));
@@ -458,6 +540,17 @@ mod tests {
         assert_eq!((ctx.light().warmth(spot), ctx.light().colour_from_warmth(spot)), (8000.0, true));
         assert!(!ctx.light().set_warmth(nothing, 2000.0) && ctx.light().warmth(nothing) == 0.0, "not a light");
         assert!(!ctx.light().set_colour_from_warmth(nothing, true) && !ctx.light().colour_from_warmth(nothing), "not a light");
+        assert_eq!((ctx.light().fade_curve(lamp), ctx.light().shine(lamp), ctx.light().bounce(lamp)), (2.0, 1.0, 1.0), "as placed");
+        for light in [lamp, spot] {
+            assert!(ctx.light().set_fade_curve(light, 8.0) && ctx.light().set_shine(light, 0.0) && ctx.light().set_bounce(light, 3.0));
+            assert_eq!((ctx.light().fade_curve(light), ctx.light().shine(light), ctx.light().bounce(light)), (8.0, 0.0, 3.0));
+        }
+        for (set, kept) in [(-1.0, 0.0), (f32::INFINITY, 6.0), (f32::NAN, 1.0)] {
+            assert!(ctx.light().set_bounce(lamp, set) && ctx.light().bounce(lamp) == kept, "{set}");
+        }
+        assert!(!ctx.light().set_fade_curve(nothing, 1.0) && ctx.light().fade_curve(nothing) == 0.0, "not a light");
+        assert!(!ctx.light().set_shine(nothing, 1.0) && ctx.light().shine(nothing) == 0.0, "not a light");
+        assert!(!ctx.light().set_bounce(nothing, 1.0) && ctx.light().bounce(nothing) == 0.0, "not a light");
         assert_eq!(ctx.light().tube_length(lamp), 1.5, "as placed");
         for (set, kept) in [(3.0, 3.0), (-1.0, 0.0), (f32::NAN, 0.0), (f32::INFINITY, MOST_TUBE_LENGTH)] {
             assert!(ctx.light().set_tube_length(lamp, set));
@@ -472,6 +565,7 @@ mod tests {
         assert_eq!((light.intensity, light.color), (1.0, Color::srgb(1.0, 1.0, 1.0)), "as placed again");
         assert!(!light.shadows, "its Shadows as placed");
         assert_eq!((light.warmth, light.colour_from_warmth, light.length), (2700.0, true, 1.5), "its Warmth and tube as placed");
+        assert_eq!((light.fade_curve, light.shine, light.bounce), (2.0, 1.0, 1.0), "how it fades and shines as placed");
         let spot_light = app.world().get::<NosPointLight>(spot).unwrap();
         assert_eq!((spot_light.warmth, spot_light.colour_from_warmth), (WHITE_WARMTH, false));
         assert_eq!(app.world().get::<NosPointLight>(spot).unwrap().angle, Some(30.0));
