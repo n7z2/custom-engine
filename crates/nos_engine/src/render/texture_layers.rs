@@ -128,7 +128,7 @@ pub(super) fn read_painted(
 // ---------------------------------------------------------------------------
 
 /// The mesh an object came with, while it shows a copy: one with its painted
-/// colours moved ([`with_weights`]) or with light baked over them.
+/// colours moved, other normals, or light baked over it.
 #[derive(Component, Clone, Debug)]
 pub(crate) struct OwnMesh(pub Handle<Mesh>);
 
@@ -149,18 +149,16 @@ pub(crate) fn painted_weights(mesh: &Mesh) -> Option<Vec<[u8; 4]>> {
     }
 }
 
-/// `shown` with the colours painted on `own` (the mesh it came from, maybe the
-/// same one) as its layers' weights; `None` if none are painted. Its vertex
-/// colours stay only if they're `baked` light.
-pub(crate) fn with_weights(shown: &Mesh, own: &Mesh, baked: bool) -> Option<Mesh> {
-    let weights = painted_weights(own)?;
-    let mut mesh = shown.clone();
-    if !baked {
-        mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
-    }
-    mesh.remove_attribute(SECOND_COLORS);
-    mesh.insert_attribute(PAINTED_WEIGHTS, VertexAttributeValues::Unorm8x4(weights));
-    Some(mesh)
+/// Whether a mesh as it came from its file has a Colour Attribute, if only white.
+pub(crate) fn has_colors(mesh: &Mesh) -> bool {
+    mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR) || mesh.contains_attribute(SECOND_COLORS)
+}
+
+/// The colours a mesh came with, for [`PAINTED_WEIGHTS`]: what's painted, or white
+/// all over, which counts for what sways ([`super::wind`]); `None` without any.
+pub(crate) fn colors(mesh: &Mesh) -> Option<VertexAttributeValues> {
+    let white = || has_colors(mesh).then(|| vec![[255; 4]; mesh.count_vertices()]);
+    painted_weights(mesh).or_else(white).map(VertexAttributeValues::Unorm8x4)
 }
 
 /// How much of each layer shows for what's painted: never more than all of it
@@ -257,7 +255,7 @@ pub(crate) fn build_layers(
 
 /// A picture as it is in its file, without smaller copies: its size and four
 /// bytes a pixel.
-fn pixels(image: &Image) -> Option<(UVec2, Vec<u8>)> {
+pub(super) fn pixels(image: &Image) -> Option<(UVec2, Vec<u8>)> {
     let size = image.size();
     let bytes = (size.x * size.y * 4) as usize;
     if matches!(image.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm) {
@@ -366,21 +364,10 @@ mod tests {
         assert_eq!(painted_weights(&mesh(green, Some(second))).unwrap()[0], [0, 128, 0, 255], "two: the first");
         assert_eq!(painted_weights(&mesh(None, None)), None);
         assert_eq!(painted_weights(&mesh(Some(vec![white; 3]), None)), None, "white all over isn't painted");
-    }
-
-    #[test]
-    fn weights_leave_the_vertex_colours_to_baked_light() {
-        let own = mesh(Some(vec![[1.0, 0.0, 0.0, 1.0]; 3]), None);
-        let moved = with_weights(&own, &own, false).unwrap();
-        assert!(moved.attribute(Mesh::ATTRIBUTE_COLOR).is_none(), "what's painted isn't light");
-        assert!(moved.attribute(PAINTED_WEIGHTS).is_some());
-        let light = mesh(Some(vec![[0.3; 4]; 3]), None);
-        let baked = with_weights(&light, &own, true).unwrap();
-        let Some(VertexAttributeValues::Float32x4(colors)) = baked.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!() };
-        assert_eq!(colors[0], [0.3; 4], "baked light stays");
-        let Some(VertexAttributeValues::Unorm8x4(weights)) = baked.attribute(PAINTED_WEIGHTS) else { panic!() };
-        assert_eq!(weights[0], [255, 0, 0, 255], "painted, not the light");
-        assert!(with_weights(&light, &mesh(None, None), true).is_none());
+        // But for what sways it's colour all the same.
+        let white = mesh(Some(vec![white; 3]), None);
+        assert!(has_colors(&white) && !has_colors(&mesh(None, None)) && colors(&mesh(None, None)).is_none());
+        assert!(matches!(colors(&white), Some(VertexAttributeValues::Unorm8x4(all)) if all == [[255; 4]; 3]));
     }
 
     #[test]

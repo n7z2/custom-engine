@@ -49,8 +49,9 @@ use crate::{
     object_light::{all_around, light_at},
     render::{
         draw_mode,
+        leaves::Leaves,
         lighting::{self, CastsNoShadow},
-        texture_layers::{OwnMesh, SECOND_COLORS},
+        texture_layers::{has_colors, OwnMesh, SECOND_COLORS},
         time_of_day::EnvironmentNow,
         wind::{self, Sway, Sways},
         Lamp, LightMobility, NosCamera, NosMaterial, NosPointLight,
@@ -117,9 +118,13 @@ pub struct CopySettings {
     /// ([`CopyKind::is_solid_unless_set`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solid: Option<bool>,
-    /// How they sway in the wind; `None` as their object does.
+    /// How they sway in the wind, each held at its own origin; `None` as parts of
+    /// their object, with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sway: Option<Sway>,
+    /// How they're lit and drawn as leaves or grass; `None` as their object is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaves: Option<Leaves>,
 }
 
 fn is_on(switch: &bool) -> bool {
@@ -128,7 +133,7 @@ fn is_on(switch: &bool) -> bool {
 
 impl Default for CopySettings {
     fn default() -> Self {
-        Self { mesh: String::new(), together: true, hide: None, casts_shadow: true, solid: None, sway: None }
+        Self { mesh: String::new(), together: true, hide: None, casts_shadow: true, solid: None, sway: None, leaves: None }
     }
 }
 
@@ -350,7 +355,7 @@ fn find_copies(
 /// and glow in the dark; `None` if it has none. Texture layers still find them on
 /// the mesh as it came ([`OwnMesh`]).
 fn without_colors(mesh: &Mesh) -> Option<Mesh> {
-    if !mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR) && !mesh.contains_attribute(SECOND_COLORS) {
+    if !has_colors(mesh) {
         return None;
     }
     let mut mesh = mesh.clone();

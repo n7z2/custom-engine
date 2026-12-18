@@ -15,6 +15,7 @@ use nos_engine::{
     prelude::*,
     project::{ProjectSettings, ProjectSound},
     render::{
+        leaves::{Leaves, LitAs},
         lighting::LightingMethod,
         picture::{Picture, PictureSetting, PictureSettings},
         screen_effect::{EffectSetting, EffectShaders},
@@ -906,6 +907,7 @@ fn all_sections(panel: &mut Panel, object: &mut LevelObjectData, entity: Entity,
     panel.model(object, commands);
     panel.material(object, commands);
     panel.texture_layers(object, world.get::<TextureLayersProblem>(entity), commands);
+    panel.leaves(object);
     panel.sway(object, world.get::<SwayProblem>(entity));
     panel.copies(object, world.get::<ModelCopies>(entity), world.get::<SwayProblem>(entity));
     panel.light(object);
@@ -1183,6 +1185,17 @@ impl Panel<'_, '_> {
         });
     }
 
+    /// How the leaves, grass and other thin parts of a shape or model are lit and
+    /// drawn (Unreal: Two Sided and the normals of a foliage material, a texture's
+    /// Scale Mips for Alpha Coverage).
+    fn leaves(&mut self, object: &mut LevelObjectData) {
+        if !matches!(object.kind, ObjectKind::Primitive { .. } | ObjectKind::Model { .. }) {
+            return;
+        }
+        let leaves = &mut object.look.leaves;
+        self.section("Leaves", LEAF_WORDS, |ui, _| grid(ui, "leaves", |ui| leaf_rows(ui, "leaves", leaves)));
+    }
+
     /// How a shape or model moves in the level's wind (Unreal: Simple Grass Wind in
     /// its material).
     fn sway(&mut self, object: &mut LevelObjectData, problem: Option<&SwayProblem>) {
@@ -1206,7 +1219,7 @@ impl Panel<'_, '_> {
             let before = set.clone();
             let normal = CopySettings { mesh: kind.mesh.clone(), ..default() };
             let title = format!("Copies of {}", kind.mesh);
-            self.section(&title, "copies scatter grass plants trees foliage instances cull distance hide far solid collision shadow wind sway sways swings painted", |ui, _| {
+            self.section(&title, "copies scatter grass plants trees foliage instances cull distance hide far solid collision shadow wind sway sways swings painted leaves lit both sides two-sided normals full", |ui, _| {
                 note(ui, &format!("{} in the model.", kind.count));
                 grid(ui, &title, |ui| {
                     let hint = "Fast, for grass, plants and trees: each gets one colour of baked light. Off: each is a part of its \
@@ -1246,9 +1259,19 @@ impl Panel<'_, '_> {
                     if on != was {
                         set.solid = (on != normal).then_some(on);
                     }
+                    let mut own = set.leaves.is_some();
+                    let hint = "How they're lit and drawn is set here. Off: as the object, Leaves above";
+                    field(ui, "Leaves of their own", hint, &mut own, &false, |ui, v| drop(ui.checkbox(v, "")));
+                    if own != set.leaves.is_some() {
+                        set.leaves = own.then_some(object.look.leaves);
+                    }
+                    if let Some(leaves) = &mut set.leaves {
+                        leaf_rows(ui, &title, leaves);
+                    }
                     let mut own = set.sway.is_some();
-                    let hint = "How they move in the wind is set here. Off: as the rest of the object, Wind above; then the ground \
-                        they stand on would sway with them";
+                    let hint = "How they move in the wind is set here, each held at its own foot: for what stands on the ground by \
+                        itself, as grass and trees do. Off: they move as parts of the whole object, Wind above, as leaves on \
+                        their tree; the ground they stand on would then sway with them";
                     field(ui, "Sway of their own", hint, &mut own, &false, |ui, v| drop(ui.checkbox(v, "")));
                     if own != set.sway.is_some() {
                         set.sway = own.then_some(object.look.sway).map(|sway| if sway.is_on() { sway } else { Sway { distance: 0.1, ..sway } });
@@ -2086,6 +2109,10 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
                 (Some(own), Some(was), Some(now)) => copy_changes!(own, was, now, distance speed painted),
                 _ => copy_changes!(own, was, now, sway),
             }
+            match (&mut own.leaves, &was.leaves, &now.leaves) {
+                (Some(own), Some(was), Some(now)) => copy_changes!(own, was, now, lit_as both_sides full_far_away),
+                _ => copy_changes!(own, was, now, leaves),
+            }
             choices.set(own);
         }
         to.copies = choices.0;
@@ -2110,6 +2137,7 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
         }
         copy_changes!(to.look, before.look, after.look, tint texture tiling scroll glow glow_brightness);
         copy_changes!(to.look.sway, before.look.sway, after.look.sway, distance speed painted);
+        copy_changes!(to.look.leaves, before.look.leaves, after.look.leaves, lit_as both_sides full_far_away);
         let (to, before, after) = (&mut to.look.layers, &before.look.layers, &after.look.layers);
         copy_changes!(to.red, before.red, after.red, texture tiling);
         copy_changes!(to.green, before.green, after.green, texture tiling);
@@ -2789,11 +2817,45 @@ fn color_row(ui: &mut egui::Ui, label: &str, id: &str, color: &mut Color) {
     ui.end_row();
 }
 
+/// What finds [`Leaves`] in Search settings.
+const LEAF_WORDS: &str = "leaves leaf foliage grass plants trees bush crown light lit as ground normals both sides two-sided double \
+    sided back faces curtain paper full far away cut out alpha coverage mipmaps thin";
+
+/// What a surface can be lit as, with the names shown.
+const LIT_AS: [(LitAs, &str, &str); 3] = [
+    (LitAs::Itself, "Itself", "By the way its faces look, as everything else"),
+    (LitAs::Ground, "The ground", "As the ground below it: grass, low plants. Their up is the object's, so it can be turned and moved"),
+    (LitAs::Crown, "A round crown", "As one round thing: a tree's crown, a bush. Each object in Blender is one, all its materials \
+        together. Leaves linked all over a tree there (Alt+D) are in the whole object's crown, unless they have leaves of their own"),
+];
+
+/// The rows of how leaves, grass and other thin things are lit and drawn.
+fn leaf_rows(ui: &mut egui::Ui, id: &str, leaves: &mut Leaves) {
+    let normal = Leaves::default();
+    let hint = "What light falls on it as if it were. Leaves turned from the light are dark by themselves: grass is darker than its \
+        ground, a crown spotted. If it has cut-out parts only those follow this (see-through ones don't), so a trunk and the ground stay as they are. With \
+        Static mobility the light is baked anew";
+    field(ui, "Lit as", hint, &mut leaves.lit_as, &normal.lit_as, |ui, lit_as| {
+        let name = |of: LitAs| LIT_AS.iter().find(|(other, ..)| *other == of).map_or("", |(_, name, _)| *name);
+        egui::ComboBox::from_id_salt((id, "lit_as")).selected_text(name(*lit_as)).show_ui(ui, |ui| {
+            for (choice, name, hint) in LIT_AS {
+                ui.radio_value(lit_as, choice, name).on_hover_text(hint);
+            }
+        });
+    });
+    let hint = "The backs of its faces are drawn too, for leaves, a curtain, a sheet of paper. Otherwise only their fronts are, so in \
+        Blender each is there twice. Lit per vertex, light that's baked is that of the front on both sides";
+    field(ui, "Show both sides", hint, &mut leaves.both_sides, &normal.both_sides, |ui, v| drop(ui.checkbox(v, "")));
+    let hint = "Cut-out leaves and blades are as full far away as close by. Otherwise thin ones vanish, as the texture gets smaller \
+        there (Project Settings > Rendering > Mipmaps)";
+    field(ui, "Stay full far away", hint, &mut leaves.full_far_away, &normal.full_far_away, |ui, v| drop(ui.checkbox(v, "")));
+}
+
 /// The rows of how something sways in the wind.
 fn sway_rows(ui: &mut egui::Ui, sway: &mut Sway) {
     let normal = Sway::default();
     let hint = "How far its top moves at most in a wind of strength 1 (Level Settings > Wind), in metres: grass about 0.1, a tree \
-        0.3. 0 stays still. What's level with its origin stays put, and it moves more the higher up; a copy by its own origin. \
+        0.3. 0 stays still. What's level with its origin stays put, and it moves more the higher up. \
         Light that's baked and what things bump into stay as they are at rest";
     field(ui, "Sways", hint, &mut sway.distance, &normal.distance, |ui, v| {
         ui.add(number(ui, v, 0.005, 0.0..=MOST_SWAY, " m").max_decimals(3));
@@ -3768,7 +3830,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(theme::fonts());
         let draw = |world: &mut World, events: Vec<egui::Event>| {
-            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 1400.0)));
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 1700.0)));
             let input = egui::RawInput { events, screen_rect, ..default() };
             let _ = ctx.run(input, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| details_tab(ui, world));
@@ -5029,7 +5091,8 @@ mod tests {
         panel_frame_input(&ctx, "", default(), &default(), draw);
         let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
         let named = |name: &str| rows.iter().filter(|(text, _)| text == name).map(|(_, rect)| *rect).collect::<Vec<_>>();
-        let widest = rows.iter().filter(|(text, _)| text == "Thin out far away").map(|(_, rect)| rect.right()).fold(0.0, f32::max);
+        let labels = ["Thin out far away", "Leaves of their own", "Sway of their own"];
+        let widest = rows.iter().filter(|(text, _)| labels.contains(&text.as_str())).map(|(_, rect)| rect.right()).fold(0.0, f32::max);
         let solid_of_grass = egui::pos2(widest + 16.0, named("Solid")[0].center().y);
         for set in [Some(true), None] {
             click_in_panel(&ctx, &default(), "", solid_of_grass, draw);
@@ -5102,6 +5165,51 @@ mod tests {
         assert_eq!(other, meadow(None));
     }
 
+    #[test]
+    fn how_leaves_are_shown_has_rows_and_goes_over_to_others() {
+        use std::cell::RefCell;
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let with = |leaves: Leaves| LevelObjectData { look: Look { leaves, ..default() }, ..cube() };
+        let crown = Leaves { lit_as: LitAs::Crown, both_sides: true, full_far_away: false };
+        for (object, rows) in [(cube(), true), (lamp("Lamp", 1.0, 5.0), false)] {
+            let object = RefCell::new(object);
+            let was = object.borrow().clone();
+            let draw = |panel: &mut Panel, _: &mut Commands| panel.leaves(&mut object.borrow_mut());
+            panel_frame_input(&ctx, "", default(), &default(), draw);
+            let shown = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+            for row in ["Lit as", "Itself", "Show both sides", "Stay full far away"] {
+                assert_eq!(shown.iter().any(|(text, _)| text == row), rows, "{row}: {shown:?}");
+            }
+            assert_eq!(*object.borrow(), was, "only looked at: nothing is set");
+        }
+        let mut other = with(Leaves { full_far_away: true, ..default() });
+        copy_changes_to(&mut other, &cube(), &with(crown), false);
+        assert_eq!(other.look.leaves, Leaves { full_far_away: true, ..crown }, "only what was edited");
+
+        // Copies': ticked they start as the object's, and go over to others.
+        let meadow = |leaves: Option<Leaves>| LevelObjectData {
+            copies: Vec::from_iter(leaves.map(|leaves| CopySettings { mesh: "Grass".into(), leaves: Some(leaves), ..default() })),
+            look: Look { leaves: crown, ..default() },
+            ..LevelObjectData::new("Meadow", default(), ObjectKind::Model { path: "a.glb".into(), animated: false, autoplay: None })
+        };
+        let object = RefCell::new(meadow(None));
+        let found = ModelCopies(vec![nos_engine::copies::CopyKind { mesh: "Grass".into(), count: 6000, cut_out: true }]);
+        let draw = |panel: &mut Panel, _: &mut Commands| panel.copies(&mut object.borrow_mut(), Some(&found), None);
+        panel_frame_input(&ctx, "", default(), &default(), draw);
+        let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+        let row = |name: &str| rows.iter().find(|(text, _)| text == name).map(|(_, rect)| *rect).unwrap();
+        let widest = rows.iter().filter(|(text, _)| ["Thin out far away", "Leaves of their own"].contains(&text.as_str())).fold(0.0, |w: f32, (_, r)| w.max(r.right()));
+        click_in_panel(&ctx, &default(), "", egui::pos2(widest + 16.0, row("Leaves of their own").center().y), draw);
+        assert_eq!(*object.borrow(), meadow(Some(crown)));
+        let ground = Leaves { lit_as: LitAs::Ground, ..crown };
+        let mut other = meadow(Some(Leaves::default()));
+        copy_changes_to(&mut other, &meadow(Some(crown)), &meadow(Some(ground)), false);
+        assert_eq!(other.copies, meadow(Some(Leaves { lit_as: LitAs::Ground, ..default() })).copies);
+        copy_changes_to(&mut other, &meadow(Some(crown)), &meadow(None), false);
+        assert!(other.copies.is_empty());
+    }
+
     /// Copies get a sway of their own when its box is ticked, and lose it again.
     #[test]
     fn copies_sway_of_their_own_is_ticked() {
@@ -5117,7 +5225,7 @@ mod tests {
             let rows = panel_frame_input(&ctx, "", default(), &default(), draw).2;
             let row = |name: &str| rows.iter().find(|(text, _)| text == name).map(|(_, rect)| *rect);
             assert_eq!(rows.iter().any(|(text, _)| text.contains("Doesn't sway")), set.is_none());
-            let widest = row("Thin out far away").unwrap().right();
+            let widest = row("Leaves of their own").unwrap().right();
             click_in_panel(&ctx, &default(), "", egui::pos2(widest + 16.0, row("Sway of their own").unwrap().center().y), draw);
             let sway = object.borrow().copies.first().and_then(|copies| copies.sway);
             assert_eq!(sway, set);

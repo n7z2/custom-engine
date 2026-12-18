@@ -27,3 +27,7 @@ __pycache__/
 # Made by test_level/tools/make_wind_test.py
 /test_level/assets/wind_test
 /test_level/assets/levels/WindTest.level.ron
+# Made by test_level/tools/make_leaves_test.py
+/test_level/assets/leaves_test
+/test_level/assets/levels/LeavesTest.level.ron
+/test_level/assets/levels/LeavesTestOff.level.ron

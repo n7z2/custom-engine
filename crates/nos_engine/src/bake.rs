@@ -472,7 +472,7 @@ pub(crate) fn bake_vertex_lighting(
     method: Option<Res<ActiveLightingMethod>>,
     switched_off: Query<(), With<CastsNoShadow>>,
     parents: Query<&ChildOf>,
-    baked_before: Query<(), With<LightBaked>>,
+    has_own: Query<(), With<OwnMesh>>,
     (copies, stays): (Query<(Entity, &ModelCopy, &Mesh3d, &GlobalTransform, &Aabb, Option<&Sways>)>, Query<(), With<StaticGeometry>>),
     mut waiting: Local<bool>,
 ) {
@@ -652,10 +652,9 @@ pub(crate) fn bake_vertex_lighting(
         };
         let brightness: Vec<f32> = colors.iter().map(|c| c[0] + c[1] + c[2]).collect();
         turn_diagonals(&mut baked, &brightness, &surface.normals);
-        // Colours painted in its file make way for the light: kept, for texture
-        // layers chosen later.
-        let own = !baked_before.contains(surface.entity) && texture_layers::painted_weights(&baked).is_some();
-        let own = own.then(|| OwnMesh(surface.mesh.clone()));
+        // As it came, kept: its painted colours make way for the light, and what's
+        // chosen later (texture layers, other normals) starts from it.
+        let own = (!has_own.contains(surface.entity)).then(|| OwnMesh(surface.mesh.clone()));
         baked.remove_attribute(texture_layers::SECOND_COLORS);
         baked.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
         let entity = surface.entity;

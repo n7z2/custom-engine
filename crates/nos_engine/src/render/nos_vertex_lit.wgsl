@@ -35,6 +35,10 @@
 // * With NOS_SWAY the wind moves its corners (`wind.wgsl`), by their height or
 //   with NOS_SWAY_PAINTED by what's painted (NOS_PAINTED: the mesh's painted
 //   colours are given, for this or for layers).
+// * Leaves (`leaves.rs`): with NOS_TURN_BACKS the backs of faces are drawn and lit
+//   from their side; with NOS_OTHER_NORMALS the normals aren't the surface's own
+//   (a grass blade's are its ground's), so both sides are lit alike; with NOS_CROWN
+//   they point out of its object's crown, worked out here.
 
 #import bevy_pbr::{
     mesh_functions,
@@ -148,6 +152,9 @@ struct NosMaterial {
     // How the wind moves it (`swayed` in `wind.wgsl`), and where it's held
     sway: vec4<f32>,
     sway_held: vec4<f32>,
+    // From the world to its object's crown (`leaves.rs`, NOS_CROWN): columns, then
+    // the translation
+    crown: array<vec4<f32>, 4>,
 };
 
 // From 100, clear of Bevy's standard material's, which per-pixel lighting's
@@ -203,6 +210,12 @@ struct NosVertexOutput {
     // 1 to 16: how far gone it is with distance.
     @location(10) @interpolate(flat) gone: i32,
 #endif
+#ifdef NOS_TURN_BACKS
+#ifndef PER_PIXEL
+    // `light` as it'd be facing the other way.
+    @location(11) back_light: vec3<f32>,
+#endif
+#endif
 };
 
 // Baked light for objects that move, packed by `ObjectLight::pack`.
@@ -240,6 +253,42 @@ fn sky_or_baked_light(vcol: vec4<f32>, n: vec3<f32>, instance_index: u32) -> vec
 #endif
     return light;
 }
+
+#ifndef PER_PIXEL
+// All the light at a corner facing `n`: what's baked or from all around, and the
+// dynamic lights, of which it counts how many reach it.
+fn light_at_corner(vcol: vec4<f32>, n: vec3<f32>, at: vec3<f32>, instance_index: u32, reaching: ptr<function, u32>) -> vec3<f32> {
+    let static_light = sky_or_baked_light(vcol, n, instance_index);
+    // Dynamic point lights.
+    var dynamic_light = vec3<f32>(0.0, 0.0, 0.0);
+    for (var i = 0u; i < material.light_count; i = i + 1u) {
+        let axis = material.point_axis[i].xyz;
+        let middle = material.point_pos[i].xyz;
+        // The nearest point of a tube.
+        let along = clamp(dot(at - middle, axis) / max(dot(axis, axis), 0.0001), -1.0, 1.0);
+        let to_light = middle + axis * along - at;
+        let dist = length(to_light);
+        let range = max(material.point_pos[i].w, 0.001);
+        let atten = clamp(1.0 - dist / range, 0.0, 1.0);
+        let ndl = max(dot(n, to_light / max(dist, 0.0001)), 0.0);
+        let edge = material.point_dir[i].w;
+        var cone = 1.0;
+        if edge >= -1.0 {
+            let inside = (dot(-to_light / max(dist, 0.0001), material.point_dir[i].xyz) - edge) / max(1.0 - edge, 0.0001);
+            cone = smoothstep(0.0, 0.7, inside);
+        }
+        dynamic_light = dynamic_light + material.point_color[i].rgb * ndl * atten * atten * cone;
+        if atten * cone > 0.0 {
+            *reaching = *reaching + 1u;
+        }
+    }
+    if draw_mode() == DRAW_BAKED_LIGHTING {
+        dynamic_light = vec3<f32>(0.0);
+    }
+    // PS2 vertex colours are 2x overbright (0x80 == 1.0), so allow up to 2.
+    return min(static_light + dynamic_light, vec3<f32>(2.0, 2.0, 2.0));
+}
+#endif
 
 @vertex
 #ifdef NOS_PAINTED
@@ -292,6 +341,15 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
     normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
 #endif
 #endif
+#ifdef NOS_CROWN
+    // Out of its object's crown, as `leaves::out_of_crown`, where it is at rest.
+    let rest = mesh_functions::mesh_position_local_to_world(world_from_local, vec4<f32>(vertex.position, 1.0)).xyz;
+    let to_crown = mat3x3<f32>(material.crown[0].xyz, material.crown[1].xyz, material.crown[2].xyz);
+    normal = transpose(to_crown) * (to_crown * rest + material.crown[3].xyz);
+    if dot(normal, normal) < 1e-12 {
+        normal = vec3<f32>(0.0, 1.0, 0.0);
+    }
+#endif
     let n = normalize(normal);
 
     var vcol = vec4<f32>(1.0, 1.0, 1.0, 1.0);
@@ -303,6 +361,9 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
     var light = vcol.rgb;
     // How many dynamic lights reach it, for DRAW_LIGHT_COMPLEXITY.
     var reaching = 0u;
+#ifdef NOS_TURN_BACKS
+    var reaching_back = 0u;
+#endif
     if mode == DRAW_UNLIT {
         light = vec3<f32>(1.0);
 #ifdef VERTEX_COLORS
@@ -340,35 +401,10 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
             light = min(sky_or_baked_light(vcol, n, vertex.instance_index), vec3<f32>(2.0));
         }
 #else
-        let static_light = sky_or_baked_light(vcol, n, vertex.instance_index);
-        // Dynamic point lights.
-        var dynamic_light = vec3<f32>(0.0, 0.0, 0.0);
-        for (var i = 0u; i < material.light_count; i = i + 1u) {
-            let axis = material.point_axis[i].xyz;
-            let middle = material.point_pos[i].xyz;
-            // The nearest point of a tube.
-            let along = clamp(dot(world_position.xyz - middle, axis) / max(dot(axis, axis), 0.0001), -1.0, 1.0);
-            let to_light = middle + axis * along - world_position.xyz;
-            let dist = length(to_light);
-            let range = max(material.point_pos[i].w, 0.001);
-            let atten = clamp(1.0 - dist / range, 0.0, 1.0);
-            let ndl = max(dot(n, to_light / max(dist, 0.0001)), 0.0);
-            let edge = material.point_dir[i].w;
-            var cone = 1.0;
-            if edge >= -1.0 {
-                let inside = (dot(-to_light / max(dist, 0.0001), material.point_dir[i].xyz) - edge) / max(1.0 - edge, 0.0001);
-                cone = smoothstep(0.0, 0.7, inside);
-            }
-            dynamic_light = dynamic_light + material.point_color[i].rgb * ndl * atten * atten * cone;
-            if atten * cone > 0.0 {
-                reaching = reaching + 1u;
-            }
-        }
-        if mode == DRAW_BAKED_LIGHTING {
-            dynamic_light = vec3<f32>(0.0);
-        }
-        // PS2 vertex colours are 2x overbright (0x80 == 1.0), so allow up to 2.
-        light = min(static_light + dynamic_light, vec3<f32>(2.0, 2.0, 2.0));
+        light = light_at_corner(vcol, n, world_position.xyz, vertex.instance_index, &reaching);
+#ifdef NOS_TURN_BACKS
+        out.back_light = light_at_corner(vcol, -n, world_position.xyz, vertex.instance_index, &reaching_back);
+#endif
         if mode == DRAW_LIGHT_COMPLEXITY {
             light = complexity_color(reaching);
         }
@@ -376,6 +412,13 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
     } else if mode == DRAW_LIGHT_COMPLEXITY {
         light = vec3<f32>(0.0); // lights don't reach it
     }
+#ifdef NOS_TURN_BACKS
+#ifndef PER_PIXEL
+    if mode == DRAW_LIGHT_COMPLEXITY || mode == DRAW_UNLIT || mode == DRAW_VERTEX_COLORS || mode == DRAW_COLLISION || (material.flags & FLAG_UNLIT) != 0u {
+        out.back_light = light;
+    }
+#endif
+#endif
     out.light = vec4<f32>(light, vcol.a);
 #ifdef VISIBILITY_RANGE_DITHER
     out.gone = mesh_functions::get_visibility_range_dither_level(vertex.instance_index, world_from_local[3]);
@@ -393,6 +436,11 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
 #ifdef NOS_NORMAL_MAP
 #ifdef VERTEX_TANGENTS
     out.tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
+#ifdef NOS_CROWN
+    // Across the normal it now has.
+    let along = out.tangent.xyz - n * dot(n, out.tangent.xyz);
+    out.tangent = vec4<f32>(select(normalize(along), normalize(cross(n, vec3<f32>(0.0, 0.0, 1.0) + n.yzx)), dot(along, along) < 1e-12), out.tangent.w);
+#endif
 #endif
 #endif
 #endif
@@ -426,6 +474,22 @@ fn bayer4(p: vec2<f32>) -> f32 {
     return (m[y * 4u + x] + 0.5) / 16.0;
 }
 
+#ifdef NOS_TURN_BACKS
+// Towards the view from the back of a face, when that's what is seen at this pixel;
+// else nothing. Set as `fragment` starts.
+var<private> seen_back: vec3<f32>;
+#endif
+
+// A normal, on the back of a face as it is there. Turned over with the face, so one
+// that isn't across it (grass's, pointing up) stays as it was.
+fn turned(normal: vec3<f32>) -> vec3<f32> {
+#ifdef NOS_TURN_BACKS
+    return normal - 2.0 * min(dot(normal, seen_back), 0.0) * seen_back;
+#else
+    return normal;
+#endif
+}
+
 // The flashlight. Per pixel, where the PS2 would have projected a texture.
 fn spot_light(in: NosVertexOutput) -> vec3<f32> {
     let mode = draw_mode();
@@ -441,7 +505,7 @@ fn spot_light(in: NosVertexOutput) -> vec3<f32> {
     let inside = clamp((dot(-dir, material.spot_dir.xyz) - edge) / (1.0 - edge), 0.0, 1.0);
     let cone = smoothstep(0.0, 0.7, inside) * (0.6 + 0.4 * inside);
     let fade = clamp(1.0 - dist / material.spot_pos.w, 0.0, 1.0);
-    let facing = max(dot(normalize(in.normal), dir), 0.0);
+    let facing = max(dot(turned(normalize(in.normal)), dir), 0.0);
     return material.spot_color.rgb * cone * fade * fade * facing;
 }
 
@@ -476,6 +540,11 @@ fn with_layers(own: vec3<f32>, shares: vec3<f32>, mesh_uv: vec2<f32>) -> vec3<f3
 #endif
 
 #ifdef PER_PIXEL
+#ifdef NOS_OTHER_NORMALS
+// The way the face at this pixel looks, or the other way. Set as `fragment` starts.
+var<private> face_normal: vec3<f32>;
+#endif
+
 // No light's shadow map.
 const NO_SHADOW: u32 = 0xffffffffu;
 
@@ -527,6 +596,17 @@ fn in_spot_cone(light_id: u32, position: vec3<f32>) -> bool {
     return dot(spot_dir, normalize(offset)) >= cos_outer;
 }
 
+// The way off a surface along which shadows are looked up, so that it doesn't shadow
+// itself: its normal `n`. With normals that aren't its own it's the way the face
+// itself looks, on the side the light is at.
+fn shadow_side(n: vec3<f32>, to_light: vec3<f32>) -> vec3<f32> {
+#ifdef NOS_OTHER_NORMALS
+    return face_normal * select(-1.0, 1.0, dot(face_normal, to_light) >= 0.0);
+#else
+    return n;
+#endif
+}
+
 // The light whose shadow map shadows light `light_id`: its own if it casts
 // shadows; for a part of a tube light (its tube's key as a negative shadow
 // depth bias, `lighting::tube_shadow_key`), its tube's shadow light, found
@@ -575,7 +655,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     let metallic = material.surface.y * rough_metal.b;
     let world_position = vec4<f32>(in.world_position, 1.0);
     // The mesh's own normal: what shadow maps are read along.
-    let n = normalize(in.normal);
+    let n = turned(normalize(in.normal));
     var N = n;
 #ifdef NOS_NORMAL_MAP
 #ifdef VERTEX_TANGENTS
@@ -586,7 +666,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
 #ifdef NOS_LAYERS
     facing = mix(vec3<f32>(0.5, 0.5, 1.0), facing, own_share);
 #endif
-    N = pbr_functions::apply_normal_mapping(0u, tbn, false, true, facing);
+    N = turned(pbr_functions::apply_normal_mapping(0u, tbn, false, true, facing));
 #endif
 #endif
     let is_orthographic = view.clip_from_view[3].w == 1.0;
@@ -628,7 +708,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
             let caster = tube_shadow_of(light_id, first_point, first_spot, shadow_from);
             if caster != NO_SHADOW {
                 if caster != shadow_from {
-                    shadow = shadows::fetch_point_shadow(caster, world_position, n);
+                    shadow = shadows::fetch_point_shadow(caster, world_position, shadow_side(n, clusterable_objects.data[caster].position_radius.xyz - in.world_position));
                     shadow_from = caster;
                 }
                 lit = shadow;
@@ -654,7 +734,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
             if caster != NO_SHADOW {
                 if caster != shadow_from {
                     let near_z = clusterable_objects.data[caster].shadow_map_near_z;
-                    shadow = shadows::fetch_spot_shadow(caster, world_position, n, near_z);
+                    shadow = shadows::fetch_spot_shadow(caster, world_position, shadow_side(n, clusterable_objects.data[caster].position_radius.xyz - in.world_position), near_z);
                     shadow_from = caster;
                 }
                 lit = shadow;
@@ -665,7 +745,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     for (var i = 0u; i < lights.n_directional_lights; i = i + 1u) {
         var lit = 1.0;
         if receives && (lights.directional_lights[i].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
-            lit = mix(shadows::fetch_directional_shadow(i, world_position, n, view_z), 1.0, past_shadows(i, view_z));
+            lit = mix(shadows::fetch_directional_shadow(i, world_position, shadow_side(n, lights.directional_lights[i].direction_to_light), view_z), 1.0, past_shadows(i, view_z));
         }
         direct = direct + lighting::directional_light(i, &input, true) * lit;
     }
@@ -755,7 +835,19 @@ fn bounced_from(light_id: u32, at: vec3<f32>) -> vec3<f32> {
 #endif
 
 @fragment
+#ifdef NOS_TURN_BACKS
+fn fragment(in: NosVertexOutput, @builtin(front_facing) is_front: bool) -> @location(0) vec4<f32> {
+    // Towards the view, as screens count down.
+    let facing = normalize(cross(dpdy(in.world_position), dpdx(in.world_position)));
+    seen_back = select(facing, vec3<f32>(0.0), is_front);
+#else
 fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
+#endif
+#ifdef PER_PIXEL
+#ifdef NOS_OTHER_NORMALS
+    face_normal = normalize(cross(dpdy(in.world_position), dpdx(in.world_position)));
+#endif
+#endif
     let mode = draw_mode();
     if mode == DRAW_WIREFRAME || (mode == DRAW_COLLISION && in.light.a < 0.5) {
         discard; // only the edges, drawn after; nothing that isn't solid
@@ -775,6 +867,12 @@ fn fragment(in: NosVertexOutput) -> @location(0) vec4<f32> {
         color = vec4<f32>(1.0, 1.0, 1.0, color.a);
     }
     var light = in.light;
+#ifdef NOS_TURN_BACKS
+#ifndef PER_PIXEL
+    // As `turned`: only as much of the back's light as the normal is across the face.
+    light = vec4<f32>(mix(light.rgb, in.back_light, clamp(-dot(normalize(in.normal), seen_back), 0.0, 1.0)), light.a);
+#endif
+#endif
     if mode == DRAW_COLLISION {
         light.a = 1.0;
         color.a = 1.0;

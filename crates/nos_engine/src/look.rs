@@ -1,9 +1,15 @@
 //! Changing how an object looks without touching its files: colour, texture,
-//! tiling, glow, textures blended over its own, swaying in the wind. Also rebuilds shapes when their size is edited.
+//! tiling, glow, textures blended over its own, swaying in the wind, leaves. Also rebuilds shapes when their size is edited.
 
 use std::collections::BTreeMap;
 
-use bevy::{platform::collections::{HashMap, HashSet}, prelude::*, render::primitives::Aabb};
+use bevy::{
+    ecs::query::QueryData,
+    platform::collections::{HashMap, HashSet},
+    math::{Affine3A, Vec3A},
+    prelude::*,
+    render::{mesh::MeshAabb, primitives::Aabb},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -12,6 +18,7 @@ use crate::{
     level::{primitive_material, LevelObject, ObjectKind, Shape},
     render::{
         convert_gltf_materials,
+        leaves::{crown_of, with_normals, InCrown, Leaves, LitAs, OtherNormals, SurfaceLeaves},
         texture_layers::{self, OwnMesh, SurfaceLayers, LAYERS, PAINTED_WEIGHTS},
         wind::{SurfaceSway, Sway, Sways},
         NosMaterial,
@@ -61,6 +68,11 @@ pub struct Look {
     /// mesh can have their own ([`crate::copies::CopySettings::sway`]).
     #[serde(skip_serializing_if = "Sway::is_default")]
     pub sway: Sway,
+    /// How its leaves, grass or other thin parts are lit and drawn
+    /// ([`crate::render::leaves`]); copies of one mesh can have their own
+    /// ([`crate::copies::CopySettings::leaves`]).
+    #[serde(skip_serializing_if = "Leaves::is_default")]
+    pub leaves: Leaves,
 }
 
 /// Textures blended over an object's own where red, green and blue are painted
@@ -143,7 +155,17 @@ impl SwayProblem {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { tint: [1.0; 4], texture: None, tiling: [1.0; 2], scroll: [0.0; 2], glow: false, glow_brightness: 1.0, layers: default(), sway: default() }
+        Self {
+            tint: [1.0; 4],
+            texture: None,
+            tiling: [1.0; 2],
+            scroll: [0.0; 2],
+            glow: false,
+            glow_brightness: 1.0,
+            layers: default(),
+            sway: default(),
+            leaves: default(),
+        }
     }
 }
 
@@ -173,6 +195,15 @@ impl Look {
 /// What a mesh looked like before its object got a [`Look`].
 #[derive(Component)]
 struct OwnMaterial(Handle<NosMaterial>);
+
+/// What's other about the mesh a part shows than about its [`OwnMesh`], besides
+/// light baked into it. Not there: nothing.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+struct MeshChanges {
+    /// Its painted colours are there for texture layers or swaying.
+    painted: bool,
+    normals: Option<OtherNormals>,
+}
 
 /// The shape a primitive's mesh was made from.
 #[derive(Component)]
@@ -207,7 +238,7 @@ fn rebuild_shapes(
         if made_of.0 != *shape {
             made_of.0 = shape.clone();
             // The box around it is worked out again when it's gone.
-            commands.entity(entity).remove::<(Aabb, OwnMesh)>().insert(Mesh3d(meshes.add(shape.mesh())));
+            commands.entity(entity).remove::<(Aabb, OwnMesh, MeshChanges)>().insert(Mesh3d(meshes.add(shape.mesh())));
             if is_static {
                 // Not while still dragging the size.
                 bake.0 = Some(20);
@@ -216,7 +247,34 @@ fn rebuild_shapes(
     }
 }
 
-#[allow(clippy::type_complexity)]
+/// A part of an object, and how it's shown now.
+#[derive(QueryData)]
+struct Part {
+    material: &'static MeshMaterial3d<NosMaterial>,
+    own_material: Option<&'static OwnMaterial>,
+    mesh: Option<&'static Mesh3d>,
+    own_mesh: Option<&'static OwnMesh>,
+    changes: Option<&'static MeshChanges>,
+    baked: Has<LightBaked>,
+    copy: Option<&'static ModelCopy>,
+    sways: Has<Sways>,
+    in_crown: Has<InCrown>,
+}
+
+impl PartItem<'_> {
+    fn own_material(&self) -> &Handle<NosMaterial> {
+        self.own_material.map_or(&self.material.0, |own| &own.0)
+    }
+}
+
+/// What's set for copies of one mesh of a model instead of for the whole object.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct OfCopies {
+    sway: Option<Sway>,
+    leaves: Option<Leaves>,
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn apply_looks(
     mut commands: Commands,
     changed: Query<Entity, Changed<Look>>,
@@ -224,26 +282,27 @@ fn apply_looks(
     new_meshes: Query<Entity, Added<MeshMaterial3d<NosMaterial>>>,
     looks: Query<&Look>,
     (choices, new_choices, mut gone_choices): (Query<(&CopyChoices, &ModelCopies)>, Query<Entity, Or<(Changed<CopyChoices>, Changed<ModelCopies>)>>, RemovedComponents<CopyChoices>),
-    children: Query<&Children>,
-    parents: Query<&ChildOf>,
-    parts: Query<(&MeshMaterial3d<NosMaterial>, Option<&OwnMaterial>, Option<&Mesh3d>, Option<&OwnMesh>, Has<LightBaked>, Option<&ModelCopy>, Has<Sways>)>,
+    (children, parents, places): (Query<&Children>, Query<&ChildOf>, Query<&Transform>),
+    parts: Query<Part>,
     (problems, sway_problems): (Query<&TextureLayersProblem>, Query<&SwayProblem>),
     names: Query<&Name>,
     mut materials: ResMut<Assets<NosMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     server: Res<AssetServer>,
-    mut copies_swayed: Local<HashMap<Entity, Vec<Option<Sway>>>>,
+    mut bake: ResMut<BakeCountdown>,
+    mut copies_set: Local<HashMap<Entity, Vec<OfCopies>>>,
 ) {
     let mut roots: HashSet<Entity> = changed.iter().chain(removed.read()).collect();
-    // How copies of each mesh sway, where that's set for them.
-    let set_for_copies = |root: Entity| -> Vec<Option<Sway>> {
+    // What's set for the copies of each mesh, if anything is.
+    let set_for_copies = |root: Entity| -> Vec<OfCopies> {
         let Ok((choices, found)) = choices.get(root) else { return Vec::new() };
-        let set: Vec<Option<Sway>> = found.0.iter().map(|kind| choices.of(&kind.mesh).sway).collect();
-        if set.iter().any(Option::is_some) { set } else { Vec::new() }
+        let set = found.0.iter().map(|kind| choices.of(&kind.mesh)).map(|set| OfCopies { sway: set.sway, leaves: set.leaves });
+        let set: Vec<OfCopies> = set.collect();
+        if set.iter().any(|set| *set != OfCopies::default()) { set } else { Vec::new() }
     };
     for root in new_choices.iter().chain(gone_choices.read()) {
         // Not for another setting of theirs.
-        if copies_swayed.get(&root).map_or(&[] as &[_], Vec::as_slice) != set_for_copies(root) {
+        if copies_set.get(&root).map_or(&[] as &[_], Vec::as_slice) != set_for_copies(root) {
             roots.insert(root);
         }
     }
@@ -255,69 +314,160 @@ fn apply_looks(
         let layers = look.and_then(|look| look.layers.surface(&server));
         let by_paint = layers.as_ref().is_some_and(|layers| layers.mask.is_none());
         let set_for_copies = set_for_copies(root);
+        let set_for = |part: &PartItem| part.copy.and_then(|copy| set_for_copies.get(copy.kind)).copied().unwrap_or_default();
+        let leaves_of = |part: &PartItem| set_for(part).leaves.or(look.map(|look| look.leaves)).unwrap_or_default();
+        // Only what's cut out, not what's see-through: leaves and blades are.
+        let is_cut_out = |part: &PartItem, materials: &Assets<NosMaterial>| {
+            materials.get(part.own_material()).is_some_and(|material| matches!(material.alpha_mode, AlphaMode::Mask(_)))
+        };
+        // Copies without leaves of their own are parts of the object, as leaves linked
+        // all over a tree are: in its crown, which the shader works out (they're one
+        // mesh drawn together). Else a crown is a Blender object's: a node's parts.
+        let in_object_crown = |part: &PartItem| part.copy.is_some() && set_for(part).leaves.is_none();
+        let crown_space = |part: Entity| if part == root { root } else { parents.get(part).map_or(root, ChildOf::parent) };
+        let all: Vec<Entity> = std::iter::once(root).chain(children.iter_descendants(root)).filter(|part| parts.contains(*part)).collect();
+        // Which of what's set as one (the object, or copies with leaves of their own)
+        // has cut-out parts: only those are lit as something else then. And up, as
+        // copies of a mesh have it on average: they share one mesh.
+        let mut has_cut_outs: HashSet<Option<usize>> = HashSet::default();
+        let mut up_of_copies: HashMap<AssetId<Mesh>, Vec3> = HashMap::default();
+        let set_as_one = |part: &PartItem| part.copy.filter(|_| set_for(part).leaves.is_some()).map(|copy| copy.kind);
+        for part in &all {
+            let Ok(now) = parts.get(*part) else { continue };
+            let lit_as = leaves_of(&now).lit_as;
+            if lit_as != LitAs::Itself && is_cut_out(&now, &materials) {
+                has_cut_outs.insert(set_as_one(&now));
+            }
+            if let Some(mesh) = now.mesh.filter(|_| lit_as == LitAs::Ground && now.copy.is_some()) {
+                *up_of_copies.entry(mesh.0.id()).or_default() += up_in(*part, root, &parents, &places);
+            }
+        }
+        // Which parts are lit as something else: of what's set as one, only those cut
+        // out if it has any.
+        let follows = |part: &PartItem, materials: &Assets<NosMaterial>| {
+            leaves_of(part).lit_as != LitAs::Itself && (is_cut_out(part, materials) || !has_cut_outs.contains(&set_as_one(part)))
+        };
+        // The box around each crown, in its own space: an object's (`true`, for the
+        // shader) or a node's.
+        let mut crowns: HashMap<(Entity, bool), (Vec3, Vec3)> = HashMap::default();
+        let mut boxes: HashMap<AssetId<Mesh>, Option<Aabb>> = HashMap::default();
+        for part in &all {
+            let Ok(now) = parts.get(*part) else { continue };
+            if leaves_of(&now).lit_as != LitAs::Crown || !follows(&now, &materials) {
+                continue;
+            }
+            let Some(mesh) = now.own_mesh.map(|own| &own.0).or(now.mesh.map(|mesh| &mesh.0)) else { continue };
+            let Some(bounds) = *boxes.entry(mesh.id()).or_insert_with(|| meshes.get(mesh).and_then(Mesh::compute_aabb)) else { continue };
+            let shader = in_object_crown(&now);
+            let space = if shader { root } else { crown_space(*part) };
+            let to_space = to_space_of(*part, space, &parents, &places);
+            let (low, high) = (Vec3::from(bounds.min()), Vec3::from(bounds.max()));
+            let crown = crowns.entry((space, shader)).or_insert((Vec3::INFINITY, Vec3::NEG_INFINITY));
+            for corner in 0..8 {
+                let corner = Vec3::select(BVec3::new(corner & 1 != 0, corner & 2 != 0, corner & 4 != 0), high, low);
+                let at = to_space.transform_point3(corner);
+                *crown = (crown.0.min(at), crown.1.max(at));
+            }
+        }
         let (mut meshes_seen, mut layered) = (0, 0);
         // What should sway as painted, and whether any of it is.
         let mut painted_sway: BTreeMap<Option<usize>, bool> = BTreeMap::new();
         // Copies of a mesh keep one mesh and one material together.
-        let mut of_copies: HashMap<_, (Handle<NosMaterial>, Handle<Mesh>, Option<Sway>)> = HashMap::default();
-        for part in std::iter::once(root).chain(children.iter_descendants(root)) {
-            let Ok((now, own, mesh, own_mesh, baked, copy, swayed)) = parts.get(part) else { continue };
-            let is_copy = copy.is_some();
-            let kind = copy.map(|copy| copy.kind);
-            let set_for_it = kind.and_then(|kind| *set_for_copies.get(kind)?);
-            let sway = set_for_it.or(look.map(|look| look.sway)).filter(Sway::is_on);
-            let has_look = own.is_some();
-            let own = own.map_or(&now.0, |own| &own.0).clone();
-            if look.is_none() && sway.is_none() {
-                if swayed {
-                    commands.entity(part).remove::<Sways>();
-                }
-                if has_look {
-                    commands.entity(part).remove::<OwnMaterial>().insert(MeshMaterial3d(own));
-                }
-                if !is_copy {
-                    show_own_mesh(&mut commands, part, own_mesh, baked);
-                }
-                continue;
-            }
-            let look = look.unwrap_or(&plain);
-            let key = mesh.filter(|_| is_copy).map(|mesh| (own.id(), mesh.0.id()));
+        let mut of_copies: HashMap<_, (Option<Handle<NosMaterial>>, Option<ShownMesh>, Option<Sway>)> = HashMap::default();
+        for part in all {
+            let Ok(now) = parts.get(part) else { continue };
+            let own = now.own_material().clone();
+            let in_crown = (leaves_of(&now).lit_as == LitAs::Crown && in_object_crown(&now) && follows(&now, &materials))
+                .then(|| crowns.get(&(root, true)))
+                .flatten()
+                .map(|(low, high)| InCrown { object: root, to_crown: crown_of(*low, *high) });
+            set_crown(&mut commands, part, in_crown, now.in_crown);
+            // Copies are held at their own origins only if that's set for them: else
+            // they're parts of the object, as leaves linked all over a tree are.
+            let own_sway = set_for(&now).sway;
+            let held_as = now.copy.filter(|_| own_sway.is_some()).map(|copy| copy.kind);
+            let sway = own_sway.or(look.map(|look| look.sway)).filter(Sway::is_on);
+            let key = now.mesh.filter(|_| now.copy.is_some()).map(|mesh| (own.id(), mesh.0.id()));
             if let Some((material, mesh, sway)) = key.and_then(|key| of_copies.get(&key)) {
-                commands.entity(part).insert((MeshMaterial3d(material.clone()), Mesh3d(mesh.clone()), OwnMaterial(own)));
-                set_swaying(&mut commands, part, *sway, root, kind, swayed);
+                show_material(&mut commands, part, material.clone(), own, now.own_material.is_some());
+                if let Some(mesh) = mesh {
+                    mesh.clone().show(&mut commands, part);
+                }
+                set_swaying(&mut commands, part, *sway, root, held_as, now.sways);
                 continue;
             }
+            let leaves = leaves_of(&now);
+            let changes_nothing = look.is_none() && sway.is_none() && leaves.is_default();
             let Some(mut material) = materials.get(&own).cloned() else { continue };
-            look.apply(&mut material, &server);
-            meshes_seen += 1;
-            let mut shown = mesh.map(|mesh| mesh.0.clone());
+            let normals = match leaves.lit_as {
+                _ if !follows(&now, &materials) => None,
+                LitAs::Itself => None,
+                LitAs::Crown if in_object_crown(&now) => None,
+                LitAs::Crown => {
+                    let space = crown_space(part);
+                    let to_space = to_space_of(part, space, &parents, &places);
+                    crowns.get(&(space, false)).map(|(low, high)| OtherNormals::Outwards(crown_of(*low, *high) * to_space))
+                }
+                LitAs::Ground => {
+                    let of_copies = now.copy.and(now.mesh).and_then(|mesh| up_of_copies.get(&mesh.0.id())).copied();
+                    Some(OtherNormals::All(of_copies.unwrap_or_else(|| up_in(part, root, &parents, &places)).normalize_or(Vec3::Y)))
+                }
+            };
             let sways_by_paint = sway.is_some_and(|sway| sway.painted);
-            let mut is_painted = false;
-            if let Some(mesh) = mesh.filter(|_| by_paint || sways_by_paint) {
-                let painted = show_painted_mesh(&mut commands, &mut meshes, part, &mesh.0, own_mesh, baked);
-                is_painted = painted.is_some();
-                shown = painted.or(shown);
+            let mut layers_painted = false;
+            let mut sway_painted = false;
+            let mut shown = None;
+            if let Some(mesh) = now.mesh {
+                // As it came: unless noted otherwise, what's shown.
+                let own_mesh = now.own_mesh.map_or(&mesh.0, |own| &own.0);
+                if let Some(own_mesh) = meshes.get(own_mesh).filter(|_| by_paint || sways_by_paint) {
+                    layers_painted = by_paint && texture_layers::painted_weights(own_mesh).is_some();
+                    sway_painted = sways_by_paint && texture_layers::has_colors(own_mesh);
+                }
+                let changes = MeshChanges { painted: layers_painted || sway_painted, normals };
+                let before = now.changes.copied().unwrap_or_default();
+                if changes != before {
+                    shown = show_changed_mesh(&mut meshes, &now, changes);
+                    if let Some(shown) = &shown {
+                        shown.clone().show(&mut commands, part);
+                    }
+                    // Baked light was worked out by the normals it had.
+                    if now.baked && changes.normals != before.normals {
+                        bake.0 = Some(20);
+                    }
+                }
             }
+            if changes_nothing {
+                show_material(&mut commands, part, None, own, now.own_material.is_some());
+                set_swaying(&mut commands, part, None, root, held_as, now.sways);
+                if let Some(key) = key {
+                    of_copies.insert(key, (None, shown, None));
+                }
+                continue;
+            }
+            look.unwrap_or(&plain).apply(&mut material, &server);
+            meshes_seen += 1;
             if sways_by_paint {
-                *painted_sway.entry(set_for_it.and(kind)).or_default() |= is_painted;
+                *painted_sway.entry(held_as).or_default() |= sway_painted;
             }
             // A part nothing is painted on stays still.
-            let sway = sway.filter(|_| !sways_by_paint || is_painted);
-            material.sway = sway.map(|sway| SurfaceSway::new(sway, is_copy));
-            set_swaying(&mut commands, part, sway, root, kind, swayed);
-            if layers.is_some() && (!by_paint || is_painted) {
+            let sway = sway.filter(|_| !sways_by_paint || sway_painted);
+            material.sway = sway.map(|sway| SurfaceSway::new(sway, held_as.is_some()));
+            set_swaying(&mut commands, part, sway, root, held_as, now.sways);
+            let crown = in_crown.is_some();
+            material.leaves = SurfaceLeaves { both_sides: leaves.both_sides, other_normals: normals.is_some() || crown, crown };
+            if leaves.full_far_away && matches!(material.alpha_mode, AlphaMode::Mask(_)) {
+                material.full_texture_of.clone_from(&material.texture);
+            }
+            if layers.is_some() && (!by_paint || layers_painted) {
                 layered += 1;
                 material.layers.clone_from(&layers);
             }
-            // A copy's own mesh may have colours that would be taken for light.
-            if !by_paint && !sways_by_paint && !is_copy {
-                show_own_mesh(&mut commands, part, own_mesh, baked);
-            }
             let material = materials.add(material);
-            if let (Some(key), Some(shown)) = (key, shown) {
-                of_copies.insert(key, (material.clone(), shown, sway));
+            if let Some(key) = key {
+                of_copies.insert(key, (Some(material.clone()), shown, sway));
             }
-            commands.entity(part).insert((MeshMaterial3d(material), OwnMaterial(own)));
+            show_material(&mut commands, part, Some(material), own, true);
         }
         if layers.is_some() && meshes_seen > 0 && layered == 0 {
             if !problems.contains(root) {
@@ -340,12 +490,43 @@ fn apply_looks(
             warn!("{name}: it doesn't sway as painted: {NO_SWAY_PAINTED}");
             commands.entity(root).insert(SwayProblem(unpainted));
         }
-        copies_swayed.remove(&root);
+        copies_set.remove(&root);
         if !set_for_copies.is_empty() {
-            copies_swayed.insert(root, set_for_copies);
+            copies_set.insert(root, set_for_copies);
         }
     }
-    copies_swayed.retain(|root, _| choices.contains(*root));
+    copies_set.retain(|root, _| choices.contains(*root));
+}
+
+/// Up, of the object `root`, as normals of its part `part` have it in their mesh's own
+/// space. Normals go the other way round: by the transpose.
+fn up_in(part: Entity, root: Entity, parents: &Query<&ChildOf>, places: &Query<&Transform>) -> Vec3 {
+    (to_space_of(part, root, parents, places).matrix3.transpose() * Vec3A::Y).normalize_or(Vec3A::Y).into()
+}
+
+/// From the space of `part`'s mesh to that of `space`, one of its parents (or itself).
+fn to_space_of(part: Entity, space: Entity, parents: &Query<&ChildOf>, places: &Query<&Transform>) -> Affine3A {
+    let within = std::iter::once(part).chain(parents.iter_ancestors(part)).take_while(|entity| *entity != space);
+    within.fold(Affine3A::IDENTITY, |to_space, entity| places.get(entity).map_or(to_space, |at| at.compute_affine() * to_space))
+}
+
+/// Notes on a part that its normals point out of its object's crown, or that they no
+/// longer do.
+fn set_crown(commands: &mut Commands, part: Entity, crown: Option<InCrown>, had: bool) {
+    match crown {
+        Some(crown) => drop(commands.entity(part).insert(crown)),
+        None if had => drop(commands.entity(part).remove::<InCrown>()),
+        None => {}
+    }
+}
+
+/// Gives a part a material, or with `None` its own back.
+fn show_material(commands: &mut Commands, part: Entity, material: Option<Handle<NosMaterial>>, own: Handle<NosMaterial>, has_look: bool) {
+    match material {
+        Some(material) => drop(commands.entity(part).insert((MeshMaterial3d(material), OwnMaterial(own)))),
+        None if has_look => drop(commands.entity(part).remove::<OwnMaterial>().insert(MeshMaterial3d(own))),
+        None => {}
+    }
 }
 
 /// Notes on a part that it sways, and as part of what; or that it no longer does.
@@ -365,41 +546,56 @@ const NO_SWAY_PAINTED: &str = "no colours are painted on it, or they weren't exp
     Color Attribute on the mesh, black where it's held and white where it moves, and export it again with Export All Vertex \
     Colors on (it is unless it was turned off), or turn As painted off here";
 
-/// Gives a part the colours painted on its mesh as texture layers' weights, on a
-/// copy, and gives that; `None` if none are painted.
-fn show_painted_mesh(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    part: Entity,
-    shown: &Handle<Mesh>,
-    own: Option<&OwnMesh>,
-    baked: bool,
-) -> Option<Handle<Mesh>> {
-    let mesh = meshes.get(shown)?;
-    if mesh.contains_attribute(PAINTED_WEIGHTS) {
-        return Some(shown.clone());
-    }
-    let source = match own {
-        Some(own) => meshes.get(&own.0),
-        // Its vertex colours are light, and nothing was painted before.
-        None if baked => None,
-        None => Some(mesh),
-    };
-    let painted = meshes.add(source.and_then(|own| texture_layers::with_weights(mesh, own, baked))?);
-    let mut part = commands.entity(part);
-    part.insert(Mesh3d(painted.clone()));
-    if own.is_none() {
-        part.insert(OwnMesh(shown.clone()));
-    }
-    Some(painted)
+/// A mesh made for a part, and the one it's made from.
+#[derive(Clone)]
+struct ShownMesh {
+    mesh: Handle<Mesh>,
+    /// `None`: `mesh` is as it came.
+    own: Option<Handle<Mesh>>,
+    changes: MeshChanges,
 }
 
-/// Back to the mesh as it came, when its layers are gone. With light baked into
-/// it, it stays: without layers the weights aren't read.
-fn show_own_mesh(commands: &mut Commands, part: Entity, own: Option<&OwnMesh>, baked: bool) {
-    if let Some(own) = own.filter(|_| !baked) {
-        commands.entity(part).remove::<OwnMesh>().insert(Mesh3d(own.0.clone()));
+impl ShownMesh {
+    fn show(self, commands: &mut Commands, part: Entity) {
+        let mut part = commands.entity(part);
+        part.insert((Mesh3d(self.mesh), self.changes));
+        match self.own {
+            Some(own) => part.insert(OwnMesh(own)),
+            None => part.remove::<(OwnMesh, MeshChanges)>(),
+        };
     }
+}
+
+/// The mesh a part shows with these changes made to it as it came, keeping light
+/// that's baked into it.
+fn show_changed_mesh(meshes: &mut Assets<Mesh>, part: &PartItem, changes: MeshChanges) -> Option<ShownMesh> {
+    let shown = &part.mesh?.0;
+    let own_handle = part.own_mesh.map_or(shown, |own| &own.0).clone();
+    let own = meshes.get(&own_handle)?;
+    if !part.baked && changes == MeshChanges::default() && (part.copy.is_none() || !texture_layers::has_colors(own)) {
+        return Some(ShownMesh { mesh: own_handle, own: None, changes });
+    }
+    // Baking may have turned its triangles too.
+    let mut mesh = if part.baked { meshes.get(shown)? } else { own }.clone();
+    // Colours that aren't light: of copies they'd be taken for it.
+    if !part.baked && (changes.painted || part.copy.is_some()) {
+        mesh.remove_attribute(Mesh::ATTRIBUTE_COLOR);
+        mesh.remove_attribute(texture_layers::SECOND_COLORS);
+    }
+    mesh.remove_attribute(PAINTED_WEIGHTS);
+    if let Some(weights) = texture_layers::colors(own).filter(|_| changes.painted) {
+        mesh.insert_attribute(PAINTED_WEIGHTS, weights);
+    }
+    for attribute in [Mesh::ATTRIBUTE_NORMAL, Mesh::ATTRIBUTE_TANGENT] {
+        match own.attribute(attribute.id) {
+            Some(values) => mesh.insert_attribute(attribute, values.clone()),
+            None => drop(mesh.remove_attribute(attribute.id)),
+        }
+    }
+    if let Some(normals) = changes.normals {
+        with_normals(&mut mesh, normals);
+    }
+    Some(ShownMesh { mesh: meshes.add(mesh), own: Some(own_handle), changes })
 }
 
 #[cfg(test)]
@@ -470,6 +666,78 @@ mod tests {
         app.update();
         assert_eq!(color(&app).alpha_mode, AlphaMode::Opaque);
         assert_eq!(color(&app).base_color.to_srgba().red, 1.0);
+    }
+
+    #[test]
+    fn leaves_light_and_backs_change_and_come_off_again() {
+        let mut app = test_app_with(60.0, LookPlugin);
+        app.init_resource::<BakeCountdown>();
+        let plain = solid(Shape::Cuboid { size: [1.0; 3] }, Transform::IDENTITY);
+        let id = crate::level::spawn_object(app.world_mut(), &plain);
+        app.update();
+        let shown = |app: &App| {
+            let world = app.world();
+            let material = world.resource::<Assets<NosMaterial>>().get(&world.get::<MeshMaterial3d<NosMaterial>>(id).unwrap().0).unwrap();
+            let mesh = world.resource::<Assets<Mesh>>().get(&world.get::<Mesh3d>(id).unwrap().0).unwrap();
+            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!() };
+            (material.leaves, normals.iter().map(|n| Vec3::from(*n)).collect::<Vec<_>>())
+        };
+        let (leaves, own_normals) = shown(&app);
+        assert_eq!(leaves, SurfaceLeaves::default());
+        assert!(own_normals.iter().any(|n| *n == Vec3::X));
+
+        // Lit as the ground, both sides: nothing of it cut out, so all of it, and its
+        // light baked anew.
+        app.world_mut().entity_mut(id).insert(LightBaked);
+        let mut grass = plain.clone();
+        grass.look.leaves = Leaves { lit_as: LitAs::Ground, both_sides: true, ..default() };
+        app.world_mut().resource_mut::<BakeCountdown>().0 = None;
+        assert!(apply_object(app.world_mut(), id, &grass));
+        app.update();
+        app.update();
+        let (leaves, normals) = shown(&app);
+        assert_eq!(leaves, SurfaceLeaves { both_sides: true, other_normals: true, crown: false });
+        assert!(normals.iter().all(|n| *n == Vec3::Y), "{normals:?}");
+        assert!(app.world().resource::<BakeCountdown>().0.is_some(), "baked anew");
+
+        // A round crown, then back as it came.
+        grass.look.leaves.lit_as = LitAs::Crown;
+        assert!(apply_object(app.world_mut(), id, &grass));
+        app.update();
+        app.update();
+        let (_, normals) = shown(&app);
+        // (Unit-long, its own on no face, downwards on the bottom.)
+        let outwards = normals.iter().all(|n| n.is_normalized()) && normals.iter().any(|n| n.y < -0.5);
+        assert!(outwards && normals.len() == own_normals.len() && normals != own_normals, "{normals:?}");
+        assert!(apply_object(app.world_mut(), id, &plain));
+        app.update();
+        app.update();
+        assert_eq!(shown(&app), (SurfaceLeaves::default(), own_normals));
+    }
+
+    /// A Blender object with leaves of two materials: one crown.
+    #[test]
+    fn an_objects_parts_are_one_crown() {
+        let mut app = test_app_with(60.0, LookPlugin);
+        app.init_resource::<BakeCountdown>();
+        let world = app.world_mut();
+        let cube = world.resource_mut::<Assets<Mesh>>().add(Cuboid::from_size(Vec3::ONE));
+        let cut_out = NosMaterial { alpha_mode: AlphaMode::Mask(0.5), ..default() };
+        let look = Look { leaves: Leaves { lit_as: LitAs::Crown, ..default() }, ..default() };
+        let root = world.spawn((Transform::default(), look)).id();
+        let node = world.spawn((ChildOf(root), Transform::from_xyz(0.0, 5.0, 0.0))).id();
+        let parts = [-1.0, 1.0].map(|x| {
+            let material = world.resource_mut::<Assets<NosMaterial>>().add(cut_out.clone());
+            world.spawn((ChildOf(node), Mesh3d(cube.clone()), MeshMaterial3d(material), Transform::from_xyz(x, 0.0, 0.0))).id()
+        });
+        app.update();
+        app.update();
+        for (part, side) in parts.into_iter().zip([-1.0, 1.0]) {
+            let mesh = &app.world().get::<Mesh3d>(part).unwrap().0;
+            let mesh = app.world().resource::<Assets<Mesh>>().get(mesh).unwrap();
+            let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { panic!() };
+            assert!(normals.iter().all(|n| n[0] * side > 0.0), "out of the middle of both: {normals:?}");
+        }
     }
 
     fn grass_and_dirt() -> Look {

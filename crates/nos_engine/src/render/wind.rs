@@ -251,7 +251,8 @@ pub struct SurfaceSway {
     pub from: Vec3,
     pub height: f32,
     pub scale: f32,
-    /// Copies: each is held at its own origin and scaled by itself.
+    /// Copies with a sway of their own: each is held at its own origin and scaled by
+    /// itself.
     pub copies: bool,
 }
 
@@ -304,7 +305,8 @@ impl SwayWeights {
 pub struct Sways {
     sway: Sway,
     object: Entity,
-    /// Of a copy: its mesh's place in [`crate::copies::ModelCopies`].
+    /// Of a copy with a sway of its own: its mesh's place in
+    /// [`crate::copies::ModelCopies`]. Others are parts of the object.
     kind: Option<usize>,
     /// Its bounds at rest, once they have room.
     still: Option<Aabb>,
@@ -335,12 +337,15 @@ fn room_for(strength: f32) -> f32 {
 }
 
 /// Bounds with room for moving `level` metres any way along the ground, and `down`.
+/// What's flat has no way back from the world, so what it needs along each side.
 fn with_room(bounds: &Aabb, at: &Affine3A, level: f32, down: f32) -> Aabb {
-    let room = [at.matrix3.x_axis, at.matrix3.y_axis, at.matrix3.z_axis].map(|axis| {
-        let axis = Vec3::from(axis);
-        let size = axis.length_squared();
-        if size > 1e-12 { (level * axis.xz().length() + down * axis.y.abs()) / size } else { 0.0 }
-    });
+    let sides = [at.matrix3.x_axis, at.matrix3.y_axis, at.matrix3.z_axis];
+    // How far it goes along each of its own axes for a metre along the world's.
+    let mut back = at.matrix3.inverse().transpose().to_cols_array_2d();
+    if !back.iter().flatten().all(|part| part.is_finite()) {
+        back = sides.map(|side| (side / side.length_squared().max(1e-12)).to_array());
+    }
+    let room = back.map(|[x, y, z]| level * x.hypot(z) + down * y.abs());
     Aabb { center: bounds.center, half_extents: bounds.half_extents + bevy::math::Vec3A::from_array(room) }
 }
 
@@ -431,6 +436,7 @@ fn largest_scale(at: &Affine3A) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::math::Vec3A;
     use crate::{
         level::{spawn_object, Shape},
         look::{Look, LookPlugin},
@@ -497,6 +503,35 @@ mod tests {
         // `hold_swaying` gives a twentieth more room than the distance: along it at
         // most all of it, across a fifth, so together 1.02.
         assert!(source.contains("let across = far * 0.2 * cos(turn);") && source.contains("0.75 * sin(turn) + 0.25 * sin("));
+    }
+
+    /// Whatever its parts' and its own turns and sizes make of it together.
+    #[test]
+    fn there_is_room_for_every_way_it_can_go() {
+        let bounds = Aabb { center: Vec3A::ZERO, half_extents: Vec3A::new(0.5, 1.0, 0.25) };
+        let turned = |by: Quat| Affine3A::from_rotation_translation(by, Vec3::new(1.0, 2.0, 3.0));
+        for at in [
+            Affine3A::IDENTITY,
+            // A part turned inside an object that's stretched: sheared.
+            Affine3A::from_scale(Vec3::new(4.0, 1.0, 1.0)) * turned(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4)),
+            Affine3A::from_scale(Vec3::new(1.0, 0.2, 3.0)) * turned(Quat::from_euler(EulerRot::YXZ, 0.4, 1.1, -0.7)),
+        ] {
+            let roomy = with_room(&bounds, &at, 0.6, 0.2);
+            let back = at.inverse();
+            let mut reached = Vec3A::ZERO;
+            for step in 0..64 {
+                let (sin, cos) = (step as f32 * std::f32::consts::TAU / 64.0).sin_cos();
+                for down in [-0.2, 0.2] {
+                    let moved = back.transform_vector3a(Vec3A::new(0.6 * cos, down, 0.6 * sin));
+                    reached = reached.max(moved.abs());
+                }
+            }
+            let room = roomy.half_extents - bounds.half_extents;
+            assert!((room - reached).min_element() > -1e-3, "{at}: room {room}, it goes {reached}");
+            assert!((room - reached * 1.01).max_element() < 1e-3, "{at}: no more than it needs");
+        }
+        let flat = with_room(&bounds, &Affine3A::from_scale(Vec3::new(1.0, 0.0, 1.0)), 0.6, 0.2);
+        assert!(flat.half_extents.is_finite() && flat.half_extents.x >= 1.1);
     }
 
     fn swaying_post(app: &mut App, sway: Sway) -> Entity {

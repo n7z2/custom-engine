@@ -577,8 +577,17 @@ foliage) is left for later.
       material its image again when only the image changes. Likely fix: add the
       mipmaps in `PostUpdate`, after Bevy's `AssetEvents` set, before the image is
       sent. It changes the per-vertex picture, so as a task of its own
-- Later: two-sided materials (glTF's `doubleSided`, Unreal's Two Sided): the
-      engine never draws the back of a face, so leaves are made twice in Blender
+- [x] Two-sided surfaces (Unreal's Two Sided): Properties > Leaves > Show both
+      sides, our own setting, off by default (glTF's `doubleSided` isn't read: Blender
+      writes it on nearly everything). Item 30 part 3b, [World building](WORLD.md)
+- Later, a bug seen in item 30 part 3b: per pixel, a TV showing a camera's picture
+      has a fine pattern of stripes over plain colour (sky, fog) when the level's
+      Dither is on, and none with it off; per vertex the sky is one flat colour and
+      shows none. Older than the wind (same with it at 0). Cause as far as known: the
+      camera's picture is dithered in its own 4x4 pattern at its own size, then
+      drawn on the screen with sharp pixels and no smaller copies, so the two
+      patterns beat against each other. Likely fix: no dither in pictures cameras
+      draw for TVs, or dither them after they're scaled. Changes the look of TVs
 - Later: objects with a negative scale (mirrored) are drawn inside out, in both
       lighting methods: Bevy's main pass always takes the same side of a face
       for its front, and mirroring turns it over

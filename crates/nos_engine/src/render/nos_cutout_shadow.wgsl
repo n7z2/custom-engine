@@ -66,6 +66,9 @@ struct NosMaterial {
     // How the wind moves it (`swayed` in `wind.wgsl`), and where it's held
     sway: vec4<f32>,
     sway_held: vec4<f32>,
+    // From the world to its object's crown (`leaves.rs`, NOS_CROWN): columns, then
+    // the translation
+    crown: array<vec4<f32>, 4>,
 };
 
 @group(2) @binding(100) var<uniform> material: NosMaterial;

@@ -20,6 +20,7 @@
 
 pub mod ambient_occlusion;
 pub mod draw_mode;
+pub mod leaves;
 pub mod lighting;
 mod mipmap;
 pub mod picture;
@@ -38,6 +39,7 @@ use crate::{project::{ProjectRendering, ProjectSettings}, settings::UserSettings
 use bevy::{
     asset::{embedded_asset, load_internal_asset, weak_handle, RenderAssetUsages},
     core_pipeline::tonemapping::Tonemapping,
+    math::Affine3A,
     image::ImageSampler,
     prelude::*,
     pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey},
@@ -46,7 +48,7 @@ use bevy::{
         mesh::MeshVertexBufferLayoutRef,
         view::RenderLayers,
         render_resource::{
-            AsBindGroup, Extent3d, Face, PrimitiveState, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
+            AsBindGroup, Extent3d, PrimitiveState, RenderPipelineDescriptor, ShaderRef, SpecializedMeshPipelineError,
             TextureDimension, TextureFormat, TextureUsages,
         },
         storage::ShaderStorageBuffer,
@@ -104,6 +106,7 @@ impl Plugin for NosRenderPlugin {
                 convert_gltf_materials,
                 mipmap::prepare_textures,
                 texture_layers::build_layers,
+                leaves::keep_full,
                 sync_clear_color,
                 resize_render_target.run_if(resource_changed::<NosRenderTarget>),
             )
@@ -111,7 +114,7 @@ impl Plugin for NosRenderPlugin {
         )
         .add_systems(
             PostUpdate,
-            sync_material_uniforms.after(TransformSystem::TransformPropagate),
+            (leaves::hold_crowns, sync_material_uniforms).chain().after(TransformSystem::TransformPropagate),
         );
     }
 }
@@ -443,6 +446,9 @@ mod uniform {
         /// How it sways and where it's held ([`super::wind`]).
         pub sway: Vec4,
         pub sway_held: Vec4,
+        /// From the world to its object's crown, where that's a ball of radius 1:
+        /// the columns of its matrix, then its translation ([`super::leaves`]).
+        pub crown: [Vec4; 4],
     }
 }
 
@@ -513,6 +519,16 @@ pub struct NosMaterial {
     pub layer_mask: Option<Handle<Image>>,
     /// How it sways in the wind; `None` if it doesn't.
     pub sway: Option<wind::SurfaceSway>,
+    /// Whether it's thin, as leaves are: both sides of its faces drawn, normals that
+    /// aren't its own.
+    pub leaves: leaves::SurfaceLeaves,
+    /// A cut-out that stays as full far away as close by: the texture it has in its
+    /// file, of which `texture` becomes a copy with other smaller copies
+    /// ([`leaves::keep_full`]).
+    pub full_texture_of: Option<Handle<Image>>,
+    /// Filled in automatically ([`leaves::hold_crowns`]) where `leaves.crown` is set:
+    /// from the world to its object's crown.
+    pub crown: Affine3A,
     /// The level's wind, the same for every material: leave it as it is.
     #[storage(111, read_only, visibility(vertex))]
     pub wind: Handle<ShaderStorageBuffer>,
@@ -525,6 +541,7 @@ pub struct NosMaterialKey {
     normal_map: bool,
     layers: texture_layers::LayerWeights,
     sway: wind::SwayWeights,
+    leaves: leaves::SurfaceLeaves,
 }
 
 impl From<&NosMaterial> for NosMaterialKey {
@@ -534,6 +551,7 @@ impl From<&NosMaterial> for NosMaterialKey {
             normal_map: material.normal_map.is_some(),
             layers: texture_layers::LayerWeights::of(material),
             sway: wind::SwayWeights::of(material),
+            leaves: material.leaves,
         }
     }
 }
@@ -560,6 +578,9 @@ impl Default for NosMaterial {
             layer_textures: None,
             layer_mask: None,
             sway: None,
+            leaves: default(),
+            full_texture_of: None,
+            crown: Affine3A::IDENTITY,
             wind: wind::WIND_BUFFER,
         }
     }
@@ -594,6 +615,7 @@ impl Material for NosMaterial {
     /// layers are read only by the shader of surfaces that have some
     /// (`NOS_LAYERS`), and the wind only by that of what sways (`NOS_SWAY`), also
     /// where Bevy draws its depth: there with our vertex shader instead of its own.
+    /// The backs of faces are drawn where that's asked for ([`leaves`]).
     fn specialize(
         _pipeline: &MaterialPipeline<Self>,
         descriptor: &mut RenderPipelineDescriptor,
@@ -601,7 +623,7 @@ impl Material for NosMaterial {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let high_range = key.mesh_key.contains(MeshPipelineKey::HDR);
-        let NosMaterialKey { layers, sway, .. } = key.bind_group_data;
+        let NosMaterialKey { layers, sway, leaves, .. } = key.bind_group_data;
         let wanted = layers == texture_layers::LayerWeights::Painted || sway == wind::SwayWeights::Painted;
         let painted = wanted && texture_layers::read_painted(descriptor, layout)?;
         // Nothing painted: it stays still.
@@ -612,25 +634,25 @@ impl Material for NosMaterial {
         }
         let given: &[&str] = if painted { &["NOS_PAINTED"] } else { &[] };
         let defs = shader_defs(key.bind_group_data, high_range);
-        for def in defs.iter().chain(layers.defs(painted)).chain(sway.defs()).chain(given).copied() {
+        for def in defs.iter().chain(layers.defs(painted)).chain(sway.defs()).chain(leaves.defs()).chain(given).copied() {
             descriptor.vertex.shader_defs.push(def.into());
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader_defs.push(def.into());
             }
         }
-        leave_out_backs(&mut descriptor.primitive, key.mesh_key);
+        leave_out_backs(&mut descriptor.primitive, key.mesh_key, leaves);
         Ok(())
     }
 }
 
-/// What ambient occlusion looks at ([`ambient_occlusion`], the only one that
-/// wants normals) leaves out the backs of faces, as surfaces themselves are
-/// drawn. Bevy doesn't there by itself: a back would be in the view's depth and
-/// then not drawn, a hole in the picture. Shadow maps keep them: a one-sided
-/// wall casts a shadow from both sides.
-fn leave_out_backs(primitive: &mut PrimitiveState, key: MeshPipelineKey) {
-    if key.contains(MeshPipelineKey::NORMAL_PREPASS) {
-        primitive.cull_mode = Some(Face::Back);
+/// Leaves out the backs of faces, but of [`leaves`] with both sides. Also in what
+/// ambient occlusion looks at ([`ambient_occlusion`], the only one that wants
+/// normals), as surfaces themselves are drawn. Bevy doesn't there by itself: a back
+/// would be in the view's depth and then not drawn, a hole in the picture. Shadow
+/// maps keep them: a one-sided wall casts a shadow from both sides.
+fn leave_out_backs(primitive: &mut PrimitiveState, key: MeshPipelineKey, leaves: leaves::SurfaceLeaves) {
+    if key.contains(MeshPipelineKey::NORMAL_PREPASS) || leaves.both_sides {
+        primitive.cull_mode = leaves.left_out();
     }
 }
 
@@ -714,6 +736,7 @@ fn build_uniform(frame: &FrameLighting, mat: &NosMaterial) -> NosMaterialUniform
         layer_tiling: mat.layers.as_ref().map_or_else(default, |layers| layers.packed()),
         sway: sway[0],
         sway_held: sway[1],
+        crown: [mat.crown.matrix3.x_axis, mat.crown.matrix3.y_axis, mat.crown.matrix3.z_axis, mat.crown.translation].map(|v| Vec3::from(v).extend(0.0)),
     }
 }
 
@@ -1152,17 +1175,19 @@ fn spawn_present_camera(mut commands: Commands, target: Res<NosRenderTarget>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::render::render_resource::Face;
 
     /// Backs of faces are left out of what ambient occlusion looks at, as of the
     /// picture (or they'd be holes in it), and only there: not of shadow maps,
     /// and the picture's own drawing is as Bevy sets it.
     #[test]
     fn backs_are_no_holes_in_the_picture() {
-        let sides = |before: Option<Face>, key: MeshPipelineKey| {
+        let drawn = |before: Option<Face>, key: MeshPipelineKey, both_sides: bool| {
             let mut primitive = PrimitiveState { cull_mode: before, ..default() };
-            leave_out_backs(&mut primitive, key);
+            leave_out_backs(&mut primitive, key, leaves::SurfaceLeaves { both_sides, ..default() });
             primitive.cull_mode
         };
+        let sides = |before, key| drawn(before, key, false);
         let looked_at = MeshPipelineKey::DEPTH_PREPASS | MeshPipelineKey::NORMAL_PREPASS;
         assert_eq!(sides(None, looked_at), Some(Face::Back));
         assert_eq!(sides(None, looked_at | MeshPipelineKey::MAY_DISCARD), Some(Face::Back), "cut-outs too");
@@ -1170,6 +1195,9 @@ mod tests {
         assert_eq!(sides(None, shadow_map), None);
         assert_eq!(sides(None, shadow_map | MeshPipelineKey::UNCLIPPED_DEPTH_ORTHO), None, "the sun's");
         assert_eq!(sides(Some(Face::Back), MeshPipelineKey::empty()), Some(Face::Back));
+        for key in [looked_at, shadow_map, MeshPipelineKey::empty()] {
+            assert_eq!(drawn(Some(Face::Back), key, true), None, "leaves with both sides");
+        }
     }
 
     /// Glass, glows and particles aren't in what ambient occlusion looks at, so

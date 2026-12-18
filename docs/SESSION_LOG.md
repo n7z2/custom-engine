@@ -5,6 +5,64 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-17: Session 121, leaves and grass lit and drawn right (item 30 part 3b)
+
+**Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts"). Properties >
+Leaves for any shape or model, and Copies of ... > Leaves of their own: Lit as (Itself,
+The ground, A round crown: other normals on a copy of the mesh, only for cut-out parts if
+it has any, baked anew), Show both sides (backs drawn in every pass and lit from their
+side, per vertex too), Stay full far away (a copy of the texture whose smaller copies keep
+its coverage, used down to 8 pixels). All off by default. LeavesTest and LeavesTestOff
+from `test_level/tools/make_leaves_test.py`: wet grass, a wood in fog at night, a lamp, a
+cloth seen from behind. Corrections to 3a: leaves linked 50 times or more on a tree move
+with it (held at their own origin only with Sway of their own); a part painted white all
+over moves all the way; bounds of a turned part in an unevenly scaled object; thumbnails
+framed at rest. Tests first failed on the old code for the first three.
+After review: "A round crown" is a Blender object's with all its materials, and copies
+without leaves of their own (leaves linked all over a tree) are in the whole object's
+crown, worked out in the shader so they stay one draw; only cut-out parts follow Lit as,
+not see-through ones; the full far away copy is sharp up close as other textures are
+and made again when its texture is prepared or loaded again (its test failed before).
+LeavesTest has a Linked tree too.
+- Built and tested with the Windows `cargo.exe` (from WSL), on 91f958a with these
+  changes: `cargo.exe build` finished, `cargo.exe test --workspace --lib --bins --tests`
+  all passed (editor 285, engine 345, drawn leaves tests 5, wind 6, the test level's
+  classes 73; 762 in all)
+
+**Measured** (dev build, hidden 1920x1080, no vsync, LeavesTest with both sides and full
+far away swapped 40 times within a run, medians): per vertex 3.20 / 3.24 ms off / on and
+3.19 / 3.24 again; per pixel 3.32 / 3.25 and 3.44 / 3.46. No cost above the noise. A full
+far away picture takes 10 ms for 256 pixels across, 0.16 s for 1024, 0.6 s for 2048, once
+as it loads ("Later" in World building).
+
+**Checked by eye** (hidden runs, `screenshots/s121/`)
+- LeavesTest against LeavesTestOff in both methods from the field, near and far, and a
+  cloth from behind; Properties > Leaves and Copies of Tree. The first picture of
+  LeavesTestOff per pixel was taken before its models were there (four runs at once)
+  and is deleted; `b-LeavesTestOff-per-pixel.png` is the one to look at
+- The Linked tree in both methods (`h-linked-per-vertex.png`, `h-linked-per-pixel.png`): an even
+  crown, not spotted
+- Existing levels against a separate build of 91f958a (its own target folder, the same
+  level files), redone after the review's fixes, which changed the material uniform and
+  both shaders for every surface (`k-*.png`, `m*-*.png`): CutoutTest and MapsTest in both
+  methods are the same to the pixel. The Apartment, without its clouds, rain and
+  volumetric fog, from three spots in both methods: one spot is the same to the pixel in
+  both; at the other two the new build differs from the old exactly as much as the old
+  build differs from itself between runs (up to 10 levels all over, and up to 46 in a
+  few hundred pixels by the window); three old and three new runs of one spot show it
+- The TV stripes of `s120/fog-per-pixel.png`: there with Dither on, gone with it off, in
+  the old build too ("Later" in Rendering 7, not fixed)
+
+**Unverified**
+- The cause of the Apartment's run-to-run differences (in the old build too)
+- Opening the Lit as dropdown, clicking the settings and undo with the mouse; walking
+  through the wood while playing; whether it moves naturally (single pictures only)
+- Lit as on a Static object being baked anew was seen only through the tests
+
+**Next**: item 30 part 4, the woods outside the Apartment's living room window.
+
+---
+
 ## 2026-12-17: Session 120, things sway in the wind (item 30 part 3a)
 
 **Done** ([World building](roadmap/WORLD.md), "Roadmap item 30 in parts": what was

@@ -21,7 +21,7 @@ use nos_engine::{
     level::spawn_object,
     object_light::ObjectLight,
     prelude::*,
-    render::post_process_volume::IgnorePostProcessVolumes,
+    render::{post_process_volume::IgnorePostProcessVolumes, wind::Sways},
     sound::{is_sound_file, SoundFile},
 };
 
@@ -276,11 +276,11 @@ fn set_up(world: &mut World, path: String, parts: &[LevelObjectData]) -> Shoot {
     Shoot { path, root, camera, image, age: 0, framed_at: None }
 }
 
-/// The box around all meshes in `root`, or `None` while something is loading.
+/// The box around all meshes in `root` at rest, or `None` while something is loading.
 fn bounds(
     root: Entity,
     children: &Query<&Children>,
-    meshes: &Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>), With<Mesh3d>>,
+    meshes: &Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>, Option<&Sways>), With<Mesh3d>>,
     scenes: &Query<(), With<SceneRoot>>,
     materials: &Assets<NosMaterial>,
     server: &AssetServer,
@@ -290,12 +290,13 @@ fn bounds(
         if scenes.contains(entity) && children.get(entity).is_err() {
             return None;
         }
-        let Ok((aabb, at, material)) = meshes.get(entity) else { continue };
+        let Ok((aabb, at, material, sways)) = meshes.get(entity) else { continue };
         let texture = materials.get(&material?.0)?.texture.as_ref();
         if texture.is_some_and(|t| server.get_load_state(t).is_some_and(|s| s.is_loading())) {
             return None;
         }
-        let aabb = aabb?;
+        // Without the room it has to sway.
+        let aabb = Sways::at_rest(sways, aabb?);
         for corner in 0..8 {
             let side = |bit: i32| if corner & bit == 0 { -1.0 } else { 1.0 };
             let offset = Vec3::new(side(1), side(2), side(4)) * Vec3::from(aabb.half_extents);
@@ -314,7 +315,7 @@ fn frame_and_shoot(
     mut cameras: Query<&mut Camera>,
     mut transforms: Query<&mut Transform>,
     children: Query<&Children>,
-    meshes: Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>), With<Mesh3d>>,
+    meshes: Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>, Option<&Sways>), With<Mesh3d>>,
     scenes: Query<(), With<SceneRoot>>,
     materials: Res<Assets<NosMaterial>>,
     server: Res<AssetServer>,
@@ -356,4 +357,38 @@ fn frame_and_shoot(
         None => Thumb::Icon(icons::WARNING, theme::STOP),
     };
     thumbs.made.insert(shoot.path, thumb);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use nos_engine::{bake::BakeCountdown, look::LookPlugin, render::wind::WindPlugin, testing::{solid, test_app_with}};
+
+    /// What sways has room for it in its bounds: the picture is of the thing itself.
+    #[test]
+    fn a_thing_that_sways_isnt_framed_smaller() {
+        let mut app = test_app_with(60.0, LookPlugin);
+        app.init_asset::<Shader>().init_asset::<bevy::render::storage::ShaderStorageBuffer>();
+        WindPlugin.build(&mut app);
+        app.init_resource::<BakeCountdown>();
+        let framed = |app: &mut App, sway: Sway| {
+            let mut post = solid(Shape::Cuboid { size: [0.2, 3.0, 0.2] }, Transform::from_xyz(0.0, 1.5, 0.0));
+            post.look.sway = sway;
+            let post = spawn_object(app.world_mut(), &post);
+            let root = app.world_mut().spawn((Transform::default(), Visibility::default())).add_child(post).id();
+            (0..4).for_each(|_| app.update());
+            let grown = app.world().get::<Aabb>(post).unwrap().half_extents.x;
+            let run = move |children: Query<&Children>,
+                            meshes: Query<(Option<&Aabb>, &GlobalTransform, Option<&MeshMaterial3d<NosMaterial>>, Option<&Sways>), With<Mesh3d>>,
+                            scenes: Query<(), With<SceneRoot>>,
+                            materials: Res<Assets<NosMaterial>>,
+                            server: Res<AssetServer>| bounds(root, &children, &meshes, &scenes, &materials, &server);
+            (app.world_mut().run_system_once(run).unwrap().expect("loaded"), grown)
+        };
+        let (still, narrow) = framed(&mut app, default());
+        let (swaying, grown) = framed(&mut app, Sway { distance: 0.5, ..default() });
+        assert!(grown > narrow + 0.3, "it has room to sway: {grown}");
+        assert_eq!(swaying, still);
+    }
 }

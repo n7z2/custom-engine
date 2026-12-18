@@ -165,11 +165,14 @@ lighting methods.
     the default, is at rest
   - Held by height: the bottom stays put, the higher up the more it bends. Measured
     from the object's origin for a shape or a model (all parts of it together, so a
-    trunk and its leaves stay joined), from each copy's own for copies
+    trunk and its leaves stay joined, linked copies of a leaf too), from each copy's
+    own only for copies with Sway of their own (corrected in part 3b: leaves linked 50
+    times or more came off their trunk)
   - Or as painted: the red of the Color Attribute, black held, white free. White
     counts as red, so plain greys work. On ground with texture layers it'd be the same
     paint as the first layer. A part with nothing painted stays still, and Properties
-    says so. Not the paint's alpha, as first thought: Vertex Paint hardly shows it
+    says so; one painted white all over moves all the way (until part 3b it counted as
+    not painted). Not the paint's alpha, as first thought: Vertex Paint hardly shows it
   - Copies have their own setting because scattered grass is in one model with its
     ground, which would sway too
   - Gusts are patches of about 7 m rolling with the wind, worked out from where a thing
@@ -184,25 +187,33 @@ lighting methods.
   - It stands still when the game's time does, with Show > Wind off, and in the
     view modes that draw edges or collision (Bevy draws those at rest). In hidden
     runs (`--screenshot`, `--unattended`) it moves 1/60 s a frame, so pictures repeat
-- [ ] Part 3b, cut-out leaves and grass lit and drawn right in both lighting
-  methods. To know:
-  - Leaves turned from the light are dark: their own normals light them. ScatterTest
-    has the fix in Blender (normals pointing up, so grass is lit as its ground), by
-    hand with a Normal Edit or custom normals. A setting that does it for any model
-    (Unreal's foliage materials: normals from the ground, or from the crown's middle)
-    is what this part needs
-  - Backs of faces aren't drawn, so leaves need their faces twice. Blender writes
-    `doubleSided` for every material unless Backface Culling is on, so reading it
-    would change every model there is, lit per vertex and baked too: it has to be a
-    setting of ours, off by default (also RENDERING.md, section 7)
-  - Cut-out is below half alpha and needs no sorting; far away the smaller copies of a
-    picture lose thin leaves and blades (Blender's and Unreal's "preserve coverage").
-    Check `mipmap.rs`
-  - What's see-through (Blend) is sorted by object only: leaves of one mesh are drawn
-    over each other in the file's order, and it's in no shadow map. So leaves should be
-    cut out; say so in the Blender guide
-  - Swaying surfaces draw depth with `nos_cutout_shadow.wgsl`'s own vertex stage: both
-    sides must be the same there
+- [x] Part 3b, cut-out leaves and grass lit and drawn right in both lighting methods
+  (`render/leaves.rs`; Properties > Leaves, saved in the object's `Look`; Properties >
+  Copies of ... > Leaves of their own, saved in its `copies`). Decided:
+  - Three settings, all off by default, so nothing there was changes: Lit as (Itself,
+    The ground, A round crown; Unreal: a foliage material's normals), Show both sides
+    (Unreal: Two Sided), Stay full far away (Unreal: a texture's Scale Mips for Alpha
+    Coverage). Not read from Blender: it writes `doubleSided` on nearly everything
+  - Lit as gives the mesh other normals, as custom normals in Blender would: up from
+    the object (for copies, their up), or out from the middle of a crown, as of an
+    ellipsoid as wide and high as its box. A crown is a Blender object's, all its
+    materials together; copies with leaves of their own are each their own; copies
+    without are parts of the whole object's crown, as leaves linked all over a tree
+    (Alt D) are, worked out in the shader so they stay one mesh drawn together
+    (`InCrown`, `NOS_CROWN`). Only cut-out parts (Alpha Clip) follow it if what it's
+    set on has any, so a trunk, the ground and see-through parts keep theirs. It
+    works with baking and both methods alike; a Static object is baked anew
+  - Both sides: backs drawn in every pass (picture, depth, shadows, swaying or not),
+    lit as a face turned the other way. With other normals both sides are lit alike,
+    and shadows are looked up off the face on the light's side. Per vertex the backs
+    get their own light from lamps and the sky; baked light is the front's
+  - Full far away: a copy of the texture whose smaller copies are as much there as it
+    (alpha-weighted colours, a little grain so a grey doesn't turn all there or all
+    gone), used down to 8 pixels across. Only for cut-out materials with the setting,
+    so no texture slot more (15 of 16) and no level that has it off changes
+  - The LeavesTest level (`test_level/tools/make_leaves_test.py`, and LeavesTestOff
+    without the settings): wet grass, a wood with fog and a gap for the moon, a lamp,
+    a cloth seen from its back
 - [ ] Part 4, the Apartment's yard or woods. To know: ground cut into squares of about
   half a metre takes baked light and painted edges well;
   `test_level/tools/make_layers_test.py` is an example of such ground
@@ -214,6 +225,20 @@ lighting methods.
     stay. Per pixel, a few branches at the gap's edges may cast swaying shadows inside
   - To look at only for now: no way out, nothing to walk on. Walking in it is later,
     if the user asks
+
+Later (left out of part 3b):
+- [ ] Light through leaves (Unreal's Two Sided Foliage subsurface colour): the back
+      of a leaf lit by what's behind it
+- [ ] Baked light for the backs of faces per vertex (now the front's on both sides:
+      a cloth lit from behind shows the light on its other side)
+- [ ] Full far away pictures made in the background: now made as the texture loads,
+      2048 pixels across take 0.6 s (dev build), 256 take 10 ms
+- [ ] Leaves set from game code (Unreal's material parameters on a dynamic
+      instance), as for sway
+- [ ] Copies drawn apart (Draw together off) without leaves of their own are each
+      their own crown, not the object's
+- [ ] Lit as for a crown set from a shape other than a box's middle (Unreal: a pivot
+      painter's), and per material of a mesh
 
 Later (left out of part 3a):
 - [ ] How far one object sways, from game code (Unreal's material parameters on a
