@@ -1,5 +1,13 @@
 #include "Stalker.h"
 
+#include <cmath>
+
+namespace {
+/// Heights above its feet that count when the player looks: feet, middle, head.
+constexpr float body_heights[] = {0.2f, 0.9f, 1.6f};
+constexpr float degrees = 3.14159265f / 180.0f;
+}  // namespace
+
 void Stalker::on_begin() {
     movement.set_max_walk_speed(speed);
 }
@@ -20,10 +28,16 @@ void Stalker::on_tick(float) {
     }
 
     float distance = transform.distance_to(player);
-    // Seen: drawn lately (in the player's view, or a watched security camera),
-    // and nothing solid between it and the player.
-    bool seen = rendering.was_drawn(0.2f) && sight.has_line_to(player);
-    if (asleep || distance > notice_distance || seen) {
+    // Caught: asked first, so walking into it while looking at it counts too.
+    if (!asleep && distance < catch_distance) {
+        if (auto at = transform.get_of(player)) {
+            at->translation = *player_start;
+            transform.set_of(player, *at);
+        }
+        nav.stop();
+        return;
+    }
+    if (asleep || distance > notice_distance || seen_by(player)) {
         nav.stop(); // on_move_done(Stopped) clears `chasing`
         return;
     }
@@ -31,15 +45,54 @@ void Stalker::on_tick(float) {
     if (!chasing) {
         chasing = nav.move_to_object(player, 0.5f) == nos::MoveResult::Done;
     }
-    if (distance < 1.0f) {
-        if (auto at = transform.get_of(player)) {
-            at->translation = *player_start;
-            transform.set_of(player, *at);
-        }
-    }
 }
 
 void Stalker::on_move_done(nos::MoveEnd) {
     // Arrived, blocked or stopped: the next on_tick decides again.
     chasing = false;
+}
+
+bool Stalker::seen_by(nos::Entity player) {
+    // Drawn lately by some camera: not hidden, and not out of every view.
+    if (!rendering.was_drawn(0.2f)) {
+        return false;
+    }
+    // Any camera's picture counts for that, a security camera's too, which is
+    // drawn whenever a screen shows it. So the player's own view is asked here.
+    nos::Vec3 feet = transform.location();
+    bool in_front = false;
+    for (float height : body_heights) {
+        in_front = in_front || in_view(feet + nos::Vec3{0.0f, height, 0.0f});
+    }
+    if (in_front && sight.has_line_to(player)) {
+        return true;
+    }
+    return on_watched_screen(player);
+}
+
+bool Stalker::in_view(nos::Vec3 at) const {
+    nos::Transform view = camera.view_point();
+    nos::Vec3 to = at - view.translation;
+    float length = to.length();
+    if (length < 0.001f) {
+        return true;
+    }
+    return to.dot(view.forward()) / length >= std::cos(view_angle * degrees);
+}
+
+bool Stalker::on_watched_screen(nos::Entity player) {
+    if (!watched_on || !watched_by) {
+        return false;
+    }
+    auto screen = transform.location_of(watched_on);
+    auto lens = transform.location_of(watched_by);
+    if (!screen || !lens || !rendering.was_drawn_of(watched_on, 0.2f) || !in_view(*screen)) {
+        return false;
+    }
+    // Nothing between the player's view and the screen (the player's own body left out).
+    nos::Transform view = camera.view_point();
+    if (physics.cast_ray(view.translation, *screen, {player, watched_on})) {
+        return false;
+    }
+    return sight.has_line_from(*lens, self);
 }

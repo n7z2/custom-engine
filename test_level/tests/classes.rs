@@ -817,6 +817,90 @@ fn stalker_freezes_when_turned_to_and_goes_on_after() {
     assert!(z < frozen - 0.5, "comes on again: {frozen} -> {z}");
 }
 
+fn stalker_at(z: f32, fields: &[(&str, &str)]) -> LevelObjectData {
+    LevelObjectData::new("Stalker", Transform::from_xyz(0.0, 0.0, z), ObjectKind::Mannequin)
+        .with_actor(actor("Stalker", fields))
+}
+
+fn turn(app: &mut App, yaw: f32) {
+    let mut players = app.world_mut().query_filtered::<&mut Pawn, With<PlayerController>>();
+    players.single_mut(app.world_mut()).unwrap().yaw = yaw;
+}
+
+/// Like `app`, with a second camera that sees what's at `looks_at` all the
+/// time, as the Apartment's Storage Camera does: its picture is drawn whenever
+/// a screen shows it, watched or not.
+fn app_with_camera(objects: &[LevelObjectData], camera_at: Vec3, looks_at: Vec3) -> App {
+    let mut app = game_app(GamePlugin);
+    app.world_mut().spawn(player_camera());
+    let lens = PerspectiveProjection { fov: 70f32.to_radians(), near: 0.1, far: 80.0, ..default() };
+    app.world_mut().spawn((
+        Name::new("Security Camera"),
+        Camera3d::default(),
+        Projection::from(lens),
+        Transform::from_translation(camera_at).looking_at(looks_at, Vec3::Y),
+    ));
+    for object in objects {
+        spawn_object(app.world_mut(), object);
+    }
+    run(&mut app, 0.3);
+    app
+}
+
+#[test]
+fn stalker_isnt_frozen_by_a_camera_nobody_watches() {
+    // Behind the player, in another camera's picture the whole time.
+    let objects = [floor(), player(Vec3::ZERO), stalker_at(8.0, &[])];
+    let mut app = app_with_camera(&objects, Vec3::new(0.0, 2.0, 14.0), Vec3::new(0.0, 1.0, 8.0));
+    run(&mut app, 1.0);
+    let z = position(&mut app, "Stalker").z;
+    assert!(z > 3.0 && z < 6.0, "comes on as if the camera weren't there: {z}");
+}
+
+#[test]
+fn stalker_is_seen_on_the_screen_the_player_looks_at() {
+    let mut monitor = solid(Shape::Cuboid { size: [1.0, 0.6, 0.1] }, Transform::from_xyz(0.0, 1.5, -3.0));
+    monitor.name = "Monitor".into();
+    let lens = LevelObjectData::new("Lens", Transform::from_xyz(0.0, 2.0, 14.0), ObjectKind::Empty);
+    let stalker = stalker_at(8.0, &[("watched_on", "\"Monitor\""), ("watched_by", "\"Lens\"")]);
+    let objects = [floor(), monitor, lens, player(Vec3::ZERO), stalker];
+    let mut app = app_with_camera(&objects, Vec3::new(0.0, 2.0, 14.0), Vec3::new(0.0, 1.0, 8.0));
+    // Behind the player, but on the screen in front of them.
+    run(&mut app, 0.6);
+    let z = position(&mut app, "Stalker").z;
+    assert!((z - 8.0).abs() < 0.2, "stands still while watched on the screen: {z}");
+    // Looking aside, at neither the screen nor the Stalker: it comes on.
+    turn(&mut app, std::f32::consts::FRAC_PI_2);
+    run(&mut app, 1.0);
+    let z = position(&mut app, "Stalker").z;
+    assert!(z < 6.5, "comes on once the screen is out of view: {z}");
+}
+
+#[test]
+fn stalker_catches_a_player_who_walks_into_it_looking() {
+    let mut app = app(&[floor(), player(Vec3::ZERO), stalker_at(-3.0, &[])]);
+    // Walks straight at it, looking at it all the way: it stands still, and
+    // touching it still sends the player back to the start.
+    key(&mut app, KeyCode::KeyW, ButtonState::Pressed);
+    let (mut closest, mut sent_back) = (0.0f32, false);
+    for _ in 0..80 {
+        run(&mut app, 0.05);
+        let z = position(&mut app, "Player").z;
+        closest = closest.min(z);
+        if closest < -1.5 && z > -0.5 {
+            sent_back = true;
+            break;
+        }
+    }
+    key(&mut app, KeyCode::KeyW, ButtonState::Released);
+    assert!(sent_back, "never sent back; came as close as z = {closest}");
+    // At once, where it touched (0.8 m, at z = -2.2): not after sliding round
+    // its side, out of view, as it did when looked-at meant it never caught.
+    assert!(closest > -2.3, "caught only after sliding past it, at z = {closest}");
+    let z = position(&mut app, "Stalker").z;
+    assert!((z + 3.0).abs() < 0.2, "it didn't move while looked at: {z}");
+}
+
 extern "C" {
     /// The test-only C++ class in tests/cpp/Nesting.cpp.
     fn nesting_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;

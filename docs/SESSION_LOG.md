@@ -5,6 +5,25 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-18: The Stalker is seen only by the player, and catches on touch (asked by the user)
+
+**Done** (the Apartment's own C++, `test_level/src/Stalker.cpp`; no engine change)
+- It stood still wherever the Storage Camera saw it, whichever way the player looked:
+  any camera's picture counted as being seen, and the security camera's is drawn
+  whenever the CCTV Monitor shows it. Now it's seen only within View angle (50°) of
+  the middle of the player's view, with nothing between; on the monitor only while
+  the player looks at it (Properties: Watched on, Watched by)
+- Looked at, it never caught the player: the catch came after the "seen" check, so
+  touching it only counted after sliding round its side. Now it's checked first
+  (Catch distance, 1 m)
+- Three tests, each failing on the old code; `cargo.exe build` and the test level's
+  76 class tests passed, in a copy of 167762f with these changes
+
+**Unverified**: playing it (only tests, no hidden run). It still walks straight at
+the player, stopped by walls, until item 41's navigation.
+
+---
+
 ## 2026-12-18: Session 125, building the game's C++ from the editor (item 31 part 3)
 
 **Done** ([C++](roadmap/CPP.md), "Roadmap item 31 in parts", part 3: what was decided
