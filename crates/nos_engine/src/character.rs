@@ -18,6 +18,10 @@ use avian3d::prelude::{
 };
 use bevy::prelude::*;
 
+mod place;
+
+pub use place::{place_to_stand, NoPlace};
+
 use crate::{
     actor::{PlaySet, StopSet},
     physics::{CharacterHitsFromPhysics, ColliderOwner, CollisionReady, PropBody, SolidHit, FALL_LIMIT},
@@ -105,7 +109,11 @@ impl Character {
     /// Collision shape. Thinner by [`SKIN`], so the visible body touches
     /// surfaces exactly.
     fn capsule(&self) -> Collider {
-        Collider::capsule(self.radius - SKIN, (self.height - 2.0 * self.radius).max(0.01))
+        Collider::capsule(self.capsule_radius(), (self.height - 2.0 * self.radius).max(0.01))
+    }
+
+    fn capsule_radius(&self) -> f32 {
+        self.radius - SKIN
     }
 
     /// Metres per footstep: longer when faster.
@@ -360,6 +368,12 @@ fn use_up_input(mut pawns: Query<&mut Pawn>) {
 /// inside it.
 const SKIN: f32 = 0.015;
 
+/// Where a character put at `feet`, partly inside something (usually the floor),
+/// stands: the nearest spot above that's `free`, 2 m up at most.
+fn lifted(feet: Vec3, free: impl FnMut(&Vec3) -> bool) -> Option<Vec3> {
+    (0..=40).map(|i| feet + Vec3::Y * 0.05 * i as f32).find(free)
+}
+
 /// Longest time, in seconds, the player moves in one go.
 const MAX_STEP: f32 = 0.05;
 
@@ -432,22 +446,11 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
         })
     }
 
-    /// If the player was placed partly inside something (usually the floor),
-    /// the nearest free spot above.
+    /// If the player was placed partly inside something, the nearest free spot
+    /// above ([`lifted`]).
     fn unstick(&self, feet: Vec3) -> Vec3 {
-        (0..=40)
-            .map(|i| feet + Vec3::Y * 0.05 * i as f32)
-            .find(|feet| {
-                self.query
-                    .shape_intersections(
-                        &self.shape,
-                        *feet + self.center,
-                        Quat::IDENTITY,
-                        &self.filter,
-                    )
-                    .is_empty()
-            })
-            .unwrap_or(feet)
+        let free = |feet: &Vec3| self.query.shape_intersections(&self.shape, *feet + self.center, Quat::IDENTITY, &self.filter).is_empty();
+        lifted(feet, free).unwrap_or(feet)
     }
 
     /// Moves up to `motion`, stopping at the first hit.

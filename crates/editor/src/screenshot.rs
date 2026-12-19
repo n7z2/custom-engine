@@ -26,7 +26,8 @@
 //!   `--drag`'s, from frame 60, or another with `X,Y@frame`), to see what
 //!   hovering shows (a tooltip: take the picture 90 frames later).
 //! * `--right-click X,Y@frame` clicks there with the right button, to see the
-//!   menu it opens.
+//!   menu it opens, and `--click X,Y@frame` with the left, to choose from it
+//!   (`--drag` by 0,0 holds the button too long to count as a click on a menu).
 //!
 //! The flags below act at frame 60 and are named after the editor's own names
 //! (rule 15). Menus and dropdowns they open stay open until a click.
@@ -307,6 +308,7 @@ struct AutoScreenshot {
     preferences_press: Option<String>,
     hover: Option<(Vec2, u32)>,
     right_click: Option<(Vec2, u32)>,
+    click: Option<(Vec2, u32)>,
     /// `--press`: keys, and the frame they're pressed at.
     presses: Vec<(crate::shortcuts::Chord, u32)>,
     /// `--drag`: from, by, and the frame it starts at.
@@ -364,6 +366,7 @@ impl AutoScreenshot {
             preferences_press: value_after("--preferences-press"),
             hover: value_after("--hover").and_then(|v| point_at_frame(&v)),
             right_click: value_after("--right-click").and_then(|v| point_at_frame(&v)),
+            click: value_after("--click").and_then(|v| point_at_frame(&v)),
             presses: value_after("--press").map_or_else(Vec::new, |v| presses(&v)),
             drag: value_after("--drag").and_then(|v| drag(&v)),
             asset_tray: args.iter().any(|a| a == "--asset-tray"),
@@ -455,8 +458,8 @@ fn row_and_axis(name: &str) -> (&str, Option<usize>) {
 /// How many frames a `--drag` moves for, as a hand would in about a second.
 const DRAG_FRAMES: u32 = 60;
 
-/// `--press`, `--right-click` and `--drag`: keys and the mouse as if a hand were on them, the
-/// window's own input (so the editor reads them as it reads a person's). For
+/// `--press`, `--right-click`, `--click` and `--drag`: keys and the mouse as if a
+/// hand were on them, the window's own input (so the editor reads them as it reads a person's). For
 /// timing what they do in a hidden run (`--frame-times`).
 fn simulated_input(
     auto: Res<AutoScreenshot>,
@@ -489,7 +492,9 @@ fn simulated_input(
         }
         info!("Simulated {} of {}", if state == ButtonState::Pressed { "press" } else { "release" }, chord.text());
     }
-    if let Some((position, at)) = auto.right_click {
+    let clicks = [(auto.right_click, MouseButton::Right), (auto.click, MouseButton::Left)];
+    for (click, button) in clicks {
+        let Some((position, at)) = click else { continue };
         let state = match frame.wrapping_sub(at) {
             // There first, so what's under it is known.
             0 => {
@@ -501,7 +506,7 @@ fn simulated_input(
             _ => None,
         };
         if let Some(state) = state {
-            buttons.write(MouseButtonInput { button: MouseButton::Right, state, window });
+            buttons.write(MouseButtonInput { button, state, window });
         }
     }
     if let Some((start, by, at)) = &auto.drag {

@@ -715,6 +715,7 @@ pub fn controls(keymap: &Keymap) -> String {
         "Viewport: hold the right mouse button to fly, the wheel while flying = speed, Shift = fast".to_owned(),
         "Wheel: forward and back (top, front… views: zoom)   Right drag in top, front… views: pan".to_owned(),
         "Click: select (Alt+click: exact mesh)   Ctrl or Shift+click: several   Drag over the view: everything in the box".to_owned(),
+        "Right-click: a menu, to start playing from that spot (also the menu key or Shift+F10)".to_owned(),
         "Alt+drag a tool: copy   Esc: give up a menu, a rename, a key box   While playing, click the view: the mouse back to the game".to_owned(),
     ];
     for group in Group::ALL {

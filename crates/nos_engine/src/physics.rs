@@ -20,6 +20,7 @@ use avian3d::prelude::{
 };
 use bevy::{
     asset::UntypedAssetId,
+    ecs::system::SystemParam,
     platform::collections::HashMap,
     prelude::*,
     render::mesh::{skinning::SkinnedMesh, VertexAttributeValues},
@@ -656,6 +657,54 @@ fn check_loaded(
     }
 }
 
+/// Which meshes things bump into in play: those of the level's objects, but not the
+/// body of a character (it has a capsule), what's moved by bones, what's only an
+/// effect, what has No Collision, and grass. What physics moves has a body of its
+/// own shape instead of its meshes'.
+#[derive(SystemParam)]
+pub(crate) struct SolidMeshes<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    objects: Query<'w, 's, (), (With<LevelObject>, Without<Character>, Without<NoCollision>)>,
+    left_out: Query<'w, 's, (), Or<(With<SkinnedMesh>, With<Effect>)>>,
+    copies: Query<'w, 's, &'static ModelCopy>,
+}
+
+impl SolidMeshes<'_, '_> {
+    pub(crate) fn is_solid(&self, mesh: Entity) -> bool {
+        self.objects.contains(self.parents.root_ancestor(mesh))
+            && !self.left_out.contains(mesh)
+            // Grass is walked through.
+            && self.copies.get(mesh).map_or(true, |copy| copy.solid)
+    }
+}
+
+/// Whether a mesh has a shape in play (`build_colliders`): it has a triangle list.
+pub(crate) fn has_shape(mesh: &Mesh) -> bool {
+    mesh.indices().is_some() && matches!(mesh.attribute(Mesh::ATTRIBUTE_POSITION), Some(VertexAttributeValues::Float32x3(_)))
+}
+
+/// Adds the corners, three by three, of the triangles of that shape that are in or
+/// near the box, where they are in the world: for tools to ask about while editing,
+/// when there are no colliders. Not those with no area: nothing can be told about
+/// what's nearest to one.
+pub(crate) fn triangles_near(mesh: &Mesh, at: &GlobalTransform, (middle, half): (Vec3, Vec3), found: &mut Vec<Vec3>) {
+    let (Some(indices), Some(VertexAttributeValues::Float32x3(corners))) = (mesh.indices(), mesh.attribute(Mesh::ATTRIBUTE_POSITION)) else {
+        return;
+    };
+    let at = at.compute_transform(); // as the colliders are put (but for a negative scale)
+    let corners: Vec<Vec3> = corners.iter().map(|corner| at.transform_point(Vec3::from(*corner))).collect();
+    let mut indices = indices.iter();
+    while let (Some(a), Some(b), Some(c)) = (indices.next(), indices.next(), indices.next()) {
+        let (Some(&a), Some(&b), Some(&c)) = (corners.get(a), corners.get(b), corners.get(c)) else { continue };
+        // (False too where a number isn't one.)
+        let (low, high) = (a.min(b).min(c), a.max(b).max(c));
+        let has_area = (b - a).cross(c - a).length_squared() > 1e-18;
+        if has_area && low.cmple(middle + half).all() && high.cmpge(middle - half).all() && (a + b + c).is_finite() {
+            found.extend([a, b, c]);
+        }
+    }
+}
+
 #[allow(clippy::type_complexity)]
 fn build_colliders(
     mut commands: Commands,
@@ -666,10 +715,8 @@ fn build_colliders(
         (Without<ColliderBuilt>, Without<SkinnedMesh>, Without<Effect>),
     >,
     parents: Query<&ChildOf>,
-    level_objects: Query<(), With<LevelObject>>,
-    players: Query<(), With<Character>>,
+    solid: SolidMeshes,
     props: Query<Option<&PropState>, With<PhysicsProp>>,
-    no_collision: Query<(), With<NoCollision>>,
 ) {
     // Copies of a mesh have one shape together.
     let mut of_copies: HashMap<AssetId<Mesh>, Option<Collider>> = HashMap::default();
@@ -679,13 +726,7 @@ fn build_colliders(
         if prop == Ok(None) {
             continue; // `build_props` hasn't decided yet
         }
-        if !level_objects.contains(root)
-            || players.contains(root)
-            || matches!(prop, Ok(Some(PropState::Simulated(_))))
-            || no_collision.contains(root)
-            // Grass is walked through.
-            || copy.is_some_and(|copy| !copy.solid)
-        {
+        if matches!(prop, Ok(Some(PropState::Simulated(_)))) || !solid.is_solid(source) {
             commands.entity(source).insert(ColliderBuilt);
             continue;
         }

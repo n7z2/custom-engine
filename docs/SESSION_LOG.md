@@ -5,6 +5,69 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 142, Start Here in the editor (item 34 part 6a)
+
+Part 6 is split in two: 6a is done; 6b, In Its Own Program (the dropdown beside Play), isn't.
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with where the player stands
+for each kind of spot)
+- The viewport has a right-click menu while editing, with one line: Start Here. It plays with the
+  player standing where was clicked, looking the way the camera does. A right-click that flew the
+  camera opens nothing; the menu key and Shift+F10 open it under the mouse, Enter chooses
+  (`crates/editor/src/start_here.rs`)
+- Only where they begin: classes find them there from the first `on_begin`, zones at their own
+  place aren't set off, the level and its undo steps stay as they were, and Stop has them where
+  the level does. The next Play starts as ever
+- On a wall or ceiling: on the floor below. Too close to a wall: moved out of it. Where they
+  can't stand (the sky, no floor, too narrow, no player) the line is greyed out and says why
+- After two reviews: in a gap under 0.42 m they were put in the wall or in the next room. Now every
+  move is swept first, and the place is checked against the triangles near it, also that it isn't
+  inside something hollow. The search is the engine's (`nos_engine::character::place_to_stand`) and
+  shares with play what's solid, the capsule and the lift, so a doorway they can walk through
+  (0.77 m and up) is fine too. Found by the new tests: too close to walls at an angle, and a click
+  right where two of a floor's triangles meet fell through. Mountains over 1 km away, the level in
+  their box, crashed the editor at a right-click (parry's `closest_points`): no longer asked.
+  Skinned meshes and characters are looked through, as they have no such shape in play; a
+  right-click that only looked around opens nothing either, by the mouse's way at any sensitivity
+- For tools: `nos_engine::actor::start_play_at` and `nos_engine::character::place_to_stand`; no new
+  game function (C API 50)
+
+**Tests**: twelve new (five in the editor, six in the engine, one with the Apartment's Stalker, which
+sends the player back to where this play started). Two of them click some thousand spots between
+walls 0.1 to 1.3 m apart, in corners and beside pillars, each place checked by arithmetic of their
+own, and play from some of them, where the physics must leave the player. Gaps of 0.78, 0.8 and
+0.83 m are accepted, 0.76 refused; one has mountains 1.5 km away, one has Keep Changes keep the
+spot. A right-click on 301,088 triangles took 10.2 ms as a 60 m ground and 57.8 ms as a thing 2 m
+wide. Full run on the final code: 994 passed, 1 failed, 1 ignored. The failure is
+`a_static_shape_s_size_dragged_bakes_its_light_without_a_freeze` in `editor_speed.rs`, one frame of
+461.07 ms (earlier runs: 430.52 ms, and 464.64 ms in the other test there), with the computer in
+standby since 06:29
+
+**Checked by eye** (`target/s128/i34p6`, the Apartment, hidden runs)
+- The menu on the living room floor, and playing from there, looking level the way the camera
+  did; after Esc the editor as before, 107 objects, "0 to save". On a wall: clear of it. The menu
+  and both of these were taken again on the final code, the rest before the search moved to the engine
+- Greyed out with "Nothing to stand on there" for the sky and for the ground outside, which has
+  No Collision (the player would fall through it)
+- Top: the same menu; over the flat it's the roof they'd stand on, the topmost thing
+- Shift+F10, then Enter: plays from under the mouse. Its line isn't lit in a hidden run, as
+  egui shows the keys' focus only in the window that has Windows' own
+- New for such pictures: `--click X,Y@frame`, the left button
+
+**Unverified**
+- By hand: the right-click beside flying with a real mouse (tested with made-up events), the menu
+  key and Shift+F10 on the real keyboard
+- `editor_speed.rs` with the computer awake: the failing frame is like those of earlier sessions
+  in standby (the log of a hidden run has one of 420 to 500 ms about every second, all in drawing,
+  also before anything is clicked), but that this change costs nothing there isn't shown until it's rerun awake
+- Another character standing at the spot isn't looked for: the player can start inside them
+- Where Unreal 5.8 puts the player for a wall or ceiling, and how they're turned from a Top view:
+  from memory
+
+**Next**: item 34 part 6b, In Its Own Program
+
+---
+
 ## 2026-12-19: Session 141, moving what's playing (item 34 part 5b, so part 5)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with what moving does to what)

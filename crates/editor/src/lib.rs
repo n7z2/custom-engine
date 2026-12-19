@@ -50,6 +50,7 @@ mod screenshot;
 mod selection;
 mod shortcuts;
 mod sound_ui;
+mod start_here;
 mod status_bar;
 mod theme;
 mod thumbs;
@@ -192,7 +193,7 @@ pub fn run<M>(game: impl Plugins<M>) {
                 .run_if(detach::view_is_the_editors),
         )
         .add_systems(Update, (gizmo::drop_to_floor, content::place_assets).run_if(in_state(EngineMode::Editing)))
-        .add_plugins((camera::play_in_editor_keys, play_pause::build, detach::build, details::build, keep::build, live_move::build))
+        .add_plugins((camera::play_in_editor_keys, play_pause::build, detach::build, details::build, keep::build, live_move::build, start_here::build))
         .add_systems(OnEnter(EngineMode::Playing), (camera::save_editor_camera, viewport::game_projection, ui::close_save_as))
         .add_systems(OnExit(EngineMode::Playing), (camera::restore_editor_camera, viewport::after_play))
         .run();

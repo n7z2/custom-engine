@@ -35,6 +35,7 @@ use crate::{
     menu::MenuCommand,
     play_pause,
     shortcuts::{Command, Keymap},
+    start_here,
     theme::{self, icons},
     ui::{EditorHidden, EditorState},
     viewport::{ShownView, ViewType, ViewportSettings},
@@ -80,6 +81,7 @@ pub fn play(world: &mut World, simulate: bool) {
     if world.get_resource::<State<EngineMode>>().is_some_and(|s| *s.get() == EngineMode::Playing) {
         return;
     }
+    start_here::forget_place(world);
     if simulate {
         world.insert_resource(StartDetached);
     } else {

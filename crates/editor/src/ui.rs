@@ -25,6 +25,7 @@ use crate::{
     menu::{self, Menu, MenuContext, MenuParts},
     outliner::Outliner,
     selection::Selection,
+    start_here,
     status_bar::{self, StatusBar},
     theme::{self, icons},
     thumbs::Thumbnails,
@@ -78,6 +79,8 @@ pub struct EditorState {
     pub drop_to_floor: bool,
     /// Viewport click (render-target pixels) waiting to be ray-cast.
     pub pending_pick: Option<Vec2>,
+    /// The viewport's right-click menu, while it's open.
+    pub viewport_menu: Option<crate::start_here::ViewportMenu>,
     /// Box dragged in the viewport (render-target pixels).
     pub pending_box: Option<Rect>,
     /// About to open something else or exit.
@@ -688,11 +691,14 @@ pub fn ui_viewport(
     // Where the mouse went down to drag a box.
     mut box_start: Local<Option<egui::Pos2>>,
     mut picture_cursor: ResMut<nos_engine::widget::PictureCursor>,
-    (pause, detached, before, preferences): (
+    (pause, detached, before, preferences, keys, mut right_pressed_at): (
         Option<Res<GamePause>>,
         Option<Res<ViewDetached>>,
         Option<Res<BeforeDetach>>,
         Option<Res<crate::preferences::Preferences>>,
+        Res<ButtonInput<KeyCode>>,
+        // How the camera was as the right button went down over the picture.
+        Local<Option<Option<Transform>>>,
     ),
 ) {
     let editing = *mode.get() == EngineMode::Editing;
@@ -746,7 +752,7 @@ pub fn ui_viewport(
                 signs.extend(crate::play_pause::pause_sign(ui, image_rect, &signs, pause));
             }
             if detached {
-                let keymap = preferences.map(|p| p.shortcuts.clone()).unwrap_or_default();
+                let keymap = preferences.as_ref().map(|p| p.shortcuts.clone()).unwrap_or_default();
                 crate::detach::detached_sign(ui, image_rect, &signs, &keymap, is_simulating(before));
             }
             // Hover / click are read from raw pointer state rather than the
@@ -775,6 +781,9 @@ pub fn ui_viewport(
             picture_cursor.set_if_neq(nos_engine::widget::PictureCursor::At(on_picture.filter(|_| !editing && !detached)));
 
             // Detached from the player, what's playing can be picked.
+            if !editing {
+                state.viewport_menu = None;
+            }
             if !editing && !detached {
                 *box_start = None;
                 tool.end_drag(); // (What was held is let go of as the view goes back.)
@@ -826,6 +835,22 @@ pub fn ui_viewport(
                     }
                 }
                 return;
+            }
+
+            // The right-click menu.
+            if editing {
+                if let Some(place) = start_here::show_menu(ui.ctx(), &mut state.viewport_menu) {
+                    commands.queue(move |world: &mut World| start_here::play_from(world, place));
+                }
+                let over = pointer.filter(|p| over_viewport && image_rect.contains(*p));
+                let camera = cameras.single().ok().filter(|_| !viewport.view.is_ortho()).map(|(_, at)| at.compute_transform());
+                let per_pixel = preferences.as_ref().map(|p| p.camera.clone()).unwrap_or_default().look_per_pixel();
+                let clicked = start_here::right_clicked(ui, over.is_some(), camera, per_pixel, &mut right_pressed_at);
+                let with_key = start_here::menu_key(&keys) && !ui.ctx().wants_keyboard_input();
+                if let Some(at) = over.filter(|_| clicked || with_key) {
+                    let pixel = on_target(at);
+                    commands.queue(move |world: &mut World| start_here::open_menu(world, at, pixel, with_key));
+                }
             }
 
             // Transform gizmo for the selection, also on what's playing.

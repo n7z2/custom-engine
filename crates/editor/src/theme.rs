@@ -600,7 +600,7 @@ pub fn menu_line(
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     if ui.is_rect_visible(rect) {
-        let lit = enabled && response.hovered();
+        let lit = enabled && (response.hovered() || response.has_focus());
         let (text, keys) = match (enabled, lit) {
             (false, _) => (TEXT_DIM.gamma_multiply(0.55), TEXT_DIM.gamma_multiply(0.55)),
             (true, true) => (Color32::WHITE, TEXT),
@@ -676,6 +676,17 @@ pub fn menu_style(style: &mut egui::Style) {
     style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+}
+
+/// A menu that isn't opened by a click on a widget, drawn as egui draws its own,
+/// with its corner at `at`.
+pub fn menu_at<R>(ctx: &egui::Context, id: egui::Id, at: egui::Pos2, add: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+    egui::Area::new(id).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+        menu_style(ui.style_mut());
+        egui::Frame::menu(ui.style())
+            .show(ui, |ui| ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), add).inner)
+            .inner
+    })
 }
 
 #[cfg(test)]

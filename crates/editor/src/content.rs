@@ -727,20 +727,7 @@ fn forced_menu(ui: &egui::Ui, content: &mut Content, response: &egui::Response, 
         return None;
     }
     let ctx = ui.ctx().clone();
-    // Drawn as egui draws a right-click menu.
-    let shown = egui::Area::new(egui::Id::new("forced_asset_menu"))
-        .kind(egui::UiKind::Menu)
-        .order(egui::Order::Foreground)
-        .fixed_pos(response.rect.center())
-        .show(&ctx, |ui| {
-            theme::menu_style(ui.style_mut());
-            egui::Frame::menu(ui.style())
-                .show(ui, |ui| {
-                    let layout = egui::Layout::top_down_justified(egui::Align::LEFT);
-                    ui.with_layout(layout, |ui| menu(ui, content, path, kind)).inner
-                })
-                .inner
-        });
+    let shown = theme::menu_at(&ctx, egui::Id::new("forced_asset_menu"), response.rect.center(), |ui| menu(ui, content, path, kind));
     if shown.inner.is_some() || ctx.input(|i| i.pointer.any_pressed()) && !shown.response.hovered() {
         content.menu_open = None;
     }

@@ -902,6 +902,33 @@ fn stalker_catches_a_player_who_walks_into_it_looking() {
     assert!((z + 3.0).abs() < 0.2, "it didn't move while looked at: {z}");
 }
 
+/// The editor's Start Here: the Stalker sends who it catches back to where this play
+/// started, not to where the level has the player.
+#[test]
+fn stalker_sends_the_player_back_to_where_this_play_started() {
+    use nos_engine::actor::start_play_at;
+    let mut app = app(&[floor(), player(Vec3::ZERO), stalker_at(-3.0, &[])]);
+    stop(&mut app);
+    let put = |world: &mut World| {
+        let player = world.query_filtered::<Entity, With<PlayerController>>().single(world).unwrap();
+        assert!(start_play_at(world, player, Transform::from_xyz(6.0, 0.0, 6.0)));
+    };
+    app.add_systems(OnTransition { exited: EngineMode::Editing, entered: EngineMode::Playing }, put);
+    app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+    run(&mut app, 0.3);
+    assert!(position(&mut app, "Player").distance(Vec3::new(6.0, 0.0, 6.0)) < 0.05);
+
+    // Right beside it.
+    let beside = position(&mut app, "Stalker") + Vec3::X * 0.5;
+    let player = app.world_mut().query_filtered::<Entity, With<PlayerController>>().single(app.world()).unwrap();
+    nos_engine::teleport::teleport(app.world_mut(), player, Transform::from_translation(beside), false);
+    run(&mut app, 0.1);
+    let back = position(&mut app, "Player");
+    assert!(back.distance(Vec3::new(6.0, 0.0, 6.0)) < 0.2, "{back}");
+    stop(&mut app);
+    assert_eq!(position(&mut app, "Player"), Vec3::ZERO);
+}
+
 extern "C" {
     /// The test-only C++ class in tests/cpp/Nesting.cpp.
     fn nesting_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;

@@ -1217,7 +1217,8 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 - [x] Pause and step one frame (item 34 part 2)
 - [x] Eject (F8) to fly around freely while playing and
       select things, F8 again to go back to the player (item 34 part 3: Detach)
-- [ ] Play From Here (right-click in the viewport): the player starts where you clicked
+- [x] Play From Here (right-click in the viewport): the player starts where you clicked
+      (item 34 part 6a: Start Here)
 - [x] Keep a change made while playing (Unreal's "Keep Simulation Changes", K;
       item 34 part 5a: Keep Changes)
 - [x] Move what's playing with the gizmo and in Properties (item 34 part 5b)
@@ -1357,9 +1358,44 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
   - Refused: a model's file, and (new) the name, as in Scene; Delete, Duplicate and
     Undo as before
 - [ ] **Part 6: Start Here, and In Its Own Program** (our names for Unreal's Play
-      From Here and Standalone Game, rule 15). The player starts where you
-      right-clicked; Play's options: In Viewport, or In Its Own Program, which runs
-      `nos_game --project <folder>` on the level as it is, unsaved changes too
+      From Here and Standalone Game, rule 15), in two:
+  - [x] **6a: Start Here.** A right-click in the viewport while editing (not one that
+        flew the camera), or the menu key or Shift+F10 with the mouse over it, opens a
+        menu with it: Play, with the player standing on what was clicked, looking the
+        way the camera does (`crates/editor/src/start_here.rs`;
+        `nos_engine::character::place_to_stand` finds where, `nos_engine::actor::start_play_at`
+        has them there). Only for that play: the level isn't
+        changed, nothing to undo, Stop has them where the level does. Classes find them
+        there from the first `on_begin`, and they're in no frame at their own place.
+        Greyed out with the reason where they can't stand
+  - [ ] **6b: In Its Own Program.** Play's options, a small dropdown beside Play and in
+        Edit > Play: In Viewport, or In Its Own Program, which runs
+        `nos_game --project <folder>` on the level as it is, unsaved changes too, from a
+        temporary copy; the choice kept per person (`.editor/`), and Alt+P plays that
+        way. Finding the program, also for who only uses `run.cmd` (which builds
+        `nos_game` only for `run game`); no file of the game's C++ locked; Start Here
+        in it too, if small
+
+  Where Start Here has the player stand (Unreal's from memory, not checked in 5.8: the
+  clicked spot, moved out of the surface by the player's size):
+  - On a floor, or a slope they can walk: there. On a wall, a ceiling or a steeper slope:
+    on the floor below that spot, out of the wall (Unreal drops them from up there)
+  - Beside a wall or a thing, closer than they're wide: moved out of it, never through
+    another thing, and the place they end at is free by play's own rules (the same
+    meshes, capsule and lift). In a gap they only just fit, as a doorway of 0.8 m: there
+  - Under something too low to stand under: lifted on top of it (2 m at most), as where
+    play starts
+  - Refused, with the reason: the sky, no floor below, no player in the level, a gap too
+    narrow (also a click on a wall with something closer in front of it than they're
+    wide), in something too high to be lifted on
+  - Hidden in the editor: looked through, as in picking. It's there in play, so they're
+    moved out of it or lifted on top like of anything. Locked: like anything else. What
+    has no shape in play is looked through: grass, No Collision, characters' bodies and
+    what's moved by bones
+  - Top, Front and the other views without depth: works the same, but the player looks
+    the way the level has them turned (those views have no way to look). From Top it's
+    the topmost thing, so over a closed house its roof: hide that (H) to start inside
+  - Looking up or down isn't taken over: a play starts looking level
 - [ ] **Part 7: In a New Window.** The game's picture, mouse and keys in a window
       of its own, played by the same editor
 - [ ] **Part 8: a menu's sounds in a pause** (split off part 2). A sound group's
@@ -1581,6 +1617,10 @@ by freezing the editor.
       Rotation drop them while Scale keeps its X)
 
 ## Later
+- [ ] Found in a review (2026-12-19), an older bug in play, seen in the code but not tried:
+      an object with a negative scale (mirrored) collides as if it weren't mirrored, as
+      avian's `scale_shape` takes the scale without its sign. Shows on lopsided models.
+      Start Here goes by the mirrored shape, as it's seen
 Extras left out by rule 15 (Unreal-like, core first), one line each, built when
 a game needs them:
 - [ ] Preferences > Shortcuts: import and export, named sets of keys, a
@@ -1589,6 +1629,9 @@ a game needs them:
 - [ ] Details' settings dropdown, its other entries: Show All Advanced, Show
       Hidden Properties while Playing, Collapse All Categories, Expand All
       Categories (left out of roadmap item 19 part 9a)
+- [ ] The viewport's right-click menu: selecting what's under the mouse, and the
+      object's lines (Duplicate, Delete, Hide, Drop to Floor; they're in the Object
+      menu and Scene's) (left out of roadmap item 34 part 6a)
 - [ ] Detach: a warning in Preferences > Shortcuts where a Play key is also one
       of the editor's that work while detached (left out of roadmap item 34 part 3)
 - [ ] Keep Changes of one setting by itself, from its right-click menu, and on a

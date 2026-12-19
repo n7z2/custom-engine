@@ -560,6 +560,37 @@ pub fn object_as_placed(world: &World, object: Entity) -> Option<LevelObjectData
     Some(data)
 }
 
+/// `object` is at `at` as play starts, not where the level has it: its class and
+/// every other find it there from their first `on_begin`, and Stop puts it back. For
+/// tools (the editor's Start Here), between editing and the first frame of play
+/// (`OnTransition`). What physics moves starts there standing still, without its
+/// start speed from Properties. False if it isn't an object of the level, or `at`
+/// isn't a place.
+/// Unreal: what `FRequestPlaySessionParams::StartLocation` does.
+pub fn start_play_at(world: &mut World, object: Entity, at: Transform) -> bool {
+    let Some(data) = world.get_entity(object).ok().and_then(object_data) else { return false };
+    if !crate::teleport::teleport(world, object, at, false) {
+        return false;
+    }
+    let mut entity = world.entity_mut(object);
+    if !entity.contains::<BeforePlay>() {
+        entity.insert(BeforePlay(data)); // before `remember_level` would take the new place
+    }
+    // Some of the engine reads this one, worked out only at the end of a frame.
+    let mut places = vec![(object, GlobalTransform::from(looking::world_transform(world, object)))];
+    while let Some((of, place)) = places.pop() {
+        for part in world.get::<Children>(of).map(|parts| parts.to_vec()).unwrap_or_default() {
+            if let Some(from_it) = world.get::<Transform>(part) {
+                places.push((part, place.mul_transform(*from_it)));
+            }
+        }
+        if let Some(mut global) = world.get_mut::<GlobalTransform>(of) {
+            *global = place;
+        }
+    }
+    true
+}
+
 /// Moves a part of an object (a mesh of its model), not the object itself, which
 /// has its own data to go back to: while playing, until play stops. For tools
 /// (Properties on a model's part).
@@ -1164,6 +1195,72 @@ mod tests {
         assert_eq!(now.transform.translation, [5.0, 1.5, 0.0], "in the world, though it's attached");
         assert_eq!(object_as_placed(world, tray_id), Some(tray));
         assert_eq!(object_as_placed(world, part), None, "no object");
+    }
+
+    /// Says where the player is as it begins, and when they come into its volume.
+    #[derive(Component, Default, Serialize, Deserialize, ClassFields)]
+    struct Watcher;
+
+    impl Actor for Watcher {
+        fn on_begin(&mut self, ctx: &mut ActorContext) {
+            let player = ctx.world().player_pawn().unwrap();
+            let (at, pawn) = (ctx.transform().location_of(player).unwrap(), ctx.ecs.get::<crate::character::Pawn>(player).unwrap());
+            let global = ctx.ecs.get::<GlobalTransform>(player).unwrap().translation();
+            let text = format!("player at {} {}, turned {}", at.x, global.x, pawn.yaw);
+            log(ctx, text);
+        }
+        fn on_overlap_begin(&mut self, ctx: &mut ActorContext, _other: Entity) {
+            log(ctx, "came in");
+        }
+    }
+
+    #[test]
+    fn an_object_put_elsewhere_as_play_starts_was_never_at_its_own_place() {
+        #[derive(Resource)]
+        struct Elsewhere(Entity, Transform);
+        let mut app = app();
+        app.add_actor::<Watcher>();
+        let put = |world: &mut World| {
+            if let Some(Elsewhere(object, at)) = world.remove_resource() {
+                assert!(start_play_at(world, object, at));
+            }
+        };
+        app.add_systems(OnTransition { exited: EngineMode::Editing, entered: EngineMode::Playing }, put);
+        stop(&mut app);
+        spawn_object(app.world_mut(), &crate::testing::floor());
+        // A volume right where the level has the player.
+        let mut watcher = LevelObjectData::new("Watcher", Transform::IDENTITY, ObjectKind::Empty).with_actor(ActorData::new("Watcher"));
+        let triggered_by = crate::volume::TriggerFilter::ONLY_CHARACTERS.to_owned();
+        watcher.volume = Some(crate::volume::CollisionVolume { triggered_by, ..default() });
+        spawn_object(app.world_mut(), &watcher);
+        let turned = Transform::from_rotation(Quat::from_rotation_y(0.7));
+        let player = spawn_object(app.world_mut(), &LevelObjectData::new("Player", turned, ObjectKind::Player));
+        app.update();
+        let level = collect_level(app.world_mut(), "").objects;
+
+        let play = |app: &mut App| {
+            app.world_mut().resource_mut::<Log>().0.clear();
+            app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+            for _ in 0..40 {
+                app.update();
+            }
+            app.world().resource::<Log>().0.clone()
+        };
+        let there = Transform::from_xyz(12.0, 0.0, 3.0).with_rotation(Quat::from_rotation_y(0.5));
+        app.insert_resource(Elsewhere(player, there));
+        assert_eq!(play(&mut app), ["player at 12 12, turned 0.5"]);
+        let now = app.world().get::<Transform>(player).unwrap();
+        assert!(now.translation.distance(there.translation) < 0.05, "{}", now.translation);
+        assert_eq!(before_play(app.world(), player).unwrap().transform, (&turned).into(), "as the level has it");
+        stop(&mut app);
+        assert_eq!(collect_level(app.world_mut(), "").objects, level);
+
+        // Played the usual way, they're in it.
+        let log = play(&mut app);
+        assert!(log.len() == 2 && log[0].starts_with("player at 0 0") && log[1] == "came in", "{log:?}");
+        // Not a place, or not an object.
+        assert!(!start_play_at(app.world_mut(), player, Transform::from_translation(Vec3::NAN)));
+        assert!(!start_play_at(app.world_mut(), Entity::PLACEHOLDER, there));
     }
 
     #[test]
