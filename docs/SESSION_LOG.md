@@ -116,7 +116,8 @@ this one turn about, median frame; `target/s128/i34p1/times*`)
 - Per vertex, 4 runs each: 7.04 before, 7.07 now; Update 0.82 and 0.84
 - A frame of 390 to 500 ms in nearly every run of both builds, as session 135 found
 
-**Checked by eye** (`target/s128/i34p1/`)
+**Checked by eye** (`target/s128/i34p1/`, deleted by mistake on 2026-12-19 while clearing
+space, with the timing files above; their numbers are the ones written here)
 - `open.png`: Tab while playing in the editor, the menu over the game
 - `held-sheet.png`: two pictures 200 frames apart with the menu open: 2 pixels differ (the
   blinking REC dot on the security monitor, a widget); without the menu 104,140 (`moving-a`, `-b`)
