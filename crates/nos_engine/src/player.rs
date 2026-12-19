@@ -213,12 +213,29 @@ pub struct HeldKeys {
     buttons: HashSet<MouseButton>,
 }
 
+impl HeldKeys {
+    /// Whether `key` was let go of by code and is still held since: a press of
+    /// it now is only the keyboard's repeat.
+    pub fn has(&self, key: KeyCode) -> bool {
+        self.keys.contains(&key)
+    }
+}
+
 /// Every key and mouse button held now counts as up until it's let go of and
 /// pressed again (not even the keyboard's repeat brings it back). Done when the
 /// input mode changes and when typing in a text box ends. Unreal:
 /// `APlayerController::FlushPressedKeys`.
 pub fn release_held_keys(world: &mut World) {
     release_keys(world, false);
+}
+
+/// `key` alone counts as up until it's let go of and pressed again: a key that
+/// was for a tool around the game (the editor's Pause), not for the game.
+pub fn release_held_key(world: &mut World, key: KeyCode) {
+    if let Some(mut input) = world.get_resource_mut::<ButtonInput<KeyCode>>() {
+        input.reset(key);
+    }
+    world.get_resource_or_init::<HeldKeys>().keys.insert(key);
 }
 
 /// Lets go of the keys and buttons held; with `held_before`, only those held

@@ -6,16 +6,18 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, PrimaryWindow},
 };
-use bevy_egui::EguiContexts;
+use bevy_egui::{egui, EguiContext, EguiContexts, EguiInput, EguiPreUpdateSet};
 use bevy::input::InputSystem;
 use nos_engine::{
-    player::{is_mouse_captured, release_held_keys, set_mouse_captured, LookDelta, PlayerKeysSet},
+    pause::is_held,
+    player::{is_mouse_captured, release_held_key, release_held_keys, set_mouse_captured, HeldKeys, LookDelta, PlayerKeysSet},
     prelude::*,
     widget::{text_box_has_keys, WidgetSet},
 };
 
 use crate::{
     menu::{self, MenuCommand, MenuContext},
+    play_pause::held,
     preferences::Preferences,
     shortcuts::{Command, Fly},
     ui::EditorState,
@@ -160,14 +162,29 @@ pub fn editor_shortcuts(
 ///   the editor's panels, the game's input mode left as it is; a click in the
 ///   viewport takes it back (Unreal: Shift+F1, "show mouse cursor", during Play
 ///   In Editor).
+/// - The Pause key pauses the game and lets it go on, Step's key (none unless
+///   the person gives it one) lets a frame by ([`MenuCommand::Pause`],
+///   [`MenuCommand::Step`]). As with Esc, a text box of the game that has the
+///   keyboard keeps the key while the game runs; not while it's held.
 /// - While the mouse is free, a click on the editor's panels is the editor's,
 ///   not the game's (Slate gives it to the panel, never to the game's viewport).
+/// - Tab is the game's, and doesn't move the focus into the editor's panels
+///   ([`keep_tab_from_panels`]).
 pub fn play_in_editor_keys(app: &mut App) {
+    app.add_systems(OnEnter(EngineMode::Playing), leave_the_panels).add_systems(
+        PreUpdate,
+        keep_tab_from_panels
+            .run_if(in_state(EngineMode::Playing))
+            .after(EguiPreUpdateSet::ProcessInput)
+            .before(EguiPreUpdateSet::BeginPass),
+    );
     app.add_systems(
         PreUpdate,
         editor_keys_in_play
             .run_if(in_state(EngineMode::Playing))
-            .run_if(not(text_box_has_keys))
+            // A text box of the game has them, but not while the game is held:
+            // it waits too.
+            .run_if(not(text_box_has_keys).or(held))
             // After the text box focus is right for this frame, before the game
             // reads its keys (its input actions).
             .after(InputSystem)
@@ -176,19 +193,52 @@ pub fn play_in_editor_keys(app: &mut App) {
     );
 }
 
+/// Play starts with the keyboard the game's, whatever field or button of the
+/// editor had it (Unreal's PIE gives its viewport the focus): Space would press
+/// that button.
+fn leave_the_panels(mut contexts: Query<&mut EguiContext>) {
+    for mut context in &mut contexts {
+        context.get_mut().memory_mut(|m| m.stop_text_input());
+    }
+}
+
+/// Tab pressed while playing is the game's, not a step to the panels' first
+/// field, which would have every key from then on (F12 took no picture, Esc
+/// didn't stop). In a field of the editor clicked while playing it goes to the
+/// next one, as ever.
+fn keep_tab_from_panels(mut contexts: Query<(&mut EguiContext, &mut EguiInput)>) {
+    for (mut context, mut input) in &mut contexts {
+        if context.get_mut().memory(|m| m.focused().is_none()) {
+            input.events.retain(|e| !matches!(e, egui::Event::Key { key: egui::Key::Tab, .. }));
+        }
+    }
+}
+
 fn editor_keys_in_play(world: &mut World, mut freed_by_editor: Local<bool>) {
     let Some(state) = world.get_resource::<EditorState>() else { return };
     let (typing, menu_open, over_viewport) = (state.typing, state.menu_open, state.viewport_hovered);
     let keymap = world.get_resource::<Preferences>().map(|p| p.shortcuts.clone()).unwrap_or_default();
     let Some(keys) = world.get_resource::<ButtonInput<KeyCode>>() else { return };
     let free_mouse = keymap.chords(Command::FreeMouse).into_iter().find(|c| c.pressed(keys));
-    let now = MenuContext { playing: true, menu_open, keymap, ..default() };
-    if !typing && menu::shortcut_command(keys, &now) == Some(MenuCommand::Stop) {
-        // Let go of for the game, so it's never seen; Play stops before the
-        // game's next frame.
-        release_held_keys(world);
-        menu::run(world, MenuCommand::Stop);
-        return;
+    let now = MenuContext { playing: true, held: is_held(world), menu_open, keymap, ..default() };
+    match menu::shortcut_command(keys, &now).filter(|_| !typing) {
+        Some(MenuCommand::Stop) => {
+            // Let go of for the game, so it's never seen; Play stops before the
+            // game's next frame.
+            release_held_keys(world);
+            menu::run(world, MenuCommand::Stop);
+            return;
+        }
+        Some(command @ (MenuCommand::Pause | MenuCommand::Step)) => {
+            let chord = now.keymap.chords(Command::Menu(command)).into_iter().find(|c| c.pressed(keys));
+            let repeats = |key| world.get_resource::<HeldKeys>().is_some_and(|held| held.has(key));
+            // Once a press, not at its repeat; the game never sees the key.
+            if let Some(chord) = chord.filter(|c| !repeats(c.key)) {
+                release_held_key(world, chord.key);
+                menu::run(world, command);
+            }
+        }
+        _ => {}
     }
     if let Some(chord) = free_mouse.filter(|_| is_mouse_captured(world)) {
         if let Some(mut keys) = world.get_resource_mut::<ButtonInput<KeyCode>>() {
@@ -207,7 +257,7 @@ fn editor_keys_in_play(world: &mut World, mut freed_by_editor: Local<bool>) {
         for button in pressed {
             buttons.reset(button);
         }
-    } else if *freed_by_editor && buttons.just_pressed(MouseButton::Left) {
+    } else if *freed_by_editor && !now.held && buttons.just_pressed(MouseButton::Left) {
         set_mouse_captured(world, true);
         *freed_by_editor = false;
     }
@@ -379,5 +429,195 @@ mod tests {
         app.update();
         assert_eq!(*app.world().resource::<State<EngineMode>>().get(), EngineMode::Editing);
         assert!(!app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Escape), "not Unselect All either");
+    }
+    /// The Pause key holds the game, the mouse the editor's meanwhile, and lets
+    /// it go on, the mouse the game's again; the game sees nothing of the key, nor
+    /// of its repeat. Step's key, given one, lets a frame by.
+    #[test]
+    fn the_pause_key_holds_the_game_and_frees_the_mouse() {
+        use bevy::window::{CursorGrabMode, PrimaryWindow};
+        use nos_engine::{input_actions::InputActions, pause::is_held, player::{set_input_mode, InputMode, PlayerInput}};
+        let mut app = test_app_with(60.0, (WidgetPlugin, play_in_editor_keys, crate::play_pause::build));
+        app.init_resource::<EditorState>();
+        let mut preferences = Preferences::default();
+        preferences.shortcuts.set(Command::Menu(MenuCommand::Step), vec![crate::shortcuts::Chord::key(KeyCode::F10)]);
+        app.insert_resource(preferences);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        let mut actions = app.world_mut().resource_mut::<InputActions>();
+        actions.bind_key("Game", "Break", KeyCode::Pause, Vec3::X);
+        actions.add_context("Game", 0, true);
+        app.update();
+        app.update();
+        // Whether the mouse is taken, and its cursor shows.
+        let cursor = |app: &App| {
+            let options = &app.world().get::<Window>(window).unwrap().cursor_options;
+            (options.grab_mode != CursorGrabMode::None, options.visible)
+        };
+        let send = |app: &mut App, key_code, state, repeat| {
+            app.world_mut().send_event(KeyboardInput { key_code, logical_key: Key::Dead(None), state, text: None, repeat, window });
+            app.update();
+        };
+        let tap = |app: &mut App, key_code| {
+            send(app, key_code, ButtonState::Pressed, false);
+            send(app, key_code, ButtonState::Pressed, true);
+            send(app, key_code, ButtonState::Released, false);
+        };
+        let seconds = |app: &App| app.world().resource::<Time>().elapsed_secs();
+        let broke = |app: &App| app.world().resource::<InputActions>().state_when_paused("Break").down;
+        assert_eq!(cursor(&app), (true, false), "the game's");
+
+        tap(&mut app, KeyCode::Pause);
+        assert!(is_held(app.world()), "its repeat doesn't let it go on");
+        assert_eq!(cursor(&app), (false, true), "the editor's");
+        let at = seconds(&app);
+        tap(&mut app, KeyCode::F10);
+        app.update();
+        assert!((seconds(&app) - at - 1.0 / 60.0).abs() < 1e-4, "one frame");
+        // A click in the viewport doesn't take the mouse from it.
+        app.world_mut().resource_mut::<EditorState>().viewport_hovered = true;
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        assert_eq!(cursor(&app), (false, true));
+
+        tap(&mut app, KeyCode::Pause);
+        assert!(!is_held(app.world()) && !broke(&app));
+        assert_eq!(cursor(&app), (true, false), "the game's again");
+
+        // A menu of the game with its cursor hidden: shown while held, then hidden.
+        set_input_mode(app.world_mut(), InputMode::Widgets);
+        app.update();
+        app.update();
+        assert_eq!(cursor(&app), (false, false));
+        tap(&mut app, KeyCode::Pause);
+        assert_eq!(cursor(&app), (false, true));
+        tap(&mut app, KeyCode::Pause);
+        assert_eq!(cursor(&app), (false, false));
+        app.world_mut().resource_mut::<PlayerInput>().show_mouse_cursor = true;
+        app.update();
+
+        // Held, Esc still stops Play, and playing again nothing is held.
+        tap(&mut app, KeyCode::Pause);
+        send(&mut app, KeyCode::Escape, ButtonState::Pressed, false);
+        app.update();
+        assert_eq!(*app.world().resource::<State<EngineMode>>().get(), EngineMode::Editing);
+        assert!(!is_held(app.world()));
+    }
+
+    /// The game's mouse in the frames let by while it's held: its own to the
+    /// game, the editor's after each, and given back on Resume as the game last
+    /// left it.
+    #[test]
+    fn a_held_game_takes_and_frees_its_mouse_in_a_step() {
+        use nos_engine::{
+            actor::PlaySet,
+            pause::step_frame,
+            player::{is_mouse_captured, set_input_mode, set_mouse_captured, InputMode},
+        };
+        /// What the game does with the mouse in its next frame, and whether the
+        /// mouse was its own in each so far.
+        #[derive(Resource, Default)]
+        struct Game(Option<bool>, Vec<bool>);
+        fn play(world: &mut World) {
+            let captured = is_mouse_captured(world);
+            let mut game = world.resource_mut::<Game>();
+            game.1.push(captured);
+            if let Some(take) = game.0.take() {
+                set_mouse_captured(world, take);
+            }
+        }
+        let mut app = test_app_with(60.0, (WidgetPlugin, play_in_editor_keys, crate::play_pause::build));
+        app.init_resource::<EditorState>().init_resource::<Preferences>().init_resource::<Game>();
+        app.add_systems(Update, play.in_set(PlaySet::Actors));
+        app.world_mut().spawn((Window::default(), bevy::window::PrimaryWindow));
+        app.update();
+        app.update();
+        // The Pause key; gives what the game saw of its mouse meanwhile.
+        let pause = |app: &mut App| {
+            app.world_mut().resource_mut::<Game>().1.clear();
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                app.world_mut().send_event(KeyboardInput {
+                    key_code: KeyCode::Pause,
+                    logical_key: Key::Pause,
+                    state,
+                    text: None,
+                    repeat: false,
+                    window: Entity::PLACEHOLDER,
+                });
+                app.update();
+            }
+            std::mem::take(&mut app.world_mut().resource_mut::<Game>().1)
+        };
+        let step = |app: &mut App, asks: Option<bool>| {
+            app.world_mut().resource_mut::<Game>().0 = asks;
+            step_frame(app.world_mut());
+            app.update();
+            assert!(!is_mouse_captured(app.world()), "the editor's after it");
+            app.update();
+            let saw = std::mem::take(&mut app.world_mut().resource_mut::<Game>().1);
+            assert_eq!(saw.len(), 1, "one frame");
+            saw[0]
+        };
+        assert!(is_mouse_captured(app.world()));
+        assert_eq!(pause(&mut app), [true], "also in the frame Pause is pressed in");
+        assert!(!is_mouse_captured(app.world()));
+        assert!(step(&mut app, None) && step(&mut app, None));
+        // Freed in a step: so it stays, also on Resume.
+        assert!(step(&mut app, Some(false)) && !step(&mut app, None));
+        pause(&mut app);
+        assert!(!is_mouse_captured(app.world()));
+        // Taken in one: the game's on Resume.
+        pause(&mut app);
+        assert!(!step(&mut app, Some(true)) && step(&mut app, None));
+        pause(&mut app);
+        assert!(is_mouse_captured(app.world()));
+        // Freed in the very frame Pause is pressed in.
+        app.world_mut().resource_mut::<Game>().0 = Some(false);
+        pause(&mut app);
+        pause(&mut app);
+        assert!(!is_mouse_captured(app.world()));
+        // A menu opened in a step frees it, one closed takes it.
+        set_mouse_captured(app.world_mut(), true);
+        pause(&mut app);
+        set_input_mode(app.world_mut(), InputMode::Widgets);
+        assert!(!step(&mut app, None));
+        set_input_mode(app.world_mut(), InputMode::Game);
+        app.update();
+        assert!(!is_mouse_captured(app.world()), "the editor's while held");
+        pause(&mut app);
+        assert!(is_mouse_captured(app.world()));
+    }
+
+    /// Tab while playing doesn't move the focus into the editor's panels, which
+    /// would then have every key; in a field that has it, it goes on as ever.
+    #[test]
+    fn tab_while_playing_stays_the_games() {
+        let mut app = test_app_with(60.0, (WidgetPlugin, play_in_editor_keys));
+        app.init_resource::<EditorState>();
+        let tab = egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: default() };
+        let input = EguiInput(egui::RawInput { events: vec![tab], ..default() });
+        let panels = app.world_mut().spawn((EguiContext::default(), input)).id();
+        let mut field = String::new();
+        // What the panels are given, drawn as the editor draws them.
+        let mut draw = |app: &mut App| {
+            let input = app.world().get::<EguiInput>(panels).unwrap().0.clone();
+            let ctx = app.world_mut().get_mut::<EguiContext>(panels).unwrap().get_mut().clone();
+            let given = input.events.len();
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| ui.add(egui::TextEdit::singleline(&mut field).id(egui::Id::new("field"))));
+            });
+            (given, ctx.wants_keyboard_input())
+        };
+        app.update();
+        assert_eq!(draw(&mut app), (0, false), "the keys are still the game's");
+        // Clicked into a field: it's the panels', to the next field.
+        let ctx = app.world_mut().get_mut::<EguiContext>(panels).unwrap().get_mut().clone();
+        ctx.memory_mut(|m| m.request_focus(egui::Id::new("field")));
+        let tab = egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: default() };
+        app.world_mut().get_mut::<EguiInput>(panels).unwrap().events = vec![tab];
+        app.update();
+        assert_eq!(app.world().get::<EguiInput>(panels).unwrap().events.len(), 1);
+        // Play starting takes the keys from whatever had them.
+        app.world_mut().run_system_cached(leave_the_panels).unwrap();
+        assert!(!ctx.wants_keyboard_input());
     }
 }

@@ -5,6 +5,44 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 137, Pause and Step in the editor (item 34 part 2)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", now 8)
+- Pause / Resume (the Pause key) and Step (no key until given one) while playing, on
+  the top bar, in Edit > Play and Preferences > Shortcuts (`crates/editor/src/play_pause.rs`)
+- By `nos_engine::pause`'s `set_held` and `step_frame`, beside the game's own pause:
+  nothing of the game runs, and `world.is_paused` doesn't tell it. No new C function (49)
+- The mouse is the editor's while held, the game's again on Resume as it last left it:
+  in a step the game sees it as its own, and can take or free it
+- A sign in the viewport: Paused in the editor, by the game, or both
+- In the game's own pause, the animations of widgets in the world (panels, placed cameras'
+  pictures) now stand still with it, as Unreal's widget components do
+- Said on `set_paused`, Rust and C++: a key pressed during a pause and still held as it
+  ends goes down for the game then; `input.release_held_keys` prevents it
+- F12 (and Esc) after Tab while playing: Tab moved the focus to the editor's first field,
+  which then had every key. It stays the game's now, and Play starts with no field focused
+- A widget button whose click was let go of while held comes up again, without a click
+- Split off as part 8: a sound group's Plays while paused
+
+**Tests**: the full check passes but for the two in `test_level/tests/editor_speed.rs`,
+one frame each of 451 and 482 ms, as known while the computer is in standby (its state
+now wasn't looked up). New ones: the hold, a step, Stop, a C++ class held, the Pause key
+and the mouse, the sign, Tab, widgets in both pauses, a video, a key held through a pause
+
+**Checked by eye** (`target/s128/i34p2`)
+- Held: two pictures 6 s apart are the same to the pixel; a step changes a little, Resume more
+- The buttons, their tooltips, Edit > Play, Preferences > Shortcuts, the sign in all three forms
+- F12 after Tab writes a picture; with the options menu open the security monitor stands still
+- A window 850 points wide: the sign goes under the FPS number, the top bar's groups don't meet
+
+**Unverified**
+- By hand: the real Pause key and mouse (freed, given back, the cursor's look)
+- Unreal's widget components in a pause, and that its frame step has no key: from memory
+
+**Next**: item 34 part 3, Detach (F8) and the cursor hidden only over the viewport
+
+---
+
 ## 2026-12-19: Session 136, the game's pause (item 34 part 1)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts": 7 parts, what each does)

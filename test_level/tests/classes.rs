@@ -1550,6 +1550,39 @@ fn cpp_classes_pause_the_game_and_tick_while_it_is() {
     assert_eq!(tags(&app, other), ["Ticks"]);
 }
 
+/// Held by the editor (its Pause) not even a class that ticks while the game is
+/// paused does, and none is told; a step is one tick.
+#[test]
+fn cpp_classes_stand_still_while_the_editor_holds_the_game() {
+    use nos_engine::pause::{set_held, step_frame};
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(pause_probe_test_classes);
+    let data = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("PauseProbe", &[]));
+    let probe = spawn_object(app.world_mut(), &data);
+    let tags = |app: &App| app.world().get::<nos_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
+    for _ in 0..5 {
+        app.update();
+    }
+    set_held(app.world_mut(), true);
+    run(&mut app, 1.0);
+    assert_eq!(tags(&app), ["StartsUnpaused"], "its 10th tick didn't come");
+    // It comes a frame at a time, and pauses the game itself.
+    let mut steps = 0;
+    while tags(&app).len() == 1 && steps < 20 {
+        step_frame(app.world_mut());
+        app.update();
+        app.update();
+        steps += 1;
+    }
+    assert!((4..=6).contains(&steps), "one tick a step: {steps}");
+    assert_eq!(tags(&app), ["StartsUnpaused", "Paused"]);
+    run(&mut app, 1.0);
+    assert_eq!(tags(&app).len(), 2, "its 30 ticks in the pause wait too");
+    set_held(app.world_mut(), false);
+    run(&mut app, 1.0);
+    assert!(tags(&app).contains(&"GoesOn".to_string()));
+}
+
 #[test]
 fn cpp_input_actions_follow_their_keys() {
     let mut app = test_app_with(60.0, GamePlugin);

@@ -13,7 +13,12 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use super::{build::show_widgets, input::show_controls, ShownWidget, WidgetElement, WidgetPart, WidgetRoot};
+use super::{
+    build::show_widgets,
+    element::{CameraRoot, ElementOf, PanelRoot},
+    input::show_controls,
+    ShownWidget, WidgetElement, WidgetPart, WidgetRoot,
+};
 use crate::pause::FrameClock;
 
 pub(super) fn build(app: &mut App) {
@@ -164,14 +169,20 @@ impl ElementAnimations {
 
 /// Moves code elements' blinks, fades and moves on; one that ended leaves its
 /// element as it ends, without building it again. Also while the game is paused,
-/// for a menu's (Unreal: a widget's animations go on then).
+/// for a menu's (Unreal: a widget's animations go on then), but for those in the
+/// world, on a panel or a placed camera's picture: they stand still with it
+/// (Unreal: a widget component draws its widget as it ticks, which it doesn't then).
 fn play_elements(
     mut commands: Commands,
     clock: FrameClock,
     mut elements: Query<(Entity, &mut WidgetElement, &mut ElementAnimations)>,
+    holders: Query<&ElementOf>,
+    in_world: Query<(), Or<(With<PanelRoot>, With<CameraRoot>)>>,
 ) {
-    let step = clock.seconds();
+    let (on_screen, with_game) = (clock.seconds(), clock.game_seconds());
     for (entity, mut element, mut playing) in &mut elements {
+        let root = holders.iter_ancestors(entity).last().unwrap_or(entity);
+        let step = if in_world.contains(root) { with_game } else { on_screen };
         let element = &mut element.bypass_change_detection().0;
         playing.0.retain_mut(|(animation, at)| {
             *at += step;

@@ -54,7 +54,7 @@ pub use group::LogLevel;
 
 use crate::{
     nav::MoveEnd,
-    pause::{self, not_paused},
+    pause::{self, not_held, not_paused},
     level::{apply_object, object_data, set_marker, LevelObject, LevelObjectData},
     render::{
         lighting::CastsNoShadow,
@@ -91,7 +91,9 @@ impl Plugin for ActorPlugin {
                     PlaySet::Camera,
                 )
                     .chain()
-                    .run_if(in_state(EngineMode::Playing)),
+                    .run_if(in_state(EngineMode::Playing))
+                    // Nothing of the game runs while the editor holds it.
+                    .run_if(not_held),
             )
             // What moves by itself stands still while the game is paused.
             .configure_sets(Update, (PlaySet::Movement, PlaySet::Hits, PlaySet::Overlaps).run_if(not_paused))

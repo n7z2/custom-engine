@@ -1697,4 +1697,60 @@ mod tests {
         // None of it drew them again.
         assert_eq!((node(&mut app, frame), node(&mut app, words)), (Some(frame_node), Some(words_node)));
     }
+    /// The game's own pause: a menu's animations go on, those of widgets in the
+    /// world stand still with it. Held by the editor, all of them wait, and no
+    /// control answers.
+    #[test]
+    fn widgets_in_the_world_stand_still_in_a_pause_and_all_do_while_held() {
+        use crate::{
+            pause::{set_held, set_paused},
+            widget::{PlacedWidget, WidgetFocus},
+        };
+        let mut app = test_app_with(60.0, WidgetPlugin);
+        screen(&mut app);
+        let panel = LevelObjectData::new("Sign", Transform::IDENTITY, ObjectKind::Panel(PlacedWidget::default()));
+        let panel = spawn_object(app.world_mut(), &panel);
+        let camera = LevelObjectData::new("Camera", Transform::IDENTITY, ObjectKind::Camera(default()));
+        let camera = spawn_object(app.world_mut(), &camera);
+        let world = app.world_mut();
+        let roots = [create_on_screen(world, 0), create_on_panel(world, panel).unwrap(), create_on_camera(world, camera).unwrap()];
+        let words = roots.map(|root| {
+            let frame = add(world, root, WidgetType::Box, "Frame").unwrap();
+            add(world, frame, WidgetType::Text, "Words").unwrap()
+        });
+        let fade = |app: &mut App| words.map(|w| play(app.world_mut(), w, Change::Fade { from: 1.0, to: 0.0 }, 0.5, Ease::Linear));
+        let fading = |app: &App| words.map(|w| is_animating(app.world(), w));
+        fade(&mut app);
+        set_paused(app.world_mut(), true);
+        run(&mut app, 1.0);
+        assert_eq!(fading(&app), [false, true, true], "only the screen's went on");
+        set_paused(app.world_mut(), false);
+        run(&mut app, 1.0);
+        assert_eq!(fading(&app), [false; 3]);
+
+        let name = add(app.world_mut(), roots[0], WidgetType::TextBox, "Name").unwrap();
+        run(&mut app, 0.1);
+        app.world_mut().resource_mut::<WidgetFocus>().0 = node(&mut app, name);
+        fade(&mut app);
+        set_held(app.world_mut(), true);
+        app.update();
+        let letter = |text: &str| bevy::input::keyboard::KeyboardInput {
+            key_code: KeyCode::KeyA,
+            logical_key: bevy::input::keyboard::Key::Character(text.into()),
+            state: bevy::input::ButtonState::Pressed,
+            text: Some(text.into()),
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        };
+        app.world_mut().send_event(letter("A"));
+        run(&mut app, 1.0);
+        app.world_mut().send_event(letter("B"));
+        app.update();
+        assert_eq!((fading(&app), text(app.world(), name)), ([true; 3], String::new()));
+        set_held(app.world_mut(), false);
+        app.update();
+        app.world_mut().send_event(letter("C"));
+        run(&mut app, 1.0);
+        assert_eq!((fading(&app), text(app.world(), name)), ([false; 3], "C".into()), "what was typed meanwhile isn't for it");
+    }
 }

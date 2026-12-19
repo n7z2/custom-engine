@@ -34,6 +34,7 @@ mod menu;
 mod number_field;
 mod object_picker;
 mod outliner;
+mod play_pause;
 mod preferences;
 mod project_collision;
 mod project_input;
@@ -187,7 +188,7 @@ pub fn run<M>(game: impl Plugins<M>) {
             )
                 .run_if(in_state(EngineMode::Editing)),
         )
-        .add_plugins(camera::play_in_editor_keys)
+        .add_plugins((camera::play_in_editor_keys, play_pause::build))
         .add_systems(OnEnter(EngineMode::Playing), (camera::save_editor_camera, viewport::game_projection))
         .add_systems(OnExit(EngineMode::Playing), (camera::restore_editor_camera, viewport::after_play))
         .run();

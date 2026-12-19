@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use bevy::{ecs::system::InMut, prelude::*, window::WindowCloseRequested};
 use bevy_egui::{egui, EguiContexts};
-use nos_engine::{prelude::*, project::ProjectSettings, sound::SoundVolumes};
+use nos_engine::{pause::GamePause, prelude::*, project::ProjectSettings, sound::SoundVolumes};
 use transform_gizmo_egui::Gizmo;
 
 use crate::{
@@ -328,11 +328,12 @@ pub fn ui_menu_bar(
     mut volumes: ResMut<SoundVolumes>,
     project: Option<Res<ProjectSettings>>,
     classes: Res<ActorRegistry>,
-    (mut layout, mut forced_menu, mut forced_tool, preferences): (
+    (mut layout, mut forced_menu, mut forced_tool, preferences, pause): (
         ResMut<EditorLayout>,
         Local<Option<Option<Menu>>>,
         Local<Option<Option<Tool>>>,
         Res<crate::preferences::Preferences>,
+        Option<Res<GamePause>>,
     ),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
@@ -343,7 +344,8 @@ pub fn ui_menu_bar(
     // The top bar (`toolbar`): the menus (`menu`) on its left, the buttons in
     // the middle and on the right. `--top-bar-menu <name>` opens one of its
     // dropdowns, for screenshots.
-    let now = MenuContext::new(playing, &state, &history, &preferences.shortcuts);
+    let mut now = MenuContext::new(playing, &state, &history, &preferences.shortcuts);
+    now.held = pause.is_some_and(|p| p.is_held());
     let mut clicked = None;
     let mut buttons = Vec::new();
     let mut bar_id = None;
@@ -669,6 +671,7 @@ pub fn ui_viewport(
     // Where the mouse went down to drag a box.
     mut box_start: Local<Option<egui::Pos2>>,
     mut picture_cursor: ResMut<nos_engine::widget::PictureCursor>,
+    pause: Option<Res<GamePause>>,
 ) {
     let editing = *mode.get() == EngineMode::Editing;
     egui::CentralPanel::default()
@@ -704,7 +707,7 @@ pub fn ui_viewport(
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
-            if viewport.show_fps {
+            let fps_at = viewport.show_fps.then(|| {
                 let fps = ui.input(|i| 1.0 / i.stable_dt.max(1e-4));
                 ui.painter().text(
                     image_rect.right_top() + egui::vec2(-10.0, 8.0),
@@ -712,7 +715,10 @@ pub fn ui_viewport(
                     format!("{fps:.0} FPS  {:.1} ms", 1000.0 / fps),
                     egui::FontId::monospace(12.0),
                     theme::GOOD,
-                );
+                )
+            });
+            if let Some(pause) = pause.as_deref().filter(|_| !editing) {
+                crate::play_pause::pause_sign(ui, image_rect, fps_at, pause);
             }
             // Hover / click are read from raw pointer state rather than the
             // egui response: the gizmo places its own widget under the cursor,

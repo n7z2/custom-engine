@@ -815,9 +815,19 @@ impl WorldGroup<'_, '_> {
     /// still, and with it physics, characters, animations, particles, sounds and
     /// videos; no class gets `on_tick` but those that ask to
     /// ([`Actor::TICKS_WHEN_PAUSED`](super::Actor::TICKS_WHEN_PAUSED)), no input action
-    /// does anything for the others, and timers and routines wait. Widgets go
-    /// on (clicks, text boxes, their animations), and events still arrive, so a
-    /// menu works. A sound played while paused is heard once the game goes on.
+    /// does anything for the others, and timers and routines wait. Widgets on the
+    /// screen go on (clicks, text boxes, their animations), and events still
+    /// arrive, so a menu works; the animations of widgets on panels and placed
+    /// cameras' pictures stand still with the world. A sound played while paused
+    /// is heard once the game goes on.
+    ///
+    /// The game goes on with the keys as they are then: one let go of during the
+    /// pause goes up, and one pressed during it and still held goes down
+    /// (`action_started`), as if pressed now. A menu closed by a key the game
+    /// uses too calls [`release_held_keys`](InputGroup::release_held_keys) as it
+    /// ends the pause, and the key counts once it's pressed again
+    /// ([`set_mode`](InputGroup::set_mode) to another mode does that by itself).
+    ///
     /// Over when play stops. Unreal: `UGameplayStatics::SetGamePaused`;
     /// Unity: `Time.timeScale = 0`; Godot: `SceneTree.paused`.
     pub fn set_paused(self, paused: bool) {

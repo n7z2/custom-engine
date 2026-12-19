@@ -1215,7 +1215,8 @@ What there is: Play and Stop; the level goes back as it was on Stop.
       Standalone Game, Simulate (physics and classes run, no player); Simulate
       also a button in the top bar's middle, beside Play (rule 15's layout; left
       out of item 21 part 3 until it exists)
-- [ ] Pause and step one frame; Eject (F8) to fly around freely while playing and
+- [x] Pause and step one frame (item 34 part 2)
+- [ ] Eject (F8) to fly around freely while playing and
       select things, F8 again to go back to the player
 - [ ] Play From Here (right-click in the viewport): the player starts where you clicked
 - [ ] Keep a change made while playing (Unreal's "Keep Simulation Changes", K)
@@ -1250,15 +1251,17 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
       time, physics, characters, sounds, videos, `on_tick`, timers and routines
       wait; widgets and events go on (`crates/nos_engine/src/pause.rs`). Then
       the Apartment: its options menu (Tab) pauses the game
-- [ ] **Part 2: Pause and Step in the editor.** Pause / Resume (the Pause key)
-      and Step (one frame) on the top bar and in the menus, by an engine
-      function. The editor's hold is a second reason beside the game's own: a
-      frame is paused while either is there, Resume lifts only the editor's, and
-      `world.is_paused` tells game code only of its own. Held by the editor, no
-      class ticks, not even one with `ticks_when_paused`, and widgets wait
-      (Unreal's debug pause). A sign in the viewport that it's paused, and by
-      whom. Also a sound group's **Plays while paused** (Project Settings >
-      Sound; Unreal: a Sound Class's Is UI Sound), for a menu's sounds
+- [x] **Part 2: Pause and Step in the editor.** Pause / Resume (the Pause key)
+      and Step (one frame) on the top bar, in Edit > Play and Preferences >
+      Shortcuts, by `nos_engine::pause::set_held` and `step_frame`
+      (`bDebugPauseExecution`): a second reason beside the game's own pause, of
+      which the game isn't told, with nothing of the game running. The mouse is
+      the editor's meanwhile; a sign in the viewport says who paused it
+      (`crates/editor/src/play_pause.rs`). Where it differs: a step is one of
+      the editor's frames, so at a high frame rate physics (64 steps a second)
+      doesn't move in each. Also: the animations of widgets in the world stand
+      still in the game's own pause; Tab while playing no longer gives the
+      panels the keyboard
 - [ ] **Part 3: Detach (F8).** The editor's fly camera while the game goes on,
       objects selected and looked at in Properties; F8 again back to the player.
       With part 2's Pause (the camera must use real time then). The cursor the
@@ -1268,11 +1271,16 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
       On the top bar beside Play
 - [ ] **Part 5: changes while playing.** Properties edits show at once and go on
       Stop; Keep Changes (K) keeps the selected object's
-- [ ] **Part 6: Play From Here, and Standalone.** The player starts where you
-      right-clicked; Play's options: In Viewport, or Standalone Game, which runs
+- [ ] **Part 6: Start Here, and In Its Own Program** (our names for Unreal's Play
+      From Here and Standalone Game, rule 15). The player starts where you
+      right-clicked; Play's options: In Viewport, or In Its Own Program, which runs
       `nos_game --project <folder>` on the level as it is, unsaved changes too
 - [ ] **Part 7: In a New Window.** The game's picture, mouse and keys in a window
       of its own, played by the same editor
+- [ ] **Part 8: a menu's sounds in a pause** (split off part 2). A sound group's
+      **Plays while paused** (Project Settings > Sound; Unreal: a Sound Class's
+      Is UI Sound): its sounds start and go on while the game is paused by its
+      own code, not while the editor holds it
 
 ## 10. Project Settings and Editor Preferences
 - [ ] Project Settings window as Unreal's, by section: the game's name and icon,

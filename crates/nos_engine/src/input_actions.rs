@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use crate::{
+    pause::not_held,
     player::{InputMode, LookDelta, PlayerInput, PlayerKeysSet},
     project::{ProjectInput, ProjectSettings},
     widget, EngineMode,
@@ -34,7 +35,9 @@ impl Plugin for InputActionsPlugin {
             .add_systems(
                 PreUpdate,
                 // After the keys held through a mode change or typing were let go of.
-                update_actions.run_if(in_state(EngineMode::Playing)).after(PlayerKeysSet),
+                // Held by the editor, nothing reads them: the keys held as it goes
+                // on are what counts then.
+                update_actions.run_if(in_state(EngineMode::Playing)).run_if(not_held).after(PlayerKeysSet),
             )
             // Before any class's on_begin, which runs in Update.
             .add_systems(OnEnter(EngineMode::Playing), use_project_input)

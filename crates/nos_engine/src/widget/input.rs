@@ -23,7 +23,10 @@ use super::{
     build::{show_widgets, WidgetPart, WidgetRoot},
     colour, ButtonLook, Rgba, SliderLook, TextBoxLook,
 };
-use crate::render::{NosRenderTarget, NosScreenCamera};
+use crate::{
+    pause::{not_held, GamePause},
+    render::{NosRenderTarget, NosScreenCamera},
+};
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<WidgetPointer>()
@@ -34,8 +37,8 @@ pub(super) fn build(app: &mut App) {
         .add_event::<WidgetEvent>()
         .add_event::<KeyboardInput>()
         .add_event::<MouseWheel>()
-        .configure_sets(PreUpdate, super::WidgetSet::Focus.after(InputSystem))
-        .add_systems(PreUpdate, (read_mouse.after(InputSystem), forget_lost_focus.in_set(super::WidgetSet::Focus)))
+        .configure_sets(PreUpdate, (super::WidgetSet::Focus.after(InputSystem), super::WidgetSet::Pointer.after(InputSystem)))
+        .add_systems(PreUpdate, (read_mouse.in_set(super::WidgetSet::Pointer), forget_lost_focus.in_set(super::WidgetSet::Focus)))
         .add_systems(OnExit(crate::EngineMode::Playing), |mut focus: ResMut<WidgetFocus>, mut element: ResMut<FocusedElement>| {
             (focus.0, element.0) = (None, None);
         })
@@ -331,7 +334,13 @@ fn use_controls(
     mut focused: ResMut<FocusedElement>,
     elements: Query<&super::WidgetElement>,
     parents: Query<&super::ElementOf>,
+    pause: Option<Res<GamePause>>,
 ) {
+    if !not_held(pause) {
+        // Held by the editor: no control answers, and what was typed isn't for them.
+        keys.clear();
+        return;
+    }
     let on_picture = |widget: Entity| pointer.camera.is_some() && roots.get(widget).is_ok_and(|r| Some(r.camera) == pointer.camera);
     let under = |node: &ComputedNode, at: &GlobalTransform, shown: Option<&InheritedVisibility>| {
         shown.is_none_or(|v| v.get()) && pointer.position.is_some_and(|p| covers(node, at, p))
@@ -347,6 +356,10 @@ fn use_controls(
 
     for (entity, mut control, value, part, node, at, _) in &mut controls {
         let hovered = top == Some(entity);
+        if control.held && !(pointer.held || pointer.pressed || pointer.released) {
+            // Let go of while the game was held: not a click.
+            control.held = false;
+        }
         if control.hovered != hovered {
             control.hovered = hovered;
         }

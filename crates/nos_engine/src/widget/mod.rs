@@ -38,6 +38,9 @@ pub use input::{
 pub enum WidgetSet {
     /// Controls answer the [`WidgetPointer`] and send [`WidgetEvent`]s.
     Controls,
+    /// In `PreUpdate`, after Bevy's input: the [`WidgetPointer`] is put where the
+    /// mouse is. What takes or frees the mouse for this frame goes before it.
+    Pointer,
     /// In `PreUpdate`, after Bevy's input: the text box focus is kept right for
     /// the frame (following a box drawn again, gone with a hidden one) and the
     /// last frame's taken keys forgotten. Systems there reading keys go after it.

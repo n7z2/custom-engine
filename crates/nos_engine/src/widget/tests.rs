@@ -235,6 +235,27 @@ fn buttons_are_clicked() {
     assert!(click(&mut app, other, ok).is_empty());
 }
 
+/// The button let go of while the editor holds the game: not a click, and not
+/// drawn pressed once the game goes on.
+#[test]
+fn a_button_let_go_of_while_the_game_is_held_comes_up() {
+    use crate::{pause::{set_held, PausePlugin}, EngineMode};
+    let (mut app, camera, _) = shown_controls();
+    app.add_plugins((bevy::state::app::StatesPlugin, PausePlugin)).insert_state(EngineMode::Playing);
+    let (ok, at) = (part(&mut app, "Ok"), Vec2::new(50.0, 50.0));
+    let colour_now = |app: &App| app.world().get::<BackgroundColor>(ok).unwrap().0;
+    let look = ButtonLook::default();
+    mouse(&mut app, camera, at, true);
+    set_held(app.world_mut(), true);
+    assert!(mouse(&mut app, camera, at, true).is_empty());
+    assert!(mouse(&mut app, camera, at, false).is_empty());
+    assert_eq!(colour_now(&app), super::colour(look.pressed), "as it was while held");
+    set_held(app.world_mut(), false);
+    assert!(mouse(&mut app, camera, at, false).is_empty(), "no click");
+    assert_eq!(colour_now(&app), super::colour(look.hovered));
+    assert_eq!(click(&mut app, camera, at).len(), 1, "the next one is");
+}
+
 #[test]
 fn buttons_light_up_under_the_mouse() {
     let (mut app, camera, _) = shown_controls();

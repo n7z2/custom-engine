@@ -23,7 +23,7 @@ use crate::{
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<WorldPointer>()
-        .add_systems(Update, use_world_pointer.before(super::WidgetSet::Controls))
+        .add_systems(Update, use_world_pointer.before(super::WidgetSet::Controls).run_if(crate::pause::not_held))
         .add_systems(OnExit(crate::EngineMode::Playing), reset_world_pointer)
         .add_systems(PostUpdate, build_panels.before(super::build::show_widgets));
 }

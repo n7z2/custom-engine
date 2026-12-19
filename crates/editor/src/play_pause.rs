@@ -1,0 +1,195 @@
+//! Pause and Step while playing: the editor holds the game still to look at it
+//! and lets one frame by at a time (`nos_engine::pause`'s `set_held` and
+//! `step_frame`; Unreal: Pause and its frame step in Play In Editor). It's apart
+//! from a pause of the game's own (`world.set_paused`, a menu's): Resume lifts
+//! only the editor's, and the game isn't told of it.
+//!
+//! The mouse is the editor's while the game is held, to click Step with, and goes
+//! back to the game as it goes on. A sign in the viewport says it's paused, and
+//! by whom ([`pause_sign`]).
+
+use bevy::{prelude::*, window::PrimaryWindow};
+use bevy_egui::egui;
+use nos_engine::{
+    actor::PlaySet,
+    pause::{is_held, not_held, set_held, GamePause},
+    player::{is_mouse_captured, set_mouse_captured, InputMode, PlayerInput, PlayerKeysSet},
+    widget::WidgetSet,
+    EngineMode,
+};
+
+use crate::theme::{self, icons};
+
+/// Whether the mouse is the game's while the editor has it: the game sees it so
+/// in a frame let by, and gets it back as it goes on.
+#[derive(Resource, Default)]
+struct MouseToGiveBack(bool);
+
+pub fn build(app: &mut App) {
+    app.init_resource::<MouseToGiveBack>()
+        .add_systems(
+            PreUpdate,
+            lend_mouse
+                .run_if(in_state(EngineMode::Playing))
+                .run_if(held)
+                .run_if(not_held)
+                // How far the mouse moved is worked out before: the editor's, so
+                // the view doesn't turn by it.
+                .after(PlayerKeysSet)
+                .before(WidgetSet::Pointer),
+        )
+        .add_systems(
+            Update,
+            (note_mouse.run_if(not_held), free_mouse)
+                .chain()
+                .run_if(in_state(EngineMode::Playing))
+                .run_if(held)
+                .after(PlaySet::Camera),
+        )
+        .add_systems(OnExit(EngineMode::Playing), |mut mouse: ResMut<MouseToGiveBack>| mouse.0 = false);
+}
+
+/// A run condition: the editor holds the game, also while a frame of it goes by.
+pub fn held(pause: Option<Res<GamePause>>) -> bool {
+    pause.is_some_and(|p| p.is_held())
+}
+
+/// The Pause button: holds the game, or lets it go on (Resume). Held, the mouse
+/// is freed once this frame's game is done ([`free_mouse`]).
+pub fn pause_or_resume(world: &mut World) {
+    let hold = !is_held(world);
+    set_held(world, hold);
+    if !hold {
+        give_mouse_back(world);
+    }
+}
+
+/// A frame of the held game starts: its mouse is its own again, for what it
+/// asks (`input.is_mouse_captured`) and changes.
+fn lend_mouse(world: &mut World) {
+    if world.resource::<MouseToGiveBack>().0 {
+        set_mouse_captured(world, true);
+    }
+}
+
+/// That frame is done (or the one Pause was pressed in): the mouse is as the
+/// game left it, taken or freed.
+fn note_mouse(world: &mut World) {
+    let captured = is_mouse_captured(world);
+    world.resource_mut::<MouseToGiveBack>().0 = captured;
+}
+
+fn set_cursor_visible(world: &mut World, visible: bool) {
+    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+    if let Ok(mut window) = windows.single_mut(world) {
+        if window.cursor_options.visible != visible {
+            window.cursor_options.visible = visible;
+        }
+    }
+}
+
+/// The mouse for the editor: not taken by the game (also not a frame later, as
+/// its input mode asked), its cursor shown whatever that mode says.
+fn free_mouse(world: &mut World) {
+    if is_mouse_captured(world) {
+        set_mouse_captured(world, false);
+        world.get_resource_or_init::<MouseToGiveBack>().0 = true;
+    }
+    set_cursor_visible(world, true);
+}
+
+/// The mouse as the game has it, as it goes on.
+fn give_mouse_back(world: &mut World) {
+    if std::mem::take(&mut world.get_resource_or_init::<MouseToGiveBack>().0) {
+        set_mouse_captured(world, true); // nothing in a mode that keeps it free
+    }
+    let input = world.get_resource::<PlayerInput>().copied().unwrap_or_default();
+    if input.mode != InputMode::Game {
+        set_cursor_visible(world, input.show_mouse_cursor);
+    }
+}
+
+/// Who paused the game, as the sign says it; none if it goes on.
+pub fn paused_by(pause: &GamePause) -> Option<&'static str> {
+    match (pause.is_held(), pause.is_paused()) {
+        (true, false) => Some("in the editor"),
+        (false, true) => Some("by the game"),
+        (true, true) => Some("in the editor and by the game"),
+        (false, false) => None,
+    }
+}
+
+/// The sign at the top of the viewport while the game is paused: amber when the
+/// editor holds it, a line lower where it would cover `beside` (the FPS number).
+/// It's the editor's, so not in a screenshot of the game (F12).
+pub fn pause_sign(ui: &egui::Ui, picture: egui::Rect, beside: Option<egui::Rect>, pause: &GamePause) {
+    let Some(by) = paused_by(pause) else { return };
+    let colour = if pause.is_held() { theme::ACCENT } else { theme::TEXT_DIM };
+    let format = |font_id, color| egui::TextFormat { font_id, color, valign: egui::Align::Center, ..Default::default() };
+    let mut text = egui::text::LayoutJob::default();
+    text.append(icons::PAUSE, 0.0, format(egui::FontId::proportional(14.0), colour));
+    text.append("Paused", 6.0, format(theme::bold(13.0), theme::TEXT));
+    text.append(by, 5.0, format(egui::FontId::proportional(13.0), theme::TEXT_DIM));
+    let words = ui.painter().layout_job(text);
+    let room = egui::vec2(10.0, 5.0);
+    let size = words.size() + room * 2.0;
+    let mut sign = egui::Rect::from_min_size(egui::pos2(picture.center().x - size.x / 2.0, picture.top() + 10.0), size);
+    if let Some(beside) = beside.filter(|b| b.expand(8.0).intersects(sign)) {
+        sign = sign.translate(egui::vec2(0.0, beside.bottom() + 6.0 - sign.top()));
+    }
+    let painter = ui.painter().with_clip_rect(picture);
+    painter.rect(sign, 6.0, theme::BG_BAR, egui::Stroke::new(1.0_f32, colour), egui::StrokeKind::Inside);
+    painter.galley(sign.min + room, words, theme::TEXT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nos_engine::{pause::set_paused, testing::test_app};
+
+    /// The texts of the sign over a 640 by 360 viewport, and where it is.
+    fn sign(pause: &GamePause) -> Option<(String, egui::Rect)> {
+        sign_beside(pause, None)
+    }
+
+    fn sign_beside(pause: &GamePause, beside: Option<egui::Rect>) -> Option<(String, egui::Rect)> {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let picture = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(640.0, 360.0));
+        let mut output = None;
+        for _ in 0..2 {
+            output = Some(ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| pause_sign(ui, picture, beside, pause));
+            }));
+        }
+        output?.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn the_sign_says_who_paused_the_game() {
+        let mut app = test_app(60.0);
+        let said = |app: &App| sign(app.world().resource::<GamePause>());
+        assert_eq!(said(&app), None);
+        set_paused(app.world_mut(), true);
+        assert!(said(&app).unwrap().0.ends_with("Pausedby the game"));
+        pause_or_resume(app.world_mut());
+        let (text, at) = said(&app).unwrap();
+        assert!(text.ends_with("Pausedin the editor and by the game"), "{text}");
+        assert!((at.center().x - 420.0).abs() < 2.0 && at.top() > 55.0 && at.bottom() < 90.0, "in the middle, at the top: {at:?}");
+        // The FPS number in the corner: lower only if it would reach it.
+        let fps = |left: f32| Some(egui::Rect::from_min_max(egui::pos2(left, 58.0), egui::pos2(730.0, 72.0)));
+        let beside = |fps| sign_beside(app.world().resource::<GamePause>(), fps).unwrap().1;
+        assert_eq!(beside(fps(600.0)), at);
+        let lower = beside(fps(at.right() - 10.0));
+        assert!(lower.top() > 72.0 && lower.center().x == at.center().x, "{lower:?}");
+        // Resume lifts the editor's only.
+        pause_or_resume(app.world_mut());
+        assert!(said(&app).unwrap().0.ends_with("Pausedby the game"));
+        set_paused(app.world_mut(), false);
+        pause_or_resume(app.world_mut());
+        assert!(said(&app).unwrap().0.ends_with("Pausedin the editor"));
+    }
+}

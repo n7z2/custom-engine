@@ -94,6 +94,11 @@ pub enum MenuCommand {
     Play,
     /// The toolbar's Stop while playing (Esc).
     Stop,
+    /// Holds the game still while playing, or lets it go on: Pause, and Resume
+    /// in its place while it's held (the Pause key).
+    Pause,
+    /// Lets one frame of the held game go by.
+    Step,
     /// Edit > Project Settings: opens its window.
     ProjectSettings,
     /// Edit > Preferences: opens the person's own settings for the editor.
@@ -117,7 +122,7 @@ pub enum MenuCommand {
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -137,6 +142,8 @@ impl MenuCommand {
         Self::DropToFloor,
         Self::Play,
         Self::Stop,
+        Self::Pause,
+        Self::Step,
         Self::ProjectSettings,
         Self::Preferences,
         Self::HotReload,
@@ -168,6 +175,8 @@ impl MenuCommand {
             Self::DropToFloor => "Drop to Floor",
             Self::Play => "Play",
             Self::Stop => "Stop",
+            Self::Pause => "Pause",
+            Self::Step => "Step",
             Self::ProjectSettings => "Project Settings...",
             Self::Preferences => "Preferences...",
             Self::HotReload => "Hot Reload",
@@ -198,6 +207,8 @@ impl MenuCommand {
             Self::DropToFloor => icons::ARROW_LINE_DOWN,
             Self::Play => icons::PLAY,
             Self::Stop => icons::STOP,
+            Self::Pause => icons::PAUSE,
+            Self::Step => icons::SKIP_FORWARD,
             Self::ProjectSettings => icons::GEAR_SIX,
             Self::Preferences => icons::USER_GEAR,
             Self::HotReload => icons::ARROWS_CLOCKWISE,
@@ -205,6 +216,15 @@ impl MenuCommand {
             Self::CancelBuild => icons::X_SQUARE,
             Self::NewCppClass => icons::FILE_PLUS,
             Self::OpenCppProject => icons::CODE,
+        }
+    }
+
+    /// Its words and icon as things are now: Pause is Resume while the game is
+    /// held, the others are as ever.
+    pub fn shown(self, now: &MenuContext) -> (&'static str, &'static str) {
+        match self {
+            Self::Pause if now.held => ("Resume", icons::PLAY),
+            _ => (self.label(), self.icon()),
         }
     }
 
@@ -227,7 +247,8 @@ impl MenuCommand {
     /// "Save Level (Ctrl+S)"; if it can't run now, why.
     pub fn tooltip(self, now: &MenuContext) -> String {
         let keys = self.shortcut_text(&now.keymap);
-        let name = if keys.is_empty() { self.label().to_owned() } else { format!("{} ({keys})", self.label()) };
+        let (label, _) = self.shown(now);
+        let name = if keys.is_empty() { label.to_owned() } else { format!("{label} ({keys})") };
         match self.why_not(now) {
             Some(why) => format!("{name}\n{why}"),
             None => name,
@@ -240,7 +261,8 @@ impl MenuCommand {
         let editing = "Not while playing";
         match self {
             Play if now.playing => Some("Already playing"),
-            Stop if !now.playing => Some("Not playing"),
+            Stop | Pause | Step if !now.playing => Some("Not playing"),
+            Step if !now.held => Some("Pause first: it then goes on a frame at a time"),
             BuildCpp if now.building => Some("Already building: Build > Cancel Build stops it"),
             BuildCpp if !now.can_build => Some("The project has no C++ to build (no CMakeLists.txt in its folder)"),
             CancelBuild if !now.building => Some("Nothing is being built"),
@@ -249,7 +271,7 @@ impl MenuCommand {
             // Unreal; Hot Reload is asked then, and done when play stops; a
             // build runs while playing, as Unreal's, and reloads at Stop; so
             // a new class can be made then too.
-            NewLevel(_) | Exit | Play | Stop | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild | NewCppClass
+            NewLevel(_) | Exit | Play | Stop | Pause | Step | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild | NewCppClass
             | OpenCppProject => None,
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
@@ -267,6 +289,8 @@ impl MenuCommand {
 #[derive(Clone, Debug, Default)]
 pub struct MenuContext {
     pub playing: bool,
+    /// While playing: the editor holds the game still (Pause).
+    pub held: bool,
     /// How many objects are selected.
     pub selected: usize,
     /// What Undo and Redo would do, e.g. "Move TV".
@@ -301,6 +325,7 @@ impl MenuContext {
         Self {
             keymap: keymap.clone(),
             playing,
+            held: false,
             selected: state.selected.all().len(),
             undo: history.next_label(HistoryRequest::Undo).map(str::to_owned),
             redo: history.next_label(HistoryRequest::Redo).map(str::to_owned),
@@ -361,6 +386,12 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Heading("EDIT"),
             Command(C::Duplicate),
             Command(C::Delete),
+            Separator,
+            Heading("PLAY"),
+            Command(C::Play),
+            Command(C::Pause),
+            Command(C::Step),
+            Command(C::Stop),
             Separator,
             Heading("SETTINGS"),
             Command(C::Preferences),
@@ -491,14 +522,15 @@ pub fn draw(ui: &mut egui::Ui, entries: &[Entry], now: &MenuContext, parts: &mut
                     MenuCommand::Redo => now.redo.as_deref(),
                     _ => None,
                 };
+                let (words, icon) = command.shown(now);
                 let label = match step {
-                    Some(step) => format!("{} {step}", command.label()),
-                    None => command.label().to_owned(),
+                    Some(step) => format!("{words} {step}"),
+                    None => words.to_owned(),
                 };
                 let why_not = command.why_not(now);
                 let keys = command.shortcut_text(&now.keymap);
                 let line =
-                    theme::menu_line(ui, command.icon(), &label, &keys, why_not.is_none(), why_not.unwrap_or(""));
+                    theme::menu_line(ui, icon, &label, &keys, why_not.is_none(), why_not.unwrap_or(""));
                 if line.clicked() {
                     clicked = Some(*command);
                 }
@@ -626,6 +658,8 @@ pub fn run(world: &mut World, command: MenuCommand) {
         Stop => {
             world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
         }
+        Pause => crate::play_pause::pause_or_resume(world),
+        Step => nos_engine::pause::step_frame(world),
         ProjectSettings => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::ProjectSettings),
         Preferences => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::Preferences),
         HotReload => match world.get_resource_mut::<CppHotReload>() {
@@ -736,7 +770,7 @@ mod tests {
         use MenuCommand as C;
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
-        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Preferences, C::ProjectSettings]);
+        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::Pause, C::Step, C::Stop, C::Preferences, C::ProjectSettings]);
         assert_eq!(lines(Menu::Build), [C::BakeLighting, C::BuildCpp, C::CancelBuild, C::HotReload]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
@@ -781,6 +815,7 @@ mod tests {
         assert_eq!(text(C::DropToFloor), "End");
         assert_eq!(text(C::Play), "Alt+P");
         assert_eq!(text(C::Stop), "Esc");
+        assert_eq!((text(C::Pause), text(C::Step)), ("Pause".into(), String::new()), "Step has none there either");
         assert_eq!(text(C::Exit), "");
         // No two commands that can run at the same time share a key (Esc is Unselect
         // All while editing, Stop while playing).
@@ -803,7 +838,7 @@ mod tests {
         let now = MenuContext { selected: 1, undo: Some("Move".into()), redo: Some("Move".into()), can_build: true, ..default() };
         let playing = MenuContext { playing: true, ..now.clone() };
         for command in MenuCommand::ALL {
-            let now = if command == MenuCommand::Stop { &playing } else { &now };
+            let now = if matches!(command, MenuCommand::Stop | MenuCommand::Pause) { &playing } else { &now };
             for shortcut in Keymap::default().chords(Command::Menu(command)) {
                 let mut held = Vec::new();
                 for (on, key) in [(shortcut.ctrl, KeyCode::ControlLeft), (shortcut.shift, KeyCode::ShiftLeft), (shortcut.alt, KeyCode::AltLeft)] {
@@ -982,6 +1017,13 @@ mod tests {
         assert_eq!(C::Exit.why_not(&playing), None);
         assert_eq!(C::Stop.why_not(&playing), None);
         assert_eq!(C::Play.why_not(&playing), Some("Already playing"));
+        // Pause while playing, Resume in its place while held, and only then Step.
+        assert_eq!((C::Pause.why_not(&nothing), C::Step.why_not(&nothing)), (Some("Not playing"), Some("Not playing")));
+        assert_eq!((C::Pause.why_not(&playing), C::Pause.shown(&playing).0), (None, "Pause"));
+        assert_eq!(C::Step.why_not(&playing), Some("Pause first: it then goes on a frame at a time"));
+        let held = MenuContext { held: true, ..playing.clone() };
+        assert_eq!((C::Pause.why_not(&held), C::Pause.shown(&held).0, C::Step.why_not(&held)), (None, "Resume", None));
+        assert_eq!(C::Pause.tooltip(&held), "Resume (Pause)");
         assert_eq!(C::HotReload.why_not(&playing), None, "asked while playing, done when play stops");
         // Build C++: once at a time, only with C++ to build; while playing too.
         assert_eq!(C::BuildCpp.why_not(&nothing), Some("The project has no C++ to build (no CMakeLists.txt in its folder)"));

@@ -1,9 +1,9 @@
 //! The editor's top bar, our own layout (rule 15): one bar where Unreal 5.8 has
 //! a menu row and a toolbar row. The menus on the left; in the middle the Play
-//! group (Play and its options while editing, Stop and the options while
-//! playing); on the right Save, Build (the game's C++: Unreal's Compile
-//! button), Create (Unreal's Quick Add) and Select (the mode selector). Only
-//! what this editor can do is on it: Simulate and Export come
+//! group (Play and its options while editing; Pause or Resume, Step, Stop and
+//! the options while playing); on the right Save, Build (the game's C++:
+//! Unreal's Compile button), Create (Unreal's Quick Add) and Select (the mode
+//! selector). Only what this editor can do is on it: Simulate and Export come
 //! with their roadmap items (what Unreal has and we don't yet:
 //! [EDITOR.md](../../../docs/roadmap/EDITOR.md) 1).
 //!
@@ -32,6 +32,10 @@ pub enum Tool {
     Create,
     Play,
     Stop,
+    /// Pause, or Resume while the game is held.
+    Pause,
+    /// One frame of the held game.
+    Step,
     /// Play's options: the play modes.
     PlayOptions,
 }
@@ -44,6 +48,8 @@ impl Tool {
             Self::Build => Some(MenuCommand::BuildCpp),
             Self::Play => Some(MenuCommand::Play),
             Self::Stop => Some(MenuCommand::Stop),
+            Self::Pause => Some(MenuCommand::Pause),
+            Self::Step => Some(MenuCommand::Step),
             Self::Mode | Self::Create | Self::PlayOptions => None,
         }
     }
@@ -59,10 +65,14 @@ impl Tool {
     }
 }
 
-/// The middle of the top bar: Play (Stop while playing, in its place) and its
-/// options.
-pub fn play_group(playing: bool) -> [Tool; 2] {
-    [if playing { Tool::Stop } else { Tool::Play }, Tool::PlayOptions]
+/// The middle of the top bar: Play and its options; while playing Pause, Step
+/// and Stop in Play's place.
+pub fn play_group(playing: bool) -> &'static [Tool] {
+    if playing {
+        &[Tool::Pause, Tool::Step, Tool::Stop, Tool::PlayOptions]
+    } else {
+        &[Tool::Play, Tool::PlayOptions]
+    }
 }
 
 /// The right of the top bar, from left to right.
@@ -72,7 +82,7 @@ pub const RIGHT_GROUP: [Tool; 4] = [Tool::Save, Tool::Build, Tool::Create, Tool:
 /// menus): the Play group, then the right group.
 #[cfg(test)]
 pub fn tools(playing: bool) -> Vec<Tool> {
-    play_group(playing).into_iter().chain(RIGHT_GROUP).collect()
+    play_group(playing).iter().copied().chain(RIGHT_GROUP).collect()
 }
 
 /// The editor's modes (Unreal's Selection, Landscape, Foliage...): only
@@ -145,7 +155,7 @@ pub fn dropdown(tool: Tool) -> Vec<Line> {
             lines
         }
         Tool::Create => vec![Line::CreateMenu],
-        Tool::Save | Tool::Build | Tool::Play | Tool::Stop => Vec::new(),
+        Tool::Save | Tool::Build | Tool::Play | Tool::Stop | Tool::Pause | Tool::Step => Vec::new(),
     }
 }
 
@@ -210,7 +220,7 @@ pub fn draw(
                 let width = group.iter().map(|t| size(*t).x).sum::<f32>() + (group.len() as f32 - 1.0) * GAP;
                 let start = (whole.center().x - width / 2.0).max(ui.cursor().left() + 16.0);
                 ui.add_space(start - ui.cursor().left());
-                for tool in group {
+                for &tool in group {
                     draw_tool(ui, tool, now, choices, quick_add, &mut clicked, &mut dropdowns);
                 }
                 // The right group against the right edge, drawn from the right.
@@ -249,19 +259,35 @@ fn format(size: f32, color: egui::Color32) -> egui::TextFormat {
     egui::TextFormat { valign: egui::Align::Center, ..egui::TextFormat::simple(egui::FontId::proportional(size), color) }
 }
 
-/// Play's filled green triangle and Stop's filled red square, as Unreal's.
-fn paint_play_icon(ui: &egui::Ui, tool: Tool, rect: egui::Rect, enabled: bool) {
+/// The filled icons of the Play group: Play's (and Resume's) green triangle and
+/// Stop's red square, as Unreal's colours; Pause's two bars, Step's triangle
+/// against a bar.
+fn paint_play_icon(ui: &egui::Ui, command: MenuCommand, held: bool, rect: egui::Rect, enabled: bool) {
     let fade = |c: egui::Color32| if enabled { c } else { c.gamma_multiply(0.35) };
     let middle = rect.center();
-    let shape = match tool {
-        Tool::Play => egui::Shape::convex_polygon(
-            vec![middle + egui::vec2(-6.0, -8.0), middle + egui::vec2(8.0, 0.0), middle + egui::vec2(-6.0, 8.0)],
-            fade(theme::PLAY),
-            egui::Stroke::NONE,
-        ),
-        _ => egui::Shape::rect_filled(egui::Rect::from_center_size(middle, egui::vec2(13.0, 13.0)), 1.5, fade(theme::STOP)),
+    let triangle = |x: f32, half: f32, colour| {
+        let corners = [(x, -half), (x + half * 1.75, 0.0), (x, half)];
+        let corners = corners.map(|(x, y)| middle + egui::vec2(x, y)).to_vec();
+        egui::Shape::convex_polygon(corners, fade(colour), egui::Stroke::NONE)
     };
-    ui.painter().add(shape);
+    let block = |x: f32, size: egui::Vec2, colour| {
+        egui::Shape::rect_filled(egui::Rect::from_center_size(middle + egui::vec2(x, 0.0), size), 1.0, fade(colour))
+    };
+    let bar = egui::vec2(4.0, 14.0);
+    match command {
+        MenuCommand::Pause if !held => {
+            ui.painter().extend([block(-4.0, bar, theme::TEXT), block(4.0, bar, theme::TEXT)]);
+        }
+        MenuCommand::Step => {
+            ui.painter().extend([triangle(-7.0, 6.0, theme::TEXT), block(6.0, egui::vec2(3.0, 12.0), theme::TEXT)]);
+        }
+        MenuCommand::Stop => {
+            ui.painter().add(block(0.0, egui::vec2(13.0, 13.0), theme::STOP));
+        }
+        _ => {
+            ui.painter().add(triangle(-6.0, 8.0, theme::PLAY));
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -276,15 +302,16 @@ fn draw_tool(
 ) {
     if let Some(command) = tool.command() {
         let enabled = command.why_not(now).is_none();
-        let icon = if matches!(tool, Tool::Play | Tool::Stop) { "" } else { command.icon() };
+        let painted = matches!(tool, Tool::Play | Tool::Stop | Tool::Pause | Tool::Step);
+        let icon = if painted { "" } else { command.icon() };
         let button = egui::Button::new(egui::RichText::new(icon).size(19.0).color(theme::TEXT)).min_size(BUTTON);
         let building = tool == Tool::Build && now.building;
         // While building: a spinner where the hammer was, greyed (a second
         // click starts nothing; the tooltip says how to cancel).
         let button = if building { egui::Button::new("").min_size(BUTTON) } else { button };
         let response = ui.add_enabled(enabled, button);
-        if matches!(tool, Tool::Play | Tool::Stop) {
-            paint_play_icon(ui, tool, response.rect, enabled);
+        if painted {
+            paint_play_icon(ui, command, now.held, response.rect, enabled);
         }
         if building {
             let spinner = egui::Rect::from_center_size(response.rect.center(), egui::vec2(16.0, 16.0));
@@ -358,8 +385,8 @@ mod tests {
         assert_eq!(play_group(false), [Play, PlayOptions]);
         assert_eq!(RIGHT_GROUP, [Save, Build, Create, Mode]);
         assert_eq!(tools(false), [Play, PlayOptions, Save, Build, Create, Mode]);
-        // While playing, Stop stands where Play was; Play isn't there.
-        assert_eq!(tools(true), [Stop, PlayOptions, Save, Build, Create, Mode]);
+        // While playing, Pause, Step and Stop stand where Play was; Play isn't there.
+        assert_eq!(tools(true), [Pause, Step, Stop, PlayOptions, Save, Build, Create, Mode]);
         assert_eq!(Tool::named("create"), Some(Create));
         assert_eq!(Tool::named("play-options"), Some(PlayOptions));
         assert_eq!(Tool::named("select"), Some(Mode));
@@ -372,6 +399,7 @@ mod tests {
         assert_eq!(Tool::Play.command(), Some(MenuCommand::Play));
         assert_eq!(Tool::Stop.command(), Some(MenuCommand::Stop));
         assert_eq!(Tool::Build.command(), Some(MenuCommand::BuildCpp));
+        assert_eq!((Tool::Pause.command(), Tool::Step.command()), (Some(MenuCommand::Pause), Some(MenuCommand::Step)));
         for tool in [Tool::Mode, Tool::Create, Tool::PlayOptions] {
             assert_eq!(tool.command(), None, "{tool:?} is a dropdown");
             assert!(!dropdown(tool).is_empty());
@@ -380,7 +408,8 @@ mod tests {
         for playing in [false, true] {
             for command in tools(playing).iter().filter_map(|t| t.command()) {
                 assert!(MenuCommand::ALL.contains(&command));
-                assert!(!command.shortcut_text(&default()).is_empty(), "{command:?}");
+                // Step ships without one (as Unreal's).
+                assert_eq!(command.shortcut_text(&default()).is_empty(), command == MenuCommand::Step, "{command:?}");
             }
         }
     }
@@ -392,6 +421,8 @@ mod tests {
         assert_eq!(MenuCommand::Play.tooltip(&editing), "Play (Alt+P)");
         let playing = MenuContext { playing: true, ..default() };
         assert_eq!(MenuCommand::Stop.tooltip(&playing), "Stop (Esc)");
+        assert_eq!(MenuCommand::Pause.tooltip(&playing), "Pause (Pause)");
+        assert_eq!(MenuCommand::Step.tooltip(&playing), "Step\nPause first: it then goes on a frame at a time");
         assert_eq!(MenuCommand::SaveLevel.tooltip(&playing), "Save Level (Ctrl+S)\nNot while playing");
         let building = MenuContext { building: true, can_build: true, ..default() };
         assert_eq!(MenuCommand::BuildCpp.tooltip(&building), "Build C++ (Ctrl+Alt+F11)\nAlready building: Build > Cancel Build stops it");

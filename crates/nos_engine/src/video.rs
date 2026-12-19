@@ -300,3 +300,50 @@ mod ffmpeg_decode {
         Ok(true)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        pause::{set_held, set_paused},
+        testing::test_app_with,
+    };
+
+    /// A video's picture stands still while the game is paused or held, and goes
+    /// on after. (The test pattern is new noise every frame.)
+    #[test]
+    fn a_video_waits_while_the_game_is_paused() {
+        let mut app = test_app_with(60.0, VideoTexturePlugin);
+        let video = VideoScreen { resolution: UVec2::new(16, 8), ..default() };
+        let screen = app.world_mut().spawn((video, Transform::default())).id();
+        app.update();
+        let picture = |app: &App| {
+            let image = &app.world().get::<VideoPlayback>(screen).unwrap().image;
+            app.world().resource::<Assets<Image>>().get(image).unwrap().data.clone()
+        };
+        // Frames come from a thread of its own, in real time.
+        let next = |app: &mut App, than: &Option<Vec<u8>>| {
+            let start = std::time::Instant::now();
+            while picture(app) == *than {
+                assert!(start.elapsed() < Duration::from_secs(20), "no new picture");
+                std::thread::sleep(Duration::from_millis(5));
+                app.update();
+            }
+        };
+        let blank = picture(&app);
+        next(&mut app, &blank);
+        for wait in [set_paused, set_held] {
+            wait(app.world_mut(), true);
+            app.update();
+            let still = picture(&app);
+            // Longer than it has frames ready.
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_millis(20));
+                app.update();
+                assert!(picture(&app) == still, "the picture moved");
+            }
+            wait(app.world_mut(), false);
+            next(&mut app, &still);
+        }
+    }
+}

@@ -308,6 +308,8 @@ impl Command {
             M::NewCppClass,
             M::OpenCppProject,
             M::Play,
+            M::Pause,
+            M::Step,
             M::Stop,
         ]));
         all.push(Self::FreeMouse);
@@ -323,6 +325,7 @@ impl Command {
             Self::Menu(M::SaveLevelAs) => "Save Level As",
             Self::Menu(M::ProjectSettings) => "Project Settings",
             Self::Menu(M::Preferences) => "Preferences",
+            Self::Menu(M::Pause) => "Pause or Resume",
             Self::Menu(M::NewCppClass) => "New C++ Class",
             Self::Menu(command) => command.label(),
             Self::View(view) => match view {
@@ -359,7 +362,7 @@ impl Command {
             Self::Menu(M::NewLevel(_) | M::SaveLevel | M::SaveLevelAs | M::Exit) => Group::Level,
             Self::Menu(M::ProjectSettings | M::Preferences) | Self::AssetTray => Group::Windows,
             Self::Menu(M::BakeLighting | M::BuildCpp | M::CancelBuild | M::HotReload | M::NewCppClass | M::OpenCppProject) => Group::Build,
-            Self::Menu(M::Play | M::Stop) | Self::FreeMouse => Group::Play,
+            Self::Menu(M::Play | M::Pause | M::Step | M::Stop) | Self::FreeMouse => Group::Play,
             Self::Menu(_) => Group::Edit,
             Self::View(_) => Group::Views,
             Self::DrawMode(_) => Group::DrawModes,
@@ -372,7 +375,7 @@ impl Command {
 
     pub fn when(self) -> When {
         match self {
-            Self::Menu(MenuCommand::Stop) | Self::FreeMouse => When::Playing,
+            Self::Menu(MenuCommand::Stop | MenuCommand::Pause | MenuCommand::Step) | Self::FreeMouse => When::Playing,
             Self::Fly(_) => When::Flying,
             // While playing too: it waits for play to stop (a build runs at once).
             Self::Screenshot
@@ -419,6 +422,9 @@ impl Command {
             Self::Menu(M::Play) => vec![alt(KeyP)],
             // While playing only, so not Deselect All's.
             Self::Menu(M::Stop) => vec![Chord::key(Escape)],
+            // Unreal's; it has none for its frame step either.
+            Self::Menu(M::Pause) => vec![Chord::key(Pause)],
+            Self::Menu(M::Step) => vec![],
             Self::Menu(M::NewLevel(Template::Demo) | M::Exit | M::ProjectSettings | M::Preferences) => vec![],
             Self::View(ViewType::Perspective) => vec![alt(KeyG)],
             Self::View(ViewType::Top) => vec![alt(KeyJ)],
@@ -480,6 +486,8 @@ impl Command {
             Self::Menu(M::DropToFloor) => "DropToFloor",
             Self::Menu(M::Play) => "Play",
             Self::Menu(M::Stop) => "Stop",
+            Self::Menu(M::Pause) => "Pause",
+            Self::Menu(M::Step) => "Step",
             Self::Menu(M::ProjectSettings) => "ProjectSettings",
             Self::Menu(M::Preferences) => "Preferences",
             Self::View(ViewType::Perspective) => "View(Perspective)",
