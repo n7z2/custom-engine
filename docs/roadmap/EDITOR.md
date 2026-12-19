@@ -1617,12 +1617,12 @@ by freezing the editor.
       Rotation drop them while Scale keeps its X)
 
 ## Later
+Extras left out by rule 15 (Unreal-like, core first), one line each, built when
+a game needs them:
 - [ ] Found in a review (2026-12-19), an older bug in play, seen in the code but not tried:
       an object with a negative scale (mirrored) collides as if it weren't mirrored, as
       avian's `scale_shape` takes the scale without its sign. Shows on lopsided models.
       Start Here goes by the mirrored shape, as it's seen
-Extras left out by rule 15 (Unreal-like, core first), one line each, built when
-a game needs them:
 - [ ] Preferences > Shortcuts: import and export, named sets of keys, a
       description per command, Esc as a key (the box gives up on Esc; the
       reset arrow brings it back) (left out of roadmap item 22 part 4b)
