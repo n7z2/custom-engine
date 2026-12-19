@@ -360,3 +360,35 @@ fn rooms_echo() {
     let music = tail(Some(SoundZone::hall()), "Music");
     assert!(music < 1e-4, "a group without reverb doesn't echo: {music}");
 }
+
+#[test]
+fn a_pause_holds_sounds_where_they_are() {
+    let mut app = listening();
+    with_speakers(&mut app);
+    place(&mut app, SoundSource { fade: 0.0, ..SoundSource::once("tone.wav") }, Vec3::ZERO);
+    assert!(record(&mut app, 10).0 > 0.01);
+    crate::pause::set_paused(app.world_mut(), true);
+    record(&mut app, 5); // faded out
+    assert!(record(&mut app, 60).0 < 1e-4, "silent, for longer than the file");
+    // Played while paused: heard once the game goes on.
+    play(app.world_mut(), SoundSource::once("tone.wav"), SoundPlace::Everywhere);
+    assert!(record(&mut app, 10).0 < 1e-4);
+    assert_eq!(voices(&mut app).len(), 2, "both wait");
+
+    crate::pause::set_paused(app.world_mut(), false);
+    record(&mut app, 4);
+    assert!(record(&mut app, 8).0 > 0.01, "from where it was");
+    run(&mut app, 0.6);
+    assert_eq!(voices(&mut app).len(), 0, "both to their end");
+
+    // Stopped while paused, it's gone as the game goes on.
+    let source = place(&mut app, SoundSource { fade: 0.0, ..SoundSource::ambient("tone.wav") }, Vec3::ZERO);
+    assert!(record(&mut app, 10).0 > 0.01);
+    crate::pause::set_paused(app.world_mut(), true);
+    record(&mut app, 5);
+    stop_source(app.world_mut(), source, None);
+    crate::pause::set_paused(app.world_mut(), false);
+    record(&mut app, 5);
+    assert!(record(&mut app, 20).0 < 1e-4);
+    assert!(voices(&mut app).is_empty());
+}

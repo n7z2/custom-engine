@@ -11,7 +11,7 @@ use std::{any::Any, sync::Arc};
 use bevy::prelude::*;
 
 use super::{group::TimersGroup, Actor, ActorContext, PlaySet, StopSet};
-use crate::EngineMode;
+use crate::{pause::{not_paused, GamePause}, EngineMode};
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<Timers>()
@@ -107,11 +107,14 @@ impl Timers {
     }
 }
 
-fn count_down(time: Res<Time>, mut timers: ResMut<Timers>) {
+/// None runs out while the game is paused, not even one set then for the next
+/// frame (Unreal: the timer manager isn't ticked then).
+fn count_down(time: Res<Time>, pause: Option<Res<GamePause>>, mut timers: ResMut<Timers>) {
     let dt = time.delta_secs();
+    let goes_on = not_paused(pause);
     for timer in &mut timers.list {
         timer.left -= dt;
-        timer.due = timer.left <= 0.0;
+        timer.due = goes_on && timer.left <= 0.0;
     }
 }
 

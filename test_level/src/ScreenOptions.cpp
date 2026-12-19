@@ -305,7 +305,9 @@ void ScreenOptions::open_menu() {
     show_keys();
     widgets.set_visible(menu, true);
     widgets.set_visible(controls_panel, true);
-    // The mouse for the menu, the keys for nothing else (Unreal: SetInputMode UI only).
+    // The game waits (Unreal: SetGamePaused), the mouse for the menu, the keys
+    // for nothing else (SetInputMode UI only).
+    world.set_paused(true);
     input.set_mode(nos::InputMode::Widgets);
     input.set_mouse_cursor_visible(true);
 }
@@ -317,6 +319,7 @@ void ScreenOptions::close_menu() {
     widgets.set_visible(controls_panel, false);
     input.set_mouse_cursor_visible(false);
     input.set_mode(nos::InputMode::Game);
+    world.set_paused(false);
 }
 
 void ScreenOptions::show_settings() {

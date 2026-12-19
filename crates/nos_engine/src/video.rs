@@ -19,13 +19,13 @@ use bevy::{
 };
 use crossbeam_channel::{bounded, Receiver, Sender};
 
-use crate::render::NosMaterial;
+use crate::{pause::not_paused, render::NosMaterial};
 
 pub struct VideoTexturePlugin;
 
 impl Plugin for VideoTexturePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (start_video_screens, upload_video_frames).chain());
+        app.add_systems(Update, (start_video_screens, upload_video_frames.run_if(not_paused)).chain());
     }
 }
 
@@ -117,6 +117,8 @@ fn start_video_screens(
     }
 }
 
+/// Not while the game is paused: the picture stands still, and its decoder
+/// waits with the next frames ready.
 fn upload_video_frames(
     playbacks: Query<&VideoPlayback>,
     mut images: ResMut<Assets<Image>>,

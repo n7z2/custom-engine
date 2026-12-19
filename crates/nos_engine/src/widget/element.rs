@@ -1680,6 +1680,16 @@ mod tests {
             .collect();
         assert_eq!(seen, [true, false, false, true]);
         assert!(is_animating(app.world(), frame));
+        // On while the game is paused too: a menu's.
+        crate::pause::set_paused(app.world_mut(), true);
+        let seen: Vec<bool> = (0..4)
+            .map(|_| {
+                app.update();
+                background(&app) > 0.0
+            })
+            .collect();
+        assert_eq!(seen, [true, false, false, true]);
+        crate::pause::set_paused(app.world_mut(), false);
         stop_animations(app.world_mut(), frame);
         app.update();
         assert!(close(background(&app), 0.8), "as it was: {}", background(&app));

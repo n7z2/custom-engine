@@ -50,7 +50,7 @@ use crate::{
 /// Raised when anything the engine and a game's library share changes
 /// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
 /// `engine.h` has the same number, and a library built with another is refused.
-pub const NOS_API_VERSION: u32 = 48;
+pub const NOS_API_VERSION: u32 = 49;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -583,6 +583,8 @@ pub struct NosClass {
     pub field_count: u32,
     /// False if `tick` does nothing, to save the call.
     pub ticks: bool,
+    /// True if `tick` also runs while the game is paused (`world_set_paused`).
+    pub ticks_when_paused: bool,
     /// What the class is built on: "Pawn", "Character", or null for a plain actor.
     pub base: *const c_char,
     pub create: extern "C" fn() -> *mut c_void,
@@ -644,6 +646,8 @@ pub struct NosApi {
     pub self_entity: extern "C" fn(Ctx) -> u64,
     pub world_delta_seconds: extern "C" fn(Ctx) -> f32,
     pub world_time_seconds: extern "C" fn(Ctx) -> f32,
+    pub world_set_paused: extern "C" fn(Ctx, bool),
+    pub world_is_paused: extern "C" fn(Ctx) -> bool,
     pub world_find: extern "C" fn(Ctx, Text) -> u64,
     pub world_player_pawn: extern "C" fn(Ctx) -> u64,
     pub world_despawn: extern "C" fn(Ctx, u64),
@@ -1050,6 +1054,12 @@ extern "C" fn api_world_delta_seconds(ctx: Ctx) -> f32 {
 }
 extern "C" fn api_world_time_seconds(ctx: Ctx) -> f32 {
     with(ctx, |ctx| ctx.world().time_seconds())
+}
+extern "C" fn api_world_set_paused(ctx: Ctx, paused: bool) {
+    with(ctx, |ctx| ctx.world().set_paused(paused));
+}
+extern "C" fn api_world_is_paused(ctx: Ctx) -> bool {
+    with(ctx, |ctx| ctx.world().is_paused())
 }
 extern "C" fn api_world_find(ctx: Ctx, name: Text) -> u64 {
     with(ctx, |ctx| bits(ctx.world().find(text(name))))
@@ -1935,6 +1945,8 @@ static API: NosApi = NosApi {
     self_entity: api_self_entity,
     world_delta_seconds: api_world_delta_seconds,
     world_time_seconds: api_world_time_seconds,
+    world_set_paused: api_world_set_paused,
+    world_is_paused: api_world_is_paused,
     world_find: api_world_find,
     world_player_pawn: api_world_player_pawn,
     world_despawn: api_world_despawn,
@@ -2268,6 +2280,7 @@ fn call_cpp(world: &mut World, e: Entity, call: Call) {
 const DRIVER: Driver = Driver {
     call: call_cpp,
     ticks: |world, e| world.get::<CppActor>(e).is_some_and(|a| a.0.class.get().ticks),
+    ticks_when_paused: |world, e| world.get::<CppActor>(e).is_some_and(|a| a.0.class.get().ticks_when_paused),
     remove: |entity| {
         entity.remove::<CppActor>();
     },
@@ -2728,6 +2741,7 @@ mod tests {
         fields: FIELDS.as_ptr(),
         field_count: 4,
         ticks: true,
+        ticks_when_paused: false,
         base: c"Character".as_ptr(),
         create,
         destroy,
@@ -2891,6 +2905,7 @@ mod tests {
         fields: LIST_FIELDS.as_ptr(),
         field_count: 3,
         ticks: false,
+        ticks_when_paused: false,
         base: std::ptr::null(),
         create: lists_create,
         destroy: lists_destroy,
@@ -2963,6 +2978,7 @@ mod tests {
     static GOER_CLASS: NosClass = NosClass {
         name: c"FakeGoer".as_ptr(),
         ticks: false,
+        ticks_when_paused: false,
         on_begin: goer_begin,
         on_move_done: goer_move_done,
         ..CLASS

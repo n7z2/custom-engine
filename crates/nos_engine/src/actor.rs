@@ -54,6 +54,7 @@ pub use group::LogLevel;
 
 use crate::{
     nav::MoveEnd,
+    pause::{self, not_paused},
     level::{apply_object, object_data, set_marker, LevelObject, LevelObjectData},
     render::{
         lighting::CastsNoShadow,
@@ -92,6 +93,8 @@ impl Plugin for ActorPlugin {
                     .chain()
                     .run_if(in_state(EngineMode::Playing)),
             )
+            // What moves by itself stands still while the game is paused.
+            .configure_sets(Update, (PlaySet::Movement, PlaySet::Hits, PlaySet::Overlaps).run_if(not_paused))
             .configure_sets(
                 OnExit(EngineMode::Playing),
                 (
@@ -178,6 +181,13 @@ pub trait Actor:
     /// `PrimaryActorTick.bCanEverTick`).
     const TICKS: bool = true;
 
+    /// Set to true for a class whose `on_tick` also runs while the game is
+    /// paused (`ctx.world().set_paused`): a pause menu that reads the key that
+    /// closes it. Its `dt` is the frame's seconds as ever, and it reads the
+    /// input actions then, which others don't; its timers and routines wait.
+    /// Unreal: `PrimaryActorTick.bTickEvenWhenPaused`.
+    const TICKS_WHEN_PAUSED: bool = false;
+
     /// Says more about its fields for Details: a tooltip (where the `///`
     /// comment above the field isn't the one wanted), a unit, limits, an edit
     /// condition, an asset kind, a name shown ([`FieldInfo`]). Unreal: the
@@ -193,7 +203,8 @@ pub trait Actor:
 
     /// Once, when play starts or the actor is spawned. Unreal: `AActor::BeginPlay`.
     fn on_begin(&mut self, ctx: &mut ActorContext) {}
-    /// Every frame; `dt` is the seconds since the last one. Unreal: `AActor::Tick`.
+    /// Every frame; `dt` is the seconds since the last one. Not while the game
+    /// is paused, but with [`Actor::TICKS_WHEN_PAUSED`]. Unreal: `AActor::Tick`.
     fn on_tick(&mut self, ctx: &mut ActorContext, dt: f32) {}
     /// Something sent it an event with `ctx.events().send`. Unreal has no one
     /// event for it (custom events, interfaces).
@@ -537,6 +548,11 @@ struct ActorCreated(Vec<ComponentId>);
 #[derive(Component)]
 struct Begun;
 
+/// Its class ticks while the game is paused too
+/// ([`Actor::TICKS_WHEN_PAUSED`]); there once it has begun.
+#[derive(Component)]
+pub(crate) struct TicksWhenPaused;
+
 #[allow(clippy::type_complexity)]
 fn remember_level(
     world: &mut World,
@@ -697,6 +713,7 @@ pub(crate) fn call_actor(world: &mut World, e: Entity, call: Call) {
 pub(crate) struct Driver {
     pub call: fn(&mut World, Entity, Call),
     pub ticks: fn(&World, Entity) -> bool,
+    pub ticks_when_paused: fn(&World, Entity) -> bool,
     /// Takes the class's struct off the entity.
     pub remove: fn(&mut EntityWorldMut),
 }
@@ -760,6 +777,7 @@ fn rust_driver<T: Actor>() -> Driver {
     Driver {
         call: call_rust::<T>,
         ticks: |_, _| T::TICKS,
+        ticks_when_paused: |_, _| T::TICKS_WHEN_PAUSED,
         remove: |entity| {
             entity.remove::<T>();
         },
@@ -775,13 +793,18 @@ fn run_actors<T: Actor>(world: &mut World, actors: &mut QueryState<(Entity, Has<
 }
 
 /// One frame of one actor: `on_begin` the first time, then events, its timers
-/// that ran out, its routines and `on_tick`.
+/// that ran out, its routines and `on_tick`. While the game is paused, its
+/// timers and routines wait, and only a class that asked to gets `on_tick`.
 pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &Driver) {
     if !has_begun {
+        let when_paused = (driver.ticks_when_paused)(world, e);
         let Ok(mut entity) = world.get_entity_mut(e) else {
             return;
         };
         entity.insert(Begun);
+        if when_paused {
+            entity.insert(TicksWhenPaused);
+        }
         (driver.call)(world, e, Call::Begin);
     }
     let events: Vec<_> = world
@@ -807,9 +830,12 @@ pub(crate) fn run_actor(world: &mut World, e: Entity, has_begun: bool, driver: &
         }
         (driver.call)(world, e, Call::Timer(handle, callback.as_deref()));
     }
-    routines::run_routines(world, e, driver);
-    if (driver.ticks)(world, e) {
-        let dt = world.resource::<Time>().delta_secs();
+    let paused = pause::frame_paused(world);
+    if !paused {
+        routines::run_routines(world, e, driver);
+    }
+    if (driver.ticks)(world, e) && (!paused || world.get::<TicksWhenPaused>(e).is_some()) {
+        let dt = pause::frame_seconds(world);
         (driver.call)(world, e, Call::Tick(dt));
     }
 }
@@ -837,7 +863,7 @@ pub(crate) fn end_actor_with(world: &mut World, entity: Entity, driver: &Driver)
             }
             None => (driver.remove)(&mut entity), // added by hand, not from `ActorData`
         }
-        entity.remove::<Begun>();
+        entity.remove::<(Begun, TicksWhenPaused)>();
     }
 }
 

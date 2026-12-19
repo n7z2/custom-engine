@@ -5,6 +5,47 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 136, the game's pause (item 34 part 1)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts": 7 parts, what each does)
+- `world.set_paused` and `world.is_paused`, and a class's `ticks_when_paused`, Rust and
+  C++ (C API 49): from the next frame the game's time, physics, characters, sounds,
+  videos, `on_tick`, timers, routines and input actions wait; widgets, events and new
+  objects' `on_begin` go on; over on Stop (`crates/nos_engine/src/pause.rs`)
+- A key let go of during a pause goes up for the game as it goes on, so nobody runs on
+- The Apartment: its options menu (Tab) pauses the game, BACK lets it go on
+- The editor has no Pause yet: part 2, as a hold of its own beside the game's
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`, final code):
+`cargo.exe build`: finished. `cargo.exe test --workspace --lib --bins --tests
+--no-fail-fast`: 30 test results, 899 passed, **1 failed**, 1 ignored (the measurement).
+The failed one is `editor_speed.rs`'s `a_static_shape_s_size_dragged_bakes_its_light_without_a_freeze`,
+on one frame of 461 ms: the stall session 135 found with the computer in standby. The
+other speed test passed this time
+
+**Measured** (the game playing the Apartment, 1600 x 900, vsync off, the build before and
+this one turn about, median frame; `target/s128/i34p1/times*`)
+- Per pixel, 8 runs each: 21.3 ms before and now; the Update schedule 1.2 both
+- Per vertex, 4 runs each: 7.04 before, 7.07 now; Update 0.82 and 0.84
+- A frame of 390 to 500 ms in nearly every run of both builds, as session 135 found
+
+**Checked by eye** (`target/s128/i34p1/`)
+- `open.png`: Tab while playing in the editor, the menu over the game
+- `held-sheet.png`: two pictures 200 frames apart with the menu open: 2 pixels differ (the
+  blinking REC dot on the security monitor, a widget); without the menu 104,140 (`moving-a`, `-b`)
+
+**Unverified**
+- By hand: Tab and BACK with a real mouse and keyboard, and sounds stopping and going on
+  by ear (the mixer's output is tested, no speaker listened to)
+- A video file's picture while paused (no test, none watched)
+- Found, not this part's: in the editor, F12 takes no picture after Tab was pressed while
+  playing (the build before too); probably Tab also gives the panels the keyboard
+
+**Next**: item 34 part 2, Pause and Step in the editor; `editor_speed.rs` with the
+computer awake
+
+---
+
 ## 2026-12-19: Session 135, the Apartment's lamps (item 33 part 5, item 33 done)
 
 **Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 5: each

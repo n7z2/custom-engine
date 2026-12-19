@@ -286,10 +286,17 @@ impl InputGroup<'_, '_> {
     }
 
     /// The action this frame, when the game reads keys ([`is_down`](Self::is_down));
-    /// `completed` comes through always.
+    /// `completed` comes through always. While the game is paused, nothing, but
+    /// for a class that ticks then ([`Actor::TICKS_WHEN_PAUSED`](super::Actor::TICKS_WHEN_PAUSED)).
     fn action(mut self, action: &str) -> ActionState {
         let reads = self.game_reads_keys();
-        let state = self.actions().state(action);
+        let me = self.ctx.entity;
+        // While the game is paused, only a class that ticks then reads them.
+        let state = if self.ctx.get::<super::TicksWhenPaused>(me).is_some() {
+            self.actions().state_when_paused(action)
+        } else {
+            self.actions().state(action)
+        };
         if reads { state } else { ActionState { completed: state.completed, ..default() } }
     }
 
@@ -801,10 +808,30 @@ impl WorldGroup<'_, '_> {
     /// Seconds since the last frame, as `on_tick` is given. Unreal:
     /// `UWorld::GetDeltaSeconds`.
     pub fn delta_seconds(self) -> f32 {
-        self.ctx.ecs.resource::<Time>().delta_secs()
+        crate::pause::frame_seconds(self.ctx.ecs)
     }
 
-    /// Seconds since play started. Unreal: `UWorld::GetTimeSeconds`.
+    /// Pauses the game, or lets it go on, from the next frame: its time stands
+    /// still, and with it physics, characters, animations, particles, sounds and
+    /// videos; no class gets `on_tick` but those that ask to
+    /// ([`Actor::TICKS_WHEN_PAUSED`](super::Actor::TICKS_WHEN_PAUSED)), no input action
+    /// does anything for the others, and timers and routines wait. Widgets go
+    /// on (clicks, text boxes, their animations), and events still arrive, so a
+    /// menu works. A sound played while paused is heard once the game goes on.
+    /// Over when play stops. Unreal: `UGameplayStatics::SetGamePaused`;
+    /// Unity: `Time.timeScale = 0`; Godot: `SceneTree.paused`.
+    pub fn set_paused(self, paused: bool) {
+        crate::pause::set_paused(self.ctx.ecs, paused);
+    }
+
+    /// Whether the game is paused, as [`set_paused`](Self::set_paused) last said (at
+    /// once, though the pause starts with the next frame). Unreal: `UGameplayStatics::IsGamePaused`.
+    pub fn is_paused(self) -> bool {
+        crate::pause::is_paused(self.ctx.ecs)
+    }
+
+    /// Seconds since play started, not counting those the game was paused.
+    /// Unreal: `UWorld::GetTimeSeconds`.
     pub fn time_seconds(self) -> f32 {
         let now = self.ctx.ecs.resource::<Time>().elapsed_secs();
         let start = self.ctx.ecs.get_resource::<super::PlayStarted>().map_or(0.0, |s| s.0);

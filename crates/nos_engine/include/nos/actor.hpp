@@ -1251,8 +1251,21 @@ public:
     using Group::Group;
     /// Seconds since the last frame, as on_tick gets. Unreal: GetDeltaSeconds.
     float delta_seconds() const { return api().world_delta_seconds(ctx()); }
-    /// Seconds since play started. Unreal: GetTimeSeconds.
+    /// Seconds since play started, not counting those the game was paused.
+    /// Unreal: GetTimeSeconds.
     float time_seconds() const { return api().world_time_seconds(ctx()); }
+    /// Pauses the game, or lets it go on, from the next frame: its time stands
+    /// still, and with it physics, characters, animations, particles, sounds and
+    /// videos; no class gets on_tick but those with
+    /// `static constexpr bool ticks_when_paused = true;`, no input action does
+    /// anything for the others, and timers and routines wait. Widgets go on
+    /// (clicks, text boxes, their animations), and events still arrive, so a
+    /// menu works. A sound played while paused is heard once the game goes on.
+    /// Over when play stops. Unreal: UGameplayStatics::SetGamePaused.
+    void set_paused(bool paused) { api().world_set_paused(ctx(), paused); }
+    /// Whether the game is paused, as set_paused last said (at once, though the
+    /// pause starts with the next frame). Unreal: UGameplayStatics::IsGamePaused.
+    bool is_paused() const { return api().world_is_paused(ctx()); }
     /// The first level object with this name in the Outliner.
     Entity find(const std::string& name) { return Entity(api().world_find(ctx(), name.c_str())); }
     /// The character the player controls. Unreal: GetPlayerPawn.
@@ -2101,7 +2114,11 @@ public:
     /// Once, when play starts or the actor is spawned. Unreal: BeginPlay.
     virtual void on_begin() {}
     /// Every frame, with the seconds since the last one. Add
-    /// `static constexpr bool ticks = false;` if unused. Unreal: Tick.
+    /// `static constexpr bool ticks = false;` if unused. Not while the game is
+    /// paused (world.set_paused), but with `static constexpr bool
+    /// ticks_when_paused = true;`, for a pause menu that reads the key that
+    /// closes it: it reads the input actions then too, while its timers and
+    /// routines wait. Unreal: Tick, PrimaryActorTick.bTickEvenWhenPaused.
     virtual void on_tick(float /*dt*/) {}
     /// Another actor sent it an event (events.send).
     virtual void on_event(const std::string& /*name*/, Entity /*from*/) {}
@@ -2384,6 +2401,11 @@ struct ticks : std::true_type {};
 template <class T>
 struct ticks<T, std::void_t<decltype(T::ticks)>> : std::bool_constant<T::ticks> {};
 
+template <class T, class = void>
+struct ticks_when_paused : std::false_type {};
+template <class T>
+struct ticks_when_paused<T, std::void_t<decltype(T::ticks_when_paused)>> : std::bool_constant<T::ticks_when_paused> {};
+
 /// Runs an event; a C++ exception is logged instead of crashing the engine.
 template <class F>
 void guarded(NosContext* ctx, F&& f) {
@@ -2574,6 +2596,7 @@ struct Class {
             c.data(),
             static_cast<uint32_t>(c.size()),
             ticks<T>::value,
+            ticks_when_paused<T>::value,
             T::base,
             create, destroy, get_field, set_field,
             on_begin, on_tick, on_event, on_end, on_move_done, on_timer,

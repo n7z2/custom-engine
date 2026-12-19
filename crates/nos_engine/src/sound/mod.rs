@@ -30,6 +30,7 @@ use crate::{
     actor::{due_events, PlaySet, StopSet},
     asset_root,
     character::{Character, CharacterMotion},
+    pause::not_paused,
     physics::ColliderOwner,
     player::PlayerCamera,
     project::ProjectSettings,
@@ -56,7 +57,7 @@ impl Plugin for SoundPlugin {
                 Update,
                 (
                     (start_sources, play_on_events).chain().in_set(PlaySet::Actors),
-                    footsteps.after(PlaySet::Movement).run_if(in_state(EngineMode::Playing)),
+                    footsteps.after(PlaySet::Movement).run_if(in_state(EngineMode::Playing)).run_if(not_paused),
                 ),
             )
             .add_systems(

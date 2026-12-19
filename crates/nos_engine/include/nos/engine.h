@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 48
+#define NOS_API_VERSION 49
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -310,8 +310,13 @@ struct NosApi {
     NosEntity (*self_entity)(void*);
 
     float (*world_delta_seconds)(void*);
-    /* Seconds since play started. */
+    /* Seconds since play started, not counting those the game was paused. */
     float (*world_time_seconds)(void*);
+    /* Pauses the game (its time, physics, sounds, every class's on_tick but
+       those with ticks_when_paused) or lets it go on, from the next frame;
+       over when play stops. Unreal: SetGamePaused, IsGamePaused. */
+    void (*world_set_paused)(void*, bool paused);
+    bool (*world_is_paused)(void*);
     NosEntity (*world_find)(void*, const char* name);
     NosEntity (*world_player_pawn)(void*);
     void (*world_despawn)(void*, NosEntity what);
@@ -874,6 +879,8 @@ typedef struct NosClass {
     const NosField* fields;
     uint32_t field_count;
     bool ticks;
+    /* on_tick also runs while the game is paused (world_set_paused). */
+    bool ticks_when_paused;
     /* What the class is built on: "Pawn", "Character" (walks, collides, climbs
        steps), or NULL for a plain actor. */
     const char* base;

@@ -18,7 +18,10 @@ use kira::{
 };
 
 use super::{zone::Acoustics, update_voices, SoundFile, SoundVolumes, Voice};
-use crate::project::{ProjectSettings, ProjectSound};
+use crate::{
+    pause::{not_paused, GamePause},
+    project::{ProjectSettings, ProjectSound},
+};
 
 /// More than this at once can't be told apart.
 const MAX_AUDIBLE: usize = 32;
@@ -45,6 +48,8 @@ pub(super) struct Mixer<B: Backend> {
     playing: HashMap<Entity, Playing>,
     /// What the volumes were last set from.
     volumes: Option<(SoundVolumes, ProjectSound)>,
+    /// The game is paused, and what plays with it.
+    paused: bool,
     /// Only the echo of what's sent to it.
     echo: SendTrackHandle,
     room: ReverbHandle,
@@ -73,7 +78,7 @@ impl<B: Backend> Mixer<B> {
         let room = echo.add_effect(ReverbBuilder::new().mix(Mix::WET));
         let echo = manager.add_send_track(echo).map_err(|e| e.to_string())?;
         let (playing, acoustics) = (default(), default());
-        Ok(Self { manager, groups: HashMap::new(), playing, volumes: None, echo, room, acoustics })
+        Ok(Self { manager, groups: HashMap::new(), playing, volumes: None, paused: false, echo, room, acoustics })
     }
 }
 
@@ -102,6 +107,7 @@ pub(super) fn mix<B: Backend>(
     files: Res<Assets<SoundFile>>,
     acoustics: Res<Acoustics>,
     project: Option<Res<ProjectSettings>>,
+    pause: Option<Res<GamePause>>,
 ) {
     let mixer = &mut *mixer;
     let project = project.map(|p| p.sound.clone()).unwrap_or_default();
@@ -123,6 +129,17 @@ pub(super) fn mix<B: Backend>(
         mixer.acoustics = acoustics.clone();
     }
 
+    // The game is paused: what plays waits where it is, and nothing starts.
+    if !not_paused(pause) {
+        if !mixer.paused {
+            for playing in mixer.playing.values_mut() {
+                playing.sound.pause(smooth());
+            }
+            mixer.paused = true;
+        }
+        return;
+    }
+
     let mut audible: Vec<(Entity, &Voice, &SoundFile)> = voices
         .iter()
         .filter(|(_, v)| v.heard.gain > INAUDIBLE && v.wait <= 0.0)
@@ -138,6 +155,12 @@ pub(super) fn mix<B: Backend>(
         }
         keep
     });
+    if mixer.paused {
+        for playing in mixer.playing.values_mut() {
+            playing.sound.resume(smooth());
+        }
+        mixer.paused = false;
+    }
 
     for (entity, voice, SoundFile(data)) in audible {
         let heard = voice.heard;

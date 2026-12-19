@@ -12,6 +12,7 @@
 //! * [`actor`]   – game code: actor classes with on_begin / on_tick / on_event / on_end and the engine grouped by system.
 //! * [`character`] – pawns and walking characters, for players and AI.
 //! * [`nav`]     – sending characters to a place or an object.
+//! * [`pause`]   – pausing the game.
 //! * [`player`]  – first / third person controller.
 //! * [`input_actions`] – the game's input actions and mapping contexts (Unreal: Enhanced Input).
 //! * [`sound`]   – 3D sound, ambience and footsteps.
@@ -39,6 +40,7 @@ pub mod models;
 pub mod nav;
 pub mod object_light;
 pub mod particles;
+pub mod pause;
 pub mod physics;
 pub mod player;
 pub mod prefab;
@@ -93,7 +95,7 @@ impl Plugin for NosEnginePlugin {
             video::VideoTexturePlugin,
             anim::AnimPlugin,
             physics::PhysicsPlugin,
-            actor::ActorPlugin,
+            (actor::ActorPlugin, pause::PausePlugin),
             character::CharacterPlugin,
             nav::NavPlugin,
             player::PlayerPlugin,

@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use super::{build::show_widgets, input::show_controls, ShownWidget, WidgetElement, WidgetPart, WidgetRoot};
+use crate::pause::FrameClock;
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(
@@ -162,13 +163,14 @@ impl ElementAnimations {
 }
 
 /// Moves code elements' blinks, fades and moves on; one that ended leaves its
-/// element as it ends, without building it again.
+/// element as it ends, without building it again. Also while the game is paused,
+/// for a menu's (Unreal: a widget's animations go on then).
 fn play_elements(
     mut commands: Commands,
-    time: Res<Time>,
+    clock: FrameClock,
     mut elements: Query<(Entity, &mut WidgetElement, &mut ElementAnimations)>,
 ) {
-    let step = time.delta_secs();
+    let step = clock.seconds();
     for (entity, mut element, mut playing) in &mut elements {
         let element = &mut element.bypass_change_detection().0;
         playing.0.retain_mut(|(animation, at)| {

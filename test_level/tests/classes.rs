@@ -949,6 +949,8 @@ extern "C" {
     fn pusher_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/HitProbe.cpp.
     fn hit_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
+    /// And in tests/cpp/PauseProbe.cpp.
+    fn pause_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
 }
 
 /// A C++ `nos::Character` that walks to a place and back, with what it tagged
@@ -1526,6 +1528,26 @@ fn apartment_plays() {
         assert_eq!((&after.kind, &after.actor), (&before.kind, &before.actor));
         assert_eq!(after.footsteps, before.footsteps);
     }
+}
+
+#[test]
+fn cpp_classes_pause_the_game_and_tick_while_it_is() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(pause_probe_test_classes);
+    let [probe, other] = ["PauseProbe", "Bystander"].map(|class| {
+        let data = LevelObjectData::new(class, Transform::IDENTITY, ObjectKind::Empty).with_actor(actor(class, &[]));
+        spawn_object(app.world_mut(), &data)
+    });
+    let tags = |app: &App, e: Entity| {
+        let mut tags = app.world().get::<nos_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+        tags.sort();
+        tags
+    };
+    run(&mut app, 0.4);
+    assert_eq!(tags(&app, probe), ["Paused", "StartsUnpaused"]);
+    run(&mut app, 1.0);
+    assert_eq!(tags(&app, probe), ["GoesOn", "Paused", "StartsUnpaused", "TimeStands"]);
+    assert_eq!(tags(&app, other), ["Ticks"]);
 }
 
 #[test]
@@ -2820,6 +2842,43 @@ fn apartment_options_menu_rebinds_keys() {
     assert_eq!(text_of(&mut app, "Key FORWARD"), "W");
     tap(&mut app, KeyCode::KeyJ);
     assert_eq!(text_of(&mut app, "Key JUMP"), "J");
+}
+
+/// The options menu pauses the game: a crate hangs in the air while it's open,
+/// and Shift let go of meanwhile doesn't leave the player running.
+#[test]
+fn apartment_options_menu_pauses_the_game() {
+    use nos_engine::widget::{WidgetEvent, WidgetPlugin, WidgetSays};
+    let mut app = game_app((GamePlugin, WidgetPlugin));
+    app.world_mut().spawn(player_camera());
+    spawn_object(app.world_mut(), &floor());
+    spawn_object(app.world_mut(), &player(Vec3::ZERO));
+    let mut falling = solid(Shape::Cuboid { size: [1.0; 3] }, Transform::from_xyz(5.0, 20.0, 0.0));
+    falling.name = "Crate".into();
+    falling.physics = Some(PhysicsProp::default());
+    spawn_object(app.world_mut(), &falling);
+    let options = LevelObjectData::new("Screen Options", Transform::IDENTITY, ObjectKind::Empty)
+        .with_actor(actor("ScreenOptions", &[]));
+    spawn_object(app.world_mut(), &options);
+    run(&mut app, 0.3);
+    let speed = |app: &mut App| app.world_mut().query::<&Character>().single(app.world()).unwrap().walk_speed;
+    key(&mut app, KeyCode::ShiftLeft, ButtonState::Pressed);
+    run(&mut app, 0.1);
+    assert_eq!(speed(&mut app), 8.0, "running");
+
+    tap(&mut app, KeyCode::Tab);
+    let height = position(&mut app, "Crate").y;
+    assert!(height < 19.8, "it was falling: {height}");
+    key(&mut app, KeyCode::ShiftLeft, ButtonState::Released);
+    run(&mut app, 1.0);
+    assert_eq!(position(&mut app, "Crate").y, height);
+
+    let (back, _) = element(&mut app, "Back").unwrap();
+    let says = WidgetSays::Clicked;
+    app.world_mut().send_event(WidgetEvent { widget: Entity::PLACEHOLDER, part: String::new(), says, element: Some(back) });
+    run(&mut app, 0.3);
+    assert!(position(&mut app, "Crate").y < height - 0.5, "falling on");
+    assert_eq!(speed(&mut app), 4.0, "walking");
 }
 
 /// The options menu's CONTROLS with any key and the mouse: a key with no short

@@ -11,8 +11,9 @@
 /// elsewhere uses what's typed; empty for no limit), the WINDOW SIZE list of the
 /// monitor's sizes, and BACK; with `per_pixel_options` also TONE MAPPING,
 /// BLOOM, AMBIENT OCCLUSION and VOLUMETRIC FOG (a click goes on to the next
-/// quality). While it's open the mouse works the menu and the game reads no keys
-/// (input mode Widgets); BACK gives them back.
+/// quality). While it's open the game is paused (`world.set_paused`), the mouse
+/// works the menu and the game reads no keys (input mode Widgets); BACK gives
+/// them back and the game goes on.
 ///
 /// Beside it, CONTROLS: the actions in `controls` with the keys bound to them
 /// now (`input.keys_for_action`). Click one and press a key: it's bound instead
@@ -35,6 +36,9 @@
 /// - F11: the next window size the monitor has, smaller than the monitor.
 class ScreenOptions : public nos::Actor {
 public:
+    /// The menu works while it has the game paused.
+    static constexpr bool ticks_when_paused = true;
+
     /// Render scales F10 goes through, in order.
     std::string scales = "1 0.5 0.4 0.25";
     /// The menu is open as play starts.

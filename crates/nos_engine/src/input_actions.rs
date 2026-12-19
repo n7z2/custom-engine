@@ -301,7 +301,13 @@ pub struct ActionState {
 #[derive(Resource, Default, Debug)]
 pub struct InputActions {
     contexts: Vec<MappingContext>,
+    /// Every action, worked out every frame.
     actions: HashMap<String, ActionState>,
+    /// The same for the game: not worked out in frames it's paused, so a key
+    /// let go of meanwhile goes up in the first frame it plays on.
+    game_actions: HashMap<String, ActionState>,
+    /// The last update was in a paused frame.
+    paused: bool,
     /// The bindings that counted at the last update, and the keys held then.
     live: HashSet<Live>,
     held_before: HashSet<InputKey>,
@@ -416,8 +422,10 @@ impl InputActions {
     }
 
     /// Works out each action's value from the keys held and the mouse's
-    /// movement now, and what went down and up since the last time.
-    pub fn update(&mut self, input: &HeldInput) {
+    /// movement now, and what went down and up since the last time. In a frame
+    /// the game is `paused`, only what [`state_when_paused`](Self::state_when_paused)
+    /// gives changes; what the game reads goes on from there after the pause.
+    pub fn update(&mut self, input: &HeldInput, paused: bool) {
         let held = &input.keys;
         let live: Vec<(Live, Vec3)> = self
             .live_bindings()
@@ -449,20 +457,26 @@ impl InputActions {
             };
             *values.entry(binding.1).or_default() += add;
         }
-        // Actions no longer bound go up too.
-        for name in self.actions.keys() {
-            values.entry(name.clone()).or_default();
+        self.paused = paused;
+        if !paused {
+            go_on(&mut self.game_actions, &values);
         }
-        for (name, value) in values {
-            let state = self.actions.entry(name).or_default();
-            let down = value != Vec3::ZERO;
-            *state = ActionState { value, down, started: down && !state.down, completed: !down && state.down };
-        }
-        self.actions.retain(|_, s| s.down || s.completed);
+        go_on(&mut self.actions, &values);
     }
 
-    /// What `action` does this frame; all zero for one that's not bound or held.
+    /// What `action` does this frame for the game; all zero for one that's not
+    /// bound or held, and for every action while the game is paused.
     pub fn state(&self, action: &str) -> ActionState {
+        if self.paused {
+            return ActionState::default();
+        }
+        self.game_actions.get(action).copied().unwrap_or_default()
+    }
+
+    /// What `action` does this frame, also while the game is paused, for a
+    /// class that ticks then ([`Actor::TICKS_WHEN_PAUSED`](crate::actor::Actor::TICKS_WHEN_PAUSED)).
+    /// Unreal: an action with `UInputAction::bTriggerWhenPaused`.
+    pub fn state_when_paused(&self, action: &str) -> ActionState {
         self.actions.get(action).copied().unwrap_or_default()
     }
 
@@ -513,6 +527,26 @@ impl InputActions {
     }
 }
 
+/// The actions' states one frame on, with their new `values`.
+fn go_on(actions: &mut HashMap<String, ActionState>, values: &HashMap<String, Vec3>) {
+    // Those no longer bound go up too.
+    for (name, state) in actions.iter_mut() {
+        if !values.contains_key(name) {
+            *state = ActionState { completed: state.down, ..default() };
+        }
+    }
+    for (name, &value) in values {
+        let down = value != Vec3::ZERO;
+        let was = actions.get(name).is_some_and(|s| s.down);
+        if down || was {
+            actions.insert(name.clone(), ActionState { value, down, started: down && !was, completed: !down && was });
+        } else {
+            actions.remove(name);
+        }
+    }
+    actions.retain(|_, s| s.down || s.completed);
+}
+
 /// Each frame's action values, from the keys and buttons held and the mouse's
 /// movement, when the game reads them (none while a text box has the keys or in
 /// [`InputMode::Widgets`]: what's held then goes up). The mouse moves nothing
@@ -530,7 +564,8 @@ fn update_actions(world: &mut World) {
         let moved = world.get_resource::<LookDelta>().map_or(Vec2::ZERO, |l| l.0);
         input.mouse_moved = Vec2::new(moved.x, -moved.y);
     }
-    world.get_resource_or_init::<InputActions>().update(&input);
+    let paused = crate::pause::frame_paused(world);
+    world.get_resource_or_init::<InputActions>().update(&input, paused);
 }
 
 /// The project's keys as play starts ([`InputActions::add_project_input`]); what
@@ -614,23 +649,23 @@ mod tests {
         actions.bind_key("Walk", "Move", W, Vec3::NEG_Z);
         actions.bind_key("Walk", "Move", D, Vec3::X);
         actions.bind_key("Walk", "Move", S, Vec3::Z);
-        actions.update(&keys(&[W, D]));
+        actions.update(&keys(&[W, D]), false);
         assert_eq!(actions.state("Move"), ActionState::default(), "a context that's off does nothing");
 
-        actions.update(&keys(&[]));
+        actions.update(&keys(&[]), false);
         actions.add_context("Walk", 0, true);
         assert!(actions.has_context("Walk") && !actions.has_context("Drive"));
-        actions.update(&keys(&[W, D]));
+        actions.update(&keys(&[W, D]), false);
         let move_ = actions.state("Move");
         assert_eq!(move_.value, Vec3::new(1.0, 0.0, -1.0));
         assert!(move_.down && move_.started && !move_.completed);
-        actions.update(&keys(&[W, D]));
+        actions.update(&keys(&[W, D]), false);
         assert!(actions.state("Move").down && !actions.state("Move").started, "started only once");
 
         // W and S cancel out: zero is up.
-        actions.update(&keys(&[W, S]));
+        actions.update(&keys(&[W, S]), false);
         assert!(!actions.state("Move").down && actions.state("Move").completed);
-        actions.update(&keys(&[]));
+        actions.update(&keys(&[]), false);
         assert_eq!(actions.state("Move"), ActionState::default());
         assert_eq!(actions.state("Nothing"), ActionState::default());
     }
@@ -660,31 +695,31 @@ mod tests {
         actions.bind_key("Game", "Use", E, Vec3::X);
         actions.add_context("Game", 0, true);
         assert_eq!(actions.keys_for_action("Use"), [E]);
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[E]), false);
         assert!(actions.state("Use").started);
 
         // Rebound while held: it goes up, and the new key works.
         assert!(actions.unbind_key("Game", "Use", E));
         assert!(!actions.unbind_key("Game", "Use", E), "already gone");
         actions.bind_key("Game", "Use", MOUSE, Vec3::X);
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[E]), false);
         assert!(actions.state("Use").completed);
-        actions.update(&keys(&[MOUSE]));
+        actions.update(&keys(&[MOUSE]), false);
         assert!(actions.state("Use").started);
         assert_eq!(actions.keys_for_action("Use"), [MOUSE]);
 
         // Bound again, the value changes rather than adding a second binding.
         actions.bind_key("Game", "Use", MOUSE, Vec3::Y * 2.0);
-        actions.update(&keys(&[MOUSE]));
+        actions.update(&keys(&[MOUSE]), false);
         assert_eq!(actions.state("Use").value, Vec3::Y * 2.0);
 
         actions.remove_context("Game");
-        actions.update(&keys(&[MOUSE]));
+        actions.update(&keys(&[MOUSE]), false);
         assert!(actions.state("Use").completed && actions.keys_for_action("Use").is_empty());
-        actions.update(&keys(&[]));
+        actions.update(&keys(&[]), false);
         actions.add_context("Game", 0, true);
         actions.unbind_action("Game", "Use");
-        actions.update(&keys(&[MOUSE]));
+        actions.update(&keys(&[MOUSE]), false);
         assert!(!actions.state("Use").down && actions.keys_for_action("Use").is_empty());
     }
 
@@ -696,15 +731,15 @@ mod tests {
         actions.bind_key("Menu", "Close", E, Vec3::X);
         actions.add_context("Walk", 0, true);
         actions.add_context("Menu", 1, true);
-        actions.update(&keys(&[E, SPACE]));
+        actions.update(&keys(&[E, SPACE]), false);
         assert!(actions.state("Close").down && !actions.state("Use").down, "E is the menu's");
         assert!(actions.state("Jump").down, "keys the menu doesn't bind still work");
         assert!(actions.keys_for_action("Use").is_empty());
 
         // Of equal priority, both get it (once it's pressed again: see below).
         actions.add_context("Menu", 0, true);
-        actions.update(&keys(&[]));
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[]), false);
+        actions.update(&keys(&[E]), false);
         assert!(actions.state("Close").down && actions.state("Use").down);
     }
 
@@ -715,40 +750,40 @@ mod tests {
         let mut actions = InputActions::default();
         actions.bind_key("Walk", "Use", E, Vec3::X);
         actions.add_context("Walk", 0, true);
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[E]), false);
         assert!(actions.state("Use").started);
         actions.bind_key("Vehicle", "Exit", E, Vec3::X);
         actions.add_context("Vehicle", 1, true);
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[E]), false);
         assert!(!actions.state("Exit").down && actions.state("Use").completed, "E held through: nothing");
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[E]), false);
         assert!(!actions.state("Exit").down);
-        actions.update(&keys(&[]));
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[]), false);
+        actions.update(&keys(&[E]), false);
         assert!(actions.state("Exit").started, "pressed again, it counts");
 
         // The vehicle's context off with E held: E isn't Use again until pressed again.
         actions.remove_context("Vehicle");
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[E]), false);
         assert!(!actions.state("Use").down && actions.state("Exit").completed);
-        actions.update(&keys(&[]));
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[]), false);
+        actions.update(&keys(&[E]), false);
         assert!(actions.state("Use").started);
 
         // A key bound while held, in a context that's on, waits too.
         actions.bind_key("Walk", "Inspect", E, Vec3::X);
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[E]), false);
         assert!(actions.state("Use").down && !actions.state("Inspect").down);
 
         // Unless the context is turned on keeping held keys.
         actions.bind_key("Menu", "Close", SPACE, Vec3::X);
-        actions.update(&keys(&[SPACE]));
+        actions.update(&keys(&[SPACE]), false);
         actions.add_context("Menu", 2, false);
-        actions.update(&keys(&[SPACE]));
+        actions.update(&keys(&[SPACE]), false);
         assert!(actions.state("Close").started, "held keys count at once");
         // A key pressed only after its binding went live counts at once.
         actions.bind_key("Menu", "Back", W, Vec3::X);
-        actions.update(&keys(&[SPACE, W]));
+        actions.update(&keys(&[SPACE, W]), false);
         assert!(actions.state("Back").started);
     }
 
@@ -761,22 +796,22 @@ mod tests {
         actions.bind_key("Game", "Tilt", MouseAxis::Y, Vec3::X);
         actions.add_context("Game", 0, true);
         let moved = |x: f32, y: f32| HeldInput { mouse_moved: Vec2::new(x, y), ..default() };
-        actions.update(&moved(10.0, 20.0));
+        actions.update(&moved(10.0, 20.0), false);
         let look = actions.state("Look");
         assert!(look.value.abs_diff_eq(Vec3::new(0.1, -0.2, 0.0), 1e-6), "{}", look.value);
         assert!(look.down && look.started);
         assert_eq!(actions.state("Turn").value, Vec3::Z * 20.0);
         assert_eq!(actions.state("Tilt").value, Vec3::X * 20.0);
-        actions.update(&moved(-5.0, 0.0));
+        actions.update(&moved(-5.0, 0.0), false);
         assert!(actions.state("Look").down && !actions.state("Look").started);
         assert!(actions.state("Tilt").completed, "still across: up and down is zero");
-        actions.update(&moved(0.0, 0.0));
+        actions.update(&moved(0.0, 0.0), false);
         assert!(actions.state("Look").completed, "the mouse still: up");
         assert_eq!(actions.keys_for_action("Look"), [InputKey::MouseAxis(MouseAxis::XY)]);
 
         // Moving while bound counts at once: it isn't a key held through.
         actions.bind_key("Game", "Aim", MouseAxis::XY, Vec3::ONE);
-        actions.update(&moved(1.0, 1.0));
+        actions.update(&moved(1.0, 1.0), false);
         assert!(actions.state("Aim").started);
     }
 
@@ -858,7 +893,7 @@ mod tests {
         assert_eq!(actions.keys_for_action("Use"), [E]);
         assert!(actions.keys_for_action("Close").is_empty());
         assert!(actions.keys_for_action("Jump").is_empty(), "listed without a key: nothing, and no problem");
-        actions.update(&HeldInput { keys: [W, E].into(), mouse_moved: Vec2::new(2.0, 3.0) });
+        actions.update(&HeldInput { keys: [W, E].into(), mouse_moved: Vec2::new(2.0, 3.0) }, false);
         assert_eq!(actions.state("Move").value, Vec3::Y);
         assert_eq!(actions.state("Look").value, Vec3::new(2.0, 3.0, 0.0));
         assert!(actions.state("Use").started);
@@ -866,7 +901,7 @@ mod tests {
         // Game code turns the Menu on with a priority of its own (the file's
         // counts only with On at Start): 1 takes E from Walk's 0.
         actions.add_context("Menu", 1, false);
-        actions.update(&keys(&[E]));
+        actions.update(&keys(&[E]), false);
         assert!(actions.state("Close").down && !actions.state("Use").down);
     }
 
