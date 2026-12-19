@@ -630,10 +630,47 @@ struct BakeInput {
 }
 
 impl BakeInput {
+    /// Puts everything in an order that comes from the level alone, however it was
+    /// loaded: which of two things in one place is hit first, and how sums of
+    /// light round, follow the order. So the same level bakes the same light.
+    fn put_in_order(&mut self) {
+        self.surfaces.sort_by_cached_key(|s| {
+            let colors: Vec<_> = s.colors.iter().map(|c| c.to_array().map(f32::to_bits)).collect();
+            (bits_of(&s.affine), shape_of(&s.mesh), s.blocks, colors)
+        });
+        // The meshes of one copy stay together, so first by where a copy's first is.
+        let mut first: HashMap<Entity, [u32; 12]> = default();
+        for (copy, _, affine) in &self.shading {
+            let at = bits_of(affine);
+            first.entry(*copy).and_modify(|first| *first = at.min(*first)).or_insert(at);
+        }
+        // A shape many copies share is read once.
+        let mut shapes: HashMap<*const Mesh, u64> = default();
+        self.shading.sort_by_cached_key(|(copy, mesh, affine)| {
+            let shape = *shapes.entry(Arc::as_ptr(mesh)).or_insert_with(|| shape_of(mesh));
+            (first[copy], *copy, bits_of(affine), shape)
+        });
+        self.lamps.sort_by_cached_key(|lamp| {
+            let vectors = [lamp.position, lamp.axis, lamp.forward, lamp.color].map(|v| v.to_array().map(f32::to_bits));
+            (vectors, [lamp.range, lamp.edge, lamp.curve, lamp.bounce].map(f32::to_bits), lamp.shadows)
+        });
+    }
+
     /// Vertices worked out in all: each once for each of the two passes.
     fn vertices_to_do(&self) -> usize {
         2 * self.surfaces.iter().map(|s| s.mesh.count_vertices()).sum::<usize>()
     }
+}
+
+/// Where something is, as something to sort by.
+fn bits_of(affine: &Affine3A) -> [u32; 12] {
+    affine.to_cols_array().map(f32::to_bits)
+}
+
+/// A number for where a mesh's corners are. Not its triangles: a bake turns some.
+fn shape_of(mesh: &Mesh) -> u64 {
+    let corners = mesh.attribute(Mesh::ATTRIBUTE_POSITION).map_or(&[] as &[u8], |corners| corners.get_bytes());
+    hash_of(corners.iter().map(|byte| u64::from(*byte)))
 }
 
 /// The light of an object that showed `shown` when the bake started: a colour
@@ -702,7 +739,12 @@ fn per_vertex<T: Send + 'static>(
 /// The same number for the same light: every vertex's colour, in no order.
 fn fingerprint(mut colors: Vec<[u32; 4]>) -> u64 {
     colors.sort_unstable();
-    colors.iter().flatten().fold(0xcbf2_9ce4_8422_2325, |hash, bits| (hash ^ *bits as u64).wrapping_mul(0x0100_0000_01b3))
+    hash_of(colors.iter().flatten().map(|bits| *bits as u64))
+}
+
+/// FNV-1a, the same number on every run.
+fn hash_of(values: impl Iterator<Item = u64>) -> u64 {
+    values.fold(0xcbf2_9ce4_8422_2325, |hash, value| (hash ^ value).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// Works out the light of everything in `input`, on the thread it's called on
@@ -956,13 +998,12 @@ pub(crate) fn bake_vertex_lighting(
             taken.insert(handle.id(), mesh.clone());
             Some(mesh)
         };
-        let mut shading: Vec<_> = copies
+        let shading = copies
             .iter()
             .filter(|(_, copy, _, at, bounds, sways)| stays.contains(copy.object) && casts_baked_shadow(Sways::at_rest(*sways, bounds), at))
             .filter(|(entity, ..)| casts_shadow(*entity, &switched_off, &parents))
             .filter_map(|(_, copy, mesh, at, ..)| Some((copy.copy(), take(&mesh.0)?, at.affine())))
             .collect();
-        shading.sort_by_key(|(copy, ..)| *copy);
         let surfaces = statics
             .iter()
             .filter_map(|(entity, mesh3d, transform, material)| {
@@ -979,7 +1020,7 @@ pub(crate) fn bake_vertex_lighting(
             .filter(|(l, _)| l.mode != LightMobility::Dynamic)
             .map(|(l, t)| Lamp::new(l, t))
             .collect();
-        let input = BakeInput {
+        let mut input = BakeInput {
             surfaces,
             shading,
             lamps,
@@ -989,6 +1030,7 @@ pub(crate) fn bake_vertex_lighting(
             ambient: linear_rgb(env.ambient_color) * env.ambient_intensity,
             settings: settings.clone(),
         };
+        input.put_in_order();
         // The newest edit wins: a bake still running is dropped, its light never shown.
         build.job = None;
         if settings.in_background {
@@ -1307,6 +1349,58 @@ mod tests {
         let (sooner, _) = baked(1.0, 8.0);
         assert!(slower > on_floor * 1.3 && sooner < on_floor * 0.2, "{slower}, {on_floor}, {sooner}");
         assert_eq!(baked(1.0, 2.0), (on_floor, usual), "as it was");
+    }
+
+    /// Levels are loaded in any order; two floors in one place and what many lamps
+    /// add up to would show it.
+    #[test]
+    fn the_same_level_bakes_the_same_light_whatever_order_its_loaded_in() {
+        let place = |x: f32, y: f32| Transform::from_xyz(x, y, 0.3 * x);
+        let down = Quat::from_rotation_x(std::f32::consts::PI);
+        let things = [
+            (place(0.0, 0.0), Color::srgb(1.0, 0.1, 0.1)),
+            (place(0.4, 0.0), Color::srgb(0.1, 0.1, 1.0)),
+            (place(0.0, 0.0), Color::srgb(0.1, 1.0, 0.1)),
+            (place(0.1, 2.0).with_rotation(down), Color::WHITE),
+        ];
+        let lamps: Vec<_> = (0..7).map(|i| (place(i as f32 * 0.3 - 1.0, 1.0 + i as f32 * 0.07), 0.1 + i as f32 * 0.013)).collect();
+        let baked = |backwards: bool| {
+            let mut app = bake_app(NosEnvironment { sun_intensity: 0.0, ..default() });
+            let spawn = |app: &mut App, i: usize| {
+                let world = app.world_mut();
+                let mesh = world.resource_mut::<Assets<Mesh>>().add(Plane3d::default().mesh().size(2.0, 2.0).subdivisions(6));
+                let material = NosMaterial { base_color: things[i].1, ..default() };
+                let material = world.resource_mut::<Assets<NosMaterial>>().add(material);
+                let thing = (StaticGeometry, Mesh3d(mesh), MeshMaterial3d(material), GlobalTransform::from(things[i].0));
+                (i, world.spawn(thing).id())
+            };
+            let lamp = |app: &mut App, (at, intensity): &(Transform, f32)| {
+                let light = NosPointLight { intensity: *intensity, range: 5.0, mode: LightMobility::Baked, ..default() };
+                app.world_mut().spawn((light, GlobalTransform::from(*at)));
+            };
+            let mut spawned: Vec<(usize, Entity)> = if backwards {
+                lamps.iter().rev().for_each(|l| lamp(&mut app, l));
+                (0..things.len()).rev().map(|i| spawn(&mut app, i)).collect()
+            } else {
+                lamps.iter().for_each(|l| lamp(&mut app, l));
+                (0..things.len()).map(|i| spawn(&mut app, i)).collect()
+            };
+            spawned.sort();
+            app.world_mut().send_event(BakeLightingRequest);
+            app.update();
+            until_baked(&mut app);
+            let colors = |entity: Entity| {
+                let mesh = app.world().resource::<Assets<Mesh>>().get(&app.world().get::<Mesh3d>(entity).unwrap().0).unwrap();
+                let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { panic!("not baked") };
+                colors.iter().map(|c| c.map(f32::to_bits)).collect::<Vec<_>>()
+            };
+            let each: Vec<_> = spawned.iter().map(|(_, entity)| colors(*entity)).collect();
+            (fingerprint(each.concat()), each)
+        };
+        let (forwards, backwards) = (baked(false), baked(true));
+        assert!(forwards.1[3].iter().any(|c| c[0] != c[2]), "lit by the floors' colours");
+        assert_eq!(forwards.0, backwards.0);
+        assert!(forwards.1 == backwards.1);
     }
 
     #[test]
