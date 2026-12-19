@@ -33,11 +33,11 @@ use std::f32::consts::PI;
 
 use bevy::{
     pbr::{
-        CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, NotShadowCaster, PointLightShadowMap,
-        ShadowFilteringMethod,
+        check_views_lights_need_specialization, prepare_lights, specialize_shadows, CascadeShadowConfig, CascadeShadowConfigBuilder,
+        DirectionalLightShadowMap, NotShadowCaster, PointLightShadowMap, ShadowFilteringMethod,
     },
     prelude::*,
-    render::camera::Exposure,
+    render::{camera::Exposure, Render, RenderApp, RenderSet},
 };
 use serde::{Deserialize, Serialize};
 
@@ -229,6 +229,18 @@ impl Plugin for LightingMethodPlugin {
                 )
                     .chain(),
             );
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+        // Bevy 0.16 looks which shadows are to be drawn before it has made a new
+        // view's: its first picture had none at all, a flash of light at each cut
+        // to a new camera. Looked at again once they're made.
+        render_app.add_systems(
+            Render,
+            check_views_lights_need_specialization
+                .in_set(RenderSet::ManageViews)
+                .after(prepare_lights)
+                .before(specialize_shadows::<NosMaterial>)
+                .before(specialize_shadows::<StandardMaterial>),
+        );
     }
 }
 

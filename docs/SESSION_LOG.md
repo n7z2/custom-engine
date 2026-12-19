@@ -5,6 +5,57 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 139, Simulate in the editor (item 34 part 4)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts")
+- Simulate (Alt+S): top bar beside Play, Edit > Play, Preferences > Shortcuts, its own icon, a
+  sign in the viewport. It's Play detached from the start, on part 3's `detach.rs` and
+  `detached_view`: the editor's camera and view (Perspective, Top...) stay, and the game's first
+  frame already has no mouse and no keys, whatever it asks for as it starts
+- F8 while simulating says **Control Player** and goes into the player; from there it's as Play
+  (Detach, Back to Player). Pause, Step, Stop, picking and what part 3 refuses: as detached
+- Stop leaves the editor's camera where it was flown while simulating, and its view, as Unreal
+  does (from memory). A Detach later in the same play doesn't move it, as in part 3
+- Simulate does nothing while playing; pressed as a level opens, or with the game opening
+  another, the view stays the editor's
+- `--simulate` for hidden runs, beside `--play`
+- Fixed in the engine: a game that frees the mouse in its first frame
+  (`input.set_mouse_captured(false)`) had it taken again a frame later. No new function (C API 49)
+- Fixed in the engine: the first picture from a new camera had no shadows, a bright flash for one
+  frame, at Simulate and part 3's Detach as at any cut to a new camera (Bevy 0.16 looks which
+  shadows to draw before a new view has any; it looks again now, `render/lighting.rs`)
+
+**The player while simulating**: Unreal makes no player then; ours is an object of the level, so
+it's there and stands where it's placed, without input. In the Apartment: the Stalker, once woken,
+still comes for them, and doors and zones would answer to them, but nothing brings them there;
+the options menu (Tab), E and the flashlight's key do nothing; the night, the cameras, the TV and
+sounds go on, heard from the editor's camera; its screen widgets (crosshair, camcorder) aren't
+shown, those on panels and camera pictures are
+
+**Tests**: 938 pass, 2 fail in the full run: both of `editor_speed.rs`, one frame each of 478 ms,
+and twice more run alone (443 to 490 ms). The computer was in standby again from 06:29 (506 in
+Windows' log, no 507 since), where the older code stalls the same way; not seen passing on this
+code, so to be run again awake
+
+**Checked by eye** (`target/s128/i34p4`)
+- Simulate in Perspective and Top: the same place, view and light as editing, also in its first
+  frame (compared with the editing picture); the sign, the player standing there, no crosshair
+- F8 in: the player's view as with Play; F8 out: Detached, from their eyes. Detach's first frame
+  has its shadows now
+- Paused with Tab pressed: both signs, no options menu. Stop after flying to the sofa: editing
+  again, the camera where it was flown
+- The top bar and its tooltips, Edit > Play and Preferences > Shortcuts
+
+**Unverified**
+- `editor_speed.rs` on this code with the computer awake
+- By hand: Alt+S on the real keyboard (Windows gives AltGr+S as Alt+S, as it does Alt+P's), the
+  real mouse on the first frames, how it sounds
+- Where Unreal leaves the camera after Simulate, and what its button says: from memory
+
+**Next**: item 34 part 5, changes while playing
+
+---
+
 ## 2026-12-19: Session 138, Detach in the editor (item 34 part 3)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts")

@@ -1212,9 +1212,8 @@ prefab is the objects with all their settings and classes.
 ## 9. Play In Editor
 What there is: Play and Stop; the level goes back as it was on Stop.
 - [ ] Play options dropdown as Unreal's: Selected Viewport, New Editor Window,
-      Standalone Game, Simulate (physics and classes run, no player); Simulate
-      also a button in the top bar's middle, beside Play (rule 15's layout; left
-      out of item 21 part 3 until it exists)
+      Standalone Game (item 34 parts 6 and 7). Simulate is a button in the
+      top bar's middle, beside Play, not a line here (done, item 34 part 4)
 - [x] Pause and step one frame (item 34 part 2)
 - [x] Eject (F8) to fly around freely while playing and
       select things, F8 again to go back to the player (item 34 part 3: Detach)
@@ -1272,9 +1271,16 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
       playing show at once and go on Stop (Level Settings' too), a model's file
       can't change, and there's no gizmo, Delete, Duplicate or Undo. The cursor
       the game hides hides only over the viewport (the line above)
-- [ ] **Part 4: Simulate (Alt+S).** Physics and classes run, no player is
-      controlled, the editor's camera stays: Play, detached from the start.
-      On the top bar beside Play
+- [x] **Part 4: Simulate (Alt+S).** Physics and classes run, no player is
+      controlled, the editor's camera stays, in its own view: Play, detached
+      from the start, before the game's first frame (`detach::play`). On the top
+      bar beside Play, in Edit > Play and Preferences > Shortcuts; a sign in the
+      viewport. F8 then says **Control Player** (Possess) and goes into the
+      player; from there it's as Play: Detach, Back to Player. Stop leaves the
+      editor's camera where it was flown while simulating, as Unreal's; a Detach
+      later in the same play doesn't move it. Where it differs: in Unreal no
+      player is made; ours is an object of the level, so it's there and stands,
+      is seen by the game's classes and sets off what it stands in
 - [ ] **Part 5: changes while playing.** Properties edits show at once and go on
       Stop; Keep Changes (K) keeps the selected object's
 - [ ] **Part 6: Start Here, and In Its Own Program** (our names for Unreal's Play

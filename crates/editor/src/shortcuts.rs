@@ -308,6 +308,7 @@ impl Command {
             M::NewCppClass,
             M::OpenCppProject,
             M::Play,
+            M::Simulate,
             M::Pause,
             M::Step,
             M::Detach,
@@ -364,7 +365,7 @@ impl Command {
             Self::Menu(M::NewLevel(_) | M::SaveLevel | M::SaveLevelAs | M::Exit) => Group::Level,
             Self::Menu(M::ProjectSettings | M::Preferences) | Self::AssetTray => Group::Windows,
             Self::Menu(M::BakeLighting | M::BuildCpp | M::CancelBuild | M::HotReload | M::NewCppClass | M::OpenCppProject) => Group::Build,
-            Self::Menu(M::Play | M::Pause | M::Step | M::Detach | M::Stop) | Self::FreeMouse => Group::Play,
+            Self::Menu(M::Play | M::Simulate | M::Pause | M::Step | M::Detach | M::Stop) | Self::FreeMouse => Group::Play,
             Self::Menu(_) => Group::Edit,
             Self::View(_) => Group::Views,
             Self::DrawMode(_) => Group::DrawModes,
@@ -424,6 +425,7 @@ impl Command {
             Self::Menu(M::ShowAll) => vec![Chord::ctrl(KeyH)],
             Self::Menu(M::DropToFloor) => vec![Chord::key(End)],
             Self::Menu(M::Play) => vec![alt(KeyP)],
+            Self::Menu(M::Simulate) => vec![alt(KeyS)],
             // While playing only, so not Deselect All's.
             Self::Menu(M::Stop) => vec![Chord::key(Escape)],
             // Unreal's; it has none for its frame step either.
@@ -491,6 +493,7 @@ impl Command {
             Self::Menu(M::ShowAll) => "ShowAll",
             Self::Menu(M::DropToFloor) => "DropToFloor",
             Self::Menu(M::Play) => "Play",
+            Self::Menu(M::Simulate) => "Simulate",
             Self::Menu(M::Stop) => "Stop",
             Self::Menu(M::Pause) => "Pause",
             Self::Menu(M::Step) => "Step",

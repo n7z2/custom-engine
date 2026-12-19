@@ -18,6 +18,7 @@ use crate::{
     add::add_menu,
     camera::{EditorCamera, EditorCameraPose},
     content::{content_browser, Content, DraggedAsset, Placing},
+    detach::{is_simulating, BeforeDetach},
     gizmo::{self, GizmoSettings},
     history::EditorHistory,
     layout::{EditorLayout, EditorTab},
@@ -339,13 +340,14 @@ pub fn ui_menu_bar(
     mut volumes: ResMut<SoundVolumes>,
     project: Option<Res<ProjectSettings>>,
     classes: Res<ActorRegistry>,
-    (mut layout, mut forced_menu, mut forced_tool, preferences, pause, detached): (
+    (mut layout, mut forced_menu, mut forced_tool, preferences, pause, detached, before): (
         ResMut<EditorLayout>,
         Local<Option<Option<Menu>>>,
         Local<Option<Option<Tool>>>,
         Res<crate::preferences::Preferences>,
         Option<Res<GamePause>>,
         Option<Res<ViewDetached>>,
+        Option<Res<BeforeDetach>>,
     ),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
@@ -359,6 +361,7 @@ pub fn ui_menu_bar(
     let mut now = MenuContext::new(playing, &state, &history, &preferences.shortcuts);
     now.held = pause.is_some_and(|p| p.is_held());
     now.detached = view_detached(detached);
+    now.simulating = is_simulating(before);
     let mut clicked = None;
     let mut buttons = Vec::new();
     let mut bar_id = None;
@@ -684,7 +687,12 @@ pub fn ui_viewport(
     // Where the mouse went down to drag a box.
     mut box_start: Local<Option<egui::Pos2>>,
     mut picture_cursor: ResMut<nos_engine::widget::PictureCursor>,
-    (pause, detached, preferences): (Option<Res<GamePause>>, Option<Res<ViewDetached>>, Option<Res<crate::preferences::Preferences>>),
+    (pause, detached, before, preferences): (
+        Option<Res<GamePause>>,
+        Option<Res<ViewDetached>>,
+        Option<Res<BeforeDetach>>,
+        Option<Res<crate::preferences::Preferences>>,
+    ),
 ) {
     let editing = *mode.get() == EngineMode::Editing;
     let detached = !editing && view_detached(detached);
@@ -738,7 +746,7 @@ pub fn ui_viewport(
             }
             if detached {
                 let keymap = preferences.map(|p| p.shortcuts.clone()).unwrap_or_default();
-                crate::detach::detached_sign(ui, image_rect, &signs, &keymap);
+                crate::detach::detached_sign(ui, image_rect, &signs, &keymap, is_simulating(before));
             }
             // Hover / click are read from raw pointer state rather than the
             // egui response: the gizmo places its own widget under the cursor,

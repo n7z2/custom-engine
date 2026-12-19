@@ -42,7 +42,7 @@ impl EditorCamera {
 #[derive(Resource, Default)]
 pub struct EditorCameraPose(pub Transform);
 
-/// Camera transform before pressing Play, restored on Stop.
+/// Camera transform before pressing Play, or where Simulate left it, restored on Stop.
 #[derive(Resource, Default)]
 pub struct SavedEditorCamera(pub Option<Transform>);
 
@@ -174,7 +174,8 @@ pub fn editor_shortcuts(
 ///   [`MenuCommand::Step`]). As with Esc, a text box of the game that has the
 ///   keyboard keeps the key while the game runs; not while it's held.
 /// - F8 detaches the view from the player and gives it back
-///   ([`MenuCommand::Detach`]), by the same rules. While it's detached the other
+///   ([`MenuCommand::Detach`]), by the same rules. While it's detached (from the
+///   start, by Simulate) the other
 ///   keys and the mouse are the editor's as when editing, and none the game's.
 /// - While the mouse is free, a click on the editor's panels is the editor's,
 ///   not the game's (Slate gives it to the panel, never to the game's viewport).
@@ -293,6 +294,15 @@ pub fn save_editor_camera(
     cameras: Query<&Transform, With<EditorCamera>>,
 ) {
     saved.0 = cameras.single().ok().copied();
+}
+
+/// [`save_editor_camera`] while playing: Stop puts the editor's camera where it
+/// is now.
+pub fn save_pose(world: &mut World) {
+    let mut cameras = world.query_filtered::<&Transform, With<EditorCamera>>();
+    if let Ok(at) = cameras.single(world).copied() {
+        world.insert_resource(SavedEditorCamera(Some(at)));
+    }
 }
 
 pub fn restore_editor_camera(

@@ -83,7 +83,7 @@
 //!   Mode > Lighting Method); `--viewport-menu options` (or `render-scale`, with
 //!   its submenu, `view-mode` or `show`) shows that menu open (`viewport`).
 //! * `--play` presses Play, to see the game's own classes at work: its widgets
-//!   over the view, what they say. `--bake-lighting` runs Build > Bake
+//!   over the view, what they say; `--simulate` presses Simulate. `--bake-lighting` runs Build > Bake
 //!   Lighting, `--hot-reload` Build > Hot Reload (at frame 30, so `--play`
 //!   plays with the game's C++ loaded again), `--build-cpp` Build > Build C++
 //!   (at frame 30: take the picture later to see it built, or failed, with
@@ -274,6 +274,7 @@ struct AutoScreenshot {
     tray_size: Option<String>,
     tray_auto_hide: bool,
     play: bool,
+    simulate: bool,
     bake_lighting: bool,
     hot_reload: bool,
     build_cpp: bool,
@@ -329,6 +330,7 @@ impl AutoScreenshot {
             close_tab: value_after("--close-tab"),
             open_tab: value_after("--open-tab"),
             play: args.iter().any(|a| a == "--play"),
+            simulate: args.iter().any(|a| a == "--simulate"),
             bake_lighting: args.iter().any(|a| a == "--bake-lighting"),
             no_light_wait: args.iter().any(|a| a == "--no-light-wait"),
             hot_reload: args.iter().any(|a| a == "--hot-reload"),
@@ -703,6 +705,9 @@ fn auto_screenshot(
         }
         if auto.play {
             mode.set(nos_engine::EngineMode::Playing);
+        }
+        if auto.simulate {
+            commands.queue(|world: &mut World| crate::menu::run(world, crate::menu::MenuCommand::Simulate));
         }
         if let Some(find) = &auto.properties_search {
             state.details_search = find.clone();

@@ -92,6 +92,9 @@ pub enum MenuCommand {
     DropToFloor,
     /// The toolbar's Play (Alt+P): play in the viewport.
     Play,
+    /// Play without a player: the game goes on, the editor's camera stays (Alt+S;
+    /// Unreal: Simulate).
+    Simulate,
     /// The toolbar's Stop while playing (Esc).
     Stop,
     /// Holds the game still while playing, or lets it go on: Pause, and Resume
@@ -101,7 +104,7 @@ pub enum MenuCommand {
     Step,
     /// The view off the player while playing, the editor's own camera flying
     /// through the game (Unreal: Eject), and Back to Player in its place while it
-    /// is (Unreal: Possess); F8.
+    /// is (Unreal: Possess); while simulating, Control Player; F8.
     Detach,
     /// Edit > Project Settings: opens its window.
     ProjectSettings,
@@ -126,7 +129,7 @@ pub enum MenuCommand {
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -145,6 +148,7 @@ impl MenuCommand {
         Self::ShowAll,
         Self::DropToFloor,
         Self::Play,
+        Self::Simulate,
         Self::Stop,
         Self::Pause,
         Self::Step,
@@ -179,6 +183,7 @@ impl MenuCommand {
             Self::ShowAll => "Show All",
             Self::DropToFloor => "Drop to Floor",
             Self::Play => "Play",
+            Self::Simulate => "Simulate",
             Self::Stop => "Stop",
             Self::Pause => "Pause",
             Self::Step => "Step",
@@ -212,6 +217,7 @@ impl MenuCommand {
             Self::ShowAll => icons::EYE,
             Self::DropToFloor => icons::ARROW_LINE_DOWN,
             Self::Play => icons::PLAY,
+            Self::Simulate => icons::FLASK,
             Self::Stop => icons::STOP,
             Self::Pause => icons::PAUSE,
             Self::Step => icons::SKIP_FORWARD,
@@ -227,10 +233,12 @@ impl MenuCommand {
     }
 
     /// Its words and icon as things are now: Pause is Resume while the game is
-    /// held, and Detach is Back to Player while detached; the others are as ever.
+    /// held, and Detach is Back to Player while detached (Control Player while
+    /// simulating: they haven't been controlled yet); the others are as ever.
     pub fn shown(self, now: &MenuContext) -> (&'static str, &'static str) {
         match self {
             Self::Pause if now.held => ("Resume", icons::PLAY),
+            Self::Detach if now.simulating => ("Control Player", icons::PERSON_SIMPLE_WALK),
             Self::Detach if now.detached => ("Back to Player", icons::PERSON_SIMPLE_WALK),
             _ => (self.label(), self.icon()),
         }
@@ -268,7 +276,7 @@ impl MenuCommand {
         use MenuCommand::*;
         let editing = "Not while playing";
         match self {
-            Play if now.playing => Some("Already playing"),
+            Play | Simulate if now.playing => Some("Already playing"),
             Stop | Pause | Step | Detach if !now.playing => Some("Not playing"),
             Step if !now.held => Some("Pause first: it then goes on a frame at a time"),
             BuildCpp if now.building => Some("Already building: Build > Cancel Build stops it"),
@@ -279,7 +287,7 @@ impl MenuCommand {
             // Unreal; Hot Reload is asked then, and done when play stops; a
             // build runs while playing, as Unreal's, and reloads at Stop; so
             // a new class can be made then too.
-            NewLevel(_) | Exit | Play | Stop | Pause | Step | Detach | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild | NewCppClass
+            NewLevel(_) | Exit | Play | Simulate | Stop | Pause | Step | Detach | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild | NewCppClass
             | OpenCppProject => None,
             // Looking at the game from outside it, what's playing can be selected.
             SelectAll | InvertSelection if now.detached => None,
@@ -304,6 +312,8 @@ pub struct MenuContext {
     pub held: bool,
     /// While playing: the view is detached from the player.
     pub detached: bool,
+    /// ...from the start, by Simulate.
+    pub simulating: bool,
     /// How many objects are selected.
     pub selected: usize,
     /// What Undo and Redo would do, e.g. "Move TV".
@@ -340,6 +350,7 @@ impl MenuContext {
             playing,
             held: false,
             detached: false,
+            simulating: false,
             selected: state.selected.all().len(),
             undo: history.next_label(HistoryRequest::Undo).map(str::to_owned),
             redo: history.next_label(HistoryRequest::Redo).map(str::to_owned),
@@ -403,6 +414,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Separator,
             Heading("PLAY"),
             Command(C::Play),
+            Command(C::Simulate),
             Command(C::Pause),
             Command(C::Step),
             Command(C::Detach),
@@ -669,9 +681,8 @@ pub fn run(world: &mut World, command: MenuCommand) {
         HideSelected => selection::set_hidden(world, &selected, true),
         ShowAll => selection::show_all(world),
         DropToFloor => world.resource_mut::<EditorState>().drop_to_floor = true,
-        Play => {
-            world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
-        }
+        Play => crate::detach::play(world, false),
+        Simulate => crate::detach::play(world, true),
         Stop => {
             world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
         }
@@ -792,7 +803,7 @@ mod tests {
         use MenuCommand as C;
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
-        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::Pause, C::Step, C::Detach, C::Stop, C::Preferences, C::ProjectSettings]);
+        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::Simulate, C::Pause, C::Step, C::Detach, C::Stop, C::Preferences, C::ProjectSettings]);
         assert_eq!(lines(Menu::Build), [C::BakeLighting, C::BuildCpp, C::CancelBuild, C::HotReload]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
@@ -835,7 +846,7 @@ mod tests {
         assert_eq!(text(C::HideSelected), "H");
         assert_eq!(text(C::ShowAll), "Ctrl+H");
         assert_eq!(text(C::DropToFloor), "End");
-        assert_eq!(text(C::Play), "Alt+P");
+        assert_eq!((text(C::Play), text(C::Simulate)), ("Alt+P".into(), "Alt+S".into()));
         assert_eq!(text(C::Stop), "Esc");
         assert_eq!((text(C::Pause), text(C::Step)), ("Pause".into(), String::new()), "Step has none there either");
         assert_eq!(text(C::Detach), "F8");
@@ -890,6 +901,9 @@ mod tests {
         let detached = MenuContext { detached: true, ..playing };
         assert_eq!(shortcut_command(&keys(&[], KeyCode::F8), &detached), Some(MenuCommand::Detach), "back");
         assert_eq!(MenuCommand::Detach.shown(&detached).0, "Back to Player");
+        let simulating = MenuContext { simulating: true, ..detached.clone() };
+        assert_eq!(MenuCommand::Detach.shown(&simulating).0, "Control Player");
+        assert_eq!(shortcut_command(&keys(&[KeyCode::AltLeft], KeyCode::KeyS), &simulating), None, "already playing");
         assert_eq!(shortcut_command(&keys(&[KeyCode::ControlLeft], KeyCode::KeyA), &detached), Some(MenuCommand::SelectAll));
         assert_eq!(MenuCommand::DeselectAll.why_not(&detached), None);
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &detached), Some(MenuCommand::Stop));
@@ -966,10 +980,11 @@ mod tests {
         let changed = MenuContext { colour_changed: true, ..can_redo };
         assert_eq!(shortcut_command(&redo, &changed), None);
         assert_eq!(C::Redo.why_not(&changed), Some("A colour is being picked"));
-        // AltGr (the right Alt alone, as winit gives it on Windows) + S types a
-        // letter; Ctrl with either Alt + S is Save As.
+        // AltGr (the right Alt alone, as winit gives it on Windows) + S doesn't
+        // save: it's an Alt as any (in a text field it types a letter); Ctrl with
+        // either Alt + S is Save As.
         let now = MenuContext::default();
-        assert_eq!(shortcut_command(&keys(&[KeyCode::AltRight], KeyCode::KeyS), &now), None);
+        assert_eq!(shortcut_command(&keys(&[KeyCode::AltRight], KeyCode::KeyS), &now), Some(C::Simulate));
         for alt in [KeyCode::AltLeft, KeyCode::AltRight] {
             let save_as = keys(&[KeyCode::ControlLeft, alt], KeyCode::KeyS);
             assert_eq!(shortcut_command(&save_as, &now), Some(C::SaveLevelAs), "{alt:?}");
@@ -1049,7 +1064,9 @@ mod tests {
         assert_eq!(C::SaveLevel.why_not(&playing), Some("Not while playing"));
         assert_eq!(C::Exit.why_not(&playing), None);
         assert_eq!(C::Stop.why_not(&playing), None);
-        assert_eq!(C::Play.why_not(&playing), Some("Already playing"));
+        for command in [C::Play, C::Simulate] {
+            assert_eq!((command.why_not(&nothing), command.why_not(&playing)), (None, Some("Already playing")));
+        }
         // Pause while playing, Resume in its place while held, and only then Step.
         assert_eq!((C::Pause.why_not(&nothing), C::Step.why_not(&nothing)), (Some("Not playing"), Some("Not playing")));
         assert_eq!((C::Pause.why_not(&playing), C::Pause.shown(&playing).0), (None, "Pause"));

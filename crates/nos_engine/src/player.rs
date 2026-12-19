@@ -38,6 +38,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<LookDelta>()
             .init_resource::<MouseCaptured>()
             .init_resource::<PlayerInput>()
+            .init_resource::<InputModeInUse>()
             .init_resource::<HeldKeys>()
             .add_event::<KeyboardInput>()
             .add_event::<MouseButtonInput>()
@@ -324,23 +325,27 @@ fn release_keys_when_typing_ends(world: &mut World, mut was: Local<bool>) {
     *was = typing;
 }
 
+/// The input mode and cursor setting the mouse was last made to follow.
+#[derive(Resource, Default)]
+struct InputModeInUse(PlayerInput);
+
 /// Frees or takes the mouse, and shows or hides its cursor, as the input mode
 /// and cursor setting ask, when they change.
 fn use_input_mode(
     input: Res<PlayerInput>,
-    mut last: Local<Option<PlayerInput>>,
+    mut last: ResMut<InputModeInUse>,
     mut captured: ResMut<MouseCaptured>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
     detached: Option<Res<ViewDetached>>,
 ) {
-    if *last == Some(*input) {
+    if last.0 == *input {
         return;
     }
     // A tool has the mouse: what the game asks holds once it's given back
     // (`use_games_mouse`).
     let the_games = !view_detached(detached);
-    let mode_changed = last.is_none_or(|l| l.mode != input.mode);
-    *last = Some(*input);
+    let mode_changed = last.0.mode != input.mode;
+    last.0 = *input;
     match input.mode {
         // Taken again when the game gets its mode back; a change of the cursor
         // alone leaves a mouse the game freed (`set_mouse_captured`) free.
@@ -360,9 +365,12 @@ fn use_input_mode(
     }
 }
 
-/// Play starts and stops in the game's mode, the cursor hidden.
-fn reset_input_mode(mut input: ResMut<PlayerInput>, mut held: ResMut<HeldKeys>) {
+/// Play starts and stops in the game's mode, the cursor hidden. The mouse is taken
+/// and freed with it, not a frame later: a game that frees it in its first frame
+/// keeps it free.
+fn reset_input_mode(mut input: ResMut<PlayerInput>, mut in_use: ResMut<InputModeInUse>, mut held: ResMut<HeldKeys>) {
     *input = PlayerInput::default();
+    in_use.0 = *input;
     *held = HeldKeys::default();
 }
 
@@ -563,6 +571,25 @@ mod tests {
 
     fn grab(app: &App, window: Entity) -> CursorGrabMode {
         app.world().get::<Window>(window).unwrap().cursor_options.grab_mode
+    }
+
+    /// A game that frees the mouse in its first frame, the first time it's played
+    /// and after a play that ended in a menu's mode.
+    #[test]
+    fn a_mouse_freed_in_the_first_frame_stays_free() {
+        let mut app = test_app(60.0);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        for _ in 0..2 {
+            app.update();
+            assert_ne!(grab(&app, window), CursorGrabMode::None, "taken as play starts");
+            set_mouse_captured(app.world_mut(), false);
+            run(&mut app, 0.1);
+            assert_eq!(cursor(&app, window), (CursorGrabMode::None, true));
+            set_input_mode(app.world_mut(), InputMode::Widgets);
+            app.update();
+            stop(&mut app);
+            app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        }
     }
 
     #[test]

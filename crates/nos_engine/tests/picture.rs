@@ -4,6 +4,7 @@
 mod drawing;
 
 use bevy::{
+    core_pipeline::tonemapping::Tonemapping,
     pbr::RenderMeshInstances,
     prelude::*,
     render::RenderApp,
@@ -472,4 +473,44 @@ fn shadows_do_not_ask_about_light_groups() {
     let picture = view.draw();
     let without = color_at(&picture, 0.5 + 0.56 / 4.0 / 2.0 / (30f32.to_radians().tan() * 4.0 / 3.0), 0.5).x;
     assert!(without > 0.03, "{without}");
+}
+
+/// A camera that starts to draw (a cut to another one, the editor's while a
+/// level plays) has the lights' shadows from its very first picture on, the
+/// sun's and a lamp's alike: no flash of a level with none.
+#[test]
+fn a_new_cameras_first_picture_has_shadows() {
+    let sun = NosEnvironment { sun_intensity: 1.0, sun_direction: Vec3::new(0.0, 0.0, -1.0), sun_shadows: true, ..dark() };
+    for (name, environment, lamp) in [("sun", sun, false), ("lamp", dark(), true)] {
+        let mut view = Drawing::new(environment);
+        let white = || NosMaterial { base_color: Color::WHITE, ..default() };
+        view.solid(Vec3::new(20.0, 20.0, 0.1), Vec3::new(0.0, 0.0, -6.0), white());
+        // Between the light and the wall, seen beside its shadow.
+        view.solid(Vec3::new(1.0, 1.0, 0.1), Vec3::new(0.0, 0.0, -3.0), white());
+        if lamp {
+            let light = NosPointLight { intensity: 4.0, range: 20.0, shadows: true, ..default() };
+            view.app.world_mut().spawn((light, Transform::from_xyz(0.0, 0.0, 0.5)));
+        }
+        view.draw();
+        let world = view.app.world_mut();
+        let mut first = world.get_mut::<Camera>(view.camera).unwrap();
+        let camera = Camera { is_active: true, ..first.clone() };
+        first.is_active = false;
+        let projection = world.get::<Projection>(view.camera).unwrap().clone();
+        // Off to the side, so the wall's shadow shows past the box.
+        let place = Transform::from_xyz(3.0, 0.0, 0.0).looking_at(Vec3::new(0.0, 0.0, -6.0), Vec3::Y);
+        view.camera = world.spawn((Camera3d::default(), camera, projection, Msaa::Off, Tonemapping::None, place)).id();
+
+        let at_first = view.next_frame();
+        let later = view.draw();
+        let (shadow, lit) = (color_at(&later, 0.5, 0.5).x, color_at(&later, 0.9, 0.5).x);
+        assert!(shadow < lit * 0.5, "{name}: the middle of the wall is in shadow: {shadow}, {lit} beside it");
+        let most = (0..SIZE.x * SIZE.y)
+            .map(|i| {
+                let at = |image: &Image| image.get_color_at(i % SIZE.x, i / SIZE.x).unwrap().to_linear().red;
+                (at(&at_first) - at(&later)).abs()
+            })
+            .fold(0.0, f32::max);
+        assert!(most < 0.02, "{name}: the first picture as the later ones: {most} off");
+    }
 }
