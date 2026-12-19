@@ -8,7 +8,7 @@
 //! - its `///` comment, the field's tooltip in Details unless the class's
 //!   `fields` gives one;
 //! - its type, through the engine's `FieldValue` trait: a number, a whole
-//!   number, a bool, a text, an `ObjectRef<T>` (with `T`'s name) or a `Vec` of
+//!   number, a bool, a text, an `ObjectRef<T>` or `DataRef<T>` (with `T`'s name) or a `Vec` of
 //!   one of those (its elements' kind, known even when it's empty). A type the
 //!   engine can't describe (your own struct, a `Vec3`) is shown as before, from
 //!   its default's value ("set in code" in Details). So is a field saved by its
@@ -31,7 +31,7 @@ use quote::quote;
 use syn::{meta::ParseNestedMeta, parse_macro_input, Data, DeriveInput, Fields, LitStr, Token};
 
 /// Implements `ClassFields` for an actor class's struct: each field's saved
-/// name, its `///` comment and its type. Every `Actor` needs it.
+/// name, its `///` comment and its type. Every `Actor` and `GameData` needs it.
 #[proc_macro_derive(ClassFields)]
 pub fn derive_class_fields(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -66,11 +66,11 @@ fn class_fields(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
             Fields::Unnamed(_) => {
                 return Err(syn::Error::new_spanned(
                     name,
-                    "ClassFields: an actor class is a struct with named fields (its fields are saved by name)",
+                    "ClassFields: an actor class or a kind of data is a struct with named fields (its fields are saved by name)",
                 ))
             }
         },
-        _ => return Err(syn::Error::new_spanned(name, "ClassFields: an actor class is a struct with named fields")),
+        _ => return Err(syn::Error::new_spanned(name, "ClassFields: an actor class or a kind of data is a struct with named fields")),
     };
     let mut entries = Vec::new();
     for field in fields {

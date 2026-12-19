@@ -5,6 +5,67 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 147, data assets for game code (item 35 part 2a of 4)
+
+Part 2 is done in two ([Game code](roadmap/GAME_CODE.md), "Roadmap item 35 in parts"): this is game code's half.
+Making and editing the files in the editor is 2b; until then they're written by hand.
+
+**Done** (Rust and C++, C API 52)
+- A game declares a kind of data as it does a class: Rust `GameData` and `add_data`, C++ `nos::GameData` and
+  `NOS_DATA(Item)`. A class's fields, but no object of the level
+- A file each, `Name.data.ron`: the kind and what differs from its defaults. A field or a kind the game no longer has,
+  or a value of the wrong kind, stays in the file and is said in the log
+- `DataRef<Item>` as a field (also in lists and in a kind of data, two may name each other); `data.get<Item>(name)`,
+  `data.all<Item>()`. Read only
+- Read as play starts, let go of after the last `on_end`. Changed while playing in the editor, the values change at
+  once, between two frames, in the same place in memory: a C++ pointer to one is good until Stop. Hot Reload swaps
+  kinds as it does classes, and says which went
+- Editor, the least it needs: the files in Assets with an icon, a colour and an Only button, the kind in the tooltip;
+  a picker in Properties with only that kind; renames and moves followed in them and by what names them
+- The Apartment has the kind `Item` (name, picture, model) and the tape's file. Nothing in play reads it before part 4;
+  its tests do
+- `camera.view_point()` outside first person: the camera's place in the world, also when it's attached to something
+- After the review: a folder renamed or moved in Assets changes only paths in files. Before, every text in quotes equal
+  to its name went too: a data file's kind (`"Item"`) and field names, and in levels, an older bug, a class, an object's
+  name, its tags and its folder in the Scene list (the Apartment's is also called Lights). In a data file only fields
+  said to be assets or data follow, in a class not those naming an object; a field or a kind the game doesn't know is
+  followed as a path. Comments and layout stay. The Delete window counts the same way
+- After the second review: a field called `kind` is followed too; a mesh's name, a volume's tag and filter, a sound's
+  group and a shader setting's name stay. A test fills every text a level can have and compares what changes in the file
+  with what changes in the open level, so a new one is noticed
+- Older faults in the same code: files are written beside and then swapped in, so one is never left empty (saving a
+  sequence too); one that can't be written no longer stops the others or the open level, and the message names it; names
+  with an apostrophe, or letters with an accent mark of their own, are found in the files
+- Also: a `DataRef` in a class it's built on can be a field; a saved value of the wrong kind gives a `DataRef` field its
+  default with its values; data files in linked folders and with the ending in capitals are read, as Assets lists them;
+  two classes or kinds of one name are said in the log; the picker of a kind that isn't listed is empty
+
+**Tests** (Windows `cargo.exe`, full run on the final code): `cargo build` clean;
+`cargo test --workspace --lib --bins --tests --no-fail-fast`: 1067 passed, 2 failed, 1 ignored (engine 476, editor 394,
+Apartment's classes 82). The two are the editor speed tests: the computer was in standby for two minutes of that run, and
+they stalled on single frames of 453 and 506 ms, as known there. Awake, that file alone passed three times. New ones:
+data assets in Rust, from C++ with their layout, a C++ pointer kept while the file changes, Hot Reload, 500 files read (46 ms), the Apartment's files, the picker, moves and renames, a file saved while the editor
+plays, folders called as a kind, a field, a class and an object renamed, fields called `kind`, every text of a level, a
+read-only prefab, names with an apostrophe or accents, the view point
+
+**Checked by eye** (hidden, in `target/s128/i35p2`: a small project of its own with six data files)
+- Assets: the icon, the names without their ending, the tooltip with the kind. Properties: a field, another kind's and an
+  array; the open picker lists the three Items of the six files
+- `nos_game` and Play read them by their log ("This is the Video Tape", "3 items"; what can't be read said). The game's
+  picture shows only the sky, its level has no player start
+- Seen: an array of pickers makes the rows too wide, the reset arrows beside it cut off. All arrays of pickers are laid
+  out so (Later in EDITOR.md)
+
+**Unverified**
+- By hand: choosing one in Properties with the mouse (a test clicks it), a file changed in a text editor while playing
+  (a test writes it)
+- Choices and colours aren't kinds of field classes have, so data doesn't either (Later in GAME_CODE.md)
+- What Unreal 5.8 does is from memory
+
+**Next**: item 35 part 2b, making and editing data assets in the editor
+
+---
+
 ## 2026-12-19: Session 146, attach to a bone, show and hide, physics on and off (item 35 part 1 of 4)
 
 Item 35 is planned in four parts ([Game code](roadmap/GAME_CODE.md), "Roadmap item 35 in parts"). Attaching in

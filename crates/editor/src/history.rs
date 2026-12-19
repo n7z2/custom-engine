@@ -658,6 +658,8 @@ mod tests {
             note: None,
             fields_gone: vec!["Lamp.flicker".into()],
             classes_gone: vec![],
+            data_kinds: vec![],
+            data_kinds_gone: vec![],
             left_out: vec![],
         };
         world.send_event(CppHotReloadReport { file: "Game.dll".into(), by_hand: false, outcome });

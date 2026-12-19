@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 51
+#define NOS_API_VERSION 52
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -236,10 +236,11 @@ typedef struct NosColour {
 } NosColour;
 
 /* A field's kind. NOS_OBJECT is another object of the level, a NosEntity (Unreal:
-   a TObjectPtr<AActor> property). NOS_ARRAY added to one of the others is an
+   a TObjectPtr<AActor> property). NOS_DATA_REF is a data asset of a kind the game
+   declares (Unreal: a TObjectPtr<UItemData> property). NOS_ARRAY added to one of the others is an
    array of it: NOS_ARRAY | NOS_FLOAT is a std::vector<float> (Unreal: a TArray<T>
    property). */
-enum { NOS_FLOAT = 0, NOS_INT = 1, NOS_BOOL = 2, NOS_TEXT = 3, NOS_OBJECT = 4, NOS_ARRAY = 16 };
+enum { NOS_FLOAT = 0, NOS_INT = 1, NOS_BOOL = 2, NOS_TEXT = 3, NOS_OBJECT = 4, NOS_DATA_REF = 5, NOS_ARRAY = 16 };
 
 /* NosField::units: the unit of a number, shown after it in Details (Unreal: the
    Units metadata, EUnit). */
@@ -272,6 +273,10 @@ typedef struct NosField {
     /* For NOS_OBJECT (or an array of it): the class the object must have, or
        NULL for any. Unreal: the class in TObjectPtr<ADoor>. */
     const char* object_class;
+    /* For NOS_DATA_REF (or an array of it): where the table of the kind of data it
+       takes is, there once nos_game_classes has run; NULL there for a kind it
+       doesn't list. */
+    const struct NosClass* const* data_kind;
     /* Shown when the mouse is over its name, or NULL. Unreal: ToolTip. */
     const char* tooltip;
     /* NOS_UNIT_*, for a number (or an array of them). Unreal: Units. */
@@ -294,7 +299,8 @@ typedef struct NosField {
 
 /* A field's value: `number` for floats and ints, `boolean`, `text`, or for
    NOS_OBJECT `entity` (0 for none; set_field also gives the object's name in
-   `text`); for an array, its `count` elements at `items`, each a value of the
+   `text`), or for NOS_DATA_REF `text`, its path in assets/, and for set_field
+   `data`, its values (NULL for none), alive until play stops; for an array, its `count` elements at `items`, each a value of the
    element's kind (what get_field gives stays valid until the class's next call). */
 typedef struct NosValue {
     double number;
@@ -303,6 +309,7 @@ typedef struct NosValue {
     const struct NosValue* items;
     uint32_t count;
     NosEntity entity;
+    const void* data;
 } NosValue;
 
 typedef struct NosApi NosApi;
@@ -921,8 +928,22 @@ struct NosApi {
     bool (*settings_save)(void*);
     /* Chooses the project's defaults again. Unreal: SetToDefaults. */
     void (*settings_reset_to_defaults)(void*);
+
+    /* The data asset of the kind with the table `kind` called `name`: its path in
+       assets/ ("Items/Tape.data.ron") or its file's name ("Tape"). Its values, an
+       object of the kind's struct, in `data`, alive until play stops (NULL for
+       none); its path in `path`, `size` bytes, cut short if need be; gives the
+       path's whole length, 0 for none (the log says so). Unreal:
+       UAssetManager::GetPrimaryAssetObject. */
+    uint32_t (*data_get)(void*, const struct NosClass* kind, const char* name, const void** data, char* path, uint32_t size);
+    /* How many data assets of that kind there are, and the one at `index`, by
+       path, as data_get gives one. Unreal: GetPrimaryAssetIdList. */
+    uint32_t (*data_count)(void*, const struct NosClass* kind);
+    uint32_t (*data_at)(void*, const struct NosClass* kind, uint32_t index, const void** data, char* path, uint32_t size);
 };
 
+/* A class, or (data) a kind of data: a struct of values, whose events are never
+   called. */
 typedef struct NosClass {
     const char* name;
     const NosField* fields;
@@ -930,6 +951,8 @@ typedef struct NosClass {
     bool ticks;
     /* on_tick also runs while the game is paused (world_set_paused). */
     bool ticks_when_paused;
+    /* A kind of data (NOS_DATA), not a class of objects. */
+    bool data;
     /* What the class is built on: "Pawn", "Character" (walks, collides, climbs
        steps), or NULL for a plain actor. */
     const char* base;
@@ -972,7 +995,7 @@ typedef struct NosClass {
 /* What a game's library (Binaries/<Name>.dll) gives the engine, by these names;
    NOS_GAME_CLASSES in actor.hpp makes them all:
      const NosClass* const* nos_game_classes(uint32_t* count)
-         its classes, `count` of them; NULL if making them threw (nos_game_error)
+         its classes and kinds of data, `count` of them; NULL if making them threw (nos_game_error)
      uint32_t nos_game_api_version(void)
          the NOS_API_VERSION it was built with: the engine calls nothing else of
          a library built for another (so the version goes up with any change to

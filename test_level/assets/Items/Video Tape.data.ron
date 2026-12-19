@@ -1,0 +1,8 @@
+(
+    kind: "Item",
+    fields: {
+        "model": "Meshes/Living Room/Living Room Props/vhs_tape.glb",
+        "name": "Video Tape",
+        "picture": "Textures/Living Room/vhs_tape.png",
+    },
+)

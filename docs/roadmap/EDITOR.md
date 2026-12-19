@@ -1749,6 +1749,9 @@ a game needs them:
 - [ ] The Apartment's options menu has no sounds: once it has clicks, play them in the
       group "Interface" with its Plays While Paused on (item 34 part 8 has no use in the
       test level until then, rule 4)
+- [ ] An array of pickers (assets, objects, data assets) in a class's fields makes the rows
+      wider than Properties at its usual width: the reset arrows of the single pickers beside
+      it are cut off at the edge (seen in item 35 part 2a)
 - [ ] In a New Window's kept place: a few pixels of slack in "can all of it be seen" (a
       window snapped to a full-height half on a scaled screen without a taskbar may open
       smaller), and a taskbar at the top on Windows 10 (from a review, not tried)

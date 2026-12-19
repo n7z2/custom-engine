@@ -50,7 +50,7 @@ use crate::{
 /// Raised when anything the engine and a game's library share changes
 /// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
 /// `engine.h` has the same number, and a library built with another is refused.
-pub const NOS_API_VERSION: u32 = 51;
+pub const NOS_API_VERSION: u32 = 52;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -485,6 +485,9 @@ pub const NOS_TEXT: u32 = 3;
 /// Another object of the level, a `nos::Entity`. Unreal: a `TObjectPtr<AActor>`
 /// property.
 pub const NOS_OBJECT: u32 = 4;
+/// A data asset of a kind the game declares, a `nos::DataRef<T>`. Unreal: a
+/// `TObjectPtr<UItemData>` property.
+pub const NOS_DATA_REF: u32 = 5;
 /// Added to one of the kinds above, an array of it: `NOS_ARRAY | NOS_FLOAT` is a
 /// `std::vector<float>`. Unreal: a `TArray<T>` property.
 pub const NOS_ARRAY: u32 = 16;
@@ -511,6 +514,10 @@ pub struct NosField {
     /// For `NOS_OBJECT` (or an array of it): the class the object must have,
     /// or null for any.
     pub object_class: *const c_char,
+    /// For `NOS_DATA_REF` (or an array of it): where the table of the kind of data
+    /// it takes is, set once the game has listed its classes; null there for a
+    /// kind it didn't list (`NOS_DATA`).
+    pub data_kind: *const *const NosClass,
     /// Shown when the mouse is over its name, or null. Unreal: `ToolTip`.
     pub tooltip: *const c_char,
     /// `NOS_UNIT_*`, for a number (or an array of them). Unreal: `Units`.
@@ -540,6 +547,7 @@ impl NosField {
             name,
             kind,
             object_class: std::ptr::null(),
+            data_kind: std::ptr::null(),
             tooltip: std::ptr::null(),
             units: NOS_UNIT_NONE,
             asset: NOS_ASSET_NONE,
@@ -549,6 +557,13 @@ impl NosField {
             edit_condition: std::ptr::null(),
             display_name: std::ptr::null(),
         }
+    }
+
+    /// The kind of data it takes, for `NOS_DATA_REF`, if the game listed it.
+    fn data_kind(&self) -> Option<&NosClass> {
+        // SAFETY: a variable of the game's library, alive as this field is; what
+        // it holds is null or the kind's table, of the same library.
+        unsafe { self.data_kind.as_ref().and_then(|kind| kind.as_ref()) }
     }
 
     /// What Details shows about it besides its value.
@@ -577,7 +592,8 @@ impl NosField {
 
 /// A field's value: `number` for floats and ints, `boolean`, `text`, or for
 /// `NOS_OBJECT` `entity` (0 for none; the engine also gives the object's name in
-/// `text`); for an array, its `count` elements at `items`, each a value of the
+/// `text`), or for `NOS_DATA_REF` `text`, its path, and `data`, its values (null
+/// for none; the engine gives them); for an array, its `count` elements at `items`, each a value of the
 /// element's kind.
 #[repr(C)]
 pub struct NosValue {
@@ -587,6 +603,7 @@ pub struct NosValue {
     pub items: *const NosValue,
     pub count: u32,
     pub entity: u64,
+    pub data: *const c_void,
 }
 
 impl NosValue {
@@ -597,10 +614,12 @@ impl NosValue {
         items: std::ptr::null(),
         count: 0,
         entity: 0,
+        data: std::ptr::null(),
     };
 }
 
-/// Everything the engine needs to know about one C++ class.
+/// Everything the engine needs to know about one C++ class, or one kind of data
+/// (`data`: its events are never called).
 #[repr(C)]
 pub struct NosClass {
     pub name: *const c_char,
@@ -610,6 +629,8 @@ pub struct NosClass {
     pub ticks: bool,
     /// True if `tick` also runs while the game is paused (`world_set_paused`).
     pub ticks_when_paused: bool,
+    /// True for a kind of data (`NOS_DATA`), not a class of objects.
+    pub data: bool,
     /// What the class is built on: "Pawn", "Character", or null for a plain actor.
     pub base: *const c_char,
     pub create: extern "C" fn() -> *mut c_void,
@@ -1023,6 +1044,15 @@ pub struct NosApi {
     pub settings_apply: extern "C" fn(Ctx),
     pub settings_save: extern "C" fn(Ctx) -> bool,
     pub settings_reset_to_defaults: extern "C" fn(Ctx),
+    /// The data asset of the kind with the table `kind` called `name` (its path in
+    /// `assets/`, or its file's name): its values in `data` (null for none), alive
+    /// until play stops, and its path in the text, whose whole length it gives (0
+    /// for none).
+    pub data_get: extern "C" fn(Ctx, *const NosClass, Text, *mut *const c_void, *mut c_char, u32) -> u32,
+    /// How many data assets of that kind there are.
+    pub data_count: extern "C" fn(Ctx, *const NosClass) -> u32,
+    /// The one at `index`, in their paths' order, as `data_get` gives one.
+    pub data_at: extern "C" fn(Ctx, *const NosClass, u32, *mut *const c_void, *mut c_char, u32) -> u32,
 }
 
 // --- The API, on top of ActorContext ---
@@ -2023,6 +2053,37 @@ extern "C" fn api_settings_reset_to_defaults(ctx: Ctx) {
     with(ctx, |ctx| ctx.settings().reset_to_defaults())
 }
 
+/// Gives C++ the data asset at `path` of the kind `kind`: its values in `data`,
+/// its path in `out`.
+fn put_data(ctx: &ActorContext, kind: *const NosClass, path: &str, data: *mut *const c_void, out: *mut c_char, size: u32) -> u32 {
+    let found = ctx.ecs.get_resource::<super::DataAssets>().and_then(|assets| assets.cpp_data(path, kind));
+    if !data.is_null() {
+        // SAFETY: C++ gives room for one pointer at `data`.
+        unsafe { *data = found.unwrap_or(std::ptr::null()) };
+    }
+    put_text(if found.is_some() { path } else { "" }, out, size)
+}
+
+extern "C" fn api_data_get(ctx: Ctx, kind: *const NosClass, name: Text, data: *mut *const c_void, out: *mut c_char, size: u32) -> u32 {
+    with(ctx, |ctx| {
+        // SAFETY: a table of the calling library, or null.
+        let kind_name = unsafe { kind.as_ref() }.map_or("", |kind| text(kind.name));
+        let path = super::data::find_cpp(ctx, text(name), kind, kind_name);
+        put_data(ctx, kind, &path, data, out, size)
+    })
+}
+
+extern "C" fn api_data_count(ctx: Ctx, kind: *const NosClass) -> u32 {
+    with(ctx, |ctx| super::data::all_cpp(ctx, kind).count() as u32)
+}
+
+extern "C" fn api_data_at(ctx: Ctx, kind: *const NosClass, index: u32, data: *mut *const c_void, out: *mut c_char, size: u32) -> u32 {
+    with(ctx, |ctx| {
+        let path = super::data::all_cpp(ctx, kind).nth(index as usize).cloned().unwrap_or_default();
+        put_data(ctx, kind, &path, data, out, size)
+    })
+}
+
 static API: NosApi = NosApi {
     version: NOS_API_VERSION,
     self_entity: api_self_entity,
@@ -2270,6 +2331,9 @@ static API: NosApi = NosApi {
     settings_apply: api_settings_apply,
     settings_save: api_settings_save,
     settings_reset_to_defaults: api_settings_reset_to_defaults,
+    data_get: api_data_get,
+    data_count: api_data_count,
+    data_at: api_data_at,
 };
 
 // --- C++ objects in the world ---
@@ -2309,6 +2373,42 @@ impl Drop for Object {
     fn drop(&mut self) {
         // Before `class` lets its library go.
         (self.class.get().destroy)(self.ptr);
+    }
+}
+
+/// The values of one data asset whose kind is C++: an object of the kind's
+/// struct, which the game's code reads where it is.
+pub(crate) struct CppData(Object);
+
+impl CppData {
+    /// One with the kind's defaults.
+    pub(crate) fn new(kind: &ClassRef) -> Result<Self, String> {
+        let ptr = (kind.get().create)();
+        if ptr.is_null() {
+            return Err("its C++ constructor threw an exception".to_string());
+        }
+        Ok(Self(Object { class: kind.clone(), ptr }))
+    }
+
+    /// The table of its kind.
+    pub(crate) fn table(&self) -> *const NosClass {
+        self.0.class.table
+    }
+
+    pub(crate) fn ptr(&self) -> *const c_void {
+        self.0.ptr
+    }
+
+    /// Gives each of its fields its value in `values`, else its default in `list`.
+    pub(crate) fn fill(&self, list: &super::FieldList, values: &std::collections::BTreeMap<String, Value>, assets: &super::DataAssets) {
+        let table = self.0.class.get();
+        for (i, field) in fields(table).iter().enumerate() {
+            let name = text(field.name);
+            let Some(value) = values.get(name).or_else(|| list.default_of(name)) else { continue };
+            if let Err(why) = set_field(table, self.0.ptr, i, value, Some(assets)) {
+                warn!("{}: {why}", text(table.name));
+            }
+        }
     }
 }
 
@@ -2447,11 +2547,18 @@ fn array_kind(kind: u32) -> Option<super::FieldKind> {
         k if k == NOS_ARRAY | NOS_BOOL => Some(FieldKind::Bool),
         k if k == NOS_ARRAY | NOS_TEXT => Some(FieldKind::Text),
         k if k == NOS_ARRAY | NOS_OBJECT => Some(FieldKind::Object),
+        k if k == NOS_ARRAY | NOS_DATA_REF => Some(FieldKind::Data),
         _ => None,
     }
 }
 
-fn set_field(class: &NosClass, object: *mut c_void, index: usize, value: &Value) -> Result<(), String> {
+fn set_field(
+    class: &NosClass,
+    object: *mut c_void,
+    index: usize,
+    value: &Value,
+    assets: Option<&super::DataAssets>,
+) -> Result<(), String> {
     let field = &fields(class)[index];
     let name = text(field.name);
     let wrong = || format!("{name}: {value:?} is the wrong kind of value");
@@ -2459,24 +2566,31 @@ fn set_field(class: &NosClass, object: *mut c_void, index: usize, value: &Value)
     let mut held = Vec::new();
     let mut out = NosValue::NONE;
     let items;
+    // A data asset by its path: its values, if it's of the field's kind.
+    let data = |path: &str| assets?.cpp_data(path, field.data_kind()?);
     if field.kind & NOS_ARRAY != 0 {
         let Value::Seq(values) = value else { return Err(wrong()) };
         let kind = field.kind & !NOS_ARRAY;
         items = values
             .iter()
-            .map(|item| value_for(kind, item, &mut held).ok_or_else(wrong))
+            .map(|item| value_for(kind, item, &mut held, &data).ok_or_else(wrong))
             .collect::<Result<Vec<_>, _>>()?;
         (out.items, out.count) = (items.as_ptr(), items.len() as u32);
     } else {
-        out = value_for(field.kind, value, &mut held).ok_or_else(wrong)?;
+        out = value_for(field.kind, value, &mut held, &data).ok_or_else(wrong)?;
     }
     (class.set_field)(object, index as u32, &out);
     Ok(())
 }
 
 /// `value` as one value of `kind` (not an array) for C++, a text kept in `held`;
-/// nothing if it's the wrong kind.
-fn value_for(kind: u32, value: &Value, held: &mut Vec<CString>) -> Option<NosValue> {
+/// `data` finding a data asset's values by its path; nothing if it's the wrong kind.
+fn value_for(
+    kind: u32,
+    value: &Value,
+    held: &mut Vec<CString>,
+    data: &dyn Fn(&str) -> Option<*const c_void>,
+) -> Option<NosValue> {
     let mut out = NosValue::NONE;
     match (kind, value) {
         (NOS_FLOAT | NOS_INT, Value::Number(n)) => out.number = n.into_f64(),
@@ -2485,6 +2599,11 @@ fn value_for(kind: u32, value: &Value, held: &mut Vec<CString>) -> Option<NosVal
             // Moving a CString keeps its bytes where they are.
             held.push(CString::new(s.as_str()).ok()?);
             out.text = held.last()?.as_ptr();
+        }
+        (NOS_DATA_REF, Value::String(path)) => {
+            held.push(CString::new(path.as_str()).ok()?);
+            out.text = held.last()?.as_ptr();
+            out.data = data(path).unwrap_or(std::ptr::null());
         }
         // A name, as levels save it (not looked for: none), or the object the
         // engine found for it (`object_ref::find_objects`).
@@ -2533,18 +2652,18 @@ impl CppAppExt for App {
         add_cpp_systems(self);
         let file = file.as_ref();
         let loaded = load_cpp_game_library(file);
-        let mut classes = Vec::new();
+        let mut added = Added::default();
         match &loaded {
             Ok(game) => {
                 info!("Loaded the game's C++ from {} ({} classes)", game.file.display(), game.classes.len());
                 if let Some(note) = &game.note {
                     warn!("{}: {note}", game.file.display());
                 }
-                classes = add_library(self.world_mut(), game).0;
+                added = add_library(self.world_mut(), game);
             }
             Err(error) => error!("{error}"),
         }
-        super::hot_reload::add(self, file, classes);
+        super::hot_reload::add(self, file, added);
         self.init_resource::<CppGameLibraries>();
         self.world_mut().resource_mut::<CppGameLibraries>().0.push(loaded.map(|game| game.told()));
         self
@@ -2580,25 +2699,37 @@ unsafe fn class_tables(entry: CppGameEntry) -> Vec<*const NosClass> {
     unsafe { std::slice::from_raw_parts(list, count as usize) }.iter().copied().filter(|class| !class.is_null()).collect()
 }
 
-/// Adds every class of a loaded library to the registry, each keeping the
-/// library loaded; gives the names of those added, and of those left out
-/// because their constructor threw.
-pub(crate) fn add_library(world: &mut World, game: &CppGameLibrary) -> (Vec<String>, Vec<String>) {
-    let Some(code) = &game.code else { return Default::default() };
+/// What of a library is in the registries, by name.
+#[derive(Clone, Default)]
+pub(crate) struct Added {
+    pub(crate) classes: Vec<String>,
+    /// Kinds of data.
+    pub(crate) data: Vec<String>,
+    /// Classes and kinds of data whose constructor threw.
+    pub(crate) left_out: Vec<String>,
+}
+
+/// Adds every class and kind of data of a loaded library to the registries, each
+/// keeping the library loaded.
+pub(crate) fn add_library(world: &mut World, game: &CppGameLibrary) -> Added {
+    let Some(code) = &game.code else { return Added::default() };
     // SAFETY: the library's own NOS_GAME_CLASSES, checked to be of this API
     // version; each table is kept with the library (`ClassRef`).
     let tables = unsafe { class_tables(code.entry) };
-    let (mut added, mut left_out) = (Vec::new(), Vec::new());
+    let mut added = Added::default();
     for table in tables {
-        match add_class(world, ClassRef { table, _library: Some(code.library.clone()) }) {
-            Ok(name) => added.push(name),
-            Err(name) => left_out.push(name),
+        let class = ClassRef { table, _library: Some(code.library.clone()) };
+        let data = class.get().data;
+        match add_class(world, class) {
+            Ok(name) if data => added.data.push(name),
+            Ok(name) => added.classes.push(name),
+            Err(name) => added.left_out.push(name),
         }
     }
-    (added, left_out)
+    added
 }
 
-/// Registers one C++ class; gives its name, or, if its constructor threw (so
+/// Registers one C++ class or kind of data; gives its name, or, if its constructor threw (so
 /// it's left out), its name as the error.
 fn add_class(world: &mut World, class: ClassRef) -> Result<String, String> {
     let table = class.get();
@@ -2623,12 +2754,28 @@ fn add_class(world: &mut World, class: ClassRef) -> Result<String, String> {
         .filter(|field| field.kind & !NOS_ARRAY == NOS_OBJECT)
         .map(|field| (text(field.name).to_owned(), text(field.object_class).to_owned()))
         .collect();
+    let mut data = std::collections::BTreeMap::new();
+    for field in fields(table).iter().filter(|field| field.kind & !NOS_ARRAY == NOS_DATA_REF) {
+        let (field_name, kind) = (text(field.name), field.data_kind().map_or("", |kind| text(kind.name)));
+        if kind.is_empty() {
+            error!("C++ class {name}: \"{field_name}\" takes a kind of data the game doesn't list: add its NOS_DATA(...) to NOS_GAME_CLASSES");
+        }
+        data.insert(field_name.to_owned(), kind.to_owned());
+    }
     // Only fields something is said about.
-    let mut info = fields(table)
+    let info = fields(table)
         .iter()
         .map(|field| (text(field.name).to_owned(), field.info(&name)))
         .filter(|(_, info)| *info != FieldInfo::NONE)
         .collect();
+    let mut list = super::FieldList { defaults, arrays, objects, data, info };
+    super::field_info::check(&name, &mut list);
+    if table.data {
+        super::data::leave_out_objects(&name, &mut list);
+        let kind = super::DataKind { fields: list, make: super::data::Make::Cpp(class) };
+        super::data::add_kind(world, name.clone(), kind);
+        return Ok(name);
+    }
 
     let insert = Arc::new(move |entity: &mut EntityWorldMut, data: &super::ActorData| {
         let table = class.get();
@@ -2653,6 +2800,7 @@ fn add_class(world: &mut World, class: ClassRef) -> Result<String, String> {
             return Err("its C++ constructor threw an exception".to_string());
         }
         let object = Object { class: class.clone(), ptr };
+        let assets = entity.world().get_resource::<super::DataAssets>();
         for (i, field) in fields(table).iter().enumerate() {
             // Fields the level doesn't mention keep their default; fields the
             // class no longer has are ignored (Rust classes ignore those too);
@@ -2660,17 +2808,26 @@ fn add_class(world: &mut World, class: ClassRef) -> Result<String, String> {
             // level was saved) is skipped with a warning, as Unreal skips a
             // property whose type changed (a Rust class refuses the object).
             if let Some(value) = data.fields.get(text(field.name)) {
-                if let Err(why) = set_field(table, object.ptr, i, value) {
-                    warn!("{}: {why}; the class's default is used (the field's kind changed?)", text(table.name));
+                match set_field(table, object.ptr, i, value, assets) {
+                    Ok(()) => continue,
+                    Err(why) => {
+                        warn!("{}: {why}; the class's default is used (the field's kind changed?)", text(table.name));
+                    }
+                }
+            }
+            if field.kind & !NOS_ARRAY == NOS_DATA_REF {
+                // Its default may name a data asset: its values now.
+                let default = get_field(table, object.ptr, i);
+                if let Err(why) = set_field(table, object.ptr, i, &default, assets) {
+                    warn!("{}: {why}", text(table.name));
                 }
             }
         }
         entity.insert(CppActor(Arc::new(object)));
         Ok(())
     });
-    super::field_info::check(&name, &defaults, &arrays, &objects, &mut info);
-    let actor = ActorClass { defaults, arrays, objects, info, insert, end: end_cpp_actor, call: call_cpp };
-    world.resource_mut::<ActorRegistry>().0.insert(name.clone(), actor);
+    let actor = ActorClass { fields: list, insert, end: end_cpp_actor, call: call_cpp };
+    super::add_class(world, name.clone(), actor);
     Ok(name)
 }
 
@@ -2837,6 +2994,7 @@ mod tests {
         field_count: 4,
         ticks: true,
         ticks_when_paused: false,
+        data: false,
         base: c"Character".as_ptr(),
         create,
         destroy,

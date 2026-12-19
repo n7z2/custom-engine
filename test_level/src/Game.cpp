@@ -1,11 +1,12 @@
 // The Apartment's classes. Each one listed here shows up in the editor, under
-// Details > Actor class.
+// Details > Actor class; a kind of data (NOS_DATA) has files in assets/.
 #include "Camcorder.h"
 #include "CctvOverlay.h"
 #include "Door.h"
 #include "EventZone.h"
 #include "Flashlight.h"
 #include "Hands.h"
+#include "Item.h"
 #include "Keypad.h"
 #include "NightPassing.h"
 #include "Notice.h"
@@ -30,5 +31,6 @@ NOS_GAME_CLASSES(
     NOS_CLASS(PlayerCharacter),
     NOS_CLASS(RoomSwitch),
     NOS_CLASS(ScreenOptions),
-    NOS_CLASS(Stalker)
+    NOS_CLASS(Stalker),
+    NOS_DATA(Item)
 )

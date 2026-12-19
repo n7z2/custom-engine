@@ -25,8 +25,10 @@ mod attach;
 pub mod class_fields;
 pub mod cpp;
 pub(crate) mod cpp_game;
+pub mod data;
 mod hot_reload;
 mod field_info;
+mod field_list;
 mod forces;
 pub mod group;
 mod hits;
@@ -43,7 +45,9 @@ pub use class_fields::{ClassField, ClassFields, FieldType, FieldValue};
 /// `#[derive(ClassFields)]`, which every [`Actor`] needs (the trait and the
 /// derive share the name, as serde's `Serialize`).
 pub use nos_derive::ClassFields;
+pub use data::{read_data_again, DataAppExt, DataAsset, DataAssets, DataKind, DataPlugin, DataRef, DataRegistry, GameData, DATA_EXTENSION};
 pub use field_info::{display_name, AssetKind, FieldInfo, Fields, Unit};
+pub use field_list::FieldList;
 pub use looking::{Bounds, Hit};
 pub use object_ref::{AnyObject, ObjectRef};
 pub use attach::{AttachRule, AttachRules};
@@ -72,6 +76,7 @@ pub struct ActorPlugin;
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         attach::build(app);
+        app.add_plugins(data::DataPlugin);
         hits::build(app);
         light::build(app);
         overlaps::build(app);
@@ -264,16 +269,7 @@ impl ActorData {
     /// Its fields that are text, such as the paths of sounds, and the texts in
     /// its fields that are arrays (a list of sounds).
     pub fn texts_mut(&mut self) -> impl Iterator<Item = &mut String> {
-        self.fields.values_mut().flat_map(|value| -> Box<dyn Iterator<Item = &mut String>> {
-            match value {
-                Value::String(text) => Box::new(std::iter::once(text)),
-                Value::Seq(items) => Box::new(items.iter_mut().filter_map(|item| match item {
-                    Value::String(text) => Some(text),
-                    _ => None,
-                })),
-                _ => Box::new(std::iter::empty()),
-            }
-        })
+        field_list::texts_mut(&mut self.fields)
     }
 
     /// The names in its fields that name another object of the level (the
@@ -281,16 +277,7 @@ impl ActorData {
     /// of that object changes.
     pub fn object_names_mut<'a>(&'a mut self, class: &'a ActorClass) -> impl Iterator<Item = &'a mut String> + 'a {
         let fields = self.fields.iter_mut().filter(|(name, _)| class.objects.contains_key(*name));
-        fields.flat_map(|(_, value)| -> Box<dyn Iterator<Item = &mut String>> {
-            match value {
-                Value::String(name) => Box::new(std::iter::once(name)),
-                Value::Seq(items) => Box::new(items.iter_mut().filter_map(|item| match item {
-                    Value::String(name) => Some(name),
-                    _ => None,
-                })),
-                _ => Box::new(std::iter::empty()),
-            }
-        })
+        fields.flat_map(|(_, value)| field_list::value_texts_mut(value))
     }
 
     fn create<T: Actor>(&self) -> Result<T, String> {
@@ -320,51 +307,30 @@ pub enum FieldKind {
     /// Another object of the level, saved by its name: [`ObjectRef`] in Rust,
     /// `nos::Entity` in C++ (Unreal: `TObjectPtr<AActor>`).
     Object,
+    /// A data asset of `assets/`, saved by its file's path: [`DataRef`] in Rust,
+    /// `nos::DataRef<T>` in C++ (Unreal: `TObjectPtr<UItemData>`).
+    Data,
 }
 
+/// An actor class: its fields ([`FieldList`], also reached as the class's own:
+/// `class.defaults`), and how to make and call one.
 pub struct ActorClass {
-    /// Every field with its default value, for editing.
-    pub defaults: Vec<(String, Value)>,
-    /// Its fields that are arrays (`Vec<T>` in Rust, `std::vector<T>` in C++),
-    /// by name, with the kind of their elements, known even where the default
-    /// is empty. Unreal: a `TArray<T>` property (`FArrayProperty` and its
-    /// `Inner`). An array of anything else isn't here ("set in code").
-    pub arrays: BTreeMap<String, FieldKind>,
-    /// Its fields that name another object of the level ([`ObjectRef`],
-    /// `nos::Entity` in C++), or arrays of them, with the class that object
-    /// must have ("" for any). Their defaults are names ("" for none), as the
-    /// level saves them. Unreal: an `FObjectProperty` and its `PropertyClass`.
-    pub objects: BTreeMap<String, String>,
-    /// What the class says about its fields besides their values (a tooltip,
-    /// a unit, limits, an edit condition, an asset kind), by name; fields it
-    /// says nothing about aren't here. Unreal: each `UPROPERTY`'s `meta`.
-    pub info: BTreeMap<String, FieldInfo>,
+    pub fields: FieldList,
     insert: Inserter,
     end: fn(&mut World, Entity),
     /// Runs one of its events on an object of the class.
     call: fn(&mut World, Entity, Call),
 }
 
+impl std::ops::Deref for ActorClass {
+    type Target = FieldList;
+
+    fn deref(&self) -> &FieldList {
+        &self.fields
+    }
+}
+
 impl ActorClass {
-    /// What the class says about its field `name` (nothing, if it says nothing).
-    pub fn info(&self, name: &str) -> &FieldInfo {
-        static NONE: FieldInfo = FieldInfo::NONE;
-        self.info.get(name).unwrap_or(&NONE)
-    }
-
-    /// The name Details shows for its field `name`: the one the class says
-    /// ([`FieldInfo::display_name`]), else one made from `name` as Unreal's
-    /// ([`crate::actor::display_name`]: `signed_by` is "Signed By"). For the
-    /// editor, as [`can_edit`](Self::can_edit), not game code.
-    pub fn display_name(&self, name: &str) -> String {
-        let said = self.info(name).display_name.trim();
-        if !said.is_empty() {
-            return said.to_owned();
-        }
-        let is_bool = matches!(self.defaults.iter().find(|(n, _)| n == name), Some((_, Value::Bool(_))));
-        field_info::display_name(name, is_bool)
-    }
-
     /// Whether the field `name` of an object with these fields can be edited:
     /// its edit condition ([`FieldInfo::edit_condition`]) is met, or it has
     /// none. Unreal: `UObject::CanEditChange`, from the `EditCondition`.
@@ -388,27 +354,6 @@ impl ActorClass {
         }
         dropped
     }
-
-    /// Whether `value` can be the class's field `name`.
-    fn fits(&self, name: &str, value: &Value) -> bool {
-        let Some((_, default)) = self.defaults.iter().find(|(n, _)| n == name) else {
-            return false;
-        };
-        let one = |kind: FieldKind, value: &Value| match kind {
-            FieldKind::Float | FieldKind::Int => matches!(value, Value::Number(_)),
-            FieldKind::Bool => matches!(value, Value::Bool(_)),
-            FieldKind::Text => matches!(value, Value::String(_)),
-            // A name, or the object found for it.
-            FieldKind::Object => matches!(value, Value::String(_) | Value::Map(_)),
-        };
-        if let Some(kind) = self.arrays.get(name) {
-            return matches!(value, Value::Seq(items) if items.iter().all(|item| one(*kind, item)));
-        }
-        if self.objects.contains_key(name) {
-            return one(FieldKind::Object, value);
-        }
-        std::mem::discriminant(default) == std::mem::discriminant(value)
-    }
 }
 
 /// Puts a class's struct on an entity, made from its [`ActorData`].
@@ -427,35 +372,8 @@ pub trait ActorAppExt {
 impl ActorAppExt for App {
     fn add_actor<T: Actor>(&mut self) -> &mut Self {
         let name = class_name::<T>();
-        let defaults = match ron::to_string(&T::default()).map(|text| ron::from_str(&text)) {
-            Ok(Ok(Value::Map(fields))) => fields
-                .into_iter()
-                .filter_map(|(key, value)| match key {
-                    Value::String(key) => Some((key, value)),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(), // a class without fields
-        };
-        // What the struct says about its fields (`#[derive(ClassFields)]`): an
-        // array's elements and an object's class, and the comments, each the
-        // field's tooltip unless `fields` gives one.
-        let described = T::class_fields();
-        let (arrays, objects) = class_fields::kinds(&name, &defaults, &described);
-        let mut fields = Fields::default();
-        for field in described.iter().filter(|f| !f.doc.is_empty()) {
-            if defaults.iter().any(|(n, _)| n == field.name) {
-                fields.field(field.name).tooltip(field.doc);
-            }
-        }
-        T::fields(&mut fields);
-        let mut info = fields.list;
-        field_info::check(&name, &defaults, &arrays, &objects, &mut info);
         let class = ActorClass {
-            defaults,
-            arrays,
-            objects,
-            info,
+            fields: FieldList::of_rust::<T>(&name, T::fields),
             insert: Arc::new(|entity, data| {
                 entity.insert(data.create::<T>()?);
                 Ok(())
@@ -464,12 +382,20 @@ impl ActorAppExt for App {
             call: call_rust::<T>,
         };
         self.init_resource::<ActorRegistry>();
-        self.world_mut().resource_mut::<ActorRegistry>().0.insert(name, class);
+        add_class(self.world_mut(), name, class);
         self.add_systems(Update, run_actors::<T>.in_set(PlaySet::Actors))
             .add_systems(
                 OnExit(EngineMode::Playing),
                 end_all_actors::<T>.in_set(StopSet::EndPlay),
             )
+    }
+}
+
+/// Puts a class in the registry; a second of the same name is said, as objects
+/// of both become the last.
+fn add_class(world: &mut World, name: String, class: ActorClass) {
+    if world.resource_mut::<ActorRegistry>().0.insert(name.clone(), class).is_some() {
+        warn!("The game has two classes called {name}: only the last one added is used");
     }
 }
 
@@ -706,6 +632,7 @@ fn create_actors(
 ) {
     let new: Vec<_> = new.iter(world).map(|(e, data)| (e, data.clone())).collect();
     for (e, data) in new {
+        data::warn_wrong_names(world, e, &data);
         // Names of other objects in its fields become those objects.
         let data = object_ref::find_objects(world, e, &data);
         let insert = world.resource::<ActorRegistry>().0.get(&data.class).map(|c| c.insert.clone());

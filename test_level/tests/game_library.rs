@@ -17,7 +17,7 @@ use nos_engine::{
             cpp_game_file, load_cpp_game_library, project_cpp_files, reload_cpp_game, CppAppExt, CppBuild,
             CppGameFailure, CppGameLibraries, CppHotReload, CppHotReloadReport, CppReloadOutcome,
         },
-        ActorData, ActorRegistry,
+        ActorData, ActorRegistry, DataAsset, DataAssets, DataRegistry,
     },
     level::{spawn_object, LevelObjectData, ObjectKind, Tags},
     testing::{run, stop, test_app},
@@ -45,6 +45,7 @@ fn the_apartment_is_a_library_of_its_own() {
         "PlayerCharacter", "RoomSwitch", "ScreenOptions", "Stalker",
     ];
     assert_eq!(game.classes, expected);
+    assert_eq!(game.data_kinds, ["Item"], "its kinds of data, not classes");
     // Whichever build was made last (cargo's RelWithDebInfo, or Visual Studio's
     // Debug): the tests have debug checks, so no note either way.
     assert_eq!(game.note, None);
@@ -57,6 +58,37 @@ fn the_apartment_is_a_library_of_its_own() {
     let registry = app.world().resource::<ActorRegistry>();
     assert!(expected.iter().all(|class| registry.0.contains_key(*class)));
     assert_eq!(registry.0["Door"].info["angle"].tooltip, "Degrees it opens.", "Door.h's comment");
+    let item = &app.world().resource::<DataRegistry>().0["Item"].fields;
+    assert_eq!(item.info("name").tooltip, "As the player reads it.", "Item.h's comment");
+    assert!(!registry.0.contains_key("Item"));
+}
+
+/// The Apartment's data assets: each of a kind its C++ has, every field one of
+/// that kind's, every file it names there.
+#[test]
+fn the_apartments_data_assets_are_whole() {
+    open_the_apartment();
+    let app = test_app_with(60.0, GamePlugin);
+    let kinds = &app.world().resource::<DataRegistry>().0;
+    let folder = nos_engine::asset_root().join("Items");
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+        let mut asset = DataAsset::load(&entry.path()).unwrap();
+        let fields = &kinds[&asset.kind].fields;
+        assert!(asset.fields.iter().all(|(name, value)| fields.fits(name, value)), "{asset:?}");
+        for field in ["picture", "model"] {
+            let path: String = asset.fields[field].clone().into_rust().unwrap();
+            assert!(nos_engine::asset_root().join(&path).is_file(), "{path}");
+        }
+        // Saved by the engine, the file is as it was.
+        let copy = std::env::temp_dir().join(format!("nos_item_{}.data.ron", std::process::id()));
+        asset.save(&copy).unwrap();
+        let lines = |path: &Path| std::fs::read_to_string(path).unwrap().replace("\r\n", "\n").trim_end().to_owned();
+        assert_eq!(lines(&copy), lines(&entry.path()));
+        let _ = std::fs::remove_file(copy);
+        names.push(asset.texts_mut().nth(1).unwrap().clone());
+    }
+    assert_eq!(names, ["Video Tape"]);
 }
 
 #[test]
@@ -104,6 +136,57 @@ fn a_class_whose_constructor_throws_is_left_out() {
 }
 
 // --- Hot Reload ---
+
+#[test]
+fn kinds_of_data_are_made_again_too_and_their_files_kept() {
+    let file = hot_library("data", "HotProbeData");
+    let folder = file.parent().unwrap().join("assets");
+    let gold = folder.join("Gold.data.ron");
+    let mut badge = DataAsset::new("Badge");
+    badge.set("title", r#""gold""#).unwrap();
+    badge.set("rank", "3").unwrap();
+    badge.save(&gold).unwrap();
+    DataAsset::new("Medal").save(&folder.join("First.data.ron")).unwrap();
+    build_as(&file, "GameProbe");
+    let mut app = test_app(60.0);
+    app.load_cpp_game(&file);
+    app.world_mut().resource_mut::<DataAssets>().read_from(&folder);
+    stop(&mut app);
+    let mut actor = ActorData::new("Probe");
+    actor.set("badge", r#""Gold.data.ron""#).unwrap();
+    let data = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor);
+    let placed = spawn_object(app.world_mut(), &data);
+    play(&mut app);
+    assert_eq!(started(&app, placed).0, ["A", "red", "gold 3"]);
+    stop(&mut app);
+
+    build_as(&file, "GameProbeB");
+    let CppReloadOutcome::Reloaded { data_kinds, data_kinds_gone, fields_gone, classes_gone, .. } =
+        reload_cpp_game(app.world_mut(), &file)
+    else {
+        panic!("B loads")
+    };
+    assert_eq!((data_kinds, data_kinds_gone), (vec!["Badge".to_string()], vec!["Medal".to_string()]));
+    assert_eq!(fields_gone, ["Probe.colour_name", "Badge.rank"]);
+    assert!(classes_gone.is_empty());
+    assert!(!app.world().resource::<DataRegistry>().0.contains_key("Medal"));
+    assert_eq!(copies_loaded(&file), 1, "the old library unloaded: no data of it was left");
+    play(&mut app);
+    assert_eq!(started(&app, placed).0, ["B", "gold tin"], "the new field, by default");
+    assert_eq!(DataAsset::load(&gold).unwrap(), badge, "the file keeps the field that's gone");
+
+    // While playing it waits, and the values are read on as they were.
+    build_as(&file, "GameProbe");
+    assert!(matches!(reload_cpp_game(app.world_mut(), &file), CppReloadOutcome::WaitsForPlayToStop));
+    run(&mut app, 0.1);
+    stop(&mut app);
+    reload_cpp_game(app.world_mut(), &file);
+    play(&mut app);
+    assert_eq!(started(&app, placed).0, ["A", "red", "gold 3"], "and it's there again");
+    drop(app);
+    assert_eq!(copies_loaded(&file), 0, "unloaded with the app, though it was playing");
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
 
 /// `name.dll` in a folder of its own for the test `test`, as a game's
 /// `Binaries/` (each test its own name: their copies are counted).
@@ -180,7 +263,7 @@ fn hot_reload_makes_the_classes_again_keeping_their_fields() {
         panic!("B loads")
     };
     assert_eq!(classes, ["Newcomer", "Probe"]);
-    assert_eq!((fields_gone, classes_gone), (vec!["Probe.colour_name".to_string()], vec![]));
+    assert_eq!((fields_gone, classes_gone), (vec!["Probe.colour_name".to_string(), "Badge.rank".to_string()], vec![]));
     let fields = &app.world().get::<ActorData>(placed).unwrap().fields;
     assert_eq!(fields.keys().collect::<Vec<_>>(), ["speed"], "the speed kept, the colour dropped");
     let registry = app.world().resource::<ActorRegistry>();
@@ -208,7 +291,7 @@ fn hot_reload_makes_the_classes_again_keeping_their_fields() {
     let CppReloadOutcome::Reloaded { fields_gone, classes_gone, .. } = reload_cpp_game(app.world_mut(), &file) else {
         panic!("A loads again")
     };
-    assert_eq!((fields_gone, classes_gone), (vec!["Probe.height".to_string()], vec!["Newcomer".to_string()]));
+    assert_eq!((fields_gone, classes_gone), (vec!["Probe.height".to_string(), "Badge.metal".to_string()], vec!["Newcomer".to_string()]));
     assert!(!app.world().resource::<ActorRegistry>().0.contains_key("Newcomer"));
     drop(app);
     assert_eq!(copies_loaded(&file), 0, "unloaded with the app");

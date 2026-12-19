@@ -117,7 +117,7 @@ impl Level {
 }
 
 /// Writes a file next to it first, so that a crash halfway doesn't leave half a
-/// level.
+/// level. If it can't be written, `path` is as it was.
 pub fn write_safely(path: &Path, text: &str) -> Result<(), String> {
     let error = |e: std::io::Error| format!("{}: {e}", path.display());
     if let Some(dir) = path.parent() {
@@ -125,8 +125,11 @@ pub fn write_safely(path: &Path, text: &str) -> Result<(), String> {
     }
     let mut new = path.as_os_str().to_owned();
     new.push(".new");
-    std::fs::write(&new, text).map_err(error)?;
-    std::fs::rename(&new, path).map_err(error)
+    let written = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    written.map_err(error)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

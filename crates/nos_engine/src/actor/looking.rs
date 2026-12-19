@@ -98,8 +98,10 @@ fn view_point(world: &mut World) -> Transform {
     if let Some((eyes, true)) = eyes_now(world) {
         return eyes;
     }
-    let mut views = world.query_filtered::<&Transform, With<PlayerCamera>>();
-    views.iter(world).next().copied().unwrap_or_default()
+    // Its place in the world: game code may have attached it to something.
+    let mut views = world.query_filtered::<Entity, With<PlayerCamera>>();
+    let view = views.iter(world).next();
+    view.map(|view| world_transform(world, view)).unwrap_or_default()
 }
 
 impl TransformGroup<'_, '_> {
@@ -386,6 +388,23 @@ mod tests {
         ctx.physics().set_collision_enabled(crate_, false);
         stop(&mut app);
         assert!(app.world().get::<NotSolid>(crate_).is_none(), "solid again after Stop");
+    }
+
+    #[test]
+    fn the_view_point_of_an_attached_camera_is_its_place_in_the_world() {
+        let mut app = test_app(60.0);
+        let drone = spawn_object(app.world_mut(), &boxed("Drone", Vec3::new(5.0, 2.0, 0.0), &[]));
+        let quarter = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        app.world_mut().get_mut::<Transform>(drone).unwrap().rotation = quarter;
+        let camera = app.world_mut().spawn((Transform::from_xyz(0.0, 1.0, -1.0), PlayerCamera, ChildOf(drone))).id();
+        // Not seen from a player's eyes: there's none.
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: drone };
+        let view = ctx.camera().view_point();
+        assert!(view.translation.abs_diff_eq(Vec3::new(4.0, 3.0, 0.0), 1e-5), "{view:?}");
+        assert!(view.forward().abs_diff_eq(Vec3::NEG_X, 1e-5), "turned with the drone: {view:?}");
+        app.world_mut().entity_mut(camera).remove::<ChildOf>();
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: drone };
+        assert_eq!(ctx.camera().view_point(), Transform::from_xyz(0.0, 1.0, -1.0));
     }
 
     #[test]

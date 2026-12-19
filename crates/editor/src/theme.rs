@@ -114,11 +114,13 @@ pub mod kind {
     pub const LEVEL: Color32 = Color32::from_rgb(240, 150, 80);
     /// A shader, green.
     pub const SHADER: Color32 = Color32::from_rgb(110, 190, 90);
+    /// A data asset, lime.
+    pub const DATA: Color32 = Color32::from_rgb(190, 214, 70);
 
     /// Every kind's colour, for the tests.
     #[cfg(test)]
-    pub const ALL: [Color32; 13] =
-        [FOLDER, MODEL, SHAPE, PREFAB, LIGHT, SOUND, CHARACTER, EVENT, SKY, EFFECT, IMAGE, LEVEL, SHADER];
+    pub const ALL: [Color32; 14] =
+        [FOLDER, MODEL, SHAPE, PREFAB, LIGHT, SOUND, CHARACTER, EVENT, SKY, EFFECT, IMAGE, LEVEL, SHADER, DATA];
 }
 
 pub fn fonts() -> egui::FontDefinitions {

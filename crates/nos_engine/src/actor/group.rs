@@ -65,6 +65,10 @@ groups! {
     /// Where this and other objects are, how big, and what they're attached to,
     /// like Unreal's `AActor` transform functions.
     transform -> TransformGroup;
+    /// The game's data assets: files of `assets/` that only hold values, each of a
+    /// kind the game declares ([`GameData`](super::GameData)), like Unreal's
+    /// `UDataAsset` and `UAssetManager`.
+    data -> DataGroup;
     /// The level as a whole: time, finding, adding and removing objects, like
     /// Unreal's `UWorld` and `UGameplayStatics`.
     world -> WorldGroup;

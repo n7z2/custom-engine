@@ -4,7 +4,8 @@
 // needing a DLL of its own (GameProbeHelper.cpp), there beside it or not, and
 // changed, for Hot Reload (NOS_PROBE_B: Probe with a field gone, one added and
 // another way of starting, and a class more; with NOS_PROBE_CTOR_THROWS too,
-// Probe's constructor throws).
+// Probe's constructor throws). It has kinds of data too: in B, Badge has another
+// field and Medal is gone.
 #include <nos/actor.hpp>
 
 #include <stdexcept>
@@ -18,8 +19,32 @@
 extern "C" __declspec(dllimport) float probe_helper_speed();
 #endif
 
+struct Badge : nos::GameData {
+    std::string title = "plain";
+#ifdef NOS_PROBE_B
+    std::string metal = "tin";
+#else
+    int rank = 1;
+#endif
+    static void fields(nos::Fields<Badge>& f) {
+        f.add("title", &Badge::title);
+#ifdef NOS_PROBE_B
+        f.add("metal", &Badge::metal);
+#else
+        f.add("rank", &Badge::rank);
+#endif
+    }
+};
+
+#ifndef NOS_PROBE_B
+struct Medal : nos::GameData {
+    static void fields(nos::Fields<Medal>&) {}
+};
+#endif
+
 class Probe : public nos::Actor {
 public:
+    nos::DataRef<Badge> badge;
 #ifdef NOS_PROBE_CTOR_THROWS
     Probe() { throw std::runtime_error("Probe: no constructor today"); }
 #endif
@@ -37,6 +62,7 @@ public:
 #ifdef NOS_PROBE_THROWS
         if (f.list().empty()) throw std::runtime_error("Probe: no fields today");
 #endif
+        f.add("badge", &Probe::badge);
         f.add("speed", &Probe::speed);
 #ifdef NOS_PROBE_B
         f.add("height", &Probe::height);
@@ -57,6 +83,11 @@ public:
         at.translation = nos::Vec3(speed, 0.0f, 0.0f);
 #endif
         transform.set(at);
+#ifdef NOS_PROBE_B
+        if (badge) tags.add(self, badge->title + " " + badge->metal);
+#else
+        if (badge) tags.add(self, badge->title + " " + std::to_string(badge->rank));
+#endif
     }
 };
 
@@ -66,7 +97,7 @@ public:
     static void fields(nos::Fields<Newcomer>&) {}
 };
 
-NOS_GAME_CLASSES(NOS_CLASS(Newcomer), NOS_CLASS(Probe))
+NOS_GAME_CLASSES(NOS_CLASS(Newcomer), NOS_CLASS(Probe), NOS_DATA(Badge))
 #else
-NOS_GAME_CLASSES(NOS_CLASS(Probe))
+NOS_GAME_CLASSES(NOS_CLASS(Probe), NOS_DATA(Badge), NOS_DATA(Medal))
 #endif

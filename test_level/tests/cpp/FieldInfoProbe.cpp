@@ -46,6 +46,7 @@ extern "C" uint32_t field_info_probe_layout(uint32_t* out) {
         offsetof(NosField, name),
         offsetof(NosField, kind),
         offsetof(NosField, object_class),
+        offsetof(NosField, data_kind),
         offsetof(NosField, tooltip),
         offsetof(NosField, units),
         offsetof(NosField, asset),

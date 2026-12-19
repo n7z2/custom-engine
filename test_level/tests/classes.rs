@@ -962,6 +962,10 @@ extern "C" {
     fn array_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/ObjectProbe.cpp.
     fn object_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
+    /// And in tests/cpp/DataProbe.cpp.
+    fn data_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
+    /// `NosValue`'s and `NosClass`'s sizes and some members' places, as C++ has them.
+    fn data_probe_layout(out: *mut u32) -> u32;
     /// And in tests/cpp/FieldInfoProbe.cpp.
     fn field_info_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// `NosField`'s size and where each member starts, as C++ lays it out.
@@ -2116,6 +2120,98 @@ fn cpp_object_fields_are_shown_and_given_the_objects_they_name() {
 }
 
 #[test]
+fn cpp_data_assets_are_read_by_field_name_and_kind() {
+    use nos_engine::actor::{
+        cpp::{NosClass, NosValue},
+        DataAssets, DataRegistry, FieldKind,
+    };
+    use std::mem::{offset_of, size_of};
+    let mut layout = [0u32; 16];
+    // SAFETY: it writes fewer than 16 numbers.
+    let count = unsafe { data_probe_layout(layout.as_mut_ptr()) } as usize;
+    let rust = [
+        size_of::<NosValue>(),
+        offset_of!(NosValue, count),
+        offset_of!(NosValue, entity),
+        offset_of!(NosValue, data),
+        size_of::<NosClass>(),
+        offset_of!(NosClass, ticks_when_paused),
+        offset_of!(NosClass, data),
+        offset_of!(NosClass, base),
+        offset_of!(NosClass, on_hit),
+    ];
+    assert_eq!(&layout[..count], rust.map(|n| n as u32).as_slice());
+
+    // A folder and a file name longer than the text C++ first asks with.
+    let folder = std::env::temp_dir().join(format!("nos_data_probe_{}", std::process::id()));
+    let long = format!("Keys/{}/{}.data.ron", "a".repeat(90), "b".repeat(60));
+    let write = |path: &str, text: &str| {
+        let file = folder.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write("Keys/Master.data.ron", r#"(kind: "Key", fields: {"title": "Master", "ring": ["Keys/Hall.data.ron", "", "Hall.data.ron"]})"#);
+    let hall = r#"(kind: "Key", fields: {"title": "Hall", "weight": 0.25, "teeth": 7, "brass": true, "notes": ["a", "b"], "cuts": [], "opens": "Hall.data.ron", "gone": 1})"#;
+    write("Keys/Hall.data.ron", hall);
+    write("Hall.data.ron", r#"(kind: "Lock", fields: {"room": "The Hall", "key": "Keys/Hall.data.ron"})"#);
+    write(&long, r#"(kind: "Key")"#);
+
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(data_probe_test_classes);
+    app.world_mut().resource_mut::<DataAssets>().read_from(&folder);
+    let registry = app.world().resource::<ActorRegistry>();
+    let class = &registry.0["DataProbe"];
+    assert!(!registry.0.contains_key("Key"), "a kind of data isn't a class of objects");
+    let takes: Vec<_> = class.data.iter().map(|(field, kind)| (field.as_str(), kind.as_str())).collect();
+    assert_eq!(takes, [("item", "Key"), ("spares", "Key"), ("usual", "Key")]);
+    assert_eq!(class.arrays["spares"], FieldKind::Data);
+    assert_eq!(class.default_of("usual").cloned().map(|v| v.into_rust::<String>().unwrap()).as_deref(), Some("Keys/Master.data.ron"));
+    let key = &app.world().resource::<DataRegistry>().0["Key"].fields;
+    assert_eq!((key.data["opens"].as_str(), key.data["ring"].as_str()), ("Lock", "Key"));
+    assert_eq!((key.info("weight").units, key.arrays["cuts"]), (Some(nos_engine::actor::Unit::Kilograms), FieldKind::Float));
+
+    let tags_of = |app: &App, e: Entity| app.world().get::<nos_engine::level::Tags>(e).map(|t| t.0.clone()).unwrap_or_default();
+    let spares = format!(r#"["Keys/Hall.data.ron", "Gone.data.ron", "Hall.data.ron", "{long}"]"#);
+    let fields = [("item", r#""Keys/Hall.data.ron""#), ("spares", spares.as_str()), ("look_up", r#""Hall""#)];
+    let probe = LevelObjectData::new("Probe", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("DataProbe", &fields));
+    let probe = spawn_object(app.world_mut(), &probe);
+    // A value of the wrong kind (a field that was a number before): the default,
+    // with its values.
+    let wrong = actor("DataProbe", &[("usual", "3"), ("spares", r#"["Keys/Hall.data.ron", 3]"#)]);
+    let wrong = LevelObjectData::new("Wrong", Transform::IDENTITY, ObjectKind::Empty).with_actor(wrong);
+    let wrong = spawn_object(app.world_mut(), &wrong);
+    run(&mut app, 0.1);
+    assert_eq!(tags_of(&app, wrong)[..2], ["Item=none", "Usual=Master 50g 4 cuts1 +Hall +none +none"]);
+    assert!(!tags_of(&app, wrong).iter().any(|tag| tag.starts_with("Spare")));
+    let all = format!("All=Hall Master {}", "b".repeat(60));
+    // What can't be read (a DataRef that's none, a kind that isn't listed) is said
+    // in the log, and the class goes on: it read the same again ("Same", no new tags).
+    let read = [
+        "Item=Hall 25g 7 brass a b cuts0",
+        "Usual=Master 50g 4 cuts1 +Hall +none +none",
+        "Spare0=Hall 25g 7 brass a b cuts0",
+        "Spare1=none",
+        "Spare2=none",
+        "Spare3=Key 50g 4 cuts1",
+        all.as_str(),
+        "Found=Keys/Hall.data.ron",
+        "A lock too",
+        "Opens=The Hall with Hall",
+        "Same",
+    ];
+    assert_eq!(tags_of(&app, probe), read);
+
+    // Changed while playing: the same object in memory has the new values, and
+    // the defaults where the file says nothing any more.
+    let now = r#"(kind: "Key", fields: {"title": "Front", "ring": ["Keys/Master.data.ron"]})"#;
+    nos_engine::actor::read_data_again(app.world_mut(), "Keys/Hall.data.ron", now);
+    run(&mut app, 0.4);
+    assert_eq!(tags_of(&app, probe).last().unwrap(), "Later=Front Front 50g 4 cuts1 +Master");
+    stop(&mut app);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
 fn the_apartment_starts_in_its_project_start_level() {
     let project = ProjectSettings::load(&project_file());
     assert_eq!(project.name(), "Apartment", "Project Settings > Description");
@@ -3092,6 +3188,7 @@ fn cpp_field_info_reaches_details_as_cpp_says_it() {
         offset_of!(NosField, name),
         offset_of!(NosField, kind),
         offset_of!(NosField, object_class),
+        offset_of!(NosField, data_kind),
         offset_of!(NosField, tooltip),
         offset_of!(NosField, units),
         offset_of!(NosField, asset),

@@ -430,9 +430,9 @@ pub fn classes_list_in(text: &str) -> Option<Vec<String>> {
 
 /// `text`, a classes file, with the class `name` listed: `#include "name.h"`
 /// beside the other classes' headers and `NOS_CLASS(name)` in
-/// `NOS_GAME_CLASSES`, each in order if they were in order, else at the end.
-/// Why not, if the list isn't as the engine writes it (anything but
-/// `NOS_CLASS(...)` in it).
+/// `NOS_GAME_CLASSES`, each in order if they were in order, else at the end; its
+/// kinds of data (`NOS_DATA(...)`) stay after the classes, as they were. Why not,
+/// if the list has anything else in it.
 pub fn list_class(text: &str, name: &str) -> Result<String, String> {
     // The lines it adds end as the file's first line does; the others stay as they are.
     let eol = match text.find('\n') {
@@ -441,20 +441,28 @@ pub fn list_class(text: &str, name: &str) -> Result<String, String> {
     };
     let (start, end) = classes_range(text).ok_or("there's no NOS_GAME_CLASSES(...) to list it in")?;
     let inside = &text[start..end];
-    let mut items: Vec<String> = Vec::new();
+    let (mut items, mut data) = (Vec::<String>::new(), Vec::<String>::new());
     for item in inside.split(',') {
         let item = item.trim();
         if item.is_empty() {
             continue;
         }
-        let ok = item.strip_prefix("NOS_CLASS(").and_then(|r| r.strip_suffix(')')).is_some_and(|n| !n.contains(['(', ')', '/']));
-        if !ok {
-            return Err(format!("NOS_GAME_CLASSES has more in it than NOS_CLASS(...): add NOS_CLASS({name}) to it by hand"));
+        let is = |made_by: &str| {
+            item.strip_prefix(made_by).and_then(|r| r.strip_suffix(')')).is_some_and(|n| !n.contains(['(', ')', '/']))
+        };
+        if is("NOS_CLASS(") {
+            items.push(item.to_string());
+        } else if is("NOS_DATA(") {
+            data.push(item.to_string());
+        } else {
+            return Err(format!(
+                "NOS_GAME_CLASSES has more in it than NOS_CLASS(...) and NOS_DATA(...): add NOS_CLASS({name}) to it by hand"
+            ));
         }
-        items.push(item.to_string());
     }
     let new_item = format!("NOS_CLASS({name})");
     insert_in_order(&mut items, new_item);
+    items.append(&mut data);
     let indent = inside.lines().nth(1).map(|l| &l[..l.len() - l.trim_start().len()]).filter(|i| !i.is_empty()).unwrap_or("    ");
     let list = format!("{eol}{}{eol}", items.iter().map(|i| format!("{indent}{i}")).collect::<Vec<_>>().join(&format!(",{eol}")));
     let out = format!("{}{list}{}", &text[..start], &text[end..]);
@@ -640,6 +648,11 @@ NOS_GAME_CLASSES(\n    NOS_CLASS(Camcorder),\n    NOS_CLASS(Door),\n    NOS_CLAS
         let odd = "NOS_GAME_CLASSES(\n    NOS_CLASS(Door), // the front door\n    MY_CLASSES\n)\n";
         assert!(list_class(odd, "Lamp").unwrap_err().contains("add NOS_CLASS(Lamp) to it by hand"));
         assert!(list_class("// NOS_GAME_CLASSES(NOS_CLASS(A))\n", "Lamp").is_err(), "not in a comment");
+        // Kinds of data stay as they were, after the classes.
+        let data = "NOS_GAME_CLASSES(\n    NOS_CLASS(Door),\n    NOS_DATA(Item),\n    NOS_DATA(Lock)\n)\n";
+        let listed = list_class(data, "Lamp").unwrap();
+        assert!(listed.ends_with("    NOS_CLASS(Door),\n    NOS_CLASS(Lamp),\n    NOS_DATA(Item),\n    NOS_DATA(Lock)\n)\n"), "{listed}");
+        assert_eq!(classes_list_in(&listed).unwrap(), ["Door", "Lamp"], "not classes");
         // Windows' line ends: what's added ends as the file does.
         let windows = list_class(&APARTMENT.replace('\n', "\r\n"), "Lamp").unwrap();
         assert_eq!(windows, list_class(APARTMENT, "Lamp").unwrap().replace('\n', "\r\n"));

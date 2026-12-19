@@ -256,6 +256,7 @@ fn setup_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nos_engine::actor::{DataAssets, DataPlugin};
     use nos_engine::render::screen_effect::{EffectShaders, ScreenEffect, ScreenEffects};
     use std::time::{Duration, Instant};
 
@@ -307,6 +308,52 @@ mod tests {
         std::fs::write(dir.join("Shaders/Test.wgsl"), source("grain").replace("settings.grain;", "settings.grain")).unwrap();
         until(&mut app, "a mistake", |app| app.world().resource::<EffectShaders>().problem("Shaders/Test.wgsl").is_some());
         assert!(has("grain")(&app));
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[derive(Default, serde::Serialize, serde::Deserialize, ClassFields)]
+    #[serde(default)]
+    struct Item {
+        name: String,
+    }
+    impl GameData for Item {}
+
+    /// A data asset saved while playing in the editor is read again at once.
+    #[test]
+    fn a_data_asset_saved_while_playing_is_read_again() {
+        let dir = std::env::temp_dir().join(format!("editor_data_reload_{}", std::process::id()));
+        let file = dir.join("Items/Old Tape.data.ron");
+        let save = |name: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, format!(r#"(kind: "Item", fields: {{"name": "{name}"}})"#)).unwrap();
+        };
+        save("Tape");
+        let assets = AssetPlugin { file_path: dir.to_string_lossy().into_owned(), ..editor_asset_plugin() };
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, assets, bevy::state::app::StatesPlugin))
+            .insert_state(EngineMode::Playing)
+            .add_plugins(DataPlugin)
+            .add_data::<Item>();
+        app.world_mut().resource_mut::<DataAssets>().read_from(&dir);
+        app.update();
+        let name = |app: &App| {
+            let data = app.world().resource::<DataAssets>().get::<Item>("Items/Old Tape.data.ron");
+            data.map(|item| item.name.clone()).unwrap_or_default()
+        };
+        assert_eq!(name(&app), "Tape");
+        let start = Instant::now();
+        // Saved once Bevy watches it, so after its own first read.
+        while start.elapsed() < Duration::from_millis(300) {
+            app.update();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        save("Video Tape");
+        while name(&app) != "Video Tape" {
+            assert!(start.elapsed() < Duration::from_secs(20), "not seen in 20 s");
+            app.update();
+            std::thread::sleep(Duration::from_millis(20));
+        }
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

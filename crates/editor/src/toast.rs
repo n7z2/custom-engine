@@ -245,13 +245,17 @@ pub fn watch_game_code(hot: Option<ResMut<CppHotReload>>) {
 pub fn hot_reload_toast(report: &CppHotReloadReport) -> (ToastKind, String, String) {
     let file = report.file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
     match &report.outcome {
-        CppReloadOutcome::Reloaded { classes, note, fields_gone, classes_gone, left_out } => {
-            let mut said = vec![format!("{file}: {} classes", classes.len())];
+        CppReloadOutcome::Reloaded { classes, data_kinds, note, fields_gone, classes_gone, data_kinds_gone, left_out } => {
+            let data = if data_kinds.is_empty() { String::new() } else { format!(", {} kinds of data", data_kinds.len()) };
+            let mut said = vec![format!("{file}: {} classes{data}", classes.len())];
             if !fields_gone.is_empty() {
                 said.push(format!("Fields gone: {}", fields_gone.join(", ")));
             }
             if !classes_gone.is_empty() {
                 said.push(format!("Classes gone: {}", classes_gone.join(", ")));
+            }
+            if !data_kinds_gone.is_empty() {
+                said.push(format!("Kinds of data gone (their files stay): {}", data_kinds_gone.join(", ")));
             }
             if !left_out.is_empty() {
                 said.push(format!("Left out, their constructor threw an exception: {}", left_out.join(", ")));
@@ -464,17 +468,21 @@ mod tests {
             note: None,
             fields_gone: vec!["Door.creak".into()],
             classes_gone: vec!["Bell".into()],
+            data_kinds: vec!["Item".into()],
+            data_kinds_gone: vec!["Lock".into()],
             left_out: vec![],
         };
         let (kind, text, sub_text) = hot_reload_toast(&report(false, reloaded));
         assert_eq!((kind, text.as_str()), (ToastKind::Success, "Reloaded the game's C++"));
-        assert_eq!(sub_text, "Game.dll: 2 classes\nFields gone: Door.creak\nClasses gone: Bell");
+        assert_eq!(sub_text, "Game.dll: 2 classes, 1 kinds of data\nFields gone: Door.creak\nClasses gone: Bell\nKinds of data gone (their files stay): Lock");
         // A class whose constructor threw: said, as a failure, not as gone.
         let threw = CppReloadOutcome::Reloaded {
             classes: vec!["Door".into()],
             note: None,
             fields_gone: vec![],
             classes_gone: vec![],
+            data_kinds: vec![],
+            data_kinds_gone: vec![],
             left_out: vec!["Lamp".into()],
         };
         let (kind, _, sub_text) = hot_reload_toast(&report(false, threw));

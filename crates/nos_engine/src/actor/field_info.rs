@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use bevy::log::warn;
 use ron::Value;
 
-use super::FieldKind;
+use super::{FieldKind, FieldList};
 
 /// The unit of a number field, shown after its number in Details (`4.5 m`);
 /// other units of its kind can be typed in (`50 cm`). Unreal: the `Units`
@@ -288,16 +288,14 @@ impl Fields {
 /// settings of fields it doesn't have: a unit or limits on something that isn't
 /// a number, an asset kind on something that isn't a text, an edit condition
 /// that isn't another true / false field of the class.
-pub(crate) fn check(
-    class: &str,
-    defaults: &[(String, Value)],
-    arrays: &BTreeMap<String, FieldKind>,
-    objects: &BTreeMap<String, String>,
-    info: &mut BTreeMap<String, FieldInfo>,
-) {
+pub(crate) fn check(class: &str, list: &mut FieldList) {
+    let FieldList { defaults, arrays, objects, data, info } = list;
     let kind_of = |name: &str| -> Option<FieldKind> {
         if objects.contains_key(name) {
             return Some(FieldKind::Object);
+        }
+        if data.contains_key(name) {
+            return Some(FieldKind::Data);
         }
         if let Some(kind) = arrays.get(name) {
             return Some(*kind);

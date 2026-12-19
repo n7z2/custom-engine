@@ -15,6 +15,8 @@
 //!   has, or of another kind, is dropped ([`ActorClass::fit`]); a new one has
 //!   its default. An object whose class is gone keeps its data (Play then says
 //!   there's no such class, as for a Rust class taken out).
+//! - Its kinds of data ([`GameData`](super::GameData)) come and go the same way.
+//!   Their files aren't touched: a field or kind that's gone stays in them.
 //! - While editing there are no C++ objects: a placed object is its data, and
 //!   its class's object is made from it when play starts. So nothing is left
 //!   of the old library once the registry lets it go, and it's unloaded then.
@@ -37,9 +39,9 @@ use std::{
 use bevy::prelude::*;
 
 use super::{
-    cpp::{add_library, CppGameError, CppGameLibraries},
+    cpp::{add_library, Added, CppGameError, CppGameLibraries},
     cpp_game::{self, Stamp},
-    ActorClass, ActorData, ActorRegistry,
+    ActorClass, ActorData, ActorRegistry, DataKind, DataRegistry, FieldList,
 };
 use crate::EngineMode;
 
@@ -65,8 +67,8 @@ pub struct CppHotReload {
 /// A library loaded with `load_cpp_game`, and where its reloading is.
 struct Watched {
     file: PathBuf,
-    /// Its classes in the registry.
-    classes: Vec<String>,
+    /// Its classes and kinds of data in the registries.
+    added: Added,
     /// The file as it was when last loaded or tried: changed if it differs.
     tried: Option<Stamp>,
     /// Asked by hand.
@@ -92,7 +94,7 @@ impl CppHotReload {
         }
         self.games.push(Watched {
             file: file.to_path_buf(),
-            classes: Vec::new(),
+            added: Added::default(),
             tried: None,
             by_hand: false,
             waiting: false,
@@ -125,14 +127,19 @@ pub enum CppReloadOutcome {
     Reloaded {
         /// Its classes now, as the editor shows them.
         classes: Vec<String>,
+        /// Its kinds of data now.
+        data_kinds: Vec<String>,
         /// Something to know though it works: a debug build in a release engine.
         note: Option<String>,
-        /// Fields its classes no longer have, as `Class.field`: dropped from
-        /// the objects placed with them.
+        /// Fields its classes and kinds of data no longer have, as
+        /// `Class.field`: dropped from the objects placed with them; a data
+        /// asset's file keeps them.
         fields_gone: Vec<String>,
         /// Classes it no longer has. Their objects keep their data.
         classes_gone: Vec<String>,
-        /// Classes it has whose constructor threw an exception: left out, as
+        /// Kinds of data it no longer has. Their files stay as they are.
+        data_kinds_gone: Vec<String>,
+        /// Classes and kinds of data it has whose constructor threw an exception: left out, as
         /// if gone, until it's built again. Their objects keep their data.
         left_out: Vec<String>,
     },
@@ -141,15 +148,15 @@ pub enum CppReloadOutcome {
 }
 
 /// Adds the library `file` to those Hot Reload looks after, as
-/// `load_cpp_game` loaded it, with the classes it registered.
-pub(crate) fn add(app: &mut App, file: &Path, classes: Vec<String>) {
+/// `load_cpp_game` loaded it, with what it registered.
+pub(crate) fn add(app: &mut App, file: &Path, added: Added) {
     if !app.world().contains_resource::<CppHotReload>() {
         app.init_resource::<CppHotReload>().add_event::<CppHotReloadReport>().add_systems(Update, look_at_files);
     }
     let tried = cpp_game::stamp_of(file).ok();
     let mut hot = app.world_mut().resource_mut::<CppHotReload>();
     let game = hot.game(file);
-    game.classes.extend(classes);
+    game.added = added;
     // As it was when loaded (or tried and failed): only a change, or asking,
     // loads it again.
     game.tried = tried;
@@ -193,32 +200,43 @@ pub fn reload_cpp_game(world: &mut World, file: &Path) -> CppReloadOutcome {
         }
     };
     world.get_resource_or_init::<CppGameLibraries>().set(Ok(game.told()));
-    let old_names = std::mem::take(&mut world.resource_mut::<CppHotReload>().game(file).classes);
+    let old_names = std::mem::take(&mut world.resource_mut::<CppHotReload>().game(file).added);
 
     // The old classes out (kept until the end, to compare), the new ones in.
     let old: Vec<(String, ActorClass)> = {
         let mut registry = world.resource_mut::<ActorRegistry>();
-        old_names.iter().filter_map(|name| registry.0.remove(name).map(|class| (name.clone(), class))).collect()
+        old_names.classes.iter().filter_map(|name| registry.0.remove(name).map(|class| (name.clone(), class))).collect()
     };
-    let (names, left_out) = add_library(world, &game);
-    world.resource_mut::<CppHotReload>().game(file).classes = names.clone();
+    let old_data: Vec<(String, DataKind)> = {
+        let mut registry = world.get_resource_or_init::<DataRegistry>();
+        old_names.data.iter().filter_map(|name| registry.0.remove(name).map(|kind| (name.clone(), kind))).collect()
+    };
+    let added = add_library(world, &game);
+    world.resource_mut::<CppHotReload>().game(file).added = added.clone();
+    let Added { classes: names, data: data_kinds, left_out } = added;
 
-    let registry = world.resource::<ActorRegistry>();
     let mut fields_gone = Vec::new();
-    let mut classes_gone = Vec::new();
-    for (name, before) in &old {
-        let Some(now) = registry.0.get(name).filter(|_| names.contains(name)) else {
-            if !left_out.contains(name) {
-                classes_gone.push(name.clone());
-            }
-            continue;
-        };
-        for (field, _) in &before.defaults {
-            if !now.defaults.iter().any(|(f, _)| f == field) {
-                fields_gone.push(format!("{name}.{field}"));
-            }
-        }
-    }
+    // Whether `name` is gone: no longer there, nor left out.
+    let mut is_gone = |name: &str, before: &FieldList, now: Option<&FieldList>| -> bool {
+        let Some(now) = now else { return !left_out.iter().any(|out| out == name) };
+        let gone = before.defaults.iter().filter(|(field, _)| !now.has(field));
+        fields_gone.extend(gone.map(|(field, _)| format!("{name}.{field}")));
+        false
+    };
+    let registry = world.resource::<ActorRegistry>();
+    let classes_gone = old
+        .iter()
+        .filter(|(name, before)| is_gone(name, before, registry.0.get(name).filter(|_| names.contains(name)).map(|now| &now.fields)))
+        .map(|(name, _)| name.clone())
+        .collect();
+    let registry = world.resource::<DataRegistry>();
+    let data_kinds_gone = old_data
+        .iter()
+        .filter(|(name, before)| {
+            is_gone(name, &before.fields, registry.0.get(name).filter(|_| data_kinds.contains(name)).map(|now| &now.fields))
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
 
     // Each placed object of its classes keeps what still fits.
     world.resource_scope(|world, registry: Mut<ActorRegistry>| {
@@ -232,7 +250,7 @@ pub fn reload_cpp_game(world: &mut World, file: &Path) -> CppReloadOutcome {
         }
     });
     // The old classes go: with them, the last of the old library.
-    drop(old);
+    drop((old, old_data));
     info!(
         "Hot Reload: loaded the game's C++ again from {} ({} classes{})",
         file.display(),
@@ -242,7 +260,15 @@ pub fn reload_cpp_game(world: &mut World, file: &Path) -> CppReloadOutcome {
     if let Some(note) = &game.note {
         warn!("{}: {note}", file.display());
     }
-    CppReloadOutcome::Reloaded { classes: names, note: game.note.clone(), fields_gone, classes_gone, left_out }
+    CppReloadOutcome::Reloaded {
+        classes: names,
+        data_kinds,
+        note: game.note.clone(),
+        fields_gone,
+        classes_gone,
+        data_kinds_gone,
+        left_out,
+    }
 }
 
 /// Looks at the libraries' files (every [`LOOK_EVERY`]; at once when asked by

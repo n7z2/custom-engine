@@ -5,7 +5,7 @@
 //!
 //! What the library gives the engine (`engine.h`; `NOS_GAME_CLASSES` makes it):
 //! the API version it was built with, checked before anything else of it is
-//! called; how it was built; its classes; and what went wrong making them. Every
+//! called; how it was built; its classes and kinds of data; and what went wrong making them. Every
 //! way it can fail is said in words, never a crash. The version is the only
 //! guard: it goes up with any change to what `engine.h` shares (its structs, its
 //! enum numbers, `NosClass`, `NosApi`), not only the function table.
@@ -61,6 +61,8 @@ pub struct CppGameLibrary {
     pub build: CppBuild,
     /// Its classes' names, as the editor shows them.
     pub classes: Vec<String>,
+    /// Its kinds of data's ([`GameData`](super::GameData)).
+    pub data_kinds: Vec<String>,
     /// Something to know though it works: a debug build in a release engine.
     pub note: Option<String>,
     /// The library itself, kept loaded by this; none in what's only told
@@ -74,6 +76,7 @@ impl fmt::Debug for CppGameLibrary {
             .field("file", &self.file)
             .field("build", &self.build)
             .field("classes", &self.classes)
+            .field("data_kinds", &self.data_kinds)
             .field("note", &self.note)
             .field("loaded", &self.code.is_some())
             .finish()
@@ -345,8 +348,8 @@ pub(crate) fn load(file: &Path, again: bool) -> Result<CppGameLibrary, CppGameEr
             }
         };
         // A library that fails its checks is unloaded here, with `library`.
-        let (build, classes, note, entry) = check(&exports, cfg!(debug_assertions))?;
-        Ok(CppGameLibrary { file: file.to_path_buf(), build, classes, note, code: Some(GameCode { library, entry }) })
+        let Checked { build, classes, data_kinds, note, entry } = check(&exports, cfg!(debug_assertions))?;
+        Ok(CppGameLibrary { file: file.to_path_buf(), build, classes, data_kinds, note, code: Some(GameCode { library, entry }) })
     });
     let kept = match &result {
         Ok(game) => {
@@ -494,14 +497,21 @@ struct Exports {
     error: Option<extern "C" fn() -> *const c_char>,
 }
 
+/// What a library that can be used says about itself.
+#[derive(Debug)]
+struct Checked {
+    build: CppBuild,
+    classes: Vec<String>,
+    data_kinds: Vec<String>,
+    note: Option<String>,
+    entry: CppGameEntry,
+}
+
 /// Checks a library's exports, in the engine (`engine_debug`: a build with debug
 /// checks): how it was built, its classes' names, a note, and its classes' entry.
 /// Nothing but the version is called before the version matches: a library of
 /// another version may lay out `NosClass`, its values or its numbers otherwise.
-fn check(
-    exports: &Exports,
-    engine_debug: bool,
-) -> Result<(CppBuild, Vec<String>, Option<String>, CppGameEntry), (CppGameFailure, String)> {
+fn check(exports: &Exports, engine_debug: bool) -> Result<Checked, (CppGameFailure, String)> {
     let Some(classes) = exports.classes else {
         let why = "it isn't a game's library: it has no nos_game_classes (NOS_GAME_CLASSES, in one of the \
                    game's .cpp files, makes it)";
@@ -534,17 +544,15 @@ fn check(
         ));
     }
     // SAFETY: `count` pointers to class tables, which live as long as the library.
-    let names = unsafe { std::slice::from_raw_parts(list, count as usize) }
-        .iter()
-        .filter_map(|class| unsafe { class.as_ref() })
-        .map(|class| text(class.name))
-        .collect();
+    let tables: Vec<_> =
+        unsafe { std::slice::from_raw_parts(list, count as usize) }.iter().filter_map(|class| unsafe { class.as_ref() }).collect();
+    let names = |data: bool| tables.iter().filter(|table| table.data == data).map(|table| text(table.name)).collect();
     let note = (build == CppBuild::Debug && !engine_debug).then(|| {
         "it's a debug build of the game's C++ in a release engine: it works, but runs slower, and players \
          don't have the debug runtime it needs"
             .to_string()
     });
-    Ok((build, names, note, classes))
+    Ok(Checked { build, classes: names(false), data_kinds: names(true), note, entry: classes })
 }
 
 fn text(p: *const c_char) -> String {
@@ -587,7 +595,7 @@ mod tests {
     }
 
     fn checked(exports: &Exports, engine_debug: bool) -> Result<(CppBuild, Vec<String>, Option<String>), String> {
-        check(exports, engine_debug).map(|(build, names, note, _)| (build, names, note)).map_err(|(_, why)| why)
+        check(exports, engine_debug).map(|game| (game.build, game.classes, game.note)).map_err(|(_, why)| why)
     }
 
     fn failure(exports: &Exports) -> CppGameFailure {

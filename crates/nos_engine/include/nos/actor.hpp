@@ -15,6 +15,9 @@
 //
 //     NOS_GAME_CLASSES(NOS_CLASS(Lamp), NOS_CLASS(Door))
 //
+// A kind of data is a struct deriving from nos::GameData, listed with NOS_DATA;
+// its values are files of assets/ (Name.data.ron).
+//
 // The groups and functions have the same names as the Rust ones in docs/manual.
 #pragma once
 
@@ -30,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -180,6 +184,92 @@ public:
 
 private:
     NosEntity bits_ = 0;
+};
+
+// --- Data assets -------------------------------------------------------------
+
+/// What a kind of data derives from: a struct whose values are files of assets/
+/// (Name.data.ron), one for each thing the game has. It has no events and no
+/// object in the level; its fields are listed as a class's, but none may be an
+/// object of the level (Entity).
+///
+///     struct Item : nos::GameData {
+///         std::string name;
+///         std::string picture;
+///         static void fields(nos::Fields<Item>& f) {
+///             f.add("name", &Item::name);
+///             f.add("picture", &Item::picture).asset(nos::AssetKind::Texture);
+///         }
+///     };
+///     NOS_GAME_CLASSES(NOS_CLASS(Pickup), NOS_DATA(Item))
+///
+/// Unreal: UPrimaryDataAsset; Unity: ScriptableObject.
+struct GameData {};
+
+namespace detail {
+/// The table of the kind of data T, once NOS_GAME_CLASSES has listed it.
+template <class T>
+inline const NosClass* data_kind = nullptr;
+
+/// A DataRef of any kind, as the engine fills it in.
+class AnyDataRef {
+public:
+    /// The file's path in assets/; empty for none.
+    const std::string& path() const { return path_; }
+    /// The file's name without its folder and .data.ron, which data.get finds it
+    /// by: to keep or send. Unreal: an asset's name.
+    std::string name() const {
+        std::string file = path_.substr(path_.find_last_of('/') + 1);
+        const std::string ending = ".data.ron";
+        bool has = file.size() >= ending.size();
+        for (size_t n = 0; has && n < ending.size(); ++n) {
+            char c = file[file.size() - ending.size() + n];
+            has = (c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) == ending[n];
+        }
+        return has ? file.substr(0, file.size() - ending.size()) : file;
+    }
+    /// Whether it's one the game has: false if none is chosen, or its file isn't
+    /// there or is of another kind (the log says so as play starts).
+    explicit operator bool() const { return data_ != nullptr; }
+
+protected:
+    AnyDataRef() = default;
+    AnyDataRef(std::string path, const void* data) : path_(std::move(path)), data_(data) {}
+    std::string path_;
+    const void* data_ = nullptr;
+};
+}  // namespace detail
+
+/// A field naming a data asset of the kind T, chosen in the editor (only files of
+/// that kind), and what data.get and data.all give. `item->name` reads it;
+/// reading one that's none throws (logged). Unreal: a UPROPERTY
+/// TObjectPtr<UItemData>; Unity: a field of a ScriptableObject class.
+///
+/// Its values are the engine's, only to be read, where they are until play
+/// stops; keep the DataRef, not a pointer or reference to a text or list in it:
+/// a file changed in the editor while playing changes them, between two frames.
+template <class T>
+class DataRef : public detail::AnyDataRef {
+public:
+    DataRef() = default;
+    /// The data asset of the file `path`, as a field's default: there from
+    /// on_begin.
+    explicit DataRef(std::string path) : AnyDataRef(std::move(path), nullptr) {}
+    /// Its values, or nullptr for none. Unreal: TObjectPtr::Get.
+    const T* get() const { return static_cast<const T*>(data_); }
+    const T& operator*() const {
+        if (!data_) throw std::logic_error("read a DataRef that is none" + (path_.empty() ? "" : ": " + path_));
+        return *get();
+    }
+    const T* operator->() const { return &**this; }
+    bool operator==(const DataRef& o) const { return path_ == o.path_; }
+    bool operator!=(const DataRef& o) const { return path_ != o.path_; }
+
+private:
+    template <class>
+    friend class Fields;
+    friend class DataGroup;
+    DataRef(std::string path, const void* data) : AnyDataRef(std::move(path), data) {}
 };
 
 namespace detail {
@@ -1632,6 +1722,58 @@ public:
     float view_pitch_max() const { return api().camera_view_pitch_max(ctx()); }
 };
 
+/// `data`: the game's data assets, files of assets/ that only hold values, each of
+/// a kind the game declares (nos::GameData). Unreal: UAssetManager.
+class DataGroup : public detail::Group {
+public:
+    using Group::Group;
+    /// The data asset of the kind T called `name`: its file's path in assets/
+    /// ("Items/Tape.data.ron") or only its name ("Tape"). False, and a warning in
+    /// the log, if there's no such one; of several of one name, the first by path
+    /// (and a warning). Unreal: GetPrimaryAssetObject.
+    template <class T>
+    DataRef<T> get(const std::string& name) const {
+        const NosClass* kind = listed<T>();
+        return read<T>([&](const void** data, char* path, uint32_t size) {
+            return api().data_get(ctx(), kind, name.c_str(), data, path, size);
+        });
+    }
+    /// Every data asset of the kind T, by path. Unreal: GetPrimaryAssetIdList.
+    template <class T>
+    std::vector<DataRef<T>> all() const {
+        const NosClass* kind = listed<T>();
+        std::vector<DataRef<T>> found;
+        for (uint32_t i = 0, n = api().data_count(ctx(), kind); i < n; ++i) {
+            found.push_back(read<T>([&](const void** data, char* path, uint32_t size) {
+                return api().data_at(ctx(), kind, i, data, path, size);
+            }));
+        }
+        return found;
+    }
+
+private:
+    template <class T>
+    static const NosClass* listed() {
+        static_assert(std::is_base_of_v<GameData, T>, "a kind of data derives from nos::GameData");
+        if (!detail::data_kind<T>) {
+            throw std::logic_error(std::string("data: ") + typeid(T).name() + " isn't in NOS_GAME_CLASSES: add its NOS_DATA(...)");
+        }
+        return detail::data_kind<T>;
+    }
+    /// One data asset, from `give(data, path, size)`, asked again if its path is long.
+    template <class T, class Give>
+    static DataRef<T> read(Give give) {
+        const void* data = nullptr;
+        char small[128];
+        uint32_t length = give(&data, small, static_cast<uint32_t>(sizeof(small)));
+        if (length < sizeof(small)) return DataRef<T>(std::string(small, length), data);
+        std::string path(length + 1, '\0');
+        give(&data, path.data(), length + 1);
+        path.resize(length);
+        return DataRef<T>(std::move(path), data);
+    }
+};
+
 /// `light`: a spot light added to an object, and any light's settings, placed
 /// in the level or added, until play stops. The setters give false if `of`
 /// isn't a light. Unreal: USpotLightComponent, ULightComponent's setters.
@@ -2316,6 +2458,7 @@ protected:
     TagsGroup tags{link_};
     PhysicsGroup physics{link_};
     CameraGroup camera{link_};
+    DataGroup data{link_};
     LightGroup light{link_};
     SkyGroup sky{link_};
     ScreenGroup screen{link_};
@@ -2496,6 +2639,7 @@ public:
     /// `of_class`, like `name`, must be a string literal (or live as long as the
     /// program): the engine keeps the pointer.
     FieldInfo& add(const char* name, Entity T::*m, const char* of_class = nullptr) {
+        static_assert(!std::is_base_of_v<GameData, T>, "a kind of data can't name an object: its file is of no one level");
         Member& member = push(name, NOS_OBJECT);
         member.e = m;
         member.info.c_.object_class = of_class;
@@ -2503,9 +2647,41 @@ public:
     }
     /// An array of them. Unreal: a UPROPERTY TArray<TObjectPtr<AActor>>.
     FieldInfo& add(const char* name, std::vector<Entity> T::*m, const char* of_class = nullptr) {
+        static_assert(!std::is_base_of_v<GameData, T>, "a kind of data can't name an object: its file is of no one level");
         Member& member = push(name, NOS_ARRAY | NOS_OBJECT);
         member.es = m;
         member.info.c_.object_class = of_class;
+        return member.info;
+    }
+
+    /// A data asset of the kind D, chosen in Details among the files of that kind
+    /// and saved by its path. B is T, or a class it derives from that has the
+    /// member. Unreal: a UPROPERTY TObjectPtr<UItemData>.
+    template <class D, class B>
+    FieldInfo& add(const char* name, DataRef<D> B::*m) {
+        static_assert(std::is_base_of_v<B, T>, "the member isn't one of this class");
+        Member& member = push(name, NOS_DATA_REF);
+        member.info.c_.data_kind = &detail::data_kind<D>;
+        member.get_data = [m](const T& t, NosValue* out, std::vector<NosValue>&) { out->text = (t.*m).path().c_str(); };
+        member.set_data = [m](T& t, const NosValue* v) { t.*m = from<D>(*v); };
+        return member.info;
+    }
+    /// An array of them. Unreal: a UPROPERTY TArray<TObjectPtr<UItemData>>.
+    template <class D, class B>
+    FieldInfo& add(const char* name, std::vector<DataRef<D>> B::*m) {
+        static_assert(std::is_base_of_v<B, T>, "the member isn't one of this class");
+        Member& member = push(name, NOS_ARRAY | NOS_DATA_REF);
+        member.info.c_.data_kind = &detail::data_kind<D>;
+        member.get_data = [m](const T& t, NosValue* out, std::vector<NosValue>& items) {
+            items.assign((t.*m).size(), NosValue{});
+            for (size_t n = 0; n < items.size(); ++n) items[n].text = (t.*m)[n].path().c_str();
+            out->items = items.data();
+            out->count = static_cast<uint32_t>(items.size());
+        };
+        member.set_data = [m](T& t, const NosValue* v) {
+            (t.*m).clear();
+            for (uint32_t n = 0; v->items && n < v->count; ++n) (t.*m).push_back(from<D>(v->items[n]));
+        };
         return member.info;
     }
 
@@ -2522,12 +2698,19 @@ public:
         std::vector<std::string> T::*ss = nullptr;
         Entity T::*e = nullptr;
         std::vector<Entity> T::*es = nullptr;
+        /// A DataRef of any kind, or an array of them.
+        std::function<void(const T&, NosValue*, std::vector<NosValue>&)> get_data;
+        std::function<void(T&, const NosValue*)> set_data;
         uint32_t kind() const { return info.c().kind; }
     };
     /// A deque, so the FieldInfo an add gave stays where it is after the next add.
     const std::deque<Member>& list() const { return list_; }
 
 private:
+    template <class D>
+    static DataRef<D> from(const NosValue& v) {
+        return DataRef<D>(std::string(v.text ? v.text : ""), v.data);
+    }
     Member& push(const char* name, uint32_t kind) {
         list_.emplace_back();
         Member& member = list_.back();
@@ -2574,8 +2757,9 @@ void guarded(NosContext* ctx, F&& f) {
     }
 }
 
+/// What a class and a kind of data share: making one, and its fields.
 template <class T>
-struct Class {
+struct Values {
     static const Fields<T>& fields() {
         static const Fields<T> f = [] {
             Fields<T> made;
@@ -2656,6 +2840,8 @@ struct Class {
                 break;
             case NOS_OBJECT: out->entity = (t.*m.e).bits(); break;
             case NOS_ARRAY | NOS_OBJECT: give(t.*m.es, out, [](NosValue& v, Entity x) { v.entity = x.bits(); }); break;
+            case NOS_DATA_REF:
+            case NOS_ARRAY | NOS_DATA_REF: m.get_data(t, out, items()); break;
             default: break;
         }
     }
@@ -2678,16 +2864,23 @@ struct Class {
             case NOS_ARRAY | NOS_TEXT: take(t.*m.ss, v, text); break;
             case NOS_OBJECT: t.*m.e = object(*v); break;
             case NOS_ARRAY | NOS_OBJECT: take(t.*m.es, v, object); break;
+            case NOS_DATA_REF:
+            case NOS_ARRAY | NOS_DATA_REF: m.set_data(t, v); break;
             default: break;
         }
     }
+};
+
+template <class T>
+struct Class : Values<T> {
+    using V = Values<T>;
     /// Runs one of the actor's events with its link to the engine set, and puts
     /// back the link it had afterwards: empty, so the groups only work inside
     /// events, or the one of an event still running when they nest (its on_tick
     /// removes another actor, whose on_end removes this one).
     template <class F>
     static void event(void* o, NosContext* c, F&& f) {
-        Actor& actor = self(o);
+        Actor& actor = V::self(o);
         const Link saved = actor.link_;
         actor.link_ = Link{c->api, c->inner};
         guarded(c, [&] {
@@ -2746,18 +2939,54 @@ struct Class {
     static const NosClass* table(const char* name, FieldComments comments) {
         static_assert(std::is_base_of_v<Actor, T>, "an actor class derives from nos::Actor");
         static_assert(std::is_default_constructible_v<T>, "an actor class needs a constructor without arguments");
-        static const std::vector<NosField> c = c_fields(name, comments);
+        static const std::vector<NosField> c = V::c_fields(name, comments);
         static const NosClass t = {
             name,
             c.data(),
             static_cast<uint32_t>(c.size()),
             ticks<T>::value,
             ticks_when_paused<T>::value,
+            false,
             T::base,
-            create, destroy, get_field, set_field,
+            V::create, V::destroy, V::get_field, V::set_field,
             on_begin, on_tick, on_event, on_end, on_move_done, on_timer,
             on_overlap_begin, on_overlap_end, on_clicked, on_changed, on_routine_step, on_hit,
         };
+        return &t;
+    }
+};
+
+/// A kind of data's table: its fields as a class's, and events never called.
+template <class T>
+struct Data : Values<T> {
+    using V = Values<T>;
+    static const NosClass* table(const char* name, FieldComments comments) {
+        static_assert(std::is_base_of_v<GameData, T>, "a kind of data derives from nos::GameData");
+        static_assert(std::is_default_constructible_v<T>, "a kind of data needs a constructor without arguments");
+        static const std::vector<NosField> c = V::c_fields(name, comments);
+        auto nothing = [](void*, NosContext*) {};
+        auto with_entity = [](void*, NosContext*, NosEntity) {};
+        static const NosClass t = {
+            name,
+            c.data(),
+            static_cast<uint32_t>(c.size()),
+            false,
+            false,
+            true,
+            nullptr,
+            V::create, V::destroy, V::get_field, V::set_field,
+            nothing,
+            [](void*, NosContext*, float) {},
+            [](void*, NosContext*, const char*, NosEntity) {},
+            nothing,
+            [](void*, NosContext*, uint32_t) {},
+            [](void*, NosContext*, uint64_t) {},
+            with_entity, with_entity, with_entity,
+            [](void*, NosContext*, NosEntity, uint32_t, float, const char*, uint32_t) {},
+            [](void*, NosContext*, uint64_t, uint32_t) { return false; },
+            [](void*, NosContext*, NosEntity, NosVec3, NosVec3, float) {},
+        };
+        data_kind<T> = &t;
         return &t;
     }
 };
@@ -2771,12 +3000,22 @@ const NosClass* class_of(const char* name, FieldComments comments = {}) {
     return detail::Class<T>::table(name, comments);
 }
 
+/// The engine's description of a kind of data, as class_of a class's.
+template <class T>
+const NosClass* data_of(const char* name, FieldComments comments = {}) {
+    return detail::Data<T>::table(name, comments);
+}
+
 }  // namespace nos
 
 /// One class for NOS_GAME_CLASSES, shown under its C++ name. Its fields'
 /// tooltips default to the /// comments above them where the game's build ran
 /// nos_header_tool and included the header it made, nos_field_comments.h.
 #define NOS_CLASS(T) ::nos::class_of<T>(#T, ::nos::game_field_comments(0))
+
+/// One kind of data for NOS_GAME_CLASSES (a struct deriving from nos::GameData),
+/// shown and saved under its C++ name; its fields' comments as NOS_CLASS's.
+#define NOS_DATA(T) ::nos::data_of<T>(#T, ::nos::game_field_comments(0))
 
 /// A function the game's library gives the engine (engine.h lists them).
 #if defined(_WIN32)
@@ -2800,7 +3039,7 @@ const NosClass* class_of(const char* name, FieldComments comments = {}) {
 #define NOS_GAME_BUILD NOS_GAME_BUILD_DEBUG
 #endif
 
-/// Hands the game's classes to the engine, with the API version and build it
+/// Hands the game's classes and kinds of data to the engine, with the API version and build it
 /// was made with (engine.h, "What a game's library gives the engine"). Once per
 /// game, in one .cpp file. An exception while making the classes (in a class's
 /// fields()) is caught and its text given to the engine.

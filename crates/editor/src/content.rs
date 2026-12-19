@@ -18,7 +18,8 @@ use std::{
 use bevy::prelude::*;
 use bevy_egui::egui;
 use nos_engine::{
-    level::{apply_object, object_data},
+    actor::{DataAsset, DATA_EXTENSION},
+    level::{apply_object, object_data, write_safely},
     prelude::*,
     sound::is_sound_file,
 };
@@ -28,10 +29,11 @@ use crate::{
     cpp_classes::{class_in, class_path, CppClassList, CLASSES_FOLDER, CLASSES_NAME},
     history::EditorHistory,
     outliner::add_objects,
-    references::{self, is_in, Referencer},
+    references::{self, is_in, NotPaths, Referencer},
     sound_ui::listen_to_file,
     theme::{self, icons, Row},
     thumbs::{Picture, Thumbnails},
+    toast::ToastKind,
     layout::EditorTab,
     ui::{assets_root, EditorHidden, EditorState, Leave, Leaving},
 };
@@ -51,6 +53,9 @@ pub enum ContentKind {
     /// A screen effect's shader (`.wgsl`), for a camera's Post Process
     /// Materials. Unreal: a post-process material.
     Shader,
+    /// A data asset (`.data.ron`) of one of the game's kinds of data. Unreal: a
+    /// data asset.
+    Data,
     /// One of the game's C++ classes, in C++ Classes (not a file of `assets/`).
     CppClass,
     Other,
@@ -67,6 +72,7 @@ impl ContentKind {
             Self::Sequence => icons::FILM_STRIP,
             Self::Image => icons::IMAGE,
             Self::Shader => icons::CIRCLE_HALF,
+            Self::Data => icons::IDENTIFICATION_CARD,
             Self::CppClass => icons::CODE,
             Self::Other => icons::FILE,
         }
@@ -80,6 +86,7 @@ impl ContentKind {
             Self::Sound => theme::kind::SOUND,
             Self::Image => theme::kind::IMAGE,
             Self::Shader => theme::kind::SHADER,
+            Self::Data => theme::kind::DATA,
             Self::CppClass => theme::kind::EVENT,
             Self::Other => theme::TEXT_DIM,
         }
@@ -95,6 +102,7 @@ impl ContentKind {
             Self::Video => "Video",
             Self::Sequence => "Sequence",
             Self::Shader => "Shader",
+            Self::Data => "Data Asset",
             Self::CppClass => "C++ Class",
             Self::Other => "File",
         }
@@ -110,6 +118,9 @@ pub struct ContentEntry {
     /// Path relative to `assets/`, forward slashes.
     pub path: String,
     pub kind: ContentKind,
+    /// For [`ContentKind::Data`]: the kind of data it says it is; "" for a file
+    /// that can't be read.
+    pub data_kind: String,
 }
 
 pub struct Content {
@@ -249,6 +260,9 @@ pub fn kind_of(name: &str) -> ContentKind {
     if name.ends_with(&format!(".{PREFAB_EXTENSION}")) {
         return ContentKind::Prefab;
     }
+    if name.ends_with(&format!(".{DATA_EXTENSION}")) {
+        return ContentKind::Data;
+    }
     match name.rsplit('.').next().unwrap_or("") {
         "glb" | "gltf" => ContentKind::Model,
         _ if is_sound_file(&name) => ContentKind::Sound,
@@ -337,6 +351,15 @@ impl Content {
         self.files.iter().filter(|f| f.kind == kind).map(|f| f.path.clone()).collect()
     }
 
+    /// The data assets, each with its kind of data.
+    pub fn data_assets(&mut self) -> Vec<(String, String)> {
+        if !self.scanned {
+            self.scan(&assets_root());
+        }
+        let data = self.files.iter().filter(|f| f.kind == ContentKind::Data);
+        data.map(|f| (f.path.clone(), f.data_kind.clone())).collect()
+    }
+
     /// Sound files, and folders with some in them, for choosing one.
     pub fn sounds(&mut self) -> Vec<String> {
         if !self.scanned {
@@ -364,7 +387,12 @@ impl Content {
                     content.folders.push(path.clone());
                     walk(&entry.path(), &path, content);
                 } else {
-                    content.files.push(ContentEntry { kind: kind_of(&name), path });
+                    let kind = kind_of(&name);
+                    let data_kind = match kind {
+                        ContentKind::Data => DataAsset::load(&entry.path()).map(|data| data.kind).unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    content.files.push(ContentEntry { kind, path, data_kind });
                 }
             }
         }
@@ -413,7 +441,7 @@ fn create_folder(root: &Path, path: &str) -> Result<(), String> {
 /// it uses that instead (Unreal's Replace References); otherwise what used it
 /// is left without it (Delete Anyway). Ask first with [`references::referencers`].
 /// Returns how many files were corrected.
-fn delete_on_disk(root: &Path, path: &str, replace_with: Option<&str>) -> Result<usize, String> {
+fn delete_on_disk(root: &Path, path: &str, replace_with: Option<&str>, not: &NotPaths) -> Result<usize, String> {
     if path.is_empty() || FIXED.contains(&path) {
         return Err(format!("The engine needs {}", shown_name(path, None)));
     }
@@ -424,12 +452,12 @@ fn delete_on_disk(root: &Path, path: &str, replace_with: Option<&str>) -> Result
     let corrected = match replace_with {
         Some(_) if target.is_dir() => return Err("Replace and Delete works on one asset".into()),
         Some(to) if !root.join(to).is_file() || to == path => return Err(format!("{to} isn't there")),
-        Some(to) => references::retarget_on_disk(root, path, to)?,
+        Some(to) => references::retarget_on_disk(root, path, to, not)?,
         None => Vec::new(),
     };
     // Correct first: if that fails, nothing is lost.
     for (file, text) in &corrected {
-        std::fs::write(file, text).map_err(|e| format!("Nothing deleted, can't correct {}: {e}", file.display()))?;
+        write_safely(file, text).map_err(|e| format!("Nothing deleted, can't correct {e}"))?;
     }
     if target.is_dir() {
         std::fs::remove_dir_all(&target)
@@ -440,9 +468,19 @@ fn delete_on_disk(root: &Path, path: &str, replace_with: Option<&str>) -> Result
     Ok(corrected.len())
 }
 
-/// Moves or renames a file or folder and corrects the levels and prefabs that
-/// use it. Returns how many files that were.
-fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
+/// What [`move_asset`] did with the files that named what moved.
+#[derive(Debug, Default, PartialEq)]
+struct Corrected {
+    /// How many name the new place now.
+    files: usize,
+    /// Those that couldn't be written, as paths in `assets/`: as they were,
+    /// naming the old place.
+    failed: Vec<String>,
+}
+
+/// Moves or renames a file or folder and corrects the levels, prefabs and data
+/// assets that use it. An error means nothing moved.
+fn move_asset(root: &Path, from: &str, to: &str, not: &NotPaths) -> Result<Corrected, String> {
     check_name(file_name(to))?;
     if is_fixed(from) || is_fixed(to) {
         return Err("Levels and sequences have to stay in their own folders".into());
@@ -465,8 +503,9 @@ fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
     }
 
     // Prepare everything that can fail before touching a file.
-    let levels = references::retarget_on_disk(root, from, to).map_err(|e| format!("Nothing moved: {e}"))?;
+    let levels = references::retarget_on_disk(root, from, to, not).map_err(|e| format!("Nothing moved: {e}"))?;
     std::fs::rename(&source, &target).map_err(|e| format!("Can't move {from}: {e}"))?;
+    let mut corrected = Corrected::default();
     for (path, text) in &levels {
         // It may be inside what just moved.
         let path = match path.strip_prefix(&source) {
@@ -474,17 +513,24 @@ fn move_asset(root: &Path, from: &str, to: &str) -> Result<usize, String> {
             Ok(rest) => target.join(rest),
             Err(_) => path.clone(),
         };
-        std::fs::write(&path, text)
-            .map_err(|e| format!("Moved, but couldn't correct {}: {e}", path.display()))?;
+        // One that can't be written doesn't stop the others.
+        match write_safely(&path, text) {
+            Ok(()) => corrected.files += 1,
+            Err(e) => {
+                error!("Moved {from} to {to}, but couldn't correct {e}");
+                let path = path.strip_prefix(root).unwrap_or(&path);
+                corrected.failed.push(path.to_string_lossy().replace('\\', "/"));
+            }
+        }
     }
-    Ok(levels.len())
+    Ok(corrected)
 }
 
 /// A file's name and the ending that says what kind it is:
-/// `("sofa", ".glb")`, `("Hall", ".prefab.ron")`.
+/// `("sofa", ".glb")`, `("Hall", ".prefab.ron")`, `("Tape", ".data.ron")`.
 fn split_ending(name: &str) -> (&str, &str) {
     let lower = name.to_ascii_lowercase();
-    for ending in [LEVEL_EXTENSION, PREFAB_EXTENSION] {
+    for ending in [LEVEL_EXTENSION, PREFAB_EXTENSION, DATA_EXTENSION] {
         let ending = format!(".{ending}");
         if lower.ends_with(&ending) && lower.len() > ending.len() {
             return name.split_at(name.len() - ending.len());
@@ -566,12 +612,57 @@ fn show_on_disk(full: &Path) -> Result<(), String> {
     command.spawn().map(drop).map_err(|e| format!("Can't open the folder: {e}"))
 }
 
+/// Moves or renames a file or folder of `root`, and corrects what names it: the
+/// files, the open level and the undo steps.
+fn move_in_editor(world: &mut World, root: &Path, from: &str, to: &str) {
+    let result = move_asset(root, from, to, &NotPaths::of(world));
+    if result.is_ok() {
+        follow_move(world, from, to);
+    }
+    let mut state = world.resource_mut::<EditorState>();
+    state.content.scanned = false;
+    let corrected = match result {
+        Ok(corrected) => corrected,
+        Err(error) => {
+            state.toasts.fail(error);
+            return;
+        }
+    };
+    if let Some(folder) = after_move(&state.content.folder, from, to) {
+        state.content.folder = folder;
+    }
+    let moved = format!("Moved {from} to {to} (files corrected: {})", corrected.files);
+    if corrected.failed.is_empty() {
+        state.toasts.info(moved);
+    } else {
+        state.toasts.push(ToastKind::Fail, moved, still_naming(&corrected.failed, from));
+    }
+}
+
+/// Says which files still name `from`, the first few by name (the log has all,
+/// with why).
+fn still_naming(files: &[String], from: &str) -> String {
+    const NAMED: usize = 5;
+    let mut list = files[..files.len().min(NAMED)].join(", ");
+    if files.len() > NAMED {
+        list += &format!(" and {} more", files.len() - NAMED);
+    }
+    format!("Couldn't be written, so still naming {from}: {list}")
+}
+
 /// Corrects the open level and the undo steps after [`move_asset`].
 pub fn follow_move(world: &mut World, from: &str, to: &str) {
     let correct = |path: &mut String| {
         if let Some(new) = after_move(path, from, to) {
             *path = new;
         }
+    };
+    let not = NotPaths::of(world);
+    // The names of objects in a class's fields aren't paths.
+    let follow_actor = |actor: &mut ActorData| {
+        let names = not.take_names(actor);
+        actor.texts_mut().for_each(correct);
+        actor.fields.extend(names);
     };
     let mut objects = world.query::<(
         &mut LevelObject,
@@ -589,11 +680,16 @@ pub fn follow_move(world: &mut World, from: &str, to: &str) {
             correct(&mut footsteps.0);
         }
         if let Some(mut actor) = actor {
-            actor.texts_mut().for_each(correct);
+            follow_actor(&mut actor);
         }
     }
     if let Some(mut history) = world.get_resource_mut::<EditorHistory>() {
-        history.for_each_object(|data| data.asset_paths_mut().into_iter().for_each(correct));
+        history.for_each_object(|data| {
+            let mut actor = data.actor.take();
+            data.asset_paths_mut().into_iter().for_each(correct);
+            actor.iter_mut().for_each(follow_actor);
+            data.actor = actor;
+        });
     }
 }
 
@@ -627,7 +723,7 @@ pub fn ask_delete(world: &mut World, path: String) {
 /// Deletes a file or folder after the Delete from Assets window, in the files and
 /// in the open level.
 pub fn delete_asset(world: &mut World, path: &str, replace_with: Option<&str>) {
-    let result = delete_on_disk(&assets_root(), path, replace_with).map(|files| match replace_with {
+    let result = delete_on_disk(&assets_root(), path, replace_with, &NotPaths::of(world)).map(|files| match replace_with {
         Some(to) => {
             let objects = references::retarget_open_level(world, path, to);
             format!("Deleted {path}, {to} in its place (files corrected: {files}, objects in the open level: {objects})")
@@ -669,6 +765,7 @@ fn shown_name(path: &str, kind: Option<ContentKind>) -> String {
         _ if path.is_empty() => "Assets",
         _ if path == CLASSES_FOLDER => CLASSES_NAME,
         Some(ContentKind::Prefab) => name.strip_suffix(&format!(".{PREFAB_EXTENSION}")).unwrap_or(name),
+        Some(ContentKind::Data) => name.strip_suffix(&format!(".{DATA_EXTENSION}")).unwrap_or(name),
         Some(ContentKind::Level) => name.strip_suffix(&format!(".{LEVEL_EXTENSION}")).unwrap_or(name),
         Some(_) => name.rsplit_once('.').map_or(name, |(stem, _)| stem),
         None => name,
@@ -907,6 +1004,14 @@ fn folder_tree(ui: &mut egui::Ui, content: &mut Content, at: &str, depth: usize)
         }
     }
     action
+}
+
+/// What a data asset's tooltip says under its name: the kind of data it is.
+fn about_data(path: &str, data_kind: &str) -> String {
+    match data_kind {
+        "" => format!("{} that can't be read · {path}", ContentKind::Data.label()),
+        kind => format!("{} ({kind}) · {path}", ContentKind::Data.label()),
+    }
 }
 
 /// A card with a picture and a name.
@@ -1252,6 +1357,7 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
                 ContentKind::Sound,
                 ContentKind::Prefab,
                 ContentKind::Model,
+                ContentKind::Data,
             ] {
                 let on = content.only == Some(kind);
                 let hint = format!("Only {}s, also from the folders inside this one", kind.label().to_lowercase());
@@ -1311,13 +1417,14 @@ fn panel(ui: &mut egui::Ui, content: &mut Content, editing: bool, pictures: Pict
             }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                for (path, kind) in folders
+                for (path, kind, data_kind) in folders
                     .iter()
-                    .map(|f| (f, None))
-                    .chain(files.iter().map(|f| (&f.path, Some(f.kind))))
+                    .map(|f| (f, None, ""))
+                    .chain(files.iter().map(|f| (&f.path, Some(f.kind), f.data_kind.as_str())))
                 {
                     let selected = content.selected.as_ref() == Some(path);
-                    let response = tile(ui, path, kind, content.tile, selected, pictures, None);
+                    let about = (kind == Some(ContentKind::Data)).then(|| about_data(path, data_kind));
+                    let response = tile(ui, path, kind, content.tile, selected, pictures, about.as_deref());
                     if response.clicked() || response.secondary_clicked() {
                         content.selected = Some(path.clone());
                     }
@@ -1470,14 +1577,10 @@ pub fn content_browser(
             return;
         }
         Action::ShowOnDisk(path) => show_on_disk(&path).map(|()| format!("Showing {}", path.display())),
-        Action::Move { from, to } => move_asset(&root, &from, &to).map(|count| {
-            if let Some(folder) = after_move(&state.content.folder, &from, &to) {
-                state.content.folder = folder;
-            }
-            let status = format!("Moved {from} to {to} (files corrected: {count})");
-            commands.queue(move |world: &mut World| follow_move(world, &from, &to));
-            status
-        }),
+        Action::Move { from, to } => {
+            commands.queue(move |world: &mut World| move_in_editor(world, &assets_root(), &from, &to));
+            return;
+        }
         Action::Place(path) => {
             state.placing = Some(Placing { path, pixel: None, animated: false });
             return;
@@ -1691,17 +1794,116 @@ mod tests {
         std::fs::read_to_string(root.join("levels/A.level.ron")).unwrap()
     }
 
+    /// All files corrected.
+    fn corrected(files: usize) -> Result<Corrected, String> {
+        Ok(Corrected { files, failed: Vec::new() })
+    }
+
+    fn read_only(file: &Path, on: bool) {
+        let mut permissions = std::fs::metadata(file).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(on);
+        std::fs::set_permissions(file, permissions).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cant_be_written_keeps_no_other_from_following() {
+        let root = assets("read_only");
+        let prefab = |name: &str, path: &str| {
+            let model = ObjectKind::Model { path: path.into(), animated: false, autoplay: None };
+            let file = root.join(name);
+            Prefab::new(vec![LevelObjectData::new("Sofa", Transform::IDENTITY, model)]).save(&file).unwrap();
+            file
+        };
+        // Files are corrected in the order of their names: the locked ones between others.
+        let (first, locked) = (prefab("B.prefab.ron", "models/sofa.glb"), prefab("C.prefab.ron", "models/sofa.glb"));
+        let (inside, last) = (prefab("models/D.prefab.ron", "models/sofa.glb"), prefab("z.prefab.ron", "models/sofa2.glb"));
+        let before = std::fs::read_to_string(&locked).unwrap();
+        [&locked, &inside].into_iter().for_each(|file| read_only(file, true));
+        let mut world = World::new();
+        world.init_resource::<EditorState>();
+        world.resource_mut::<EditorState>().content.folder = "models".into();
+        let kind = |path: &str| ObjectKind::Model { path: path.into(), animated: false, autoplay: None };
+        let open = world.spawn(LevelObject(kind("models/sofa.glb"))).id();
+
+        move_in_editor(&mut world, &root, "models", "Meshes");
+        assert!(level(&root).contains("\"Meshes/sofa.glb\""));
+        assert!(std::fs::read_to_string(&first).unwrap().contains("\"Meshes/sofa.glb\""));
+        assert!(std::fs::read_to_string(&last).unwrap().contains("\"Meshes/sofa2.glb\""), "after the ones that failed");
+        assert_eq!(std::fs::read_to_string(&locked).unwrap(), before, "whole, as it was");
+        assert!(std::fs::read_to_string(root.join("Meshes/D.prefab.ron")).unwrap().contains("\"models/sofa.glb\""));
+        assert!(!root.join("C.prefab.ron.new").exists(), "nothing left beside it");
+        assert_eq!(world.get::<LevelObject>(open).unwrap().0, kind("Meshes/sofa.glb"), "the open level follows");
+        let state = world.resource::<EditorState>();
+        assert_eq!(state.content.folder, "Meshes");
+        let toast = state.toasts.list().last().unwrap();
+        assert_eq!((toast.kind, toast.text.as_str()), (ToastKind::Fail, "Moved models to Meshes (files corrected: 3)"));
+        assert_eq!(toast.sub_text, "Couldn't be written, so still naming models: C.prefab.ron, Meshes/D.prefab.ron");
+        let many: Vec<String> = (1..=7).map(|n| n.to_string()).collect();
+        assert!(still_naming(&many, "a").ends_with(": 1, 2, 3, 4, 5 and 2 more"));
+
+        // Replace and Delete: nothing deleted when a file can't be corrected.
+        std::fs::write(root.join("models.glb"), "x").unwrap();
+        std::fs::create_dir_all(root.join("models")).unwrap();
+        std::fs::write(root.join("models/sofa.glb"), "x").unwrap();
+        let refused = delete_on_disk(&root, "models/sofa.glb", Some("models.glb"), &default()).unwrap_err();
+        assert!(refused.starts_with("Nothing deleted, can't correct ") && refused.contains("C.prefab.ron"), "{refused}");
+        assert!(root.join("models/sofa.glb").exists());
+        assert_eq!(std::fs::read_to_string(&locked).unwrap(), before);
+
+        // Nothing moved: nothing follows.
+        move_in_editor(&mut world, &root, "Nothing", "Something");
+        let state = world.resource::<EditorState>();
+        assert_eq!((state.content.folder.as_str(), state.toasts.list().last().unwrap().kind), ("Meshes", ToastKind::Fail));
+        [&locked, &root.join("Meshes/D.prefab.ron")].into_iter().for_each(|file| read_only(file, false));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn names_with_an_apostrophe_or_accents_follow_what_moves() {
+        let root = assets("apostrophe");
+        // "e" and an accent mark of its own, as some programs name files.
+        let names = ["models/Kid's Bed.glb", "models/Cafe\u{301}.glb"];
+        let model = |path: &str| {
+            let kind = ObjectKind::Model { path: path.into(), animated: false, autoplay: None };
+            LevelObjectData::new("Bed", Transform::IDENTITY, kind)
+        };
+        let prefab = root.join("Beds.prefab.ron");
+        Prefab::new(names.map(model).to_vec()).save(&prefab).unwrap();
+        let written = std::fs::read_to_string(&prefab).unwrap();
+        assert!(written.contains(r"Kid\'s Bed") && written.contains(r"Cafe\u{301}"), "as ron writes them: {written}");
+        for name in names {
+            std::fs::write(root.join(name), "x").unwrap();
+            assert_eq!(references::referencers_on_disk(&root, name, &default()), [("Beds.prefab.ron".to_owned(), 1)]);
+        }
+        let paths = |root: &Path| {
+            let mut prefab = Prefab::load(&root.join("Beds.prefab.ron")).unwrap();
+            prefab.objects.iter_mut().map(|o| o.kind.asset_path_mut().unwrap().clone()).collect::<Vec<_>>()
+        };
+        // The folder: what comes after it is written as before.
+        assert_eq!(move_asset(&root, "models", "Beds", &default()), corrected(2));
+        assert_eq!(std::fs::read_to_string(&prefab).unwrap(), written.replace("models/", "Beds/"));
+        assert_eq!(move_asset(&root, "Beds", "models", &default()), corrected(2));
+        assert_eq!(std::fs::read_to_string(&prefab).unwrap(), written);
+        // The file itself, and replaced by the other, written as ron does.
+        assert_eq!(move_asset(&root, names[0], "models/Bed.glb", &default()), corrected(1));
+        assert_eq!(delete_on_disk(&root, "models/Bed.glb", Some(names[1]), &default()), Ok(1));
+        assert_eq!(paths(&root), [names[1], names[1]]);
+        assert_eq!(std::fs::read_to_string(&prefab).unwrap(), written.replace(r"Kid\'s Bed", r"Cafe\u{301}"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn moving_corrects_levels() {
         let root = assets("move");
         create_folder(&root, "Kitchen/Kitchen Furniture").unwrap();
         let to = "Kitchen/Kitchen Furniture/sofa.glb";
-        assert_eq!(move_asset(&root, "models/sofa.glb", to), Ok(1));
+        assert_eq!(move_asset(&root, "models/sofa.glb", to, &default()), corrected(1));
         assert!(root.join(to).exists() && !root.join("models/sofa.glb").exists());
         let expected = r#"a: "Kitchen/Kitchen Furniture/sofa.glb", b: "models/sofa2.glb", c: "other/models/sofa.glb""#;
         assert_eq!(level(&root), expected);
         // A whole folder.
-        assert_eq!(move_asset(&root, "Kitchen", "Cooking"), Ok(1));
+        assert_eq!(move_asset(&root, "Kitchen", "Cooking", &default()), corrected(1));
         assert!(level(&root).contains(r#""Cooking/Kitchen Furniture/sofa.glb""#));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1719,10 +1921,10 @@ mod tests {
             ("models/sofa.glb", "models/so\"fa.glb"),  // name
             ("models/missing.glb", "Kitchen/missing.glb"),
         ] {
-            assert!(move_asset(&root, from, to).is_err(), "{from} to {to}");
+            assert!(move_asset(&root, from, to, &default()).is_err(), "{from} to {to}");
         }
         assert_eq!(level(&root), before);
-        assert!(move_asset(&root, "gltf", "Kitchen/gltf").is_ok());
+        assert!(move_asset(&root, "gltf", "Kitchen/gltf", &default()).is_ok());
         create_folder(&root, "New").unwrap();
         assert!(create_folder(&root, "New").is_err(), "exists");
         std::fs::remove_dir_all(root).unwrap();
@@ -1731,10 +1933,10 @@ mod tests {
     #[test]
     fn delete_with_force_or_replace_references() {
         let root = assets("delete");
-        let users = references::referencers_on_disk(&root, "models/sofa.glb");
+        let users = references::referencers_on_disk(&root, "models/sofa.glb", &default());
         assert_eq!(users, [("levels/A.level.ron".to_owned(), 1)]);
-        assert_eq!(references::referencers_on_disk(&root, "models").len(), 1, "what's in a folder");
-        assert!(references::referencers_on_disk(&root, "Kitchen").is_empty());
+        assert_eq!(references::referencers_on_disk(&root, "models", &default()).len(), 1, "what's in a folder");
+        assert!(references::referencers_on_disk(&root, "Kitchen", &default()).is_empty());
 
         // Refused, and nothing changes.
         let before = level(&root);
@@ -1746,21 +1948,21 @@ mod tests {
             ("models/sofa.glb", Some("models/other.glb")), // not there
             ("models/sofa.glb", Some("models/sofa.glb")),
         ] {
-            assert!(delete_on_disk(&root, path, replace_with).is_err(), "{path} {replace_with:?}");
+            assert!(delete_on_disk(&root, path, replace_with, &default()).is_err(), "{path} {replace_with:?}");
         }
         assert_eq!(level(&root), before);
         assert!(root.join("models/sofa.glb").exists());
 
         // Replace and Delete: what used it uses the other one.
-        assert_eq!(delete_on_disk(&root, "models/sofa.glb", Some("models/sofa2.glb")), Ok(1));
+        assert_eq!(delete_on_disk(&root, "models/sofa.glb", Some("models/sofa2.glb"), &default()), Ok(1));
         assert!(!root.join("models/sofa.glb").exists());
         let expected = r#"a: "models/sofa2.glb", b: "models/sofa2.glb", c: "other/models/sofa.glb""#;
         assert_eq!(level(&root), expected);
         // Delete Anyway: what used it is left as it was.
-        assert_eq!(delete_on_disk(&root, "models/sofa2.glb", None), Ok(0));
+        assert_eq!(delete_on_disk(&root, "models/sofa2.glb", None, &default()), Ok(0));
         assert_eq!(level(&root), expected);
         // A folder with all in it.
-        assert_eq!(delete_on_disk(&root, "gltf", None), Ok(0));
+        assert_eq!(delete_on_disk(&root, "gltf", None, &default()), Ok(0));
         assert!(!root.join("gltf").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1769,6 +1971,7 @@ mod tests {
     fn duplicate_names_the_copy_as_unreal() {
         assert_eq!(split_ending("sofa.glb"), ("sofa", ".glb"));
         assert_eq!(split_ending("Hall.prefab.ron"), ("Hall", ".prefab.ron"));
+        assert_eq!(split_ending("Tape.data.ron"), ("Tape", ".data.ron"), "renamed, it stays a data asset");
         assert_eq!(split_ending("A.level.ron"), ("A", ".level.ron"));
         assert_eq!(split_ending("README"), ("README", ""));
         let free = |_: &str| false;
@@ -1874,9 +2077,51 @@ mod tests {
         prefab.save(&root.join("models/Sofa.prefab.ron")).unwrap();
         assert_eq!(kind_of("Sofa.prefab.ron"), ContentKind::Prefab);
 
-        assert_eq!(move_asset(&root, "models", "Meshes"), Ok(2));
+        assert_eq!(move_asset(&root, "models", "Meshes", &default()), corrected(2));
         let mut moved = Prefab::load(&root.join("Meshes/Sofa.prefab.ron")).unwrap();
         assert_eq!(moved.objects[0].kind.asset_path_mut().unwrap(), "Meshes/sofa.glb");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn data_assets_are_listed_with_their_kind_and_follow_what_moves() {
+        let root = assets("data");
+        let mut tape = DataAsset::new("Item");
+        tape.set("model", r#""models/sofa.glb""#).unwrap();
+        tape.set("gone_field", "3").unwrap();
+        tape.save(&root.join("Items/Tape.data.ron")).unwrap();
+        let mut shelf = DataAsset::new("Shelf");
+        shelf.set("items", r#"["Items/Tape.data.ron"]"#).unwrap();
+        shelf.save(&root.join("Items/Shelf.data.ron")).unwrap();
+        std::fs::write(root.join("Items/Broken.data.ron"), "(kind").unwrap();
+        let mut content = Content::default();
+        content.scan(&root);
+        let listed: Vec<_> = content.data_assets();
+        let listed: Vec<_> = listed.iter().map(|(path, kind)| (path.as_str(), kind.as_str())).collect();
+        assert_eq!(listed, [("Items/Broken.data.ron", ""), ("Items/Shelf.data.ron", "Shelf"), ("Items/Tape.data.ron", "Item")]);
+        assert_eq!(kind_of("Tape.data.ron"), ContentKind::Data, "not a sequence");
+        assert_eq!(shown_name("Items/Tape.data.ron", Some(ContentKind::Data)), "Tape");
+        assert_eq!(about_data("a.data.ron", "Item"), "Data Asset (Item) · a.data.ron");
+
+        // The model it names moved, then it was renamed itself: the paths follow,
+        // and what the game no longer knows stays in the file.
+        let uses = references::referencers_on_disk(&root, "models/sofa.glb", &default());
+        assert!(uses.contains(&("Items/Tape.data.ron".into(), 1)), "{uses:?}");
+        move_asset(&root, "models", "Meshes", &default()).unwrap();
+        move_asset(&root, "Items/Tape.data.ron", "Items/Video Tape.data.ron", &default()).unwrap();
+        tape.set("model", r#""Meshes/sofa.glb""#).unwrap();
+        assert_eq!(DataAsset::load(&root.join("Items/Video Tape.data.ron")), Ok(tape));
+        assert_eq!(DataAsset::load(&root.join("Items/Shelf.data.ron")).unwrap().texts_mut().next().unwrap(), "Items/Video Tape.data.ron");
+
+        // A folder called as the kind, then one as a field: only paths follow.
+        let before = std::fs::read_to_string(root.join("Items/Video Tape.data.ron")).unwrap();
+        move_asset(&root, "Items", "Item", &default()).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("Item/Video Tape.data.ron")).unwrap(), before);
+        move_asset(&root, "Item", "model", &default()).unwrap();
+        move_asset(&root, "model", "Things", &default()).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("Things/Video Tape.data.ron")).unwrap(), before);
+        let shelf = std::fs::read_to_string(root.join("Things/Shelf.data.ron")).unwrap();
+        assert!(shelf.contains("\"Things/Video Tape.data.ron\""), "{shelf}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2100,7 +2345,7 @@ mod tests {
         ctx.set_fonts(theme::fonts());
         let mut content = Content::default();
         content.files = ["models/sofa.glb", "models/bed.glb"]
-            .map(|path| ContentEntry { path: path.into(), kind: ContentKind::Model })
+            .map(|path| ContentEntry { path: path.into(), kind: ContentKind::Model, data_kind: String::new() })
             .to_vec();
         content.scanned = true;
         let used = Referencer::File { path: "levels/A.level.ron".into(), uses: 2 };

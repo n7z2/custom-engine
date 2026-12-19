@@ -164,10 +164,7 @@ impl Sequence {
     pub fn save_ron(&self, path: &Path) -> Result<(), String> {
         let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
             .map_err(|e| e.to_string())?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(path, text).map_err(|e| e.to_string())
+        crate::level::write_safely(path, &text)
     }
 
     pub fn load_ron(path: &Path) -> Result<Self, String> {

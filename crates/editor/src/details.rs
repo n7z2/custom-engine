@@ -62,6 +62,9 @@ struct Files<'w> {
     shaders: Vec<String>,
     /// Prefabs (`.prefab.ron`), for class fields that name one.
     prefabs: Vec<String>,
+    /// Data assets (`.data.ron`) and the kind of data each is, for class fields
+    /// that take one.
+    data: Vec<(String, String)>,
     /// The shaders' settings, as read when they're loaded (by the engine, for
     /// the cameras that have them).
     effects: Option<&'w EffectShaders>,
@@ -135,6 +138,15 @@ impl Files<'_> {
         };
         let choice = Choice { kind, none: "None", files: self.of_kind(kind), required: false };
         asset_picker_text(ui, &format!("{} {id}", kind.label().to_lowercase()), path, choice, &self.library, commands)
+    }
+
+    /// A picker for a class's field taking a data asset of `kind` (Unreal's
+    /// `TObjectPtr<UItemData>`): only files of that kind to choose, none for a
+    /// `kind` of "" (one the game doesn't list). Gives true if it changed.
+    fn class_data_picker(&self, ui: &mut egui::Ui, id: &str, path: &mut String, kind: &str, commands: &mut Commands) -> bool {
+        let files: Vec<String> = self.data.iter().filter(|(_, of)| !kind.is_empty() && of == kind).map(|(path, _)| path.clone()).collect();
+        let choice = Choice { kind: ContentKind::Data, none: "None", files: &files, required: false };
+        asset_picker_text(ui, &format!("data {id}"), path, choice, &self.library, commands)
     }
 
     /// An object picker (`object_picker`) choosing out of `objects`, of `kind`.
@@ -225,6 +237,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
         models: content.files_of(ContentKind::Model),
         shaders: content.files_of(ContentKind::Shader),
         prefabs: content.files_of(ContentKind::Prefab),
+        data: content.data_assets(),
         ..default()
     };
     let in_browser = content.selected().map(str::to_owned);
@@ -2561,7 +2574,7 @@ fn actor_settings(
             }
             let label = ClassLabel { of, name, text: &shown_name, info, enabled };
             if let Some(kind) = class.arrays.get(name) {
-                let object_class = class.objects.get(name).map_or("", String::as_str);
+                let object_class = class.objects.get(name).or_else(|| class.data.get(name)).map_or("", String::as_str);
                 let field = ClassArray { label, kind: *kind, object_class };
                 match class_array(ui, field, &value, default, files, commands) {
                     // Only what differs from the default is stored.
@@ -2581,6 +2594,9 @@ fn actor_settings(
             let changed = number_field::with_name_drag(ui, &label, &shown_name, &info.tooltip, |ui| {
                 greyed_unless(ui, enabled, |ui| match &mut value {
                     Value::Bool(b) => ui.checkbox(b, "").changed(),
+                    Value::String(text) if class.data.contains_key(name) => {
+                        ui.push_id(of.with(name), |ui| files.class_data_picker(ui, name, text, &class.data[name], commands)).inner
+                    }
                     Value::String(text) => match info.asset {
                         Some(kind) => ui.push_id(of.with(name), |ui| files.class_asset_picker(ui, name, text, kind, commands)).inner,
                         None => ui.add(egui::TextEdit::singleline(text).desired_width(CLASS_TEXT_WIDTH)).changed(),
@@ -2844,7 +2860,8 @@ struct ClassArray<'a> {
     label: ClassLabel<'a>,
     /// Its elements' kind.
     kind: FieldKind,
-    /// For an array of objects, the class they must have ("" for any).
+    /// For an array of objects, the class they must have ("" for any); for one of
+    /// data assets, their kind of data.
     object_class: &'a str,
 }
 
@@ -2896,6 +2913,9 @@ fn class_array(ui: &mut egui::Ui, field: ClassArray, value: &Value, default: &Va
                 array_field::text(ui, id, text, "", Some(CLASS_TEXT_WIDTH), str::to_owned);
             }),
         },
+        FieldKind::Data => typed_array(ui, row(&id, field.label, String::new()), value, default, |ui, id, path: &mut String| {
+            files.class_data_picker(ui, &format!("{name} {id:?}"), path, field.object_class, commands);
+        }),
         // Unreal's TArray<TObjectPtr<AActor>>: an object picker per element,
         // each its own (its eyedropper picks for that element).
         FieldKind::Object => typed_array(ui, row(&id, field.label, None), value, default, |ui, id, chosen: &mut Option<String>| {
@@ -4572,6 +4592,80 @@ mod tests {
         bulbs: Vec<ObjectRef<Bulb>>,
     }
     impl Actor for Switch {}
+
+    /// A kind of data, another, and a class with fields taking the first.
+    #[derive(Default, Serialize, serde::Deserialize, ClassFields)]
+    #[serde(default)]
+    struct Item {
+        name: String,
+    }
+    impl GameData for Item {}
+    #[derive(Default, Serialize, serde::Deserialize, ClassFields)]
+    #[serde(default)]
+    struct Lock {
+        code: i32,
+    }
+    impl GameData for Lock {}
+    #[derive(Component, Default, Serialize, serde::Deserialize, ClassFields)]
+    #[serde(default)]
+    struct Pickup {
+        /// What it is.
+        item: DataRef<Item>,
+        spares: Vec<DataRef<Item>>,
+        lock: DataRef<Lock>,
+    }
+    impl Actor for Pickup {}
+
+    #[test]
+    fn class_data_fields_pick_data_assets_of_their_kind() {
+        use std::cell::RefCell;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_data::<Item>().add_data::<Lock>().add_actor::<Pickup>();
+        let classes = app.world().resource::<ActorRegistry>();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let data = [("Items/Key.data.ron", "Item"), ("Items/Tape.data.ron", "Item"), ("Locks/Hall.data.ron", "Lock"), ("Items/Broken.data.ron", "")];
+        let files = Files { data: data.map(|(path, kind)| (path.into(), kind.into())).into(), ..default() };
+        let mut actor = ActorData::new("Pickup");
+        actor.set("spares", r#"["Items/Key.data.ron"]"#).unwrap();
+        let object = RefCell::new(cube().with_actor(actor));
+        let class = |panel: &mut Panel, commands: &mut Commands| panel.class(&mut object.borrow_mut(), Entity::PLACEHOLDER, classes, commands);
+        let open = |id: &str| {
+            crate::asset_picker::open_picker_of(&ctx, id);
+            panel_frame_input(&ctx, "", default(), &files, class);
+            panel_frame_input(&ctx, "", default(), &files, class).2
+        };
+        let field = |name: &str| object.borrow().actor.as_ref().unwrap().fields.get(name).cloned();
+        let has = |texts: &[(String, egui::Rect)], text: &str| texts.iter().any(|(t, _)| t == text);
+        // Only those of its kind; the one chosen is the field's, by its path.
+        let texts = open("data item");
+        assert!(has(&texts, "Tape.data.ron") && !has(&texts, "Hall.data.ron"), "{texts:?}");
+        let tape = texts.iter().find(|(t, _)| t == "Tape.data.ron").unwrap().1.center();
+        click_in_panel(&ctx, &files, "", tape, class);
+        assert_eq!(field("item"), Some(Value::String("Items/Tape.data.ron".into())));
+        let locks = open("data lock");
+        assert!(has(&locks, "Hall.data.ron"), "{locks:?}");
+        // A kind the game doesn't list has none, not the files that can't be read.
+        let unlisted = |panel: &mut Panel, commands: &mut Commands| {
+            let Panel { ui, files, .. } = panel;
+            files.class_data_picker(ui, "unlisted", &mut String::new(), "", commands);
+        };
+        crate::asset_picker::open_picker_of(&ctx, "data unlisted");
+        panel_frame_input(&ctx, "", default(), &files, unlisted);
+        let texts = panel_frame_input(&ctx, "", default(), &files, unlisted).2;
+        assert!(has(&texts, "0 items") && !has(&texts, "Broken.data.ron"), "{texts:?}");
+        open("data item");
+        // One of another kind isn't pasted.
+        let (_, failed) = on_menu(&ctx, &files, ("Item", false), property_menu::Action::Paste, "\"Locks/Hall.data.ron\"", class);
+        assert!(failed.is_some());
+        assert_eq!(field("item"), Some(Value::String("Items/Tape.data.ron".into())));
+        let (_, failed) = on_menu(&ctx, &files, ("Item", false), property_menu::Action::Paste, "\"Items/Key.data.ron\"", class);
+        assert_eq!((failed, field("item")), (None, Some(Value::String("Items/Key.data.ron".into()))));
+        // An element of the array has one too.
+        let element = array_field::array_id("class.spares", egui::Id::new(Entity::PLACEHOLDER)).with(("element", 0usize));
+        let texts = open(&format!("data spares {element:?}"));
+        assert!(has(&texts, "Tape.data.ron") && !has(&texts, "Hall.data.ron"), "{texts:?}");
+    }
 
     #[test]
     fn class_object_fields_pick_objects_of_their_class_and_follow_renames() {
