@@ -7,7 +7,8 @@
 //! same way, and so will new tools.
 //!
 //! Like level files, this only covers root objects: edits to a model's
-//! children can't be undone. Sequencer playback and Play mode aren't recorded.
+//! children can't be undone. Sequencer playback and Play mode aren't recorded, but
+//! for what Keep Changes kept (`keep`), one step as play stops.
 
 use std::collections::BTreeMap;
 
@@ -39,6 +40,12 @@ impl Plugin for HistoryPlugin {
                     .after(InputSystem)
                     .run_if(in_state(EngineMode::Editing)),
             )
+            // An edit still going on (the mouse held) is the level's, so a step, as
+            // Play starts: after it only the level as it was is looked at.
+            .add_systems(OnEnter(EngineMode::Playing), |world: &mut World| {
+                world.resource_mut::<EditorHistory>().look_now = true;
+                update_history(world);
+            })
             .add_systems(OnExit(EngineMode::Playing), |mut h: ResMut<EditorHistory>| {
                 h.ignore_changes = true;
             });
@@ -78,6 +85,8 @@ struct Step {
     objects: Vec<(HistoryId, Change<Option<LevelObjectData>>)>,
     environment: Option<Change<EnvironmentData>>,
     folders: Option<Change<LevelFolders>>,
+    /// The light is baked again after it's undone or redone.
+    bakes: bool,
 }
 
 struct Snapshot {
@@ -231,24 +240,79 @@ fn is_busy(ctx: &egui::Context) -> bool {
     ctx.wants_keyboard_input()
 }
 
+/// Does `change` to the level as one undo step called `label`, whatever else
+/// changed before it or will in this frame: for Keep Changes as play stops, when
+/// what play changed isn't an edit. The light baked into what it changes is baked
+/// again, also as the step is undone or redone.
+pub fn change_as_one_step(world: &mut World, label: &str, change: impl FnOnce(&mut World)) {
+    world.resource_scope(|world, mut history: Mut<EditorHistory>| {
+        follow_level(world, &mut history);
+        // Compared with how the level is now, not with what was last seen.
+        history.baseline = Some(take_snapshot(world, &mut history.ids));
+    });
+    change(world);
+    world.resource_scope(|world, mut history: Mut<EditorHistory>| {
+        if record_changes(world, &mut history, Some(label)) {
+            let Some(step) = history.undo.last_mut() else { return };
+            step.bakes = step.objects.iter().any(|(_, c)| changes_baked_light(c));
+            if step.bakes {
+                bake_soon(world);
+            }
+        }
+        // What else changes before the history looks again isn't an edit.
+        history.ignore_changes = true;
+    });
+}
+
+/// Bakes the light once what changed is in its place, if nothing waits longer.
+fn bake_soon(world: &mut World) {
+    let mut countdown = world.resource_mut::<BakeCountdown>();
+    countdown.0 = Some(countdown.0.map_or(3, |frames| frames.max(3)));
+}
+
+/// Whether the light baked into the level is another one after the change: of a
+/// static object or a baked light, what the bake looks at.
+fn changes_baked_light(change: &Change<Option<LevelObjectData>>) -> bool {
+    let baked = |object: &LevelObjectData| {
+        let lamp = match object.kind {
+            ObjectKind::PointLight { mode, .. } | ObjectKind::SpotLight { mode, .. } => mode != LightMobility::Dynamic,
+            _ => false,
+        };
+        lamp || object.static_geometry
+    };
+    let (Some(a), Some(b)) = (&change.before, &change.after) else { return true };
+    let same = a.transform == b.transform
+        && a.kind == b.kind
+        && a.static_geometry == b.static_geometry
+        && a.look == b.look
+        && a.casts_shadow == b.casts_shadow
+        && a.light_groups == b.light_groups
+        && a.copies == b.copies;
+    !same && (baked(a) || baked(b))
+}
+
+/// Starts anew if a different level was opened: old steps no longer apply.
+fn follow_level(world: &World, history: &mut EditorHistory) {
+    let current = world.resource::<CurrentLevel>();
+    if current.generation == history.generation {
+        return;
+    }
+    history.generation = current.generation;
+    history.undo.clear();
+    history.redo.clear();
+    history.baseline = None;
+    history.request = None;
+    history.base = history.new_id();
+    // 0 is never the id of a step.
+    let unsaved = std::mem::take(&mut history.opens_unsaved);
+    history.saved = if unsaved { 0 } else { history.base };
+    history.saves = current.saves;
+}
+
 fn update_history(world: &mut World) {
     world.resource_scope(|world, mut history: Mut<EditorHistory>| {
         let history = &mut *history;
-
-        // A different level was opened: old steps no longer apply.
-        let generation = world.resource::<CurrentLevel>().generation;
-        if generation != history.generation {
-            history.generation = generation;
-            history.undo.clear();
-            history.redo.clear();
-            history.baseline = None;
-            history.request = None;
-            history.base = history.new_id();
-            // 0 is never the id of a step.
-            let unsaved = std::mem::take(&mut history.opens_unsaved);
-            history.saved = if unsaved { 0 } else { history.base };
-            history.saves = world.resource::<CurrentLevel>().saves;
-        }
+        follow_level(world, history);
         let saves = world.resource::<CurrentLevel>().saves;
         let just_saved = std::mem::replace(&mut history.saves, saves) != saves;
         let look_now = std::mem::take(&mut history.look_now) || just_saved;
@@ -268,7 +332,7 @@ fn update_history(world: &mut World) {
         if history.busy && !look_now && request.is_none() && history.baseline.is_some() {
             return;
         }
-        record_changes(world, history);
+        record_changes(world, history, None);
         if just_saved {
             history.saved = history.step();
         }
@@ -334,12 +398,13 @@ fn take_snapshot(world: &mut World, ids: &mut Ids) -> Snapshot {
     }
 }
 
-/// Turns everything that changed since the last call into one undo step.
-fn record_changes(world: &mut World, history: &mut EditorHistory) {
+/// Turns everything that changed since the last call into one undo step, called
+/// `label` or else by what changed; false if nothing did.
+fn record_changes(world: &mut World, history: &mut EditorHistory, label: Option<&str>) -> bool {
     let now = take_snapshot(world, &mut history.ids);
     let Some(old) = history.baseline.take() else {
         history.baseline = Some(now);
-        return;
+        return false;
     };
 
     let mut objects = Vec::new();
@@ -377,11 +442,12 @@ fn record_changes(world: &mut World, history: &mut EditorHistory) {
     history.baseline = Some(now);
 
     if objects.is_empty() && environment.is_none() && folders.is_none() {
-        return;
+        return false;
     }
-    let label = match &folders {
-        Some(_) => "Change folders".into(),
-        None => step_label(&objects),
+    let label = match (label, &folders) {
+        (Some(label), _) => label.to_owned(),
+        (None, Some(_)) => "Change folders".into(),
+        (None, None) => step_label(&objects),
     };
     debug!("Undo step: {label}");
     history.redo.clear();
@@ -392,10 +458,12 @@ fn record_changes(world: &mut World, history: &mut EditorHistory) {
         objects,
         environment,
         folders,
+        bakes: false,
     });
     if history.undo.len() > MAX_STEPS {
         history.base = history.undo.remove(0).id;
     }
+    true
 }
 
 fn step_label(objects: &[(HistoryId, Change<Option<LevelObjectData>>)]) -> String {
@@ -455,7 +523,7 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
         .iter(world)
         .map(|(id, e)| (*id, e))
         .collect();
-    let mut rebake = false;
+    let mut rebake = step.bakes;
     let mut returned = Vec::new();
     for (id, change) in &step.objects {
         let existing = entities.get(id).copied();
@@ -486,7 +554,7 @@ fn apply_step(world: &mut World, history: &mut EditorHistory, request: HistoryRe
         world.resource_mut::<EditorState>().selected.set(returned);
     }
     if rebake {
-        world.resource_mut::<BakeCountdown>().0 = Some(3);
+        bake_soon(world);
     }
 
     world.resource_mut::<EditorState>().toasts.info(format!("{verb}: {}", step.label));

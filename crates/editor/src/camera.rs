@@ -177,6 +177,8 @@ pub fn editor_shortcuts(
 ///   ([`MenuCommand::Detach`]), by the same rules. While it's detached (from the
 ///   start, by Simulate) the other
 ///   keys and the mouse are the editor's as when editing, and none the game's.
+/// - Keep Changes' key (K) is the editor's while the game is held or the view
+///   detached, and the game's the rest of the time.
 /// - While the mouse is free, a click on the editor's panels is the editor's,
 ///   not the game's (Slate gives it to the panel, never to the game's viewport).
 /// - Tab is the game's, and doesn't move the focus into the editor's panels
@@ -234,13 +236,17 @@ pub struct FreedByEditor(pub bool);
 fn editor_keys_in_play(world: &mut World) {
     let Some(state) = world.get_resource::<EditorState>() else { return };
     let (typing, menu_open, over_viewport) = (state.typing, state.menu_open, state.viewport_hovered);
+    let selected = state.selected.all().len();
     let keymap = world.get_resource::<Preferences>().map(|p| p.shortcuts.clone()).unwrap_or_default();
     let Some(keys) = world.get_resource::<ButtonInput<KeyCode>>() else { return };
     let free_mouse = keymap.chords(Command::FreeMouse).into_iter().find(|c| c.pressed(keys));
     let detached = is_view_detached(world);
-    let now = MenuContext { playing: true, held: is_held(world), detached, menu_open, keymap, ..default() };
+    let now = MenuContext { playing: true, held: is_held(world), detached, menu_open, selected, keymap, ..default() };
     let command = menu::shortcut_command(keys, &now).filter(|_| !typing);
     let chord = command.and_then(|command| now.keymap.chords(Command::Menu(command)).into_iter().find(|c| c.pressed(keys)));
+    // While the editor holds the game the keys are the editor's; else Keep Changes'
+    // is the game's, and while detached `menu::menu_shortcuts` runs it.
+    let keeps = command == Some(MenuCommand::KeepChanges) && now.held && !detached;
     match command {
         Some(MenuCommand::Stop) => {
             // Let go of for the game, so it's never seen; Play stops before the
@@ -252,7 +258,7 @@ fn editor_keys_in_play(world: &mut World) {
             menu::run(world, MenuCommand::Stop);
             return;
         }
-        Some(command @ (MenuCommand::Pause | MenuCommand::Step | MenuCommand::Detach)) => {
+        Some(command) if keeps || matches!(command, MenuCommand::Pause | MenuCommand::Step | MenuCommand::Detach) => {
             let repeats = |key| world.get_resource::<HeldKeys>().is_some_and(|held| held.has(key));
             // Once a press, not at its repeat; the game never sees the key.
             if let Some(chord) = chord.filter(|c| !repeats(c.key)) {

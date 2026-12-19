@@ -1218,7 +1218,8 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 - [x] Eject (F8) to fly around freely while playing and
       select things, F8 again to go back to the player (item 34 part 3: Detach)
 - [ ] Play From Here (right-click in the viewport): the player starts where you clicked
-- [ ] Keep a change made while playing (Unreal's "Keep Simulation Changes", K)
+- [x] Keep a change made while playing (Unreal's "Keep Simulation Changes", K;
+      item 34 part 5a: Keep Changes)
 - [x] Esc stops, Alt+P plays, as Unreal's (item 17 part 4: the toolbar's Play and
       Stop, from the command table)
 - [x] The editor's keys in Play come before the game's, as Unreal's PIE (item 18
@@ -1238,7 +1239,8 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 - [x] A cursor game code hides (`input.set_mouse_cursor_visible(false)`) hides
       only over the viewport, as Unreal's PIE does (item 34 part 3); in
       `InputMode::Game` the taken mouse can't leave the viewport
-- [ ] Live changes: Details edits while playing show at once, and go on Stop
+- [x] Live changes: Details edits while playing show at once, and go on Stop (item
+      34 part 5a; what doesn't show until the next Play is listed there)
 
 ### Roadmap item 34 in parts (planned 2026-12-19)
 Unreal: Play In Editor and Simulate In Editor. Our names: Play, **Simulate**,
@@ -1281,8 +1283,55 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
       later in the same play doesn't move it. Where it differs: in Unreal no
       player is made; ours is an object of the level, so it's there and stands,
       is seen by the game's classes and sets off what it stands in
-- [ ] **Part 5: changes while playing.** Properties edits show at once and go on
-      Stop; Keep Changes (K) keeps the selected object's
+- [ ] **Part 5: changes while playing**, in two:
+  - [x] **5a: Keep Changes (K)**, and what Properties says of changes while
+        playing. The selected objects, as they are now, are in the level after
+        Stop: one undo step, "Keep Changes", the level unsaved, its baked light
+        baked again if one of them has any (also on undo). In Edit > Play, the
+        Scene list's right-click menu while playing, and Preferences > Shortcuts;
+        a toast says what's kept and why something isn't. K is the editor's while
+        the view is detached (Simulate too) or the editor holds the game, else the
+        game's. Nothing of the level changes before Stop, and saving stays refused
+        (`crates/editor/src/keep.rs`)
+  - [ ] **5b: moving things while detached or simulating**: the move, rotate and
+        scale tools on what's selected, into the level only by Keep Changes; what
+        physics moves held still during the drag (its body, for which the engine has
+        no function yet), and the same for Location and Rotation in Properties.
+        Delete, Duplicate and assets dropped in stay refused
+
+  What's kept, beside Unreal's (Unreal's from memory, not checked in 5.8):
+  - The object's place and everything Properties shows of it, whoever changed it:
+    physics, the game's code (a light it dimmed, a tag it added) or a person. Unreal
+    likewise copies the playing actor's properties onto the level's
+  - Never what only runs: speeds, timers, animations, a light switched off, and the
+    class's own values as they change while playing. Unreal keeps a class's changed
+    `UPROPERTY`s; ours keeps only its settings as Properties shows them
+  - Attached by the game: its place in the world (the level has no attached objects)
+  - Made by the game while playing: refused, and the toast says so (Unreal: the
+    same, it only works on actors the level has). Destroyed after it was kept: it's
+    in the level as kept
+  - From a prefab: a placed prefab is objects of the level like any other, so they're
+    kept alike; the prefab's file isn't touched
+  - Locked: it stays where it was, the rest is kept. Names stay, as other objects
+    and code go by them. The player: as other objects (where they stand now is where
+    they start); the camera is no object. A part of a model by itself: refused
+  - Kept twice: the last time counts; as before Play again: nothing is kept. Changed
+    after it was kept: the later change goes
+  - Level Settings aren't an object, so they always go on Stop
+  - A value the game changes every tick (a light flickered by `set_intensity`, a Sky's
+    time) is kept as it was the moment K was pressed
+  - An edit still going on as play stops (a colour being picked, a number held or
+    typed, a menu's line chosen) goes, with nothing to undo
+
+  Changes while playing, gone over for every kind of object (a test makes one of
+  everything the Create menu has). All go back on Stop. They show at once, but:
+  - From the next Play: a class's settings, and all of Physics but Footsteps. Both
+    sections say so
+  - Location and Rotation of what physics moves: its body puts it back (5b)
+  - Baked light on what's static stays where it was, as while editing: Build > Bake
+    Lighting
+  - Refused: a model's file, and (new) the name, as in Scene; Delete, Duplicate and
+    Undo as before
 - [ ] **Part 6: Start Here, and In Its Own Program** (our names for Unreal's Play
       From Here and Standalone Game, rule 15). The player starts where you
       right-clicked; Play's options: In Viewport, or In Its Own Program, which runs
@@ -1518,6 +1567,14 @@ a game needs them:
       Categories (left out of roadmap item 19 part 9a)
 - [ ] Detach: a warning in Preferences > Shortcuts where a Play key is also one
       of the editor's that work while detached (left out of roadmap item 34 part 3)
+- [ ] Keep Changes of one setting by itself, from its right-click menu, and on a
+      property of Level Settings (left out of roadmap item 34 part 5a)
+- [ ] Keep Changes: a mark in the Scene list on what's kept (Properties says it
+      now), and taking it back without Undo (left out of roadmap item 34 part 5a)
+- [ ] If the game opened another level while playing, an object of the old level it had
+      destroyed would be revived into the new one on Stop, and kept if K was pressed
+      (`replace_level` doesn't see `Disabled` objects); nothing opens a level from game
+      code today (found in roadmap item 34 part 5a)
 - [ ] Level Settings changed while playing after the game opened another level:
       Stop puts them back only in the level Play started in. No game function
       opens a level yet (left out of roadmap item 34 part 3)

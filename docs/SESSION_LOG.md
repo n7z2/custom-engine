@@ -5,6 +5,53 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 140, Keep Changes in the editor (item 34 part 5a)
+
+Part 5 is split in two: 5a is done; 5b, moving things with the tools while detached or
+simulating, isn't (it needs an engine function that moves what physics moves).
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with what's kept and where
+it differs from Unreal)
+- Keep Changes (K) while playing: what's selected is in the level after Stop as it is now. One
+  undo step, the level unsaved, its baked light baked again (on undo too). In Edit > Play, the
+  Scene list's right-click menu and Preferences > Shortcuts; a toast says what's kept and why
+  something isn't (`crates/editor/src/keep.rs`)
+- K is the editor's while detached, simulating or paused by the editor, else the game's
+- Properties says that changes go on Stop unless kept, or that the object is kept; Level Settings
+  that they go. Physics and Game Class say that they count from the next Play
+- What's in the middle of an edit as play stops goes, with nothing to undo
+  (`keep::end_half_done_edits`). Found in review and put right: a colour being picked as Esc
+  stopped play went into the level, objects' and Level Settings' alike, and after a K without a
+  step. The same way: numbers and sliders held, text being typed, a menu's line just chosen, an
+  asset about to be placed
+- An edit still going on as Play starts (the mouse held) is a step; it was in the level without one
+- Gone over for everything the Create menu has: all changes go on Stop. A name can't change
+  while playing any more, as in the Scene list
+- For tools: `actor::before_play` and `object_as_placed`; no new game function (C API 49)
+- Hidden runs: `--right-click X,Y@frame`; `--save-level` no longer makes its copy the level the
+  editor opens next (it had, in this session's runs; put back to the Apartment)
+
+**Tests**: 953 pass, 2 fail in the full run: both of `editor_speed.rs`, one frame each of 474 and
+464 ms. The computer was in standby since 06:29 (506 in Windows' log, no 507 since), where the
+older code stalls the same way
+
+**Checked by eye** (`target/s128/i34p5`, the Apartment in Simulate)
+- A light made brighter, kept, Stop: still brighter, "1 to save" in the status bar; Ctrl+Z: as it was
+- A light's brightness still being dragged as Esc stops play: as it was
+- A crate physics turned a little: kept; the light beside it, unchanged: "Nothing to keep"
+- The lines in Properties and Level Settings, the notes in Physics and Game Class, Edit > Play,
+  the Scene list's menu, Preferences > Shortcuts
+
+**Unverified**
+- `editor_speed.rs` on this code (and part 4's) with the computer awake
+- By hand: K on the real keyboard, also with the Pause key's pause
+- The light baking again after a kept wall: tested as asked for, not looked at
+- What Unreal 5.8 keeps exactly: from memory
+
+**Next**: item 34 part 5b
+
+---
+
 ## 2026-12-19: Session 139, Simulate in the editor (item 34 part 4)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts")

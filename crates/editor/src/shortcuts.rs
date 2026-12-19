@@ -312,6 +312,7 @@ impl Command {
             M::Pause,
             M::Step,
             M::Detach,
+            M::KeepChanges,
             M::Stop,
         ]));
         all.push(Self::FreeMouse);
@@ -365,7 +366,7 @@ impl Command {
             Self::Menu(M::NewLevel(_) | M::SaveLevel | M::SaveLevelAs | M::Exit) => Group::Level,
             Self::Menu(M::ProjectSettings | M::Preferences) | Self::AssetTray => Group::Windows,
             Self::Menu(M::BakeLighting | M::BuildCpp | M::CancelBuild | M::HotReload | M::NewCppClass | M::OpenCppProject) => Group::Build,
-            Self::Menu(M::Play | M::Simulate | M::Pause | M::Step | M::Detach | M::Stop) | Self::FreeMouse => Group::Play,
+            Self::Menu(M::Play | M::Simulate | M::Pause | M::Step | M::Detach | M::KeepChanges | M::Stop) | Self::FreeMouse => Group::Play,
             Self::Menu(_) => Group::Edit,
             Self::View(_) => Group::Views,
             Self::DrawMode(_) => Group::DrawModes,
@@ -378,7 +379,8 @@ impl Command {
 
     pub fn when(self) -> When {
         match self {
-            Self::Menu(MenuCommand::Stop | MenuCommand::Pause | MenuCommand::Step | MenuCommand::Detach) | Self::FreeMouse => {
+            Self::Menu(MenuCommand::Stop | MenuCommand::Pause | MenuCommand::Step | MenuCommand::Detach | MenuCommand::KeepChanges)
+            | Self::FreeMouse => {
                 When::Playing
             }
             Self::Fly(_) => When::Flying,
@@ -433,6 +435,8 @@ impl Command {
             Self::Menu(M::Step) => vec![],
             // Unreal's, for Eject and Possess.
             Self::Menu(M::Detach) => vec![Chord::key(F8)],
+            // Unreal's, for Keep Simulation Changes.
+            Self::Menu(M::KeepChanges) => vec![Chord::key(KeyK)],
             Self::Menu(M::NewLevel(Template::Demo) | M::Exit | M::ProjectSettings | M::Preferences) => vec![],
             Self::View(ViewType::Perspective) => vec![alt(KeyG)],
             Self::View(ViewType::Top) => vec![alt(KeyJ)],
@@ -498,6 +502,7 @@ impl Command {
             Self::Menu(M::Pause) => "Pause",
             Self::Menu(M::Step) => "Step",
             Self::Menu(M::Detach) => "Detach",
+            Self::Menu(M::KeepChanges) => "KeepChanges",
             Self::Menu(M::ProjectSettings) => "ProjectSettings",
             Self::Menu(M::Preferences) => "Preferences",
             Self::View(ViewType::Perspective) => "View(Perspective)",

@@ -25,6 +25,8 @@
 //! * `--hover X,Y` puts the mouse there in the window (logical pixels as
 //!   `--drag`'s, from frame 60, or another with `X,Y@frame`), to see what
 //!   hovering shows (a tooltip: take the picture 90 frames later).
+//! * `--right-click X,Y@frame` clicks there with the right button, to see the
+//!   menu it opens.
 //!
 //! The flags below act at frame 60 and are named after the editor's own names
 //! (rule 15). Menus and dropdowns they open stay open until a click.
@@ -304,6 +306,7 @@ struct AutoScreenshot {
     preferences_listen: Option<String>,
     preferences_press: Option<String>,
     hover: Option<(Vec2, u32)>,
+    right_click: Option<(Vec2, u32)>,
     /// `--press`: keys, and the frame they're pressed at.
     presses: Vec<(crate::shortcuts::Chord, u32)>,
     /// `--drag`: from, by, and the frame it starts at.
@@ -360,6 +363,7 @@ impl AutoScreenshot {
             preferences_listen: value_after("--preferences-listen"),
             preferences_press: value_after("--preferences-press"),
             hover: value_after("--hover").and_then(|v| point_at_frame(&v)),
+            right_click: value_after("--right-click").and_then(|v| point_at_frame(&v)),
             presses: value_after("--press").map_or_else(Vec::new, |v| presses(&v)),
             drag: value_after("--drag").and_then(|v| drag(&v)),
             asset_tray: args.iter().any(|a| a == "--asset-tray"),
@@ -451,7 +455,7 @@ fn row_and_axis(name: &str) -> (&str, Option<usize>) {
 /// How many frames a `--drag` moves for, as a hand would in about a second.
 const DRAG_FRAMES: u32 = 60;
 
-/// `--press` and `--drag`: keys and the mouse as if a hand were on them, the
+/// `--press`, `--right-click` and `--drag`: keys and the mouse as if a hand were on them, the
 /// window's own input (so the editor reads them as it reads a person's). For
 /// timing what they do in a hidden run (`--frame-times`).
 fn simulated_input(
@@ -484,6 +488,21 @@ fn simulated_input(
             keys.write(KeyboardInput { key_code, logical_key, state, text: None, repeat: false, window });
         }
         info!("Simulated {} of {}", if state == ButtonState::Pressed { "press" } else { "release" }, chord.text());
+    }
+    if let Some((position, at)) = auto.right_click {
+        let state = match frame.wrapping_sub(at) {
+            // There first, so what's under it is known.
+            0 => {
+                cursor.write(bevy::window::CursorMoved { window, position, delta: None });
+                None
+            }
+            2 => Some(ButtonState::Pressed),
+            3 => Some(ButtonState::Released),
+            _ => None,
+        };
+        if let Some(state) = state {
+            buttons.write(MouseButtonInput { button: MouseButton::Right, state, window });
+        }
     }
     if let Some((start, by, at)) = &auto.drag {
         let (by, at) = (*by, *at);

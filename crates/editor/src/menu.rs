@@ -106,6 +106,9 @@ pub enum MenuCommand {
     /// through the game (Unreal: Eject), and Back to Player in its place while it
     /// is (Unreal: Possess); while simulating, Control Player; F8.
     Detach,
+    /// What's selected stays as it is now when play stops (K; Unreal: Keep
+    /// Simulation Changes; `keep`).
+    KeepChanges,
     /// Edit > Project Settings: opens its window.
     ProjectSettings,
     /// Edit > Preferences: opens the person's own settings for the editor.
@@ -129,7 +132,7 @@ pub enum MenuCommand {
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -153,6 +156,7 @@ impl MenuCommand {
         Self::Pause,
         Self::Step,
         Self::Detach,
+        Self::KeepChanges,
         Self::ProjectSettings,
         Self::Preferences,
         Self::HotReload,
@@ -188,6 +192,7 @@ impl MenuCommand {
             Self::Pause => "Pause",
             Self::Step => "Step",
             Self::Detach => "Detach",
+            Self::KeepChanges => "Keep Changes",
             Self::ProjectSettings => "Project Settings...",
             Self::Preferences => "Preferences...",
             Self::HotReload => "Hot Reload",
@@ -222,6 +227,7 @@ impl MenuCommand {
             Self::Pause => icons::PAUSE,
             Self::Step => icons::SKIP_FORWARD,
             Self::Detach => icons::DRONE,
+            Self::KeepChanges => icons::BOOKMARK_SIMPLE,
             Self::ProjectSettings => icons::GEAR_SIX,
             Self::Preferences => icons::USER_GEAR,
             Self::HotReload => icons::ARROWS_CLOCKWISE,
@@ -250,7 +256,7 @@ impl MenuCommand {
         use MenuCommand::*;
         matches!(
             self,
-            Duplicate | Delete | Rename | HideSelected | ShowAll | DropToFloor | SelectAll | DeselectAll | InvertSelection
+            Duplicate | Delete | Rename | HideSelected | ShowAll | DropToFloor | SelectAll | DeselectAll | InvertSelection | KeepChanges
         )
     }
 
@@ -277,7 +283,7 @@ impl MenuCommand {
         let editing = "Not while playing";
         match self {
             Play | Simulate if now.playing => Some("Already playing"),
-            Stop | Pause | Step | Detach if !now.playing => Some("Not playing"),
+            Stop | Pause | Step | Detach | KeepChanges if !now.playing => Some("Not playing"),
             Step if !now.held => Some("Pause first: it then goes on a frame at a time"),
             BuildCpp if now.building => Some("Already building: Build > Cancel Build stops it"),
             BuildCpp if !now.can_build => Some("The project has no C++ to build (no CMakeLists.txt in its folder)"),
@@ -289,6 +295,7 @@ impl MenuCommand {
             // a new class can be made then too.
             NewLevel(_) | Exit | Play | Simulate | Stop | Pause | Step | Detach | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild | NewCppClass
             | OpenCppProject => None,
+            KeepChanges => (now.selected == 0).then_some("Nothing is selected"),
             // Looking at the game from outside it, what's playing can be selected.
             SelectAll | InvertSelection if now.detached => None,
             DeselectAll if now.detached && now.selected > 0 => None,
@@ -418,6 +425,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Command(C::Pause),
             Command(C::Step),
             Command(C::Detach),
+            Command(C::KeepChanges),
             Command(C::Stop),
             Separator,
             Heading("SETTINGS"),
@@ -689,6 +697,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
         Pause => crate::play_pause::pause_or_resume(world),
         Step => nos_engine::pause::step_frame(world),
         Detach => crate::detach::detach_or_return(world),
+        KeepChanges => crate::keep::keep(world, &selected),
         ProjectSettings => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::ProjectSettings),
         Preferences => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::Preferences),
         HotReload => match world.get_resource_mut::<CppHotReload>() {
@@ -803,7 +812,7 @@ mod tests {
         use MenuCommand as C;
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
-        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::Simulate, C::Pause, C::Step, C::Detach, C::Stop, C::Preferences, C::ProjectSettings]);
+        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::Simulate, C::Pause, C::Step, C::Detach, C::KeepChanges, C::Stop, C::Preferences, C::ProjectSettings]);
         assert_eq!(lines(Menu::Build), [C::BakeLighting, C::BuildCpp, C::CancelBuild, C::HotReload]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
@@ -849,7 +858,7 @@ mod tests {
         assert_eq!((text(C::Play), text(C::Simulate)), ("Alt+P".into(), "Alt+S".into()));
         assert_eq!(text(C::Stop), "Esc");
         assert_eq!((text(C::Pause), text(C::Step)), ("Pause".into(), String::new()), "Step has none there either");
-        assert_eq!(text(C::Detach), "F8");
+        assert_eq!((text(C::Detach), text(C::KeepChanges)), ("F8".into(), "K".into()));
         assert_eq!(text(C::Exit), "");
         // No two commands that can run at the same time share a key (Esc is Unselect
         // All while editing, Stop while playing).
@@ -872,7 +881,7 @@ mod tests {
         let now = MenuContext { selected: 1, undo: Some("Move".into()), redo: Some("Move".into()), can_build: true, ..default() };
         let playing = MenuContext { playing: true, ..now.clone() };
         for command in MenuCommand::ALL {
-            let now = if matches!(command, MenuCommand::Stop | MenuCommand::Pause | MenuCommand::Detach) { &playing } else { &now };
+            let now = if matches!(command, MenuCommand::Stop | MenuCommand::Pause | MenuCommand::Detach | MenuCommand::KeepChanges) { &playing } else { &now };
             for shortcut in Keymap::default().chords(Command::Menu(command)) {
                 let mut held = Vec::new();
                 for (on, key) in [(shortcut.ctrl, KeyCode::ControlLeft), (shortcut.shift, KeyCode::ShiftLeft), (shortcut.alt, KeyCode::AltLeft)] {
@@ -1074,6 +1083,9 @@ mod tests {
         let held = MenuContext { held: true, ..playing.clone() };
         assert_eq!((C::Pause.why_not(&held), C::Pause.shown(&held).0, C::Step.why_not(&held)), (None, "Resume", None));
         assert_eq!(C::Pause.tooltip(&held), "Resume (Pause)");
+        // Keep Changes while playing, of what's selected.
+        assert_eq!((C::KeepChanges.why_not(&playing), C::KeepChanges.why_not(&nothing)), (None, Some("Not playing")));
+        assert_eq!(C::KeepChanges.why_not(&MenuContext { selected: 0, ..playing.clone() }), Some("Nothing is selected"));
         assert_eq!(C::HotReload.why_not(&playing), None, "asked while playing, done when play stops");
         // Build C++: once at a time, only with C++ to build; while playing too.
         assert_eq!(C::BuildCpp.why_not(&nothing), Some("The project has no C++ to build (no CMakeLists.txt in its folder)"));

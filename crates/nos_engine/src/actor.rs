@@ -540,6 +540,25 @@ fn remember_part(entity: &mut EntityWorldMut) {
     entity.insert(before);
 }
 
+/// How `object` was as play started, which Stop puts back. Nothing while editing,
+/// and for what isn't the level's: what the game made while playing, and parts of
+/// objects. For tools (the editor's Keep Changes).
+pub fn before_play(world: &World, object: Entity) -> Option<&LevelObjectData> {
+    world.get::<BeforePlay>(object).map(|before| &before.0)
+}
+
+/// `object` as the level would keep it, as it is now: its place is the one in the
+/// world also while it's attached to another (the level has no attached objects).
+/// What only runs (speeds, timers, its class's own values) isn't in it. Nothing if
+/// it isn't an object. For tools (the editor's Keep Changes).
+pub fn object_as_placed(world: &World, object: Entity) -> Option<LevelObjectData> {
+    let mut data = object_data(world.get_entity(object).ok()?)?;
+    if world.get::<ChildOf>(object).is_some() {
+        data.transform = (&looking::world_transform(world, object)).into();
+    }
+    Some(data)
+}
+
 /// Moves a part of an object (a mesh of its model), not the object itself, which
 /// has its own data to go back to: while playing, until play stops. For tools
 /// (Properties on a model's part).
@@ -1119,6 +1138,31 @@ mod tests {
         run(&mut app, 0.2);
         assert_eq!(app.world().resource::<Log>().0.len(), 2);
         assert!(app.world().get::<Probe>(a_id).is_some());
+    }
+
+    #[test]
+    fn an_object_as_the_level_would_keep_it_and_as_it_was_before_play() {
+        let mut app = app();
+        stop(&mut app);
+        let cup = LevelObjectData::new("Cup", Transform::from_xyz(1.0, 0.0, 0.0), ObjectKind::Empty);
+        let tray = LevelObjectData::new("Tray", Transform::from_xyz(5.0, 1.0, 0.0), ObjectKind::Empty);
+        let [cup_id, tray_id] = [&cup, &tray].map(|data| spawn_object(app.world_mut(), data));
+        app.update();
+        assert_eq!(before_play(app.world(), cup_id), None, "editing");
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        run(&mut app, 0.1);
+        let mut ctx = ActorContext { ecs: app.world_mut(), entity: tray_id };
+        ctx.transform().attach(cup_id, tray_id, Transform::from_xyz(0.0, 0.5, 0.0));
+        let made = ctx.world().spawn(&LevelObjectData { name: "Made".into(), ..cup.clone() }).unwrap();
+        let part = app.world_mut().spawn((Name::new("Handle"), Transform::default(), ChildOf(tray_id))).id();
+        app.update();
+        let world = app.world();
+        assert_eq!(before_play(world, cup_id), Some(&cup));
+        assert_eq!((before_play(world, made), before_play(world, part)), (None, None));
+        let now = object_as_placed(world, cup_id).unwrap();
+        assert_eq!(now.transform.translation, [5.0, 1.5, 0.0], "in the world, though it's attached");
+        assert_eq!(object_as_placed(world, tray_id), Some(tray));
+        assert_eq!(object_as_placed(world, part), None, "no object");
     }
 
     #[test]

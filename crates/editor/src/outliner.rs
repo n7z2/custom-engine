@@ -84,6 +84,8 @@ enum Action {
     RemoveFolder(String),
     SortLoose,
     SaveAsset(Vec<Entity>, String),
+    /// Keep Changes of what's selected, while playing.
+    Keep,
 }
 
 /// Icon and colour of an object.
@@ -475,11 +477,28 @@ impl<'v> View<'v> {
                 theme::drag_label(ui, item.icon, &label);
             }
             response.context_menu(|ui| self.object_menu(ui, outliner, item, selected));
+        } else if item.in_level {
+            // A right-click selected it, if it wasn't.
+            response.context_menu(|ui| self.playing_menu(ui, selected.all().len()));
         }
         if open == Some(true) {
             for part in (self.parts)(item.entity) {
                 self.object(ui, outliner, &part, depth + 1, selected);
             }
+        }
+    }
+
+    /// While playing nothing of the level changes, but what's kept for Stop can.
+    fn playing_menu(&mut self, ui: &mut egui::Ui, selected: usize) {
+        if selected > 1 {
+            ui.label(egui::RichText::new(format!("{selected} objects")).color(theme::TEXT_DIM));
+        }
+        let keep = crate::menu::MenuCommand::KeepChanges;
+        let keys = crate::shortcuts::text(ui.ctx(), crate::shortcuts::Command::Menu(keep));
+        let button = egui::Button::new(format!("{}  {}", keep.icon(), keep.label())).shortcut_text(keys);
+        if ui.add(button).on_hover_text("As it is now, it stays in the level after Stop").clicked() {
+            self.action = Some(Action::Keep);
+            ui.close_menu();
         }
     }
 
@@ -843,6 +862,9 @@ pub fn delete(world: &mut World, entities: &[Entity]) {
 }
 
 fn apply(world: &mut World, action: Action) {
+    if matches!(action, Action::Keep) {
+        return crate::menu::run(world, crate::menu::MenuCommand::KeepChanges); // nothing if play stopped meanwhile
+    }
     // Asked in a menu or a name still open as Play started.
     if crate::details::is_playing(world) {
         world.resource_mut::<EditorState>().toasts.fail("Stop playing first");
@@ -875,6 +897,7 @@ fn apply(world: &mut World, action: Action) {
             }
         }
         Action::SaveAsset(entities, name) => save_asset(world, &entities, &name),
+        Action::Keep => {} // above
     }
 }
 

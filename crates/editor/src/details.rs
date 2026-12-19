@@ -85,6 +85,8 @@ struct Files<'w> {
     real_time_shadows: bool,
     /// There is volumetric fog somewhere in the level.
     volumetric_fog: bool,
+    /// The game plays: some settings are only read as it starts.
+    playing: bool,
 }
 
 /// What Triggered By offers: the built-in filters, then the project's.
@@ -159,13 +161,13 @@ pub fn build(app: &mut App) {
 /// The level's settings as Play started, and which level: what's changed in them
 /// while playing goes on Stop, as what's changed in objects does.
 #[derive(Resource, Default)]
-struct LevelSettingsBeforePlay(Option<(u32, NosEnvironment)>);
+pub(crate) struct LevelSettingsBeforePlay(Option<(u32, NosEnvironment)>);
 
 fn keep_level_settings(mut before: ResMut<LevelSettingsBeforePlay>, level: Res<CurrentLevel>, now: Res<NosEnvironment>) {
     before.0 = Some((level.generation, now.clone()));
 }
 
-fn put_level_settings_back(mut before: ResMut<LevelSettingsBeforePlay>, level: Res<CurrentLevel>, mut now: ResMut<NosEnvironment>) {
+pub(crate) fn put_level_settings_back(mut before: ResMut<LevelSettingsBeforePlay>, level: Res<CurrentLevel>, mut now: ResMut<NosEnvironment>) {
     // Another level opened while playing keeps its own.
     let Some((_, before)) = before.0.take().filter(|(of, _)| *of == level.generation) else { return };
     if EnvironmentData::from(&*now) != EnvironmentData::from(&before) {
@@ -179,6 +181,9 @@ pub(crate) fn is_playing(world: &World) -> bool {
 
 /// The World Settings tab: the level-wide settings, as Unreal's.
 pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
+    if is_playing(world) {
+        ui.label(egui::RichText::new(format!("{}  Playing: changes here go on Stop.", icons::ARROW_U_UP_LEFT)).size(11.5).color(theme::TEXT_DIM));
+    }
     let environment = world.resource::<NosEnvironment>().clone();
     let mut edited = environment.clone();
     let project = world.get_resource::<ProjectSettings>().map_or_else(default, |p| p.rendering.lighting_method);
@@ -242,6 +247,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     files.lighting = world.get_resource::<ActiveLightingMethod>().map(|method| method.0).unwrap_or_default();
     files.real_time_shadows = world.get_resource::<ProjectSettings>().is_none_or(|p| p.rendering.shadow_quality.casts());
     files.volumetric_fog = has_volumetric_fog(world);
+    files.playing = is_playing(world);
     // Thumbnails are drawn while the world is only read.
     let mut thumbs = world.remove_resource::<Thumbnails>();
     let pictures = thumbs.as_mut().zip(world.get_resource::<Assets<Image>>());
@@ -253,7 +259,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     let mut queue = CommandQueue::default();
     let mut commands = Commands::new(&mut queue, world);
     let mut in_proportion = false;
-    let playing = is_playing(world);
+    let playing = files.playing;
 
     // As one closure, so `return` leaves only the drawing.
     let mut draw = |ui: &mut egui::Ui| {
@@ -279,7 +285,10 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             part_of_model(ui, world, entity, &mut commands);
             return;
         };
-        header(ui, object, entity, alive.len());
+        header(ui, object, entity, alive.len(), playing);
+        if playing {
+            crate::keep::note(ui, world, entity);
+        }
         // As Unreal's: the search box, and at its right the settings button.
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -375,8 +384,9 @@ pub(crate) fn set_object(world: &mut World, entity: Entity, data: &LevelObjectDa
 /// The object's name, or how many are selected. As Unreal's: a new name counts
 /// on Enter or when the box is left (Esc keeps the old one, as does an empty
 /// one), so what names the object in the level follows it once
-/// ([`details_tab`] calls `references::follow_rename`).
-fn header(ui: &mut egui::Ui, object: &mut LevelObjectData, entity: Entity, count: usize) {
+/// ([`details_tab`] calls `references::follow_rename`). Not while playing, as in
+/// Scene: the game finds objects by their names.
+fn header(ui: &mut egui::Ui, object: &mut LevelObjectData, entity: Entity, count: usize, playing: bool) {
     if count > 1 {
         ui.label(egui::RichText::new(format!("{count} objects")).font(theme::bold(15.0)));
         let text = format!("Showing {}. What you change here changes in all of them.", object.name);
@@ -392,12 +402,12 @@ fn header(ui: &mut egui::Ui, object: &mut LevelObjectData, entity: Entity, count
             .font(theme::bold(13.5))
             .margin(egui::Margin::symmetric(8, 5))
             .desired_width(f32::INFINITY);
-        let response = ui.add(field);
+        let response = ui.add_enabled(!playing, field).on_disabled_hover_text("Its name can't change while playing");
         if response.has_focus() {
             ui.data_mut(|d| d.insert_temp(typing, text));
         } else {
             let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            if response.lost_focus() && !escape && !text.trim().is_empty() {
+            if response.lost_focus() && !escape && !playing && !text.trim().is_empty() {
                 object.name = text;
             }
             ui.data_mut(|d| d.remove::<String>(typing));
@@ -1827,6 +1837,9 @@ impl Panel<'_, '_> {
         };
         let words = "simulate mass gravity friction bounce drag lock collision footsteps hit sound falls push";
         self.section("Physics", words, |ui, files| {
+            if files.playing {
+                note(ui, "All but Footsteps count from the next Play. What physics moves can't be moved here.");
+            }
             grid(ui, "simulate", |ui| {
                 let mut on = object.physics.is_some();
                 let hint = "Press Play and it falls, tumbles and can be pushed. Stop puts it back. Sets Mobility to Movable";
@@ -2068,6 +2081,9 @@ impl Panel<'_, '_> {
 
     fn class(&mut self, object: &mut LevelObjectData, entity: Entity, classes: &ActorRegistry, commands: &mut Commands) {
         self.section("Game Class", "game class code behaviour door zone event array", |ui, files| {
+            if files.playing {
+                note(ui, "Its settings as placed. Changes count from the next Play.");
+            }
             actor_settings(ui, classes, &mut object.actor, egui::Id::new(entity), files, commands);
         });
     }

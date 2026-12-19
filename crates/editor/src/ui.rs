@@ -261,7 +261,8 @@ pub fn last_level() -> Option<PathBuf> {
 }
 
 pub fn remember_last_level(current: Res<CurrentLevel>) {
-    if !current.is_changed() {
+    // A hidden run's `--save-level` writes a copy, not the level to go on with.
+    if !current.is_changed() || std::env::args().any(|a| a == "--save-level") {
         return;
     }
     if let Some(path) = &current.path {

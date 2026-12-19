@@ -89,6 +89,11 @@ pub fn start_frame(ctx: &egui::Context, read_clipboard: impl FnOnce() -> Option<
     with(ctx, |s| s.clipboard = text);
 }
 
+/// What was chosen last frame isn't done: play stopped in between (`keep`).
+pub fn forget_chosen(ctx: &egui::Context) {
+    with(ctx, |s| s.chosen = None);
+}
+
 /// After Details is drawn: what couldn't be pasted, if anything.
 pub fn end_frame(ctx: &egui::Context) -> Option<String> {
     with(ctx, |s| {

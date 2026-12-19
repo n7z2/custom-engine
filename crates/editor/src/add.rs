@@ -189,6 +189,12 @@ fn groups() -> Vec<Group> {
     ]
 }
 
+/// One of everything the Create menu has, for tests.
+#[cfg(test)]
+pub fn one_of_each() -> Vec<LevelObjectData> {
+    groups().into_iter().flat_map(|group| group.items).map(|item| item.object).collect()
+}
+
 /// The game's own classes (its mechanics, made in game code): each is added as
 /// an Empty with the class attached. Nothing in it comes from the engine.
 const CUSTOM_SCRIPTS: &str = "Custom Scripts";

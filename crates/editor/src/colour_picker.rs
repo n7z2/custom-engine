@@ -1002,14 +1002,15 @@ pub struct PickedNow(pub Option<Restore>);
 /// How `command`, run while the picker is open, ends it first: Undo and Redo
 /// cancel it (Ctrl+Z first takes back the colour being picked, then undoes as
 /// ever); saving keeps it, as OK, so what's saved has the colour and the pick
-/// is an undo step of its own (Unreal saves the colour the picker shows).
+/// is an undo step of its own (Unreal saves the colour the picker shows), and so
+/// does Keep Changes.
 /// Others leave it open. (New Level and Exit, as every way of leaving the
 /// level, end it as OK through `EditorState::leaving`: [`end_now`].)
 pub fn ends_before(command: MenuCommand) -> Option<End> {
     use MenuCommand::*;
     match command {
         Undo | Redo => Some(End::Cancel),
-        SaveLevel | SaveLevelAs => Some(End::Ok),
+        SaveLevel | SaveLevelAs | KeepChanges => Some(End::Ok),
         _ => None,
     }
 }
@@ -1020,8 +1021,9 @@ pub fn ends_before(command: MenuCommand) -> Option<End> {
 /// drawn this frame, when Details shows another object than the one it was
 /// opened for, or when Play starts or stops (or is about to), so it's never
 /// left open unseen or applied later. Opened while playing (Details edits
-/// what's playing), it stays until Play stops. Another level opened ends it
-/// with nothing put back.
+/// what's playing), it stays until Play stops; stopped already (by its key, before
+/// the panels: `keep::end_half_done_edits`), nothing is put back, as with another
+/// level opened.
 pub fn end_colour_picker(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
@@ -1116,6 +1118,11 @@ pub fn end_if_done(pick: &mut Option<ColourPick>, main: Option<Entity>, playing:
     let on = pick.as_mut()?;
     let opened_playing = *on.playing.get_or_insert(playing[0]);
     if *on.level.get_or_insert(level) != level {
+        *pick = None;
+        return None;
+    }
+    if opened_playing && !playing[0] {
+        // Play has stopped: the colour was of what played, the level has its own.
         *pick = None;
         return None;
     }
@@ -1341,6 +1348,12 @@ mod tests {
         pick.as_mut().unwrap().shown = true;
         end_if_done(&mut pick, Some(lamp), [true, false], 0);
         assert!(pick.is_none());
+
+        // Stopped already: nothing put back, as the level is as it was.
+        let mut pick = Some(ColourPick::new(egui::Id::new("x"), &[1.0; 3], false, egui::Pos2::ZERO));
+        let on = pick.as_mut().unwrap();
+        (on.owner, on.restore, on.playing) = (Some(Owner::World), Some(Restore::World(default())), Some(true));
+        assert!(end_if_done(&mut pick, Some(lamp), [false, false], 0).is_none() && pick.is_none());
 
         // Opened while editing the frame Play is asked for: never kept.
         let mut pick = Some(ColourPick::new(egui::Id::new("x"), &[1.0; 3], false, egui::Pos2::ZERO));
