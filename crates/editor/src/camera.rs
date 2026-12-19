@@ -9,7 +9,8 @@ use bevy::{
 use bevy_egui::{egui, EguiContext, EguiContexts, EguiInput, EguiPreUpdateSet};
 use bevy::input::InputSystem;
 use nos_engine::{
-    detached_view::{is_view_detached, view_detached},
+    detached_view::is_view_detached,
+    game_window::{input_away, is_input_away, own_window, GameWindowSet, OwnWindow},
     pause::is_held,
     player::{is_mouse_captured, release_held_key, release_held_keys, set_mouse_captured, HeldKeys, LookDelta, PlayerKeysSet},
     prelude::*,
@@ -181,6 +182,9 @@ pub fn editor_shortcuts(
 ///   detached, and the game's the rest of the time.
 /// - While the mouse is free, a click on the editor's panels is the editor's,
 ///   not the game's (Slate gives it to the panel, never to the game's viewport).
+/// - In a window of the game's own (`new_window`) those keys work in either window,
+///   Shift+F1 and the click in the game's. While the editor's window has the focus,
+///   Keep Changes' key is the editor's, and no key or click is the game's.
 /// - Tab is the game's, and doesn't move the focus into the editor's panels
 ///   ([`keep_tab_from_panels`]).
 pub fn play_in_editor_keys(app: &mut App) {
@@ -188,7 +192,8 @@ pub fn play_in_editor_keys(app: &mut App) {
         PreUpdate,
         keep_tab_from_panels
             .run_if(in_state(EngineMode::Playing))
-            .run_if(not(view_detached))
+            .run_if(not(input_away))
+            .after(GameWindowSet)
             .after(EguiPreUpdateSet::ProcessInput)
             .before(EguiPreUpdateSet::BeginPass),
     );
@@ -197,8 +202,8 @@ pub fn play_in_editor_keys(app: &mut App) {
         editor_keys_in_play
             .run_if(in_state(EngineMode::Playing))
             // A text box of the game has them, but not while the game is held:
-            // it waits too.
-            .run_if(not(text_box_has_keys).or(held))
+            // it waits too; nor while the keys go to the editor's window.
+            .run_if(not(text_box_has_keys).or(held).or(input_away))
             // After the text box focus is right for this frame, before the game
             // reads its keys (its input actions).
             .after(InputSystem)
@@ -235,7 +240,12 @@ pub struct FreedByEditor(pub bool);
 
 fn editor_keys_in_play(world: &mut World) {
     let Some(state) = world.get_resource::<EditorState>() else { return };
-    let (typing, menu_open, over_viewport) = (state.typing, state.menu_open, state.viewport_hovered);
+    // With a window of the game's own: whether it has the keys. Typing in a panel and
+    // an open menu are the editor's window's, and only its.
+    let games = own_window(world).map(OwnWindow::is_focused);
+    let panels = games != Some(true);
+    let (typing, menu_open) = (state.typing && panels, state.menu_open && panels);
+    let over_game = games.unwrap_or(state.viewport_hovered);
     let selected = state.selected.all().len();
     let keymap = world.get_resource::<Preferences>().map(|p| p.shortcuts.clone()).unwrap_or_default();
     let Some(keys) = world.get_resource::<ButtonInput<KeyCode>>() else { return };
@@ -246,7 +256,7 @@ fn editor_keys_in_play(world: &mut World) {
     let chord = command.and_then(|command| now.keymap.chords(Command::Menu(command)).into_iter().find(|c| c.pressed(keys)));
     // While the editor holds the game the keys are the editor's; else Keep Changes'
     // is the game's, and while detached `menu::menu_shortcuts` runs it.
-    let keeps = command == Some(MenuCommand::KeepChanges) && now.held && !detached;
+    let keeps = command == Some(MenuCommand::KeepChanges) && (now.held || games == Some(false)) && !detached;
     match command {
         Some(MenuCommand::Stop) => {
             // Let go of for the game, so it's never seen; Play stops before the
@@ -268,7 +278,7 @@ fn editor_keys_in_play(world: &mut World) {
         }
         _ => {}
     }
-    if is_view_detached(world) {
+    if is_input_away(world) {
         return; // the keys and the mouse are the editor's already
     }
     if let Some(chord) = free_mouse.filter(|_| is_mouse_captured(world)) {
@@ -284,7 +294,7 @@ fn editor_keys_in_play(world: &mut World) {
     }
     let freed_by_editor = world.resource::<FreedByEditor>().0;
     let Some(mut buttons) = world.get_resource_mut::<ButtonInput<MouseButton>>() else { return };
-    if !over_viewport {
+    if !over_game {
         let pressed: Vec<MouseButton> = buttons.get_just_pressed().copied().collect();
         for button in pressed {
             buttons.reset(button);

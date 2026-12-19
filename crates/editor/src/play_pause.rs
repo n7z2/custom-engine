@@ -15,6 +15,7 @@ use bevy_egui::egui;
 use nos_engine::{
     actor::PlaySet,
     detached_view::{is_view_detached, view_detached},
+    game_window::{games_window, is_input_away, OwnWindow},
     pause::{is_held, not_held, set_held, GamePause},
     player::{is_mouse_captured, set_mouse_captured, InputMode, PlayerInput, PlayerKeysSet},
     widget::WidgetSet,
@@ -56,7 +57,12 @@ pub fn build(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            hide_cursor_over_viewport.run_if(in_state(EngineMode::Playing)).run_if(not(held)).run_if(not(view_detached)),
+            hide_cursor_over_viewport
+                .run_if(in_state(EngineMode::Playing))
+                .run_if(not(held))
+                .run_if(not(view_detached))
+                // There it's hidden all over, and shows over the editor's.
+                .run_if(not(resource_exists::<OwnWindow>)),
         )
         .add_systems(OnExit(EngineMode::Playing), |mut mouse: ResMut<MouseToGiveBack>| mouse.0 = false);
 }
@@ -110,8 +116,7 @@ fn hide_cursor_over_viewport(
 }
 
 fn set_cursor_visible(world: &mut World, visible: bool) {
-    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
-    if let Ok(mut window) = windows.single_mut(world) {
+    if let Some(mut window) = games_window(world) {
         if window.cursor_options.visible != visible {
             window.cursor_options.visible = visible;
         }
@@ -134,7 +139,7 @@ pub fn give_mouse_back(world: &mut World) {
         set_mouse_captured(world, true); // nothing in a mode that keeps it free
     }
     let input = world.get_resource::<PlayerInput>().copied().unwrap_or_default();
-    if input.mode != InputMode::Game {
+    if input.mode != InputMode::Game && !is_input_away(world) {
         set_cursor_visible(world, input.show_mouse_cursor);
     }
 }

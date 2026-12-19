@@ -1,5 +1,5 @@
 //! Where Play plays ([`PlayIn`], Play's options on the top bar and in Edit > Play,
-//! kept in Preferences), and the one that isn't the viewport: In Its Own Program
+//! kept in Preferences), and the one that isn't in the editor: In Its Own Program
 //! (Unreal: Standalone Game), the engine's game program beside the editor, on the
 //! level as it is now, saved or not. The editor stays in editing meanwhile, and any
 //! number of games can run; closing the game's window ends it.
@@ -20,27 +20,30 @@ use nos_engine::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    detach,
+    detach, new_window,
     preferences::Preferences,
     toast::{ToastId, ToastKind},
     ui::EditorState,
 };
 
 /// Where Play plays (Unreal's play modes; its "Selected Viewport" is our In
-/// Viewport). Simulate is always in the viewport.
+/// Viewport, its "New Editor Window" In a New Window). Simulate is always in the viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlayIn {
     #[default]
     Viewport,
+    /// Played by the editor too, shown in a second window ([`new_window`]).
+    NewWindow,
     OwnProgram,
 }
 
 impl PlayIn {
-    pub const ALL: [Self; 2] = [Self::Viewport, Self::OwnProgram];
+    pub const ALL: [Self; 3] = [Self::Viewport, Self::NewWindow, Self::OwnProgram];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Viewport => "In Viewport",
+            Self::NewWindow => "In a New Window",
             Self::OwnProgram => "In Its Own Program",
         }
     }
@@ -48,6 +51,7 @@ impl PlayIn {
     fn hint(self) -> &'static str {
         match self {
             Self::Viewport => "In the editor, where the level is edited",
+            Self::NewWindow => "In a window of its own, at the game's size, with the editor's panels on it as ever",
             Self::OwnProgram => "The game without the editor, in a window of its own, with the level as it is now, saved or not",
         }
     }
@@ -82,9 +86,12 @@ pub fn play(world: &mut World, start_at: Option<Transform>) {
     }
     let chosen = world.get_resource::<Preferences>().map_or_else(PlayIn::default, |p| p.play_in);
     match (chosen, start_at) {
-        (PlayIn::OwnProgram, _) => start(world, start_at),
-        (PlayIn::Viewport, Some(place)) => crate::start_here::play_from(world, place),
-        (PlayIn::Viewport, None) => detach::play(world, false),
+        (PlayIn::OwnProgram, _) => return start(world, start_at),
+        (_, Some(place)) => crate::start_here::play_from(world, place),
+        (_, None) => detach::play(world, false),
+    }
+    if chosen == PlayIn::NewWindow {
+        new_window::open(world);
     }
 }
 
@@ -149,7 +156,8 @@ fn follow(mut games: ResMut<OwnPrograms>, mut state: ResMut<EditorState>) {
 const COULDNT: &str = "Couldn't start the game in its own program";
 
 /// How to have a game program that's as new as the editor.
-const HOW: &str = "Close the editor and start it with run.cmd, which builds both, or run: cargo build --bin nos_game";
+const HOW: &str =
+    "Close the editor and start it with run.cmd, which builds both. After run engine, which builds only the editor: cargo build --bin nos_game";
 
 /// The toast for `event`: its kind, text and smaller text; none for one that needs
 /// no words (its window was closed).
@@ -229,6 +237,7 @@ mod tests {
     fn play_goes_where_its_chosen_and_simulate_in_the_viewport() {
         for (chosen, command, plays_here) in [
             (PlayIn::Viewport, MenuCommand::Play, true),
+            (PlayIn::NewWindow, MenuCommand::Play, true),
             (PlayIn::OwnProgram, MenuCommand::Play, false),
             (PlayIn::OwnProgram, MenuCommand::Simulate, true),
         ] {
@@ -279,5 +288,6 @@ mod tests {
         assert_eq!(Preferences::from_files(Some(&text), None).0, chosen);
         assert_eq!(Preferences::from_files(Some("(startup_level: EditorStartLevel)"), None).0.play_in, PlayIn::Viewport);
         assert_eq!(PlayIn::named("in its own program"), Some(PlayIn::OwnProgram));
+        assert_eq!(PlayIn::named("In a new window"), Some(PlayIn::NewWindow));
     }
 }

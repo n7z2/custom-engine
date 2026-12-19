@@ -20,7 +20,7 @@ use nos_engine::{
         ActorRegistry,
     },
     bake::BakeCountdown,
-    level::{apply_object, object_data, EnvironmentData},
+    level::{apply_object, object_data, EnvironmentData, LevelCommandSet},
     prelude::*,
 };
 
@@ -38,6 +38,8 @@ impl Plugin for HistoryPlugin {
                 (read_input, update_history)
                     .chain()
                     .after(InputSystem)
+                    // A save is known in its own frame: what's changed after it is unsaved.
+                    .after(LevelCommandSet)
                     .run_if(in_state(EngineMode::Editing)),
             )
             .add_systems(OnExit(EngineMode::Editing), look_as_play_starts)
@@ -1041,7 +1043,10 @@ mod tests {
 
     #[test]
     fn leaving_the_level_keeps_the_colour_picked_and_asks_to_save_it() {
-        use bevy::{ecs::system::RunSystemOnce, window::WindowCloseRequested};
+        use bevy::{
+            ecs::system::RunSystemOnce,
+            window::{PrimaryWindow, WindowCloseRequested},
+        };
         use crate::ui::{leave_level, Leave, Leaving};
         // The window's X, and a level opened from File > Open Level or the
         // Content Browser (none of them a menu command).
@@ -1058,7 +1063,7 @@ mod tests {
             assert!(!p.world.resource::<EditorHistory>().unsaved(), "the pick isn't a change yet");
             match how {
                 "close" => {
-                    let window = p.world.spawn_empty().id();
+                    let window = p.world.spawn(PrimaryWindow).id();
                     p.world.send_event(WindowCloseRequested { window });
                 }
                 _ => p.world.resource_mut::<EditorState>().leaving = Some(Leaving::new(Leave::Open("Other.level.ron".into()))),

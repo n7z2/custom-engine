@@ -5,6 +5,72 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 144, In a New Window in the editor (item 34 part 7a)
+
+Part 7 is split in two: 7a is done; 7b, the window's size and place remembered per person, isn't.
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with how it works, where it differs
+from Unreal, and everything that took for granted that there's one window)
+- A third line of Play's options: In a New Window. Play, Alt+P and Start Here then play in a second
+  window of the editor: the game's picture, widgets, mouse and keys are there, the panels go on in the
+  editor's. Simulate stays in the viewport (`crates/editor/src/new_window.rs`)
+- Mouse and keys are the game's only while its window has the focus; what's held goes up as the focus
+  moves. Its X is Stop, Stop closes it, the editor's X closes both
+- The viewport shows the same picture, with a sign; nothing is drawn twice. Detached, the viewport is
+  the editor's again and the game's window shows that view
+- After the review, from reading winit's Windows code: the mouse is taken only once the window has the
+  focus (asked before, Windows never took it) and from its middle (else it was held over the editor's
+  button); it's freed a frame before the focus goes; Back to Player restores a minimised window
+- The engine's part: `nos_engine::game_window` (for tools, no C++ version; C API still 50). `nos_game`
+  never opens one
+- Found on the way: a change made in the frame right after Save Level could count as saved, as two
+  systems ran in no set order; the history now looks after the save (`history.rs`, `level.rs`)
+- From 6b's review: `engine_version`'s words, how to get `nos_game` after `run engine`, that
+  `.editor/PlayedSettings.ron` wins over Project Settings, and links and junctions in the temp folder of
+  runs are left alone. Tried: a game in its own program lives on when the editor was started by
+  `cargo run` and is closed
+
+**Tests**: the full run on the final code, 1025 passed, 0 failed, 1 ignored, the two editor speed tests
+too (`editor_speed.rs`, computer awake). New ones for the choice, where the window opens, which window
+has the mouse and keys, when and where the mouse is taken and freed, widgets, the closing orders with Pause and Detach, and what's left after Stop
+
+**Checked by eye** (hidden runs, `target/s128/i34p7`): the editor and the game's window while playing,
+paused, detached, with the Apartment's options menu open, and after the keys went back to the editor;
+Play's options; the editor after ten plays in a row (ten windows opened and ten closed, nothing new in
+the Scene list, the last plays no slower to start). Found and fixed: the Scene list showed the window's
+own parts. Detached, the options menu, and stopped and played again were taken once more on the final code.
+Frame times, hidden, the same level: 27.4 ms in the viewport, 28.5 and 29.4 in a window
+
+**Unverified**
+- Everything that needs a window that shows (tested only by the events Windows would send): a hidden
+  window never gets the focus, and Windows takes the mouse only for one that has it. To try by hand, with
+  `run.cmd`, two minutes:
+  1. The three dots beside Play > In a New Window, then Play. The window is in front, no cursor shows, the
+     mouse looks around, W walks. Click a few times: nothing in the editor is pressed
+  2. F8. The cursor is back and goes everywhere, also out of the window; the editor is in front
+  3. Click Back to Player in the top bar. As 1: no cursor, and clicks don't press that button again
+  4. Hold W and Alt+Tab to the editor. The player stops, the cursor is free. Type in a field of
+     Properties: the player stands still
+  5. Click the game's window by its title and drag it: it moves, the mouse is still free. Click in the
+     picture: taken again
+  6. Tab (the Apartment's options): the cursor shows, its buttons work where they are pointed at; BACK
+     takes it again. Press Pause, move the mouse out over the editor without clicking, press Pause: taken in
+     the window, and a click doesn't press anything of the editor
+  7. F8, resize and maximise the window, F8: the picture fills it, sharp. F8, minimise it, Back to Player: it's
+     back with the mouse. On another monitor too, if there is one with another display scale
+  8. Esc: the window goes, the editor has the keys, the cursor goes everywhere. Play again, Shift+F1, and
+     close the window by its X: the same
+  9. Alt+Tab to another program while playing, and back: the cursor is free until a click in the picture
+  10. Show FPS on: the rate with both windows seen, then with the game's maximised over the editor; tearing?
+  11. The editor's X while playing, with something unsaved: it asks, and both windows close
+- The frame rate with both windows shown. The game's window doesn't wait for the monitor, the editor's
+  does; hidden windows can't tell whether that works
+- What Unreal 5.8 does is from memory
+
+**Next**: item 34 part 7b, the window's size and place remembered; then part 8
+
+---
+
 ## 2026-12-19: Session 143, In Its Own Program in the editor (item 34 part 6b, so part 6)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with how it works and where it

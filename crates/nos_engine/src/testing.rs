@@ -19,6 +19,7 @@ use crate::{
     actor::ActorPlugin,
     character::CharacterPlugin,
     detached_view::DetachedViewPlugin,
+    game_window::GameWindowPlugin,
     level::{LevelObjectData, ObjectKind, Shape},
     nav::NavPlugin,
     pause::PausePlugin,
@@ -62,7 +63,7 @@ pub fn test_app_with<M>(fps: f64, plugins: impl Plugins<M>) -> App {
         PostUpdate,
         update_frusta.in_set(VisibilitySystems::UpdateFrusta).after(TransformSystem::TransformPropagate),
     )
-    .add_plugins((ActorPlugin, PausePlugin, DetachedViewPlugin, PhysicsPlugin, CharacterPlugin, NavPlugin, PlayerPlugin, InputActionsPlugin))
+    .add_plugins((ActorPlugin, PausePlugin, DetachedViewPlugin, GameWindowPlugin, PhysicsPlugin, CharacterPlugin, NavPlugin, PlayerPlugin, InputActionsPlugin))
     .add_plugins(SoundPlugin { silent: true })
     .add_plugins(plugins);
     app.finish();

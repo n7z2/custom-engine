@@ -3,10 +3,15 @@
 
 use std::path::PathBuf;
 
-use bevy::{ecs::system::InMut, prelude::*, window::WindowCloseRequested};
+use bevy::{
+    ecs::system::InMut,
+    prelude::*,
+    window::{PrimaryWindow, WindowCloseRequested},
+};
 use bevy_egui::{egui, EguiContexts};
 use nos_engine::{
     detached_view::{view_detached, ViewDetached},
+    game_window::OwnWindow,
     pause::GamePause,
     prelude::*,
     project::ProjectSettings,
@@ -146,10 +151,12 @@ pub fn leave_level(
     mode: Res<State<EngineMode>>,
     mut next_mode: ResMut<NextState<EngineMode>>,
     mut close: EventReader<WindowCloseRequested>,
+    main: Query<(), With<PrimaryWindow>>,
     mut levels: EventWriter<LevelCommand>,
     mut exit: EventWriter<AppExit>,
 ) {
-    if close.read().count() > 0 && state.leaving.is_none() {
+    // (Only the editor's: the X of the game's own window is Stop.)
+    if close.read().filter(|event| main.contains(event.window)).count() > 0 && state.leaving.is_none() {
         state.leaving = Some(Leaving::new(Leave::Exit));
     }
     let naming = state.show_save_as;
@@ -697,9 +704,11 @@ pub fn ui_viewport(
     // Where the mouse went down to drag a box.
     mut box_start: Local<Option<egui::Pos2>>,
     mut picture_cursor: ResMut<nos_engine::widget::PictureCursor>,
-    (pause, detached, before, preferences, keys, mut right_pressed_at): (
+    (pause, detached, own, windows, before, preferences, keys, mut right_pressed_at): (
         Option<Res<GamePause>>,
         Option<Res<ViewDetached>>,
+        Option<Res<OwnWindow>>,
+        Query<&Window>,
         Option<Res<BeforeDetach>>,
         Option<Res<crate::preferences::Preferences>>,
         Res<ButtonInput<KeyCode>>,
@@ -760,11 +769,16 @@ pub fn ui_viewport(
             if detached {
                 let keymap = preferences.as_ref().map(|p| p.shortcuts.clone()).unwrap_or_default();
                 crate::detach::detached_sign(ui, image_rect, &signs, &keymap, is_simulating(before));
+            } else if own.is_some() {
+                let keymap = preferences.as_ref().map(|p| p.shortcuts.clone()).unwrap_or_default();
+                crate::new_window::window_sign(ui, image_rect, &signs, &keymap);
             }
             // Hover / click are read from raw pointer state rather than the
             // egui response: the gizmo places its own widget under the cursor,
             // which would otherwise steal hover and clicks from the viewport.
-            let pointer = ui.input(|i| i.pointer.hover_pos());
+            // (egui isn't told that the mouse went to the game's own window.)
+            let in_games = own.as_ref().and_then(|own| windows.get(own.window()).ok()).is_some_and(|w| w.cursor_position().is_some());
+            let pointer = ui.input(|i| i.pointer.hover_pos()).filter(|_| !in_games);
             let over_viewport = pointer.is_some_and(|p| {
                 rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
             });

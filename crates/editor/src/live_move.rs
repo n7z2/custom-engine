@@ -12,6 +12,7 @@ use bevy::{ecs::system::SystemState, input::InputSystem, prelude::*, window::Win
 use bevy_egui::EguiContext;
 use nos_engine::{
     actor::set_part_transform,
+    game_window::GameWindow,
     prelude::*,
     teleport::{set_object_held, teleport},
 };
@@ -80,8 +81,11 @@ pub fn end_drag(world: &mut World) {
 
 /// Another program got the keys (Alt+Tab): the mouse button may go up over that one,
 /// and isn't told of here. So a drag ends, while editing too, where it's an undo step.
-fn release_as_focus_goes(world: &mut World, focus: &mut SystemState<EventReader<WindowFocused>>) {
-    if focus.get_mut(world).read().all(|window| window.focused) {
+/// (Not as the game's own window loses them: no drag is there.)
+#[allow(clippy::type_complexity)]
+fn release_as_focus_goes(world: &mut World, focus: &mut SystemState<(EventReader<WindowFocused>, Query<(), With<GameWindow>>)>) {
+    let (mut focus, games) = focus.get_mut(world);
+    if focus.read().all(|event| event.focused || games.contains(event.window)) {
         return;
     }
     let_go(world);

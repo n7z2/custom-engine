@@ -15,7 +15,7 @@ use bevy::{
         ButtonState, InputSystem,
     },
     prelude::*,
-    window::{CursorGrabMode, PrimaryWindow},
+    window::CursorGrabMode,
 };
 
 use super::{
@@ -24,7 +24,8 @@ use super::{
     colour, ButtonLook, Rgba, SliderLook, TextBoxLook,
 };
 use crate::{
-    detached_view::{is_view_detached, view_detached, ViewDetached},
+    detached_view::is_view_detached,
+    game_window::{GamesWindow, InputAway},
     pause::{not_held, GamePause},
     render::{NosRenderTarget, NosScreenCamera},
 };
@@ -67,7 +68,8 @@ pub struct WidgetPointer {
 }
 
 /// Where the mouse is on the screen ([`NosRenderTarget::screen`]), set by
-/// whatever shows it.
+/// whatever shows it in the main window; a window of the game's own
+/// ([`game_window`](crate::game_window)) is always filled by it.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub enum PictureCursor {
     /// The screen fills the window, as in a game.
@@ -271,30 +273,31 @@ fn read_mouse(
     cursor: Res<PictureCursor>,
     target: Option<Res<NosRenderTarget>>,
     cameras: Query<(Entity, &Camera), With<NosScreenCamera>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    window: GamesWindow,
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     mut wheel: EventReader<MouseWheel>,
-    detached: Option<Res<ViewDetached>>,
+    away: InputAway,
 ) {
     // Nothing shows the screen: leave the pointer to whoever sets it.
     let Some(target) = target else { return };
-    if view_detached(detached) {
-        // The mouse is the tool's that has the view.
+    if away.get() {
+        // The mouse is a tool's.
         wheel.clear();
         *pointer = WidgetPointer::default();
         return;
     }
     let screen = target.screen_size();
     let camera = cameras.iter().filter(|(_, c)| c.is_active).max_by_key(|(_, c)| c.order).map(|(e, _)| e);
-    let window = windows.single().ok();
+    let in_own = window.own.is_some();
+    let window = window.get();
     let locked = window.is_some_and(|w| w.cursor_options.grab_mode != CursorGrabMode::None);
     let position = if locked {
         // Looking around with the mouse: it points at the middle.
         Some(screen.as_vec2() / 2.0)
     } else {
         match *cursor {
-            PictureCursor::At(at) => at,
-            PictureCursor::FillsWindow => window.and_then(|w| Some(picture_point(w.cursor_position()?, w.size(), screen))),
+            PictureCursor::At(at) if !in_own => at,
+            _ => window.and_then(|w| Some(picture_point(w.cursor_position()?, w.size(), screen))),
         }
     };
     let button = |f: fn(&ButtonInput<MouseButton>) -> bool| buttons.as_deref().is_some_and(f);
@@ -346,6 +349,7 @@ fn use_controls(
     elements: Query<&super::WidgetElement>,
     parents: Query<&super::ElementOf>,
     pause: Option<Res<GamePause>>,
+    away: InputAway,
 ) {
     if !not_held(pause) {
         // Held by the editor: no control answers, and what was typed isn't for them.
@@ -438,9 +442,11 @@ fn use_controls(
         focused.0 = typing_in.and_then(|(_, element)| element);
     }
 
-    // Typing into the text box with focus.
+    // Typing into the text box with focus, which keeps it while the keys are a
+    // tool's.
     let typed: Vec<KeyboardInput> = keys.read().filter(|k| k.state == ButtonState::Pressed).cloned().collect();
-    if let Some((_, control, Some(mut value), part, ..)) = focus.0.and_then(|f| controls.get_mut(f).ok()) {
+    let types_in = focus.0.filter(|_| !away.get());
+    if let Some((_, control, Some(mut value), part, ..)) = types_in.and_then(|f| controls.get_mut(f).ok()) {
         if let (ControlKind::TextBox { look, .. }, WidgetValue::Text(text)) = (&control.kind, value.as_mut()) {
             taken.0 = true;
             let (widget, name, element) = (control.widget, &part.name, part.element);

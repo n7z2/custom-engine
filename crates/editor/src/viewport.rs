@@ -27,6 +27,7 @@ use bevy::window::{Monitor, PrimaryMonitor};
 use bevy::ecs::system::InMut;
 use nos_engine::{
     detached_view::{view_detached, ViewDetached},
+    game_window::OwnWindow,
     prelude::*,
     project::ProjectSettings,
     render::lighting::lighting_method_in_use,
@@ -341,7 +342,8 @@ pub fn apply_draw_settings(
 /// The game's picture at the viewport's size, as Unreal's viewport: sharp while
 /// editing, and at the game's render scale while playing, as the game will be.
 /// With Preview Game Resolution, in the game window's shape and at its render
-/// scale while editing too.
+/// scale while editing too. While the game plays in a window of its own, that
+/// window's picture.
 pub fn fit_picture(
     mut state: ResMut<EditorState>,
     viewport: Res<ViewportSettings>,
@@ -349,8 +351,18 @@ pub fn fit_picture(
     monitors: Query<&Monitor, With<PrimaryMonitor>>,
     mode: Res<State<EngineMode>>,
     detached: Option<Res<ViewDetached>>,
+    own: Option<Res<OwnWindow>>,
     mut target: ResMut<NosRenderTarget>,
 ) {
+    let detached = view_detached(detached);
+    if own.is_some() && !detached {
+        // The game's own window sizes it; here it's fitted in.
+        let shape = Some(target.screen_size());
+        if state.picture_shape != shape {
+            state.picture_shape = shape;
+        }
+        return;
+    }
     let game = settings.map(|s| s.applied().clone()).unwrap_or_default();
     let desktop = monitors.iter().next().map_or(UVec2::ZERO, Monitor::physical_size);
     let shape = viewport.preview_game.then(|| game_shape(&game, desktop));
@@ -361,7 +373,7 @@ pub fn fit_picture(
         return; // not drawn yet
     }
     // Detached from the player it's the editor's view, as while editing.
-    let mode = if view_detached(detached) { EngineMode::Editing } else { *mode.get() };
+    let mode = if detached { EngineMode::Editing } else { *mode.get() };
     let (scale, _) = picture_scale(mode, game.render_scale, &viewport);
     NosRenderTarget::show_at(&mut target, state.viewport_pixels, scale);
 }

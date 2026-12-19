@@ -90,6 +90,10 @@
 //!   Its Own Program"` is that line of Play's options for the run: `--press
 //!   "Alt+P@90"` then starts that program, which takes `--own-program-picture FILE`
 //!   of its window and closes (hidden too; without it, it isn't started).
+//!   `--play-in "In a New Window"` and the same keys open that window, hidden too:
+//!   `--game-window-picture FILE` saves it as well, just before `--ui-screenshot`'s,
+//!   and `--window-focus "editor@200,game@260"` gives the one or the other window
+//!   the keyboard at those frames, as if clicked in the taskbar.
 //!   `--bake-lighting` runs Build > Bake
 //!   Lighting, `--hot-reload` Build > Hot Reload (at frame 30, so `--play`
 //!   plays with the game's C++ loaded again), `--build-cpp` Build > Build C++
@@ -126,7 +130,7 @@ use bevy::{
 use bevy_egui::{
     EguiContextSettings, EguiContexts, EguiPostUpdateSet, EguiRenderOutput, EguiRenderToImage,
 };
-use nos_engine::prelude::NosRenderTarget;
+use nos_engine::{game_window::OwnWindow, prelude::NosRenderTarget};
 
 pub struct ScreenshotPlugin;
 
@@ -315,6 +319,10 @@ struct AutoScreenshot {
     click: Option<(Vec2, u32)>,
     /// `--press`: keys, and the frame they're pressed at.
     presses: Vec<(crate::shortcuts::Chord, u32)>,
+    /// `--window-focus`: to the game's own window or not, and the frame.
+    window_focus: Vec<(bool, u32)>,
+    /// `--game-window-picture`, until it's saved.
+    game_window_picture: Option<PathBuf>,
     /// `--drag`: from, by, and the frame it starts at.
     drag: Option<(DragFrom, Vec2, u32)>,
 }
@@ -372,6 +380,8 @@ impl AutoScreenshot {
             right_click: value_after("--right-click").and_then(|v| point_at_frame(&v)),
             click: value_after("--click").and_then(|v| point_at_frame(&v)),
             presses: value_after("--press").map_or_else(Vec::new, |v| presses(&v)),
+            window_focus: value_after("--window-focus").map_or_else(Vec::new, |v| window_focus(&v)),
+            game_window_picture: value_after("--game-window-picture").map(PathBuf::from),
             drag: value_after("--drag").and_then(|v| drag(&v)),
             asset_tray: args.iter().any(|a| a == "--asset-tray"),
             tray_size: value_after("--tray-size"),
@@ -419,6 +429,24 @@ fn presses(text: &str) -> Vec<(crate::shortcuts::Chord, u32)> {
             warn!("--press: can't read {press:?} (keys, then @ and a frame: \"G@150\")");
         }
         chord
+    };
+    text.split(',').filter_map(read).collect()
+}
+
+/// `--window-focus "editor@200,game@260"`: whether it's the game's window, and the
+/// frame.
+fn window_focus(text: &str) -> Vec<(bool, u32)> {
+    let read = |one: &str| {
+        let (window, frame) = at_frame(one);
+        let game = match window {
+            "game" => Some(true),
+            "editor" => Some(false),
+            _ => None,
+        };
+        if game.is_none() {
+            warn!("--window-focus: can't read {one:?} (editor or game, then @ and a frame: \"editor@200\")");
+        }
+        game.zip(frame)
     };
     text.split(',').filter_map(read).collect()
 }
@@ -474,10 +502,20 @@ fn simulated_input(
     mut keys: EventWriter<bevy::input::keyboard::KeyboardInput>,
     mut cursor: EventWriter<bevy::window::CursorMoved>,
     mut buttons: EventWriter<bevy::input::mouse::MouseButtonInput>,
+    (games, mut focus): (Option<Res<OwnWindow>>, EventWriter<bevy::window::WindowFocused>),
 ) {
     use bevy::input::{keyboard::{Key, KeyboardInput, NativeKey}, mouse::MouseButtonInput, ButtonState};
     let Ok(window) = window.single() else { return };
     let frame = auto.elapsed;
+    for (game, _) in auto.window_focus.iter().filter(|(_, at)| *at == frame) {
+        match &games {
+            Some(games) => {
+                focus.write_batch([(window, !*game), (games.window(), *game)].map(|(window, focused)| bevy::window::WindowFocused { window, focused }));
+                info!("Simulated focus of the {} window", if *game { "game's" } else { "editor's" });
+            }
+            None => warn!("--window-focus: the game has no window of its own"),
+        }
+    }
     for (chord, at) in &auto.presses {
         let state = match frame {
             f if f == *at => ButtonState::Pressed,
@@ -598,11 +636,12 @@ fn auto_screenshot(
     mut mode: ResMut<NextState<nos_engine::EngineMode>>,
     mut layout: ResMut<crate::layout::EditorLayout>,
     mut contexts: EguiContexts,
-    (window, mut cursor, mut details, baking): (
+    (window, mut cursor, mut details, baking, games): (
         Query<Entity, With<PrimaryWindow>>,
         EventWriter<bevy::window::CursorMoved>,
         ResMut<crate::details_view::DetailsViewOptions>,
         nos_engine::bake::BakeStatus,
+        Option<Res<OwnWindow>>,
     ),
 ) {
     if let (Some((position, _)), Ok(window)) = (auto.hover.filter(|(_, at)| (*at..at + 4).contains(&auto.elapsed)), window.single()) {
@@ -801,6 +840,19 @@ fn auto_screenshot(
     if !auto.no_light_wait && baking.holds_picture(&mut auto.due) {
         return;
     }
+    if let Some(picture) = auto.game_window_picture.take() {
+        match games {
+            // Then this one, once that's saved.
+            Some(games) => {
+                auto.requested = true;
+                commands.spawn(Screenshot::window(games.window())).observe(save_to_disk(picture)).observe(
+                    |_: Trigger<ScreenshotCaptured>, mut auto: ResMut<AutoScreenshot>| auto.requested = false,
+                );
+                return;
+            }
+            None => warn!("--game-window-picture: the game has no window of its own"),
+        }
+    }
     auto.requested = true;
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(dir);
@@ -852,6 +904,7 @@ mod tests {
         let keys: Vec<(String, u32)> = read.iter().map(|(chord, at)| (chord.text(), *at)).collect();
         assert_eq!(keys, [("G".to_owned(), 150), ("Ctrl+Z".to_owned(), 200), ("Alt+G".to_owned(), 60)]);
         assert!(presses("Nope@3").is_empty());
+        assert_eq!(window_focus("editor@200, game@260,other@3"), [(false, 200), (true, 260)]);
         assert_eq!(drag("1363,579,200,0@150"), Some((DragFrom::At(Vec2::new(1363.0, 579.0)), Vec2::new(200.0, 0.0), 150)));
         assert_eq!(drag("Tube length, 200,0@250"), Some((DragFrom::Row("Tube length".into()), Vec2::new(200.0, 0.0), 250)));
         assert_eq!(drag("Size/X,60,0@250"), Some((DragFrom::Row("Size/X".into()), Vec2::new(60.0, 0.0), 250)));

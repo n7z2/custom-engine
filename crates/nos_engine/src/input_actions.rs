@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use crate::{
-    detached_view::is_view_detached,
+    game_window::is_input_away,
     pause::not_held,
     player::{InputMode, LookDelta, PlayerInput, PlayerKeysSet},
     project::{ProjectInput, ProjectSettings},
@@ -243,10 +243,10 @@ pub const ALL_KEYS: &[KeyCode] = {
 };
 
 /// Whether the game reads the player's keys now: not while a text box has them,
-/// nor in [`InputMode::Widgets`], nor while a tool has the view.
+/// nor in [`InputMode::Widgets`], nor while a tool has them.
 pub(crate) fn game_reads_keys(world: &World) -> bool {
     !widget::input::typing(world)
-        && !is_view_detached(world)
+        && !is_input_away(world)
         && world.get_resource::<PlayerInput>().is_none_or(|i| i.mode != InputMode::Widgets)
 }
 

@@ -264,7 +264,10 @@ impl Preferences {
             if let Some(name) = after("--play-in") {
                 match PlayIn::named(name) {
                     Some(chosen) => preferences.play_in = chosen,
-                    None => warn!("--play-in {name}: expected \"In Viewport\" or \"In Its Own Program\""),
+                    None => {
+                        let names = PlayIn::ALL.map(|p| format!("\"{}\"", p.name())).join(", ");
+                        warn!("--play-in {name}: expected one of {names}");
+                    }
                 }
             }
             if let Some(set) = after("--shortcut") {

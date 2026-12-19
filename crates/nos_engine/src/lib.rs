@@ -35,6 +35,7 @@ pub mod copies;
 pub mod demo;
 pub mod detached_view;
 pub mod frame_timing;
+pub mod game_window;
 pub mod input_actions;
 pub mod level;
 pub mod look;
@@ -99,7 +100,7 @@ impl Plugin for NosEnginePlugin {
             video::VideoTexturePlugin,
             anim::AnimPlugin,
             physics::PhysicsPlugin,
-            (actor::ActorPlugin, pause::PausePlugin, detached_view::DetachedViewPlugin),
+            (actor::ActorPlugin, pause::PausePlugin, detached_view::DetachedViewPlugin, game_window::GameWindowPlugin),
             character::CharacterPlugin,
             nav::NavPlugin,
             player::PlayerPlugin,

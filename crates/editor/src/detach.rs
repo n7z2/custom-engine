@@ -24,6 +24,7 @@ use bevy_egui::egui;
 use nos_engine::{
     actor::StopSet,
     detached_view::{detach_view, is_view_detached, return_to_player, view_detached, ViewDetached},
+    game_window::{focus_game_window, focus_main_window, OpenGameWindow},
     pause::is_held,
     player::set_mouse_captured,
     prelude::*,
@@ -82,6 +83,7 @@ pub fn play(world: &mut World, simulate: bool) {
         return;
     }
     start_here::forget_place(world);
+    world.remove_resource::<OpenGameWindow>();
     if simulate {
         world.insert_resource(StartDetached);
     } else {
@@ -114,9 +116,14 @@ pub fn detach_or_return(world: &mut World) {
             play_pause::free_mouse(world); // the editor's still, until Resume
         }
         camera::leave_the_panels(world);
+        // Where the game plays in a window of its own, the keyboard goes with the view.
+        focus_game_window(world);
         return;
     }
     detach(world, false);
+    if is_view_detached(world) {
+        focus_main_window(world);
+    }
 }
 
 /// The view to the editor: from the player's eyes, or with `simulate`, as play

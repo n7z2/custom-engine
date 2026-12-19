@@ -52,8 +52,10 @@ pub const VERSION_FLAG: &str = "--engine-version";
 /// `--start-at x,y,z,turn`, in metres and degrees, at their feet.
 pub const START_AT_FLAG: &str = "--start-at";
 
-/// This engine, as [`VERSION_FLAG`] prints it: programs that say the same read the
-/// same levels and load the same C++.
+/// This engine, as [`VERSION_FLAG`] prints it: its version and that of its C++
+/// functions, so programs that say the same load the same C++. Not proof that they're
+/// built from the same source: two builds of one version can still differ in what
+/// they read of a level.
 pub fn engine_version() -> String {
     format!("nos_engine {}, C++ API {NOS_API_VERSION}", env!("CARGO_PKG_VERSION"))
 }
@@ -326,13 +328,14 @@ fn new_folder(runs: &Path) -> io::Result<PathBuf> {
 }
 
 /// Removes what runs whose tool isn't there any more left behind: the levels'
-/// copies, and the logs after a day. Not those of games still running.
+/// copies, and the logs after a day. Not those of games still running, nor anything a
+/// link there leads to.
 pub fn clear_leftovers() {
     clear_leftovers_in(&folder_of_runs());
 }
 
 fn clear_leftovers_in(runs: &Path) {
-    for entry in std::fs::read_dir(runs).into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir(runs).into_iter().flatten().flatten().filter(|e| !is_link(e)) {
         let (folder, log) = (entry.path(), entry.path().join(LOG));
         match log.metadata() {
             // Just being made by another program, or half removed.
@@ -353,10 +356,15 @@ fn clear_leftovers_in(runs: &Path) {
 
 fn remove_all_but_log(folder: &Path) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        if entry.file_name() != LOG {
+        if entry.file_name() != LOG && !is_link(&entry) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// A link, or a junction: what it leads to isn't ours.
+fn is_link(entry: &std::fs::DirEntry) -> bool {
+    entry.file_type().map_or(true, |kind| kind.is_symlink())
 }
 
 // ---------------------------------------------------------------------------
@@ -540,6 +548,29 @@ mod tests {
         assert!(!running.join("Hall.level.ron").exists());
         assert!(new_folder(&runs).unwrap() != new_folder(&runs).unwrap(), "each run has its own");
         std::fs::remove_dir_all(&runs).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn leftovers_behind_a_link_stay() {
+        let (runs, theirs) = (folder("links"), folder("links lead here"));
+        std::fs::write(theirs.join("Mine.level.ron"), "mine").unwrap();
+        let log = File::create(theirs.join(LOG)).unwrap();
+        log.set_modified(std::time::SystemTime::now() - LOGS_KEPT * 2).unwrap();
+        drop(log);
+        let run = runs.join("1-0");
+        std::fs::create_dir_all(&run).unwrap();
+        drop(File::create(run.join(LOG)).unwrap());
+        for link in [runs.join("2-0"), run.join("more")] {
+            let made = Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&theirs).stdout(Stdio::null()).status();
+            assert!(made.unwrap().success() && link.join("Mine.level.ron").exists());
+        }
+        clear_leftovers_in(&runs);
+        assert!(theirs.join("Mine.level.ron").exists() && theirs.join(LOG).exists());
+        assert!(runs.join("2-0").exists() && run.join("more").exists(), "the links too");
+        std::fs::remove_dir_all(&runs).unwrap();
+        assert!(theirs.join("Mine.level.ron").exists());
+        std::fs::remove_dir_all(&theirs).unwrap();
     }
 
     #[test]

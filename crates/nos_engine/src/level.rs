@@ -55,10 +55,14 @@ impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.add_event::<LevelCommand>()
             .init_resource::<CurrentLevel>()
-            .add_systems(PreUpdate, (handle_level_commands, put_player_at_start.run_if(resource_exists::<StartAt>)).chain())
+            .add_systems(PreUpdate, (handle_level_commands.in_set(LevelCommandSet), put_player_at_start.run_if(resource_exists::<StartAt>)).chain())
             .add_systems(Update, show_or_hide);
     }
 }
+
+/// Where the [`LevelCommand`]s asked for so far are done, in `PreUpdate`.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LevelCommandSet;
 
 // ---------------------------------------------------------------------------
 // File format

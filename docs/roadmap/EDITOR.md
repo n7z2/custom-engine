@@ -1211,9 +1211,9 @@ prefab is the objects with all their settings and classes.
 
 ## 9. Play In Editor
 What there is: Play and Stop; the level goes back as it was on Stop.
-- [ ] Play options dropdown as Unreal's: Selected Viewport and Standalone Game (done,
-      item 34 part 6b: In Viewport, In Its Own Program), New Editor Window (item 34
-      part 7). Simulate is a button in the top bar's middle, beside Play, not a line
+- [x] Play options dropdown as Unreal's: Selected Viewport and Standalone Game (item 34
+      part 6b: In Viewport, In Its Own Program), New Editor Window (item 34 part 7a:
+      In a New Window). Simulate is a button in the top bar's middle, beside Play, not a line
       here (done, item 34 part 4)
 - [x] Pause and step one frame (item 34 part 2)
 - [x] Eject (F8) to fly around freely while playing and
@@ -1409,21 +1409,82 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
   - Settings the game saves go to `.editor/PlayedSettings.ron`, not over the player's own
     of a finished game or `run game` (Unreal: the project's `Saved/`). The game's screen
     is the project's, or what was chosen in such a play before
+  - So once the game saved any there, those win over Project Settings in this way of
+    playing, until that file is deleted; the viewport and In a New Window use none
   - The game ends with an error or crashes: a toast, and its log, kept for a day
   - The editor stays in editing, at its usual speed for a window behind another; several
-    games can run, each with its sound; closing the editor leaves them open. No Stop for
-    them: their window is closed
+    games can run, each with its sound; closing the editor leaves them open, also one
+    started by `cargo run`, as `run.cmd` does (tried hidden: cargo and the editor ended,
+    the game went on for 11 s and saved its picture). No Stop for them: their window is
+    closed
   - The game's C++ is a copy in each program, so Build and Hot Reload work meanwhile; a
     running game keeps what it started with. It plays what's built, and not while Build
     C++ runs
   - `nos_game` missing, or made from another engine version (asked before each start, by
     its own number and the C++ API's): refused, with how to build it. An engine change
     that raises neither number isn't noticed; `run.cmd` builds both, so there they match
+    (`run engine` builds the editor alone)
   - `cargo build`, so `run.cmd` too, can't write `nos_game.exe` while a game runs (Windows
     locks it): close the game first. `run.cmd` takes 31 s longer when the engine changed
     (127 s for 96 s here), nothing when it didn't
 - [ ] **Part 7: In a New Window.** The game's picture, mouse and keys in a window
-      of its own, played by the same editor
+      of its own, played by the same editor. In two:
+  - [x] **7a: the window.** A third line of Play's options. Play, Alt+P and Start Here
+        then play in a second window of the editor's program: the picture, the game's
+        widgets, the mouse and the keys are there; Pause, Step, Detach, Stop, Keep
+        Changes, Properties and the Scene list stay in the editor's
+        (`nos_engine::game_window`, `crates/editor/src/new_window.rs`)
+  - [ ] **7b: its size and place remembered.** Per person, as it was left, for the
+        resolution the project has then, and only while it's still on a monitor
+
+  How In a New Window works (Unreal's from memory, not checked in 5.8):
+  - It opens on the editor's monitor, in the middle, at the project's resolution, or
+    smaller in the same shape where that doesn't fit; always a window, also for a full
+    screen game; titled with the project's name. It can be resized, maximised and moved to
+    another screen: the picture follows in real pixels, at the game's render scale.
+    Minimised, the game goes on
+  - Mouse and keys are the game's while its window has the focus. Going to the editor's
+    (or another program's) frees the mouse; what was held goes up, for the game and for the
+    editor, until pressed again. Coming back, the mouse is taken at the first click in the
+    picture, so the window can be dragged by its title; that click is the game's too, as in
+    the viewport. A menu of the game has the mouse at once. As play starts, and with Back
+    to Player, the mouse is taken as the window gets the focus, from the window's middle:
+    Windows holds it where it is, which would be over the button just pressed
+  - In either window: Esc stops (not while a text box of the game, or a field of the
+    editor, has that window's keys), F8 detaches and goes back, the Pause key, F12 (the
+    game's screen). Shift+F1 frees the mouse, in the game's window. K keeps changes while
+    the editor's window has the focus, or paused or detached as ever; else it's the game's
+  - A field being typed in is done with when the game's window is clicked
+  - The viewport shows the same picture, fitted in, with a sign: nothing is drawn twice.
+    It's only to look at. Where it differs: Unreal's goes on showing the level being
+    edited, another world than the game's; here there's one
+  - Detached, the viewport is the editor's again, with its tools and its size, and has the
+    focus; the game's window shows that view, with bars. Back to Player gives the game's
+    window the focus and the mouse, restored if it was minimised
+  - While detached the editor's shortcuts work from the game's window too (G and
+    the tools' keys, say), as the view is the editor's
+  - The window's X is Stop; Stop closes it, however it was playing; the editor's X closes
+    both, asking about what's unsaved
+  - The game's own resolution, window mode and vsync settings don't change it, as in the
+    viewport; its render scale does
+
+  What took for granted that there's one window, and what became of it:
+  - Now the window the game is played in: the mouse taken, freed and hidden, where widgets
+    are pointed at (`player.rs`, `widget/input.rs`), Pause's and Shift+F1's free mouse
+    (`play_pause.rs`, `camera.rs`)
+  - Asks which window has the focus: every key and button the game reads (the input
+    actions, `input.is_down`, text boxes), the editor's keys while playing, Tab in the
+    panels, held keys
+  - Ignores the game's window: the X that closes the editor (`ui::leave_level`), the end
+    of a drag as the focus goes (`live_move.rs`)
+  - The mouse over the viewport (egui isn't told that it went to the other window), a
+    game's hidden cursor, the picture's size (`viewport::fit_picture`)
+  - egui draws an empty interface in each window and kept a closed one's fonts for good:
+    dropped with the window
+  - Left as they are, on purpose: the fly camera, the title, the interface size and the
+    hidden runs' pictures and clicks are the editor's window's; new files, C++ and key
+    boxes also look again when the game's window gets the focus, which does no harm;
+    autosave doesn't go by windows
 - [ ] **Part 8: a menu's sounds in a pause** (split off part 2). A sound group's
       **Plays while paused** (Project Settings > Sound; Unreal: a Sound Class's
       Is UI Sound): its sounds start and go on while the game is paused by its
@@ -1662,6 +1723,8 @@ a game needs them:
 - [ ] In Its Own Program: a Stop for the games it started, their window's size chosen in
       Preferences, more command line arguments, more than one game at a press (left out of
       roadmap item 34 part 6b)
+- [ ] In a New Window: kept in front of the editor, full screen, its size chosen in
+      Preferences, more than one at a time (left out of roadmap item 34 part 7a)
 - [ ] Detach: a warning in Preferences > Shortcuts where a Play key is also one
       of the editor's that work while detached (left out of roadmap item 34 part 3)
 - [ ] Keep Changes of one setting by itself, from its right-click menu, and on a

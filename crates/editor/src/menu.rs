@@ -245,6 +245,7 @@ impl MenuCommand {
     /// controlled yet); the others are as ever.
     pub fn shown(self, now: &MenuContext) -> (&'static str, &'static str) {
         match self {
+            Self::Play if now.play_in == PlayIn::NewWindow => ("Play In a New Window", icons::PLAY),
             Self::Play if now.play_in == PlayIn::OwnProgram => ("Play In Its Own Program", icons::PLAY),
             Self::Pause if now.held => ("Resume", icons::PLAY),
             Self::Detach if now.simulating => ("Control Player", icons::PERSON_SIMPLE_WALK),
