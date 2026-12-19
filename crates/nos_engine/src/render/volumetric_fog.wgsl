@@ -142,7 +142,8 @@ fn light_fog(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    // From the lights that reach this part of the view.
+    // From the lights that reach this part of the view, whatever their Light groups:
+    // fog is no object, so it's in none.
     let uv = (vec2<f32>(cell) + 0.5) / size;
     let depth = way_through(uv).z * (start + end) * 0.5;
     let cluster = clustered_forward::fragment_cluster_index(uv * fog.viewport.zw + view.viewport.xy, depth, false);

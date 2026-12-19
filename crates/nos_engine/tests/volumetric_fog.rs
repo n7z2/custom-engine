@@ -119,6 +119,12 @@ fn a_lamps_cone_shows_in_fog_and_whats_in_its_way_cuts_it() {
     let through = at(&scene.draw(), OPEN);
     assert!(through > open * 0.6, "no shadows in fog: {through} of {open}");
     scene.lamp().shadows_in_fog = true;
+    // Fog isn't in any Light group: a light shows in it whatever its own.
+    scene.lamp().shadows = false;
+    scene.lamp().groups = nos_engine::render::LightGroups::new(false, false, false);
+    assert_eq!(at(&scene.draw(), OPEN), through, "in no group");
+    scene.lamp().groups = default();
+    scene.lamp().shadows = true;
     let before = scene.draw();
     scene.lamp().bulb_size = 0.4;
     let after = scene.draw();

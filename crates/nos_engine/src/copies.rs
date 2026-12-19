@@ -50,6 +50,7 @@ use crate::{
     render::{
         draw_mode,
         leaves::Leaves,
+        light_groups::{LightGroups, ObjectGroups},
         lighting::{self, CastsNoShadow},
         texture_layers::{has_colors, OwnMesh, SECOND_COLORS},
         time_of_day::EnvironmentNow,
@@ -543,31 +544,32 @@ fn light_copies(
     without: Query<&ModelCopy, Or<(Without<CopyLight>, Without<MeshTag>)>>,
     stays: Query<(), With<StaticGeometry>>,
     mut copies: Query<(Entity, &ModelCopy, &Aabb, Option<&Sways>, &mut GlobalTransform, Option<&MeshTag>, Option<&CopyLight>), With<Mesh3d>>,
+    groups: ObjectGroups,
 ) {
     let baked = occluders.is_changed();
     if !baked && !without.iter().any(|copy| stays.contains(copy.object)) {
         return;
     }
-    let mut boxes: HashMap<Entity, (Vec3, Vec3)> = HashMap::new();
+    let mut boxes: HashMap<Entity, ((Vec3, Vec3), LightGroups)> = HashMap::new();
     for (_, copy, bounds, sways, at, _, light) in &copies {
         if (baked || light.is_none()) && stays.contains(copy.object) {
             let (low, high) = world_box(Sways::at_rest(sways, bounds), &at);
-            let whole = boxes.entry(copy.copy).or_insert((low, high));
+            let (whole, _) = boxes.entry(copy.copy).or_insert_with(|| ((low, high), groups.of(copy.object)));
             *whole = (whole.0.min(low), whole.1.max(high));
         }
     }
     let start = Instant::now();
-    let boxes: Vec<(Entity, (Vec3, Vec3))> = boxes.into_iter().collect();
+    let boxes: Vec<(Entity, ((Vec3, Vec3), LightGroups))> = boxes.into_iter().collect();
     // As the bake's, so that they match the ground.
     let lamps: Vec<Lamp> =
         lights.iter().filter(|(light, _)| light.mode != LightMobility::Dynamic).map(|(light, at)| Lamp::new(light, at)).collect();
     let env = &*env;
     let lit: HashMap<Entity, u32> = boxes
         .par_chunk_map(ComputeTaskPool::get_or_init(default), 64, |_, chunk| {
-            let light = |(copy, bounds): &(Entity, (Vec3, Vec3))| {
+            let light = |(copy, (bounds, groups)): &(Entity, ((Vec3, Vec3), LightGroups))| {
                 // What's around it from above, as for the ground it stands on: light
                 // coming up from the ground would make it brighter than that.
-                (*copy, light_at(&places_in(*bounds), all_around(48).take(24), &occluders, env, &lamps, occluders.own(*copy)).pack_keeping_hue())
+                (*copy, light_at(&places_in(*bounds), all_around(48).take(24), &occluders, env, &lamps, *groups, occluders.own(*copy)).pack_keeping_hue())
             };
             chunk.iter().map(light).collect::<Vec<_>>()
         })
@@ -818,6 +820,17 @@ mod tests {
                 }
                 let tag = app.world().get::<MeshTag>(all[40]).unwrap().0;
                 assert_eq!(lit(tag, Vec3::Y).x == before, mode == DrawMode::Lit, "{mode:?} {tag}");
+            }
+            // A lamp lights them once they share a Light group with it.
+            let light = NosPointLight { intensity: 2.0, range: 8.0, mode: LightMobility::Baked, shadows: false, groups: LightGroups::new(false, true, false), ..default() };
+            let over = app.world().get::<GlobalTransform>(all[1]).unwrap().translation() + Vec3::Y * 2.0;
+            app.world_mut().spawn((light, Transform::from_translation(over)));
+            for (groups, brighter) in [(LightGroups::default(), false), (LightGroups::new(true, true, false), true)] {
+                let object = app.world().get::<ModelCopy>(all[1]).unwrap().object;
+                app.world_mut().entity_mut(object).insert(groups);
+                bake(&mut app);
+                let now = up(&app, 1);
+                assert_eq!(now > shade + 0.1, brighter, "{now} of {shade} in {groups:?}");
             }
         }
     }

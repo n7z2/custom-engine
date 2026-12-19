@@ -19,6 +19,8 @@
 //   lights is shadowed from its middle (our own light loop, as Bevy's
 //   `apply_pbr_lighting` with the same functions, for that). A light with a Bulb
 //   size has soft-edged shadows (`soft_shadows.wgsl`).
+// * A light lights only what shares a Light group with it (`light_groups.rs`),
+//   whichever the lighting method.
 // * With SCREEN_SPACE_AMBIENT_OCCLUSION (Bevy's switch, set with ours:
 //   `ambient_occlusion.rs`) the light from all around, ambient and bounced, is
 //   darkened where things close by are in its way.
@@ -43,6 +45,7 @@
 
 #import bevy_pbr::{
     mesh_functions,
+    mesh_bindings,
     forward_io::Vertex,
     view_transformations::position_world_to_clip,
     mesh_view_bindings::{view, globals},
@@ -65,7 +68,6 @@
     lighting,
     ambient as pbr_ambient,
     clustered_forward,
-    mesh_bindings,
     mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
     mesh_view_types::{POINT_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE, POINT_LIGHT_FLAGS_AFFECTS_LIGHTMAPPED_MESH_DIFFUSE_BIT, DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT},
     mesh_view_bindings::{clusterable_objects, lights},
@@ -124,7 +126,7 @@ struct NosMaterial {
     // bounced back from the room.
     surface: vec4<f32>,
     ambient: vec4<f32>,
-    // xyz: unit vector pointing TOWARDS the sun
+    // xyz: unit vector pointing TOWARDS the sun, w: the spot light's Light groups
     sun_dir: vec4<f32>,
     sun_color: vec4<f32>,
     fog_color: vec4<f32>,
@@ -134,7 +136,7 @@ struct NosMaterial {
     tiling: vec4<f32>,
     // xyz: world position, w: range
     point_pos: array<vec4<f32>, 8>,
-    // rgb: colour * intensity
+    // rgb: colour * intensity, w: its Light groups
     point_color: array<vec4<f32>, 8>,
     // xyz: from the middle of a tube light to its end, w: its Fade curve
     point_axis: array<vec4<f32>, 8>,
@@ -199,9 +201,10 @@ struct NosVertexOutput {
     @location(6) tangent: vec4<f32>,
 #endif
 #endif
-    // Bevy's flags for the mesh: whether shadows fall on it.
-    @location(7) @interpolate(flat) mesh_flags: u32,
 #endif
+    // Bevy's flags for the mesh: whether shadows fall on it; with our own, its Light
+    // groups.
+    @location(7) @interpolate(flat) mesh_flags: u32,
 #ifdef NOS_LAYERS
     // The mesh's own, before any tiling.
     @location(8) mesh_uv: vec2<f32>,
@@ -220,6 +223,16 @@ struct NosVertexOutput {
 #endif
 #endif
 };
+
+// Where the Light groups of a mesh's object are among Bevy's flags for it
+// (`light_groups.rs`): group 1 as 1, 2 as 2, 3 as 4, less what every object has,
+// group 1, so 0 for those.
+const MESH_GROUPS_SHIFT: u32 = 16u;
+const EVERY_GROUPS: u32 = 1u;
+
+fn groups_of(mesh_flags: u32) -> u32 {
+    return ((mesh_flags >> MESH_GROUPS_SHIFT) & 7u) ^ EVERY_GROUPS;
+}
 
 // Baked light for objects that move, packed by `ObjectLight::pack`.
 fn object_light(bits: u32, n: vec3<f32>) -> vec3<f32> {
@@ -274,7 +287,11 @@ fn light_at_corner(vcol: vec4<f32>, n: vec3<f32>, at: vec3<f32>, instance_index:
     let static_light = sky_or_baked_light(vcol, n, instance_index);
     // Dynamic point lights.
     var dynamic_light = vec3<f32>(0.0, 0.0, 0.0);
+    let groups = groups_of(mesh_bindings::mesh[instance_index].flags);
     for (var i = 0u; i < material.light_count; i = i + 1u) {
+        if (u32(material.point_color[i].w) & groups) == 0u {
+            continue;
+        }
         let axis = material.point_axis[i].xyz;
         let middle = material.point_pos[i].xyz;
         // The nearest point of a tube.
@@ -438,8 +455,8 @@ fn vertex(vertex: Vertex) -> NosVertexOutput {
 #endif
     out.world_position = world_position.xyz;
     out.normal = n;
-#ifdef PER_PIXEL
     out.mesh_flags = mesh_bindings::mesh[vertex.instance_index].flags;
+#ifdef PER_PIXEL
     out.tint = vec3<f32>(1.0);
 #ifdef VERTEX_COLORS
     if (material.flags & FLAG_VCOL_IS_LIGHTING) == 0u {
@@ -508,6 +525,9 @@ fn spot_light(in: NosVertexOutput) -> vec3<f32> {
     let mode = draw_mode();
     let lit = mode == DRAW_LIT || mode == DRAW_LIT_WIREFRAME || mode == DRAW_LIGHTING_ONLY;
     if !lit || (material.flags & FLAG_UNLIT) != 0u || material.spot_color.a == 0.0 {
+        return vec3<f32>(0.0);
+    }
+    if (u32(material.sun_dir.w) & groups_of(in.mesh_flags)) == 0u {
         return vec3<f32>(0.0);
     }
     let to_light = material.spot_pos.xyz - in.world_position;
@@ -581,10 +601,16 @@ fn out_of_reach(light_id: u32, position: vec3<f32>) -> bool {
 // A light's settings Bevy's lights don't have, written into two numbers Bevy
 // sends and leaves 0 (`light_settings.rs`), each less what every light has, so
 // 0 for those that aren't set: x its Fade curve less 2 (0 too if it doesn't fade
-// evenly), y its Shine less 1.
+// evenly), y its Shine less 1. Above them its Light groups (`lights_object`).
 fn light_looks(light_id: u32) -> vec2<f32> {
-    let light = &clusterable_objects.data[light_id];
-    return vec2<f32>(unpack2x16snorm((*light).texture_index).x * 14.0, unpack2x16snorm((*light).texture_index).y);
+    let packed = clusterable_objects.data[light_id].texture_index;
+    return vec2<f32>(unpack2x16snorm(packed).x * 14.0, f32(extractBits(bitcast<i32>(packed), 16u, 13u)) / 4095.0);
+}
+
+// Whether light `light_id` shares a Light group with an object in `groups`
+// (`groups_of`).
+fn lights_object(light_id: u32, groups: u32) -> bool {
+    return (((clusterable_objects.data[light_id].texture_index >> 29u) ^ EVERY_GROUPS) & groups) != 0u;
 }
 
 // What `1 - distance / range` (`left`) is raised to on top of the usual 2, for a
@@ -797,6 +823,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
 
     // Shadows fall on it unless the mesh says otherwise.
     let receives = (in.mesh_flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u;
+    let groups = groups_of(in.mesh_flags);
     let view_z = view_depth(in);
     let ranges = lights_near(in);
     var direct = vec3<f32>(0.0);
@@ -808,7 +835,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     let first_spot = ranges.first_spot_light_index_offset;
     for (var i = first_point; i < first_spot; i = i + 1u) {
         let light_id = clustered_forward::get_clusterable_object_id(i);
-        if is_tube_shadow(light_id) || out_of_reach(light_id, in.world_position) {
+        if is_tube_shadow(light_id) || !lights_object(light_id, groups) || out_of_reach(light_id, in.world_position) {
             continue;
         }
         var lit = 1.0;
@@ -830,7 +857,7 @@ fn lit_per_pixel(in: NosVertexOutput, surface: vec3<f32>) -> vec3<f32> {
     let end_spot = ranges.first_reflection_probe_index_offset;
     for (var i = first_spot; i < end_spot; i = i + 1u) {
         let light_id = clustered_forward::get_clusterable_object_id(i);
-        if is_tube_shadow(light_id) || out_of_reach(light_id, in.world_position) {
+        if is_tube_shadow(light_id) || !lights_object(light_id, groups) || out_of_reach(light_id, in.world_position) {
             continue;
         }
         var lit = 1.0;
@@ -913,13 +940,15 @@ fn lights_near(in: NosVertexOutput) -> clustered_forward::ClusterableObjectIndex
     return clustered_forward::unpack_clusterable_object_index_ranges(cluster);
 }
 
-// How many real-time lights reach this part of the screen (tube lights' shadow
-// lights, which give none, left out).
+// How many real-time lights reach this part of the screen and light this object
+// (tube lights' shadow lights, which give none, left out).
 fn lights_here(in: NosVertexOutput) -> u32 {
     let ranges = lights_near(in);
+    let groups = groups_of(in.mesh_flags);
     var count = 0u;
     for (var i = ranges.first_point_light_index_offset; i < ranges.first_reflection_probe_index_offset; i = i + 1u) {
-        if !is_tube_shadow(clustered_forward::get_clusterable_object_id(i)) {
+        let light_id = clustered_forward::get_clusterable_object_id(i);
+        if !is_tube_shadow(light_id) && lights_object(light_id, groups) {
             count = count + 1u;
         }
     }

@@ -1559,21 +1559,24 @@ public:
     /// How big what shines is, lit per pixel: metres across, 0 (a point) to 2 (NaN
     /// as 0). The bigger, the softer its shadows' edges, the more so the further
     /// from what casts them, and the wider its shiny spots; a tube is as thick.
-    /// With the project's Shadow Quality Low edges stay hard. Soft edges take the
-    /// graphics card longer. Unreal: SetSourceRadius, half of it.
+    /// With the project's Shadow Quality Low edges stay hard, and its shadows in
+    /// volumetric fog always do. Soft edges take the graphics card longer.
+    /// Unreal: SetSourceRadius, half of it.
     bool set_bulb_size(Entity of, float metres) { return api().light_set_bulb_size(ctx(), of.bits(), metres); }
     /// 0 unless set, or if it isn't a light. Unreal: SourceRadius, half of it.
     float bulb_size(Entity of) const { return api().light_bulb_size(ctx(), of.bits()); }
     /// Where its shadows are looked up, lit per pixel: metres towards the light, 0
     /// to 0.5 (NaN as its kind's usual). More against speckles on lit surfaces,
-    /// less where shadows don't touch what casts them. Unreal: SetShadowBias.
+    /// less where shadows don't touch what casts them; its shadows in volumetric
+    /// fog move with it. Unreal: SetShadowBias.
     bool set_shadow_offset(Entity of, float metres) { return api().light_set_shadow_offset(ctx(), of.bits(), metres); }
     /// Unless set, 0.04 for a point or tube light and 0.02 for a spot light; 0 if
     /// it isn't a light. Unreal: ShadowBias.
     float shadow_offset(Entity of) const { return api().light_shadow_offset(ctx(), of.bits()); }
     /// As set_shadow_offset, off the surface the way it faces, in pixels of the
-    /// shadow map, 0 to 10: against stripes where its light only grazes a surface.
-    /// Unreal: SetShadowSlopeBias.
+    /// shadow map from corner to corner (1.4 of their sides), 0 to 10: against
+    /// stripes where its light only grazes a surface. Does nothing in volumetric
+    /// fog. Unreal: SetShadowSlopeBias.
     bool set_shadow_offset_on_slopes(Entity of, float pixels) { return api().light_set_shadow_offset_on_slopes(ctx(), of.bits(), pixels); }
     /// Unless set, 1 for a point or tube light and 1.8 for a spot light; 0 if it
     /// isn't a light. Unreal: ShadowSlopeBias.
@@ -1597,6 +1600,17 @@ public:
     bool set_colour_from_warmth(Entity of, bool on) { return api().light_set_colour_from_warmth(ctx(), of.bits(), on); }
     /// False if it isn't a light, or shines its colour alone. Unreal: bUseTemperature.
     bool colour_from_warmth(Entity of) const { return api().light_colour_from_warmth(ctx(), of.bits()); }
+    /// The Light groups it's in, 1, 2 and 3, until play stops: it lights only
+    /// objects that share one with it (rendering.set_light_groups), in both
+    /// lighting methods, and in none lights nothing. Every light and object is in
+    /// group 1 alone until set. An object in other groups still stops its light,
+    /// leaving a shadow (rendering.set_cast_shadows), and volumetric fog shows it
+    /// whatever its groups. A baked light's light stays in the walls as baked.
+    /// Unreal: ULightComponent::SetLightingChannels.
+    bool set_groups(Entity of, bool one, bool two, bool three) { return api().light_set_groups(ctx(), of.bits(), one, two, three); }
+    /// Whether it's in this Light group, 1 to 3 (false for any other number); only
+    /// in 1 unless set; false if it isn't a light. Unreal: LightingChannels.
+    bool in_group(Entity of, int32_t group) const { return api().light_in_group(ctx(), of.bits(), group); }
     /// A point light's tube: metres along its X axis, 0 (a bulb) to 50, for
     /// light bars and neon tubes; a baked light's light stays in the walls as
     /// baked. False for any other light. Unreal: SetSourceLength.
@@ -1855,6 +1869,21 @@ public:
     bool set_cast_shadows(Entity of, bool on) { return api().rendering_set_cast_shadows(ctx(), of.bits(), on); }
     /// False if it's gone. Unreal: UPrimitiveComponent::CastShadow.
     bool casts_shadows(Entity of) const { return api().rendering_casts_shadows(ctx(), of.bits()); }
+    /// The Light groups an object is in, 1, 2 and 3, with all its parts, until
+    /// play stops (Properties > Light groups): only lights that share one with it
+    /// light it (light.set_groups), in both lighting methods; in none only the
+    /// level's sun and the light from all around do. Every object and light is in
+    /// group 1 alone until set. What's attached to it has its own. It still stops
+    /// the light of the others, leaving a shadow (set_cast_shadows). Lit per
+    /// vertex, a static object's light changes with the next bake. False if it's
+    /// gone. Unreal: UPrimitiveComponent::SetLightingChannels.
+    bool set_light_groups(Entity of, bool one, bool two, bool three) {
+        return api().rendering_set_light_groups(ctx(), of.bits(), one, two, three);
+    }
+    /// Whether it's in this Light group, 1 to 3 (false for any other number), or
+    /// the object it's a part of is; only in 1 unless set; false if it's gone.
+    /// Unreal: LightingChannels.
+    bool in_light_group(Entity of, int32_t group) const { return api().rendering_in_light_group(ctx(), of.bits(), group); }
 };
 
 /// `timers`: this actor's functions called later, once or again and again:

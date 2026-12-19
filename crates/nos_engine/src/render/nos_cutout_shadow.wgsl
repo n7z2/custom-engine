@@ -36,7 +36,7 @@ struct NosMaterial {
     // bounced back from the room.
     surface: vec4<f32>,
     ambient: vec4<f32>,
-    // xyz: unit vector pointing TOWARDS the sun
+    // xyz: unit vector pointing TOWARDS the sun, w: the spot light's Light groups
     sun_dir: vec4<f32>,
     sun_color: vec4<f32>,
     fog_color: vec4<f32>,
@@ -46,7 +46,7 @@ struct NosMaterial {
     tiling: vec4<f32>,
     // xyz: world position, w: range
     point_pos: array<vec4<f32>, 8>,
-    // rgb: colour * intensity
+    // rgb: colour * intensity, w: its Light groups
     point_color: array<vec4<f32>, 8>,
     // xyz: from the middle of a tube light to its end, w: its Fade curve
     point_axis: array<vec4<f32>, 8>,

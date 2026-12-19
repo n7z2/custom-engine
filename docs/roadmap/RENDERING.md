@@ -621,8 +621,8 @@ and Flickers.
       both (`shadow_depth_bias`, `shadow_normal_bias`) (part 3)
 - [x] Shadows in fog (Cast Volumetric Shadow): off saves time where nobody sees the
       light's shaft (part 3)
-- [ ] Light groups 1 to 3 (Lighting Channels): a light lights only objects in its
-      groups, set on objects too. The most work of these: its cost measured first
+- [x] Light groups 1 to 3 (Lighting Channels): a light lights only objects in its
+      groups, set on objects too. No cost seen in either method (part 4)
 - [ ] Each in game code, Rust and C++, as the other light settings are; and
       `set_tube_length` / `tube_length`, missing so far (those and Warmth's:
       part 1)
@@ -661,17 +661,24 @@ both lighting methods (pictures and the bake's fingerprint compared).
       - Later: soft edges for shadows in volumetric fog, and for the sun's
       - Later: under a big bulb a thin thing's faint shadow is dotted (16 places
         looked at); more places would cost more
-- [ ] **Part 4: Light groups 1 to 3.** Its cost measured first (both methods:
-      the dynamic lights per vertex, the bake, Bevy's lights); a light lights
-      only objects in its groups, set on lights and objects, in game code.
-      First, two small things from part 3's review:
-      - the same bake every run: `bake_vertex_lighting` takes its surfaces and
-        lamps in query order, which follows loading, so the fingerprint changes
-        (probably; from the code, not tested): sort both by something steady
-        from the level
-      - the hints and comments say what fog does with the new settings (Bulb size
-        doesn't soften its shadows, Shadow offset moves them, on slopes does
-        nothing there), and that a slope offset's pixel is about 1.4 map pixels
+- [x] **Part 4: Light groups 1 to 3** (`render/light_groups.rs`, which says what
+      they mean). A light lights only objects that share a group with it; both in
+      group 1 until set; Properties > Light and > Rendering; `light.set_groups` /
+      `in_group`, `rendering.set_light_groups` / `in_light_group`, Rust and C++.
+      - As Unreal: an object in other groups still stops a light's light; the sun
+        and the light from all around light everything; volumetric fog shows every
+        light; what's attached to an object has its own. Unlike Unreal they count
+        in the bake too (there not for Static lights), and on see-through things;
+        what comes back from a lit surface goes to all. Per pixel a point light's
+        Bounce goes to its groups only, as its own light
+      - How: an object's groups in three free bits of the flags Bevy sends with
+        each mesh, so no extra materials or draws; a light's beside its Shine, per
+        vertex beside its colour; written only where not group 1. Recheck when
+        Bevy is upgraded. Cost: SESSION_LOG, session 134
+      - From part 3's review: the same bake every run (surfaces and lamps in an
+        order from the level, not from loading); the hints on fog and on slopes;
+        a search no longer leaves the Advanced fold open
+      - Later: groups for the sun too (Unreal's directional light has channels)
 - [ ] **Part 5: the Apartment.** Warmths on its lamps; the flashlight in its own
       group if the player's hands show; pictures both ways
 

@@ -1813,13 +1813,15 @@ fn cpp_lights_are_added_set_and_read_back() {
         shadows_in_fog: true,
         warmth: nos_engine::render::WHITE_WARMTH,
         colour_from_warmth: false,
+        groups: Default::default(),
     };
     let bar = spawn_object(app.world_mut(), &LevelObjectData::new("Bar", Transform::IDENTITY, bar));
     run(&mut app, 0.1);
     let tags = app.world().get::<nos_engine::level::Tags>(probe).map(|t| t.0.clone()).unwrap_or_default();
-    assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight", "Warmth", "Tube", "Looks", "Shadows"]);
+    assert_eq!(tags, ["Added", "OneLight", "Settings", "Hidden", "NotALight", "Warmth", "Tube", "Looks", "Shadows", "Groups"]);
     assert_eq!(app.world().get::<NosPointLight>(bar).unwrap().length, 1.25, "the bar's tube, from C++");
     assert_eq!(app.world().get::<NosPointLight>(bar).unwrap().bulb_size, 0.5, "and how thick it is");
+    assert_eq!(app.world().get::<NosPointLight>(bar).unwrap().groups, nos_engine::render::LightGroups::new(false, false, true), "and what it lights");
 }
 
 #[test]
@@ -2038,6 +2040,7 @@ fn night(hours: Option<f32>, fields: &[(&str, &str)]) -> Vec<LevelObjectData> {
         shadows_in_fog: true,
         warmth: nos_engine::render::WHITE_WARMTH,
         colour_from_warmth: false,
+        groups: Default::default(),
     };
     let mut all = vec![("light_source", "\"Moonlight\""), ("window", "\"Window\"")];
     all.extend(fields);

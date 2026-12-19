@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 47
+#define NOS_API_VERSION 48
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -616,19 +616,21 @@ struct NosApi {
     float (*light_bounce)(void*, NosEntity of);
     /* How big what shines is, lit per pixel: metres across, 0 (a point) until
        set (NaN as 0), at most 2. Bigger has softer shadow edges and wider shiny
-       spots. The getter gives 0 if it isn't a light. Unreal: SetSourceRadius,
-       half of it. */
+       spots; its shadows in volumetric fog don't soften. The getter gives 0 if
+       it isn't a light. Unreal: SetSourceRadius, half of it. */
     bool (*light_set_bulb_size)(void*, NosEntity of, float metres);
     float (*light_bulb_size)(void*, NosEntity of);
     /* Where its shadows are looked up, lit per pixel: metres towards the light,
        0 to 0.5; 0.04 until set, a spot light's 0.02 (NaN as that). More against
-       speckles, less where shadows don't touch what casts them. The getter
-       gives 0 if it isn't a light. Unreal: SetShadowBias. */
+       speckles, less where shadows don't touch what casts them; moves its
+       shadows in volumetric fog too. The getter gives 0 if it isn't a light.
+       Unreal: SetShadowBias. */
     bool (*light_set_shadow_offset)(void*, NosEntity of, float metres);
     float (*light_shadow_offset)(void*, NosEntity of);
-    /* The same off the surface the way it faces, in shadow map pixels, 0 to 10;
-       1 until set, a spot light's 1.8 (NaN as that). Against stripes where its
-       light only grazes a surface. Unreal: SetShadowSlopeBias. */
+    /* The same off the surface the way it faces, in shadow map pixels from
+       corner to corner (1.4 of their sides), 0 to 10; 1 until set, a spot
+       light's 1.8 (NaN as that). Against stripes where its light only grazes a
+       surface; does nothing in volumetric fog. Unreal: SetShadowSlopeBias. */
     bool (*light_set_shadow_offset_on_slopes)(void*, NosEntity of, float pixels);
     float (*light_shadow_offset_on_slopes)(void*, NosEntity of);
     /* Whether its shadows cut its light in volumetric fog (on until set); off
@@ -645,6 +647,14 @@ struct NosApi {
        alone; both lighting methods. Unreal: SetUseTemperature. */
     bool (*light_set_colour_from_warmth)(void*, NosEntity of, bool on);
     bool (*light_colour_from_warmth)(void*, NosEntity of);
+    /* The Light groups it's in, 1, 2 and 3 (only 1 until set): it lights only
+       objects that share one with it (rendering_set_light_groups), in both
+       lighting methods. Others still stop its light, leaving a shadow. A baked
+       light's stays as baked. False if it isn't a light. Unreal:
+       ULightComponent::SetLightingChannels. */
+    bool (*light_set_groups)(void*, NosEntity of, bool one, bool two, bool three);
+    /* In group 1, 2 or 3; false for any other number. Unreal: LightingChannels. */
+    bool (*light_in_group)(void*, NosEntity of, int32_t group);
     /* A point light's tube, metres along its X axis, 0 (a bulb) to 50; false
        and 0 for any other light. Unreal: SetSourceLength. */
     bool (*light_set_tube_length)(void*, NosEntity of, float metres);
@@ -771,6 +781,14 @@ struct NosApi {
        UPrimitiveComponent::SetCastShadow / CastShadow. */
     bool (*rendering_set_cast_shadows)(void*, NosEntity of, bool on);
     bool (*rendering_casts_shadows)(void*, NosEntity of);
+    /* The Light groups the object is in with its parts, 1, 2 and 3 (only 1 until
+       set), until play stops: only lights that share one with it light it
+       (light_set_groups); the sun and the light from all around always do.
+       What's attached to it has its own. False if it's gone. Unreal:
+       UPrimitiveComponent::SetLightingChannels. */
+    bool (*rendering_set_light_groups)(void*, NosEntity of, bool one, bool two, bool three);
+    /* In group 1, 2 or 3; false for any other number. Unreal: LightingChannels. */
+    bool (*rendering_in_light_group)(void*, NosEntity of, int32_t group);
 
     /* A timer of this actor: the class's on_timer gets the handle returned here
        once, `seconds` from now (0 or less: next frame). 0 if none was set.

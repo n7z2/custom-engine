@@ -155,6 +155,7 @@ pub fn demo_level() -> Level {
             shadows_in_fog: true,
             warmth: crate::render::WHITE_WARMTH,
             colour_from_warmth: false,
+            groups: Default::default(),
         },
     );
     torch.orbit = Some(OrbitData {
@@ -186,6 +187,7 @@ pub fn demo_level() -> Level {
             shadows_in_fog: true,
             warmth: crate::render::WHITE_WARMTH,
             colour_from_warmth: false,
+            groups: Default::default(),
         },
     ));
 

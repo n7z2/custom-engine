@@ -10,7 +10,7 @@ use super::{group::LightGroup, StopSet};
 use crate::{
     demo::DemoFlicker,
     render::{
-        clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_fog_glow, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine, clamp_warmth, LightHidden,
+        clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_fog_glow, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine, clamp_warmth, LightGroups, LightHidden,
         NosPointLight, NosSpotLight, MOST_TUBE_LENGTH, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES,
     },
     EngineMode,
@@ -484,6 +484,34 @@ impl LightGroup<'_, '_> {
         .unwrap_or(false)
     }
 
+    /// The Light groups it's in, 1, 2 and 3, until play stops: it lights only
+    /// objects that share one with it (`rendering.set_light_groups`), in both
+    /// lighting methods, and in none lights nothing. Every light and object is
+    /// in group 1 alone until set. An object in other groups still stops its
+    /// light, leaving a shadow (`rendering.set_cast_shadows`), and volumetric
+    /// fog shows it whatever its groups. A baked light's light stays in the
+    /// walls as baked. False if `of` isn't a light. Unreal:
+    /// `ULightComponent::SetLightingChannels`.
+    pub fn set_groups(self, of: Entity, one: bool, two: bool, three: bool) -> bool {
+        let groups = LightGroups::new(one, two, three);
+        self.with(of, |light| match light {
+            AnyLight::Point(mut l) => l.groups = groups,
+            AnyLight::Spot(mut l) => l.groups = groups,
+        })
+        .is_some()
+    }
+
+    /// Whether it's in this Light group, 1 to 3 (false for any other number);
+    /// only in 1 unless set; false if it isn't a light. Unreal:
+    /// `ULightComponent::LightingChannels`.
+    pub fn in_group(self, of: Entity, group: i32) -> bool {
+        self.with(of, |light| match light {
+            AnyLight::Point(l) => l.groups.has(group),
+            AnyLight::Spot(l) => l.groups.has(group),
+        })
+        .unwrap_or(false)
+    }
+
     /// A point light's tube: metres along its object's X axis (0 is a bulb, at
     /// most [`MOST_TUBE_LENGTH`], NaN as 0), for light bars and neon tubes,
     /// until play stops. A baked light's light stays in the walls as baked. False
@@ -594,6 +622,11 @@ mod tests {
             assert_eq!((ctx.light().bulb_size(torch), offsets(&mut ctx)), (bulb, kept), "{set}");
         }
         assert!(ctx.light().set_shadows_in_fog(torch, false) && !ctx.light().shadows_in_fog(torch));
+        let groups = |ctx: &mut ActorContext| [1, 2, 3].map(|group| ctx.light().in_group(torch, group));
+        assert_eq!(groups(&mut ctx), [true, false, false], "as every light");
+        assert!(ctx.light().set_groups(torch, false, true, true));
+        assert_eq!(groups(&mut ctx), [false, true, true]);
+        assert!(!ctx.light().in_group(torch, 0) && !ctx.light().in_group(torch, 4) && !ctx.light().in_group(torch, -1), "no such group");
         ctx.light().set_warmth(torch, 1900.0);
         assert!(ctx.light().set_colour_from_warmth(torch, true) && ctx.light().colour_from_warmth(torch));
         let spot = ctx.components().get::<NosSpotLight>(torch).unwrap();
@@ -610,9 +643,9 @@ mod tests {
     fn placed_lights_are_set_and_put_back_on_stop() {
         let mut app = test_app(60.0);
         let (warmth, colour_from_warmth) = (2700.0, true);
-        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 1.5, shadows: false, fog_glow: 3.0, fades_evenly: true, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: crate::render::SHADOW_OFFSET, shadow_offset_on_slopes: crate::render::SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth, colour_from_warmth };
+        let point = ObjectKind::PointLight { color: [1.0; 3], intensity: 1.0, range: 5.0, mode: LightMobility::Dynamic, length: 1.5, shadows: false, fog_glow: 3.0, fades_evenly: true, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: crate::render::SHADOW_OFFSET, shadow_offset_on_slopes: crate::render::SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth, colour_from_warmth, groups: Default::default() };
         let (warmth, colour_from_warmth) = (WHITE_WARMTH, false);
-        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: crate::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: crate::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth, colour_from_warmth };
+        let spot = ObjectKind::SpotLight { color: [1.0; 3], intensity: 1.0, range: 5.0, angle: 30.0, mode: LightMobility::Dynamic, shadows: false, fog_glow: 1.0, fades_evenly: false, fade_curve: crate::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: crate::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: crate::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth, colour_from_warmth, groups: Default::default() };
         let lamp = LevelObjectData { flicker: true, ..LevelObjectData::new("Lamp", Transform::IDENTITY, point) };
         let lamp = spawn_object(app.world_mut(), &lamp);
         let spot = spawn_object(app.world_mut(), &LevelObjectData::new("Spot", Transform::IDENTITY, spot));
@@ -664,6 +697,13 @@ mod tests {
             assert!(ctx.light().set_shadow_offset(light, 0.1) && ctx.light().set_shadow_offset_on_slopes(light, 3.0));
             assert_eq!((ctx.light().bulb_size(light), offsets(&mut ctx), ctx.light().shadows_in_fog(light)), (0.3, (0.1, 3.0), false));
         }
+        for light in [lamp, spot] {
+            assert!(ctx.light().in_group(light, 1) && !ctx.light().in_group(light, 2), "as placed");
+            assert!(ctx.light().set_groups(light, false, false, false));
+            assert!([1, 2, 3].into_iter().all(|group| !ctx.light().in_group(light, group)), "in none");
+            assert!(ctx.light().set_groups(light, false, true, false) && ctx.light().in_group(light, 2));
+        }
+        assert!(!ctx.light().set_groups(nothing, true, true, true) && !ctx.light().in_group(nothing, 1), "not a light");
         assert!(!ctx.light().set_bulb_size(nothing, 1.0) && ctx.light().bulb_size(nothing) == 0.0, "not a light");
         assert!(!ctx.light().set_shadow_offset(nothing, 0.1) && ctx.light().shadow_offset(nothing) == 0.0, "not a light");
         assert!(!ctx.light().set_shadow_offset_on_slopes(nothing, 1.0) && ctx.light().shadow_offset_on_slopes(nothing) == 0.0, "not a light");
@@ -688,6 +728,7 @@ mod tests {
         assert_eq!((light.fade_curve, light.shine, light.bounce), (2.0, 1.0, 1.0), "how it fades and shines as placed");
         let shadowed = (light.bulb_size, light.shadow_offset, light.shadow_offset_on_slopes, light.shadows_in_fog);
         assert_eq!(shadowed, (0.0, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, true), "and its shadows");
+        assert_eq!(light.groups, LightGroups::default(), "and what it lights");
         let spot_light = app.world().get::<NosPointLight>(spot).unwrap();
         assert_eq!((spot_light.warmth, spot_light.colour_from_warmth), (WHITE_WARMTH, false));
         assert_eq!(app.world().get::<NosPointLight>(spot).unwrap().angle, Some(30.0));

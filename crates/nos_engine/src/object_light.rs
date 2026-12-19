@@ -17,7 +17,7 @@ use crate::{
     bake::{StaticGeometry, StaticOccluders},
     copies::ModelCopy,
     level::LevelObject,
-    render::{linear_rgb, time_of_day::EnvironmentNow, Lamp, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
+    render::{light_groups::{LightGroups, ObjectGroups}, linear_rgb, time_of_day::EnvironmentNow, Lamp, LightMobility, NosEnvironment, NosMaterial, NosPointLight},
     EngineMode,
 };
 
@@ -53,8 +53,9 @@ const RAYS: u32 = 24;
 pub(crate) struct MovingObjectLights {
     lamps: Vec<Lamp>,
     environment: Option<NosEnvironment>,
-    /// By object: where its middle was, and the light there.
-    lit: HashMap<Entity, (Vec3, ObjectLight)>,
+    /// By object: where its middle was, the Light groups it was in, and the light
+    /// there.
+    lit: HashMap<Entity, (Vec3, LightGroups, ObjectLight)>,
     /// How many times an object's light was worked out, for tests.
     worked_out: usize,
 }
@@ -133,8 +134,8 @@ pub(crate) fn all_around(count: u32) -> impl ExactSizeIterator<Item = Vec3> {
     })
 }
 
-/// Light arriving at something, on average over `places` in it, with what's
-/// around it seen along `rays`; what's its `own` among what stops light
+/// Light arriving at something in `groups`, on average over `places` in it, with
+/// what's around it seen along `rays`; what's its `own` among what stops light
 /// ([`StaticOccluders::own`]) isn't in its way.
 pub(crate) fn light_at(
     places: &[Vec3],
@@ -142,6 +143,7 @@ pub(crate) fn light_at(
     occluders: &StaticOccluders,
     env: &NosEnvironment,
     lamps: &[Lamp],
+    groups: LightGroups,
     own: Option<&Range<u32>>,
 ) -> ObjectLight {
     let share = places.len().max(1) as f32;
@@ -161,7 +163,7 @@ pub(crate) fn light_at(
         if env.sun_intensity > 0.0 && !(env.sun_shadows && blocked(at, to_sun, 1.0e4)) {
             arriving.push((linear_rgb(env.sun_color) * env.sun_intensity / share, to_sun));
         }
-        for lamp in lamps {
+        for lamp in lamps.iter().filter(|lamp| lamp.groups.shares(groups)) {
             // A few places along a tube.
             let along: &[f32] = if lamp.axis == Vec3::ZERO { &[0.0] } else { &[-0.8, -0.4, 0.0, 0.4, 0.8] };
             for part in along {
@@ -205,6 +207,7 @@ fn light_moving_objects(
     parents: Query<&ChildOf>,
     objects: Query<(), With<LevelObject>>,
     current: Query<&ObjectLight>,
+    groups: ObjectGroups,
 ) {
     // `Both` lights reach moving objects as dynamic lights already.
     let lights: Vec<Lamp> = lights
@@ -213,7 +216,16 @@ fn light_moving_objects(
         .map(|(light, transform)| Lamp::new(light, transform))
         .collect();
 
-    // All parts of one object get the same light, or they'd show seams.
+    // All parts of one object get the same light, or they'd show seams; something
+    // attached to it too, unless it's in other Light groups.
+    let lit_with = |entity: Entity| {
+        let root = parents.root_ancestor(entity);
+        if groups.all_usual() {
+            return root;
+        }
+        let (own, of_own) = groups.whose(entity);
+        if of_own == groups.of(root) { root } else { own }
+    };
     let mut middles: HashMap<Entity, (Vec3, f32)> = HashMap::new();
     // Copies in something static have a baked light each ([`crate::copies`]).
     let has_own = |copy: Option<&ModelCopy>| copy.is_some_and(|copy| stays.contains(copy.object));
@@ -221,8 +233,8 @@ fn light_moving_objects(
         if has_own(copy) {
             continue;
         }
-        let root = parents.root_ancestor(entity);
-        if objects.contains(root) {
+        let root = lit_with(entity);
+        if objects.contains(parents.root_ancestor(entity)) {
             let middle = aabb.map_or(Vec3::ZERO, |a| a.center.into());
             let sum = middles.entry(root).or_default();
             *sum = (sum.0 + transform.transform_point(middle), sum.1 + 1.0);
@@ -240,10 +252,10 @@ fn light_moving_objects(
     for (root, (sum, count)) in middles {
         let middle = sum / count;
         let target = match remembered.lit.get(&root) {
-            Some((at, light)) if *at == middle => *light,
+            Some((at, of, light)) if *at == middle && *of == groups.of(root) => *light,
             _ => {
-                let light = light_at(&[middle], all_around(RAYS), &occluders, &env, &lights, None);
-                remembered.lit.insert(root, (middle, light));
+                let light = light_at(&[middle], all_around(RAYS), &occluders, &env, &lights, groups.of(root), None);
+                remembered.lit.insert(root, (middle, groups.of(root), light));
                 remembered.worked_out += 1;
                 light
             }
@@ -264,7 +276,7 @@ fn light_moving_objects(
         if has_own(copy) {
             continue;
         }
-        let Some(&new) = tags.get(&parents.root_ancestor(entity)) else {
+        let Some(&new) = tags.get(&lit_with(entity)) else {
             continue;
         };
         match tag {
@@ -293,12 +305,15 @@ mod tests {
         let env = NosEnvironment { sun_intensity: 0.0, ambient_intensity: 0.0, ..default() };
         let red = NosPointLight { color: Color::srgb(1.0, 0.0, 0.0), intensity: 1.0, ..default() };
         let red = [Lamp::new(&red, &GlobalTransform::IDENTITY)];
-        let near = light_at(&[Vec3::X], all_around(RAYS), &occluders, &env, &red, None);
+        let near = light_at(&[Vec3::X], all_around(RAYS), &occluders, &env, &red, default(), None);
         assert!(near.color.x > 0.5 && near.color.y == 0.0, "{near:?}");
         assert!(near.direction.distance(Vec3::NEG_X) < 0.01, "{near:?}");
-        let behind = light_at(&[Vec3::X * 3.0], all_around(RAYS), &occluders, &env, &red, None);
+        let behind = light_at(&[Vec3::X * 3.0], all_around(RAYS), &occluders, &env, &red, default(), None);
         assert_eq!(behind.color, Vec3::ZERO);
         assert_ne!(behind.pack(), 0, "0 means no light was worked out");
+        let second = LightGroups::new(false, true, false);
+        let in_second = light_at(&[Vec3::X], all_around(RAYS), &occluders, &env, &red, second, None);
+        assert_eq!(in_second.color, Vec3::ZERO, "in other Light groups");
     }
 
     /// Nothing that moved, nothing worked out again; an object that moved, a
@@ -347,6 +362,28 @@ mod tests {
         assert_eq!(run(&mut app).0, 5, "baked again");
         assert_eq!(run(&mut app).0, 5);
 
+        // In other Light groups, and something attached to it that's in its own.
+        app.world_mut().entity_mut(part).insert(GlobalTransform::from_translation(Vec3::X));
+        let (_, lit) = run(&mut app);
+        app.world_mut().entity_mut(object).insert(LightGroups::new(false, true, false));
+        let (worked_out, dark) = run(&mut app);
+        assert!(worked_out == 7 && dark < lit, "{dark} of {lit}");
+        assert_eq!(run(&mut app), (7, dark), "nothing changed");
+        let other = app.world_mut().spawn((LevelObject(ObjectKind::Empty), GlobalTransform::IDENTITY, ChildOf(object))).id();
+        let of_other = (Mesh3d::default(), MeshMaterial3d::<NosMaterial>::default(), ChildOf(other));
+        let of_other = app.world_mut().spawn((of_other, GlobalTransform::from_translation(Vec3::X))).id();
+        assert_eq!(run(&mut app).1, dark);
+        let own = *app.world().get::<ObjectLight>(other).expect("its own light");
+        assert!(own.color.x > dark, "{own:?}");
+        assert_eq!(app.world().get::<MeshTag>(of_other).unwrap().0, own.pack());
+        // Back in the same, one light for all of it.
+        app.world_mut().entity_mut(object).remove::<LightGroups>();
+        run(&mut app);
+        run(&mut app);
+        let whole = app.world().get::<ObjectLight>(object).unwrap().pack();
+        assert_eq!(app.world().get::<MeshTag>(of_other).unwrap().0, whole);
+        assert_eq!(app.world().resource::<MovingObjectLights>().lit.len(), 1);
+
         app.world_mut().entity_mut(object).despawn();
         app.update();
         assert!(app.world().resource::<MovingObjectLights>().lit.is_empty(), "what's gone is forgotten");
@@ -357,8 +394,8 @@ mod tests {
         let roof = Mesh::from(Cuboid::new(8.0, 0.2, 8.0));
         let occluders = StaticOccluders::new([(&roof, Affine3A::from_translation(Vec3::Y * 3.0))].into_iter());
         let env = NosEnvironment { sun_direction: Vec3::NEG_Y, ambient_intensity: 0.0, ..default() };
-        assert_eq!(light_at(&[Vec3::Y], all_around(RAYS), &occluders, &env, &[], None).color, Vec3::ZERO);
+        assert_eq!(light_at(&[Vec3::Y], all_around(RAYS), &occluders, &env, &[], default(), None).color, Vec3::ZERO);
         let through = NosEnvironment { sun_shadows: false, ..env };
-        assert!(light_at(&[Vec3::Y], all_around(RAYS), &occluders, &through, &[], None).color.x > 0.5);
+        assert!(light_at(&[Vec3::Y], all_around(RAYS), &occluders, &through, &[], default(), None).color.x > 0.5);
     }
 }

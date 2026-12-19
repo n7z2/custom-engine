@@ -8,12 +8,13 @@ use bevy::{
     log::LogPlugin,
     prelude::*,
     render::{
+        batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport},
         camera::RenderTarget,
         pipelined_rendering::PipelinedRenderingPlugin,
         render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages, WgpuLimits},
         settings::WgpuSettings,
         view::screenshot::{Screenshot, ScreenshotCaptured},
-        RenderPlugin,
+        RenderApp, RenderPlugin,
     },
     window::ExitCondition,
     winit::WinitPlugin,
@@ -40,17 +41,24 @@ pub struct Drawing {
 
 impl Drawing {
     pub fn new(environment: NosEnvironment) -> Self {
-        Self::made(environment, None)
+        Self::made(environment, None, false)
     }
 
     /// On a graphics card that allows no more than `limits`, however much this
     /// one does.
     #[allow(dead_code)] // not every test file's
     pub fn with_limits(environment: NosEnvironment, limits: WgpuLimits) -> Self {
-        Self::made(environment, Some(limits))
+        Self::made(environment, Some(limits), false)
     }
 
-    fn made(environment: NosEnvironment, constrained_limits: Option<WgpuLimits>) -> Self {
+    /// With what each mesh needs for drawing worked out here, as Bevy does where the
+    /// graphics card can't.
+    #[allow(dead_code)] // not every test file's
+    pub fn with_meshes_sent_whole(environment: NosEnvironment) -> Self {
+        Self::made(environment, None, true)
+    }
+
+    fn made(environment: NosEnvironment, constrained_limits: Option<WgpuLimits>, meshes_sent_whole: bool) -> Self {
         let render_creation = WgpuSettings { constrained_limits, ..default() }.into();
         let mut app = App::new();
         let plugins = default_plugins("test")
@@ -68,6 +76,10 @@ impl Drawing {
             .add_plugins(NosRenderPlugin);
         while app.plugins_state() == bevy::app::PluginsState::Adding {
             std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if meshes_sent_whole {
+            // Before Bevy looks what the graphics card can do.
+            app.sub_app_mut(RenderApp).insert_resource(GpuPreprocessingSupport { max_supported_mode: GpuPreprocessingMode::None });
         }
         app.finish();
         app.cleanup();

@@ -83,6 +83,7 @@ fn groups() -> Vec<Group> {
         shadows_in_fog: true,
         warmth: nos_engine::render::WHITE_WARMTH,
         colour_from_warmth: false,
+        groups: Default::default(),
     };
     let mut spot = item(
         "Spot Light",
@@ -105,6 +106,7 @@ fn groups() -> Vec<Group> {
             shadows_in_fog: true,
             warmth: nos_engine::render::WHITE_WARMTH,
             colour_from_warmth: false,
+            groups: Default::default(),
         },
         "A cone, pointing down",
     );

@@ -30,10 +30,12 @@ pub mod sky;
 pub mod texture_layers;
 pub mod time_of_day;
 pub mod volumetric_fog;
+pub mod light_groups;
 mod light_settings;
 mod warmth;
 pub mod wind;
 
+pub use light_groups::LightGroups;
 pub use light_settings::{
     FADE_CURVE, LEAST_FADE_CURVE, MOST_BOUNCE, MOST_BULB_SIZE, MOST_FADE_CURVE, MOST_SHADOW_OFFSET, MOST_SHADOW_OFFSET_ON_SLOPES, MOST_SHINE, SHADOW_OFFSET,
     SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES,
@@ -92,7 +94,7 @@ impl Plugin for NosRenderPlugin {
         let project = app.world().get_resource::<ProjectSettings>();
         let switches = project.map_or_else(default, |p| NosRenderSettings::from_project(&p.rendering));
 
-        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, volumetric_fog::VolumetricFogPlugin, wind::WindPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin, light_settings::LightSettingsPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
+        app.add_plugins((sky::SkyPlugin, time_of_day::TimeOfDayPlugin, screen_effect::ScreenEffectPlugin, post_process_volume::PostProcessVolumePlugin, picture::PicturePlugin, ambient_occlusion::AmbientOcclusionPlugin, volumetric_fog::VolumetricFogPlugin, wind::WindPlugin, draw_mode::DrawModePlugin, lighting::LightingMethodPlugin, light_settings::LightSettingsPlugin, light_groups::LightGroupsPlugin)).add_plugins(MaterialPlugin::<NosMaterial> {
             // Lit per vertex, shadows are baked into vertex colours or drawn as
             // blobs, and there are no Bevy lights, so no shadow maps are drawn;
             // per pixel, the real-time lights whose Shadows are on draw our
@@ -328,6 +330,11 @@ pub struct NosPointLight {
     /// Shines its `color` times its Warmth's colour (both lighting methods).
     /// Unreal: Use Temperature.
     pub colour_from_warmth: bool,
+    /// The Light groups it's in: it lights only objects that share one with it
+    /// ([`light_groups`] says what that means for shadows, fog and bounced
+    /// light), in both lighting methods. Group 1 until set. Unreal: Lighting
+    /// Channels.
+    pub groups: LightGroups,
 }
 
 impl NosPointLight {
@@ -368,6 +375,8 @@ pub(crate) struct Lamp {
     pub curve: f32,
     /// [`NosPointLight::bounce`], for the bake.
     pub bounce: f32,
+    /// [`NosPointLight::groups`]: whoever works out its light asks them first.
+    pub groups: LightGroups,
 }
 
 impl Lamp {
@@ -383,6 +392,7 @@ impl Lamp {
             shadows: light.shadows,
             curve: clamp_fade_curve(light.fade_curve),
             bounce: clamp_bounce(light.bounce),
+            groups: light.groups,
         }
     }
 
@@ -423,6 +433,7 @@ impl Default for NosPointLight {
             shadows_in_fog: true,
             warmth: WHITE_WARMTH,
             colour_from_warmth: false,
+            groups: default(),
         }
     }
 }
@@ -468,6 +479,8 @@ pub struct NosSpotLight {
     pub warmth: f32,
     /// As [`NosPointLight::colour_from_warmth`] (`light.set_colour_from_warmth`).
     pub colour_from_warmth: bool,
+    /// As [`NosPointLight::groups`] (`light.set_groups`).
+    pub groups: LightGroups,
 }
 
 impl NosSpotLight {
@@ -495,6 +508,7 @@ impl Default for NosSpotLight {
             shadows_in_fog: true,
             warmth: WHITE_WARMTH,
             colour_from_warmth: false,
+            groups: default(),
         }
     }
 }
@@ -535,6 +549,8 @@ mod uniform {
         /// each light that comes back from the room ([`super::lighting::BOUNCED_LIGHT`]).
         pub surface: Vec4,
         pub ambient: Vec4,
+        /// Towards the sun; and, having nothing to do with it, the Light groups the
+        /// spot light is in, where there's room.
         pub sun_dir: Vec4,
         pub sun_color: Vec4,
         pub fog_color: Vec4,
@@ -542,6 +558,8 @@ mod uniform {
         /// Texture repeats, and how far it moves per second.
         pub tiling: Vec4,
         pub point_pos: [Vec4; MAX_DYNAMIC_LIGHTS],
+        /// Colour times intensity, and the Light groups it's in
+        /// ([`super::light_groups`]).
         pub point_color: [Vec4; MAX_DYNAMIC_LIGHTS],
         pub point_axis: [Vec4; MAX_DYNAMIC_LIGHTS],
         pub point_dir: [Vec4; MAX_DYNAMIC_LIGHTS],
@@ -875,12 +893,13 @@ fn sync_material_uniforms(
     let per_pixel = lighting::per_pixel(method);
     // Per-vertex lights: none when lit per pixel.
     let (lights, spots) = (lights.iter().filter(|_| !per_pixel), spots.iter().filter(|_| !per_pixel));
-    let (mut spot_pos, mut spot_dir, mut spot_color) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO);
+    let (mut spot_pos, mut spot_dir, mut spot_color, mut spot_groups) = (Vec4::ZERO, Vec4::ZERO, Vec4::ZERO, 0.0);
     if let Some((spot, transform, _)) = spots.into_iter().find(|(.., visible)| visible.get()) {
         spot_pos = transform.translation().extend(spot.range);
         spot_dir = transform.forward().extend(spot.angle.to_radians().cos());
         // Its Fade curve, never 0: that's no spot light.
         spot_color = (linear_rgb(spot.shining_colour()) * spot.intensity).extend(clamp_fade_curve(spot.fade_curve));
+        spot_groups = spot.groups.bits() as f32;
     }
     let mut point_pos = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
     let mut point_color = [Vec4::ZERO; MAX_DYNAMIC_LIGHTS];
@@ -896,7 +915,7 @@ fn sync_material_uniforms(
         }
         let lamp = Lamp::new(light, transform);
         point_pos[count] = lamp.position.extend(lamp.range);
-        point_color[count] = lamp.color.extend(1.0);
+        point_color[count] = lamp.color.extend(lamp.groups.bits() as f32);
         point_axis[count] = lamp.axis.extend(lamp.curve);
         point_dir[count] = lamp.forward.extend(lamp.edge);
         count += 1;
@@ -907,7 +926,7 @@ fn sync_material_uniforms(
     let sun_dir = (-env.sun_direction).try_normalize().unwrap_or(Vec3::Y);
     let frame = FrameLighting {
         ambient: (linear_rgb(env.ambient_color) * env.ambient_intensity).extend(1.0),
-        sun_dir: sun_dir.extend(0.0),
+        sun_dir: sun_dir.extend(spot_groups),
         sun_color: (linear_rgb(env.sun_color) * env.sun_intensity).extend(1.0),
         fog_color: linear_vec4(env.fog_color),
         fog_params: Vec4::new(

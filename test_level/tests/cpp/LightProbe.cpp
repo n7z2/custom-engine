@@ -65,6 +65,14 @@ public:
             light.shadow_offset_on_slopes(thing) == 0.0f && !light.set_shadows_in_fog(thing, true) && !light.shadows_in_fog(thing)) {
             tags.add(self, "Shadows");
         }
+        if (light.in_group(self, 1) && !light.in_group(self, 2) && light.set_groups(self, false, true, true) &&
+            !light.in_group(self, 1) && light.in_group(self, 2) && light.in_group(self, 3) && !light.in_group(self, 4) &&
+            bulb && light.set_groups(bulb, false, false, true) && light.in_group(bulb, 3) &&
+            !light.set_groups(thing, true, true, true) && !light.in_group(thing, 1) && rendering.in_light_group(thing, 1) &&
+            rendering.set_light_groups(thing, false, true, false) && !rendering.in_light_group(thing, 1) &&
+            rendering.in_light_group(thing, 2) && !rendering.in_light_group(thing, 0)) {
+            tags.add(self, "Groups");
+        }
     }
 };
 

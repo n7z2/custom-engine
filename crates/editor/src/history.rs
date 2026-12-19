@@ -748,6 +748,7 @@ mod tests {
             shadows_in_fog: true,
             warmth: nos_engine::render::WHITE_WARMTH,
             colour_from_warmth: false,
+            groups: Default::default(),
         };
         let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
         let e = spawn_object(&mut world, &data);
@@ -800,6 +801,7 @@ mod tests {
                 shadows_in_fog: true,
                 warmth: nos_engine::render::WHITE_WARMTH,
                 colour_from_warmth: false,
+                groups: Default::default(),
             };
             let data = LevelObjectData::new("Lamp", Transform::IDENTITY, light);
             let lamp = spawn_object(&mut world, &data);

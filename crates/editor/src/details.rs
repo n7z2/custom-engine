@@ -21,7 +21,7 @@ use nos_engine::{
         screen_effect::{EffectSetting, EffectShaders},
         time_of_day::DayNow,
         wind::{MOST_SWAY, MOST_SWAY_SPEED, MOST_WIND},
-        FADE_CURVE, LEAST_FADE_CURVE, LEAST_WARMTH, MOST_BOUNCE, MOST_BULB_SIZE, MOST_FADE_CURVE, MOST_FOG_GLOW, MOST_GLOW_BRIGHTNESS,
+        FADE_CURVE, LEAST_FADE_CURVE, LEAST_WARMTH, LightGroups, MOST_BOUNCE, MOST_BULB_SIZE, MOST_FADE_CURVE, MOST_FOG_GLOW, MOST_GLOW_BRIGHTNESS,
         MOST_SHADOW_OFFSET, MOST_SHADOW_OFFSET_ON_SLOPES, MOST_SHINE, MOST_TUBE_LENGTH, MOST_WARMTH, SHADOW_OFFSET,
         SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES, WHITE_WARMTH,
     },
@@ -1323,11 +1323,11 @@ impl Panel<'_, '_> {
         };
         let kind = &mut object.kind;
         let finds_advanced = !self.find.is_empty() && "advanced shadow offset on slopes bias".contains(&self.find);
-        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly inverse squared falloff mobility baked dynamic flicker warmth temperature kelvin fade curve exponent shine specular scale bounce indirect bulb size source radius soft shadow offset on slopes bias cast advanced", |ui, files| {
+        self.section(title, "colour color intensity brightness range cone tube length shadows fog glow volumetric fades evenly inverse squared falloff mobility baked dynamic flicker warmth temperature kelvin fade curve exponent shine specular scale bounce indirect bulb size source radius soft shadow offset on slopes bias cast groups lighting channels advanced", |ui, files| {
             let is_point = matches!(kind, ObjectKind::PointLight { .. });
             grid(ui, "light", |ui| {
-                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadows_in_fog, warmth, colour_from_warmth, .. }
-                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadows_in_fog, warmth, colour_from_warmth, .. }) = kind
+                let (ObjectKind::PointLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadows_in_fog, warmth, colour_from_warmth, groups, .. }
+                | ObjectKind::SpotLight { color, intensity, range, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadows_in_fog, warmth, colour_from_warmth, groups, .. }) = kind
                 else {
                     return;
                 };
@@ -1372,7 +1372,7 @@ impl Panel<'_, '_> {
                 let used = ShadowSettingsUsed::new(files, *shadows, *fog_glow);
                 let hint = "How big what shines is, metres across, when lit per pixel: 0 is a point, a bulb about 0.1, a lampshade \
                     0.4. Bigger has softer shadow edges, the more so the further from what casts them, and wider shiny spots. Soft \
-                    edges take the graphics card longer; with Shadow Quality Low they stay hard";
+                    edges take the graphics card longer; with Shadow Quality Low they stay hard, and in volumetric fog always";
                 field_where(ui, used.bulb_size, "Bulb size", hint, bulb_size, &0.0, |ui, v| {
                     ui.add(number(ui, v, 0.005, 0.0..=MOST_BULB_SIZE, " m"));
                 });
@@ -1404,6 +1404,11 @@ impl Panel<'_, '_> {
                         }
                     });
                 });
+                let hint = "It lights only objects that share one of these groups with it (their Light groups, under Rendering), in \
+                    both lighting methods. Every light and object is in group 1 unless set; in none it lights nothing. Objects in \
+                    other groups still stop its light, leaving a shadow, and volumetric fog shows it whatever its groups. What its \
+                    light brings back from the walls when baked goes to everything";
+                field(ui, "Light groups", hint, groups, &LightGroups::default(), light_groups);
                 // A light is a bulb, a tube or a cone.
                 match kind {
                     ObjectKind::SpotLight { angle, .. } => field(ui, "Cone", "", angle, &35.0, |ui, v| {
@@ -1427,12 +1432,12 @@ impl Panel<'_, '_> {
                 let (usual, usual_on_slopes) =
                     if is_point { (SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES) } else { (SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES) };
                 let hint = "Where its shadows start, towards the light, when lit per pixel: more if lit surfaces are speckled, less if \
-                    shadows don't touch what casts them";
+                    shadows don't touch what casts them. Moves its shadows in volumetric fog too";
                 field_where(ui, used, "Shadow offset", hint, shadow_offset, &usual, |ui, v| {
                     ui.add(number(ui, v, 0.002, 0.0..=MOST_SHADOW_OFFSET, " m").max_decimals(3));
                 });
-                let hint = "As Shadow offset, off the surface the way it faces, in pixels of the shadow map: more if surfaces its light \
-                    only grazes are striped";
+                let hint = "As Shadow offset, off the surface the way it faces, in pixels of the shadow map from corner to corner (1.4 \
+                    of their sides): more if surfaces its light only grazes are striped. Does nothing in volumetric fog";
                 field_where(ui, used, "Shadow offset on slopes", hint, shadow_offset_on_slopes, &usual_on_slopes, |ui, v| {
                     ui.add(number(ui, v, 0.02, 0.0..=MOST_SHADOW_OFFSET_ON_SLOPES, " px"));
                 });
@@ -1955,7 +1960,7 @@ impl Panel<'_, '_> {
 
     fn rendering(&mut self, object: &mut LevelObjectData) {
         let solid = has_surface(&object.kind);
-        self.section("Rendering", "blob shadow hidden in game visible blocks light cast shadow hide beyond draw distance cull far", |ui, _| {
+        self.section("Rendering", "blob shadow hidden in game visible blocks light cast shadow light groups lighting channels hide beyond draw distance cull far", |ui, _| {
             // Static is Transform's Mobility, as in Unreal.
             grid(ui, "rendering", |ui| {
                 if solid {
@@ -1986,6 +1991,13 @@ impl Panel<'_, '_> {
                                 inside it, a thin plant). Off for the Player unless set";
                     field(ui, "Blocks light", hint, &mut on, &normal, |ui, v| drop(ui.checkbox(v, "")));
                     object.casts_shadow = (on != normal).then_some(on);
+                }
+                if solid {
+                    let hint = "Only lights that share one of these groups with it light it and its copies (their Light groups), in both \
+                                lighting methods. Every object and light is in group 1 unless set; in none only the sun and the \
+                                light from all around reach it. It still stops the light of the others (Blocks light). What's \
+                                attached to it has its own groups. Baked light (Mobility: Static) follows with the next bake";
+                    field(ui, "Light groups", hint, &mut object.light_groups, &LightGroups::default(), light_groups);
                 }
                 if solid {
                     let mut beyond = object.hide_beyond.unwrap_or(0.0);
@@ -2175,7 +2187,7 @@ pub(crate) fn copy_changes_to(to: &mut LevelObjectData, before: &LevelObjectData
     copy_changes!(to, before, after, flicker hidden_in_game);
     copy_volume_changes(&mut to.volume, &before.volume, &after.volume);
     if has_surface(&to.kind) {
-        copy_changes!(to, before, after, static_geometry blob_shadow hide_beyond);
+        copy_changes!(to, before, after, static_geometry blob_shadow hide_beyond light_groups);
         // On or off, kept as set only where it isn't the other's kind's own.
         if before.casts_shadow() != after.casts_shadow() {
             let on = after.casts_shadow();
@@ -2305,15 +2317,15 @@ fn copy_kind_changes(to: &mut ObjectKind, before: &ObjectKind, after: &ObjectKin
         };
     }
     if let (
-        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, fade_curve: v, shine: h, bounce: b, bulb_size: z, shadow_offset: o, shadow_offset_on_slopes: p, shadows_in_fog: g, warmth: w, colour_from_warmth: u, .. }
-        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, fade_curve: v, shine: h, bounce: b, bulb_size: z, shadow_offset: o, shadow_offset_on_slopes: p, shadows_in_fog: g, warmth: w, colour_from_warmth: u, .. },
-        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, fade_curve: v0, shine: h0, bounce: b0, bulb_size: z0, shadow_offset: o0, shadow_offset_on_slopes: p0, shadows_in_fog: g0, warmth: w0, colour_from_warmth: u0, .. }
-        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, fade_curve: v0, shine: h0, bounce: b0, bulb_size: z0, shadow_offset: o0, shadow_offset_on_slopes: p0, shadows_in_fog: g0, warmth: w0, colour_from_warmth: u0, .. },
-        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, fade_curve: v1, shine: h1, bounce: b1, bulb_size: z1, shadow_offset: o1, shadow_offset_on_slopes: p1, shadows_in_fog: g1, warmth: w1, colour_from_warmth: u1, .. }
-        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, fade_curve: v1, shine: h1, bounce: b1, bulb_size: z1, shadow_offset: o1, shadow_offset_on_slopes: p1, shadows_in_fog: g1, warmth: w1, colour_from_warmth: u1, .. },
+        PointLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, fade_curve: v, shine: h, bounce: b, bulb_size: z, shadow_offset: o, shadow_offset_on_slopes: p, shadows_in_fog: g, warmth: w, colour_from_warmth: u, groups: k, .. }
+        | SpotLight { color: c, intensity: i, range: r, mode: m, shadows: s, fog_glow: f, fades_evenly: e, fade_curve: v, shine: h, bounce: b, bulb_size: z, shadow_offset: o, shadow_offset_on_slopes: p, shadows_in_fog: g, warmth: w, colour_from_warmth: u, groups: k, .. },
+        PointLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, fade_curve: v0, shine: h0, bounce: b0, bulb_size: z0, shadow_offset: o0, shadow_offset_on_slopes: p0, shadows_in_fog: g0, warmth: w0, colour_from_warmth: u0, groups: k0, .. }
+        | SpotLight { color: c0, intensity: i0, range: r0, mode: m0, shadows: s0, fog_glow: f0, fades_evenly: e0, fade_curve: v0, shine: h0, bounce: b0, bulb_size: z0, shadow_offset: o0, shadow_offset_on_slopes: p0, shadows_in_fog: g0, warmth: w0, colour_from_warmth: u0, groups: k0, .. },
+        PointLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, fade_curve: v1, shine: h1, bounce: b1, bulb_size: z1, shadow_offset: o1, shadow_offset_on_slopes: p1, shadows_in_fog: g1, warmth: w1, colour_from_warmth: u1, groups: k1, .. }
+        | SpotLight { color: c1, intensity: i1, range: r1, mode: m1, shadows: s1, fog_glow: f1, fades_evenly: e1, fade_curve: v1, shine: h1, bounce: b1, bulb_size: z1, shadow_offset: o1, shadow_offset_on_slopes: p1, shadows_in_fog: g1, warmth: w1, colour_from_warmth: u1, groups: k1, .. },
     ) = (&mut *to, before, after)
     {
-        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1, e e0 e1, v v0 v1, h h0 h1, b b0 b1, z z0 z1, o o0 o1, p p0 p1, g g0 g1, w w0 w1, u u0 u1);
+        copy!(c c0 c1, i i0 i1, r r0 r1, m m0 m1, s s0 s1, f f0 f1, e e0 e1, v v0 v1, h h0 h1, b b0 b1, z z0 z1, o o0 o1, p p0 p1, g g0 g1, w w0 w1, u u0 u1, k k0 k1);
     }
     match (to, before, after) {
         (PointLight { length: l, .. }, PointLight { length: l0, .. }, PointLight { length: l1, .. }) => {
@@ -2628,6 +2640,18 @@ impl ShadowSettingsUsed {
     }
 }
 
+/// The three Light groups side by side, each on or off.
+fn light_groups(ui: &mut egui::Ui, groups: &mut LightGroups) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for group in 1..=LightGroups::COUNT {
+            let mut on = groups.has(group);
+            ui.toggle_value(&mut on, group.to_string());
+            *groups = groups.with(group, on);
+        }
+    });
+}
+
 /// A section's seldom used rows, folded away under "Advanced" until opened (Unreal:
 /// a category's Advanced). `open`: shown anyway, as what's searched for is there.
 /// Where only some rows show (only changed ones, the pinned), these do without the
@@ -2637,7 +2661,9 @@ fn advanced(ui: &mut egui::Ui, open: bool, rows: impl FnOnce(&mut egui::Ui)) {
         return rows(ui);
     }
     let title = egui::RichText::new("Advanced").color(theme::TEXT_DIM);
-    let fold = egui::CollapsingHeader::new(title).id_salt("advanced").icon(theme::tree_arrow).open(open.then_some(true));
+    // Opened by a search it's another fold, so afterwards it's as the user left it.
+    let salt = if open { "advanced found" } else { "advanced" };
+    let fold = egui::CollapsingHeader::new(title).id_salt(salt).icon(theme::tree_arrow).open(open.then_some(true));
     let mut rows = Some(rows);
     fold.show_unindented(ui, |ui| rows.take().map(|rows| rows(ui)));
     if let Some(rows) = rows {
@@ -3335,7 +3361,7 @@ mod tests {
 
     fn lamp(name: &str, intensity: f32, range: f32) -> LevelObjectData {
         let (color, mode) = ([1.0; 3], LightMobility::Baked);
-        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
+        let kind = ObjectKind::PointLight { color, intensity, range, mode, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false, groups: Default::default() };
         LevelObjectData::new(name, Transform::from_xyz(1.0, 0.0, 0.0), kind)
     }
 
@@ -3356,6 +3382,65 @@ mod tests {
         assert_eq!(other, sky(Sky { time: Some(18.5), ..Sky::dusk() }), "only the time");
         copy_changes_to(&mut other, &evening, &before, false);
         assert_eq!(other, sky(Sky::dusk()), "and off again");
+    }
+
+    /// A click on 2 puts a light or an object in that Light group too; the same on
+    /// the others selected, whichever kind of light they are.
+    #[test]
+    fn light_groups_are_switched_one_by_one_on_lights_and_objects() {
+        use std::cell::RefCell;
+        let of_light = |light: &LevelObjectData| match &light.kind {
+            ObjectKind::PointLight { groups, .. } | ObjectKind::SpotLight { groups, .. } => *groups,
+            _ => unreachable!(),
+        };
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        for (before, section) in [(lamp("Lamp", 1.0, 5.0), "Point / tube light"), (cube(), "Rendering")] {
+            let object = RefCell::new(before.clone());
+            let draw = |panel: &mut Panel, _: &mut Commands| {
+                panel.light(&mut object.borrow_mut());
+                if has_surface(&before.kind) {
+                    panel.rendering(&mut object.borrow_mut());
+                }
+            };
+            let groups = || if has_surface(&before.kind) { object.borrow().light_groups } else { of_light(&object.borrow()) };
+            let click = |group: &str| {
+                panel_frame_input(&ctx, "", default(), &default(), draw);
+                let texts = panel_frame_input(&ctx, "", default(), &default(), draw).2;
+                let row = texts.iter().find(|(text, _)| text == "Light groups").unwrap().1.center().y;
+                let at = texts.iter().find(|(text, at)| text.trim() == group && (at.center().y - row).abs() < 8.0).unwrap().1.center();
+                click_in_panel(&ctx, &default(), "", at, draw);
+            };
+            assert_eq!(groups(), LightGroups::default());
+            click("2");
+            assert_eq!(groups(), LightGroups::new(true, true, false), "{section}");
+            click("1");
+            assert_eq!(groups(), LightGroups::new(false, true, false), "{section}");
+            let after = object.borrow().clone();
+            property_menu::open_menu_of(&ctx, "Light groups");
+            panel_frame_input(&ctx, "", default(), &default(), draw);
+            property_menu::choose_in_open_menu(&ctx, property_menu::Action::Reset);
+            panel_frame_input(&ctx, "", default(), &default(), draw);
+            assert_eq!(*object.borrow(), before, "{section}: reset");
+            on_section(&ctx, section, property_menu::Action::PasteAll, "Light groups=[2]", draw);
+            assert_eq!(*object.borrow(), after, "{section}: pasted");
+
+            let mut same = LevelObjectData { name: "Another".into(), ..before.clone() };
+            copy_changes_to(&mut same, &before, &after, false);
+            assert_eq!(same, LevelObjectData { name: "Another".into(), ..after.clone() });
+        }
+        // From a point light to a spot light.
+        let set = |mut light: LevelObjectData| {
+            if let ObjectKind::PointLight { groups, .. } = &mut light.kind {
+                *groups = LightGroups::new(false, false, true);
+            }
+            light
+        };
+        let point = lamp("Lamp", 1.0, 5.0);
+        let spot = ron::from_str("SpotLight(color: (1.0, 1.0, 1.0), intensity: 2.0, range: 5.0, angle: 30.0, mode: Dynamic)").unwrap();
+        let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, spot);
+        copy_changes_to(&mut spot, &point, &set(point.clone()), false);
+        assert_eq!(of_light(&spot), LightGroups::new(false, false, true));
     }
 
     #[test]
@@ -3875,7 +3960,7 @@ mod tests {
             .init_resource::<ActorRegistry>();
         let world = app.world_mut();
         let lamp = |name: &str, color| {
-            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
+            let kind = ObjectKind::PointLight { color, intensity: 1.5, range: 6.0, mode: LightMobility::Dynamic, length: 0.0, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false, groups: Default::default() };
             LevelObjectData::new(name, Transform::default(), kind)
         };
         let red = spawn_object(world, &lamp("Red", [1.0, 0.0, 0.0]));
@@ -5108,7 +5193,7 @@ mod tests {
             lamp
         };
         let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
-        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false };
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: nos_engine::render::WHITE_WARMTH, colour_from_warmth: false, groups: Default::default() };
         let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
         copy_changes_to(&mut spot, &bright(1.0), &bright(4.0), false);
         assert!(matches!(spot.kind, ObjectKind::SpotLight { fog_glow: 4.0, intensity: 3.0, .. }), "{:?}", spot.kind);
@@ -5138,7 +5223,7 @@ mod tests {
         };
         assert_eq!(warm(false, WHITE_WARMTH), lamp("Lamp", 1.0, 5.0), "white and off, as a new light");
         let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
-        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: WHITE_WARMTH, colour_from_warmth: false };
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: nos_engine::render::FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: WHITE_WARMTH, colour_from_warmth: false, groups: Default::default() };
         let mut spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
         copy_changes_to(&mut spot, &warm(false, WHITE_WARMTH), &warm(true, 2700.0), false);
         assert!(matches!(spot.kind, ObjectKind::SpotLight { warmth: 2700.0, colour_from_warmth: true, intensity: 3.0, .. }), "{:?}", spot.kind);
@@ -5177,7 +5262,7 @@ mod tests {
         };
         let point = lamp("Lamp", 1.0, 5.0);
         let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
-        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: WHITE_WARMTH, colour_from_warmth: false };
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: nos_engine::render::SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: nos_engine::render::SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: WHITE_WARMTH, colour_from_warmth: false, groups: Default::default() };
         let spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
         let mut after = point.clone();
         set(&mut after, (false, true), [8.0, 0.5, 3.0]);
@@ -5234,7 +5319,7 @@ mod tests {
         };
         let point = lamp("Lamp", 1.0, 5.0);
         let (color, mode) = ([1.0; 3], LightMobility::Dynamic);
-        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: WHITE_WARMTH, colour_from_warmth: false };
+        let kind = ObjectKind::SpotLight { color, intensity: 3.0, range: 9.0, angle: 20.0, mode, shadows: true, fog_glow: 1.0, fades_evenly: false, fade_curve: FADE_CURVE, shine: 1.0, bounce: 1.0, bulb_size: 0.0, shadow_offset: SPOT_SHADOW_OFFSET, shadow_offset_on_slopes: SPOT_SHADOW_OFFSET_ON_SLOPES, shadows_in_fog: true, warmth: WHITE_WARMTH, colour_from_warmth: false, groups: Default::default() };
         let spot = LevelObjectData::new("Spot", Transform::IDENTITY, kind);
         let mut after = point.clone();
         set(&mut after, (0.2, 0.1, 3.0, false));
@@ -5282,6 +5367,15 @@ mod tests {
             output.unwrap().shapes.iter().any(is_it)
         };
         assert!(found("shadow offset") && found("slopes") && !found("warmth"));
+        // A search leaves it as it was.
+        let searching = |panel: &mut Panel, _: &mut Commands| {
+            panel.find = "slopes".to_owned();
+            panel.light(&mut object.borrow_mut());
+        };
+        let there = (0..2).map(|_| panel_frame_input(&ctx, "", default(), &default(), searching).2).next_back().unwrap();
+        assert!(there.iter().any(|(text, at)| text == "Shadow offset on slopes" && at.top() > 0.0));
+        texts();
+        assert!(shown("Advanced") && !shown("Shadow offset on slopes"), "folded again");
         let at = texts().iter().find(|(text, _)| text == "Advanced").unwrap().1.center();
         click_in_panel(&ctx, &default(), "", at, draw);
         std::thread::sleep(std::time::Duration::from_millis(1));

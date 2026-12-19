@@ -35,7 +35,7 @@ use crate::{
     physics::{CollisionReady, PhysicsProp},
     player::PlayerController,
     project::ProjectSettings,
-    render::{lighting::{CastsNoShadow, LightingMethod}, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_fog_glow, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine, clamp_warmth, FADE_CURVE, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES, WHITE_WARMTH},
+    render::{lighting::{CastsNoShadow, LightingMethod}, LightGroups, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_fog_glow, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine, clamp_warmth, FADE_CURVE, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES, WHITE_WARMTH},
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
     video::{VideoScreen, VideoSource},
@@ -548,6 +548,10 @@ pub enum ObjectKind {
         /// not written when off.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         colour_from_warmth: bool,
+        /// The Light groups it's in, as `[1, 3]` ([`NosPointLight::groups`]); not
+        /// written for group 1.
+        #[serde(default, skip_serializing_if = "LightGroups::is_default")]
+        groups: LightGroups,
     },
     /// Shines along the object's forward direction (-Z).
     SpotLight {
@@ -600,6 +604,10 @@ pub enum ObjectKind {
         /// not written when off.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         colour_from_warmth: bool,
+        /// The Light groups it's in, as `[1, 3]` ([`NosPointLight::groups`]); not
+        /// written for group 1.
+        #[serde(default, skip_serializing_if = "LightGroups::is_default")]
+        groups: LightGroups,
     },
     /// A TV; `video` is a path relative to `assets/` or `None` for the test pattern.
     /// With `camera`, it shows what the Camera object of that name sees instead.
@@ -799,6 +807,11 @@ pub struct LevelObjectData {
     /// Read it with [`LevelObjectData::casts_shadow`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub casts_shadow: Option<bool>,
+    /// The Light groups it's in, as `[1, 3]`: only lights that share one with it
+    /// light it and its parts ([`crate::render::light_groups`]). Not written for
+    /// group 1. A light's own, what it lights, are in its kind.
+    #[serde(default, skip_serializing_if = "LightGroups::is_default")]
+    pub light_groups: LightGroups,
     /// For a model with many copies of a mesh: those set otherwise than the
     /// default ([`CopyChoices`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -864,6 +877,7 @@ impl LevelObjectData {
             no_collision: false,
             locked: false,
             casts_shadow: None,
+            light_groups: default(),
             copies: Vec::new(),
             hide_beyond: None,
             tags: Vec::new(),
@@ -1075,6 +1089,15 @@ pub fn set_marker<T: Component>(entity: &mut EntityWorldMut, marker: T, on: bool
     }
 }
 
+/// Puts an object in these Light groups: kept on it only if they aren't the usual.
+pub(crate) fn set_light_groups(entity: &mut EntityWorldMut, groups: LightGroups) {
+    if groups.is_default() {
+        entity.remove::<LightGroups>();
+    } else if entity.get::<LightGroups>() != Some(&groups) {
+        entity.insert(groups);
+    }
+}
+
 /// Applies [`HiddenInEditor`] and [`HiddenInGame`] when the mode or one of them
 /// changes. In between, code may show and hide objects.
 #[allow(clippy::type_complexity)]
@@ -1207,6 +1230,7 @@ pub fn spawn_object(world: &mut World, data: &LevelObjectData) -> Entity {
     set_marker(&mut entity, NoCollision, data.no_collision);
     set_marker(&mut entity, Locked, data.locked);
     set_marker(&mut entity, CastsNoShadow, !data.casts_shadow());
+    set_light_groups(&mut entity, data.light_groups);
     set_distances(&mut entity, data);
     if let Some(o) = data.orbit {
         entity.insert(DemoOrbit {
@@ -1334,30 +1358,30 @@ pub fn replace_level(world: &mut World, level: &Level) {
 
 fn light_from_kind(kind: &ObjectKind) -> Option<NosPointLight> {
     match *kind {
-        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth } => {
+        ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, groups } => {
             let (color, fog_glow, warmth) = (from_srgb3(color), clamp_fog_glow(fog_glow), clamp_warmth(warmth));
             let (fade_curve, shine, bounce) = (clamp_fade_curve(fade_curve), clamp_shine(shine), clamp_bounce(bounce));
             let (bulb_size, shadow_offset) = (clamp_bulb_size(bulb_size), clamp_shadow_offset(shadow_offset, SHADOW_OFFSET));
             let shadow_offset_on_slopes = clamp_shadow_offset_on_slopes(shadow_offset_on_slopes, SHADOW_OFFSET_ON_SLOPES);
-            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth })
+            Some(NosPointLight { color, intensity, range, mode, length, angle: None, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, groups })
         }
-        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth } => {
+        ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, groups } => {
             let (color, angle, fog_glow, warmth) = (from_srgb3(color), Some(angle), clamp_fog_glow(fog_glow), clamp_warmth(warmth));
             let (fade_curve, shine, bounce) = (clamp_fade_curve(fade_curve), clamp_shine(shine), clamp_bounce(bounce));
             let (bulb_size, shadow_offset) = (clamp_bulb_size(bulb_size), clamp_shadow_offset(shadow_offset, SPOT_SHADOW_OFFSET));
             let shadow_offset_on_slopes = clamp_shadow_offset_on_slopes(shadow_offset_on_slopes, SPOT_SHADOW_OFFSET_ON_SLOPES);
-            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth })
+            Some(NosPointLight { color, intensity, range, mode, length: 0.0, angle, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, groups })
         }
         _ => None,
     }
 }
 
 fn light_to_kind(light: &NosPointLight, intensity: f32) -> ObjectKind {
-    let NosPointLight { range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, .. } = *light;
+    let NosPointLight { range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, groups, .. } = *light;
     let color = srgb3(light.color);
     match light.angle {
-        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth },
-        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth },
+        None => ObjectKind::PointLight { color, intensity, range, mode, length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, groups },
+        Some(angle) => ObjectKind::SpotLight { color, intensity, range, angle, mode, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, groups },
     }
 }
 
@@ -1414,6 +1438,7 @@ pub fn object_data(entity: EntityRef) -> Option<LevelObjectData> {
         no_collision: entity.contains::<NoCollision>(),
         locked: entity.contains::<Locked>(),
         casts_shadow,
+        light_groups: entity.get::<LightGroups>().copied().unwrap_or_default(),
         copies: entity.get::<CopyChoices>().map(|choices| choices.0.clone()).unwrap_or_default(),
         hide_beyond: entity.get::<HideBeyond>().map(|beyond| beyond.0),
         tags: entity.get::<Tags>().map(|t| t.0.clone()).unwrap_or_default(),
@@ -1522,6 +1547,7 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     set_marker(&mut entity, NoCollision, data.no_collision);
     set_marker(&mut entity, Locked, data.locked);
     set_marker(&mut entity, CastsNoShadow, !data.casts_shadow());
+    set_light_groups(&mut entity, data.light_groups);
     set_distances(&mut entity, data);
     true
 }
@@ -1790,27 +1816,49 @@ mod tests {
     }
 
     #[test]
+    fn an_objects_light_groups_are_saved_only_when_set() {
+        let cube = LevelObjectData::new("Cube", Transform::IDENTITY, ObjectKind::Empty);
+        let written = ron::to_string(&cube).unwrap();
+        assert!(!written.contains("light_groups"), "{written}");
+        assert_eq!(ron::from_str::<LevelObjectData>(&written).unwrap(), cube);
+        let other = LevelObjectData { light_groups: LightGroups::new(false, true, true), ..cube.clone() };
+        let written = ron::to_string(&other).unwrap();
+        assert!(written.contains("light_groups:[2,3]"), "{written}");
+        assert_eq!(ron::from_str::<LevelObjectData>(&written).unwrap(), other);
+
+        let mut world = World::new();
+        let entity = spawn_object(&mut world, &other);
+        assert_eq!(world.get::<LightGroups>(entity), Some(&other.light_groups));
+        assert_eq!(object_data(world.entity(entity)).unwrap(), other);
+        assert!(apply_object(&mut world, entity, &cube), "as before it was set");
+        assert_eq!(world.get::<LightGroups>(entity), None);
+        assert_eq!(object_data(world.entity(entity)).unwrap(), cube);
+    }
+
+    #[test]
     fn lights_keep_their_settings() {
         // Written before lights had a length and a shadow switch.
         let old = "PointLight(color: (1.0, 1.0, 1.0), intensity: 1.0, range: 5.0, mode: Baked)";
         let mut kind: ObjectKind = ron::from_str(old).unwrap();
         let written = ron::to_string(&kind).unwrap();
-        for unset in ["fog_glow", "fades_evenly", "fade_curve", "shine", "bounce", "bulb_size", "shadow_offset", "shadows_in_fog", "warmth", "colour_from_warmth"] {
+        for unset in ["fog_glow", "fades_evenly", "fade_curve", "shine", "bounce", "bulb_size", "shadow_offset", "shadows_in_fog", "warmth", "colour_from_warmth", "groups"] {
             assert!(!written.contains(unset), "written only when set: {written}");
         }
-        let ObjectKind::PointLight { length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, .. } = &mut kind else {
+        let ObjectKind::PointLight { length, shadows, fog_glow, fades_evenly, fade_curve, shine, bounce, bulb_size, shadow_offset, shadow_offset_on_slopes, shadows_in_fog, warmth, colour_from_warmth, groups, .. } = &mut kind else {
             panic!("{kind:?}");
         };
         assert_eq!((*length, *shadows, *fog_glow, *fades_evenly), (0.0, true, 1.0, false));
         assert_eq!((*warmth, *colour_from_warmth), (WHITE_WARMTH, false), "white, and its own colour");
         assert_eq!((*fade_curve, *shine, *bounce), (FADE_CURVE, 1.0, 1.0), "as every light");
         assert_eq!((*bulb_size, *shadow_offset, *shadow_offset_on_slopes, *shadows_in_fog), (0.0, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, true));
+        assert_eq!(*groups, LightGroups::new(true, false, false));
+        *groups = LightGroups::new(true, false, true);
         (*fade_curve, *shine, *bounce) = (8.0, 0.25, 3.0);
         (*bulb_size, *shadow_offset, *shadow_offset_on_slopes, *shadows_in_fog) = (0.1, 0.02, 2.5, false);
         (*length, *shadows, *fog_glow, *fades_evenly, *warmth, *colour_from_warmth) = (2.0, false, 0.5, true, 2700.0, true);
         let written = ron::to_string(&kind).unwrap();
         assert!(written.contains("fog_glow:0.5") && written.contains("fade_curve:8.0") && written.contains("shine:0.25") && written.contains("bounce:3.0"), "{written}");
-        for set in ["bulb_size:0.1", "shadow_offset:0.02", "shadow_offset_on_slopes:2.5", "shadows_in_fog:false"] {
+        for set in ["bulb_size:0.1", "shadow_offset:0.02", "shadow_offset_on_slopes:2.5", "shadows_in_fog:false", "groups:[1,3]"] {
             assert!(written.contains(set), "{set}: {written}");
         }
         assert!(written.contains("warmth:2700.0") && written.contains("colour_from_warmth:true"), "{written}");

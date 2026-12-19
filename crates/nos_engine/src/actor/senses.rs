@@ -2,7 +2,8 @@
 //! drew an object lately, like Unreal's `AActor::WasRecentlyRendered`, and
 //! whether nothing solid is between a pawn's eyes and another object, like
 //! Unreal's `AController::LineOfSightTo` (rule 14), and whether an object
-//! casts shadows, like Unreal's `UPrimitiveComponent::SetCastShadow`. None
+//! casts shadows and which lights light it, like Unreal's
+//! `UPrimitiveComponent::SetCastShadow` and `SetLightingChannels`. None
 //! knows about any mechanic: a monster that only moves unseen is game code
 //! built from the first two.
 //! Guide: `docs/manual/ActorContext.md`, "sight" and "rendering".
@@ -17,7 +18,7 @@ use super::{
     group::{RenderingGroup, SightGroup},
     looking, ActorContext, StopSet,
 };
-use crate::{character::Character, level::LevelObject, render::lighting::CastsNoShadow, EngineMode};
+use crate::{character::Character, level::LevelObject, render::{lighting::CastsNoShadow, LightGroups}, EngineMode};
 
 pub(super) fn build(app: &mut App) {
     // Only while playing: the editor's view is the same camera, and what it
@@ -144,6 +145,48 @@ impl RenderingGroup<'_, '_> {
             }
         }
     }
+
+    /// The Light groups an object is in, 1, 2 and 3, with all its parts, until
+    /// play stops (a placed object: its Light groups in Properties): only lights
+    /// that share one with it light it (`light.set_groups`), in both lighting
+    /// methods; in none only the level's sun and the light from all around do.
+    /// Every object and light is in group 1 alone until set. What's attached
+    /// to it has its own. It still stops the light of the others, leaving a
+    /// shadow (`set_cast_shadows`). Lit per vertex, a static object's light
+    /// changes with the next bake. False if `of` is gone. Unreal:
+    /// `UPrimitiveComponent::SetLightingChannels`.
+    pub fn set_light_groups(self, of: Entity, one: bool, two: bool, three: bool) -> bool {
+        let Ok(mut entity) = self.ctx.ecs.get_entity_mut(of) else { return false };
+        let groups = LightGroups::new(one, two, three);
+        // A part's are its object's unless it has its own, so group 1 has to be
+        // said there.
+        if groups.is_default() && entity.contains::<LevelObject>() {
+            entity.remove::<LightGroups>();
+        } else {
+            entity.insert(groups);
+        }
+        true
+    }
+
+    /// Whether it's in this Light group, 1 to 3 (false for any other number), or
+    /// the object it's a part of is; only in 1 unless set; false if it's gone.
+    /// Unreal: `UPrimitiveComponent::LightingChannels`.
+    pub fn in_light_group(self, of: Entity, group: i32) -> bool {
+        let world = &*self.ctx.ecs;
+        if world.get_entity(of).is_err() {
+            return false;
+        }
+        let mut at = of;
+        loop {
+            if let Some(groups) = world.get::<LightGroups>(at) {
+                return groups.has(group);
+            }
+            match world.get::<ChildOf>(at) {
+                Some(up) if !world.entity(at).contains::<LevelObject>() => at = up.parent(),
+                _ => return LightGroups::default().has(group),
+            }
+        }
+    }
 }
 
 impl SightGroup<'_, '_> {
@@ -246,6 +289,36 @@ mod tests {
         let saved = object_data(app.world().entity(ahead)).map(|d| LevelObjectData { casts_shadow: None, ..d }).unwrap();
         assert!(apply_object(app.world_mut(), ahead, &saved));
         assert!(ctx(&mut app, ahead).rendering().casts_shadows(ahead));
+    }
+
+    #[test]
+    fn objects_are_in_light_group_1_until_told() {
+        let (mut app, _, ahead, behind) = scene();
+        let body = app.world().get::<Children>(ahead).unwrap()[0];
+        let groups = |app: &mut App, of: Entity| [0, 1, 2, 3, 4].map(|group| ctx(app, behind).rendering().in_light_group(of, group));
+        assert_eq!(groups(&mut app, ahead), [false, true, false, false, false]);
+        assert!(ctx(&mut app, behind).rendering().set_light_groups(ahead, false, true, true));
+        for part in [ahead, body] {
+            assert_eq!(groups(&mut app, part), [false, false, true, true, false], "with its meshes");
+        }
+        assert_eq!(groups(&mut app, behind), [false, true, false, false, false], "others as they were");
+        // Something attached to it has its own; a part only once it's set.
+        app.world_mut().entity_mut(behind).insert(ChildOf(ahead));
+        assert_eq!(groups(&mut app, behind), [false, true, false, false, false], "attached");
+        assert!(ctx(&mut app, ahead).rendering().set_light_groups(body, true, false, false));
+        assert_eq!(groups(&mut app, body), [false, true, false, false, false], "its own");
+        assert!(ctx(&mut app, ahead).rendering().set_light_groups(ahead, false, false, false));
+        assert_eq!(groups(&mut app, ahead), [false; 5], "in none");
+        assert!(!ctx(&mut app, ahead).rendering().set_light_groups(Entity::PLACEHOLDER, true, true, true), "gone");
+        assert_eq!(groups(&mut app, Entity::PLACEHOLDER), [false; 5]);
+
+        // Put back as the level has it when play stops.
+        let saved = object_data(app.world().entity(ahead)).unwrap();
+        assert_eq!(saved.light_groups, LightGroups::new(false, false, false));
+        let saved = LevelObjectData { light_groups: default(), ..saved };
+        assert!(apply_object(app.world_mut(), ahead, &saved));
+        assert_eq!(groups(&mut app, ahead), [false, true, false, false, false]);
+        assert!(app.world().get::<LightGroups>(ahead).is_none(), "nothing kept for the usual");
     }
 
     #[test]

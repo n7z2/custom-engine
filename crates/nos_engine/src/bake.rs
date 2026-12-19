@@ -2,7 +2,7 @@
 //!
 //! For every vertex of every [`StaticGeometry`] mesh it computes
 //! ambient (with ray-traced AO) + sun (with shadow ray) + every
-//! `Baked`/`Both` point light (with shadow ray), and writes the result into
+//! `Baked`/`Both` light of its Light groups (with shadow ray), and writes the result into
 //! the mesh's `COLOR_0` attribute. [`crate::render::NosMaterial`] then uses
 //! the vertex colour as lighting. This is exactly how a lot of PS2 games
 //! stored their lighting.
@@ -53,6 +53,7 @@ use bevy::{
 use crate::copies::{casts_baked_shadow, ModelCopy};
 use crate::render::{
     lighting::{self, casts_shadow, ActiveLightingMethod, CastsNoShadow},
+    light_groups::{LightGroups, ObjectGroups},
     linear_rgb,
     texture_layers::{self, OwnMesh},
     time_of_day::EnvironmentNow,
@@ -611,6 +612,8 @@ struct SurfaceInput {
     affine: Affine3A,
     /// Whether it stops light ([`CastsNoShadow`]).
     blocks: bool,
+    /// Which lamps light it. It's in the way of all of them.
+    groups: LightGroups,
     /// Of each vertex, or one for all ([`average_colors`]).
     colors: Vec<Vec3>,
 }
@@ -636,7 +639,7 @@ impl BakeInput {
     fn put_in_order(&mut self) {
         self.surfaces.sort_by_cached_key(|s| {
             let colors: Vec<_> = s.colors.iter().map(|c| c.to_array().map(f32::to_bits)).collect();
-            (bits_of(&s.affine), shape_of(&s.mesh), s.blocks, colors)
+            (bits_of(&s.affine), shape_of(&s.mesh), s.blocks, s.groups, colors)
         });
         // The meshes of one copy stay together, so first by where a copy's first is.
         let mut first: HashMap<Entity, [u32; 12]> = default();
@@ -652,7 +655,7 @@ impl BakeInput {
         });
         self.lamps.sort_by_cached_key(|lamp| {
             let vectors = [lamp.position, lamp.axis, lamp.forward, lamp.color].map(|v| v.to_array().map(f32::to_bits));
-            (vectors, [lamp.range, lamp.edge, lamp.curve, lamp.bounce].map(f32::to_bits), lamp.shadows)
+            (vectors, [lamp.range, lamp.edge, lamp.curve, lamp.bounce].map(f32::to_bits), lamp.shadows, lamp.groups)
         });
     }
 
@@ -803,6 +806,9 @@ fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
     let direct: Vec<Vec<(Vec3, Vec3)>> = surfaces
         .iter()
         .map(|surface| {
+            // What lights it is in its Light groups; what comes back from it goes to
+            // everything, whatever its groups.
+            let lamps: Vec<&Lamp> = lamps.iter().filter(|lamp| lamp.groups.shares(surface.input.groups)).collect();
             per_vertex(&surface.vertices, |origin, normal| {
                 // Where shadow rays start: around the vertex, but not past a
                 // wall it touches.
@@ -830,7 +836,7 @@ fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
                     };
                     light += sun * facing * (1.0 - blocked as f32 / samples);
                 }
-                for lamp in lamps {
+                for lamp in &lamps {
                     if (lamp.position - origin).length() > lamp.range + lamp.axis.length() {
                         continue;
                     }
@@ -978,7 +984,7 @@ pub(crate) fn bake_vertex_lighting(
     switched_off: Query<(), With<CastsNoShadow>>,
     parents: Query<&ChildOf>,
     (copies, stays): (Query<(Entity, &ModelCopy, &Mesh3d, &GlobalTransform, &Aabb, Option<&Sways>)>, Query<(), With<StaticGeometry>>),
-    mut build: ResMut<LightingBuild>,
+    (groups, mut build): (ObjectGroups, ResMut<LightingBuild>),
 ) {
     if !requests.is_empty() {
         requests.clear();
@@ -1012,7 +1018,7 @@ pub(crate) fn bake_vertex_lighting(
                     .and_then(|m| materials.get(&m.0))
                     .map_or_else(|| vec![Vec3::ONE], |m| average_colors(m, &mesh, &images));
                 let blocks = casts_shadow(entity, &switched_off, &parents);
-                Some(SurfaceInput { entity, shown: mesh3d.0.id(), mesh, affine: transform.affine(), blocks, colors })
+                Some(SurfaceInput { entity, shown: mesh3d.0.id(), mesh, affine: transform.affine(), blocks, groups: groups.of(entity), colors })
             })
             .collect();
         let lamps = lights
@@ -1315,6 +1321,37 @@ mod tests {
         };
         let (noon, night) = (at(12.0), at(0.0));
         assert!(noon > 0.2 && night < noon * 0.3, "{noon} at noon, {night} at midnight");
+    }
+
+    /// A surface gets light only from lamps of its Light groups, gives back what it
+    /// got to any, and shades all.
+    #[test]
+    fn a_bake_asks_about_light_groups() {
+        let mut app = bake_app(NosEnvironment { sun_intensity: 0.0, ambient_intensity: 0.0, ..default() });
+        let plane = app.world_mut().resource_mut::<Assets<Mesh>>().add(Plane3d::default().mesh().size(2.0, 2.0));
+        let upside_down = GlobalTransform::from(Transform::from_xyz(0.0, 2.0, 0.0).with_rotation(Quat::from_rotation_x(std::f32::consts::PI)));
+        let floor = app.world_mut().spawn((StaticGeometry, Mesh3d(plane.clone()), GlobalTransform::IDENTITY)).id();
+        let below = app.world_mut().spawn((StaticGeometry, Mesh3d(plane.clone()), GlobalTransform::from_xyz(0.0, -0.5, 0.0))).id();
+        let ceiling = app.world_mut().spawn((StaticGeometry, Mesh3d(plane), upside_down)).id();
+        // Only down at the floor, so the ceiling has only what comes back.
+        let light = NosPointLight { color: Color::WHITE, intensity: 0.5, range: 4.0, mode: LightMobility::Baked, angle: Some(80.0), ..default() };
+        let down = GlobalTransform::from(Transform::from_xyz(0.0, 1.0, 0.0).looking_to(Vec3::NEG_Y, Vec3::Z));
+        let lamp = app.world_mut().spawn((light, down)).id();
+        let mut baked = |of_floor: LightGroups, of_lamp: LightGroups| {
+            app.world_mut().entity_mut(floor).insert(of_floor);
+            app.world_mut().get_mut::<NosPointLight>(lamp).unwrap().groups = of_lamp;
+            app.world_mut().send_event(BakeLightingRequest);
+            app.update();
+            until_baked(&mut app);
+            [floor, below, ceiling].map(|surface| light_of(&app, surface).unwrap()[0])
+        };
+        let (first, second) = (LightGroups::default(), LightGroups::new(false, true, false));
+        let usual = baked(first, first);
+        assert!(usual[0] > 0.02 && usual[1] == 0.0 && usual[2] > 0.002, "{usual:?}");
+        assert_eq!(baked(second, first), [0.0; 3], "the floor not lit, and still in the way of what's below");
+        assert_eq!(baked(second, second), usual, "back from the floor onto a ceiling in another group");
+        assert_eq!(baked(LightGroups::new(true, false, true), LightGroups::new(false, true, true)), usual);
+        assert_eq!(baked(first, LightGroups::new(false, false, false)), [0.0; 3], "a lamp in none");
     }
 
     /// A lamp shining down on the floor: the ceiling only gets what the floor

@@ -5,6 +5,55 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 134, Light groups, and the same bake every run (item 33 part 4)
+
+**Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 4)
+- **The same bake every run** (`bake.rs`): surfaces, copies and lamps are put in an
+  order from the level (places, shapes, colours), not from loading. The Apartment
+  before: 3 fingerprints in 4 runs; now `657e6a5634fa3b14` every time
+- **Light groups 1 to 3** (`render/light_groups.rs`): a light lights only objects that
+  share a group with it; both in group 1 until set. Unreal: Lighting Channels. In
+  Properties > Light and > Rendering; in the level only when set; `light.set_groups` /
+  `in_group`, `rendering.set_light_groups` / `in_light_group`, Rust and C++
+  (`NOS_API_VERSION` 48). Both methods, the bake, moving objects' light, copies
+- As Unreal: others still stop a light's light (from knowledge of Unreal, Epic's page
+  doesn't say it outright); the sun and the light from all around have no groups;
+  fog shows every light; attached objects have their own. What baked light brings
+  back from a surface goes to all. Per pixel a point light's Bounce goes with its light
+- From part 3's review: hints and comments on fog and on slopes (1.4 shadow map
+  pixels); a search no longer leaves the Advanced fold open
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`, final
+code): `cargo.exe build`: finished; `cargo.exe test --workspace --lib
+--bins --tests`: 30 test targets, 891 passed, 0 failed, 1 ignored (the measurement)
+
+**Measured** (the Apartment's living room, 2400 x 1350, vsync off, runs turn about,
+median frame; `target/s128/i33p4/times/`)
+- Per pixel, in two rounds of 4 runs each: before 32.0 and 30.2 ms, now 31.6 and 31.1
+  (all 8 runs together: 31.1 and 31.1; one build's differ by up to 4). Every light and
+  object in groups 1 and 2: 31.6. So no cost seen
+- Per vertex, 5 runs each: before 7.4 ms (6.5 to 7.8), now 7.6 (6.8 to 7.9); every
+  light and object in two groups 7.7 (3 runs). No cost seen
+- The bake: 1.8 to 2.3 s before, 1.7 to 2.8 only sorted, 1.8 to 2.3 now: no cost seen
+- Objects' groups lie in bits Bevy's mesh flags leave free, so no extra draws
+
+**Checked by eye** (`target/s128/i33p4/`)
+- At the defaults, flicker off, living room, kitchen and bedroom: per pixel the same to
+  the last pixel as the code before; per vertex the same to the last pixel as with
+  only the bake put in order, which is at most 10 of 255 from the code before (as two
+  runs of that)
+- `sheet-groups.png`: four boxes in groups 1, 2, 1 and 2, none, under a spot lamp in 1,
+  then in 2, both methods: the right ones lit, the others still cast shadows, its cone
+  in the fog either way. `sheet-sofa.png`: the sofa in group 2 alone, dark, its shadow
+  there (baked: a little light back from the room)
+- `sheet-ui.png`: both rows; `game.png`: the game with its C++ built anew
+
+**Unverified**
+- Clicking the toggles and undoing with the mouse in the editor (a test clicks them)
+- Speed on a weaker graphics card
+
+**Next**: item 33 part 5 (the Apartment: warmths, the flashlight's own group)
+
 ## 2026-12-18: Session 133, a light's shadows per pixel (item 33 part 3)
 
 **Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 3)

@@ -3,14 +3,20 @@
 
 mod drawing;
 
-use bevy::prelude::*;
+use bevy::{
+    pbr::RenderMeshInstances,
+    prelude::*,
+    render::RenderApp,
+};
 use drawing::{color_at, Drawing, SIZE};
 use nos_engine::{
     prelude::*,
+    level::{LevelObject, ObjectKind},
     project::ProjectSettings,
     render::{
         lighting::{LightingMethodOverride, ShadowQuality},
         picture::tone_map,
+        LightGroups,
     },
     settings::UserSettings,
 };
@@ -353,4 +359,117 @@ fn a_shadow_starts_where_its_offset_says() {
     let (usual, through) = (beside(0.04), beside(0.4));
     assert!(usual < 0.005 && through > 0.03, "{usual}, {through}");
     assert_eq!(beside(0.04), usual, "as it was");
+}
+
+/// Light groups: a light lights only what shares one with it, whichever kind it is
+/// and the lighting method; with the groups they all have, as without any.
+fn lights_only_its_groups(view: &mut Drawing, method: LightingMethod) {
+    view.look(|p| p.shoulder = Some(0.0));
+    view.app.insert_resource(LightingMethodOverride(Some(method)));
+    let [left, right] = [-0.8, 0.8].map(|x| view.solid(Vec3::new(1.0, 1.0, 0.1), Vec3::new(x, 0.0, -3.0), default()));
+    let both = |view: &mut Drawing| {
+        let picture = view.draw();
+        [0.3, 0.7].map(|x| color_at(&picture, x, 0.5).x)
+    };
+    for kind in ["point", "tube", "spot", "added spot"] {
+        let light = NosPointLight { color: Color::WHITE, intensity: 0.4, range: 9.0, mode: LightMobility::Dynamic, ..default() };
+        let lamp = match kind {
+            "added spot" => view.app.world_mut().spawn((NosSpotLight { color: Color::WHITE, intensity: 0.4, range: 9.0, angle: 60.0, ..default() }, Transform::default())).id(),
+            "spot" => view.app.world_mut().spawn((NosPointLight { angle: Some(60.0), ..light }, Transform::default())).id(),
+            "tube" => view.app.world_mut().spawn((NosPointLight { length: 1.0, ..light }, Transform::default())).id(),
+            _ => view.app.world_mut().spawn((light, Transform::default())).id(),
+        };
+        let in_groups = |view: &mut Drawing, groups: LightGroups| {
+            let mut lamp = view.app.world_mut().entity_mut(lamp);
+            if let Some(mut light) = lamp.get_mut::<NosPointLight>() {
+                light.groups = groups;
+            } else {
+                lamp.get_mut::<NosSpotLight>().unwrap().groups = groups;
+            }
+        };
+        let (first, second) = (LightGroups::default(), LightGroups::new(false, true, false));
+        let usual = both(view);
+        assert!(usual[0] > 0.02 && (usual[0] - usual[1]).abs() < 0.02, "{method:?}, {kind}: {usual:?}");
+        let dark = |value: f32| value < 0.001;
+
+        view.app.world_mut().entity_mut(right).insert(second);
+        let one = both(view);
+        assert!(one[0] == usual[0] && dark(one[1]), "{method:?}, {kind} in 1, the right one in 2: {one:?}, {usual:?}");
+        // Moved a little, so sent to the graphics card anew.
+        view.app.world_mut().get_mut::<Transform>(right).unwrap().translation.y = 0.01;
+        assert!(dark(both(view)[1]), "{method:?}, {kind}: after it moved");
+        view.app.world_mut().get_mut::<Transform>(right).unwrap().translation.y = 0.0;
+        in_groups(view, second);
+        let other = both(view);
+        assert!(dark(other[0]) && other[1] == usual[1], "{method:?}, {kind} in 2: {other:?}, {usual:?}");
+        in_groups(view, LightGroups::new(true, true, false));
+        assert_eq!(both(view), usual, "{method:?}, {kind} in both");
+        in_groups(view, LightGroups::new(false, false, true));
+        assert!(both(view).into_iter().all(dark), "{method:?}, {kind} in 3");
+        for (groups, lit) in [(LightGroups::new(true, true, true), true), (LightGroups::new(false, false, false), false)] {
+            view.app.world_mut().entity_mut(right).insert(groups);
+            assert_eq!(!dark(both(view)[1]), lit, "{method:?}, {kind} in 3, the right one in {groups:?}");
+        }
+        in_groups(view, first);
+        view.app.world_mut().entity_mut(right).remove::<LightGroups>();
+        assert_eq!(both(view), usual, "{method:?}, {kind}: as it was");
+        view.app.world_mut().despawn(lamp);
+    }
+
+    // What's attached to an object has its own groups, a mere part of it its own.
+    let light = NosPointLight { color: Color::WHITE, intensity: 0.4, range: 9.0, mode: LightMobility::Dynamic, ..default() };
+    let lamp = view.app.world_mut().spawn((light, Transform::default())).id();
+    let world = view.app.world_mut();
+    world.entity_mut(right).insert((LevelObject(ObjectKind::Empty), LightGroups::new(false, true, false)));
+    world.entity_mut(left).insert((ChildOf(right), Transform::from_xyz(-1.6, 0.0, 0.0)));
+    assert!(both(view).into_iter().all(|value| value < 0.001), "{method:?}: a part goes with it");
+    view.app.world_mut().entity_mut(left).insert(LevelObject(ObjectKind::Empty));
+    let attached = both(view);
+    assert!(attached[0] > 0.02 && attached[1] < 0.001, "{method:?}: attached to it: {attached:?}");
+    view.app.world_mut().despawn(lamp);
+    view.app.world_mut().despawn(right);
+}
+
+#[test]
+fn a_light_lights_only_its_groups_in_both_lighting_methods() {
+    let mut view = Drawing::new(dark());
+    for method in [LightingMethod::PerVertex, LightingMethod::PerPixel] {
+        lights_only_its_groups(&mut view, method);
+    }
+}
+
+/// The same as on a graphics card that can't work out itself what to draw: Bevy
+/// keeps meshes another way there.
+#[test]
+fn a_light_lights_only_its_groups_on_an_older_graphics_card() {
+    let mut view = Drawing::with_meshes_sent_whole(dark());
+    for method in [LightingMethod::PerVertex, LightingMethod::PerPixel] {
+        lights_only_its_groups(&mut view, method);
+    }
+    let meshes = view.app.sub_app(RenderApp).world().resource::<RenderMeshInstances>();
+    assert!(matches!(meshes, RenderMeshInstances::CpuBuilding(_)), "or this is the same as the other test");
+}
+
+/// Something in other groups than a light still stops its light, as in Unreal.
+#[test]
+fn shadows_do_not_ask_about_light_groups() {
+    let mut view = Drawing::new(dark());
+    view.look(|p| p.shoulder = Some(0.0));
+    view.solid(Vec3::new(40.0, 40.0, 0.1), Vec3::new(0.0, 0.0, -4.05), default());
+    let board = view.solid(Vec3::new(1.0, 8.0, 0.02), Vec3::new(0.0, 0.0, -3.9), default());
+    view.app.world_mut().entity_mut(board).insert(LightGroups::new(false, true, false));
+    let light = NosPointLight { color: Color::WHITE, intensity: 0.3, range: 12.0, bounce: 0.0, fades_evenly: true, ..default() };
+    view.app.world_mut().spawn((light, Transform::from_xyz(-3.0, 0.0, -2.0)));
+    // The board, and the wall 5 cm past its edge.
+    let mut both = || {
+        let picture = view.draw();
+        [0.5, 0.5 + 0.56 / 4.0 / 2.0 / (30f32.to_radians().tan() * 4.0 / 3.0)].map(|x| color_at(&picture, x, 0.5).x)
+    };
+    let with = both();
+    assert!(with[0] < 0.001, "in another group: {with:?}");
+    assert!(with[1] < 0.005, "in its shadow: {with:?}");
+    view.app.world_mut().despawn(board);
+    let picture = view.draw();
+    let without = color_at(&picture, 0.5 + 0.56 / 4.0 / 2.0 / (30f32.to_radians().tan() * 4.0 / 3.0), 0.5).x;
+    assert!(without > 0.03, "{without}");
 }

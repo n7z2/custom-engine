@@ -50,7 +50,7 @@ use crate::{
 /// Raised when anything the engine and a game's library share changes
 /// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
 /// `engine.h` has the same number, and a library built with another is refused.
-pub const NOS_API_VERSION: u32 = 47;
+pub const NOS_API_VERSION: u32 = 48;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -862,6 +862,8 @@ pub struct NosApi {
     pub light_warmth: extern "C" fn(Ctx, u64) -> f32,
     pub light_set_colour_from_warmth: extern "C" fn(Ctx, u64, bool) -> bool,
     pub light_colour_from_warmth: extern "C" fn(Ctx, u64) -> bool,
+    pub light_set_groups: extern "C" fn(Ctx, u64, bool, bool, bool) -> bool,
+    pub light_in_group: extern "C" fn(Ctx, u64, i32) -> bool,
     pub light_set_tube_length: extern "C" fn(Ctx, u64, f32) -> bool,
     pub light_tube_length: extern "C" fn(Ctx, u64) -> f32,
     /// Hours; false if the level has no Sky.
@@ -932,6 +934,8 @@ pub struct NosApi {
     /// Of any object; false if it's gone.
     pub rendering_set_cast_shadows: extern "C" fn(Ctx, u64, bool) -> bool,
     pub rendering_casts_shadows: extern "C" fn(Ctx, u64) -> bool,
+    pub rendering_set_light_groups: extern "C" fn(Ctx, u64, bool, bool, bool) -> bool,
+    pub rendering_in_light_group: extern "C" fn(Ctx, u64, i32) -> bool,
     /// Seconds; gives the handle, which the class's `on_timer` gets then, or 0.
     pub timers_after: extern "C" fn(Ctx, f32) -> u64,
     /// Seconds between calls; 0 for 0 or less.
@@ -1630,6 +1634,12 @@ extern "C" fn api_light_set_colour_from_warmth(ctx: Ctx, of: u64, on: bool) -> b
 extern "C" fn api_light_colour_from_warmth(ctx: Ctx, of: u64) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().colour_from_warmth(e)))
 }
+extern "C" fn api_light_set_groups(ctx: Ctx, of: u64, one: bool, two: bool, three: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_groups(e, one, two, three)))
+}
+extern "C" fn api_light_in_group(ctx: Ctx, of: u64, group: i32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().in_group(e, group)))
+}
 extern "C" fn api_light_set_tube_length(ctx: Ctx, of: u64, metres: f32) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.light().set_tube_length(e, metres)))
 }
@@ -1783,6 +1793,12 @@ extern "C" fn api_rendering_set_cast_shadows(ctx: Ctx, of: u64, on: bool) -> boo
 }
 extern "C" fn api_rendering_casts_shadows(ctx: Ctx, of: u64) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().casts_shadows(of)))
+}
+extern "C" fn api_rendering_set_light_groups(ctx: Ctx, of: u64, one: bool, two: bool, three: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().set_light_groups(of, one, two, three)))
+}
+extern "C" fn api_rendering_in_light_group(ctx: Ctx, of: u64, group: i32) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().in_light_group(of, group)))
 }
 
 
@@ -2069,6 +2085,8 @@ static API: NosApi = NosApi {
     light_warmth: api_light_warmth,
     light_set_colour_from_warmth: api_light_set_colour_from_warmth,
     light_colour_from_warmth: api_light_colour_from_warmth,
+    light_set_groups: api_light_set_groups,
+    light_in_group: api_light_in_group,
     light_set_tube_length: api_light_set_tube_length,
     light_tube_length: api_light_tube_length,
     sky_set_time_of_day: api_sky_set_time_of_day,
@@ -2113,6 +2131,8 @@ static API: NosApi = NosApi {
     rendering_was_drawn_of: api_rendering_was_drawn_of,
     rendering_set_cast_shadows: api_rendering_set_cast_shadows,
     rendering_casts_shadows: api_rendering_casts_shadows,
+    rendering_set_light_groups: api_rendering_set_light_groups,
+    rendering_in_light_group: api_rendering_in_light_group,
     timers_after: api_timers_after,
     timers_every: api_timers_every,
     timers_cancel: api_timers_cancel,
@@ -3042,6 +3062,12 @@ mod tests {
         assert!(!(API.light_colour_from_warmth)(ctx, t));
         assert!((API.light_set_colour_from_warmth)(ctx, t, true) && (API.light_colour_from_warmth)(ctx, t));
         assert!(!(API.light_set_colour_from_warmth)(ctx, 0, true) && !(API.light_colour_from_warmth)(ctx, 0), "nothing");
+        let groups = |of: u64| [1, 2, 3].map(|group| (API.light_in_group)(ctx, of, group));
+        assert_eq!(groups(t), [true, false, false], "as every light");
+        assert!((API.light_set_groups)(ctx, t, false, true, true));
+        assert_eq!(groups(t), [false, true, true]);
+        assert!(!(API.light_in_group)(ctx, t, 0) && !(API.light_in_group)(ctx, t, i32::MAX), "no such group");
+        assert!(!(API.light_set_groups)(ctx, 0, true, true, true) && groups(0) == [false; 3], "nothing");
         assert!(!(API.light_set_tube_length)(ctx, t, 2.0) && (API.light_tube_length)(ctx, t) == 0.0, "a spot has no tube");
         assert!(!(API.light_set_tube_length)(ctx, 0, 2.0) && (API.light_tube_length)(ctx, 0) == 0.0, "nothing");
         assert!(!(API.light_set_cast_shadows)(ctx, 0, true) && !(API.light_casts_shadows)(ctx, 0), "nothing");
@@ -3447,6 +3473,12 @@ mod tests {
         assert!((API.rendering_set_cast_shadows)(ctx, behind.to_bits(), false));
         assert!(!(API.rendering_casts_shadows)(ctx, behind.to_bits()));
         assert!(!(API.rendering_set_cast_shadows)(ctx, 0, true) && !(API.rendering_casts_shadows)(ctx, 0), "no object");
+        let groups = |of: u64| [1, 2, 3].map(|group| (API.rendering_in_light_group)(ctx, of, group));
+        assert_eq!(groups(behind.to_bits()), [true, false, false], "as every object");
+        assert!((API.rendering_set_light_groups)(ctx, behind.to_bits(), false, false, true));
+        assert_eq!(groups(behind.to_bits()), [false, false, true]);
+        assert!(!(API.rendering_in_light_group)(ctx, behind.to_bits(), -1), "no such group");
+        assert!(!(API.rendering_set_light_groups)(ctx, 0, true, true, true) && groups(0) == [false; 3], "no object");
         assert!((API.sight_has_line_to)(ctx, behind.to_bits()));
         assert!(!(API.sight_has_line_to)(ctx, far.to_bits()), "behind the wall");
         assert!(!(API.sight_has_line_to)(ctx, 0));
