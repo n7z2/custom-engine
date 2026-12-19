@@ -18,6 +18,7 @@ use nos_engine::{actor::cpp::CppHotReload, detached_view::{view_detached, ViewDe
 use crate::{
     history::{EditorHistory, HistoryRequest},
     layout::{window_menu, EditorLayout, EditorTab},
+    own_program::{self, PlayIn},
     preferences::Preferences,
     selection,
     shortcuts::{Command, Keymap},
@@ -90,7 +91,7 @@ pub enum MenuCommand {
     HideSelected,
     ShowAll,
     DropToFloor,
-    /// The toolbar's Play (Alt+P): play in the viewport.
+    /// The toolbar's Play (Alt+P): play where its options say (`own_program`).
     Play,
     /// Play without a player: the game goes on, the editor's camera stays (Alt+S;
     /// Unreal: Simulate).
@@ -238,11 +239,13 @@ impl MenuCommand {
         }
     }
 
-    /// Its words and icon as things are now: Pause is Resume while the game is
-    /// held, and Detach is Back to Player while detached (Control Player while
-    /// simulating: they haven't been controlled yet); the others are as ever.
+    /// Its words and icon as things are now: Play says where if it isn't the
+    /// viewport, Pause is Resume while the game is held, and Detach is Back to
+    /// Player while detached (Control Player while simulating: they haven't been
+    /// controlled yet); the others are as ever.
     pub fn shown(self, now: &MenuContext) -> (&'static str, &'static str) {
         match self {
+            Self::Play if now.play_in == PlayIn::OwnProgram => ("Play In Its Own Program", icons::PLAY),
             Self::Pause if now.held => ("Resume", icons::PLAY),
             Self::Detach if now.simulating => ("Control Player", icons::PERSON_SIMPLE_WALK),
             Self::Detach if now.detached => ("Back to Player", icons::PERSON_SIMPLE_WALK),
@@ -348,6 +351,8 @@ pub struct MenuContext {
     pub building: bool,
     /// The project has C++ to build (a CMakeLists.txt).
     pub can_build: bool,
+    /// Where Play plays (Preferences).
+    pub play_in: PlayIn,
 }
 
 impl MenuContext {
@@ -369,6 +374,7 @@ impl MenuContext {
             flying: false,
             building: state.cpp_build.is_running(),
             can_build: state.cpp_build.has_cpp,
+            play_in: PlayIn::default(),
         }
     }
 }
@@ -388,6 +394,8 @@ pub enum Entry {
     Panels,
     /// The sliders of the sound volumes.
     SoundVolumes,
+    /// Where Play plays, the same choice as on the top bar.
+    PlayOptions,
     /// The viewport's mouse and keys.
     Controls,
 }
@@ -421,6 +429,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Separator,
             Heading("PLAY"),
             Command(C::Play),
+            Submenu(icons::PLAY, "Play In", vec![PlayOptions]),
             Command(C::Simulate),
             Command(C::Pause),
             Command(C::Step),
@@ -541,6 +550,8 @@ pub struct MenuParts<'a, 'l, 'v, 'w, 's> {
     pub commands: &'a mut Commands<'w, 's>,
     /// A level chosen under File > Open Level.
     pub open: Option<PathBuf>,
+    /// Where Play plays from now on, chosen under Edit > Play In.
+    pub play_in: Option<PlayIn>,
 }
 
 /// Draws `entries` in an open menu; gives the command clicked.
@@ -595,6 +606,14 @@ pub fn draw(ui: &mut egui::Ui, entries: &[Entry], now: &MenuContext, parts: &mut
                 let mut edited = parts.volumes.clone();
                 volume_menu(ui, &mut edited, &parts.sound_groups, parts.commands);
                 parts.volumes.set_if_neq(edited);
+            }
+            Entry::PlayOptions => {
+                for place in PlayIn::ALL {
+                    if place.line(ui, now.play_in) {
+                        parts.play_in = Some(place);
+                        ui.close_menu();
+                    }
+                }
             }
             Entry::Controls => {
                 ui.label(crate::shortcuts::controls(&now.keymap));
@@ -689,7 +708,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
         HideSelected => selection::set_hidden(world, &selected, true),
         ShowAll => selection::show_all(world),
         DropToFloor => world.resource_mut::<EditorState>().drop_to_floor = true,
-        Play => crate::detach::play(world, false),
+        Play => own_program::play(world, None),
         Simulate => crate::detach::play(world, true),
         Stop => {
             world.resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);

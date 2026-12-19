@@ -22,6 +22,7 @@ use crate::{
     history::EditorHistory,
     layout::{EditorLayout, EditorTab},
     live_move,
+    own_program,
     menu::{self, Menu, MenuContext, MenuParts},
     outliner::Outliner,
     selection::Selection,
@@ -30,7 +31,7 @@ use crate::{
     theme::{self, icons},
     thumbs::Thumbnails,
     toast::{ToastId, ToastKind, Toasts},
-    toolbar::{self, Tool, ToolbarChoices},
+    toolbar::{self, EditorMode, Tool, ToolbarChoices},
     viewport::ViewportSettings,
 };
 
@@ -94,8 +95,8 @@ pub struct EditorState {
     /// A text field of the editor (the Outliner's search...) had the keys at the
     /// end of the last UI pass: its Esc ends the typing, not Play.
     pub typing: bool,
-    /// The main toolbar's mode and play mode.
-    pub toolbar: ToolbarChoices,
+    /// The top bar's mode.
+    pub mode: EditorMode,
     /// An object picker's eyedropper, while it's on (`object_picker`).
     pub object_pick: Option<crate::object_picker::ObjectPick>,
     /// The eyedropper was waiting for a click at the end of the last UI pass:
@@ -344,11 +345,11 @@ pub fn ui_menu_bar(
     mut volumes: ResMut<SoundVolumes>,
     project: Option<Res<ProjectSettings>>,
     classes: Res<ActorRegistry>,
-    (mut layout, mut forced_menu, mut forced_tool, preferences, pause, detached, before): (
+    (mut layout, mut forced_menu, mut forced_tool, mut preferences, pause, detached, before): (
         ResMut<EditorLayout>,
         Local<Option<Option<Menu>>>,
         Local<Option<Option<Tool>>>,
-        Res<crate::preferences::Preferences>,
+        ResMut<crate::preferences::Preferences>,
         Option<Res<GamePause>>,
         Option<Res<ViewDetached>>,
         Option<Res<BeforeDetach>>,
@@ -366,6 +367,7 @@ pub fn ui_menu_bar(
     now.held = pause.is_some_and(|p| p.is_held());
     now.detached = view_detached(detached);
     now.simulating = is_simulating(before);
+    now.play_in = preferences.play_in;
     let mut clicked = None;
     let mut buttons = Vec::new();
     let mut bar_id = None;
@@ -373,10 +375,10 @@ pub fn ui_menu_bar(
         let args = crate::screenshot::args();
         args.iter().position(|a| a == "--top-bar-menu").and_then(|i| args.get(i + 1)).and_then(|n| Tool::named(n))
     });
-    let mut choices = state.toolbar;
+    let mut choices = ToolbarChoices { mode: state.mode, play_in: now.play_in };
     // The menus and Create both put commands in: one at a time, never both at once.
     let sound_groups = project.map(|p| p.sound.group_names()).unwrap_or_default();
-    let parts = std::cell::RefCell::new(MenuParts { layout: &mut layout, volumes: &mut volumes, sound_groups, commands: &mut commands, open: None });
+    let parts = std::cell::RefCell::new(MenuParts { layout: &mut layout, volumes: &mut volumes, sound_groups, commands: &mut commands, open: None, play_in: None });
     let mut menus = |ui: &mut egui::Ui| {
         bar_id = Some(ui.id());
         for menu in Menu::ALL {
@@ -389,8 +391,12 @@ pub fn ui_menu_bar(
     };
     let mut quick_add = |ui: &mut egui::Ui| add_menu(ui, &pose, &classes, &mut *parts.borrow_mut().commands);
     let pressed = toolbar::draw(ctx, &now, &mut choices, &mut menus, &mut quick_add, forced_tool.take());
-    state.toolbar = choices;
-    let opened = parts.into_inner().open;
+    state.mode = choices.mode;
+    let MenuParts { open: opened, play_in, .. } = parts.into_inner();
+    let play_in = play_in.unwrap_or(choices.play_in);
+    if play_in != now.play_in {
+        preferences.play_in = play_in;
+    }
     if let Some(file) = opened {
         state.leaving = Some(Leaving::new(Leave::Open(file)));
     }
@@ -840,7 +846,7 @@ pub fn ui_viewport(
             // The right-click menu.
             if editing {
                 if let Some(place) = start_here::show_menu(ui.ctx(), &mut state.viewport_menu) {
-                    commands.queue(move |world: &mut World| start_here::play_from(world, place));
+                    commands.queue(move |world: &mut World| own_program::play(world, Some(place)));
                 }
                 let over = pointer.filter(|p| over_viewport && image_rect.contains(*p));
                 let camera = cameras.single().ok().filter(|_| !viewport.view.is_ortho()).map(|(_, at)| at.compute_transform());

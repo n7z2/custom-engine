@@ -38,6 +38,7 @@ use crate::{
     render::{lighting::{CastsNoShadow, LightingMethod}, LightGroups, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_fog_glow, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine, clamp_warmth, FADE_CURVE, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES, WHITE_WARMTH},
     shadows::BlobShadow,
     sound::{Footsteps, zone::SoundZone, SoundSource},
+    standalone::{put_player_at_start, StartAt},
     video::{VideoScreen, VideoSource},
     volume::CollisionVolume,
     widget::PlacedWidget,
@@ -54,7 +55,7 @@ impl Plugin for LevelPlugin {
     fn build(&self, app: &mut App) {
         app.add_event::<LevelCommand>()
             .init_resource::<CurrentLevel>()
-            .add_systems(PreUpdate, handle_level_commands)
+            .add_systems(PreUpdate, (handle_level_commands, put_player_at_start.run_if(resource_exists::<StartAt>)).chain())
             .add_systems(Update, show_or_hide);
     }
 }
@@ -1035,8 +1036,11 @@ pub fn level_to_start(project: &ProjectSettings, args: &[String]) -> Option<Path
 /// A game started on its own (`NosEnginePlugin` in [`EngineMode::Playing`])
 /// opens [`level_to_start`] at once, as Unreal's game engine opens its default
 /// map; without one the world stays empty, said in the log.
-pub(crate) fn open_start_level(project: Res<ProjectSettings>, mut levels: EventWriter<LevelCommand>) {
+pub(crate) fn open_start_level(project: Res<ProjectSettings>, mut levels: EventWriter<LevelCommand>, mut commands: Commands) {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(place) = StartAt::in_args(&args) {
+        commands.insert_resource(place);
+    }
     match level_to_start(&project, &args) {
         Some(path) => drop(levels.write(LevelCommand::Load(path))),
         None => warn!("No start level: choose one in Project Settings > Levels, or start with --level <file>"),

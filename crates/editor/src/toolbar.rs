@@ -15,6 +15,7 @@ use bevy_egui::egui;
 
 use crate::{
     menu::{self, MenuCommand, MenuContext},
+    own_program::PlayIn,
     theme::{self, icons},
 };
 
@@ -115,29 +116,11 @@ impl EditorMode {
     }
 }
 
-/// Where Play plays (Unreal's play modes; its "Selected Viewport" is our
-/// In Viewport): only in the viewport so far.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PlayMode {
-    #[default]
-    InViewport,
-}
-
-impl PlayMode {
-    pub const ALL: [Self; 1] = [Self::InViewport];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::InViewport => "In Viewport",
-        }
-    }
-}
-
 /// A choice in a toolbar dropdown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Mode(EditorMode),
-    Play(PlayMode),
+    Play(PlayIn),
 }
 
 /// A line of a toolbar dropdown.
@@ -157,7 +140,7 @@ pub fn dropdown(tool: Tool) -> Vec<Line> {
         Tool::Mode => EditorMode::ALL.map(|m| Line::Radio(Choice::Mode(m))).to_vec(),
         Tool::PlayOptions => {
             let mut lines = vec![Line::Heading("PLAY IN")];
-            lines.extend(PlayMode::ALL.map(|m| Line::Radio(Choice::Play(m))));
+            lines.extend(PlayIn::ALL.map(|m| Line::Radio(Choice::Play(m))));
             lines
         }
         Tool::Create => vec![Line::CreateMenu],
@@ -169,21 +152,22 @@ pub fn dropdown(tool: Tool) -> Vec<Line> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ToolbarChoices {
     pub mode: EditorMode,
-    pub play_mode: PlayMode,
+    /// Kept in Preferences.
+    pub play_in: PlayIn,
 }
 
 impl ToolbarChoices {
     fn is_chosen(&self, choice: Choice) -> bool {
         match choice {
             Choice::Mode(mode) => self.mode == mode,
-            Choice::Play(mode) => self.play_mode == mode,
+            Choice::Play(place) => self.play_in == place,
         }
     }
 
     fn choose(&mut self, choice: Choice) {
         match choice {
             Choice::Mode(mode) => self.mode = mode,
-            Choice::Play(mode) => self.play_mode = mode,
+            Choice::Play(place) => self.play_in = place,
         }
     }
 }
@@ -362,11 +346,11 @@ fn draw_tool(
                     match line {
                         Line::Heading(text) => theme::menu_heading(ui, text),
                         Line::Radio(choice) => {
-                            let name = match choice {
-                                Choice::Mode(mode) => mode.name(),
-                                Choice::Play(mode) => mode.name(),
+                            let clicked = match choice {
+                                Choice::Mode(mode) => ui.radio(choices.is_chosen(choice), mode.name()).clicked(),
+                                Choice::Play(place) => place.line(ui, choices.play_in),
                             };
-                            if ui.radio(choices.is_chosen(choice), name).clicked() {
+                            if clicked {
                                 choices.choose(choice);
                                 ui.close_menu();
                             }
@@ -425,6 +409,8 @@ mod tests {
         let editing = MenuContext::default();
         assert_eq!(MenuCommand::SaveLevel.tooltip(&editing), "Save Level (Ctrl+S)");
         assert_eq!(MenuCommand::Play.tooltip(&editing), "Play (Alt+P)");
+        let elsewhere = MenuContext { play_in: PlayIn::OwnProgram, ..default() };
+        assert_eq!(MenuCommand::Play.tooltip(&elsewhere), "Play In Its Own Program (Alt+P)");
         assert_eq!(MenuCommand::Simulate.tooltip(&editing), "Simulate (Alt+S)");
         let playing = MenuContext { playing: true, ..default() };
         assert_eq!(MenuCommand::Stop.tooltip(&playing), "Stop (Esc)");
@@ -443,17 +429,17 @@ mod tests {
     fn play_modes_and_editor_modes_are_radio_buttons() {
         let play = dropdown(Tool::PlayOptions);
         assert_eq!(play[0], Line::Heading("PLAY IN"));
-        for mode in PlayMode::ALL {
-            assert!(play.contains(&Line::Radio(Choice::Play(mode))), "{mode:?}");
+        for place in PlayIn::ALL {
+            assert!(play.contains(&Line::Radio(Choice::Play(place))), "{place:?}");
         }
         assert!(play[1..].iter().all(|l| matches!(l, Line::Radio(Choice::Play(_)))));
         assert_eq!(dropdown(Tool::Mode), [Line::Radio(Choice::Mode(EditorMode::Select))]);
         // One is chosen, and choosing one is what's chosen.
         let mut choices = ToolbarChoices::default();
-        assert!(choices.is_chosen(Choice::Play(PlayMode::InViewport)));
+        assert!(choices.is_chosen(Choice::Play(PlayIn::Viewport)));
         assert!(choices.is_chosen(Choice::Mode(EditorMode::Select)));
-        choices.choose(Choice::Play(PlayMode::InViewport));
-        assert_eq!(choices.play_mode, PlayMode::InViewport);
+        choices.choose(Choice::Play(PlayIn::OwnProgram));
+        assert!(choices.is_chosen(Choice::Play(PlayIn::OwnProgram)) && !choices.is_chosen(Choice::Play(PlayIn::Viewport)));
         assert_eq!(dropdown(Tool::Create), [Line::CreateMenu]);
     }
 

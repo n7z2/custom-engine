@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     asset_picker::{dropdown_button, dropdown_menu},
     number_field,
+    own_program::PlayIn,
     project_input::KeyCapture,
     project_settings::{is_asked_row, rows, setting, when_to_save},
     shortcuts::{self, Command, Keymap},
@@ -68,6 +69,9 @@ pub struct Preferences {
     pub autosave: AutosavePreferences,
     /// The level the editor opens when it starts (a `--level` file first).
     pub startup_level: StartupLevel,
+    /// Where Play plays, chosen in its options beside it (Unreal keeps its last
+    /// play mode per person too).
+    pub play_in: PlayIn,
     /// The keys the person set for the editor's commands (only those that
     /// differ from the editor's own).
     pub shortcuts: Keymap,
@@ -245,7 +249,7 @@ impl Preferences {
 
     /// The person's preferences; in a screenshot run the defaults (with
     /// `--interface-size 150`, that size; with `--shortcut "Save Level=Ctrl+Shift+S"`,
-    /// those keys), which aren't kept.
+    /// those keys; with `--play-in "In Its Own Program"`, that choice), which aren't kept.
     pub fn load() -> Self {
         if crate::layout::is_screenshot_run() {
             let mut preferences = Self::default();
@@ -255,6 +259,12 @@ impl Preferences {
                 match size.trim_end_matches('%').trim().parse() {
                     Ok(size) => preferences.interface.size = size,
                     Err(_) => warn!("--interface-size {size}: expected a percentage, 50 to 200"),
+                }
+            }
+            if let Some(name) = after("--play-in") {
+                match PlayIn::named(name) {
+                    Some(chosen) => preferences.play_in = chosen,
+                    None => warn!("--play-in {name}: expected \"In Viewport\" or \"In Its Own Program\""),
                 }
             }
             if let Some(set) = after("--shortcut") {
@@ -719,6 +729,7 @@ mod tests {
             camera: CameraPreferences { speed: 2, speed_scale: 0.5, mouse_sensitivity: 150.0, invert_look: true },
             autosave: AutosavePreferences { on: false, minutes: 10 },
             startup_level: StartupLevel::EditorStartLevel,
+            play_in: PlayIn::OwnProgram,
             shortcuts: {
                 let mut keymap = Keymap::default();
                 keymap.set(Command::MoveTool, vec![shortcuts::Chord::key(KeyCode::KeyT)]);

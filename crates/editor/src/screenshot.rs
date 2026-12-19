@@ -86,7 +86,11 @@
 //!   Mode > Lighting Method); `--viewport-menu options` (or `render-scale`, with
 //!   its submenu, `view-mode` or `show`) shows that menu open (`viewport`).
 //! * `--play` presses Play, to see the game's own classes at work: its widgets
-//!   over the view, what they say; `--simulate` presses Simulate. `--bake-lighting` runs Build > Bake
+//!   over the view, what they say; `--simulate` presses Simulate. `--play-in "In
+//!   Its Own Program"` is that line of Play's options for the run: `--press
+//!   "Alt+P@90"` then starts that program, which takes `--own-program-picture FILE`
+//!   of its window and closes (hidden too; without it, it isn't started).
+//!   `--bake-lighting` runs Build > Bake
 //!   Lighting, `--hot-reload` Build > Hot Reload (at frame 30, so `--play`
 //!   plays with the game's C++ loaded again), `--build-cpp` Build > Build C++
 //!   (at frame 30: take the picture later to see it built, or failed, with

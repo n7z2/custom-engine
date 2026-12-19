@@ -14,6 +14,9 @@
 //! with the player's own file over it). `--window 1280x720` opens a window that
 //! size in pixels; `--user-settings file.ron` uses another player's file;
 //! `--screenshot out.png [--frames N]` saves the window at frame N and quits.
+//! `--start-at x,y,z,turn` has the player start there (metres and degrees), and
+//! `--engine-version` only says which engine it's made from: both are the editor's
+//! (Play > In Its Own Program, `nos_engine::standalone`).
 
 use std::process::ExitCode;
 
@@ -22,16 +25,21 @@ use nos_engine::{
     actor::cpp::ProjectCppPlugin,
     prelude::*,
     project::{open_project, open_project_in_args, project_dir, ProjectSettings, PROJECT_FLAG},
+    standalone::{engine_version, VERSION_FLAG},
 };
 
 fn main() -> ExitCode {
+    if std::env::args().any(|arg| arg == VERSION_FLAG) {
+        println!("{}", engine_version());
+        return ExitCode::SUCCESS;
+    }
     if let Err(why) = open_game() {
         eprintln!("Couldn't start the game: {why}");
         return ExitCode::FAILURE;
     }
     // Project Settings > Description: the window's title.
     let project = ProjectSettings::load(&ProjectSettings::file());
-    App::new()
+    let ended = App::new()
         .add_plugins(default_plugins(&project.name()))
         .insert_resource(project)
         .add_plugins((
@@ -44,7 +52,10 @@ fn main() -> ExitCode {
         ))
         .add_systems(Startup, setup)
         .run();
-    ExitCode::SUCCESS
+    match ended {
+        AppExit::Success => ExitCode::SUCCESS,
+        AppExit::Error(code) => ExitCode::from(code.get()),
+    }
 }
 
 /// The project the command line names, else the one the exe is in.

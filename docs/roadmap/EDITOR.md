@@ -1211,9 +1211,10 @@ prefab is the objects with all their settings and classes.
 
 ## 9. Play In Editor
 What there is: Play and Stop; the level goes back as it was on Stop.
-- [ ] Play options dropdown as Unreal's: Selected Viewport, New Editor Window,
-      Standalone Game (item 34 parts 6 and 7). Simulate is a button in the
-      top bar's middle, beside Play, not a line here (done, item 34 part 4)
+- [ ] Play options dropdown as Unreal's: Selected Viewport and Standalone Game (done,
+      item 34 part 6b: In Viewport, In Its Own Program), New Editor Window (item 34
+      part 7). Simulate is a button in the top bar's middle, beside Play, not a line
+      here (done, item 34 part 4)
 - [x] Pause and step one frame (item 34 part 2)
 - [x] Eject (F8) to fly around freely while playing and
       select things, F8 again to go back to the player (item 34 part 3: Detach)
@@ -1357,7 +1358,7 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
     Lighting
   - Refused: a model's file, and (new) the name, as in Scene; Delete, Duplicate and
     Undo as before
-- [ ] **Part 6: Start Here, and In Its Own Program** (our names for Unreal's Play
+- [x] **Part 6: Start Here, and In Its Own Program** (our names for Unreal's Play
       From Here and Standalone Game, rule 15), in two:
   - [x] **6a: Start Here.** A right-click in the viewport while editing (not one that
         flew the camera), or the menu key or Shift+F10 with the mouse over it, opens a
@@ -1368,13 +1369,12 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
         changed, nothing to undo, Stop has them where the level does. Classes find them
         there from the first `on_begin`, and they're in no frame at their own place.
         Greyed out with the reason where they can't stand
-  - [ ] **6b: In Its Own Program.** Play's options, a small dropdown beside Play and in
-        Edit > Play: In Viewport, or In Its Own Program, which runs
-        `nos_game --project <folder>` on the level as it is, unsaved changes too, from a
-        temporary copy; the choice kept per person (`.editor/`), and Alt+P plays that
-        way. Finding the program, also for who only uses `run.cmd` (which builds
-        `nos_game` only for `run game`); no file of the game's C++ locked; Start Here
-        in it too, if small
+  - [x] **6b: In Its Own Program.** Play's options, the dropdown beside Play and Edit >
+        Play In: In Viewport, or In Its Own Program, which runs `nos_game` on the level
+        as it is now, unsaved changes too, from a temporary copy. Kept per person
+        (`.editor/Preferences.ron`); Play, Alt+P and Start Here play that way, Simulate
+        always in the viewport (`crates/editor/src/own_program.rs`; the engine starts and
+        follows it, `nos_engine::standalone`). `run.cmd` builds `nos_game` too
 
   Where Start Here has the player stand (Unreal's from memory, not checked in 5.8: the
   clicked spot, moved out of the surface by the player's size):
@@ -1396,6 +1396,32 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
     the way the level has them turned (those views have no way to look). From Top it's
     the topmost thing, so over a closed house its roof: hide that (H) to start inside
   - Looking up or down isn't taken over: a play starts looking level
+
+  How In Its Own Program works (Unreal's from memory, not checked in 5.8):
+  - Choosing a line of the dropdown only chooses; Play then plays there. Unreal starts
+    playing at the choice
+  - The level goes over in `%TEMP%\nos_standalone\<run>\`, under its own name
+    (`CurrentLevel::name`); its file, the undo steps, what's unsaved and the last level
+    opened stay as they are. The game bakes its light itself, as ever. No game function
+    opens a level yet; one that opens this one again by name would get the saved file
+  - Gone when the game's window is closed. Was the editor closed first, the next editor
+    (or the next such Play) clears it; a log still open to write is a game still running
+  - Settings the game saves go to `.editor/PlayedSettings.ron`, not over the player's own
+    of a finished game or `run game` (Unreal: the project's `Saved/`). The game's screen
+    is the project's, or what was chosen in such a play before
+  - The game ends with an error or crashes: a toast, and its log, kept for a day
+  - The editor stays in editing, at its usual speed for a window behind another; several
+    games can run, each with its sound; closing the editor leaves them open. No Stop for
+    them: their window is closed
+  - The game's C++ is a copy in each program, so Build and Hot Reload work meanwhile; a
+    running game keeps what it started with. It plays what's built, and not while Build
+    C++ runs
+  - `nos_game` missing, or made from another engine version (asked before each start, by
+    its own number and the C++ API's): refused, with how to build it. An engine change
+    that raises neither number isn't noticed; `run.cmd` builds both, so there they match
+  - `cargo build`, so `run.cmd` too, can't write `nos_game.exe` while a game runs (Windows
+    locks it): close the game first. `run.cmd` takes 31 s longer when the engine changed
+    (127 s for 96 s here), nothing when it didn't
 - [ ] **Part 7: In a New Window.** The game's picture, mouse and keys in a window
       of its own, played by the same editor
 - [ ] **Part 8: a menu's sounds in a pause** (split off part 2). A sound group's
@@ -1632,6 +1658,9 @@ a game needs them:
 - [ ] The viewport's right-click menu: selecting what's under the mouse, and the
       object's lines (Duplicate, Delete, Hide, Drop to Floor; they're in the Object
       menu and Scene's) (left out of roadmap item 34 part 6a)
+- [ ] In Its Own Program: a Stop for the games it started, their window's size chosen in
+      Preferences, more command line arguments, more than one game at a press (left out of
+      roadmap item 34 part 6b)
 - [ ] Detach: a warning in Preferences > Shortcuts where a Play key is also one
       of the editor's that work while detached (left out of roadmap item 34 part 3)
 - [ ] Keep Changes of one setting by itself, from its right-click menu, and on a

@@ -15,7 +15,7 @@ if [ "$1" = wsl ]; then
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cargo-target/custom-engine}"
     # The engine's own editor opening the game's project, its C++ built first.
     game=test_level
-    cargo build --bin editor --bin nos_header_tool --bin nos_build_tool || exit
+    cargo build --bin editor --bin nos_game --bin nos_header_tool --bin nos_build_tool || exit
     cargo run -q --bin nos_build_tool -- "$game" || exit
     exec cargo run --bin editor -- --project "$game" "$@"
 fi

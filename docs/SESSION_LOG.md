@@ -5,6 +5,47 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 143, In Its Own Program in the editor (item 34 part 6b, so part 6)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with how it works and where it
+differs from Unreal)
+- Play's options, the dropdown beside Play and Edit > Play In: In Viewport or In Its Own Program, kept
+  per person in Preferences. Play, Alt+P and Start Here play that way; Simulate always in the viewport
+  (`crates/editor/src/own_program.rs`)
+- In Its Own Program runs `nos_game` on the level as it is, unsaved changes too, from a copy in the
+  system's temp folder. The level's file, undo and the last level opened stay as they were; the copy
+  goes when the game closes, or by the next editor. Its settings are kept in `.editor/`, apart from the
+  player's own. The editor goes on editing; several games can run
+- A missing `nos_game`, or one of another engine version, is refused with how to build it; a game that
+  ends with an error gets a toast with its log's place. `run.cmd` and `run.sh` build `nos_game` with the
+  editor: nothing more when nothing changed (0.5 s), 127 s for 96 s when the engine did
+- The engine's part: `nos_engine::standalone` (for tools, no C++ version; C API still 50); `nos_game` has
+  `--start-at` and `--engine-version`, and its exit code now says when it ended with an error
+
+**Tests**: `cargo.exe build`, then the whole workspace: 1007 passed, 0 failed, 1 ignored. New ones: the
+command line, the copy with unsaved changes, clean-up, a missing or other program, an error's words, the
+choice kept, and two real hidden games in a folder with a space. The two editor speed tests passed in it
+and 3 more times by themselves, with the computer awake (they had failed in standby) and another editor
+open
+
+**Checked by eye** (`target/s128/i34p6b`, the Apartment, hidden runs)
+- The dropdown and the Edit menu; Alt+P: the game in its own window, the editor still editing, 107
+  objects, "0 to save". The sofa deleted and not saved: gone in the game, the level's file the same
+- Start Here in its own program: at the clicked spot, looking as the camera did
+- The toasts: playing, `nos_game` missing, another version, ended with an error
+- Two games and the editor at once: each has its own copy of the C++, and the built `Apartment.dll` could
+  be opened to write meanwhile. An editor closed before its game: the next one cleared the copy
+
+**Unverified**
+- By hand, with a window that shows: that it opens in front of the editor, its sound, the mouse, no
+  console window; `run.cmd` itself (read, its cargo commands run one by one)
+- A whole Build C++ and Hot Reload while a game runs (only that the file is free), a real crash in C++
+- What Unreal 5.8 does is from memory
+
+**Next**: item 34 part 7, In a New Window
+
+---
+
 ## 2026-12-19: Session 142, Start Here in the editor (item 34 part 6a)
 
 Part 6 is split in two: 6a is done; 6b, In Its Own Program (the dropdown beside Play), isn't.

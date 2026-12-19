@@ -52,6 +52,7 @@ pub mod settings;
 pub mod shadows;
 pub mod sound;
 pub mod teleport;
+pub mod standalone;
 pub mod testing;
 pub mod video;
 pub mod volume;

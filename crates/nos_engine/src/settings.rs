@@ -250,7 +250,7 @@ impl UserSettings {
     /// `--window 1280x720` over both: a window that size for this run, until game
     /// code applies settings, never saved (Unreal: `-ResX=1280 -ResY=720 -windowed`).
     pub fn load(project: &ProjectSettings, args: &[String]) -> Self {
-        let file = arg_after(args, "--user-settings").map(PathBuf::from).or_else(|| Self::player_file(project));
+        let file = arg_after(args, USER_SETTINGS_FLAG).map(PathBuf::from).or_else(|| Self::player_file(project));
         let mut settings = Self::new(ScreenSettings::from_project(project), file);
         if let Some(size) = window_size_arg(args) {
             settings.window_override = Some(size);
@@ -342,6 +342,9 @@ impl UserSettings {
         self.chosen = self.defaults.clone();
     }
 }
+
+/// The command line's flag for another player's settings file, after it.
+pub const USER_SETTINGS_FLAG: &str = "--user-settings";
 
 /// Characters a folder name keeps at most (Windows paths stay short enough).
 pub const FOLDER_NAME_MAX: usize = 100;

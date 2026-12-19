@@ -292,7 +292,7 @@ fn old_enough(written: SystemTime) -> bool {
 
 /// Whether `file` can be opened with nobody else allowed to write it: not if
 /// something has it open to write.
-fn nobody_writes(file: &Path) -> bool {
+pub(crate) fn nobody_writes(file: &Path) -> bool {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -383,7 +383,7 @@ fn copy_to_load(file: &Path) -> io::Result<PathBuf> {
 
 /// Whether a copy was made in the last few seconds. Its creation time: a copy
 /// keeps the original's time of change on Windows.
-fn made_lately(entry: &std::fs::DirEntry) -> bool {
+pub(crate) fn made_lately(entry: &std::fs::DirEntry) -> bool {
     const LATELY: std::time::Duration = std::time::Duration::from_secs(10);
     let Ok(metadata) = entry.metadata() else { return true };
     let made = metadata.created().or_else(|_| metadata.modified());
