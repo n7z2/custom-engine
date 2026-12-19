@@ -19,7 +19,7 @@ use crate::{
     character::Character,
     copies::ModelCopy,
     level::{LevelObject, NoCollision},
-    physics::{NotSolid, PhysicsProp},
+    physics::{object_of, NotSolid, PhysicsProp},
     shadows::Effect,
     EngineMode,
 };
@@ -244,7 +244,7 @@ pub(crate) fn tag_collision(
         (With<Mesh3d>, With<MeshMaterial3d<NosMaterial>>),
     >,
     parents: Query<&ChildOf>,
-    objects: Query<(Has<NoCollision>, Has<NotSolid>, Has<PhysicsProp>, Has<Character>), With<LevelObject>>,
+    objects: Query<(Has<NoCollision>, Has<NotSolid>, (Has<PhysicsProp>, Has<ChildOf>), Has<Character>), With<LevelObject>>,
 ) {
     let drawing = *mode == DrawMode::Collision;
     for (entity, tag, mut transform, skinned, effect, tagged, copy) in &mut meshes {
@@ -256,11 +256,11 @@ pub(crate) fn tag_collision(
             }
             continue;
         }
-        let root = parents.root_ancestor(entity);
-        let code = match objects.get(root) {
+        let object = object_of(entity, |e| parents.get(e).ok().map(ChildOf::parent), |e| objects.contains(e));
+        let code = match objects.get(object) {
             // A physics object has the shape of all its parts.
-            Ok((false, false, prop, false)) if !skinned && !effect && (prop || copy.is_none_or(|copy| copy.solid)) => {
-                if prop { COLLISION_MOVES } else { COLLISION_STAYS }
+            Ok((false, false, (prop, attached), false)) if !skinned && !effect && (prop || copy.is_none_or(|copy| copy.solid)) => {
+                if prop && !attached { COLLISION_MOVES } else { COLLISION_STAYS }
             }
             _ => 0,
         };

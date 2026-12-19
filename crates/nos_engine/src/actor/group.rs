@@ -793,12 +793,11 @@ impl TransformGroup<'_, '_> {
     /// there. With `keep_velocity` as fast as it was (through a portal), else from
     /// standing still (back to a checkpoint): put somewhere in its `on_begin`, it
     /// also loses the start speed its Properties give it, unless `keep_velocity` is
-    /// true. `to` is as [`get_of`](Self::get_of)
-    /// gives it: from what it's attached to, for an attached object, which stays
-    /// attached there (but not yet one physics moves, which its body pulls away). A
-    /// character stays upright and looks the way it's turned, and is lifted out of
-    /// what it's put into, up to 2 m, as where play starts. What sleeps wakes, also
-    /// what lay on it. False if it's gone, or `to` has a number that isn't one (NaN,
+    /// true. `to` is as [`get_of`](Self::get_of) gives it: from what it's attached
+    /// to, for an attached object, which stays attached there. A character stays
+    /// upright and looks the way it's turned, and is lifted out of what it's put
+    /// into, up to 2 m, as where play starts. What sleeps wakes, also what lay on
+    /// it. False if it's gone, or `to` has a number that isn't one (NaN,
     /// infinite). Unreal: `AActor::SetActorTransform` with
     /// `ETeleportType::TeleportPhysics` (`keep_velocity`) or `ResetPhysics`; Unity:
     /// `Rigidbody.position`; Godot: a body's state `transform` in
@@ -915,11 +914,14 @@ impl WorldGroup<'_, '_> {
         spawn_all(self.ctx, &objects)
     }
 
-    /// Removes an object until play stops; its class's `on_end` runs. Unreal:
-    /// `AActor::Destroy`.
+    /// Removes an object until play stops; its class's `on_end` runs. What's
+    /// attached to it is let go of where it is. Unreal: `AActor::Destroy`.
     pub fn despawn(self, entity: Entity) {
         let me = self.ctx.entity;
         let world = &mut *self.ctx.ecs;
+        for attached in super::attach::attached_to(world, entity) {
+            super::attach::detach(world, attached);
+        }
         // This actor's struct is in use right now, so its own `on_end` runs on Stop.
         if entity != me && world.get::<ActorCreated>(entity).is_some() {
             let class = world.get::<ActorData>(entity).map(|d| d.class.clone());

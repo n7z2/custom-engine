@@ -124,17 +124,22 @@ fn spawn_blob_decals(
 fn update_blob_decals(
     mut commands: Commands,
     mut ray_cast: MeshRayCast,
-    owners: Query<(&GlobalTransform, &BlobShadow)>,
+    owners: Query<(&GlobalTransform, &BlobShadow, Option<&InheritedVisibility>)>,
     mut decals: Query<(Entity, &BlobShadowDecal, &mut Transform, &mut Visibility)>,
     children: Query<&Children>,
     decal_marker: Query<(), With<BlobShadowDecal>>,
 ) {
     for (decal_entity, decal, mut transform, mut visibility) in &mut decals {
-        let Ok((owner_transform, blob)) = owners.get(decal.owner) else {
+        let Ok((owner_transform, blob, shown)) = owners.get(decal.owner) else {
             // Owner despawned or BlobShadow removed.
             commands.entity(decal_entity).despawn();
             continue;
         };
+
+        if shown.is_some_and(|shown| !shown.get()) {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
 
         let mut excluded: HashSet<Entity> = children.iter_descendants(decal.owner).collect();
         excluded.insert(decal.owner);

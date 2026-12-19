@@ -205,6 +205,34 @@ struct Hit {
     float distance = 0;
 };
 
+/// Where an object's location, rotation or size comes from as it's attached
+/// (AttachRules). Unreal: EAttachmentRule.
+enum class AttachRule : uint32_t {
+    /// From what it's attached to, with the offset given (SnapToTarget, then a
+    /// relative transform).
+    Snap = NOS_ATTACH_SNAP,
+    /// As it is in the world now; the offset's isn't used (KeepWorld).
+    Keep = NOS_ATTACH_KEEP,
+};
+
+/// How transform.attach_to puts an object onto another, each part of its place by
+/// itself; from then on all of it moves with that one. Unreal:
+/// FAttachmentTransformRules.
+struct AttachRules {
+    AttachRule location = AttachRule::Snap;
+    AttachRule rotation = AttachRule::Snap;
+    AttachRule scale = AttachRule::Snap;
+
+    /// Where and as big as what it's attached to, with the offset given. Unreal:
+    /// SnapToTargetIncludingScale.
+    static AttachRules snap() { return {}; }
+    /// There, with the offset given, but as big as it is: a thing put in a hand.
+    /// Unreal: SnapToTargetNotIncludingScale.
+    static AttachRules snap_keep_size() { return {AttachRule::Snap, AttachRule::Snap, AttachRule::Keep}; }
+    /// It stays where it is and goes along from there. Unreal: KeepWorldTransform.
+    static AttachRules keep_place() { return {AttachRule::Keep, AttachRule::Keep, AttachRule::Keep}; }
+};
+
 /// Which timer: what timers.after and timers.every give, for timers.cancel.
 /// False if it names none. Unreal: FTimerHandle.
 class TimerHandle {
@@ -1221,8 +1249,7 @@ public:
     /// it also loses the start speed its Properties give it, unless
     /// `keep_velocity` is true. `to` is as get_of gives it:
     /// from what it's attached to, for an attached object, which stays attached
-    /// there (but not yet one physics moves, which its body pulls away). A
-    /// character stays upright and looks the way it's turned, and is lifted out
+    /// there. A character stays upright and looks the way it's turned, and is lifted out
     /// of what it's put into, up to 2 m, as where play starts. What sleeps
     /// wakes, also what lay on it. False if it's gone, or `to` has a number that
     /// isn't one (NaN, infinite). Unreal: SetActorTransform with
@@ -1237,7 +1264,8 @@ public:
     }
     /// Metres to another object; infinite if it's gone. Unreal: GetDistanceTo.
     float distance_to(Entity other) const { return api().transform_distance_to(ctx(), other.bits()); }
-    /// The box its meshes fill in the world; nothing if it has none yet. Unreal: GetActorBounds.
+    /// The box its meshes fill in the world, without what's attached to it; nothing
+    /// if it has none yet. Unreal: GetActorBounds.
     std::optional<Bounds> bounds_of(Entity of) const {
         NosBounds out{};
         if (!api().transform_bounds_of(ctx(), of.bits(), &out)) return std::nullopt;
@@ -1245,11 +1273,83 @@ public:
     }
     /// Moves and turns `child` with `parent`, `offset` from it in the parent's
     /// directions (-Z ahead), the same frame, until detach or play stops.
-    /// Unreal: AttachToActor.
+    /// attach_to has more: a bone to attach to, and keeping its place or size; what
+    /// it says of attached objects goes for this too. Unreal: AttachToActor.
     void attach(Entity child, Entity parent, const nos::Transform& offset = {}) {
         api().transform_attach(ctx(), child.bits(), parent.bits(), detail::c(offset));
     }
-    /// Lets go of it where it is now. Unreal: DetachFromActor.
+    /// Attaches `child` to `point` of `parent`: a bone or an empty of its model by
+    /// its name in Blender (attach_points), or "" for the object itself. From then
+    /// on it moves and turns with it, the same frame its animation moves it, until
+    /// detach or play stops.
+    ///
+    /// `rules` say what becomes of its location, rotation and size: from the point,
+    /// with `offset` (metres and turn in the point's own directions), or kept as
+    /// they are in the world now. Left out, it goes there as big as it is. A point
+    /// has no size of its own, whatever the skeleton's is; the object's counts.
+    ///
+    /// While attached:
+    /// - its transform is from the object it's attached to, also at a point: moved
+    ///   by set_of or teleport, it stays attached there
+    /// - physics doesn't move it; let go of, it does again, from standing still,
+    ///   unless turned off (physics.set_simulating)
+    /// - it's solid, but not for what carries it nor for what else that carries
+    /// - it's hidden, destroyed and Static by itself: a Static one's baked light
+    ///   and shadow stay where they were. If what it's attached to is destroyed,
+    ///   it's let go of where it is
+    ///
+    /// For a model still loading, it's there once the model is. Its file changed in
+    /// the editor, the point is found again by its name; gone, it stays where the
+    /// point was, and the log says so. False, and it stays as it was, if either is
+    /// gone, `parent` is attached to `child`, there's no such point or `child` is a
+    /// character (the log says so). Unreal: AttachToActor with a SocketName and
+    /// FAttachmentTransformRules.
+    bool attach_to(Entity child, Entity parent, const std::string& point, const nos::Transform& offset = {},
+                   AttachRules rules = AttachRules::snap_keep_size()) {
+        NosAttachRules how{static_cast<uint32_t>(rules.location), static_cast<uint32_t>(rules.rotation),
+                           static_cast<uint32_t>(rules.scale)};
+        return api().transform_attach_to(ctx(), child.bits(), parent.bits(), point.c_str(), detail::c(offset), how);
+    }
+    /// The names of what things can be attached to on `of`'s model, parents first:
+    /// its bones, its empties and its objects, as named in Blender. None for what
+    /// isn't a model, or one that's still loading. Unreal: GetAllSocketNames.
+    std::vector<std::string> attach_points(Entity of) const {
+        std::vector<std::string> names;
+        for (uint32_t i = 0, n = api().transform_attach_point_count(ctx(), of.bits()); i < n; ++i) {
+            char small[64];
+            uint32_t length = api().transform_attach_point_at(ctx(), of.bits(), i, small, sizeof(small));
+            std::string name(small, length < sizeof(small) ? length : sizeof(small) - 1);
+            if (length >= sizeof(small)) {
+                name.resize(length + 1);
+                api().transform_attach_point_at(ctx(), of.bits(), i, name.data(), length + 1);
+                name.resize(length);
+            }
+            names.push_back(name);
+        }
+        return names;
+    }
+    /// Where `point` of `of`'s model is in the world, and the way it's turned: the
+    /// end of a gun, a monster's mouth. As last drawn, for one that's animated: the
+    /// animations move on after the classes' on_tick. Its size is the object's.
+    /// Nothing if it has no such point. Unreal: GetSocketTransform.
+    std::optional<nos::Transform> attach_point(Entity of, const std::string& point) const {
+        NosTransform out{};
+        if (!api().transform_attach_point(ctx(), of.bits(), point.c_str(), &out)) return std::nullopt;
+        return detail::cpp(out);
+    }
+    /// What `child` is attached to: the object, also at a point of it; no object if
+    /// it isn't attached. Unreal: GetAttachParentActor.
+    Entity attach_parent(Entity child) const { return Entity(api().transform_attach_parent(ctx(), child.bits())); }
+    /// The objects attached to `parent`, at any point of it; not those attached to
+    /// them. Unreal: GetAttachedActors.
+    std::vector<Entity> attached_to(Entity parent) const {
+        return detail::entities([&](NosEntity* out, uint32_t max) {
+            return api().transform_attached_to(ctx(), parent.bits(), out, max);
+        });
+    }
+    /// Lets go of it where it is now. Physics moves it from there if it's set to,
+    /// from standing still: give it a speed with physics.set_velocity or a push to
+    /// throw it. Unreal: DetachFromActor.
     void detach(Entity child) { api().transform_detach(ctx(), child.bits()); }
     /// Lets an attached `child` catch up with its place instead of keeping to
     /// it, for things that feel carried: each speed is the share of the way it
@@ -1335,7 +1435,8 @@ public:
         }
         return std::vector<Entity>(made.begin(), made.begin() + count);
     }
-    /// Removes an object until play stops. Unreal: Destroy.
+    /// Removes an object until play stops. What's attached to it is let go of
+    /// where it is. Unreal: Destroy.
     void despawn(Entity what) { api().world_despawn(ctx(), what.bits()); }
     /// The first object in the Outliner with `tag` (or one under it).
     Entity first_with_tag(const std::string& tag) {
@@ -1486,7 +1587,20 @@ public:
     /// How fast and which way it moves, m/s; 0 for an object that doesn't
     /// simulate physics. Unreal: GetPhysicsLinearVelocity.
     Vec3 velocity(Entity of) const { return detail::cpp(api().physics_velocity(ctx(), of.bits())); }
-    /// It falls, tumbles and can be pushed. Unreal: IsSimulatingPhysics.
+    /// Turns physics on or off for it, until play stops (Simulate physics in its
+    /// Properties). On, it falls, tumbles and can be pushed from where it is,
+    /// standing still: give it a speed with set_velocity or a push right after. It
+    /// has the mass and the rest its Properties give it, also after it was off;
+    /// without any, those Properties start with (30 kg). One that's attached is let
+    /// go of first. Off, it stays where it is, solid, and what lies on it goes on
+    /// lying there; but one moved by bones, or with No Collision, is solid only
+    /// while its physics is on. False if it's gone, or it can't be on: for a Static
+    /// object, a character or one without a shape or model (with a warning;
+    /// attached, it stays so). Unreal:
+    /// SetSimulatePhysics; Unity: Rigidbody.isKinematic.
+    bool set_simulating(Entity of, bool on) { return api().physics_set_simulating(ctx(), of.bits(), on); }
+    /// It falls, tumbles and can be pushed; not while it's attached to something.
+    /// Unreal: IsSimulatingPhysics.
     bool is_simulating(Entity of) const { return api().physics_is_simulating(ctx(), of.bits()); }
 };
 
@@ -1886,11 +2000,27 @@ public:
     }
 };
 
-/// `rendering`: whether objects were drawn lately and cast shadows. Unreal:
-/// AActor's rendering functions, a primitive component's shadow settings.
+/// `rendering`: whether objects are shown, were drawn lately and cast shadows.
+/// Unreal: AActor's rendering functions, a primitive component's shadow settings.
 class RenderingGroup : public detail::Group {
 public:
     using Group::Group;
+    /// Shows or hides an object, until play stops (Hidden in game in its
+    /// Properties). Hidden, it isn't drawn in any view and stops no light lit per
+    /// pixel; if it's a light it gives none, and a panel can't be pressed. All else
+    /// goes on: it's solid, rays hit it, physics moves it, its class runs, its
+    /// sounds play, and lit per vertex what's baked stays until the next bake: its
+    /// shadow, and the light a Baked lamp left on the walls.
+    /// What's attached to it is shown or hidden with it, unless `with_attached` is
+    /// false: then it stays as it is. False if it's gone. Unreal:
+    /// SetActorHiddenInGame, and SetHiddenInGame with bPropagateToChildren.
+    bool set_visible(Entity of, bool visible, bool with_attached = true) {
+        return api().rendering_set_visible(ctx(), of.bits(), visible, with_attached);
+    }
+    /// Not hidden by set_visible or Hidden in game; false if it's gone. Not whether
+    /// anyone sees it: that's was_drawn_of. A light that's switched off is
+    /// light.is_visible. Unreal: IsHidden, the other way round.
+    bool is_visible(Entity of) const { return api().rendering_is_visible(ctx(), of.bits()); }
     /// A 3D camera (the player's view, a security camera on screen) drew this
     /// actor in the last `within` seconds. In the view is enough: behind a wall
     /// still counts, so ask sight.has_line_to too. Unreal: WasRecentlyRendered(Tolerance).

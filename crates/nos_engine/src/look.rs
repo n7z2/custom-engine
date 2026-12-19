@@ -16,6 +16,7 @@ use crate::{
     bake::{bake_vertex_lighting, BakeCountdown, LightBaked, StaticGeometry},
     copies::{CopyChoices, ModelCopies, ModelCopy},
     level::{primitive_material, LevelObject, ObjectKind, Shape},
+    physics::{object_of, parts_of},
     render::{
         convert_gltf_materials,
         leaves::{crown_of, with_normals, InCrown, Leaves, LitAs, OtherNormals, SurfaceLeaves},
@@ -282,7 +283,7 @@ fn apply_looks(
     new_meshes: Query<Entity, Added<MeshMaterial3d<NosMaterial>>>,
     looks: Query<&Look>,
     (choices, new_choices, mut gone_choices): (Query<(&CopyChoices, &ModelCopies)>, Query<Entity, Or<(Changed<CopyChoices>, Changed<ModelCopies>)>>, RemovedComponents<CopyChoices>),
-    (children, parents, places): (Query<&Children>, Query<&ChildOf>, Query<&Transform>),
+    (children, parents, places, objects): (Query<&Children>, Query<&ChildOf>, Query<&Transform>, Query<(), With<LevelObject>>),
     parts: Query<Part>,
     (problems, sway_problems): (Query<&TextureLayersProblem>, Query<&SwayProblem>),
     names: Query<&Name>,
@@ -306,7 +307,9 @@ fn apply_looks(
             roots.insert(root);
         }
     }
-    let of_new = new_meshes.iter().map(|e| parents.root_ancestor(e));
+    // (Something attached to another has its own look.)
+    let of = |part: Entity| object_of(part, |e| parents.get(e).ok().map(ChildOf::parent), |e| objects.contains(e));
+    let of_new = new_meshes.iter().map(of);
     roots.extend(of_new.filter(|root| looks.contains(*root) || !set_for_copies(*root).is_empty()));
     let plain = Look::default();
     for root in roots {
@@ -325,7 +328,8 @@ fn apply_looks(
         // mesh drawn together). Else a crown is a Blender object's: a node's parts.
         let in_object_crown = |part: &PartItem| part.copy.is_some() && set_for(part).leaves.is_none();
         let crown_space = |part: Entity| if part == root { root } else { parents.get(part).map_or(root, ChildOf::parent) };
-        let all: Vec<Entity> = std::iter::once(root).chain(children.iter_descendants(root)).filter(|part| parts.contains(*part)).collect();
+        let own = parts_of(root, |e| children.get(e).map(|c| c.to_vec()).unwrap_or_default(), |e| objects.contains(e));
+        let all: Vec<Entity> = own.into_iter().filter(|part| parts.contains(*part)).collect();
         // Which of what's set as one (the object, or copies with leaves of their own)
         // has cut-out parts: only those are lit as something else then. And up, as
         // copies of a mesh have it on average: they share one mesh.

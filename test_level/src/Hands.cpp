@@ -122,11 +122,10 @@ void Hands::pick_up(nos::Entity thing) {
     }
     // Not colliding while carried: the player doesn't bump into it, rays miss it.
     physics.set_collision_enabled(thing, false);
-    // Held below the middle of the view, turned the way it was as seen from there.
-    nos::Transform offset = *at;
+    // Held below the middle of the view, turned the way it was and as big.
+    nos::Transform offset;
     offset.translation = nos::Vec3(0.0f, -hold_below, -hold_distance);
-    offset.rotation = camera.view_point().rotation.inverse() * at->rotation;
-    transform.attach(thing, view, offset);
+    transform.attach_to(thing, view, "", offset, {nos::AttachRule::Snap, nos::AttachRule::Keep, nos::AttachRule::Keep});
     sound.play(pick_up_sound);
 }
 

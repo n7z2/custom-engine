@@ -47,6 +47,7 @@ use crate::{
     bake::{bake_vertex_lighting, BakeCountdown, StaticGeometry, StaticOccluders},
     level::{LevelObject, ObjectKind},
     object_light::{all_around, light_at},
+    physics::{object_of, parts_of},
     render::{
         draw_mode,
         leaves::Leaves,
@@ -262,7 +263,7 @@ fn find_copies(
     trigger: Trigger<SceneInstanceReady>,
     mut commands: Commands,
     objects: Query<(&LevelObject, Option<&CopyChoices>), (With<SceneRoot>, Without<AnimatedModel>)>,
-    children: Query<&Children>,
+    (children, level): (Query<&Children>, Query<(), With<LevelObject>>),
     parts: Query<(&Mesh3d, Option<&Name>, Has<SkinnedMesh>, Has<MeshMorphWeights>)>,
     surfaces: FileMaterials,
     cameras: Query<&Projection, With<NosCamera>>,
@@ -272,7 +273,9 @@ fn find_copies(
     let object = trigger.target();
     let Ok((level_object, choices)) = objects.get(object) else { return };
     let mut by_mesh: HashMap<AssetId<Mesh>, Vec<(Entity, Vec<Entity>)>> = HashMap::new();
-    for node in children.iter_descendants(object) {
+    // (Something attached to it has its own.)
+    let own = parts_of(object, |e| children.get(e).map(|c| c.to_vec()).unwrap_or_default(), |e| level.contains(e));
+    for node in own.into_iter().skip(1) {
         let of_node: Vec<Entity> = children.get(node).map_or(Vec::new(), |c| c.iter().filter(|e| parts.contains(*e)).collect());
         if of_node.iter().any(|e| parts.get(*e).is_ok_and(|(.., skinned, morphs)| skinned || morphs)) {
             continue;
@@ -434,7 +437,7 @@ fn hide_far_parts(
     changed: Query<Entity, Changed<HideBeyond>>,
     mut removed: RemovedComponents<HideBeyond>,
     new: Query<Entity, Added<Mesh3d>>,
-    objects: Query<(Entity, &HideBeyond)>,
+    (objects, level): (Query<(Entity, &HideBeyond)>, Query<(), With<LevelObject>>),
     parents: Query<&ChildOf>,
     children: Query<&Children>,
     parts: Query<(), (With<Mesh3d>, Without<ModelCopy>, Without<Effect>)>,
@@ -445,7 +448,9 @@ fn hide_far_parts(
     let turned = std::mem::replace(&mut *was_flat, flat) != flat;
     let mut edited: Vec<Entity> = changed.iter().chain(removed.read()).collect();
     if !objects.is_empty() {
-        let of_new = new.iter().map(|part| parents.root_ancestor(part));
+        // (Something attached to another has its own distance.)
+        let of = |part: Entity| object_of(part, |e| parents.get(e).ok().map(ChildOf::parent), |e| level.contains(e));
+        let of_new = new.iter().map(of);
         edited.extend(of_new.filter(|object| objects.contains(*object)));
         edited.extend(objects.iter().filter(|_| turned).map(|(object, _)| object));
         edited.sort();
@@ -453,7 +458,8 @@ fn hide_far_parts(
     }
     for object in edited {
         let beyond = objects.get(object).ok().map(|(_, beyond)| beyond.0).filter(|_| !flat);
-        for part in std::iter::once(object).chain(children.iter_descendants(object)).filter(|e| parts.contains(*e)) {
+        let own = parts_of(object, |e| children.get(e).map(|c| c.to_vec()).unwrap_or_default(), |e| level.contains(e));
+        for part in own.into_iter().filter(|e| parts.contains(*e)) {
             let Ok(mut part) = commands.get_entity(part) else { continue };
             match beyond {
                 Some(beyond) => part.insert(VisibilityRange { use_aabb: true, ..VisibilityRange::abrupt(0.0, beyond.max(0.0)) }),
@@ -777,6 +783,29 @@ mod tests {
     fn fewer_are_ordinary_parts() {
         let mut app = app();
         let object = model(&mut app, data(), Vec3::splat(0.4), &row()[1..]);
+        assert!(copies(&mut app).is_empty() && app.world().get::<ModelCopies>(object).is_none());
+    }
+
+    #[test]
+    fn copies_of_whats_attached_arent_the_carriers() {
+        let mut app = app();
+        // It holds one with as many parts as make copies, but that aren't marked as such.
+        let held = spawn_object(app.world_mut(), &LevelObjectData { static_geometry: false, ..data() });
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Cuboid::from_length(0.1));
+        for _ in 0..LEAST_COPIES {
+            let node = app.world_mut().spawn((Transform::default(), Visibility::default(), ChildOf(held))).id();
+            app.world_mut().spawn((Name::new("Leaf"), Mesh3d(mesh.clone()), Transform::default(), Visibility::default(), ChildOf(node)));
+        }
+        let data = LevelObjectData { static_geometry: false, ..data() };
+        let object = model(&mut app, data, Vec3::splat(0.4), &row()[1..]);
+        assert!(app.world().get::<ModelCopies>(object).is_none());
+        app.world_mut().entity_mut(held).insert(ChildOf(object));
+        // Its file read again, with that one on it.
+        let scene = app.world().get::<SceneRoot>(object).unwrap().0.clone();
+        app.world_mut().entity_mut(object).insert(SceneRoot(scene));
+        for _ in 0..4 {
+            app.update();
+        }
         assert!(copies(&mut app).is_empty() && app.world().get::<ModelCopies>(object).is_none());
     }
 

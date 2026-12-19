@@ -29,8 +29,10 @@ does, notes) are written by the game from these, never added to the engine.
       `world.spawn_prefab(path, at)` and `AssetKind::Prefab`: item 26 part 1)
 - [x] `set_solid(e, bool)`; `add_tag`, `remove_tag` while playing (now
       `physics.set_collision_enabled`, `tags.add`, `tags.remove`: 10)
-- [ ] `destroy_after(e, seconds)`, `set_visible(e, bool)`
-- [ ] Parent and child: `attach(child, to)`, `detach(child)` (Unreal `AttachToActor`)
+- [ ] `destroy_after(e, seconds)`
+- [x] `set_visible(e, bool)` (now `rendering.set_visible`: item 35 part 1)
+- [x] Parent and child: `attach(child, to)`, `detach(child)` (Unreal `AttachToActor`), also
+      to a bone (now `transform.attach_to`: item 35 part 1)
 - [ ] `class_of::<Door>(e)` to call another class's functions directly (`GetComponent<Door>()`)
 ## 2. Time
 - [x] `dt()`, `time()`, `after(seconds, "event")` (now `world.delta_seconds`,
@@ -333,6 +335,49 @@ roadmap item 16).
 - [ ] Console while playing (\` key): run events, set flags, teleport, god mode
 - [ ] Faster turnaround: rebuild only the game crate and reload it, keeping the level
 - [ ] A template game crate and one example game in `examples/`, using most of this
+
+## Roadmap item 35 in parts
+Four parts, each reviewed by itself. Attaching in the editor (Properties, and by
+dragging in the Scene list) isn't among them: it's a setting of the level's objects, in
+[Objects](OBJECTS.md) 6 (item 40) and [Editor](EDITOR.md) 3.
+
+- [x] 1. For game code, in Rust and C++ (C API 51):
+  - attach to a bone, an empty or an object of a model by its name in Blender
+    (`transform.attach_to`, with an offset and what's kept: `AttachRules`), list them
+    (`attach_points`), where one is (`attach_point`), what's attached to what
+    (`attach_parent`, `attached_to`). It follows after the animations, so in the same
+    frame. It hangs from the object and finds the bone by its name, so it survives the
+    model's file being read again
+  - show and hide (`rendering.set_visible`, `is_visible`), with or without what's
+    attached
+  - physics on and off (`physics.set_simulating`); attaching ends an object's
+    simulation, letting go starts it again; what's attached doesn't push what carries it
+  - collision on and off was there already (`physics.set_collision_enabled`)
+- [ ] 2. Data assets: a game's own kinds of data (an item's name, picture, model) as
+  files in its assets, declared in C++ or Rust with the same fields as a class, read by
+  game code, made and edited in the editor (the fields as Properties' rows), chosen in a
+  class's field by a picker. Unreal: `UPrimaryDataAsset`; Unity: ScriptableObject
+- [ ] 3. A 3D object drawn in a widget: a small scene of its own (the object, its light,
+  its camera), turned by game code or the mouse, not in the level's light or fog.
+  Unreal: a scene capture to a render target in UMG
+- [ ] 4. The Apartment, in C++ only: items from data assets, looking at one turned by the
+  mouse, the inventory, keys for locked doors. It also gives part 1's functions their
+  use in the Apartment itself, so far only in its tests (rule 4): `rendering.set_visible`
+  for an item that's put away in the inventory or being looked at (hidden with what's
+  attached, still there to be put back), `physics.set_simulating` for one that's let go of
+  where there's nothing to put it on, or that stands still until it's taken
+
+Later, found in part 1:
+- [ ] Characters can't be attached (onto a moving platform or a horse): their own movement
+      would have to stop, and go on when let go of
+- [ ] A point follows its bone's place and turn, not a bone animated in size
+- [ ] The wait for a loading model (`has_parts`) can end early when something attached to
+      it was destroyed meanwhile, or when the player's camera is attached to it
+- [ ] A box physics moves, set exactly on a solid one just as big (their sides flush), is
+      pushed off sideways as play starts; on a bigger one, or smaller itself, it rests. Was
+      so before this part (avian's contacts between a box and a mesh)
+- [ ] Points of the object's own besides the model's (Unreal's sockets, placed in the
+      model window: item 36)
 
 ## 10. Engine functions in our own style (Next up 13, rule 16)
 

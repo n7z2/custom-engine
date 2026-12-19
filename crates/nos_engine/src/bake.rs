@@ -51,6 +51,8 @@ use bevy::{
 };
 
 use crate::copies::{casts_baked_shadow, ModelCopy};
+use crate::level::LevelObject;
+use crate::physics::{has_parts, own_parts, parts_of};
 use crate::render::{
     lighting::{self, casts_shadow, ActiveLightingMethod, CastsNoShadow},
     light_groups::{LightGroups, ObjectGroups},
@@ -143,14 +145,9 @@ pub struct BakeReport {
 
 /// Removes [`StaticGeometry`] from an object and everything it spread to.
 pub fn clear_static(world: &mut World, root: Entity) {
-    let mut stack = vec![root];
-    while let Some(e) = stack.pop() {
-        let Ok(mut entity) = world.get_entity_mut(e) else {
-            continue;
-        };
-        entity.remove::<StaticGeometry>();
-        if let Some(children) = entity.get::<Children>() {
-            stack.extend(children.iter());
+    for part in own_parts(world, root) {
+        if let Ok(mut part) = world.get_entity_mut(part) {
+            part.remove::<StaticGeometry>();
         }
     }
 }
@@ -163,9 +160,12 @@ fn propagate_static_flag(
     parents: Query<&ChildOf>,
     statics: Query<(), With<StaticGeometry>>,
     meshes: Query<(), (With<Mesh3d>, Without<ModelCopy>)>,
+    objects: Query<(), With<LevelObject>>,
 ) {
+    // (What's attached to something Static isn't Static by that.)
     for root in &new_static {
-        for d in children.iter_descendants(root) {
+        let own = parts_of(root, |e| children.get(e).map(|c| c.to_vec()).unwrap_or_default(), |e| objects.contains(e));
+        for d in own {
             if meshes.contains(d) && !statics.contains(d) {
                 commands.entity(d).insert(StaticGeometry);
             }
@@ -174,7 +174,7 @@ fn propagate_static_flag(
     // Meshes that appear later (glTF scenes spawn asynchronously).
     for e in &new_meshes {
         let mut current = e;
-        while let Ok(parent) = parents.get(current) {
+        while let Some(parent) = parents.get(current).ok().filter(|_| !objects.contains(current)) {
             current = parent.parent();
             if statics.contains(current) {
                 commands.entity(e).insert(StaticGeometry);
@@ -200,7 +200,8 @@ fn bake_on_startup(settings: Res<BakeSettings>, mut countdown: ResMut<BakeCountd
 fn bake_countdown(
     mut countdown: ResMut<BakeCountdown>,
     mut requests: EventWriter<BakeLightingRequest>,
-    models: Query<&SceneRoot, (With<StaticGeometry>, Without<Children>)>,
+    models: Query<(&SceneRoot, Option<&Children>), With<StaticGeometry>>,
+    objects: Query<(), With<LevelObject>>,
     materials: Query<&MeshMaterial3d<NosMaterial>, With<StaticGeometry>>,
     assets: Res<Assets<NosMaterial>>,
     server: Res<AssetServer>,
@@ -208,7 +209,8 @@ fn bake_countdown(
     let failed = |model: &SceneRoot| {
         server.get_load_state(&model.0).is_some_and(|s| s.is_failed())
     };
-    if countdown.0.is_some() && models.iter().any(|model| !failed(model)) {
+    let loading = |(model, children)| !has_parts(children, |e| objects.contains(e)) && !failed(model);
+    if countdown.0.is_some() && models.iter().any(loading) {
         return;
     }
     // Their colour is needed for reflected light.
@@ -1095,6 +1097,45 @@ mod tests {
         app
     }
 
+
+    #[test]
+    fn whats_attached_to_a_static_model_is_neither_its_parts_nor_static() {
+        use crate::level::ObjectKind;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<Scene>()
+            .init_asset::<NosMaterial>()
+            .insert_resource(BakeCountdown(Some(0)))
+            .add_event::<BakeLightingRequest>()
+            .add_systems(Update, (propagate_static_flag, bake_countdown).chain());
+        // A scene that's still being read.
+        let scene = app.world().resource::<Assets<Scene>>().reserve_handle();
+        let table = app.world_mut().spawn((LevelObject(ObjectKind::Empty), StaticGeometry, SceneRoot(scene))).id();
+        let mesh = || Mesh3d(Handle::default());
+        let lamp = app.world_mut().spawn((LevelObject(ObjectKind::Empty), mesh(), ChildOf(table))).id();
+        let shade = app.world_mut().spawn((mesh(), ChildOf(lamp))).id();
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<BakeCountdown>().0, Some(0), "waits for the table, though a lamp is on it");
+        let top = app.world_mut().spawn((mesh(), ChildOf(table))).id();
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<BakeCountdown>().0, None);
+        let is_static = |app: &App| [top, lamp, shade].map(|e| app.world().get::<StaticGeometry>(e).is_some());
+        assert_eq!(is_static(&app), [true, false, false]);
+        // A Static thing on it stays so when the table no longer is, and the other way round.
+        app.world_mut().entity_mut(lamp).insert(StaticGeometry);
+        app.update();
+        clear_static(app.world_mut(), table);
+        assert_eq!(is_static(&app), [false, true, true]);
+        clear_static(app.world_mut(), lamp);
+        app.world_mut().entity_mut(table).insert(StaticGeometry);
+        app.update();
+        assert_eq!(is_static(&app), [true, false, false]);
+    }
 
     /// The light baked into `entity`'s mesh, at its first vertex.
     fn light_of(app: &App, entity: Entity) -> Option<[f32; 4]> {

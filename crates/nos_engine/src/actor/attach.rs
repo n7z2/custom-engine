@@ -1,35 +1,141 @@
-//! Attaching objects to others, and the player's view as something to attach
-//! to, like Unreal's `AttachToActor` and the player camera: a thing being
-//! carried, a torch in the hand, a lamp on a moving platform (rule 13). Guide:
-//! `docs/manual/ActorContext.md`, "transform" and "camera".
+//! Attaching objects to others, to a bone or an empty of their model, and to the
+//! player's view, like Unreal's `AttachToActor` with a socket and the player
+//! camera: a thing being carried, a torch in a moving hand, a lamp on a moving
+//! platform (rule 13). Guide: `docs/manual/ActorContext.md`, "transform" and
+//! "camera".
+//!
+//! An attached object hangs from the object it's attached to, not from the part of
+//! its model: that part goes as the model is built anew (its file changed) and may
+//! not be there yet (it's loading). Where it is from that object is worked out each
+//! frame after the animations ([`place_attached`]), so it's drawn with the pose of
+//! that frame.
 
-use bevy::prelude::*;
+use bevy::{ecs::entity_disabling::Disabled, prelude::*, transform::TransformSystem};
 
 use super::{
     group::{CameraGroup, TransformGroup},
-    looking::world_transform,
-    PlaySet, StopSet,
+    looking::{eyes_now, world_transform},
+    LogLevel, StopSet,
 };
 use crate::{
     character::{Character, Pawn},
+    level::{LevelObject, ObjectKind},
+    physics::{has_parts, let_go, move_props, own_parts, take_along},
     player::{PlayerCamera, PlayerController, PlayerViewArm},
     EngineMode,
 };
 
 pub(super) fn build(app: &mut App) {
     app.add_systems(OnExit(EngineMode::Playing), detach_all.in_set(StopSet::Cleanup))
-        // After the player's view is placed for this frame, so what follows it
-        // with a lag aims where the view is now, not where it was.
+        // Once what it follows is where it will be drawn: the player's view
+        // (`Update`), what physics moves and the bones.
         .add_systems(
-            Update,
-            follow_with_lag.after(PlaySet::Camera).run_if(in_state(EngineMode::Playing)),
+            PostUpdate,
+            place_attached
+                .after(bevy::app::Animation)
+                .after(move_props)
+                .before(TransformSystem::TransformPropagate)
+                .run_if(in_state(EngineMode::Playing).and(any_with_component::<AttachedInPlay>)),
         );
 }
 
-/// Attached by game code, `offset` from its parent; let go of when play stops.
+/// Where an object's location, rotation or size comes from as it's attached
+/// ([`AttachRules`]). Unreal: `EAttachmentRule`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AttachRule {
+    /// From what it's attached to, with the offset given. Unreal: `SnapToTarget`,
+    /// then a relative transform.
+    #[default]
+    Snap,
+    /// As it is in the world now; the offset's isn't used. Unreal: `KeepWorld`.
+    Keep,
+}
+
+impl AttachRule {
+    /// Its number in the C API; `None` for another number.
+    pub fn from_index(index: u32) -> Option<Self> {
+        [Self::Snap, Self::Keep].get(index as usize).copied()
+    }
+
+    pub fn index(self) -> u32 {
+        self as u32
+    }
+}
+
+/// How `transform.attach_to` puts an object onto another, each part of its place by
+/// itself; from then on all of it moves with that one. Unreal:
+/// `FAttachmentTransformRules`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AttachRules {
+    pub location: AttachRule,
+    pub rotation: AttachRule,
+    pub scale: AttachRule,
+}
+
+impl AttachRules {
+    /// Where and as big as what it's attached to, with the offset given.
+    /// Unreal: `SnapToTargetIncludingScale`.
+    pub const SNAP: Self = Self { location: AttachRule::Snap, rotation: AttachRule::Snap, scale: AttachRule::Snap };
+    /// There, with the offset given, but as big as it is: a thing put in a hand.
+    /// Unreal: `SnapToTargetNotIncludingScale`.
+    pub const SNAP_KEEP_SIZE: Self = Self { scale: AttachRule::Keep, ..Self::SNAP };
+    /// It stays where it is and goes along from there. Unreal: `KeepWorldTransform`.
+    pub const KEEP_PLACE: Self = Self { location: AttachRule::Keep, rotation: AttachRule::Keep, scale: AttachRule::Keep };
+
+    /// The offset of something that's at `now`, from what's at `target`.
+    fn offset(self, given: Transform, target: Transform, now: Transform) -> Transform {
+        let kept = from(target, now);
+        let pick = |rule| if rule == AttachRule::Snap { given } else { kept };
+        Transform {
+            translation: pick(self.location).translation,
+            rotation: pick(self.rotation).rotation,
+            scale: pick(self.scale).scale,
+        }
+    }
+}
+
+/// `place` (in the world) as seen from `target`: what `target.mul_transform` gives it
+/// back from.
+fn from(target: Transform, place: Transform) -> Transform {
+    // Something of no size has no inside to measure in.
+    let size = Vec3::select(target.scale.abs().cmplt(Vec3::splat(1e-6)), Vec3::ONE, target.scale);
+    let back = target.rotation.inverse();
+    Transform {
+        translation: back * (place.translation - target.translation) / size,
+        rotation: back * place.rotation,
+        scale: place.scale / size,
+    }
+}
+
+/// Attached by game code; let go of when play stops.
 #[derive(Component)]
-struct AttachedInPlay {
+pub(crate) struct AttachedInPlay {
+    /// From what it's attached to: the object, or the point of it.
     offset: Transform,
+    point: Option<AtPoint>,
+}
+
+/// The bone or empty of a model something is attached to.
+struct AtPoint {
+    name: String,
+    /// It, found by its name again when the model was built anew.
+    part: Option<Entity>,
+    /// Where it was last, from the object: its location and rotation.
+    pose: Transform,
+    /// The model isn't loaded yet: what the offset is worked out from once it is.
+    waiting: Option<(AttachRules, Transform)>,
+    /// The attached object's `Transform` as it was put: another now, and game code
+    /// moved it.
+    placed: Transform,
+    /// The log said that the model hasn't got it any more.
+    missed: bool,
+}
+
+impl AttachedInPlay {
+    /// Its place, from the object it's attached to.
+    fn place(&self) -> Transform {
+        self.point.as_ref().map_or(self.offset, |point| point.pose.mul_transform(self.offset))
+    }
 }
 
 /// An attached object catching up with its place rather than keeping to it:
@@ -76,25 +182,243 @@ impl CameraGroup<'_, '_> {
     }
 }
 
+/// The named parts of an object's model things can be attached to, nearest to its root
+/// first: bones, empties and the nodes its meshes are on, not the meshes themselves.
+fn points(world: &World, of: Entity) -> Vec<(Entity, &str)> {
+    if !is_there(world, of) {
+        return Vec::new();
+    }
+    let parts = own_parts(world, of).into_iter().skip(1).filter(|part| world.get::<Mesh3d>(*part).is_none());
+    parts.filter_map(|part| Some((part, world.get::<Name>(part)?.as_str()))).filter(|(_, name)| !name.is_empty()).collect()
+}
+
+fn find_point(world: &World, of: Entity, name: &str) -> Option<Entity> {
+    points(world, of).into_iter().find(|(_, n)| *n == name).map(|(part, _)| part)
+}
+
+/// Where `part` of `object` is from it: its location and rotation. Not its size:
+/// skeletons are often made in centimetres and sized down, and what's put in a hand
+/// shouldn't be. Nothing if it isn't a part of it any more.
+fn pose_of(world: &World, object: Entity, part: Entity) -> Option<Transform> {
+    let mut pose = *world.get::<Transform>(part)?;
+    let mut at = world.get::<ChildOf>(part)?.parent();
+    while at != object {
+        pose = world.get::<Transform>(at)?.mul_transform(pose);
+        at = world.get::<ChildOf>(at)?.parent();
+    }
+    Some(pose.with_scale(Vec3::ONE))
+}
+
+/// Whether `object` is a model whose parts aren't there (yet).
+fn is_loading(world: &World, object: Entity) -> bool {
+    let model = world.get::<LevelObject>(object).is_some_and(|o| matches!(o.0, ObjectKind::Model { .. }));
+    model && !has_parts(world.get::<Children>(object), |e| world.get::<LevelObject>(e).is_some())
+}
+
+fn name_of(world: &World, of: Entity) -> String {
+    world.get::<Name>(of).map_or_else(|| of.to_string(), |name| format!("\"{name}\""))
+}
+
+/// Whether it exists, not removed until play stops (`world.despawn`).
+pub(super) fn is_there(world: &World, of: Entity) -> bool {
+    world.get_entity(of).is_ok_and(|e| !e.contains::<Disabled>())
+}
+
+/// Where `parent` is in the world. The player's view in first person, and its arm, only
+/// follow after the actors: those as the player looks this frame, so what's put there and
+/// keeps its place or turn keeps it in a fast turn too. In third person the view goes by
+/// last frame's; only the arm by this frame's look.
+fn place_now(world: &mut World, parent: Entity) -> Transform {
+    let is_view = world.get::<PlayerCamera>(parent).is_some();
+    let is_arm = world.get::<PlayerViewArm>(parent).is_some();
+    match eyes_now(world) {
+        Some((eyes, first_person)) if is_arm || (is_view && first_person) => eyes,
+        _ => world_transform(world, parent),
+    }
+}
+
+/// `transform.attach_to`. What it can't do is an error, with why if that's for the log.
+fn attach(world: &mut World, child: Entity, parent: Entity, point: &str, mut offset: Transform, rules: AttachRules) -> Result<(), Option<String>> {
+    if !is_there(world, child) || !is_there(world, parent) || !offset.is_finite() {
+        return Err(None);
+    }
+    let mut up = Some(parent);
+    while let Some(at) = up {
+        if at == child {
+            return Err(None);
+        }
+        up = world.get::<ChildOf>(at).map(ChildOf::parent);
+    }
+    if world.get::<Character>(child).is_some() {
+        return Err(Some(format!("{} is a character, which its own movement moves", name_of(world, child))));
+    }
+    offset.rotation = if offset.rotation.length_squared() > 1e-6 { offset.rotation.normalize() } else { Quat::IDENTITY };
+    let mut at_point = None;
+    if !point.is_empty() {
+        let part = find_point(world, parent, point);
+        if part.is_none() && !is_loading(world, parent) {
+            let has: Vec<&str> = points(world, parent).into_iter().map(|(_, name)| name).collect();
+            let has = if has.is_empty() { "none".to_owned() } else { has.join(", ") };
+            return Err(Some(format!("{} has no attach point \"{point}\" (it has: {has})", name_of(world, parent))));
+        }
+        let pose = part.and_then(|part| pose_of(world, parent, part)).unwrap_or_default();
+        let waiting = part.is_none().then_some((rules, offset));
+        at_point = Some(AtPoint { name: point.to_owned(), part, pose, waiting, placed: default(), missed: false });
+    }
+    let now = world_transform(world, child);
+    take_along(world, child);
+    let target = place_now(world, parent).mul_transform(at_point.as_ref().map_or_else(default, |at| at.pose));
+    let mut attached = AttachedInPlay { offset: rules.offset(offset, target, now), point: at_point };
+    let place = attached.place();
+    if let Some(point) = &mut attached.point {
+        point.placed = place;
+    }
+    let mut child = world.entity_mut(child);
+    child.insert((ChildOf(parent), place, attached));
+    // Hidden by itself only, not with what it's attached to.
+    if child.get::<Visibility>() == Some(&Visibility::Inherited) {
+        child.insert(Visibility::Visible);
+    }
+    Ok(())
+}
+
+/// Lets go of `child` where it is; false if it isn't attached. Physics moves it again
+/// if it's set to.
+pub(crate) fn detach(world: &mut World, child: Entity) -> bool {
+    if world.get::<AttachedInPlay>(child).is_none() {
+        return false;
+    }
+    let place = world_transform(world, child);
+    // A later attach starts from where it is then, not from here.
+    if let Some(mut lag) = world.get_mut::<AttachLag>(child) {
+        lag.last = None;
+    }
+    let mut entity = world.entity_mut(child);
+    entity.remove::<(ChildOf, AttachedInPlay)>().insert(place);
+    if entity.get::<Visibility>() == Some(&Visibility::Visible) {
+        entity.insert(Visibility::Inherited);
+    }
+    let_go(world, child);
+    true
+}
+
+/// The objects attached to `to` itself or a part of it, those that are gone left out.
+pub(crate) fn attached_to(world: &World, to: Entity) -> Vec<Entity> {
+    let of_part = |part| world.get::<Children>(part).map(|c| c.to_vec()).unwrap_or_default();
+    let mut found: Vec<Entity> = own_parts(world, to).into_iter().flat_map(of_part).collect();
+    found.retain(|e| world.get::<AttachedInPlay>(*e).is_some() && world.get::<Disabled>(*e).is_none());
+    found
+}
+
+/// The objects attached to `to`, and those attached to them, and so on.
+pub(crate) fn all_attached_to(world: &World, to: Entity) -> Vec<Entity> {
+    let mut found = attached_to(world, to);
+    let mut next = 0;
+    while let Some(&one) = found.get(next) {
+        found.extend(attached_to(world, one));
+        next += 1;
+    }
+    found
+}
+
+/// What `who` carries: what's attached to it, and to the player's view if it's the
+/// player.
+pub(super) fn carried_by(world: &mut World, who: Entity) -> Vec<Entity> {
+    let mut found = all_attached_to(world, who);
+    if world.get::<PlayerController>(who).is_some() {
+        let mut views = world.query_filtered::<Entity, Or<(With<PlayerCamera>, With<PlayerViewArm>)>>();
+        let views: Vec<Entity> = views.iter(world).collect();
+        found.extend(views.into_iter().flat_map(|view| all_attached_to(world, view)));
+    }
+    found
+}
+
 impl TransformGroup<'_, '_> {
     /// Attaches `child` to `parent`, `offset` from it in the parent's own
     /// directions (−Z ahead, +Y up): from then on it moves and turns with it,
     /// the same frame, until [`TransformGroup::detach`] or play stops. Its
     /// transform is then `offset`, relative to the parent. Nothing if either is
-    /// gone or `parent` is attached to `child`. Unreal: `AActor::AttachToActor`.
+    /// gone or `parent` is attached to `child`. [`TransformGroup::attach_to`] has
+    /// more: a bone to attach to, and keeping its place or size; what it says of
+    /// attached objects goes for this too. Unreal: `AActor::AttachToActor`.
     pub fn attach(self, child: Entity, parent: Entity, offset: Transform) {
-        let world = &mut *self.ctx.ecs;
-        if child == parent || world.get_entity(child).is_err() || world.get_entity(parent).is_err() {
-            return;
-        }
-        let mut up = Some(parent);
-        while let Some(at) = up {
-            if at == child {
-                return;
+        self.attach_to(child, parent, "", offset, AttachRules::SNAP);
+    }
+
+    /// Attaches `child` to `point` of `parent`: a bone or an empty of its model by
+    /// its name in Blender ([`TransformGroup::attach_points`]), or "" for the
+    /// object itself. From then on it moves and turns with it, the same frame its
+    /// animation moves it, until [`TransformGroup::detach`] or play stops.
+    ///
+    /// `rules` say what becomes of its location, rotation and size: from the point,
+    /// with `offset` (metres and turn in the point's own directions), or kept as
+    /// they are in the world now ([`AttachRules`]). A point has no size of its own,
+    /// whatever the skeleton's is; the object's counts.
+    ///
+    /// While attached:
+    /// - its transform is from the object it's attached to, also at a point: moved by
+    ///   `set_of` or `teleport`, it stays attached there
+    /// - physics doesn't move it; let go of, it does again, from standing still,
+    ///   unless turned off (`physics.set_simulating`)
+    /// - it's solid, but not for what carries it nor for what else that carries
+    /// - it's hidden, destroyed and Static by itself: a Static one's baked light and
+    ///   shadow stay where they were. If what it's attached to is destroyed, it's let
+    ///   go of where it is
+    ///
+    /// For a model still loading, it's there once the model is. Its file changed in
+    /// the editor, the point is found again by its name; gone, it stays where the
+    /// point was, and the log says so. False, and it stays as it was, if either is
+    /// gone, `parent` is attached to `child`, there's no such point or `child` is a
+    /// character (the log says so). Unreal: `AActor::AttachToActor` with a
+    /// `SocketName` and `FAttachmentTransformRules`; Unity: `Transform.SetParent`
+    /// with a bone; Godot: `BoneAttachment3D`.
+    pub fn attach_to(self, child: Entity, parent: Entity, point: &str, offset: Transform, rules: AttachRules) -> bool {
+        match attach(self.ctx.ecs, child, parent, point, offset, rules) {
+            Ok(()) => true,
+            Err(why) => {
+                if let Some(why) = why {
+                    self.ctx.log().write(LogLevel::Warning, &format!("transform.attach_to: not attached, as {why}"));
+                }
+                false
             }
-            up = world.get::<ChildOf>(at).map(ChildOf::parent);
         }
-        world.entity_mut(child).insert((ChildOf(parent), offset, AttachedInPlay { offset }));
+    }
+
+    /// The names of what things can be attached to on `of`'s model, parents first:
+    /// its bones, its empties and its objects, as named in Blender. None for what
+    /// isn't a model, or one that's still loading. Unreal:
+    /// `USceneComponent::GetAllSocketNames`.
+    pub fn attach_points(self, of: Entity) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for (_, name) in points(self.ctx.ecs, of) {
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_owned());
+            }
+        }
+        names
+    }
+
+    /// Where `point` of `of`'s model is in the world, and the way it's turned: the
+    /// end of a gun, a monster's mouth. As last drawn, for one that's animated: the
+    /// animations move on after the classes' `on_tick`. Its size is the object's.
+    /// Nothing if it has no such point. Unreal: `USceneComponent::GetSocketTransform`.
+    pub fn attach_point(self, of: Entity, point: &str) -> Option<Transform> {
+        let world = &*self.ctx.ecs;
+        let pose = pose_of(world, of, find_point(world, of, point)?)?;
+        Some(world_transform(world, of).mul_transform(pose))
+    }
+
+    /// What `child` is attached to: the object, also at a point of it. Nothing if it
+    /// isn't attached. Unreal: `AActor::GetAttachParentActor`.
+    pub fn attach_parent(self, child: Entity) -> Option<Entity> {
+        self.ctx.get::<AttachedInPlay>(child)?;
+        self.ctx.get::<ChildOf>(child).map(ChildOf::parent)
+    }
+
+    /// The objects attached to `parent`, at any point of it; not those attached to
+    /// them. Unreal: `AActor::GetAttachedActors`.
+    pub fn attached_to(self, parent: Entity) -> Vec<Entity> {
+        attached_to(self.ctx.ecs, parent)
     }
 
     /// Lets an attached object catch up with its place instead of keeping to
@@ -116,8 +440,8 @@ impl TransformGroup<'_, '_> {
         if location_speed == 0.0 && rotation_speed == 0.0 {
             entity.remove::<AttachLag>();
             // Back in its place.
-            if let Some(offset) = entity.get::<AttachedInPlay>().map(|a| a.offset) {
-                entity.insert(offset);
+            if let Some(place) = entity.get::<AttachedInPlay>().map(AttachedInPlay::place) {
+                entity.insert(place);
             }
             return;
         }
@@ -129,47 +453,59 @@ impl TransformGroup<'_, '_> {
         }
     }
 
-    /// Lets go of an attached object where it is now. Nothing if it isn't
-    /// attached. Unreal: `AActor::DetachFromActor`.
+    /// Lets go of an attached object where it is now. Physics moves it from there if
+    /// it's set to, from standing still: give it a speed with `physics.set_velocity`
+    /// or a push to throw it. Nothing if it isn't attached. Unreal:
+    /// `AActor::DetachFromActor`.
     pub fn detach(self, child: Entity) {
-        let world = &mut *self.ctx.ecs;
-        if world.get::<AttachedInPlay>(child).is_none() {
-            return;
-        }
-        let place = world_transform(world, child);
-        // A later attach starts from where it is then, not from here.
-        if let Some(mut lag) = world.get_mut::<AttachLag>(child) {
-            lag.last = None;
-        }
-        world.entity_mut(child).remove::<(ChildOf, AttachedInPlay)>().insert(place);
+        detach(self.ctx.ecs, child);
     }
 }
 
-/// An attached object was put at `offset` from what it's attached to
+/// An attached object was put at `to`, from the object it's attached to
 /// ([`crate::teleport`]): its place from now on, also with a lag. Nothing for one
 /// that isn't attached.
-pub(crate) fn set_attached_place(world: &mut World, child: Entity, offset: Transform) {
+pub(crate) fn set_attached_place(world: &mut World, child: Entity, to: Transform) {
     let Some(mut attached) = world.get_mut::<AttachedInPlay>(child) else { return };
-    attached.offset = offset;
+    attached.moved(to);
     let place = world_transform(world, child);
     if let Some(mut lag) = world.get_mut::<AttachLag>(child) {
         lag.last = Some(place);
     }
 }
 
+impl AttachedInPlay {
+    /// It was put at `to`, from the object it's attached to.
+    fn moved(&mut self, to: Transform) {
+        self.offset = match &mut self.point {
+            None => to,
+            Some(point) => {
+                point.placed = to;
+                point.waiting = None;
+                from(point.pose, to)
+            }
+        };
+    }
+}
+
 /// Before the level is put back as it was.
-fn detach_all(mut commands: Commands, attached: Query<Entity, Or<(With<AttachedInPlay>, With<AttachLag>)>>) {
-    for entity in &attached {
+fn detach_all(mut commands: Commands, mut attached: Query<(Entity, Option<&mut Visibility>), Or<(With<AttachedInPlay>, With<AttachLag>)>>) {
+    for (entity, visibility) in &mut attached {
+        if let Some(mut shown) = visibility.filter(|v| **v == Visibility::Visible) {
+            *shown = Visibility::Inherited;
+        }
         commands.entity(entity).remove::<(ChildOf, AttachedInPlay, AttachLag)>();
     }
 }
 
-/// Moves each attached object with a lag a share of the way to its place,
-/// parents before what's attached to them.
-fn follow_with_lag(world: &mut World, lagging: &mut QueryState<(Entity, &ChildOf), (With<AttachLag>, With<AttachedInPlay>)>) {
-    let mut list: Vec<(usize, Entity, Entity)> = lagging
+/// Puts each object that's attached to a point, or has a lag, where it is this frame:
+/// with the point, or a share of the way to its place. What carries others first.
+#[allow(clippy::type_complexity)]
+fn place_attached(world: &mut World, attached: &mut QueryState<(Entity, &ChildOf, &AttachedInPlay, Has<AttachLag>)>) {
+    let mut list: Vec<(usize, Entity, Entity)> = attached
         .iter(world)
-        .map(|(child, of)| {
+        .filter(|(.., attached, lags)| attached.point.is_some() || *lags)
+        .map(|(child, of, ..)| {
             let mut depth = 0;
             let mut at = child;
             while let Some(up) = world.get::<ChildOf>(at) {
@@ -185,22 +521,58 @@ fn follow_with_lag(world: &mut World, lagging: &mut QueryState<(Entity, &ChildOf
     list.sort();
     let dt = world.resource::<Time>().delta_secs();
     for (_, child, parent) in list {
+        follow_point(world, child, parent);
+        let Some(place) = world.get::<AttachedInPlay>(child).map(AttachedInPlay::place) else { continue };
         let parent_place = world_transform(world, parent);
-        let offset = world.get::<AttachedInPlay>(child).map_or_else(Transform::default, |a| a.offset);
-        let target = parent_place.mul_transform(offset);
-        let Some(mut lag) = world.get_mut::<AttachLag>(child) else { continue };
-        let share = |speed: f32| if speed > 0.0 { 1.0 - (-speed * dt).exp() } else { 1.0 };
-        let now = match lag.last {
-            None => target,
-            Some(last) => Transform {
-                translation: last.translation.lerp(target.translation, share(lag.location_speed)),
-                rotation: last.rotation.slerp(target.rotation, share(lag.rotation_speed)),
-                scale: target.scale,
-            },
+        let local = match world.get_mut::<AttachLag>(child) {
+            None => place,
+            Some(mut lag) => {
+                let target = parent_place.mul_transform(place);
+                let share = |speed: f32| if speed > 0.0 { 1.0 - (-speed * dt).exp() } else { 1.0 };
+                let now = match lag.last {
+                    None => target,
+                    Some(last) => Transform {
+                        translation: last.translation.lerp(target.translation, share(lag.location_speed)),
+                        rotation: last.rotation.slerp(target.rotation, share(lag.rotation_speed)),
+                        scale: target.scale,
+                    },
+                };
+                lag.last = Some(now);
+                from(parent_place, now)
+            }
         };
-        lag.last = Some(now);
-        let local = Transform::from_matrix(parent_place.compute_matrix().inverse() * now.compute_matrix());
-        world.entity_mut(child).insert(local);
+        if let Some(mut transform) = world.get_mut::<Transform>(child) {
+            transform.set_if_neq(local);
+        }
+        if let Some(point) = world.get_mut::<AttachedInPlay>(child).and_then(|a| a.into_inner().point.as_mut()) {
+            point.placed = local;
+        }
+    }
+}
+
+/// Notes where the point `child` is attached to is now, if it's attached to one, and
+/// whether game code moved it from there.
+fn follow_point(world: &mut World, child: Entity, parent: Entity) {
+    let Some(point) = world.get::<AttachedInPlay>(child).and_then(|a| a.point.as_ref()) else { return };
+    let seen = |part: Entity| Some((part, pose_of(world, parent, part)?));
+    let found = point.part.and_then(seen).or_else(|| find_point(world, parent, &point.name).and_then(seen));
+    let waits = found.is_none() && is_loading(world, parent);
+    let now = world.get::<Transform>(child).copied().unwrap_or_default();
+    let parent_place = world_transform(world, parent);
+    let lags = world.get::<AttachLag>(child).is_some();
+    let Some(attached) = world.get_mut::<AttachedInPlay>(child).map(Mut::into_inner) else { return };
+    if !lags && attached.point.as_ref().is_some_and(|p| p.placed != now) {
+        attached.moved(now);
+    }
+    let Some(point) = &mut attached.point else { return };
+    if let Some((part, pose)) = found {
+        (point.part, point.pose, point.missed) = (Some(part), pose, false);
+        if let Some((rules, given)) = point.waiting.take() {
+            attached.offset = rules.offset(given, parent_place.mul_transform(pose), parent_place.mul_transform(now));
+        }
+    } else if !waits && !std::mem::replace(&mut point.missed, true) {
+        let name = point.name.clone();
+        warn!("{} has no attach point \"{name}\" any more: {} stays where it was", name_of(world, parent), name_of(world, child));
     }
 }
 
@@ -209,9 +581,419 @@ mod tests {
     use super::*;
     use crate::{
         actor::ActorContext,
-        level::{spawn_object, LevelObjectData, Shape},
-        testing::{run, solid, stop, test_app},
+        level::{spawn_object, HiddenInGame, LevelObjectData, Shape},
+        physics::{ColliderOwner, PhysicsProp, PropBody},
+        testing::{floor, run, solid, stop, test_app},
     };
+
+    fn cube(size: f32, at: Vec3) -> LevelObjectData {
+        solid(Shape::Cuboid { size: [size; 3] }, Transform::from_translation(at))
+    }
+
+    fn crate_at(app: &mut App, at: Vec3) -> Entity {
+        spawn_object(app.world_mut(), &LevelObjectData { physics: Some(PhysicsProp::default()), ..cube(1.0, at) })
+    }
+
+    fn ctx(app: &mut App, entity: Entity) -> ActorContext<'_> {
+        ActorContext { ecs: app.world_mut(), entity }
+    }
+
+    /// Where it's drawn.
+    fn drawn(app: &App, of: Entity) -> Transform {
+        app.world().get::<GlobalTransform>(of).unwrap().compute_transform()
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        a.abs_diff_eq(b, 1e-3)
+    }
+
+    /// The parts of a robot's model as Blender's files have them, made in centimetres:
+    /// Armature > Arm > Hand > Grip (an empty), and its mesh.
+    fn rig(app: &mut App, robot: Entity) -> Entity {
+        let world = app.world_mut();
+        let part = |world: &mut World, name: &str, of: Entity, at: Transform| {
+            world.spawn((Name::new(name.to_owned()), at, Visibility::default(), ChildOf(of))).id()
+        };
+        let scene = world.spawn((Transform::default(), Visibility::default(), ChildOf(robot))).id();
+        let armature = part(world, "Armature", scene, Transform::from_scale(Vec3::splat(0.01)));
+        let arm = part(world, "Arm", armature, Transform::from_xyz(0.0, 150.0, 0.0));
+        let hand = part(world, "Hand", arm, Transform::from_xyz(50.0, 0.0, 0.0));
+        part(world, "Grip", hand, Transform::from_xyz(10.0, 0.0, 0.0));
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(Cuboid::new(30.0, 30.0, 30.0));
+        let body = part(world, "Robot.0", armature, Transform::from_xyz(0.0, 100.0, 0.0));
+        world.entity_mut(body).insert(Mesh3d(mesh));
+        arm
+    }
+
+    /// A model whose file isn't there, so its parts are those [`rig`] gives it.
+    fn robot(app: &mut App, at: Transform) -> Entity {
+        let kind = ObjectKind::Model { path: "Robot.glb".into(), animated: false, autoplay: None };
+        spawn_object(app.world_mut(), &LevelObjectData::new("Robot", at, kind))
+    }
+
+    /// Swings the arms [`Swinging`] as an animation would: after the classes ran.
+    #[derive(Component)]
+    struct Swinging;
+
+    fn swing(mut arms: Query<&mut Transform, With<Swinging>>) {
+        for mut arm in &mut arms {
+            arm.rotate_y(0.1);
+        }
+    }
+
+    fn robot_app() -> App {
+        let mut app = test_app(60.0);
+        app.add_systems(PostUpdate, swing.in_set(bevy::app::Animation).before(TransformSystem::TransformPropagate));
+        app
+    }
+
+    #[test]
+    fn what_a_bone_holds_is_drawn_with_the_pose_of_that_frame() {
+        let mut app = robot_app();
+        let robot = robot(&mut app, Transform::from_xyz(2.0, 0.0, 0.0).with_rotation(Quat::from_rotation_y(0.5)));
+        let arm = rig(&mut app, robot);
+        let thing = spawn_object(app.world_mut(), &cube(0.2, Vec3::new(-5.0, 0.5, 0.0)));
+        run(&mut app, 0.1);
+        assert_eq!(ctx(&mut app, thing).transform().attach_points(robot), ["Armature", "Arm", "Hand", "Grip"], "not the mesh");
+        let at = ctx(&mut app, thing).transform().attach_point(robot, "Grip").unwrap();
+        assert!(near(at.translation, Vec3::X * 2.0 + Quat::from_rotation_y(0.5) * Vec3::new(0.6, 1.5, 0.0)), "{at:?}");
+        assert_eq!(at.scale, Vec3::ONE, "not the skeleton's hundredth");
+        assert_eq!(ctx(&mut app, thing).transform().attach_point(robot, "grip"), None);
+
+        app.world_mut().entity_mut(arm).insert(Swinging);
+        let offset = Transform::from_xyz(0.1, 0.0, 0.0);
+        assert!(ctx(&mut app, thing).transform().attach_to(thing, robot, "Grip", offset, AttachRules::SNAP_KEEP_SIZE));
+        assert_eq!(ctx(&mut app, thing).transform().attach_parent(thing), Some(robot));
+        assert_eq!(ctx(&mut app, thing).transform().attached_to(robot), [thing]);
+        for _ in 0..20 {
+            app.update();
+            let grip = find_point(app.world(), robot, "Grip").unwrap();
+            let (grip, held) = (drawn(&app, grip), drawn(&app, thing));
+            assert!(near(held.translation, grip.translation + grip.rotation * offset.translation), "{held:?} {grip:?}");
+            assert!(held.rotation.angle_between(grip.rotation) < 1e-3 && near(held.scale, Vec3::ONE));
+        }
+
+        // Moved by the game, it stays there, from the hand.
+        let before = *app.world().get::<Transform>(thing).unwrap();
+        ctx(&mut app, thing).transform().set_of(thing, before.with_translation(before.translation + Vec3::Y * 0.5));
+        for _ in 0..5 {
+            app.update();
+            let grip = drawn(&app, find_point(app.world(), robot, "Grip").unwrap());
+            let held = drawn(&app, thing).translation;
+            assert!(near(held, grip.translation + grip.rotation * offset.translation + Vec3::Y * 0.5), "{held} {grip:?}");
+        }
+
+        // The robot goes elsewhere: so does what it holds. Let go of, it stays.
+        ctx(&mut app, thing).transform().teleport(robot, Transform::from_xyz(0.0, 0.0, 8.0), false);
+        app.update();
+        let held = drawn(&app, thing);
+        assert!(held.translation.distance(Vec3::new(0.0, 1.5, 8.0)) < 1.0, "{held:?}");
+        ctx(&mut app, thing).transform().detach(thing);
+        run(&mut app, 0.1);
+        assert!(near(drawn(&app, thing).translation, held.translation));
+        assert_eq!(ctx(&mut app, thing).transform().attach_parent(thing), None);
+
+        ctx(&mut app, thing).transform().attach_to(thing, robot, "Hand", default(), AttachRules::SNAP);
+        stop(&mut app);
+        assert!(app.world().get::<ChildOf>(thing).is_none());
+        assert_eq!(*app.world().get::<Transform>(thing).unwrap(), Transform::from_xyz(-5.0, 0.5, 0.0));
+    }
+
+    #[test]
+    fn rules_say_what_it_keeps() {
+        let mut app = robot_app();
+        let robot = robot(&mut app, Transform::from_xyz(0.0, 0.0, 2.0).with_scale(Vec3::splat(2.0)));
+        rig(&mut app, robot);
+        let start = Transform::from_xyz(3.0, 1.0, 0.0).with_rotation(Quat::from_rotation_x(0.4)).with_scale(Vec3::splat(0.5));
+        let thing = spawn_object(app.world_mut(), &solid(Shape::Cuboid { size: [0.2; 3] }, start));
+        run(&mut app, 0.1);
+        let offset = Transform::from_xyz(0.0, 0.0, -0.1).with_scale(Vec3::splat(0.25));
+        let hand = Vec3::new(1.0, 3.0, 2.0);
+        let turn = AttachRules { rotation: AttachRule::Keep, ..AttachRules::SNAP_KEEP_SIZE };
+        for (point, rules, at, rotation, size) in [
+            ("Hand", AttachRules::SNAP, hand - Vec3::Z * 0.2, Quat::IDENTITY, 0.5),
+            ("Hand", AttachRules::SNAP_KEEP_SIZE, hand - Vec3::Z * 0.2, Quat::IDENTITY, 0.5),
+            ("", turn, Vec3::new(0.0, 0.0, 1.8), start.rotation, 0.5),
+            ("Hand", AttachRules::KEEP_PLACE, start.translation, start.rotation, 0.5),
+        ] {
+            ctx(&mut app, thing).transform().teleport(thing, start, false);
+            assert!(ctx(&mut app, thing).transform().attach_to(thing, robot, point, offset, rules));
+            app.update();
+            let held = drawn(&app, thing);
+            assert!(near(held.translation, at), "{point} {rules:?}: {held:?}");
+            assert!(held.rotation.angle_between(rotation) < 1e-3 && near(held.scale, Vec3::splat(size)), "{point} {rules:?}: {held:?}");
+            ctx(&mut app, thing).transform().detach(thing);
+        }
+        for index in [0, 1] {
+            assert_eq!(AttachRule::from_index(index).map(AttachRule::index), Some(index));
+        }
+        assert_eq!(AttachRule::from_index(2), None);
+    }
+
+    #[test]
+    fn its_there_once_the_model_is_and_again_when_thats_made_anew() {
+        for rules in [AttachRules::SNAP_KEEP_SIZE, AttachRules::KEEP_PLACE] {
+            let mut app = robot_app();
+            let robot = robot(&mut app, Transform::IDENTITY);
+            let thing = spawn_object(app.world_mut(), &cube(0.2, Vec3::new(3.0, 1.0, 0.0)));
+            assert!(ctx(&mut app, thing).transform().attach_points(robot).is_empty());
+            assert!(ctx(&mut app, thing).transform().attach_to(thing, robot, "Hand", default(), rules), "still loading");
+            run(&mut app, 0.1);
+            let arm = rig(&mut app, robot);
+            app.update();
+            let at = if rules == AttachRules::KEEP_PLACE { Vec3::new(3.0, 1.0, 0.0) } else { Vec3::new(0.5, 1.5, 0.0) };
+            assert!(near(drawn(&app, thing).translation, at), "{rules:?}: {}", drawn(&app, thing).translation);
+
+            // Its file changed: new parts in place of the old ones, the thing still there.
+            let turned = Quat::from_rotation_y(1.0);
+            app.world_mut().get_mut::<Transform>(arm).unwrap().rotation = turned;
+            app.update();
+            let before = drawn(&app, thing).translation;
+            let scene = app.world().get::<Children>(robot).unwrap().iter().find(|e| *e != thing).unwrap();
+            app.world_mut().entity_mut(scene).despawn();
+            run(&mut app, 0.1);
+            assert!(near(drawn(&app, thing).translation, before), "waits where it was");
+            rig(&mut app, robot);
+            app.update();
+            assert!(near(drawn(&app, thing).translation, at), "{rules:?}: {}", drawn(&app, thing).translation);
+        }
+    }
+
+    /// The player turned this frame, which the view and its arm follow after the actors.
+    #[test]
+    fn its_turn_is_kept_though_the_view_turns_that_frame() {
+        for arm_length in [0.0, 3.0] {
+            let mut app = robot_app();
+            app.world_mut().spawn(crate::testing::player_camera());
+            spawn_object(app.world_mut(), &floor());
+            let player = spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+            let cup = spawn_object(app.world_mut(), &cube(0.2, Vec3::new(0.0, 1.0, -1.0)));
+            run(&mut app, 0.2);
+            ctx(&mut app, player).camera().set_arm_length(arm_length);
+            run(&mut app, 0.1);
+            let view = if arm_length > 0.0 { ctx(&mut app, player).camera().arm_object() } else { ctx(&mut app, player).camera().object() };
+            app.world_mut().get_mut::<Pawn>(player).unwrap().yaw += 1.0;
+            assert!(ctx(&mut app, player).transform().attach_to(cup, view.unwrap(), "", default(), AttachRules::KEEP_PLACE));
+            app.update();
+            let held = drawn(&app, cup);
+            assert!(near(held.translation, Vec3::new(0.0, 1.0, -1.0)), "{arm_length}: {held:?}");
+            assert!(held.rotation.angle_between(Quat::IDENTITY) < 1e-3, "{arm_length}: {held:?}");
+        }
+    }
+
+    /// Without a player the camera stays where the game attached it.
+    #[test]
+    fn its_place_is_kept_on_a_view_thats_attached_itself() {
+        let mut app = robot_app();
+        let camera = app.world_mut().spawn(crate::testing::player_camera()).id();
+        let car = spawn_object(app.world_mut(), &cube(1.0, Vec3::new(50.0, 1.0, 0.0)));
+        let gun = spawn_object(app.world_mut(), &cube(0.2, Vec3::new(50.0, 2.0, -1.0)));
+        run(&mut app, 0.1);
+        assert_eq!(ctx(&mut app, car).camera().object(), Some(camera));
+        assert!(ctx(&mut app, car).transform().attach_to(camera, car, "", Transform::from_xyz(0.0, 1.0, 0.0), AttachRules::SNAP));
+        app.update();
+        assert!(ctx(&mut app, car).transform().attach_to(gun, camera, "", default(), AttachRules::KEEP_PLACE));
+        app.update();
+        assert!(near(drawn(&app, gun).translation, Vec3::new(50.0, 2.0, -1.0)), "{:?}", drawn(&app, gun));
+        // And it goes along.
+        ctx(&mut app, car).transform().set_of(car, Transform::from_xyz(60.0, 1.0, 0.0));
+        app.update();
+        assert!(near(drawn(&app, gun).translation, Vec3::new(60.0, 2.0, -1.0)), "{:?}", drawn(&app, gun));
+    }
+
+    #[test]
+    fn a_body_waits_for_the_model_below_it_though_something_is_on_that() {
+        // A lamp attached to the table while that's loading, or the table to a cart.
+        for table_is_attached in [false, true] {
+            let mut app = robot_app();
+            app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Editing);
+            app.update();
+            let table = robot(&mut app, Transform::from_xyz(0.0, 2.0, 0.0));
+            // Its file is still being read.
+            let scene = app.world().resource::<Assets<Scene>>().reserve_handle();
+            app.world_mut().entity_mut(table).insert(SceneRoot(scene));
+            let other = spawn_object(app.world_mut(), &cube(0.2, Vec3::new(3.0, 2.0, 0.0)));
+            let book = crate_at(&mut app, Vec3::new(0.0, 4.0, 0.0));
+            app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+            let (child, parent) = if table_is_attached { (table, other) } else { (other, table) };
+            ctx(&mut app, child).transform().attach_to(child, parent, "", default(), AttachRules::KEEP_PLACE);
+            run(&mut app, 1.0);
+            assert_eq!(drawn(&app, book).translation.y, 4.0, "{table_is_attached}: waits for the table");
+            let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Cuboid::new(3.0, 0.5, 3.0));
+            app.world_mut().spawn((Mesh3d(mesh), Transform::default(), Visibility::default(), ChildOf(table)));
+            run(&mut app, 2.0);
+            let at = drawn(&app, book).translation;
+            assert!((at.y - 2.75).abs() < 0.05, "{table_is_attached}: on it: {at}");
+        }
+    }
+
+    #[test]
+    fn what_cant_be_attached_stays_as_it_was() {
+        let mut app = robot_app();
+        let robot = robot(&mut app, Transform::IDENTITY);
+        rig(&mut app, robot);
+        let thing = spawn_object(app.world_mut(), &cube(0.2, Vec3::X));
+        let person = spawn_object(app.world_mut(), &LevelObjectData::new("Player", Transform::IDENTITY, ObjectKind::Player));
+        run(&mut app, 0.1);
+        let mut ctx = ctx(&mut app, thing);
+        for (child, parent, point, offset) in [
+            (thing, robot, "Foot", Transform::IDENTITY),
+            (thing, robot, "", Transform::from_translation(Vec3::NAN)),
+            (thing, thing, "", Transform::IDENTITY),
+            (thing, Entity::PLACEHOLDER, "", Transform::IDENTITY),
+            (Entity::PLACEHOLDER, robot, "", Transform::IDENTITY),
+            (person, robot, "Hand", Transform::IDENTITY),
+        ] {
+            assert!(!ctx.transform().attach_to(child, parent, point, offset, AttachRules::SNAP), "{point} {offset:?}");
+        }
+        assert_eq!(ctx.transform().attach_parent(thing), None);
+        assert_eq!(ctx.transform().get_of(thing), Some(Transform::from_translation(Vec3::X)));
+        assert!(ctx.transform().attached_to(robot).is_empty());
+    }
+
+    /// The bug this had: its body stayed, and its place in the world was taken for its
+    /// place from what it's attached to.
+    #[test]
+    fn physics_lets_go_of_whats_attached_and_takes_it_back() {
+        let mut app = robot_app();
+        spawn_object(app.world_mut(), &floor());
+        let tray = spawn_object(app.world_mut(), &cube(0.5, Vec3::new(6.0, 4.0, 0.0)));
+        let thing = crate_at(&mut app, Vec3::new(0.0, 5.0, 0.0));
+        // Asleep on top of it, later.
+        let rests = crate_at(&mut app, Vec3::new(0.0, 6.0, 0.0));
+        run(&mut app, 2.5);
+        assert!((drawn(&app, rests).translation.y - 1.5).abs() < 0.05, "{:?}", drawn(&app, rests));
+        assert!(ctx(&mut app, thing).transform().attach_to(thing, tray, "", Transform::from_xyz(0.0, -1.0, 0.0), AttachRules::SNAP_KEEP_SIZE));
+        assert!(!ctx(&mut app, thing).physics().is_simulating(thing));
+        for _ in 0..90 {
+            app.update();
+            assert!(near(drawn(&app, thing).translation, Vec3::new(6.0, 3.0, 0.0)), "{:?}", drawn(&app, thing));
+        }
+        let bodies = |app: &mut App| app.world_mut().query::<&PropBody>().iter(app.world()).count();
+        assert_eq!(bodies(&mut app), 1);
+        assert!((drawn(&app, rests).translation.y - 0.5).abs() < 0.05, "fell: {:?}", drawn(&app, rests));
+        let hit = ctx(&mut app, tray).physics().cast_ray(Vec3::new(9.0, 3.0, 0.0), Vec3::new(6.0, 3.0, 0.0), &[]).unwrap();
+        assert_eq!(hit.object, thing, "still solid");
+
+        // Let go of: it falls from standing still, or as it's thrown.
+        ctx(&mut app, thing).transform().detach(thing);
+        assert!(ctx(&mut app, thing).physics().is_simulating(thing));
+        assert!(ctx(&mut app, thing).physics().set_velocity(thing, Vec3::Z * 2.0));
+        app.update();
+        assert!(drawn(&app, thing).translation.distance(Vec3::new(6.0, 3.0, 0.0)) < 0.1, "{:?}", drawn(&app, thing));
+        run(&mut app, 0.5);
+        let at = drawn(&app, thing).translation;
+        assert!((1.5..2.2).contains(&at.y) && (at.z - 1.0).abs() < 0.15 && (at.x - 6.0).abs() < 0.01, "{at}");
+        let solid = app.world_mut().query::<&ColliderOwner>().iter(app.world()).filter(|o| o.0 == thing).count();
+        assert_eq!(solid, 1, "its body only");
+
+        // Attached as play stops: all of it back.
+        ctx(&mut app, thing).transform().attach(thing, tray, Transform::IDENTITY);
+        run(&mut app, 0.1);
+        stop(&mut app);
+        assert_eq!(*app.world().get::<Transform>(thing).unwrap(), Transform::from_xyz(0.0, 5.0, 0.0));
+        assert!(app.world().get::<PhysicsProp>(thing).is_some() && bodies(&mut app) == 0);
+        assert_eq!(app.world_mut().query::<&ColliderOwner>().iter(app.world()).count(), 0);
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        run(&mut app, 2.5);
+        assert!((drawn(&app, thing).translation.y - 0.5).abs() < 0.05, "played again: {:?}", drawn(&app, thing));
+    }
+
+    #[test]
+    fn what_carries_isnt_pushed_by_what_it_carries() {
+        // A crate with a solid thing half in it, attached before and after its body is made.
+        for after in [0.0, 1.0] {
+            let mut app = robot_app();
+            spawn_object(app.world_mut(), &floor());
+            let crate_ = crate_at(&mut app, Vec3::new(0.0, 0.5, 0.0));
+            let handle = spawn_object(app.world_mut(), &cube(0.5, Vec3::new(5.0, 1.1, 0.0)));
+            if after > 0.0 {
+                run(&mut app, after);
+            }
+            ctx(&mut app, handle).transform().attach(handle, crate_, Transform::from_xyz(0.0, 0.6, 0.0));
+            run(&mut app, 1.5);
+            let at = drawn(&app, crate_).translation;
+            assert!(at.with_y(0.0).length() < 0.02 && (at.y - 0.5).abs() < 0.02, "{after}: {at}");
+            assert!(drawn(&app, handle).translation.distance(at + Vec3::Y * 0.6) < 0.15, "{after}: {:?}", drawn(&app, handle));
+            // Its shape is its own only: it weighs what it did, and rays tell the two apart.
+            let hit = ctx(&mut app, crate_).physics().cast_ray(Vec3::new(0.0, 4.0, 0.0), Vec3::ZERO, &[]).unwrap();
+            assert_eq!(hit.object, handle, "{after}");
+        }
+
+        // A character with a shield in front of it walks, and sees past it.
+        let mut app = robot_app();
+        spawn_object(app.world_mut(), &floor());
+        let walker = spawn_object(app.world_mut(), &LevelObjectData::new("Walker", Transform::IDENTITY, ObjectKind::Mannequin));
+        app.world_mut().entity_mut(walker).insert(Character::default());
+        let shield = spawn_object(app.world_mut(), &cube(1.0, Vec3::new(0.0, 1.2, -5.0)));
+        let goal = spawn_object(app.world_mut(), &cube(0.5, Vec3::new(0.0, 1.0, -12.0)));
+        run(&mut app, 0.3);
+        assert!(!ctx(&mut app, walker).sight().has_line_to(goal), "the shield is in the way");
+        ctx(&mut app, walker).transform().attach(shield, walker, Transform::from_xyz(0.0, 1.2, -0.7));
+        run(&mut app, 0.1);
+        assert!(ctx(&mut app, walker).sight().has_line_to(goal));
+        for _ in 0..60 {
+            app.world_mut().get_mut::<Pawn>(walker).unwrap().movement = Vec3::NEG_Z;
+            app.update();
+        }
+        let at = drawn(&app, walker).translation;
+        assert!(at.z < -2.0 && at.y.abs() < 0.05, "walked: {at}");
+        assert!(drawn(&app, shield).translation.distance(at) < 1.5);
+    }
+
+    #[test]
+    fn whats_attached_is_hidden_and_destroyed_by_itself() {
+        let mut app = robot_app();
+        let tray = spawn_object(app.world_mut(), &cube(1.0, Vec3::new(0.0, 1.0, 0.0)));
+        let cup = spawn_object(app.world_mut(), &cube(0.2, Vec3::ZERO));
+        let spoon = spawn_object(app.world_mut(), &cube(0.1, Vec3::ZERO));
+        let hidden_before = spawn_object(app.world_mut(), &cube(0.1, Vec3::ZERO));
+        run(&mut app, 0.1);
+        let shown = |app: &mut App, all: [Entity; 3]| {
+            app.update();
+            all.map(|e| {
+                let asked = ctx(app, e).rendering().is_visible(e);
+                assert_eq!(app.world().get::<InheritedVisibility>(e).unwrap().get(), asked);
+                asked
+            })
+        };
+        ctx(&mut app, tray).transform().attach(cup, tray, Transform::from_xyz(0.0, 1.0, 0.0));
+        ctx(&mut app, tray).transform().attach(spoon, cup, Transform::from_xyz(0.0, 1.0, 0.0));
+        let all = [tray, cup, spoon];
+        assert_eq!(shown(&mut app, all), [true; 3]);
+        assert!(ctx(&mut app, tray).rendering().set_visible(tray, false, false));
+        assert_eq!(shown(&mut app, all), [false, true, true], "what's attached stays");
+        ctx(&mut app, tray).rendering().set_visible(tray, false, true);
+        assert_eq!(shown(&mut app, all), [false; 3]);
+        assert!(app.world().get::<HiddenInGame>(spoon).is_some(), "as Properties shows it");
+        ctx(&mut app, tray).rendering().set_visible(cup, true, true);
+        assert_eq!(shown(&mut app, all), [false, true, true]);
+        assert!(!ctx(&mut app, tray).rendering().set_visible(Entity::PLACEHOLDER, true, true));
+        assert!(!ctx(&mut app, tray).rendering().is_visible(Entity::PLACEHOLDER));
+
+        // Hidden, then attached and let go of: still hidden.
+        ctx(&mut app, tray).rendering().set_visible(hidden_before, false, true);
+        ctx(&mut app, tray).transform().attach(hidden_before, cup, default());
+        assert!(!ctx(&mut app, tray).rendering().is_visible(hidden_before));
+        ctx(&mut app, tray).transform().detach(hidden_before);
+        assert!(!ctx(&mut app, tray).rendering().is_visible(hidden_before));
+
+        // The tray goes: the cup stays where it is, with the spoon on it.
+        ctx(&mut app, tray).world().despawn(tray);
+        run(&mut app, 0.1);
+        assert!(near(drawn(&app, cup).translation, Vec3::new(0.0, 2.0, 0.0)) && near(drawn(&app, spoon).translation, Vec3::new(0.0, 3.0, 0.0)));
+        assert_eq!(ctx(&mut app, cup).transform().attach_parent(cup), None);
+        assert_eq!(ctx(&mut app, cup).transform().attach_parent(spoon), Some(cup));
+        ctx(&mut app, cup).world().despawn(spoon);
+        assert!(ctx(&mut app, cup).transform().attached_to(cup).is_empty());
+        assert!(!ctx(&mut app, cup).rendering().set_visible(tray, true, true), "it's gone");
+        assert!(!ctx(&mut app, cup).rendering().is_visible(tray));
+        stop(&mut app);
+        for e in [tray, cup, spoon, hidden_before] {
+            assert!(app.world().get::<ChildOf>(e).is_none() && app.world().get::<HiddenInGame>(e).is_none());
+        }
+        assert_eq!(app.world().get::<Visibility>(cup), Some(&Visibility::Inherited));
+    }
 
     #[test]
     fn attached_things_follow_and_are_let_go_of() {

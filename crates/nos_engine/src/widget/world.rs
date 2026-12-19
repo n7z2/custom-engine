@@ -208,11 +208,14 @@ pub(crate) fn panel_on_line(world: &mut World, start: Vec3, end: Vec3, ignore: &
 }
 
 /// Whether `object`, or anything it's on, is hidden (`Visibility::Hidden`),
-/// as it is this moment, not as last drawn.
+/// as it is this moment, not as last drawn. What an object is attached to doesn't
+/// hide it.
 pub(crate) fn is_hidden(world: &World, mut object: Entity) -> bool {
     loop {
-        if world.get::<Visibility>(object) == Some(&Visibility::Hidden) {
-            return true;
+        match world.get::<Visibility>(object) {
+            Some(Visibility::Hidden) => return true,
+            Some(Visibility::Visible) => return false,
+            _ => {}
         }
         match world.get::<ChildOf>(object) {
             Some(parent) => object = parent.parent(),

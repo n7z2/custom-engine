@@ -18,7 +18,7 @@ use super::{
     group::{LogLevel, PhysicsGroup},
     ActorContext,
 };
-use crate::physics::{EarlyPushes, NotSimulatingWarned, PhysicsProp, PropState};
+use crate::physics::{self, EarlyPushes, NoPhysics, NotSimulatingWarned, PhysicsProp, PropState};
 
 /// What a push goes to.
 enum Body {
@@ -237,9 +237,41 @@ impl PhysicsGroup<'_, '_> {
         }
     }
 
-    /// Whether `of` simulates physics (Simulate physics in its Properties):
-    /// falls, tumbles and can be pushed with the functions above. True from
-    /// the start of play, before its body is made. Unreal:
+    /// Turns physics on or off for `of`, until play stops (Simulate physics in its
+    /// Properties). On, it falls, tumbles and can be pushed from where it is,
+    /// standing still: give it a speed with [`PhysicsGroup::set_velocity`] or a
+    /// push right after. It has the mass and the rest its Properties give it,
+    /// also after it was off; without any, those Properties start with (30 kg).
+    /// One that's attached is let go of first. Off, it stays where it is, solid,
+    /// and what lies on it goes on lying there; but one moved by bones, or with No
+    /// Collision, is solid only while its physics is on. False if `of` is gone, or it
+    /// can't be on: for a Static object, a character or one without a shape or
+    /// model (with a warning; attached, it stays so). Unreal: `UPrimitiveComponent::SetSimulatePhysics`;
+    /// Unity: `Rigidbody.isKinematic`.
+    pub fn set_simulating(self, of: Entity, on: bool) -> bool {
+        let world = &mut *self.ctx.ecs;
+        let can = if on { physics::can_simulate(world, of) } else { Ok(()) };
+        let done = can.and_then(|()| {
+            if on {
+                super::attach::detach(world, of);
+            }
+            physics::set_simulating(world, of, on)
+        });
+        match done {
+            Ok(()) => true,
+            Err(NoPhysics::Gone) => false,
+            Err(NoPhysics::Never(why)) => {
+                let name = self.ctx.get::<Name>(of).map_or_else(|| of.to_string(), |n| format!("\"{n}\""));
+                self.ctx.log().write(LogLevel::Warning, &format!("physics.set_simulating: not for {name}: {why}"));
+                false
+            }
+        }
+    }
+
+    /// Whether `of` simulates physics (Simulate physics in its Properties, or
+    /// [`PhysicsGroup::set_simulating`]): falls, tumbles and can be pushed with the
+    /// functions above. True from the start of play, before its body is made; false
+    /// while it's attached to something. Unreal:
     /// `UPrimitiveComponent::IsSimulatingPhysics`; Unity: a `Rigidbody` that
     /// isn't kinematic.
     pub fn is_simulating(self, of: Entity) -> bool {
@@ -469,5 +501,102 @@ mod tests {
             ctx.physics().add_impulse(statue, Vec3::X, false);
         });
         assert_eq!(warnings.matches("doesn't simulate physics").count(), 1, "{warnings}");
+    }
+
+    #[test]
+    fn physics_turns_on_and_off() {
+        use crate::{bake::StaticGeometry, character::Character, physics::ColliderOwner, testing::floor};
+        let mut app = test_app(60.0);
+        let me = me(&mut app);
+        let cube = |at: Vec3| solid(Shape::Cuboid { size: [1.0; 3] }, Transform::from_translation(at));
+        spawn_object(app.world_mut(), &floor());
+        let heavy = LevelObjectData { physics: Some(PhysicsProp { mass: 12.0, start_speed: [3.0, 0.0, 0.0], ..default() }), ..cube(Vec3::new(0.0, 9.0, 0.0)) };
+        let heavy = spawn_object(app.world_mut(), &heavy);
+        // (Wider than the book: a box flush with the solid one under it slides off.)
+        let shelf = spawn_object(app.world_mut(), &solid(Shape::Cuboid { size: [1.5, 1.0, 1.5] }, Transform::from_xyz(8.0, 3.0, 0.0)));
+        let book = LevelObjectData { physics: Some(PhysicsProp::default()), ..cube(Vec3::new(8.0, 4.0, 0.0)) };
+        let book = spawn_object(app.world_mut(), &book);
+        run(&mut app, 0.6);
+        fn set(app: &mut App, me: Entity, of: Entity, on: bool) -> bool {
+            ActorContext { ecs: app.world_mut(), entity: me }.physics().set_simulating(of, on)
+        }
+        fn simulates(app: &mut App, me: Entity, of: Entity) -> bool {
+            ActorContext { ecs: app.world_mut(), entity: me }.physics().is_simulating(of)
+        }
+        let colliders = |app: &mut App, of: Entity| app.world_mut().query::<&ColliderOwner>().iter(app.world()).filter(|o| o.0 == of).count();
+
+        // Off in the air: it stays there, solid.
+        assert!(set(&mut app, me, heavy, false) && !simulates(&mut app, me, heavy));
+        let here = place(&app, heavy);
+        run(&mut app, 0.5);
+        assert_eq!((place(&app, heavy), colliders(&mut app, heavy)), (here, 1));
+        assert!(here.y < 8.9 && here.x > 1.0, "{here}");
+        assert!(app.world().get::<PhysicsProp>(heavy).is_none(), "as Properties shows it");
+        assert!(!ActorContext { ecs: app.world_mut(), entity: me }.physics().set_velocity(heavy, Vec3::Y), "not pushed");
+        // On again: as heavy as it was, from standing still, whatever it started play with.
+        assert!(set(&mut app, me, heavy, true) && simulates(&mut app, me, heavy));
+        app.update();
+        assert!(velocity(&mut app, me, heavy).length() < 0.5 && colliders(&mut app, heavy) == 1);
+        assert_eq!(app.world().get::<PhysicsProp>(heavy).unwrap().mass, 12.0);
+        run(&mut app, 0.9);
+        let at = place(&app, heavy);
+        assert!(at.y < here.y - 2.0 && (at.x - here.x).abs() < 0.001, "straight down: {at}");
+        run(&mut app, 1.6);
+        let at = place(&app, heavy);
+        assert!((at.y - 0.5).abs() < 0.05 && (at.x - here.x).abs() < 0.5, "landed: {at}");
+
+        // On for what wasn't simulated, with what slept on it: both fall.
+        assert!((place(&app, book).y - 4.0).abs() < 0.02, "{}", place(&app, book));
+        assert!(set(&mut app, me, shelf, true));
+        assert!(ActorContext { ecs: app.world_mut(), entity: me }.physics().set_velocity(shelf, Vec3::Z));
+        app.update();
+        assert!(velocity(&mut app, me, shelf).z > 0.9 && colliders(&mut app, shelf) == 1);
+        run(&mut app, 2.5);
+        assert!(place(&app, shelf).y < 0.6 && place(&app, shelf).z > 0.5, "{}", place(&app, shelf));
+        assert!(place(&app, book).y < 1.6, "{}", place(&app, book));
+        // And off: what lies on it goes on lying there.
+        let rests = LevelObjectData { physics: Some(PhysicsProp::default()), ..cube(place(&app, shelf) + Vec3::Y * 1.01) };
+        let rests = spawn_object(app.world_mut(), &rests);
+        run(&mut app, 2.0);
+        let on_it = place(&app, rests);
+        assert!(set(&mut app, me, shelf, false));
+        run(&mut app, 1.0);
+        assert!(place(&app, rests).distance(on_it) < 0.02, "{on_it} {}", place(&app, rests));
+
+        // Not for those that can't.
+        let wall = spawn_object(app.world_mut(), &cube(Vec3::new(-8.0, 0.5, 0.0)));
+        app.world_mut().entity_mut(wall).insert(StaticGeometry);
+        let person = spawn_object(app.world_mut(), &LevelObjectData::new("Person", Transform::IDENTITY, ObjectKind::Mannequin));
+        app.world_mut().entity_mut(person).insert(Character::default());
+        for of in [wall, person, me, Entity::PLACEHOLDER] {
+            assert!(!set(&mut app, me, of, true) && !simulates(&mut app, me, of), "{of}");
+        }
+        assert!(set(&mut app, me, wall, false), "it's off");
+        // Attached, they stay so: a flashlight in a hand isn't dropped.
+        let lamp = spawn_object(app.world_mut(), &LevelObjectData::new("Lamp", Transform::IDENTITY, ObjectKind::Empty));
+        for of in [wall, lamp] {
+            ActorContext { ecs: app.world_mut(), entity: me }.transform().attach(of, me, Transform::from_xyz(-8.0, 0.5, 0.0));
+            assert!(!set(&mut app, me, of, true));
+            assert_eq!(ActorContext { ecs: app.world_mut(), entity: me }.transform().attach_parent(of), Some(me));
+            ActorContext { ecs: app.world_mut(), entity: me }.transform().detach(of);
+        }
+
+        // Off while attached: let go of, it stays. On while attached: let go of first.
+        for on in [false, true] {
+            let mut ctx = ActorContext { ecs: app.world_mut(), entity: me };
+            ctx.transform().attach(heavy, me, Transform::from_xyz(-4.0, 5.0, 0.0));
+            assert!(ctx.physics().set_simulating(heavy, on));
+            assert_eq!(ctx.transform().attach_parent(heavy).is_none(), on);
+            ctx.transform().detach(heavy);
+            assert_eq!(ctx.physics().is_simulating(heavy), on);
+            run(&mut app, 0.5);
+            assert_eq!(place(&app, heavy).y < 4.5, on, "{}", place(&app, heavy));
+        }
+
+        stop(&mut app);
+        assert_eq!((place(&app, heavy), place(&app, shelf)), (Vec3::new(0.0, 9.0, 0.0), Vec3::new(8.0, 3.0, 0.0)));
+        let has = |app: &App, of: Entity| app.world().get::<PhysicsProp>(of).map(|p| p.mass);
+        assert_eq!((has(&app, heavy), has(&app, shelf)), (Some(12.0), None));
+        assert_eq!(app.world_mut().query::<&ColliderOwner>().iter(app.world()).count(), 0);
     }
 }

@@ -21,7 +21,7 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actor::{sky::BeforeGame, ActorData, ActorRegistry},
+    actor::{sky::BeforeGame, ActorData, ActorRegistry, AttachedInPlay},
     cctv::{CameraFeed, SecurityCamera},
     character::Character,
     copies::{CopyChoices, CopySettings, HideBeyond},
@@ -32,7 +32,7 @@ use crate::{
     particles::Particles,
     render::{picture::PictureSettings, post_process_volume::PostProcessVolume, sky::{Clouds, Sky}, wind::Wind},
     demo::{checker_image, DemoFlicker, DemoOrbit},
-    physics::{CollisionReady, PhysicsProp},
+    physics::{own_parts, CollisionReady, PhysicsProp},
     player::PlayerController,
     project::ProjectSettings,
     render::{lighting::{CastsNoShadow, LightingMethod}, LightGroups, LightMobility, NosEnvironment, NosMaterial, NosPointLight, clamp_bounce, clamp_bulb_size, clamp_fade_curve, clamp_fog_glow, clamp_shadow_offset, clamp_shadow_offset_on_slopes, clamp_shine, clamp_warmth, FADE_CURVE, SHADOW_OFFSET, SHADOW_OFFSET_ON_SLOPES, SPOT_SHADOW_OFFSET, SPOT_SHADOW_OFFSET_ON_SLOPES, WHITE_WARMTH},
@@ -1116,7 +1116,7 @@ fn show_or_hide(
     new: Query<Entity, Or<(Added<HiddenInEditor>, Added<HiddenInGame>)>>,
     mut not_in_editor: RemovedComponents<HiddenInEditor>,
     mut not_in_game: RemovedComponents<HiddenInGame>,
-    mut objects: Query<(&mut Visibility, Has<HiddenInEditor>, Has<HiddenInGame>)>,
+    mut objects: Query<(&mut Visibility, Has<HiddenInEditor>, Has<HiddenInGame>, Has<AttachedInPlay>)>,
 ) {
     let editing = *mode.get() == EngineMode::Editing;
     let mut changed: Vec<Entity> = not_in_editor.read().chain(not_in_game.read()).collect();
@@ -1126,10 +1126,31 @@ fn show_or_hide(
         changed.extend(&new);
     }
     for entity in changed {
-        if let Ok((mut visibility, in_editor, in_game)) = objects.get_mut(entity) {
+        if let Ok((mut visibility, in_editor, in_game, attached)) = objects.get_mut(entity) {
             let hidden = if editing { in_editor } else { in_game };
-            visibility.set_if_neq(if hidden { Visibility::Hidden } else { Visibility::Inherited });
+            visibility.set_if_neq(shown_or_hidden(!hidden, attached));
         }
+    }
+}
+
+/// An object that's attached to another is hidden by itself only.
+fn shown_or_hidden(shown: bool, attached: bool) -> Visibility {
+    match (shown, attached) {
+        (false, _) => Visibility::Hidden,
+        (true, false) => Visibility::Inherited,
+        (true, true) => Visibility::Visible,
+    }
+}
+
+/// Shows or hides an object of the level while playing, as its [`HiddenInGame`] does,
+/// so that's what Properties shows and Stop puts back; or a part of one.
+pub(crate) fn set_shown(object: &mut EntityWorldMut, shown: bool) {
+    if object.contains::<LevelObject>() {
+        set_marker(object, HiddenInGame, !shown);
+    }
+    let attached = object.contains::<AttachedInPlay>();
+    if object.contains::<Visibility>() {
+        object.insert(shown_or_hidden(shown, attached));
     }
 }
 
@@ -1491,7 +1512,13 @@ pub fn apply_object(world: &mut World, id: Entity, data: &LevelObjectData) -> bo
     }
     if let ObjectKind::Tv { video, camera } = &data.kind {
         if current.kind != data.kind {
-            world.entity_mut(id).despawn_related::<Children>().insert(LevelObject(data.kind.clone()));
+            // Not what game code attached to it.
+            for part in own_parts(world, id).into_iter().skip(1) {
+                if let Ok(part) = world.get_entity_mut(part) {
+                    part.despawn();
+                }
+            }
+            world.entity_mut(id).insert(LevelObject(data.kind.clone()));
             build_tv(world, id, video.as_deref(), camera.as_deref());
         }
     }
@@ -1773,6 +1800,64 @@ mod tests {
         crate::testing::stop(&mut app);
         app.update();
         assert_eq!(hidden(&app), [true, false], "editing");
+    }
+
+    #[test]
+    fn a_tv_changed_while_playing_keeps_whats_attached_to_it() {
+        let mut app = crate::testing::test_app(60.0);
+        let tv = |camera: Option<&str>| {
+            LevelObjectData::new("TV", Transform::IDENTITY, ObjectKind::Tv { video: None, camera: camera.map(str::to_owned) })
+        };
+        let before = tv(None);
+        let set = spawn_object(app.world_mut(), &before);
+        let vase = spawn_object(app.world_mut(), &crate::testing::solid(Shape::Cuboid { size: [0.2; 3] }, Transform::from_xyz(0.0, 2.1, 0.0)));
+        app.update();
+        app.update();
+        let rules = crate::actor::AttachRules::KEEP_PLACE;
+        assert!(crate::actor::ActorContext { ecs: app.world_mut(), entity: set }.transform().attach_to(vase, set, "", default(), rules));
+        assert!(apply_object(app.world_mut(), set, &tv(Some("Hall"))));
+        app.update();
+        let feeds = app.world_mut().query::<&CameraFeed>().iter(app.world()).count();
+        assert_eq!((feeds, app.world().get::<Children>(set).unwrap().len()), (1, 4), "its three parts made anew, and the vase");
+        assert_eq!(app.world().get::<GlobalTransform>(vase).unwrap().translation(), Vec3::new(0.0, 2.1, 0.0));
+        crate::testing::stop(&mut app);
+        assert!(app.world().get::<ChildOf>(vase).is_none() && app.world().get::<LevelObject>(vase).is_some());
+        assert_eq!(object_data(app.world().entity(set)).unwrap().kind, before.kind);
+        assert_eq!(app.world().get::<Children>(set).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn what_the_game_hides_is_back_on_stop() {
+        let mut app = crate::testing::test_app_with(60.0, |app: &mut App| {
+            app.add_systems(Update, show_or_hide);
+        });
+        let cube = crate::testing::solid(Shape::Cuboid { size: [1.0; 3] }, Transform::IDENTITY);
+        let shown = spawn_object(app.world_mut(), &cube);
+        let hidden = spawn_object(app.world_mut(), &LevelObjectData { hidden_in_game: true, ..cube.clone() });
+        let on_it = spawn_object(app.world_mut(), &cube);
+        let part = app.world_mut().spawn((Transform::default(), Visibility::default(), ChildOf(shown))).id();
+        app.update();
+        app.update();
+        let mut ctx = crate::actor::ActorContext { ecs: app.world_mut(), entity: shown };
+        ctx.transform().attach(on_it, hidden, Transform::IDENTITY);
+        ctx.rendering().set_visible(shown, false, true);
+        ctx.rendering().set_visible(hidden, true, true);
+        ctx.rendering().set_visible(part, false, true);
+        let is = |app: &mut App| {
+            app.update();
+            app.update();
+            [shown, hidden, on_it, part].map(|e| app.world().get::<InheritedVisibility>(e).unwrap().get())
+        };
+        assert_eq!(is(&mut app), [false, true, true, false]);
+        let mut ctx = crate::actor::ActorContext { ecs: app.world_mut(), entity: shown };
+        ctx.rendering().set_visible(shown, true, true);
+        ctx.rendering().set_visible(hidden, false, false);
+        assert!(!ctx.rendering().is_visible(part), "by itself");
+        assert_eq!(is(&mut app), [true, false, true, false]);
+        crate::testing::stop(&mut app);
+        assert_eq!(is(&mut app), [true; 4], "editing");
+        let data = |e: Entity| object_data(app.world().entity(e)).unwrap().hidden_in_game;
+        assert_eq!([shown, hidden, on_it].map(data), [false, true, false]);
     }
 
     #[test]

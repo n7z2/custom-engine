@@ -5,6 +5,59 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 146, attach to a bone, show and hide, physics on and off (item 35 part 1 of 4)
+
+Item 35 is planned in four parts ([Game code](roadmap/GAME_CODE.md), "Roadmap item 35 in parts"). Attaching in
+the editor isn't among them: it's in OBJECTS.md 6 (item 40) and EDITOR.md 3.
+
+**Done** (Rust and C++, C API 51)
+- `transform.attach_to`: to a bone, an empty or an object of a model by its name in Blender, with an offset and
+  what it keeps (`AttachRules`). It follows after the animations, in the same frame. It hangs from the object and
+  finds the bone by its name, so it survives the model's file being read again. `attach_points`, `attach_point`,
+  `attach_parent`, `attached_to`
+- `rendering.set_visible`, `is_visible`: with or without what's attached. The same as Hidden in game, so Properties
+  and Stop have it; still solid, moving and sounding
+- `physics.set_simulating`: from standing still, with the mass it had. Not for Static ones and characters
+- Attaching ends an object's simulation and letting go starts it again (the open bug in EDITOR.md, ticked)
+- What's attached doesn't push or stop what carries it, nor hide it from `sight`. What's attached to something
+  destroyed is let go of, not destroyed with it. Bounds, look, distance and the shape of a body count an object's own
+  parts only; a hidden object's blob shadow goes too
+- The Apartment: Hands' pick up uses the new rules instead of working out the turn itself; it plays the same
+- After the review: a model that's still loading is waited for (physics, baking) though something is attached to it,
+  or it to something; physics that can't be turned on no longer lets go of what's attached (the flashlight); a TV
+  changed in Properties while playing keeps what's attached to it; what's put on the player's view and keeps its turn
+  goes by where they look this frame, as Hands did itself (in third person the camera by last frame's view, the arm by
+  this frame's); it also keeps its place on a camera that's attached to something; a Static carrier no longer makes
+  what's attached Static
+
+**Tests** (Windows `cargo.exe`, full run on the final code): `cargo build` clean;
+`cargo test --workspace --lib --bins --tests --no-fail-fast`: 1051 passed, 0 failed, 1 ignored (engine 470, editor 385,
+Apartment's classes 81, both editor speed tests). New ones: ten for attaching, one each for physics on and off,
+hiding and Stop, a TV, baking and copies with something attached, and all of it from C++
+(`test_level/tests/cpp/Carrier.cpp`). Those for the review's findings fail with the fixes taken out.
+The Apartment's baked light is as before, to the last vertex: the fingerprint of a hidden editor run lit per vertex is
+`c04cf8d6387a18b1`, as in Session 135
+
+**Checked by eye** (before the review's fixes; `nos_game`, hidden, in `target/s128/i35p1`: a small project of its own with a skinned, animated
+man in centimetres and a C++ class)
+- The sword stays in the swinging hand in three poses, a crate on its tip with it, both the right size. A man hidden by
+  himself: no shadow, his sword still swings and has one. Hidden with it: nothing there
+- A shelf whose physics goes on falls with the book on it
+- The Apartment starts and is drawn with nothing odd to see (no picture from before to compare with)
+
+**Unverified**
+- By hand: picking up and putting down the tape in the Apartment, by the tests only
+- A model's file changed in the editor while something is attached: tested with its parts made anew, not with a
+  file from Blender
+- What Unreal 5.8 does is from memory
+- Seen on the way, not from this part: a box exactly on a solid one just as big is pushed off it (Later in
+  GAME_CODE.md). Confirmed by running the same five pairs of boxes with this part's one change to contacts, its
+  collision hooks, on and off: the same movement to the last digit. Not run on the commit before
+
+**Next**: item 35 part 2, data assets
+
+---
+
 ## 2026-12-19: Session 145, the game window's size and place, and a menu's sounds in a pause (item 34 parts 7b and 8, item 34 done)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with each case and where it differs from Unreal)

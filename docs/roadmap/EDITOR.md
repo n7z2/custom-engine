@@ -1781,10 +1781,9 @@ a game needs them:
       destroyed would be revived into the new one on Stop, and kept if K was pressed
       (`replace_level` doesn't see `Disabled` objects); nothing opens a level from game
       code today (found in roadmap item 34 part 5a)
-- [ ] An object physics moves that game code attaches to another keeps its body, whose
+- [x] An object physics moves that game code attaches to another keeps its body, whose
       place in the world is then taken for its place from that other: it jumps
-      (`physics.rs` `move_props`; Unreal stops its physics on attaching). Seen in the
-      code, not tried (found in roadmap item 34 part 5b)
+      (found in roadmap item 34 part 5b; its body now goes, as Unreal's: item 35 part 1)
 - [ ] Level Settings changed while playing after the game opened another level:
       Stop puts them back only in the level Play started in. No game function
       opens a level yet (left out of roadmap item 34 part 3)

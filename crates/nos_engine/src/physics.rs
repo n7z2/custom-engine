@@ -9,18 +9,22 @@
 //! each gets a [`PropBody`] whose movement is copied to the object, and Stop
 //! puts the object back where it was.
 //!
+//! An object attached to another ([`crate::actor`]) has no body: it goes where that
+//! one goes, solid like the rest of the level but not for what carries it
+//! ([`Carriers`]). Let go of, it's simulated again if it was set to.
+//!
 //! The player and skinned meshes are skipped. To query the world use avian's
 //! `SpatialQuery`, once [`CollisionReady::is_ready`].
 
 use avian3d::prelude::{
-    AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderAabb, ColliderDensity, ColliderDisabled,
-    CollisionEventsEnabled, CollisionStarted, Collisions, ContactPair, ComputeMassProperties3d, ComputedMass, ExternalImpulse,
+    ActiveCollisionHooks, AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderAabb, ColliderDensity, ColliderDisabled,
+    CollisionEventsEnabled, CollisionHooks, CollisionStarted, Collisions, ContactPair, ComputeMassProperties3d, ComputedMass, ExternalImpulse,
     Friction, GravityScale, LinearDamping, LinearVelocity, LockedAxes, Physics, PhysicsPlugins, PhysicsSet,
     PhysicsTime, Position, Restitution, RigidBody, Rotation, Sleeping, SweptCcd, TransformInterpolation, TrimeshFlags, WakeUpBody,
 };
 use bevy::{
     asset::UntypedAssetId,
-    ecs::system::SystemParam,
+    ecs::{entity_disabling::Disabled, system::SystemParam},
     platform::collections::HashMap,
     prelude::*,
     render::mesh::{skinning::SkinnedMesh, VertexAttributeValues},
@@ -29,11 +33,13 @@ use bevy::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    actor::StopSet,
+    actor::{AttachedInPlay, StopSet},
     anim::AnimatedModel,
+    bake::StaticGeometry,
     character::Character,
     copies::ModelCopy,
     level::{LevelObject, NoCollision, ObjectKind, Shape},
+    player::{PlayerCamera, PlayerController, PlayerViewArm},
     shadows::Effect,
     sound::{self, SoundPlace, SoundSource},
     teleport::ObjectHeld,
@@ -44,7 +50,7 @@ pub struct PhysicsPlugin;
 
 impl Plugin for PhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(PhysicsPlugins::default())
+        app.add_plugins(PhysicsPlugins::default().with_collision_hooks::<Carriers>())
             .init_resource::<CollisionReady>()
             .init_resource::<NotSimulatingWarned>()
             .init_resource::<StartedContacts>()
@@ -491,6 +497,135 @@ pub(crate) fn put_before_its_body(world: &mut World, object: Entity, from: Trans
     of.insert(new);
 }
 
+/// An object game code turned its physics off for
+/// (`physics.set_simulating(e, false)`): what it had, for when it's on again.
+#[derive(Component, Clone, Debug)]
+pub(crate) struct PhysicsOff {
+    prop: PhysicsProp,
+    body: NewBody,
+}
+
+/// On an object whose physics was turned on or off, or that was attached, while
+/// playing: its colliders are made again where it already was solid, so nothing
+/// waits for them ([`CollisionReady`]).
+#[derive(Component)]
+pub(crate) struct PhysicsSwitched;
+
+/// Takes away the body physics moves `object` by, if it has one: it stays where it
+/// is, solid like the rest of the level, and what's pushing it is forgotten. Gives
+/// what a body made for it later goes on with, from standing still. `None` for one
+/// that isn't set to simulate physics.
+fn take_body(world: &mut World, object: Entity) -> Option<NewBody> {
+    let of = world.get_entity(object).ok()?;
+    let waits = of.get::<PhysicsProp>()?.waits;
+    let now = of.get::<Transform>().copied().unwrap_or_default();
+    let body = match of.get::<PropState>() {
+        Some(PropState::Simulated(body)) => Some(*body),
+        _ => None,
+    };
+    let mut left = of.get::<NewBody>().copied().unwrap_or(NewBody {
+        start: now,
+        falls_from: now.translation.y,
+        waits,
+        velocity: Vec3::ZERO,
+        spin: Vec3::ZERO,
+    });
+    if let Some((body, old)) = body.and_then(|body| Some((body, world.get_entity(body).ok()?))) {
+        left.waits = old.contains::<Waiting>();
+        if let Some(prop) = old.get::<PropBody>() {
+            left.start = prop.start;
+        }
+        world.despawn(body);
+        for part in own_parts(world, object) {
+            world.entity_mut(part).remove::<ColliderBuilt>();
+        }
+    }
+    (left.velocity, left.spin) = (Vec3::ZERO, Vec3::ZERO);
+    let mut of = world.entity_mut(object);
+    of.remove::<(NewBody, EarlyPushes)>().insert(PhysicsSwitched);
+    if body.is_some() {
+        of.remove::<PropState>();
+    }
+    Some(left)
+}
+
+/// `object` is being attached to another: physics doesn't move it until it's let go
+/// of ([`let_go`]). Before its `Transform` is from that other.
+pub(crate) fn take_along(world: &mut World, object: Entity) {
+    if let Some(mut body) = take_body(world, object) {
+        body.waits = false; // touched, if it hung until then
+        world.entity_mut(object).insert(body);
+    }
+}
+
+/// `object` was let go of where it is: if it's set to, physics moves it again, from
+/// standing still.
+pub(crate) fn let_go(world: &mut World, object: Entity) {
+    let Some(at) = world.get::<Transform>(object).map(|t| t.translation.y) else { return };
+    if let Some(mut body) = world.get_mut::<NewBody>(object) {
+        body.falls_from = at;
+    }
+}
+
+/// Why physics can't be turned on for an object.
+pub(crate) enum NoPhysics {
+    Gone,
+    /// With why, for the log.
+    Never(&'static str),
+}
+
+/// Whether physics can be turned on for `object` ([`set_simulating`]); it can if it's
+/// on already.
+pub(crate) fn can_simulate(world: &World, object: Entity) -> Result<(), NoPhysics> {
+    let of = world.get_entity(object).ok().filter(|o| !o.contains::<Disabled>()).ok_or(NoPhysics::Gone)?;
+    if of.contains::<PhysicsProp>() {
+        return Ok(());
+    }
+    if of.contains::<Character>() {
+        return Err(NoPhysics::Never("a character, which walks by its own movement"));
+    }
+    if of.contains::<StaticGeometry>() {
+        return Err(NoPhysics::Never("Static: its baked light would stay behind (Properties > Mobility > Movable)"));
+    }
+    let shaped = |o: &LevelObject| matches!(o.0, ObjectKind::Primitive { .. } | ObjectKind::Model { .. } | ObjectKind::Tv { .. });
+    if !of.get::<LevelObject>().is_some_and(shaped) {
+        return Err(NoPhysics::Never("no shape or model, so it has no body"));
+    }
+    Ok(())
+}
+
+/// Turns physics on or off for `object`: see `physics.set_simulating`. To turn it on it
+/// can't be attached to anything.
+pub(crate) fn set_simulating(world: &mut World, object: Entity, on: bool) -> Result<(), NoPhysics> {
+    let of = world.get_entity(object).ok().filter(|o| !o.contains::<Disabled>()).ok_or(NoPhysics::Gone)?;
+    if on == of.contains::<PhysicsProp>() {
+        return Ok(());
+    }
+    if !on {
+        let Some(body) = take_body(world, object) else { return Ok(()) };
+        let mut of = world.entity_mut(object);
+        of.remove::<PropState>();
+        if let Some(prop) = of.take::<PhysicsProp>() {
+            of.insert(PhysicsOff { prop, body });
+        }
+        return Ok(());
+    }
+    can_simulate(world, object)?;
+    let now = of.get::<Transform>().copied().unwrap_or_default();
+    let mut of = world.entity_mut(object);
+    let (prop, mut body) = match of.take::<PhysicsOff>() {
+        Some(off) => (off.prop, off.body),
+        None => {
+            let prop = PhysicsProp::default();
+            let body = NewBody { start: now, falls_from: 0.0, waits: prop.waits, velocity: Vec3::ZERO, spin: Vec3::ZERO };
+            (prop, body)
+        }
+    };
+    body.falls_from = now.translation.y;
+    of.insert((prop, body, PhysicsSwitched));
+    Ok(())
+}
+
 /// What a tool holds ([`crate::teleport`]) stands still, whatever game code gives it.
 fn keep_held_still(held: Query<&PropState, With<ObjectHeld>>, mut bodies: Query<(&mut LinearVelocity, &mut AngularVelocity)>) {
     for state in &held {
@@ -595,7 +730,7 @@ fn stop_physics(
     colliders: Query<Entity, Or<(With<WorldCollider>, With<PropBody>)>>,
     props: Query<&PropBody>,
     mut transforms: Query<&mut Transform>,
-    built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>, With<EarlyPushes>, With<NewBody>, With<ObjectHeld>)>>,
+    built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>, With<EarlyPushes>, With<NewBody>, With<ObjectHeld>, With<PhysicsOff>, With<PhysicsSwitched>)>>,
     not_solid: Query<Entity, With<NotSolid>>,
     mut contacts: ResMut<StartedContacts>,
     mut on_characters: ResMut<CharacterHitsFromPhysics>,
@@ -618,7 +753,7 @@ fn stop_physics(
         commands.entity(e).despawn();
     }
     for e in &built {
-        commands.entity(e).remove::<(ColliderBuilt, PropState, EarlyPushes, NewBody, ObjectHeld)>();
+        commands.entity(e).remove::<(ColliderBuilt, PropState, EarlyPushes, NewBody, ObjectHeld, PhysicsOff, PhysicsSwitched)>();
     }
 }
 
@@ -631,10 +766,8 @@ fn check_loaded(
     mut ready: ResMut<CollisionReady>,
     time: Res<Time>,
     server: Res<AssetServer>,
-    objects: Query<
-        (&LevelObject, Option<&Children>, Option<&SceneRoot>, Option<&AnimatedModel>),
-        Without<ChildOf>,
-    >,
+    objects: Query<(&LevelObject, Option<&Children>, Option<&SceneRoot>, Option<&AnimatedModel>)>,
+    is_object: Query<(), With<LevelObject>>,
 ) {
     if ready.loaded {
         return;
@@ -643,7 +776,7 @@ fn check_loaded(
     let loading = objects.iter().any(|(object, children, scene, animated)| {
         matches!(object.0, ObjectKind::Model { .. })
             // A model's meshes are its children, spawned once it's loaded.
-            && children.is_none_or(|c| c.is_empty())
+            && !has_parts(children, |e| is_object.contains(e))
             && !scene.is_some_and(|s| failed(s.0.id().untyped()))
             && !animated.is_some_and(|a| failed(a.gltf.id().untyped()))
     });
@@ -664,14 +797,20 @@ fn check_loaded(
 #[derive(SystemParam)]
 pub(crate) struct SolidMeshes<'w, 's> {
     parents: Query<'w, 's, &'static ChildOf>,
-    objects: Query<'w, 's, (), (With<LevelObject>, Without<Character>, Without<NoCollision>)>,
+    objects: Query<'w, 's, (), With<LevelObject>>,
+    solid: Query<'w, 's, (), (With<LevelObject>, Without<Character>, Without<NoCollision>)>,
     left_out: Query<'w, 's, (), Or<(With<SkinnedMesh>, With<Effect>)>>,
     copies: Query<'w, 's, &'static ModelCopy>,
 }
 
 impl SolidMeshes<'_, '_> {
+    /// The object `mesh` is a part of.
+    pub(crate) fn object(&self, mesh: Entity) -> Entity {
+        object_of(mesh, |e| self.parents.get(e).ok().map(ChildOf::parent), |e| self.objects.contains(e))
+    }
+
     pub(crate) fn is_solid(&self, mesh: Entity) -> bool {
-        self.objects.contains(self.parents.root_ancestor(mesh))
+        self.solid.contains(self.object(mesh))
             && !self.left_out.contains(mesh)
             // Grass is walked through.
             && self.copies.get(mesh).map_or(true, |copy| copy.solid)
@@ -714,19 +853,20 @@ fn build_colliders(
         (Entity, &Mesh3d, &GlobalTransform, Option<&ModelCopy>),
         (Without<ColliderBuilt>, Without<SkinnedMesh>, Without<Effect>),
     >,
-    parents: Query<&ChildOf>,
     solid: SolidMeshes,
-    props: Query<Option<&PropState>, With<PhysicsProp>>,
+    props: Query<(Option<&PropState>, Has<ChildOf>), With<PhysicsProp>>,
+    switched: Query<(), With<PhysicsSwitched>>,
 ) {
     // Copies of a mesh have one shape together.
     let mut of_copies: HashMap<AssetId<Mesh>, Option<Collider>> = HashMap::default();
     for (source, mesh, global, copy) in &new {
-        let root = parents.root_ancestor(source);
-        let prop = props.get(root);
-        if prop == Ok(None) {
+        let object = solid.object(source);
+        let prop = props.get(object);
+        // (An attached one gets no body.)
+        if prop == Ok((None, false)) {
             continue; // `build_props` hasn't decided yet
         }
-        if matches!(prop, Ok(Some(PropState::Simulated(_)))) || !solid.is_solid(source) {
+        if matches!(prop, Ok((Some(PropState::Simulated(_)), _))) || !solid.is_solid(source) {
             commands.entity(source).insert(ColliderBuilt);
             continue;
         }
@@ -751,9 +891,13 @@ fn build_colliders(
             ColliderOwner(source),
             RigidBody::Static,
             collider,
+            // Asked about what it's attached to ([`Carriers`]).
+            ActiveCollisionHooks::all(),
             global.compute_transform(),
         ));
-        ready.steps = 0;
+        if !switched.contains(object) {
+            ready.steps = 0;
+        }
     }
 }
 
@@ -806,6 +950,73 @@ pub(crate) fn object_of(
     }
 }
 
+/// `object` and the parts of it, such as a model's meshes and bones, without the
+/// objects attached to it and theirs.
+pub(crate) fn parts_of(object: Entity, children: impl Fn(Entity) -> Vec<Entity>, is_object: impl Fn(Entity) -> bool) -> Vec<Entity> {
+    let mut parts = vec![object];
+    let mut next = 0;
+    while let Some(&part) = parts.get(next) {
+        parts.extend(children(part).into_iter().filter(|e| !is_object(*e)));
+        next += 1;
+    }
+    parts
+}
+
+/// Whether an object with these children has parts of its own: a model has none until
+/// it's loaded, though something may be attached to it already.
+pub(crate) fn has_parts(children: Option<&Children>, is_object: impl Fn(Entity) -> bool) -> bool {
+    children.is_some_and(|c| c.iter().any(|e| !is_object(e)))
+}
+
+/// [`parts_of`] in a whole world.
+pub(crate) fn own_parts(world: &World, object: Entity) -> Vec<Entity> {
+    let children = |e| world.get::<Children>(e).map(|c| c.to_vec()).unwrap_or_default();
+    parts_of(object, children, |e| world.get::<LevelObject>(e).is_some())
+}
+
+/// What carries what: objects attached to one another, directly or in a row, and
+/// what's attached to the player's view, which the player carries. They don't bump
+/// into each other: a sword doesn't push the hand that holds it. Physics asks it as
+/// its collision hooks.
+#[derive(SystemParam)]
+pub(crate) struct Carriers<'w, 's> {
+    attached: Query<'w, 's, (), With<AttachedInPlay>>,
+    owners: Query<'w, 's, &'static ColliderOwner>,
+    parents: Query<'w, 's, &'static ChildOf>,
+    views: Query<'w, 's, (), Or<(With<PlayerCamera>, With<PlayerViewArm>)>>,
+    players: Query<'w, 's, Entity, With<PlayerController>>,
+}
+
+impl Carriers<'_, '_> {
+    /// What carries the object `collider` is of in the end; that object itself if
+    /// it isn't attached.
+    fn carrier(&self, collider: Entity) -> Entity {
+        let top = self.parents.root_ancestor(self.owners.get(collider).map_or(collider, |owner| owner.0));
+        if self.views.contains(top) { self.players.iter().next().unwrap_or(top) } else { top }
+    }
+
+    /// Whether `collider` is of something that `object`, which isn't attached,
+    /// carries (or of it itself).
+    pub(crate) fn carries(&self, object: Entity, collider: Entity) -> bool {
+        !self.attached.is_empty() && self.carrier(collider) == object
+    }
+
+    fn apart(&self, a: Entity, b: Entity) -> bool {
+        self.attached.is_empty() || self.carrier(a) != self.carrier(b)
+    }
+}
+
+impl CollisionHooks for Carriers<'_, '_> {
+    fn filter_pairs(&self, a: Entity, b: Entity, _commands: &mut Commands) -> bool {
+        self.apart(a, b)
+    }
+
+    /// Also those that touched already as one was attached to the other.
+    fn modify_contacts(&self, contacts: &mut ContactPair, _commands: &mut Commands) -> bool {
+        self.apart(contacts.collider1, contacts.collider2)
+    }
+}
+
 /// Moves colliders with their meshes and drops those whose mesh is gone.
 fn follow_sources(
     mut commands: Commands,
@@ -836,8 +1047,9 @@ fn build_props(
         (Entity, &PhysicsProp, &LevelObject, &Transform, &GlobalTransform, Option<&EarlyPushes>, Option<&NewBody>, Has<ObjectHeld>),
         (Without<PropState>, Without<ChildOf>),
     >,
-    parts: Query<(&Mesh3d, &GlobalTransform)>,
-    children: Query<&Children>,
+    parts: Query<(&Mesh3d, &GlobalTransform, Has<ColliderBuilt>)>,
+    (children, objects): (Query<&Children>, Query<(), With<LevelObject>>),
+    colliders: Query<(Entity, &WorldCollider)>,
 ) {
     // Nothing may fall before there is something to land on.
     if !ready.loaded {
@@ -849,12 +1061,11 @@ fn build_props(
         let body = Transform::from_translation(translation).with_rotation(rotation);
         let to_body = body.compute_matrix().inverse();
 
-        let parts: Vec<_> = std::iter::once(source)
-            .chain(children.iter_descendants(source))
-            .filter_map(|e| parts.get(e).ok())
-            .collect();
+        // Not what's attached to it: that's no part of its shape.
+        let own = parts_of(source, |e| children.get(e).map(|c| c.to_vec()).unwrap_or_default(), |e| objects.contains(e));
+        let parts: Vec<_> = own.iter().filter_map(|e| parts.get(*e).ok()).collect();
         // Still loading: try again next frame.
-        if parts.is_empty() || parts.iter().any(|(mesh, _)| meshes.get(&mesh.0).is_none()) {
+        if parts.is_empty() || parts.iter().any(|(mesh, ..)| meshes.get(&mesh.0).is_none()) {
             continue;
         }
 
@@ -880,7 +1091,7 @@ fn build_props(
         let collider = exact.or_else(|| {
             let hulls: Vec<_> = parts
                 .iter()
-                .filter_map(|(mesh, part)| {
+                .filter_map(|(mesh, part, _)| {
                     let to_body = to_body * part.compute_matrix();
                     let Some(VertexAttributeValues::Float32x3(points)) =
                         meshes.get(&mesh.0)?.attribute(Mesh::ATTRIBUTE_POSITION)
@@ -903,6 +1114,12 @@ fn build_props(
             commands.entity(source).insert(PropState::Solid).remove::<(EarlyPushes, NewBody)>();
             continue;
         };
+        // Turned on while playing: its body is instead of what it was solid by.
+        if parts.iter().any(|(.., solid)| *solid) {
+            for (collider, _) in colliders.iter().filter(|(_, collider)| own.contains(&collider.source)) {
+                commands.entity(collider).despawn();
+            }
+        }
         let collider_center = collider.center_of_mass();
         // It goes on as the body it had, if this one is for another size.
         let velocity = again.map_or(prop.start_speed.into(), |a| a.velocity);
@@ -968,7 +1185,7 @@ fn build_props(
 }
 
 /// Copies the simulated movement to the visible objects.
-fn move_props(
+pub(crate) fn move_props(
     mut commands: Commands,
     mut bodies: Query<
         (Entity, &mut PropBody, &mut Transform, &mut LinearVelocity, &mut AngularVelocity),

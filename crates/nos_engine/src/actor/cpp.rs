@@ -27,7 +27,7 @@ pub use super::cpp_game::{
 };
 pub use super::hot_reload::{reload_cpp_game, CppHotReload, CppHotReloadReport, CppReloadOutcome};
 use super::{
-    end_actor_with, group, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, Begun, Call,
+    end_actor_with, group, run_actor, ActorClass, ActorContext, ActorData, ActorRegistry, AssetKind, AttachRule, AttachRules, Begun, Call,
     routines::StepKind, Driver, FieldInfo, LogLevel, PlaySet, RoutineHandle, StopSet, TimerHandle, Unit,
 };
 use crate::{
@@ -50,7 +50,7 @@ use crate::{
 /// Raised when anything the engine and a game's library share changes
 /// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
 /// `engine.h` has the same number, and a library built with another is refused.
-pub const NOS_API_VERSION: u32 = 50;
+pub const NOS_API_VERSION: u32 = 51;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -211,6 +211,31 @@ impl From<&super::Hit> for NosHit {
 pub struct NosBounds {
     pub center: NosVec3,
     pub half_size: NosVec3,
+}
+
+/// `NosAttachRules`: [`AttachRule`] as a number.
+pub const NOS_ATTACH_SNAP: u32 = 0;
+pub const NOS_ATTACH_KEEP: u32 = 1;
+
+/// How `transform_attach_to` puts an object onto another ([`AttachRules`]).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NosAttachRules {
+    pub location: u32,
+    pub rotation: u32,
+    pub scale: u32,
+}
+
+impl From<NosAttachRules> for AttachRules {
+    fn from(rules: NosAttachRules) -> Self {
+        let rule = |index| {
+            AttachRule::from_index(index).unwrap_or_else(|| {
+                warn!("transform.attach_to: no attach rule {index}; NOS_ATTACH_SNAP instead");
+                AttachRule::Snap
+            })
+        };
+        Self { location: rule(rules.location), rotation: rule(rules.rotation), scale: rule(rules.scale) }
+    }
 }
 
 /// `NosVolume::shape`: [`VolumeShape`] as a number.
@@ -780,6 +805,17 @@ pub struct NosApi {
     /// Child, parent, offset.
     pub transform_attach: extern "C" fn(Ctx, u64, u64, NosTransform),
     pub transform_detach: extern "C" fn(Ctx, u64),
+    /// Child, parent, the point's name ("" for the object itself), offset, rules.
+    pub transform_attach_to: extern "C" fn(Ctx, u64, u64, Text, NosTransform, NosAttachRules) -> bool,
+    pub transform_attach_point_count: extern "C" fn(Ctx, u64) -> u32,
+    /// Object, index, out, size: the point's name (as `tags_at`).
+    pub transform_attach_point_at: extern "C" fn(Ctx, u64, u32, *mut c_char, u32) -> u32,
+    /// Object, the point's name; fills `out` (may be null), false if it has none.
+    pub transform_attach_point: extern "C" fn(Ctx, u64, Text, *mut NosTransform) -> bool,
+    /// 0 if it isn't attached.
+    pub transform_attach_parent: extern "C" fn(Ctx, u64) -> u64,
+    /// Puts up to `max` in `out` and gives how many there are in all.
+    pub transform_attached_to: extern "C" fn(Ctx, u64, *mut u64, u32) -> u32,
     /// Child, location speed, rotation speed.
     pub transform_set_attach_lag: extern "C" fn(Ctx, u64, f32, f32),
     pub tags_has: extern "C" fn(Ctx, u64, Text) -> bool,
@@ -817,6 +853,7 @@ pub struct NosApi {
     pub physics_set_velocity: extern "C" fn(Ctx, u64, NosVec3) -> bool,
     pub physics_velocity: extern "C" fn(Ctx, u64) -> NosVec3,
     pub physics_is_simulating: extern "C" fn(Ctx, u64) -> bool,
+    pub physics_set_simulating: extern "C" fn(Ctx, u64, bool) -> bool,
     pub camera_view_point: extern "C" fn(Ctx) -> NosTransform,
     /// 0 without a player camera.
     pub camera_object: extern "C" fn(Ctx) -> u64,
@@ -941,6 +978,9 @@ pub struct NosApi {
     /// Of any object; false if it's gone.
     pub rendering_set_cast_shadows: extern "C" fn(Ctx, u64, bool) -> bool,
     pub rendering_casts_shadows: extern "C" fn(Ctx, u64) -> bool,
+    /// Object, shown, what's attached to it too.
+    pub rendering_set_visible: extern "C" fn(Ctx, u64, bool, bool) -> bool,
+    pub rendering_is_visible: extern "C" fn(Ctx, u64) -> bool,
     pub rendering_set_light_groups: extern "C" fn(Ctx, u64, bool, bool, bool) -> bool,
     pub rendering_in_light_group: extern "C" fn(Ctx, u64, i32) -> bool,
     /// Seconds; gives the handle, which the class's `on_timer` gets then, or 0.
@@ -1417,6 +1457,34 @@ extern "C" fn api_transform_attach(ctx: Ctx, child: u64, parent: u64, offset: No
 extern "C" fn api_transform_detach(ctx: Ctx, child: u64) {
     with(ctx, |ctx| entity(child).map(|e| ctx.transform().detach(e)));
 }
+extern "C" fn api_transform_attach_to(ctx: Ctx, child: u64, parent: u64, point: Text, offset: NosTransform, rules: NosAttachRules) -> bool {
+    with(ctx, |ctx| match (entity(child), entity(parent)) {
+        (Some(child), Some(parent)) => ctx.transform().attach_to(child, parent, text(point), offset.into(), rules.into()),
+        _ => false,
+    })
+}
+extern "C" fn api_transform_attach_point_count(ctx: Ctx, of: u64) -> u32 {
+    with(ctx, |ctx| entity(of).map_or(0, |e| ctx.transform().attach_points(e).len() as u32))
+}
+extern "C" fn api_transform_attach_point_at(ctx: Ctx, of: u64, index: u32, out: *mut c_char, size: u32) -> u32 {
+    let name = with(ctx, |ctx| entity(of).and_then(|e| ctx.transform().attach_points(e).into_iter().nth(index as usize)));
+    name.map_or(0, |name| put_text(&name, out, size))
+}
+extern "C" fn api_transform_attach_point(ctx: Ctx, of: u64, point: Text, out: *mut NosTransform) -> bool {
+    let Some(place) = with(ctx, |ctx| entity(of).and_then(|e| ctx.transform().attach_point(e, text(point)))) else { return false };
+    if !out.is_null() {
+        // SAFETY: C++ passes a pointer to its own NosTransform.
+        unsafe { *out = place.into() };
+    }
+    true
+}
+extern "C" fn api_transform_attach_parent(ctx: Ctx, child: u64) -> u64 {
+    with(ctx, |ctx| entity(child).and_then(|e| ctx.transform().attach_parent(e)).map_or(0, Entity::to_bits))
+}
+extern "C" fn api_transform_attached_to(ctx: Ctx, parent: u64, out: *mut u64, max: u32) -> u32 {
+    let found = with(ctx, |ctx| entity(parent).map(|e| ctx.transform().attached_to(e)).unwrap_or_default());
+    put_entities(&found, out, max)
+}
 extern "C" fn api_transform_set_attach_lag(ctx: Ctx, child: u64, location_speed: f32, rotation_speed: f32) {
     with(ctx, |ctx| entity(child).map(|e| ctx.transform().set_attach_lag(e, location_speed, rotation_speed)));
 }
@@ -1513,6 +1581,9 @@ extern "C" fn api_physics_set_velocity(ctx: Ctx, of: u64, velocity: NosVec3) -> 
 }
 extern "C" fn api_physics_velocity(ctx: Ctx, of: u64) -> NosVec3 {
     with(ctx, |ctx| entity(of).map_or(Vec3::ZERO, |e| ctx.physics().velocity(e))).into()
+}
+extern "C" fn api_physics_set_simulating(ctx: Ctx, of: u64, on: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().set_simulating(e, on)))
 }
 extern "C" fn api_physics_is_simulating(ctx: Ctx, of: u64) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.physics().is_simulating(e)))
@@ -1810,6 +1881,12 @@ extern "C" fn api_rendering_set_cast_shadows(ctx: Ctx, of: u64, on: bool) -> boo
 extern "C" fn api_rendering_casts_shadows(ctx: Ctx, of: u64) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().casts_shadows(of)))
 }
+extern "C" fn api_rendering_set_visible(ctx: Ctx, of: u64, visible: bool, with_attached: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().set_visible(of, visible, with_attached)))
+}
+extern "C" fn api_rendering_is_visible(ctx: Ctx, of: u64) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().is_visible(of)))
+}
 extern "C" fn api_rendering_set_light_groups(ctx: Ctx, of: u64, one: bool, two: bool, three: bool) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|of| ctx.rendering().set_light_groups(of, one, two, three)))
 }
@@ -2040,6 +2117,12 @@ static API: NosApi = NosApi {
     transform_bounds_of: api_transform_bounds_of,
     transform_attach: api_transform_attach,
     transform_detach: api_transform_detach,
+    transform_attach_to: api_transform_attach_to,
+    transform_attach_point_count: api_transform_attach_point_count,
+    transform_attach_point_at: api_transform_attach_point_at,
+    transform_attach_point: api_transform_attach_point,
+    transform_attach_parent: api_transform_attach_parent,
+    transform_attached_to: api_transform_attached_to,
     transform_set_attach_lag: api_transform_set_attach_lag,
     tags_has: api_tags_has,
     tags_count: api_tags_count,
@@ -2061,6 +2144,7 @@ static API: NosApi = NosApi {
     physics_set_velocity: api_physics_set_velocity,
     physics_velocity: api_physics_velocity,
     physics_is_simulating: api_physics_is_simulating,
+    physics_set_simulating: api_physics_set_simulating,
     camera_view_point: api_camera_view_point,
     camera_object: api_camera_object,
     camera_arm_object: api_camera_arm_object,
@@ -2150,6 +2234,8 @@ static API: NosApi = NosApi {
     rendering_was_drawn_of: api_rendering_was_drawn_of,
     rendering_set_cast_shadows: api_rendering_set_cast_shadows,
     rendering_casts_shadows: api_rendering_casts_shadows,
+    rendering_set_visible: api_rendering_set_visible,
+    rendering_is_visible: api_rendering_is_visible,
     rendering_set_light_groups: api_rendering_set_light_groups,
     rendering_in_light_group: api_rendering_in_light_group,
     timers_after: api_timers_after,

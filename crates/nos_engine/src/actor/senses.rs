@@ -18,7 +18,7 @@ use super::{
     group::{RenderingGroup, SightGroup},
     looking, remember_part, ActorContext, StopSet,
 };
-use crate::{character::Character, level::{set_marker, LevelObject}, render::{lighting::CastsNoShadow, LightGroups}, EngineMode};
+use crate::{actor::attach::is_there, character::Character, level::{set_marker, set_shown, LevelObject}, render::{lighting::CastsNoShadow, LightGroups}, EngineMode};
 
 pub(super) fn build(app: &mut App) {
     // Only while playing: the editor's view is the same camera, and what it
@@ -86,6 +86,46 @@ fn note_drawn(
 }
 
 impl RenderingGroup<'_, '_> {
+    /// Shows or hides an object, until play stops (Hidden in game in its
+    /// Properties). Hidden, it isn't drawn in any view and stops no light lit per
+    /// pixel; if it's a light it gives none, and a panel can't be pressed. All else
+    /// goes on: it's solid, rays hit it, physics moves it, its class runs, its
+    /// sounds play, and lit per vertex what's baked stays until the next bake: its
+    /// shadow, and the light a Baked lamp left on the walls.
+    /// What's attached to it is shown or hidden with it if `with_attached`, else it
+    /// stays as it is. A part of an object can be hidden by itself. False if `of` is
+    /// gone. Unreal: `AActor::SetActorHiddenInGame`, and
+    /// `USceneComponent::SetHiddenInGame` with bPropagateToChildren; Unity:
+    /// `Renderer.enabled`.
+    pub fn set_visible(self, of: Entity, visible: bool, with_attached: bool) -> bool {
+        let world = &mut *self.ctx.ecs;
+        if !is_there(world, of) {
+            return false;
+        }
+        let mut all = vec![of];
+        if with_attached {
+            all.extend(super::attach::all_attached_to(world, of));
+        }
+        for object in all {
+            let mut object = world.entity_mut(object);
+            if !object.contains::<LevelObject>() {
+                remember_part(&mut object);
+            }
+            set_shown(&mut object, visible);
+        }
+        true
+    }
+
+    /// Whether it's shown: not hidden by [`RenderingGroup::set_visible`] or Hidden
+    /// in game, nor the object it's a part of; false if it's gone. Not whether
+    /// anyone sees it: that's [`RenderingGroup::was_drawn_of`]. A light that's
+    /// switched off is `light.is_visible`. Unreal: `AActor::IsHidden`, the other way
+    /// round.
+    pub fn is_visible(self, of: Entity) -> bool {
+        let world = &*self.ctx.ecs;
+        is_there(world, of) && !crate::widget::world::is_hidden(world, of)
+    }
+
     /// Whether the renderer drew this object in the last `within` seconds,
     /// from any 3D camera (the player's view, a security camera on screen).
     /// What it drew last frame always counts, even with `within` 0 (as in
@@ -228,12 +268,17 @@ impl ActorContext<'_> {
     }
 
     /// No collision between two points, not counting this actor and `other`
-    /// (any of their colliders: meshes, a character's body), nor removed ones.
-    fn clear_line(&self, from: Vec3, to: Vec3, other: Entity) -> bool {
+    /// (any of their colliders: meshes, a character's body) and what they carry, nor
+    /// removed ones.
+    fn clear_line(&mut self, from: Vec3, to: Vec3, other: Entity) -> bool {
         let Ok((direction, length)) = Dir3::new_and_length(to - from) else {
             return true;
         };
-        looking::cast(self.ecs, from, *direction, length, &[self.entity, other]).is_none()
+        let mut left_out = vec![self.entity, other];
+        for who in [self.entity, other] {
+            left_out.extend(super::attach::carried_by(self.ecs, who));
+        }
+        looking::cast(self.ecs, from, *direction, length, &left_out).is_none()
     }
 }
 

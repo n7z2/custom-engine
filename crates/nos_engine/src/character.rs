@@ -24,7 +24,7 @@ pub use place::{place_to_stand, NoPlace};
 
 use crate::{
     actor::{PlaySet, StopSet},
-    physics::{CharacterHitsFromPhysics, ColliderOwner, CollisionReady, PropBody, SolidHit, FALL_LIMIT},
+    physics::{Carriers, CharacterHitsFromPhysics, ColliderOwner, CollisionReady, PropBody, SolidHit, FALL_LIMIT},
     teleport::ObjectHeld,
     EngineMode,
 };
@@ -299,7 +299,8 @@ pub(crate) fn move_characters(
     time: Res<Time>,
     ready: Res<CollisionReady>,
     query: SpatialQuery,
-    mut characters: Query<(&mut Transform, &Character, &mut Pawn, &mut CharacterMotion), Without<ObjectHeld>>,
+    mut characters: Query<(Entity, &mut Transform, &Character, &mut Pawn, &mut CharacterMotion), Without<ObjectHeld>>,
+    carriers: Carriers,
     mut props: PropQuery,
     mut hits: EventWriter<SolidHit>,
     mut from_physics: ResMut<CharacterHitsFromPhysics>,
@@ -312,7 +313,7 @@ pub(crate) fn move_characters(
     let frame = time.delta_secs();
     let steps = (frame / MAX_STEP).ceil().max(1.0);
     let dt = frame / steps;
-    for (mut transform, p, mut pawn, mut motion) in &mut characters {
+    for (me, mut transform, p, mut pawn, mut motion) in &mut characters {
         let speed = p.walk_speed;
         let wish = pawn.movement.with_y(0.0).clamp_length_max(1.0);
         motion.velocity.x = wish.x * speed;
@@ -322,7 +323,9 @@ pub(crate) fn move_characters(
             motion.grounded = false;
         }
 
-        let body = CapsuleMover::new(&query, p, motion.body);
+        // What it carries isn't in its way.
+        let others = |collider: Entity| !carriers.carries(me, collider);
+        let body = CapsuleMover::new(&query, p, motion.body, &others);
         if !motion.placed {
             transform.translation = body.unstick(transform.translation);
             motion.placed = true;
@@ -395,17 +398,20 @@ struct CapsuleMover<'a, 'w, 's> {
     gravity: f32,
     min_ground_y: f32,
     filter: SpatialQueryFilter,
+    /// Whether a collider can be in its way.
+    others: &'a dyn Fn(Entity) -> bool,
     /// What got in the way, for pushing.
     touched: RefCell<Vec<Hit>>,
 }
 
 impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
-    fn new(query: &'a SpatialQuery<'w, 's>, p: &Character, own_body: Entity) -> Self {
+    fn new(query: &'a SpatialQuery<'w, 's>, p: &Character, own_body: Entity, others: &'a dyn Fn(Entity) -> bool) -> Self {
         Self {
             query,
             shape: p.capsule(),
             center: p.center(),
             filter: SpatialQueryFilter::from_excluded_entities([own_body]),
+            others,
             touched: default(),
             step_height: p.step_height,
             gravity: p.gravity,
@@ -420,13 +426,14 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
             ignore_origin_penetration: true,
             ..ShapeCastConfig::DEFAULT
         };
-        let hit = self.query.cast_shape(
+        let hit = self.query.cast_shape_predicate(
             &self.shape,
             feet + self.center,
             Quat::IDENTITY,
             dir,
             &config,
             &self.filter,
+            self.others,
         )?;
         // Triangles are two-sided: make the normal face the capsule.
         let normal = hit.normal1.try_normalize()?;
@@ -449,7 +456,10 @@ impl<'a, 'w, 's> CapsuleMover<'a, 'w, 's> {
     /// If the player was placed partly inside something, the nearest free spot
     /// above ([`lifted`]).
     fn unstick(&self, feet: Vec3) -> Vec3 {
-        let free = |feet: &Vec3| self.query.shape_intersections(&self.shape, *feet + self.center, Quat::IDENTITY, &self.filter).is_empty();
+        let free = |feet: &Vec3| {
+            let inside = self.query.shape_intersections(&self.shape, *feet + self.center, Quat::IDENTITY, &self.filter);
+            !inside.into_iter().any(self.others)
+        };
         lifted(feet, free).unwrap_or(feet)
     }
 

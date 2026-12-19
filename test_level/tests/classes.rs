@@ -974,6 +974,8 @@ extern "C" {
     fn stagehand_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/Pusher.cpp.
     fn pusher_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
+    /// And in tests/cpp/Carrier.cpp.
+    fn carrier_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/HitProbe.cpp.
     fn hit_probe_test_classes(count: *mut u32) -> *const *const nos_engine::actor::cpp::NosClass;
     /// And in tests/cpp/PauseProbe.cpp.
@@ -1144,6 +1146,50 @@ fn ball(name: &str, x: f32) -> LevelObjectData {
     ball.name = name.into();
     ball.physics = Some(nos_engine::physics::PhysicsProp { gravity: 0.0, mass: 30.0, ..default() });
     ball
+}
+
+/// Attaching to a model's point, showing and hiding, physics on and off, from C++.
+#[test]
+fn cpp_attaches_hides_and_switches_physics() {
+    let mut app = test_app_with(60.0, GamePlugin);
+    app.add_cpp_game(carrier_test_classes);
+    // A model whose file isn't there: these are its parts.
+    let model = ObjectKind::Model { path: "Robot.glb".into(), animated: false, autoplay: None };
+    let robot = spawn_object(app.world_mut(), &LevelObjectData::new("Robot", Transform::from_xyz(1.0, 0.0, 0.0), model));
+    let world = app.world_mut();
+    let mut part = |name: &str, of: Entity, y: f32| {
+        world.spawn((Name::new(name.to_owned()), Transform::from_xyz(0.0, y, 0.0), Visibility::default(), ChildOf(of))).id()
+    };
+    let arm = part("Arm", robot, 1.0);
+    let hand = part("Hand", arm, 0.5);
+    part(&"x".repeat(80), hand, 0.1);
+    spawn_object(app.world_mut(), &LevelObjectData { physics: Some(default()), ..ball("Ball", 9.0) });
+    let lamp = LevelObjectData { name: "Lamp".into(), ..solid(Shape::Cuboid { size: [0.2; 3] }, Transform::from_xyz(1.0, 3.0, 2.0)) };
+    spawn_object(app.world_mut(), &lamp);
+    let fields = [("robot", "\"Robot\""), ("ball", "\"Ball\""), ("lamp", "\"Lamp\"")];
+    let carrier = LevelObjectData::new("Carrier", Transform::IDENTITY, ObjectKind::Empty).with_actor(actor("Carrier", &fields));
+    let carrier = spawn_object(app.world_mut(), &carrier);
+
+    // The arm moves on: the ball with it, the lamp with the robot only.
+    run(&mut app, 0.1);
+    app.world_mut().get_mut::<Transform>(arm).unwrap().rotation = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+    app.update();
+    let held = world_position(&mut app, "Ball");
+    assert!(held.abs_diff_eq(Vec3::new(1.0, 0.5, -0.5), 0.001), "{held}");
+    assert!(world_position(&mut app, "Lamp").abs_diff_eq(Vec3::new(1.0, 3.0, 2.0), 0.001));
+    run(&mut app, 0.8);
+    let tags = app.world().get::<nos_engine::level::Tags>(carrier).map(|t| t.0.clone()).unwrap_or_default();
+    assert_eq!(tags, ["Points", "HandAt", "NoFoot", "Attached", "HiddenAlone", "ShownAll", "SimulatedAgain", "Switched"]);
+    // Let go of for 0.2 s, then still; the lamp falls from where it stood.
+    let (ball, lamp) = (world_position(&mut app, "Ball"), world_position(&mut app, "Lamp"));
+    assert!(ball.y < 0.45 && lamp.y < 2.95, "{ball} {lamp}");
+    run(&mut app, 0.2);
+    assert_eq!(world_position(&mut app, "Ball"), ball);
+    assert!(world_position(&mut app, "Lamp").y < lamp.y);
+
+    stop(&mut app);
+    assert_eq!(world_position(&mut app, "Ball"), Vec3::new(9.0, 2.0, 0.0));
+    assert_eq!(world_position(&mut app, "Lamp"), Vec3::new(1.0, 3.0, 2.0));
 }
 
 #[test]

@@ -46,7 +46,8 @@ pub use nos_derive::ClassFields;
 pub use field_info::{display_name, AssetKind, FieldInfo, Fields, Unit};
 pub use looking::{Bounds, Hit};
 pub use object_ref::{AnyObject, ObjectRef};
-pub(crate) use attach::set_attached_place;
+pub use attach::{AttachRule, AttachRules};
+pub(crate) use attach::{set_attached_place, AttachedInPlay};
 pub(crate) use looking::{cast, world_transform};
 pub use routines::{ConditionFunction, Routine, RoutineHandle};
 pub use timers::{TimerFunction, TimerHandle};
@@ -523,6 +524,7 @@ struct BeforePlay(LevelObjectData);
 struct PartBeforePlay {
     casts_shadow: bool,
     light_groups: Option<LightGroups>,
+    visibility: Option<Visibility>,
     /// Only if it was moved by [`set_part_transform`].
     transform: Option<Transform>,
 }
@@ -536,6 +538,7 @@ fn remember_part(entity: &mut EntityWorldMut) {
     let before = PartBeforePlay {
         casts_shadow: !entity.contains::<CastsNoShadow>(),
         light_groups: entity.get::<LightGroups>().copied(),
+        visibility: entity.get::<Visibility>().copied(),
         transform: None,
     };
     entity.insert(before);
@@ -680,6 +683,9 @@ fn restore_level(
             Some(groups) => part.insert(groups),
             None => part.remove::<LightGroups>(),
         };
+        if let Some(visibility) = before.visibility {
+            part.insert(visibility);
+        }
         if let Some(transform) = before.transform {
             part.insert(transform);
         }

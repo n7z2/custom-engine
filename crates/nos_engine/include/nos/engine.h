@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 50
+#define NOS_API_VERSION 51
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -203,6 +203,17 @@ enum {
 /* Where along a side, for widgets_set_alignment. */
 enum { NOS_ALIGN_START = 0, NOS_ALIGN_CENTRE = 1, NOS_ALIGN_END = 2, NOS_ALIGN_FILL = 3 };
 
+/* NosAttachRules: from what it's attached to, with the offset given; or as it is in
+   the world now. */
+enum { NOS_ATTACH_SNAP = 0, NOS_ATTACH_KEEP = 1 };
+
+/* How transform_attach_to puts an object onto another: each NOS_ATTACH_*. */
+typedef struct NosAttachRules {
+    uint32_t location;
+    uint32_t rotation;
+    uint32_t scale;
+} NosAttachRules;
+
 /* How a fade or move speeds up and slows down, for widgets_play_fade and
    widgets_play_move (Unreal: EEasingFunc Linear, EaseIn, EaseOut, EaseInOut). */
 enum { NOS_EASE_LINEAR = 0, NOS_EASE_IN = 1, NOS_EASE_OUT = 2, NOS_EASE_IN_OUT = 3 };
@@ -323,6 +334,7 @@ struct NosApi {
     bool (*world_is_paused)(void*);
     NosEntity (*world_find)(void*, const char* name);
     NosEntity (*world_player_pawn)(void*);
+    /* What's attached to it is let go of where it is. */
     void (*world_despawn)(void*, NosEntity what);
     /* Puts up to `max` objects with the tag in `out`, in the Outliner's order;
        returns how many there are in all. "Item.Key" matches Item.Key.Red too. */
@@ -495,6 +507,24 @@ struct NosApi {
        or play stops. */
     void (*transform_attach)(void*, NosEntity child, NosEntity parent, NosTransform offset);
     void (*transform_detach)(void*, NosEntity child);
+    /* The same at `point` of `parent`, a bone or empty of its model by its name
+       ("" for the object itself), `offset` from it in metres, or keeping its
+       place, turn or size as `rules` say. False if it wasn't attached. Unreal:
+       AttachToActor with a SocketName and FAttachmentTransformRules. */
+    bool (*transform_attach_to)(void*, NosEntity child, NosEntity parent, const char* point,
+                                NosTransform offset, NosAttachRules rules);
+    /* The points of `of`'s model: how many, and the name of number `index` into
+       `out` (as tags_at). Unreal: GetAllSocketNames. */
+    uint32_t (*transform_attach_point_count)(void*, NosEntity of);
+    uint32_t (*transform_attach_point_at)(void*, NosEntity of, uint32_t index, char* out, uint32_t size);
+    /* Where a point is in the world; fills `out` (may be NULL), false if there's
+       none. Unreal: GetSocketTransform. */
+    bool (*transform_attach_point)(void*, NosEntity of, const char* point, NosTransform* out);
+    /* What it's attached to, 0 for nothing. Unreal: GetAttachParentActor. */
+    NosEntity (*transform_attach_parent)(void*, NosEntity child);
+    /* What's attached to it: puts up to `max` in `out` and returns how many there
+       are in all. Unreal: GetAttachedActors. */
+    uint32_t (*transform_attached_to)(void*, NosEntity parent, NosEntity* out, uint32_t max);
     /* Lets an attached `child` catch up with its place: each speed is the share
        of the way it closes a second (1 - e^(-speed * seconds)); 0 keeps it in
        its place at once (the default). Until play stops. Unreal:
@@ -551,6 +581,11 @@ struct NosApi {
     NosVec3 (*physics_velocity)(void*, NosEntity of);
     /* Unreal: IsSimulatingPhysics. */
     bool (*physics_is_simulating)(void*, NosEntity of);
+    /* On: it falls and tumbles from where it is, standing still, let go of first if
+       it was attached. Off: it stays where it is, solid. Until play stops. False if
+       it's gone or can't be on (Static, a character, no shape). Unreal:
+       SetSimulatePhysics. */
+    bool (*physics_set_simulating)(void*, NosEntity of, bool on);
 
     /* Where the player's view is and the way it faces. */
     NosTransform (*camera_view_point)(void*);
@@ -795,6 +830,11 @@ struct NosApi {
        UPrimitiveComponent::SetCastShadow / CastShadow. */
     bool (*rendering_set_cast_shadows)(void*, NosEntity of, bool on);
     bool (*rendering_casts_shadows)(void*, NosEntity of);
+    /* Shown or hidden, also what's attached to it if `with_attached`, until play
+       stops; hidden it's still solid, moves and sounds. False if it's gone.
+       Unreal: SetActorHiddenInGame / IsHidden. */
+    bool (*rendering_set_visible)(void*, NosEntity of, bool visible, bool with_attached);
+    bool (*rendering_is_visible)(void*, NosEntity of);
     /* The Light groups the object is in with its parts, 1, 2 and 3 (only 1 until
        set), until play stops: only lights that share one with it light it
        (light_set_groups); the sun and the light from all around always do, and

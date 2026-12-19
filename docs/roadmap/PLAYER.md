@@ -22,7 +22,7 @@ things. **Game** lists what the Apartment builds from them.
 ## 2. Picking up
 - [x] Engine: `attach(child, parent, offset)` and `view()` for objects held in front
       of the view, `set_solid`, `bounds_of`, `overlap_box`
-- [ ] Engine: `set_visible`, physics on and off from code, forces
+- [x] Engine: `set_visible`, physics on and off from code, forces (item 35 part 1)
 - [ ] Engine: data files a game defines for itself (an item's name, picture and
       model), read from code; a 3D object shown inside a widget
 - [ ] Game: pick up, turn around and look at, put back

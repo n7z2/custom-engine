@@ -82,10 +82,31 @@ pub(crate) fn world_transform(world: &World, entity: Entity) -> Transform {
     transform
 }
 
+/// The player's eyes, turned where they look, and whether that's their view (first
+/// person), as they are this moment: the camera and its arm only follow after the
+/// actors, so they're a frame behind until then.
+pub(super) fn eyes_now(world: &mut World) -> Option<(Transform, bool)> {
+    let mut players = world.query::<(&Transform, &Character, &Pawn, &PlayerController)>();
+    let (transform, character, pawn, player) = players.iter(world).next()?;
+    let (eye, _) = eye_ray(transform, character, pawn);
+    let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
+    Some((Transform::from_translation(eye).with_rotation(look), player.first_person()))
+}
+
+/// [`CameraGroup::view_point`].
+fn view_point(world: &mut World) -> Transform {
+    if let Some((eyes, true)) = eyes_now(world) {
+        return eyes;
+    }
+    let mut views = world.query_filtered::<&Transform, With<PlayerCamera>>();
+    views.iter(world).next().copied().unwrap_or_default()
+}
+
 impl TransformGroup<'_, '_> {
     /// The box its meshes fill in the world: how big a thing is, where its
     /// bottom is. Nothing if it has no meshes yet (a model still loading) or is
-    /// gone. Particles are left out. Unreal: `AActor::GetActorBounds`.
+    /// gone. Particles and what's attached to it are left out. Unreal:
+    /// `AActor::GetActorBounds`.
     pub fn bounds_of(self, of: Entity) -> Option<Bounds> {
         let world = &*self.ctx.ecs;
         world.get_entity(of).ok()?;
@@ -96,7 +117,8 @@ impl TransformGroup<'_, '_> {
             if world.get::<Effect>(part).is_some() {
                 continue;
             }
-            parts.extend(world.get::<Children>(part).into_iter().flat_map(|c| c.iter()));
+            let own = |e: &Entity| world.get::<LevelObject>(*e).is_none();
+            parts.extend(world.get::<Children>(part).into_iter().flat_map(|c| c.iter()).filter(own));
             let Some(mesh) = world.get::<Mesh3d>(part).and_then(|m| meshes.get(&m.0)) else { continue };
             let Some(aabb) = mesh.compute_aabb() else { continue };
             let place = world_transform(world, part);
@@ -176,18 +198,7 @@ impl CameraGroup<'_, '_> {
     /// keep something in front of it. In first person, the player's eyes.
     /// Identity if there's no view. Unreal: `AController::GetPlayerViewPoint`.
     pub fn view_point(self) -> Transform {
-        let world = &mut *self.ctx.ecs;
-        // Worked out from the look itself in first person: the camera only
-        // follows after the actors, so it would be a frame behind.
-        let mut players = world.query::<(&Transform, &Character, &Pawn, &PlayerController)>();
-        let eyes = players.iter(world).next().filter(|p| p.3.first_person());
-        if let Some((transform, character, pawn, _)) = eyes {
-            let (eye, _) = eye_ray(transform, character, pawn);
-            let look = Quat::from_euler(EulerRot::YXZ, pawn.yaw, pawn.pitch, 0.0);
-            return Transform::from_translation(eye).with_rotation(look);
-        }
-        let mut views = world.query_filtered::<&Transform, With<PlayerCamera>>();
-        views.iter(world).next().copied().unwrap_or_default()
+        view_point(self.ctx.ecs)
     }
 
     /// How far behind the player's eyes their view is, in metres: 0 is first
