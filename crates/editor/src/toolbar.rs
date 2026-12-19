@@ -130,6 +130,8 @@ pub enum Line {
     Heading(&'static str),
     /// One of several, of which one is chosen: a radio button.
     Radio(Choice),
+    /// A command, as a line of the menus.
+    Command(MenuCommand),
     /// The Create menu (`add::add_menu`).
     CreateMenu,
 }
@@ -141,6 +143,7 @@ pub fn dropdown(tool: Tool) -> Vec<Line> {
         Tool::PlayOptions => {
             let mut lines = vec![Line::Heading("PLAY IN")];
             lines.extend(PlayIn::ALL.map(|m| Line::Radio(Choice::Play(m))));
+            lines.push(Line::Command(MenuCommand::ResetGameWindow));
             lines
         }
         Tool::Create => vec![Line::CreateMenu],
@@ -355,6 +358,12 @@ fn draw_tool(
                                 ui.close_menu();
                             }
                         }
+                        Line::Command(command) => {
+                            ui.separator();
+                            if menu::command_line(ui, command, now) {
+                                *clicked = Some(command);
+                            }
+                        }
                         Line::CreateMenu => quick_add(ui),
                     }
                 }
@@ -432,7 +441,7 @@ mod tests {
         for place in PlayIn::ALL {
             assert!(play.contains(&Line::Radio(Choice::Play(place))), "{place:?}");
         }
-        assert!(play[1..].iter().all(|l| matches!(l, Line::Radio(Choice::Play(_)))));
+        assert_eq!(play[PlayIn::ALL.len() + 1..], [Line::Command(MenuCommand::ResetGameWindow)]);
         assert_eq!(dropdown(Tool::Mode), [Line::Radio(Choice::Mode(EditorMode::Select))]);
         // One is chosen, and choosing one is what's chosen.
         let mut choices = ToolbarChoices::default();

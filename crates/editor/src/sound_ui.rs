@@ -106,7 +106,7 @@ pub fn sound_settings(
         field(ui, "Fade", "In and out", &mut source.fade, &normal.fade, |ui, v| {
             ui.add(number(ui, v, 0.05, 0.0..=60.0, " s"));
         });
-        let hint = "Its sound group (Project Settings > Sound): its volume, reverb, and whether it's outdoors";
+        let hint = "Its sound group (Project Settings > Sound): its volume, reverb, whether it's outdoors and whether it plays in a pause";
         field(ui, "Group", hint, &mut source.group, &normal.group, |ui, group| group_list(ui, group, groups));
         let mut everywhere = source.attenuation.is_none();
         let hint = "Equally loud in the whole level: music, wind";

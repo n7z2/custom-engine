@@ -1279,7 +1279,8 @@ public:
     /// screen go on (clicks, text boxes, their animations), and events still
     /// arrive, so a menu works; the animations of widgets on panels and placed
     /// cameras' pictures stand still with the world. A sound played while paused
-    /// is heard once the game goes on.
+    /// is heard once the game goes on, but at once, as what plays goes on, in a
+    /// sound group with Plays While Paused (Project Settings > Sound), as a menu's.
     /// The game goes on with the keys as they are then: one let go of during the
     /// pause goes up, and one pressed during it and still held goes down
     /// (action_started), as if pressed now. A menu closed by a key the game uses

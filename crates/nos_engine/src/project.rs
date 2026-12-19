@@ -117,7 +117,7 @@ pub struct ProjectSettings {
 /// Project Settings > Sound: the game's sound groups, each with its own
 /// volume, which a sound names in its Group (`SoundSource::group`), and the
 /// group of a sound that names none. Unreal: Sound Class assets (Volume,
-/// Reverb, Apply Ambient Volumes) and Project Settings > Audio's Default Sound
+/// Reverb, Apply Ambient Volumes, Is UI Sound) and Project Settings > Audio's Default Sound
 /// Class. A game without groups plays every sound as it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -145,11 +145,18 @@ pub struct ProjectSoundGroup {
     /// in the level follow where they are anyway. Unreal: Apply Ambient
     /// Volumes.
     pub outdoors: bool,
+    /// Its sounds start and go on while the game is paused by its own code
+    /// (`world.set_paused`): a menu's clicks, its music. Those of the other
+    /// groups wait. While a tool holds the game ([`crate::pause::set_held`])
+    /// they all do. Unreal: the Sound Class's Is UI Sound. Left out of the file when
+    /// it's off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plays_while_paused: bool,
 }
 
 impl Default for ProjectSoundGroup {
     fn default() -> Self {
-        Self { name: String::new(), volume: 1.0, reverb: true, outdoors: false }
+        Self { name: String::new(), volume: 1.0, reverb: true, outdoors: false, plays_while_paused: false }
     }
 }
 
@@ -664,7 +671,7 @@ mod tests {
             },
             sound: ProjectSound {
                 default_group: "Effects".into(),
-                groups: vec![ProjectSoundGroup { name: "Music".into(), volume: 0.5, reverb: false, outdoors: false }],
+                groups: vec![ProjectSoundGroup { name: "Music".into(), volume: 0.5, reverb: false, outdoors: false, plays_while_paused: true }],
             },
         };
         let text = settings.to_ron();
@@ -707,6 +714,9 @@ mod tests {
         let wind = sound.group(" Wind ");
         assert_eq!((wind.volume, wind.reverb, wind.outdoors), (1.0, true, true), "kept at most 1, reverb on by default");
         assert!(!sound.group("Music").reverb);
+        assert!(!sound.groups.iter().any(|g| g.plays_while_paused), "off in a project from before it");
+        let saved = ProjectSettings { sound: sound.clone(), ..default() }.to_ron();
+        assert!(!saved.contains("plays_while_paused"), "and saving that adds no line to it: {saved}");
         assert_eq!(sound.group("").name, "Effects", "empty is the default group");
         assert_eq!(sound.find_group(""), sound.groups.first());
         assert_eq!(sound.find_group("Voices"), None);

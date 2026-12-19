@@ -314,6 +314,7 @@ impl Command {
             M::Detach,
             M::KeepChanges,
             M::Stop,
+            M::ResetGameWindow,
         ]));
         all.push(Self::FreeMouse);
         all
@@ -329,6 +330,7 @@ impl Command {
             Self::Menu(M::ProjectSettings) => "Project Settings",
             Self::Menu(M::Preferences) => "Preferences",
             Self::Menu(M::Pause) => "Pause or Resume",
+            Self::Menu(M::ResetGameWindow) => "Reset Game Window",
             Self::Menu(M::Detach) => "Detach or Back to Player",
             Self::Menu(M::NewCppClass) => "New C++ Class",
             Self::Menu(command) => command.label(),
@@ -366,7 +368,7 @@ impl Command {
             Self::Menu(M::NewLevel(_) | M::SaveLevel | M::SaveLevelAs | M::Exit) => Group::Level,
             Self::Menu(M::ProjectSettings | M::Preferences) | Self::AssetTray => Group::Windows,
             Self::Menu(M::BakeLighting | M::BuildCpp | M::CancelBuild | M::HotReload | M::NewCppClass | M::OpenCppProject) => Group::Build,
-            Self::Menu(M::Play | M::Simulate | M::Pause | M::Step | M::Detach | M::KeepChanges | M::Stop) | Self::FreeMouse => Group::Play,
+            Self::Menu(M::Play | M::Simulate | M::Pause | M::Step | M::Detach | M::KeepChanges | M::Stop | M::ResetGameWindow) | Self::FreeMouse => Group::Play,
             Self::Menu(_) => Group::Edit,
             Self::View(_) => Group::Views,
             Self::DrawMode(_) => Group::DrawModes,
@@ -437,7 +439,7 @@ impl Command {
             Self::Menu(M::Detach) => vec![Chord::key(F8)],
             // Unreal's, for Keep Simulation Changes.
             Self::Menu(M::KeepChanges) => vec![Chord::key(KeyK)],
-            Self::Menu(M::NewLevel(Template::Demo) | M::Exit | M::ProjectSettings | M::Preferences) => vec![],
+            Self::Menu(M::NewLevel(Template::Demo) | M::Exit | M::ProjectSettings | M::Preferences | M::ResetGameWindow) => vec![],
             Self::View(ViewType::Perspective) => vec![alt(KeyG)],
             Self::View(ViewType::Top) => vec![alt(KeyJ)],
             Self::View(ViewType::Bottom) => vec![alt(KeyJ).shift()],
@@ -503,6 +505,7 @@ impl Command {
             Self::Menu(M::Step) => "Step",
             Self::Menu(M::Detach) => "Detach",
             Self::Menu(M::KeepChanges) => "KeepChanges",
+            Self::Menu(M::ResetGameWindow) => "ResetGameWindow",
             Self::Menu(M::ProjectSettings) => "ProjectSettings",
             Self::Menu(M::Preferences) => "Preferences",
             Self::View(ViewType::Perspective) => "View(Perspective)",

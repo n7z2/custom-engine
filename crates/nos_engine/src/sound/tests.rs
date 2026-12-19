@@ -392,3 +392,153 @@ fn a_pause_holds_sounds_where_they_are() {
     assert!(record(&mut app, 20).0 < 1e-4);
     assert!(voices(&mut app).is_empty());
 }
+
+/// A game with a "Menu" group that plays while paused, without reverb, beside
+/// [`with_groups`]'s.
+fn with_menu_group(app: &mut App) {
+    use crate::project::{ProjectSettings, ProjectSoundGroup};
+    with_groups(app, 1.0);
+    let menu = ProjectSoundGroup { name: "Menu".into(), reverb: false, plays_while_paused: true, ..default() };
+    app.world_mut().resource_mut::<ProjectSettings>().sound.groups.push(menu);
+}
+
+fn menu_sound(sound: &str) -> SoundSource {
+    SoundSource { sound: sound.into(), group: "Menu".into(), attenuation: None, ..default() }
+}
+
+/// How far into its file the voice of `group` is, and its fade; none if it's gone.
+fn voice_in(app: &mut App, group: &str) -> Option<(f32, f32)> {
+    let mut voices = app.world_mut().query::<&Voice>();
+    voices.iter(app.world()).find(|v| v.sound.group == group).map(|v| (v.age, v.fade))
+}
+
+#[test]
+fn a_menus_group_starts_and_goes_on_in_the_games_pause() {
+    use crate::pause::{set_held, set_paused, step_frame};
+    let mut app = listening();
+    add_file(&mut app, "song.wav", 30.0, 440.0);
+    // Another tone: two alike would cancel out as one gets ahead.
+    add_file(&mut app, "wind.wav", 30.0, 300.0);
+    with_speakers(&mut app);
+    with_menu_group(&mut app);
+    run(&mut app, 0.1);
+    place(&mut app, SoundSource { fade: 0.0, group: "Wind".into(), ..SoundSource::ambient("wind.wav") }, Vec3::ZERO);
+    // Music playing before the pause goes on through it, without a break.
+    play(app.world_mut(), menu_sound("song.wav"), SoundPlace::Everywhere);
+    record(&mut app, 10);
+    let both = record(&mut app, 20).0;
+    let (music, world) = (voice_in(&mut app, "Menu").unwrap().0, voice_in(&mut app, "Wind").unwrap().0);
+    set_paused(app.world_mut(), true);
+    record(&mut app, 5);
+    let (now, stood) = (voice_in(&mut app, "Menu").unwrap().0, voice_in(&mut app, "Wind").unwrap().0);
+    assert!((now - music - 5.0 / 60.0).abs() < 1e-3 && stood == world, "{now} {stood}");
+    let alone = record(&mut app, 20).0;
+    assert!(alone > 0.01 && alone < both * 0.75, "only the menu's: {alone} of {both}");
+
+    // Held by a tool it waits too; in a step of that it goes on for the frame.
+    set_held(app.world_mut(), true);
+    record(&mut app, 5);
+    let held = voice_in(&mut app, "Menu").unwrap().0;
+    assert!(record(&mut app, 20).0 < 1e-4);
+    step_frame(app.world_mut());
+    app.update();
+    app.update();
+    let stepped = voice_in(&mut app, "Menu").unwrap().0;
+    assert!((stepped - held - 1.0 / 60.0).abs() < 1e-3, "{held} {stepped}");
+    assert_eq!(voice_in(&mut app, "Wind").unwrap().0, stood);
+    set_held(app.world_mut(), false);
+    record(&mut app, 5);
+    assert!(record(&mut app, 10).0 > 0.01, "still paused by the game, and heard");
+
+    // Both again as the game goes on.
+    set_paused(app.world_mut(), false);
+    record(&mut app, 10);
+    let after = record(&mut app, 20).0;
+    assert!((after / both - 1.0).abs() < 0.1, "{after} {both}");
+}
+
+#[test]
+fn a_click_started_in_a_pause_ends_in_it_and_others_wait_for_the_game() {
+    let mut app = listening();
+    with_speakers(&mut app);
+    with_menu_group(&mut app);
+    run(&mut app, 0.1);
+    crate::pause::set_paused(app.world_mut(), true);
+    app.update();
+    play(app.world_mut(), menu_sound("tone.wav"), SoundPlace::Everywhere);
+    play(app.world_mut(), SoundSource { group: "Music".into(), ..menu_sound("tone.wav") }, SoundPlace::Everywhere);
+    assert!(record(&mut app, 10).0 > 0.05, "heard at once");
+    record(&mut app, 40);
+    assert!(voice_in(&mut app, "Menu").is_none(), "to its end");
+    assert!(record(&mut app, 10).0 < 1e-4);
+    assert_eq!(voice_in(&mut app, "Music").unwrap().0, 0.0);
+    crate::pause::set_paused(app.world_mut(), false);
+    assert!(record(&mut app, 10).0 > 0.05, "from its beginning");
+}
+
+#[test]
+fn a_menus_sound_in_the_world_fades_and_stops_in_a_pause() {
+    let mut app = listening();
+    add_file(&mut app, "song.wav", 30.0, 440.0);
+    with_speakers(&mut app);
+    with_menu_group(&mut app);
+    run(&mut app, 0.1);
+    let (menu, world) = (Vec3::X * 3.0, Vec3::NEG_X * 3.0);
+    let looping = |group: &str| SoundSource { fade: 0.5, group: group.into(), ..SoundSource::ambient("song.wav") };
+    crate::pause::set_paused(app.world_mut(), true);
+    app.update();
+    // Placed while paused they begin, as objects do: the menu's fades in, from its side.
+    let [menu, world] = [("Menu", menu), ("Wind", world)].map(|(group, at)| place(&mut app, looping(group), at));
+    record(&mut app, 10);
+    let fading = voice_in(&mut app, "Menu").unwrap().1;
+    assert!(fading > 0.1 && fading < 0.6, "{fading}");
+    record(&mut app, 30);
+    assert_eq!((voice_in(&mut app, "Menu").unwrap().1, voice_in(&mut app, "Wind").unwrap().1), (1.0, 0.0));
+    let (left, right) = record(&mut app, 10);
+    assert!(right > left * 1.5 && left > 0.0, "{left} {right}");
+
+    // Asked to stop: the menu's fades out now, the other once the game goes on.
+    crate::pause::set_paused(app.world_mut(), false);
+    run(&mut app, 0.6);
+    crate::pause::set_paused(app.world_mut(), true);
+    app.update();
+    for source in [menu, world] {
+        stop_source(app.world_mut(), source, None);
+    }
+    run(&mut app, 0.6);
+    assert!(voice_in(&mut app, "Menu").is_none());
+    assert_eq!(voice_in(&mut app, "Wind").unwrap().1, 1.0, "waits");
+    crate::pause::set_paused(app.world_mut(), false);
+    run(&mut app, 0.25);
+    let fading = voice_in(&mut app, "Wind").unwrap().1;
+    assert!(fading > 0.2 && fading < 0.8, "{fading}");
+    run(&mut app, 0.4);
+    assert!(voices(&mut app).is_empty());
+}
+
+/// Stop in a pause: what waited isn't heard again, the menu's fades out as ever. And
+/// the switch counts at once, as a group's volume does.
+#[test]
+fn stop_in_a_pause_and_the_switch_changed_in_one() {
+    use crate::project::ProjectSettings;
+    let mut app = listening();
+    add_file(&mut app, "song.wav", 30.0, 440.0);
+    with_speakers(&mut app);
+    with_menu_group(&mut app);
+    run(&mut app, 0.1);
+    play(app.world_mut(), SoundSource { group: "Music".into(), ..menu_sound("song.wav") }, SoundPlace::Everywhere);
+    record(&mut app, 10);
+    crate::pause::set_paused(app.world_mut(), true);
+    record(&mut app, 5);
+    assert!(record(&mut app, 10).0 < 1e-4);
+    let switch = |app: &mut App, on| app.world_mut().resource_mut::<ProjectSettings>().sound.groups[1].plays_while_paused = on;
+    switch(&mut app, true);
+    record(&mut app, 3);
+    assert!(record(&mut app, 10).0 > 0.05);
+    switch(&mut app, false);
+    record(&mut app, 5);
+    assert!(record(&mut app, 10).0 < 1e-4);
+    stop(&mut app);
+    assert!(record(&mut app, 20).0 < 1e-4, "not a last bit of it");
+    assert!(voices(&mut app).is_empty());
+}

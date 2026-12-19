@@ -312,8 +312,9 @@ struct NosApi {
     float (*world_delta_seconds)(void*);
     /* Seconds since play started, not counting those the game was paused. */
     float (*world_time_seconds)(void*);
-    /* Pauses the game (its time, physics, sounds, every class's on_tick but
-       those with ticks_when_paused, the animations of widgets in the world) or
+    /* Pauses the game (its time, physics, sounds but those of a sound group
+       that plays while paused, every class's on_tick but those with
+       ticks_when_paused, the animations of widgets in the world) or
        lets it go on, from the next frame; over when play stops. A key pressed
        during the pause and still held as it ends goes down for the game then:
        input_release_held_keys keeps it up until it's pressed again. Unreal:

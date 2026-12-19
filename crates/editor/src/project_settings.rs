@@ -97,7 +97,7 @@ impl Section {
                 "Lighting", "Lighting Method", "Shadow Quality", "Tone Mapping", "Bloom Quality", "Ambient Occlusion Quality", "Volumetric Fog Quality", "Screen", "Resolution", "Window Mode", "Frame Rate Limit", "VSync", "Render Scale", "Textures and Models",
                 "Sharp Textures", "Mipmaps", "PS2 Materials", "New Levels", "Colour Levels", "Dither",
             ],
-            Self::Sound => &["Groups", "Default Group", "Sound Groups", "Add Group", "Volume", "Reverb", "Outdoors"],
+            Self::Sound => &["Groups", "Default Group", "Sound Groups", "Add Group", "Volume", "Reverb", "Outdoors", "Plays While Paused"],
         }
     }
 

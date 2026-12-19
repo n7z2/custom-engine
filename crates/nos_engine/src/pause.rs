@@ -4,7 +4,9 @@
 //!
 //! While paused the game's time stands still ([`Time`], the engine's clock in
 //! every system that moves something), and with it physics, characters,
-//! animations, particles, wind, sounds and videos. Classes get no `on_tick`,
+//! animations, particles, wind, videos and sounds, but those of a sound group that
+//! plays while paused ([`ProjectSoundGroup`](crate::project::ProjectSoundGroup)).
+//! Classes get no `on_tick`,
 //! but for those that ask to
 //! ([`Actor::TICKS_WHEN_PAUSED`](crate::actor::Actor::TICKS_WHEN_PAUSED)), and
 //! timers and routines wait. Widgets on the screen go on (their clicks,
@@ -156,6 +158,16 @@ impl FrameClock<'_> {
         } else {
             self.game_seconds()
         }
+    }
+
+    /// Whether this frame is paused, by the game or held.
+    pub fn is_paused(&self) -> bool {
+        self.pause.as_ref().is_some_and(|p| p.now)
+    }
+
+    /// Whether this frame is held ([`set_held`]).
+    pub fn is_held(&self) -> bool {
+        self.pause.as_ref().is_some_and(|p| p.held_now)
     }
 
     /// The game's own seconds: 0 while it's paused.

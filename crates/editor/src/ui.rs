@@ -352,7 +352,7 @@ pub fn ui_menu_bar(
     mut volumes: ResMut<SoundVolumes>,
     project: Option<Res<ProjectSettings>>,
     classes: Res<ActorRegistry>,
-    (mut layout, mut forced_menu, mut forced_tool, mut preferences, pause, detached, before): (
+    (mut layout, mut forced_menu, mut forced_tool, mut preferences, pause, detached, before, kept_window): (
         ResMut<EditorLayout>,
         Local<Option<Option<Menu>>>,
         Local<Option<Option<Tool>>>,
@@ -360,6 +360,7 @@ pub fn ui_menu_bar(
         Option<Res<GamePause>>,
         Option<Res<ViewDetached>>,
         Option<Res<BeforeDetach>>,
+        Res<crate::new_window::KeptWindow>,
     ),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
@@ -375,6 +376,7 @@ pub fn ui_menu_bar(
     now.detached = view_detached(detached);
     now.simulating = is_simulating(before);
     now.play_in = preferences.play_in;
+    now.window_kept = kept_window.is_kept();
     let mut clicked = None;
     let mut buttons = Vec::new();
     let mut bar_id = None;

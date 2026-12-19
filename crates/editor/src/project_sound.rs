@@ -1,9 +1,10 @@
 //! Project Settings > Sound: the game's sound groups (`project.ron`'s `sound`,
-//! the engine's [`ProjectSound`]), each with its own volume, reverb and
-//! whether it's outdoors, and the group of a sound that names none. A sound's
+//! the engine's [`ProjectSound`]), each with its own volume, reverb, whether
+//! it's outdoors and whether it plays while the game is paused, and the group of
+//! a sound that names none. A sound's
 //! Group in Properties chooses one ([`group_list`]); Tools > Sound Volumes has a
 //! slider for each while working. As Unreal 5.8's Sound Classes (Volume,
-//! Reverb, Apply Ambient Volumes) and Project Settings > Audio's Default Sound
+//! Reverb, Apply Ambient Volumes, Is UI Sound) and Project Settings > Audio's Default Sound
 //! Class, listed here rather than as assets.
 //!
 //! Each change goes to the window's copy of the settings, which saves it
@@ -123,7 +124,8 @@ pub fn sound_page(ui: &mut egui::Ui, sound: &mut ProjectSound) {
         ui.label(
             egui::RichText::new(
                 "Each sound plays in a group, chosen by its Group in Properties: the group's volume, whether it \
-                 echoes in a sound zone, whether it's outdoors. Tools > Sound Volumes turns them up and down while \
+                 echoes in a sound zone, whether it's outdoors, whether it plays in a pause. \
+                 Tools > Sound Volumes turns them up and down while \
                  working.",
             )
             .small()
@@ -189,7 +191,7 @@ pub fn sound_page(ui: &mut egui::Ui, sound: &mut ProjectSound) {
     });
 }
 
-/// A group's Volume, Reverb and Outdoors.
+/// A group's Volume, Reverb, Outdoors and Plays While Paused.
 fn group_rows(ui: &mut egui::Ui, index: usize, group: &mut ProjectSoundGroup) {
     let default = ProjectSoundGroup::default();
     rows(ui, &format!("sound group rows {index}"), |ui| {
@@ -200,6 +202,11 @@ fn group_rows(ui: &mut egui::Ui, index: usize, group: &mut ProjectSoundGroup) {
         let hint = "Its sounds that play everywhere (wind, rain) come from outside: quieter in a sound zone, by \
                     its Outside. Sounds placed in the level follow where they are anyway.";
         setting(ui, "Outdoors", hint, &mut group.outdoors, &default.outdoors, |ui, on| {
+            ui.checkbox(on, "");
+        });
+        let hint = "Its sounds start and go on while the game has paused itself, for a menu's clicks and music; \
+                    the other groups' wait until it goes on. Pause in the editor stops them all.";
+        setting(ui, "Plays While Paused", hint, &mut group.plays_while_paused, &default.plays_while_paused, |ui, on| {
             ui.checkbox(on, "");
         });
     });
@@ -262,7 +269,7 @@ mod tests {
         assert_eq!(names, ["NewGroup", "NewGroup2"]);
         assert_eq!(project.default_group, "NewGroup");
         let group = &project.groups[1];
-        assert!(group.volume == 1.0 && group.reverb && !group.outdoors, "full volume, with reverb");
+        assert!(group.volume == 1.0 && group.reverb && !group.outdoors && !group.plays_while_paused, "full volume, with reverb");
     }
 
     #[test]
@@ -309,7 +316,7 @@ mod tests {
         project.groups[1].reverb = false;
         let before = project.clone();
         let shown = texts(|ui| sound_page(ui, &mut project));
-        for text in ["GROUPS", "Default Group", "SOUND GROUPS", "Add Group", "Effects", "Music", "default", "Name", "Volume", "Reverb", "Outdoors"] {
+        for text in ["GROUPS", "Default Group", "SOUND GROUPS", "Add Group", "Effects", "Music", "default", "Name", "Volume", "Reverb", "Outdoors", "Plays While Paused"] {
             assert!(shown.iter().any(|t| t.contains(text)), "{text} in {shown:?}");
         }
         assert_eq!(project, before, "drawing changes nothing");

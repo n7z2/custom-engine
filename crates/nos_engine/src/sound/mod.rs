@@ -32,7 +32,7 @@ use crate::{
     asset_root,
     character::{Character, CharacterMotion},
     detached_view::DetachedView,
-    pause::not_paused,
+    pause::{not_paused, FrameClock},
     physics::ColliderOwner,
     player::PlayerCamera,
     project::ProjectSettings,
@@ -332,8 +332,8 @@ pub struct SoundSource {
     /// Seconds to fade in and out.
     pub fade: f32,
     /// The sound group it plays in, by its name (Project Settings > Sound):
-    /// its volume, reverb, and whether it's outdoors. Empty: the project's
-    /// Default Group. Unreal: a sound's Sound Class.
+    /// its volume, reverb, whether it's outdoors and whether it plays while the
+    /// game is paused. Empty: the project's Default Group. Unreal: a sound's Sound Class.
     pub group: String,
     /// `None` is equally loud everywhere: music, wind outside.
     pub attenuation: Option<Attenuation>,
@@ -494,6 +494,10 @@ pub struct Voice {
     stopping: Option<f32>,
     /// 0 to 1: a wall is in between. `None` until first checked.
     walls: Option<f32>,
+    /// The game is paused, and this waits where it is, silent, until it goes on:
+    /// its group doesn't play then (`ProjectSoundGroup::plays_while_paused`), or
+    /// the game is held by a tool.
+    waits: bool,
     pub heard: Heard,
 }
 
@@ -550,6 +554,7 @@ pub fn play(world: &mut World, sound: SoundSource, place: SoundPlace) -> Option<
         vary_pitch,
         stopping: None,
         walls: None,
+        waits: false,
         heard: Heard { gain: 0.0, pan: 0.0, cutoff: ALL_TONES },
     };
     Some(world.spawn((Name::new("Sound"), voice)).id())
@@ -581,8 +586,13 @@ pub fn stop_source(world: &mut World, source: Entity, fade: Option<f32>) {
     }
 }
 
-pub fn stop_everything(mut voices: Query<&mut Voice>) {
-    for mut voice in &mut voices {
+pub fn stop_everything(mut commands: Commands, mut voices: Query<(Entity, &mut Voice)>) {
+    for (entity, mut voice) in &mut voices {
+        if voice.waits {
+            // Silent since the pause: not heard again to fade out.
+            commands.entity(entity).despawn();
+            continue;
+        }
         // Also what was already fading out slowly.
         voice.stopping = Some(0.1);
     }
@@ -646,7 +656,7 @@ fn approach(value: f32, target: f32, step: f32) -> f32 {
 #[allow(clippy::too_many_arguments)]
 fn update_voices(
     mut commands: Commands,
-    time: Res<Time>,
+    clock: FrameClock,
     files: Res<Assets<SoundFile>>,
     server: Res<AssetServer>,
     mode: Res<State<EngineMode>>,
@@ -659,7 +669,6 @@ fn update_voices(
     acoustics: Res<Acoustics>,
     project: Option<Res<ProjectSettings>>,
 ) {
-    let dt = time.delta_secs();
     let ears = listeners.ears();
     let bodies = SpatialQueryFilter::from_excluded_entities(characters.iter().map(|c| c.body));
     for (entity, mut voice) in &mut voices {
@@ -685,7 +694,10 @@ fn update_voices(
             SoundPlace::Everywhere => {}
         }
 
-        // Time.
+        // Time: the game's, but a group's that plays while it's paused goes on then.
+        let plays_paused = || project.as_ref().and_then(|p| p.sound.find_group(&voice.sound.group)).is_some_and(|g| g.plays_while_paused);
+        voice.waits = clock.is_held() || clock.is_paused() && !plays_paused();
+        let dt = if voice.waits { 0.0 } else { clock.seconds() };
         if let Some(seconds) = voice.stopping {
             voice.fade = approach(voice.fade, 0.0, dt / seconds.max(1e-3));
             if voice.fade <= 0.0 {

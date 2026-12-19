@@ -18,10 +18,7 @@ use kira::{
 };
 
 use super::{zone::Acoustics, update_voices, SoundFile, SoundVolumes, Voice};
-use crate::{
-    pause::{not_paused, GamePause},
-    project::{ProjectSettings, ProjectSound},
-};
+use crate::project::{ProjectSettings, ProjectSound};
 
 /// More than this at once can't be told apart.
 const MAX_AUDIBLE: usize = 32;
@@ -48,8 +45,6 @@ pub(super) struct Mixer<B: Backend> {
     playing: HashMap<Entity, Playing>,
     /// What the volumes were last set from.
     volumes: Option<(SoundVolumes, ProjectSound)>,
-    /// The game is paused, and what plays with it.
-    paused: bool,
     /// Only the echo of what's sent to it.
     echo: SendTrackHandle,
     room: ReverbHandle,
@@ -66,6 +61,8 @@ struct Playing {
     reverb: f32,
     /// The group whose track it's on.
     group: String,
+    /// Waits with the paused game.
+    paused: bool,
 }
 
 impl<B: Backend> Mixer<B> {
@@ -78,7 +75,7 @@ impl<B: Backend> Mixer<B> {
         let room = echo.add_effect(ReverbBuilder::new().mix(Mix::WET));
         let echo = manager.add_send_track(echo).map_err(|e| e.to_string())?;
         let (playing, acoustics) = (default(), default());
-        Ok(Self { manager, groups: HashMap::new(), playing, volumes: None, paused: false, echo, room, acoustics })
+        Ok(Self { manager, groups: HashMap::new(), playing, volumes: None, echo, room, acoustics })
     }
 }
 
@@ -107,7 +104,6 @@ pub(super) fn mix<B: Backend>(
     files: Res<Assets<SoundFile>>,
     acoustics: Res<Acoustics>,
     project: Option<Res<ProjectSettings>>,
-    pause: Option<Res<GamePause>>,
 ) {
     let mixer = &mut *mixer;
     let project = project.map(|p| p.sound.clone()).unwrap_or_default();
@@ -129,38 +125,29 @@ pub(super) fn mix<B: Backend>(
         mixer.acoustics = acoustics.clone();
     }
 
-    // The game is paused: what plays waits where it is, and nothing starts.
-    if !not_paused(pause) {
-        if !mixer.paused {
-            for playing in mixer.playing.values_mut() {
-                playing.sound.pause(smooth());
-            }
-            mixer.paused = true;
-        }
-        return;
-    }
-
     let mut audible: Vec<(Entity, &Voice, &SoundFile)> = voices
         .iter()
-        .filter(|(_, v)| v.heard.gain > INAUDIBLE && v.wait <= 0.0)
+        .filter(|(_, v)| v.heard.gain > INAUDIBLE && v.wait <= 0.0 && !v.waits)
         .filter_map(|(e, v)| Some((e, v, files.get(&v.file)?)))
         .collect();
     audible.sort_by(|a, b| b.1.heard.gain.total_cmp(&a.1.heard.gain));
     audible.truncate(MAX_AUDIBLE);
 
     mixer.playing.retain(|entity, playing| {
+        // The game is paused: this stays where it is, and takes no other's place.
+        if voices.get(*entity).is_ok_and(|(_, v)| v.waits) {
+            if !playing.paused {
+                playing.sound.pause(smooth());
+                playing.paused = true;
+            }
+            return true;
+        }
         let keep = audible.iter().any(|(e, v, _)| e == entity && v.round == playing.round);
         if !keep {
             playing.sound.stop(smooth());
         }
         keep
     });
-    if mixer.paused {
-        for playing in mixer.playing.values_mut() {
-            playing.sound.resume(smooth());
-        }
-        mixer.paused = false;
-    }
 
     for (entity, voice, SoundFile(data)) in audible {
         let heard = voice.heard;
@@ -173,6 +160,9 @@ pub(super) fn mix<B: Backend>(
             }
         }
         if let Some(playing) = mixer.playing.get_mut(&entity) {
+            if std::mem::take(&mut playing.paused) {
+                playing.sound.resume(smooth());
+            }
             playing.sound.set_volume(decibels(heard.gain), smooth());
             playing.sound.set_panning(heard.pan, smooth());
             playing.sound.set_playback_rate(f64::from(voice.speed()), smooth());
@@ -217,7 +207,7 @@ pub(super) fn mix<B: Backend>(
         if let Ok(sound) = track.play(data) {
             mixer.playing.insert(
                 entity,
-                Playing { round: voice.round, sound, filter, track, reverb, group: group.name },
+                Playing { round: voice.round, sound, filter, track, reverb, group: group.name, paused: false },
             );
         }
     }

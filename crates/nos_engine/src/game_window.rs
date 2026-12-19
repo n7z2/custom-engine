@@ -18,6 +18,8 @@
 //!   As play starts, and called back by the tool ([`focus_game_window`]), it has the
 //!   mouse with the focus. Never before: Windows takes it only for the window that has it.
 //! - Its X stops play, and stopping play closes it.
+//! - Where it's put and how big it's made, by the person at the computer, is followed
+//!   ([`OwnWindow::place`]), so the tool can open the next one there.
 //!
 //! In an [unattended](crate::settings::is_unattended) run it stays hidden, without
 //! the focus, and is played as if it had it.
@@ -27,8 +29,10 @@ use bevy::{
     input::{mouse::MouseButtonInput, ButtonState, InputSystem},
     prelude::*,
     render::{camera::RenderTarget, view::RenderLayers},
-    window::{ClosingWindow, PresentMode, PrimaryWindow, WindowCloseRequested, WindowCreated, WindowFocused, WindowRef},
+    window::{ClosingWindow, CursorGrabMode, Monitor, PresentMode, PrimaryMonitor, PrimaryWindow, WindowCloseRequested, WindowCreated, WindowFocused, WindowRef},
+    winit::WinitWindows,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{
     detached_view::{is_view_detached, view_detached, ViewDetached},
@@ -48,24 +52,26 @@ impl Plugin for GameWindowPlugin {
             .add_event::<WindowCloseRequested>()
             .add_event::<MouseButtonInput>()
             .add_systems(OnEnter(EngineMode::Playing), open.run_if(resource_exists::<OpenGameWindow>).before(MouseAtStart))
-            .add_systems(OnExit(EngineMode::Playing), close)
+            .add_systems(OnExit(EngineMode::Playing), close.in_set(GameWindowSet))
             .add_systems(First, hand_focus_over.run_if(resource_exists::<FocusGoesToMain>))
             .add_systems(
                 PreUpdate,
                 (
                     despawn_closed,
-                    (follow_focus, show_once_made, stop_as_its_closed, fill).chain().run_if(resource_exists::<OwnWindow>),
+                    (follow_focus, follow_place, show_once_made, stop_as_its_closed, fill).chain().run_if(resource_exists::<OwnWindow>),
                 )
                     .in_set(GameWindowSet)
                     .after(InputSystem)
                     .before(WidgetSet::Focus)
                     .before(WidgetSet::Pointer)
                     .before(PlayerKeysSet),
-            );
+            )
+            .add_systems(PostUpdate, middle_as_its_taken.run_if(resource_exists::<OwnWindow>));
     }
 }
 
-/// Where a frame finds out which window has the keys and the mouse.
+/// Where a frame finds out which window has the keys and the mouse; and, as play
+/// stops, where the game's own window goes.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GameWindowSet;
 
@@ -74,11 +80,68 @@ pub struct GameWindowSet;
 #[derive(Resource, Clone, Debug)]
 pub struct OpenGameWindow {
     pub title: String,
-    /// In real pixels, without its frame.
+    pub place: GameWindowPlace,
+}
+
+/// How big the game's own window is and where, in real pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameWindowPlace {
+    /// Without its frame. While it's maximised, as it is once it's not any more.
     pub size: UVec2,
-    /// Its top left corner on the desktop, in real pixels; none: where the system
-    /// puts it.
+    /// Its frame's top left corner on the desktop, as `size` while it's maximised;
+    /// none: where the system puts it.
     pub position: Option<IVec2>,
+    pub maximized: bool,
+}
+
+impl GameWindowPlace {
+    /// The window as it's seen now.
+    fn follow(&mut self, position: IVec2, size: UVec2, maximized: bool) {
+        self.maximized = maximized;
+        if !maximized {
+            (self.position, self.size) = (Some(position), size);
+            return;
+        }
+        // Maximised on another screen than it was on before: from now on that's its own.
+        let half = self.size.as_ivec2() / 2;
+        let now = IRect::from_corners(position, position + size.as_ivec2());
+        if self.position.is_none_or(|before| !now.contains(before + half)) {
+            self.position = Some(now.center() - half);
+        }
+    }
+}
+
+/// A screen of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DesktopScreen {
+    /// On the desktop, in real pixels.
+    pub area: IRect,
+    /// Its display scale: 1.5 is 150 %.
+    pub scale: f32,
+    pub is_main: bool,
+}
+
+/// The desktop's screens as they are now. (Bevy's [`Monitor`]s keep the size, place and
+/// scale a screen had when it was first seen.)
+pub fn desktop_screens(world: &mut World) -> Vec<DesktopScreen> {
+    let main = main_window(world);
+    let system = world.get_non_send_resource::<WinitWindows>();
+    if let Some(window) = main.and_then(|main| system?.get_window(main)) {
+        let first = window.primary_monitor();
+        let screens = window.available_monitors().map(|screen| {
+            let (at, size) = (screen.position(), screen.size());
+            let at = IVec2::new(at.x, at.y);
+            let area = IRect::from_corners(at, at + UVec2::new(size.width, size.height).as_ivec2());
+            DesktopScreen { area, scale: screen.scale_factor() as f32, is_main: first.as_ref() == Some(&screen) }
+        });
+        return screens.collect();
+    }
+    let mut monitors = world.query::<(&Monitor, Has<PrimaryMonitor>)>();
+    let screens = monitors.iter(world).map(|(monitor, is_main)| {
+        let area = IRect::from_corners(monitor.physical_position, monitor.physical_position + monitor.physical_size().as_ivec2());
+        DesktopScreen { area, scale: monitor.scale_factor as f32, is_main }
+    });
+    screens.collect()
 }
 
 /// Marks the game's own window.
@@ -91,12 +154,25 @@ pub struct OwnWindow {
     window: Entity,
     camera: Entity,
     picture: Entity,
-    size: UVec2,
+    place: GameWindowPlace,
+    opening: Opening,
     focused: bool,
     /// The mouse the game has taken is free until a click in the window.
     waits_for_click: bool,
     /// The focus was given by code: the mouse is taken with it.
     called: bool,
+    /// The mouse was taken in it as the last frame ended.
+    had_mouse: bool,
+}
+
+/// How far the system is with making the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opening {
+    Asked,
+    /// There, at its size, and shown: maximised a frame later, if it's to be. Windows
+    /// shows a hidden window for a moment to maximise it, and gives it the focus twice.
+    Made,
+    Done,
 }
 
 impl OwnWindow {
@@ -107,6 +183,11 @@ impl OwnWindow {
 
     pub fn is_focused(&self) -> bool {
         self.focused
+    }
+
+    /// Where it is and how big, as last seen: while it's minimised, as before.
+    pub fn place(&self) -> GameWindowPlace {
+        self.place
     }
 
     /// Whether the mouse can be the game's in it now.
@@ -183,6 +264,12 @@ fn main_window(world: &mut World) -> Option<Entity> {
 /// has taken it. Nothing if it plays in the main one.
 pub fn focus_game_window(world: &mut World) {
     world.remove_resource::<FocusGoesToMain>();
+    // It may have been given to the main one in this very frame, which the system
+    // isn't told before its end: not any more.
+    let keeps = own_window(world).is_some_and(OwnWindow::is_focused);
+    if let Some(mut main) = main_window(world).filter(|_| keeps).and_then(|main| world.get_mut::<Window>(main)) {
+        main.focused = false;
+    }
     let Some(mut own) = world.get_resource_mut::<OwnWindow>() else { return };
     if own.focused {
         own.waits_for_click = false;
@@ -240,8 +327,8 @@ fn open(world: &mut World) {
     let window = Window {
         title: asked.title,
         // In the system's points; its size in pixels is set once it's there.
-        resolution: asked.size.as_vec2().into(),
-        position: asked.position.map_or(WindowPosition::Automatic, WindowPosition::At),
+        resolution: asked.place.size.as_vec2().into(),
+        position: asked.place.position.map_or(WindowPosition::Automatic, WindowPosition::At),
         // Two windows that each wait for the monitor would halve the frame rate:
         // the main one does.
         present_mode: PresentMode::AutoNoVsync,
@@ -268,23 +355,78 @@ fn open(world: &mut World) {
     let screen = world.get_resource::<NosRenderTarget>().map(|target| target.screen.clone()).unwrap_or_default();
     let picture = (
         ImageNode::new(screen),
-        fitted(asked.size, asked.size),
+        fitted(asked.place.size, asked.place.size),
         UiTargetCamera(camera),
         Pickable::IGNORE,
     );
     let picture = world.spawn(picture).id();
-    world.insert_resource(OwnWindow { window, camera, picture, size: asked.size, focused, waits_for_click: false, called: !focused });
+    world.insert_resource(OwnWindow {
+        window,
+        camera,
+        picture,
+        place: asked.place,
+        opening: Opening::Asked,
+        focused,
+        waits_for_click: false,
+        called: !focused,
+        had_mouse: false,
+    });
 }
 
 /// Its size is only right in pixels once the system has made it, on a monitor with a
 /// display scale: then it's shown.
-fn show_once_made(own: Res<OwnWindow>, mut created: EventReader<WindowCreated>, mut windows: Query<&mut Window>) {
-    if !created.read().any(|event| event.window == own.window) {
+fn show_once_made(mut own: ResMut<OwnWindow>, mut created: EventReader<WindowCreated>, mut windows: Query<&mut Window>) {
+    let Ok(mut window) = windows.get_mut(own.window) else { return };
+    if created.read().any(|event| event.window == own.window) {
+        window.resolution.set_physical_resolution(own.place.size.x, own.place.size.y);
+        window.visible = !is_unattended() || shows_window(&std::env::args().collect::<Vec<_>>());
+        own.opening = Opening::Made;
+    } else if own.opening == Opening::Made {
+        if own.place.maximized && window.visible {
+            window.set_maximized(true);
+        }
+        own.opening = Opening::Done;
+    }
+}
+
+/// Where the person at the computer has the window, once it's open.
+fn follow_place(mut own: ResMut<OwnWindow>, windows: Query<&Window>, system: Option<NonSend<WinitWindows>>) {
+    if own.opening != Opening::Done {
         return;
     }
-    if let Ok(mut window) = windows.get_mut(own.window) {
-        window.resolution.set_physical_resolution(own.size.x, own.size.y);
-        window.visible = !is_unattended() || shows_window(&std::env::args().collect::<Vec<_>>());
+    let Ok(window) = windows.get(own.window) else { return };
+    let size = window.physical_size();
+    // Only the system knows; without one (tests) it's neither.
+    let (position, maximized, minimized) = match system.as_ref().and_then(|system| system.get_window(own.window)) {
+        Some(systems) => {
+            let at = systems.outer_position().ok().map(|at| IVec2::new(at.x, at.y));
+            (at, systems.is_maximized(), systems.is_minimized() == Some(true))
+        }
+        None => (if let WindowPosition::At(at) = window.position { Some(at) } else { None }, false, false),
+    };
+    let Some(position) = position.filter(|_| !minimized && size.min_element() > 0) else { return };
+    let mut place = own.place;
+    place.follow(position, size, maximized);
+    if place != own.place {
+        own.place = place;
+    }
+}
+
+/// The mouse goes to the window's middle as it's taken. It's held where it is and
+/// hidden only over the window, so over a button of the tool it would stay there, and
+/// click it. Only once the frame is done, for a mouse that's still taken then: a tool
+/// may lend it to the game for a frame, and it stays where it is.
+fn middle_as_its_taken(mut own: ResMut<OwnWindow>, mut windows: Query<&mut Window>) {
+    let Ok(mut window) = windows.get_mut(own.window) else { return };
+    let taken = window.cursor_options.grab_mode != CursorGrabMode::None;
+    if taken == own.had_mouse {
+        return;
+    }
+    own.had_mouse = taken;
+    let size = window.physical_size();
+    // (Never the mouse of whoever is at the computer.)
+    if taken && size.min_element() > 0 && !is_unattended() {
+        window.set_physical_cursor_position(Some((size / 2).as_dvec2()));
     }
 }
 
@@ -378,7 +520,7 @@ fn close(world: &mut World) {
         world.despawn(entity);
     }
     if let Some(mut window) = world.get_mut::<Window>(own.window) {
-        set_window_cursor(&mut window, false, true, true);
+        set_window_cursor(&mut window, false, true);
         // Gone in the next frame, once nothing draws into it any more, as Bevy
         // closes one (`close_when_requested`). Shown until then: hiding it could hand
         // the focus to another program.
@@ -398,7 +540,6 @@ mod tests {
         asset::RenderAssetUsages,
         input::mouse::{MouseMotion, MouseWheel},
         render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-        window::CursorGrabMode,
     };
 
     use super::*;
@@ -443,7 +584,7 @@ mod tests {
         }
 
         fn ask(&mut self) {
-            self.app.insert_resource(OpenGameWindow { title: "Game".into(), size: SIZE, position: None });
+            self.app.insert_resource(OpenGameWindow { title: "Game".into(), place: GameWindowPlace { size: SIZE, ..default() } });
         }
 
         /// Play started: the system has made the window.
@@ -534,6 +675,20 @@ mod tests {
         game.app.update();
         return_to_player(game.app.world_mut());
         focus_game_window(game.app.world_mut());
+        game.app.update();
+        assert_eq!((game.mouse(game.own), game.cursor(game.own)), (TAKEN, middle));
+
+        // Taken and freed within a frame, as a tool lends it: it stays where it is.
+        set_mouse_captured(game.app.world_mut(), false);
+        game.mouse_goes_out();
+        game.app.update();
+        for taken in [true, false] {
+            set_mouse_captured(game.app.world_mut(), taken);
+        }
+        game.app.update();
+        assert_eq!((game.mouse(game.own), game.cursor(game.own)), (FREE, None));
+        set_mouse_captured(game.app.world_mut(), true);
+        game.app.update();
         assert_eq!((game.mouse(game.own), game.cursor(game.own)), (TAKEN, middle));
 
         // Back to a menu of the game: its mouse is free, and left where it is.
@@ -556,6 +711,25 @@ mod tests {
         assert_eq!(game.mouse(game.own), FREE);
         game.button(game.own, ButtonState::Pressed);
         assert_eq!(game.mouse(game.own), TAKEN);
+    }
+
+    /// What's kept of a window: how it's left, maximised or not.
+    #[test]
+    fn its_place_is_followed() {
+        let size = UVec2::new(800, 600);
+        let mut place = GameWindowPlace { size: SIZE, ..default() };
+        place.follow(IVec2::new(100, 50), size, false);
+        let left = GameWindowPlace { size, position: Some(IVec2::new(100, 50)), maximized: false };
+        assert_eq!(place, left);
+        // Maximised (its frame is off the screen): that, and as it was before.
+        place.follow(IVec2::splat(-8), UVec2::new(1920, 1001), true);
+        assert_eq!(place, GameWindowPlace { maximized: true, ..left });
+        // Maximised on another screen: in the middle of that.
+        place.follow(IVec2::new(1912, -8), UVec2::new(1920, 1001), true);
+        let there = GameWindowPlace { size, position: Some(IVec2::new(1912 + 960 - 400, -8 + 500 - 300)), maximized: true };
+        assert_eq!(place, there);
+        place.follow(there.position.unwrap(), size, false);
+        assert_eq!(place, GameWindowPlace { maximized: false, ..there });
     }
 
     /// Windows lets go of the mouse only for the window that has the focus.

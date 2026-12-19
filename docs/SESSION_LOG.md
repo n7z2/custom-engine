@@ -5,6 +5,53 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 145, the game window's size and place, and a menu's sounds in a pause (item 34 parts 7b and 8, item 34 done)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with each case and where it differs from Unreal)
+- In a New Window opens where the person left the last window, as big, and maximised if it was
+  (`.editor/GameWindow.ron`, `crates/editor/src/new_window.rs`). Always all of it on a screen that's there; at the
+  project's size again if that was changed since, or by Play's options > Reset Window Size and Place. Hidden runs
+  neither read nor write it
+- The engine's part: `game_window`'s `GameWindowPlace`, `OwnWindow::place`, `desktop_screens` (for tools, no C++
+  version; C API still 50). The screens are asked of Windows each time: Bevy keeps the resolution and scale a
+  monitor had when first seen
+- From 7a's review: a Step by a key leaves the cursor where it is (it's put in the window's middle only if the
+  mouse is still taken as the frame ends); F8 twice in consecutive frames leaves the keys with the player
+- A sound group's Plays While Paused (Project Settings > Sound): its sounds start and go on while the game has
+  paused itself, not while the editor holds it. Off unless set, and only then a line in project.ron (the
+  Apartment's test found it written for every group); no function of its own
+- Found on the way: Stop in a pause had what waited sound again for a tenth of a second; now it's gone at once
+- Item 34 is done: its line gone over against section 9 of the plan, nothing left out but what's under Later
+
+**Tests** (Windows `cargo.exe`, full run on the final code): `cargo build` clean;
+`cargo test --workspace --lib --bins --tests --no-fail-fast`: 1035 passed, 0 failed, 1 ignored (engine 455, editor 385,
+Apartment's classes 80, both editor speed tests). New ones: the window's place, its sums and file, the step's cursor, F8
+twice, four for sounds in a pause
+
+**Checked by eye** (hidden, in `target/s128/i34p8`)
+- Project Settings > Sound: Plays While Paused under Outdoors. Play's options: Reset Window Size and Place under
+  the three choices, grey with nothing kept. The game's window at 1600x900, 1000x700 and 1315x900, filled
+- With a kept place put in by a temporary probe (gone again), Windows' own answer after opening, on this
+  computer's two screens (2560x1600 at 150 %, 1920x1080 at 100 %): the left edge, the second screen and across both as
+  kept; partly off the bottom moved up; off every screen to the middle; too big for the second screen made smaller;
+  another game size since: that size. Both screens' real scale and size were read right
+
+**Unverified**
+- By hand, with `run.cmd`, two minutes: In a New Window, Play; move and resize the window, Esc, Play: as it was.
+  Maximise it, Esc, Play: maximised (it grows a moment after it opens), then un-maximise: the size from before.
+  Close it minimised. On a second monitor, then with that one unplugged. Reset Window Size and Place, Play
+- A window that shows was never moved, maximised or minimised here: only the sums are tested, and where
+  Windows puts a hidden one. Whether the mouse is taken at once in one that opens maximised isn't known either
+- Step by a key given to it, with the game's window in front: the cursor stays
+- Sounds by ear: only what would go to the speakers is tested
+- The Apartment's options menu has no sounds, and `test_level/project.ron` wasn't touched (it has the user's own
+  change). Once the menu clicks: play it in the group Interface, and tick that group's Plays While Paused
+- What Unreal 5.8 does is from memory
+
+**Next**: item 35, attachment, visibility and item data
+
+---
+
 ## 2026-12-19: Session 144, In a New Window in the editor (item 34 part 7a)
 
 Part 7 is split in two: 7a is done; 7b, the window's size and place remembered per person, isn't.

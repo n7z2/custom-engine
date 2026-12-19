@@ -1212,7 +1212,7 @@ prefab is the objects with all their settings and classes.
 ## 9. Play In Editor
 What there is: Play and Stop; the level goes back as it was on Stop.
 - [x] Play options dropdown as Unreal's: Selected Viewport and Standalone Game (item 34
-      part 6b: In Viewport, In Its Own Program), New Editor Window (item 34 part 7a:
+      part 6b: In Viewport, In Its Own Program), New Editor Window (item 34 part 7:
       In a New Window). Simulate is a button in the top bar's middle, beside Play, not a line
       here (done, item 34 part 4)
 - [x] Pause and step one frame (item 34 part 2)
@@ -1427,19 +1427,39 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
   - `cargo build`, so `run.cmd` too, can't write `nos_game.exe` while a game runs (Windows
     locks it): close the game first. `run.cmd` takes 31 s longer when the engine changed
     (127 s for 96 s here), nothing when it didn't
-- [ ] **Part 7: In a New Window.** The game's picture, mouse and keys in a window
+- [x] **Part 7: In a New Window.** The game's picture, mouse and keys in a window
       of its own, played by the same editor. In two:
   - [x] **7a: the window.** A third line of Play's options. Play, Alt+P and Start Here
         then play in a second window of the editor's program: the picture, the game's
         widgets, the mouse and the keys are there; Pause, Step, Detach, Stop, Keep
         Changes, Properties and the Scene list stay in the editor's
         (`nos_engine::game_window`, `crates/editor/src/new_window.rs`)
-  - [ ] **7b: its size and place remembered.** Per person, as it was left, for the
-        resolution the project has then, and only while it's still on a monitor
+  - [x] **7b: its size and place remembered.** Per person, as it was left
+        (`.editor/GameWindow.ron`), with a line in Play's options to go back to the
+        project's size; always all of it on a screen
+
+  Where the window opens (Unreal's from memory, not checked in 5.8: it keeps New Window
+  Size and Position in Editor Preferences > Play):
+  - As it was when play last stopped, if it was moved or resized; maximised if it was,
+    and then back to the size it had before that. Minimised as it closed: as before that
+  - Part of it off the screens (dragged there, a smaller resolution or another display
+    scale since): moved back onto the screen it was mostly on, smaller in the same shape
+    where it doesn't fit. Its screen is gone: in the middle of the editor's; left
+    untouched there, it's on its own again once that screen is back
+  - Its size is kept in real pixels, as the picture is drawn, so another display scale
+    leaves it as it is
+  - The project's resolution is another since: as big as that, in the middle of the
+    screen it was on. Back at the old resolution, and the window not touched: as kept
+  - Play's options and Edit > Play In > **Reset Window Size and Place**: as the first time,
+    at the project's size in the middle of the editor's screen. Grey while playing, and
+    with nothing kept
+  - Hidden runs neither read nor write it. Two editors on one project: the one whose play
+    stopped last is kept
 
   How In a New Window works (Unreal's from memory, not checked in 5.8):
-  - It opens on the editor's monitor, in the middle, at the project's resolution, or
-    smaller in the same shape where that doesn't fit; always a window, also for a full
+  - It opens as it was left (7b); the first time on the editor's monitor, in the middle,
+    at the project's resolution, or smaller in the same shape where that doesn't fit;
+    always a window, also for a full
     screen game; titled with the project's name. It can be resized, maximised and moved to
     another screen: the picture follows in real pixels, at the game's render scale.
     Minimised, the game goes on
@@ -1485,10 +1505,29 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
     hidden runs' pictures and clicks are the editor's window's; new files, C++ and key
     boxes also look again when the game's window gets the focus, which does no harm;
     autosave doesn't go by windows
-- [ ] **Part 8: a menu's sounds in a pause** (split off part 2). A sound group's
+- [x] **Part 8: a menu's sounds in a pause** (split off part 2). A sound group's
       **Plays while paused** (Project Settings > Sound; Unreal: a Sound Class's
       Is UI Sound): its sounds start and go on while the game is paused by its
       own code, not while the editor holds it
+
+  What sounds do in a pause (Unreal's from memory, not checked in 5.8):
+  - In a group with the switch: start, go on (music without a break), repeat, fade and stop
+    as ever, also from the place they have in the level, heard from where the view is
+  - In the others: what plays waits where it is, silent. One started meanwhile (by a
+    widget's click, a class that ticks then, an event) waits too, and is heard from its
+    beginning as the game goes on. One told to stop fades out then
+  - Who starts it makes no difference, only its group. Left on Default it's the Default
+    Group's switch; a group the project doesn't list waits. Groups have none under them,
+    so nothing is inherited (Unreal's Sound Classes can)
+  - The editor's Pause holds them all; a Step lets a frame of the menu's by
+  - Stop in a pause: what waited is gone at once, not heard again (new: it was, for a
+    tenth of a second); the menu's fades out as ever
+  - In project.ron the line is only there when it's on, so older projects' files stay as
+    they are
+  - The switch changed while playing counts at once. The echo of a sound that waits still
+    rings out. Videos have no sound
+  - No function for game code: it chooses the group (`SoundSource.group`), as for volumes.
+    Unreal has a flag per sound too (`bIsUISound`); a group does that job here
 
 ## 10. Project Settings and Editor Preferences
 - [ ] Project Settings window as Unreal's, by section: the game's name and icon,
@@ -1707,6 +1746,12 @@ by freezing the editor.
 ## Later
 Extras left out by rule 15 (Unreal-like, core first), one line each, built when
 a game needs them:
+- [ ] The Apartment's options menu has no sounds: once it has clicks, play them in the
+      group "Interface" with its Plays While Paused on (item 34 part 8 has no use in the
+      test level until then, rule 4)
+- [ ] In a New Window's kept place: a few pixels of slack in "can all of it be seen" (a
+      window snapped to a full-height half on a scaled screen without a taskbar may open
+      smaller), and a taskbar at the top on Windows 10 (from a review, not tried)
 - [ ] Found in a review (2026-12-19), an older bug in play, seen in the code but not tried:
       an object with a negative scale (mirrored) collides as if it weren't mirrored, as
       avian's `scale_shape` takes the scale without its sign. Shows on lopsided models.
@@ -1723,8 +1768,9 @@ a game needs them:
 - [ ] In Its Own Program: a Stop for the games it started, their window's size chosen in
       Preferences, more command line arguments, more than one game at a press (left out of
       roadmap item 34 part 6b)
-- [ ] In a New Window: kept in front of the editor, full screen, its size chosen in
-      Preferences, more than one at a time (left out of roadmap item 34 part 7a)
+- [ ] In a New Window: kept in front of the editor, full screen, its size and place typed
+      in Preferences (Unreal: New Window Size, Position, Always Center), more than one at a
+      time (left out of roadmap item 34 part 7)
 - [ ] Detach: a warning in Preferences > Shortcuts where a Play key is also one
       of the editor's that work while detached (left out of roadmap item 34 part 3)
 - [ ] Keep Changes of one setting by itself, from its right-click menu, and on a

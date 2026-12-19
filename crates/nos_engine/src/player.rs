@@ -26,7 +26,6 @@ use crate::{
     character::{Character, Pawn},
     detached_view::{view_detached, ViewDetached},
     game_window::{games_window, is_input_away, own_window, GamesWindow, InputAway, OwnWindow},
-    settings::is_unattended,
     shadows::Effect,
     widget::WidgetSet,
     EngineMode,
@@ -421,22 +420,12 @@ pub struct PlayerCamera;
 pub struct PlayerViewArm;
 
 fn set_cursor(window: &mut GamesWindow, grab: bool, visible: bool) {
-    let own = window.own.is_some();
     if let Some(mut window) = window.get_mut() {
-        set_window_cursor(&mut window, grab, visible, own);
+        set_window_cursor(&mut window, grab, visible);
     }
 }
 
-/// With `own`, a window beside the tool's: the mouse goes to its middle as it's
-/// taken. It's held where it is and hidden only over the window, so over a button of
-/// the tool it would stay there, and click it.
-pub(crate) fn set_window_cursor(window: &mut Window, grab: bool, visible: bool, own: bool) {
-    let taken_now = grab && window.cursor_options.grab_mode == CursorGrabMode::None;
-    let size = window.physical_size();
-    // (Never the mouse of whoever is at the computer.)
-    if own && taken_now && size.min_element() > 0 && !is_unattended() {
-        window.set_physical_cursor_position(Some((size / 2).as_dvec2()));
-    }
+pub(crate) fn set_window_cursor(window: &mut Window, grab: bool, visible: bool) {
     window.cursor_options.grab_mode = match (grab, cfg!(target_os = "linux")) {
         (false, _) => CursorGrabMode::None,
         // X11 can't lock the cursor; confine it instead.
@@ -491,9 +480,8 @@ pub(crate) fn use_games_mouse(world: &mut World) {
         InputMode::Game => (is_mouse_captured(world) && own_window(world).is_none_or(OwnWindow::takes_mouse), true),
         _ => (false, input.show_mouse_cursor),
     };
-    let own = own_window(world).is_some();
     if let Some(mut window) = games_window(world) {
-        set_window_cursor(&mut window, grab, visible, own);
+        set_window_cursor(&mut window, grab, visible);
     }
 }
 

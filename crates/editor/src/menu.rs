@@ -110,6 +110,9 @@ pub enum MenuCommand {
     /// What's selected stays as it is now when play stops (K; Unreal: Keep
     /// Simulation Changes; `keep`).
     KeepChanges,
+    /// Play's options: the game's own window opens at the project's size again, where
+    /// it was first (`new_window`).
+    ResetGameWindow,
     /// Edit > Project Settings: opens its window.
     ProjectSettings,
     /// Edit > Preferences: opens the person's own settings for the editor.
@@ -133,7 +136,7 @@ pub enum MenuCommand {
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -158,6 +161,7 @@ impl MenuCommand {
         Self::Step,
         Self::Detach,
         Self::KeepChanges,
+        Self::ResetGameWindow,
         Self::ProjectSettings,
         Self::Preferences,
         Self::HotReload,
@@ -194,6 +198,7 @@ impl MenuCommand {
             Self::Step => "Step",
             Self::Detach => "Detach",
             Self::KeepChanges => "Keep Changes",
+            Self::ResetGameWindow => "Reset Window Size and Place",
             Self::ProjectSettings => "Project Settings...",
             Self::Preferences => "Preferences...",
             Self::HotReload => "Hot Reload",
@@ -229,6 +234,7 @@ impl MenuCommand {
             Self::Step => icons::SKIP_FORWARD,
             Self::Detach => icons::DRONE,
             Self::KeepChanges => icons::BOOKMARK_SIMPLE,
+            Self::ResetGameWindow => icons::ARROW_COUNTER_CLOCKWISE,
             Self::ProjectSettings => icons::GEAR_SIX,
             Self::Preferences => icons::USER_GEAR,
             Self::HotReload => icons::ARROWS_CLOCKWISE,
@@ -306,6 +312,7 @@ impl MenuCommand {
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
+            ResetGameWindow if !now.window_kept => Some("The game's window opens at the project's size already"),
             Redo if now.colour_changed => Some("A colour is being picked"),
             Duplicate | Delete | Rename | HideSelected | DropToFloor | DeselectAll if now.selected == 0 => {
                 Some("Nothing is selected")
@@ -354,6 +361,8 @@ pub struct MenuContext {
     pub can_build: bool,
     /// Where Play plays (Preferences).
     pub play_in: PlayIn,
+    /// The game's own window opens where the person left it, not as it first did.
+    pub window_kept: bool,
 }
 
 impl MenuContext {
@@ -376,6 +385,7 @@ impl MenuContext {
             building: state.cpp_build.is_running(),
             can_build: state.cpp_build.has_cpp,
             play_in: PlayIn::default(),
+            window_kept: false,
         }
     }
 }
@@ -430,7 +440,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Separator,
             Heading("PLAY"),
             Command(C::Play),
-            Submenu(icons::PLAY, "Play In", vec![PlayOptions]),
+            Submenu(icons::PLAY, "Play In", vec![PlayOptions, Separator, Command(C::ResetGameWindow)]),
             Command(C::Simulate),
             Command(C::Pause),
             Command(C::Step),
@@ -555,6 +565,23 @@ pub struct MenuParts<'a, 'l, 'v, 'w, 's> {
     pub play_in: Option<PlayIn>,
 }
 
+/// Draws the line of a command in an open menu; true if it was clicked.
+pub fn command_line(ui: &mut egui::Ui, command: MenuCommand, now: &MenuContext) -> bool {
+    let step = match command {
+        MenuCommand::Undo => now.undo.as_deref(),
+        MenuCommand::Redo => now.redo.as_deref(),
+        _ => None,
+    };
+    let (words, icon) = command.shown(now);
+    let label = match step {
+        Some(step) => format!("{words} {step}"),
+        None => words.to_owned(),
+    };
+    let why_not = command.why_not(now);
+    let keys = command.shortcut_text(&now.keymap);
+    theme::menu_line(ui, icon, &label, &keys, why_not.is_none(), why_not.unwrap_or("")).clicked()
+}
+
 /// Draws `entries` in an open menu; gives the command clicked.
 pub fn draw(ui: &mut egui::Ui, entries: &[Entry], now: &MenuContext, parts: &mut MenuParts<'_, '_, '_, '_, '_>) -> Option<MenuCommand> {
     ui.set_min_width(240.0);
@@ -566,21 +593,7 @@ pub fn draw(ui: &mut egui::Ui, entries: &[Entry], now: &MenuContext, parts: &mut
                 ui.separator();
             }
             Entry::Command(command) => {
-                let step = match command {
-                    MenuCommand::Undo => now.undo.as_deref(),
-                    MenuCommand::Redo => now.redo.as_deref(),
-                    _ => None,
-                };
-                let (words, icon) = command.shown(now);
-                let label = match step {
-                    Some(step) => format!("{words} {step}"),
-                    None => words.to_owned(),
-                };
-                let why_not = command.why_not(now);
-                let keys = command.shortcut_text(&now.keymap);
-                let line =
-                    theme::menu_line(ui, icon, &label, &keys, why_not.is_none(), why_not.unwrap_or(""));
-                if line.clicked() {
+                if command_line(ui, *command, now) {
                     clicked = Some(*command);
                 }
             }
@@ -718,6 +731,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
         Step => nos_engine::pause::step_frame(world),
         Detach => crate::detach::detach_or_return(world),
         KeepChanges => crate::keep::keep(world, &selected),
+        ResetGameWindow => crate::new_window::reset(world),
         ProjectSettings => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::ProjectSettings),
         Preferences => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::Preferences),
         HotReload => match world.get_resource_mut::<CppHotReload>() {
@@ -832,7 +846,7 @@ mod tests {
         use MenuCommand as C;
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
-        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::Simulate, C::Pause, C::Step, C::Detach, C::KeepChanges, C::Stop, C::Preferences, C::ProjectSettings]);
+        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::ResetGameWindow, C::Simulate, C::Pause, C::Step, C::Detach, C::KeepChanges, C::Stop, C::Preferences, C::ProjectSettings]);
         assert_eq!(lines(Menu::Build), [C::BakeLighting, C::BuildCpp, C::CancelBuild, C::HotReload]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
@@ -1106,6 +1120,10 @@ mod tests {
         // Keep Changes while playing, of what's selected.
         assert_eq!((C::KeepChanges.why_not(&playing), C::KeepChanges.why_not(&nothing)), (None, Some("Not playing")));
         assert_eq!(C::KeepChanges.why_not(&MenuContext { selected: 0, ..playing.clone() }), Some("Nothing is selected"));
+        // A window somebody resized: its next one can be as the first was.
+        assert!(C::ResetGameWindow.why_not(&nothing).is_some());
+        assert_eq!(C::ResetGameWindow.why_not(&MenuContext { window_kept: true, ..default() }), None);
+        assert_eq!(C::ResetGameWindow.why_not(&MenuContext { window_kept: true, playing: true, ..default() }), Some("Not while playing"));
         assert_eq!(C::HotReload.why_not(&playing), None, "asked while playing, done when play stops");
         // Build C++: once at a time, only with C++ to build; while playing too.
         assert_eq!(C::BuildCpp.why_not(&nothing), Some("The project has no C++ to build (no CMakeLists.txt in its folder)"));

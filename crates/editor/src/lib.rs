@@ -119,6 +119,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .insert_resource(details_view::DetailsViewOptions::load())
         // Each person's Preferences (Unreal's Editor Preferences), in `.editor/`.
         .insert_resource(preferences::Preferences::load())
+        .insert_resource(new_window::KeptWindow::load())
         .init_resource::<colour_picker::ColourSample>()
         .init_resource::<colour_picker::PickedNow>()
         // The user's own layout (Unreal's EditorLayout.ini), not the project's.
