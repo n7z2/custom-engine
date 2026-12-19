@@ -21,6 +21,7 @@ use bevy::prelude::*;
 use crate::{
     actor::{PlaySet, StopSet},
     physics::{CharacterHitsFromPhysics, ColliderOwner, CollisionReady, PropBody, SolidHit, FALL_LIMIT},
+    teleport::ObjectHeld,
     EngineMode,
 };
 
@@ -131,6 +132,23 @@ pub struct CharacterMotion {
     /// The colliders its movement ran into lately, with when (`Time`'s
     /// seconds): a hit is told once, not every frame it walks into a wall.
     touching: Vec<(Entity, f32)>,
+    /// How high it started, or was put since: [`FALL_LIMIT`] below it, it's out
+    /// of the level.
+    falls_from: f32,
+}
+
+impl CharacterMotion {
+    /// It was put at `at` by something else than its own movement
+    /// ([`crate::teleport`]): it goes on there as where play starts, lifted
+    /// out of what it was put into.
+    pub(crate) fn put_at(&mut self, at: Vec3, keep_velocity: bool) {
+        if !keep_velocity {
+            self.velocity = Vec3::ZERO;
+        }
+        (self.grounded, self.placed) = (false, false);
+        self.touching.clear();
+        self.falls_from = at.y;
+    }
 }
 
 /// What physics props bump into: a capsule that follows the character. Separate
@@ -164,6 +182,7 @@ fn begin_motion(
             placed: false,
             body,
             touching: Vec::new(),
+            falls_from: transform.translation.y,
         });
     }
 }
@@ -272,7 +291,7 @@ pub(crate) fn move_characters(
     time: Res<Time>,
     ready: Res<CollisionReady>,
     query: SpatialQuery,
-    mut characters: Query<(&mut Transform, &Character, &mut Pawn, &mut CharacterMotion)>,
+    mut characters: Query<(&mut Transform, &Character, &mut Pawn, &mut CharacterMotion), Without<ObjectHeld>>,
     mut props: PropQuery,
     mut hits: EventWriter<SolidHit>,
     mut from_physics: ResMut<CharacterHitsFromPhysics>,
@@ -311,8 +330,9 @@ pub(crate) fn move_characters(
         tell_hits(&mut motion, touched, &from_physics, time.elapsed_secs(), &mut hits);
 
         // Fell out of the level.
-        if transform.translation.y < motion.start.translation.y - FALL_LIMIT {
+        if transform.translation.y < motion.falls_from - FALL_LIMIT {
             transform.translation = motion.start.translation;
+            motion.falls_from = motion.start.translation.y;
             motion.velocity = Vec3::ZERO;
             motion.placed = false;
         }

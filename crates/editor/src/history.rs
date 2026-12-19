@@ -40,16 +40,19 @@ impl Plugin for HistoryPlugin {
                     .after(InputSystem)
                     .run_if(in_state(EngineMode::Editing)),
             )
-            // An edit still going on (the mouse held) is the level's, so a step, as
-            // Play starts: after it only the level as it was is looked at.
-            .add_systems(OnEnter(EngineMode::Playing), |world: &mut World| {
-                world.resource_mut::<EditorHistory>().look_now = true;
-                update_history(world);
-            })
+            .add_systems(OnExit(EngineMode::Editing), look_as_play_starts)
             .add_systems(OnExit(EngineMode::Playing), |mut h: ResMut<EditorHistory>| {
                 h.ignore_changes = true;
             });
     }
+}
+
+/// An edit still going on (the mouse held) is the level's, so a step, as Play starts:
+/// after it only the level as it was is looked at. Before autosave's copy
+/// (`autosave`), which goes by the steps.
+pub fn look_as_play_starts(world: &mut World) {
+    world.resource_mut::<EditorHistory>().look_now = true;
+    update_history(world);
 }
 
 /// Identifies an object across delete + undo, where its `Entity` changes.

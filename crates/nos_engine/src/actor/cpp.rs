@@ -50,7 +50,7 @@ use crate::{
 /// Raised when anything the engine and a game's library share changes
 /// ([`NosApi`], [`NosClass`], every struct and enum number in `engine.h`);
 /// `engine.h` has the same number, and a library built with another is refused.
-pub const NOS_API_VERSION: u32 = 49;
+pub const NOS_API_VERSION: u32 = 50;
 
 // --- What crosses the border (mirrored in engine.h) ---
 
@@ -771,6 +771,9 @@ pub struct NosApi {
     /// Fills `out` and gives true if the object is there.
     pub transform_get_of: extern "C" fn(Ctx, u64, *mut NosTransform) -> bool,
     pub transform_set_of: extern "C" fn(Ctx, u64, NosTransform) -> bool,
+    /// Puts an object somewhere else at once, with what physics or its own movement
+    /// moves; true to keep its velocity, else it stands still.
+    pub transform_teleport: extern "C" fn(Ctx, u64, NosTransform, bool) -> bool,
     pub transform_distance_to: extern "C" fn(Ctx, u64) -> f32,
     /// Fills `out` and gives true if the object has meshes.
     pub transform_bounds_of: extern "C" fn(Ctx, u64, *mut NosBounds) -> bool,
@@ -1389,6 +1392,9 @@ extern "C" fn api_transform_get_of(ctx: Ctx, of: u64, out: *mut NosTransform) ->
 }
 extern "C" fn api_transform_set_of(ctx: Ctx, of: u64, transform: NosTransform) -> bool {
     with(ctx, |ctx| entity(of).is_some_and(|e| ctx.transform().set_of(e, transform.into())))
+}
+extern "C" fn api_transform_teleport(ctx: Ctx, of: u64, to: NosTransform, keep_velocity: bool) -> bool {
+    with(ctx, |ctx| entity(of).is_some_and(|e| ctx.transform().teleport(e, to.into(), keep_velocity)))
 }
 extern "C" fn api_transform_distance_to(ctx: Ctx, to: u64) -> f32 {
     with(ctx, |ctx| entity(to).map_or(f32::INFINITY, |e| ctx.transform().distance_to(e)))
@@ -2029,6 +2035,7 @@ static API: NosApi = NosApi {
     widgets_is_animating: api_widgets_is_animating,
     transform_get_of: api_transform_get_of,
     transform_set_of: api_transform_set_of,
+    transform_teleport: api_transform_teleport,
     transform_distance_to: api_transform_distance_to,
     transform_bounds_of: api_transform_bounds_of,
     transform_attach: api_transform_attach,
@@ -2715,8 +2722,10 @@ mod tests {
         let me = (api.self_entity)(ctx);
         let mut t = NosTransform::from(Transform::IDENTITY);
         assert!((api.transform_get_of)(ctx, me, &mut t));
-        t.translation.x += fake(o).speed * dt;
+        t.translation.x += fake(o).speed * dt / 2.0;
         assert!((api.transform_set_of)(ctx, me, t));
+        t.translation.x += fake(o).speed * dt / 2.0;
+        assert!((api.transform_teleport)(ctx, me, t, true) && !(api.transform_teleport)(ctx, u64::MAX, t, true));
     }
     extern "C" fn on_event(_: *mut c_void, _: *mut NosContext, event: *const c_char, _: u64) {
         log(format!("event {}", text(event)));

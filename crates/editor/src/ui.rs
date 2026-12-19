@@ -12,7 +12,6 @@ use nos_engine::{
     project::ProjectSettings,
     sound::SoundVolumes,
 };
-use transform_gizmo_egui::Gizmo;
 
 use crate::{
     add::add_menu,
@@ -22,6 +21,7 @@ use crate::{
     gizmo::{self, GizmoSettings},
     history::EditorHistory,
     layout::{EditorLayout, EditorTab},
+    live_move,
     menu::{self, Menu, MenuContext, MenuParts},
     outliner::Outliner,
     selection::Selection,
@@ -679,9 +679,9 @@ pub fn ui_viewport(
     mode: Res<State<EngineMode>>,
     gizmo_settings: Res<GizmoSettings>,
     viewport: Res<ViewportSettings>,
-    mut gizmo: Local<Gizmo>,
+    mut tool: Local<gizmo::GizmoTool>,
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
-    mut transforms: Query<&mut Transform>,
+    mut commands: Commands,
     globals: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
     locked: Query<(), With<Locked>>,
@@ -757,8 +757,8 @@ pub fn ui_viewport(
                 rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
             });
             state.viewport_hovered = over_viewport;
-            let (pressed, down) =
-                ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+            let (pressed, down, released) =
+                ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.primary_released()));
 
             let on_target = |pos: egui::Pos2| {
                 let uv = (pos - image_rect.min) / image_rect.size();
@@ -777,6 +777,7 @@ pub fn ui_viewport(
             // Detached from the player, what's playing can be picked.
             if !editing && !detached {
                 *box_start = None;
+                tool.end_drag(); // (What was held is let go of as the view goes back.)
                 return;
             }
             // Something from the Content Browser.
@@ -827,23 +828,31 @@ pub fn ui_viewport(
                 return;
             }
 
-            // Transform gizmo for the selection.
+            // Transform gizmo for the selection, also on what's playing.
             let mut over_gizmo = false;
-            if let Some(camera) = cameras.single().ok().filter(|_| editing) {
+            if let Ok(camera) = cameras.single() {
                 let objects = gizmo::movable(&state.selected, &locked, &parents);
                 let ui = ui.new_child(egui::UiBuilder::new().max_rect(image_rect));
-                over_gizmo = gizmo::viewport_gizmo(
+                let dragged = gizmo::viewport_gizmo(
                     &ui,
-                    &mut gizmo,
+                    &mut tool,
                     &gizmo_settings,
                     &viewport.snapping,
                     image_rect,
                     camera,
                     &objects,
-                    &mut transforms,
                     &globals,
                     &parents,
                 );
+                over_gizmo = dragged.over;
+                if dragged.ended || !dragged.moves.is_empty() {
+                    commands.queue(move |world: &mut World| {
+                        if dragged.ended {
+                            live_move::let_go(world);
+                        }
+                        dragged.moves.into_iter().for_each(|(object, to)| live_move::put(world, object, to));
+                    });
+                }
             }
 
             // Click to select, or drag a box (queued, resolved by
@@ -851,6 +860,11 @@ pub fn ui_viewport(
             if pressed {
                 let start = pointer.filter(|p| over_viewport && !over_gizmo && image_rect.contains(*p));
                 *box_start = start;
+            }
+            if !down && !released {
+                // Let go of where the editor isn't told, as another program got the
+                // keys (`live_move`): no click and no box.
+                *box_start = None;
             }
             let (Some(start), Some(now)) = (*box_start, ui.ctx().pointer_latest_pos()) else { return };
             let now = now.clamp(image_rect.min, image_rect.max);

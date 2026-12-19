@@ -16,7 +16,7 @@
 extern "C" {
 #endif
 
-#define NOS_API_VERSION 49
+#define NOS_API_VERSION 50
 
 /* An object in the level; 0 means none. */
 typedef uint64_t NosEntity;
@@ -482,6 +482,11 @@ struct NosApi {
     /* Fills `out` (may be NULL); false if the object is gone. */
     bool (*transform_get_of)(void*, NosEntity of, NosTransform* out);
     bool (*transform_set_of)(void*, NosEntity of, NosTransform transform);
+    /* Puts an object somewhere else at once, with what physics or its own
+       movement moves; `keep_velocity`, or it stands still (put
+       somewhere in its on_begin, without its start speed either). False if it's
+       gone, or `to` has a number that isn't one (NaN, infinite). */
+    bool (*transform_teleport)(void*, NosEntity of, NosTransform to, bool keep_velocity);
     float (*transform_distance_to)(void*, NosEntity to);
     /* The box its meshes fill; fills `out` (may be NULL), false if it has none. */
     bool (*transform_bounds_of)(void*, NosEntity of, NosBounds* out);

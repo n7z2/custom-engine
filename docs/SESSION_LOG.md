@@ -5,6 +5,57 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 141, moving what's playing (item 34 part 5b, so part 5)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", with what moving does to what)
+- The move, rotate and scale tools (W / E / R) on what's selected while detached or simulating,
+  also paused by the editor or the game, with the snapping, World / Local and middle set; not
+  while the player has the mouse. Location, Rotation and Scale in Properties the same way
+  (`crates/editor/src/live_move.rs`)
+- What physics moves, and characters, are held while dragged and go on from where they're let go
+  of, at rest. However a drag ends (button up, Stop, F8, another tool or selection, the object
+  destroyed, Alt+Tab), nothing stays held. All of it goes on Stop, unless kept (K)
+- New for game code: `transform.teleport(of, to, keep_velocity)` in Rust, C and C++ (C API 50),
+  as `transform.set_of` doesn't move what physics moves (its body puts it back). The
+  Apartment's Stalker sends a caught player back with it. For tools only: `teleport::set_object_held`
+- Fixed in the engine: one of the level's solid shapes moved into a sleeping object didn't wake it,
+  so they stayed in each other. An object's fall out of the level (50 m) counts from where it was
+  put, not only from its start
+- Fixed: autosave's copy right before playing missed an edit still held as Play started
+- Found in review and put right: put twice in one frame, the first time at another size, an
+  object kept its old speed or went back to its start; a drag stuck to the mouse after Alt+Tab
+  with the button down, while editing too (there it's now one finished undo step), and a box or
+  click cut short that way selects nothing
+
+**Tests**: 981 pass, 2 fail in the full run: both of `editor_speed.rs`, one frame each of 457 and
+474 ms. The computer was still in standby since 06:29 (506 in Windows' log, no 507 since), as in
+session 140, so they weren't run again by themselves
+
+**Checked by eye** (`target/s128/i34p5b`, the Apartment, hidden runs)
+- Simulate: the lower crate pulled out from under another by the blue arrow: it stays in the
+  hand, the one that lay on it falls behind it; Stop puts both back; kept with K, the pulled one
+  stays, "1 to save"
+- The same paused by the editor: the upper crate hangs in the air until Resume, then falls
+- A crate and the player lifted by Location in Properties, held there; the player moved aside
+  stands on the floor there
+- Detached from the player: the coffee table dragged up and aside; the rotate
+  tool on two crates, about their shared middle (only looked at, not turned)
+- While editing, after the last fix: a click picks, a box selects what's in it
+
+**Unverified**
+- By hand: the tools with a real mouse, above all a drag as Esc, F8, K or Alt+Tab is pressed (tested
+  with made-up events), and the scale tool
+- The Stalker sending a caught player back, with the new function: tested, not looked at
+- `editor_speed.rs` on this code (and parts 4's and 5a's) with the computer awake
+- What Unreal 5.8 does with the speed of what's dragged in Simulate: from memory
+- A drag against an object the game or the Timeline moves every tick: worked out from the code
+- An object physics moves that game code attached to another: likely jumps, as before (a line
+  under "Later" in EDITOR.md)
+
+**Next**: item 34 part 6
+
+---
+
 ## 2026-12-19: Session 140, Keep Changes in the editor (item 34 part 5a)
 
 Part 5 is split in two: 5a is done; 5b, moving things with the tools while detached or

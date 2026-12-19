@@ -14,9 +14,10 @@
 //! The engine's part is `nos_engine::detached_view`: a camera of its own, where the
 //! player's was. [`EditorCamera`] goes to that one while detached, so everything
 //! that works through it does as in editing: flying, the views from above and the
-//! sides, focusing, picking, the shapes of lights. Only what changes the level
-//! doesn't: no gizmo, no assets dropped in, no Delete. (Properties works as ever
-//! while playing: what it changes goes on Stop.)
+//! sides, focusing, picking, the shapes of lights, the move, rotate and scale tools
+//! (`live_move`). Only what adds to the level or takes from it doesn't: no assets
+//! dropped in, no Delete, no Duplicate. (What the tools and Properties change goes on
+//! Stop, unless it's kept.)
 
 use bevy::{prelude::*, state::state::StateTransitionSteps};
 use bevy_egui::egui;
@@ -30,6 +31,7 @@ use nos_engine::{
 
 use crate::{
     camera::{self, EditorCamera, FreedByEditor},
+    live_move,
     menu::MenuCommand,
     play_pause,
     shortcuts::{Command, Keymap},
@@ -155,6 +157,7 @@ fn detach(world: &mut World, simulate: bool) {
 /// Detach, or where they were left while simulating. Nothing if it isn't detached.
 fn take_back_view(world: &mut World) {
     let Some(before) = world.remove_resource::<BeforeDetach>() else { return };
+    live_move::end_drag(world);
     if before.edited.is_none() {
         // It's the editor's own camera that flew: Stop puts it there.
         camera::save_pose(world);

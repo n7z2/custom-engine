@@ -779,12 +779,32 @@ impl TransformGroup<'_, '_> {
         self.ctx.get::<Transform>(of).copied()
     }
 
-    /// Moves, turns or sizes another object; false if it's gone. Unreal:
-    /// `SetActorTransform` on the other actor.
+    /// Moves, turns or sizes another object; false if it's gone. What physics
+    /// moves is put back where its body is: move that with
+    /// [`teleport`](Self::teleport). Unreal: `SetActorTransform` on the other actor.
     pub fn set_of(self, of: Entity, transform: Transform) -> bool {
         let Some(mut t) = self.ctx.get_mut::<Transform>(of) else { return false };
         *t = transform;
         true
+    }
+
+    /// Puts an object somewhere else at once, with the body physics moves or the
+    /// character's own movement: nothing between is hit, and it goes on from
+    /// there. With `keep_velocity` as fast as it was (through a portal), else from
+    /// standing still (back to a checkpoint): put somewhere in its `on_begin`, it
+    /// also loses the start speed its Properties give it, unless `keep_velocity` is
+    /// true. `to` is as [`get_of`](Self::get_of)
+    /// gives it: from what it's attached to, for an attached object, which stays
+    /// attached there (but not yet one physics moves, which its body pulls away). A
+    /// character stays upright and looks the way it's turned, and is lifted out of
+    /// what it's put into, up to 2 m, as where play starts. What sleeps wakes, also
+    /// what lay on it. False if it's gone, or `to` has a number that isn't one (NaN,
+    /// infinite). Unreal: `AActor::SetActorTransform` with
+    /// `ETeleportType::TeleportPhysics` (`keep_velocity`) or `ResetPhysics`; Unity:
+    /// `Rigidbody.position`; Godot: a body's state `transform` in
+    /// `_integrate_forces`.
+    pub fn teleport(self, of: Entity, to: Transform, keep_velocity: bool) -> bool {
+        crate::teleport::teleport(self.ctx.ecs, of, to, keep_velocity)
     }
 
     /// Where another object is; nothing if it's gone. Unreal:

@@ -13,10 +13,10 @@
 //! `SpatialQuery`, once [`CollisionReady::is_ready`].
 
 use avian3d::prelude::{
-    AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderDensity, ColliderDisabled,
+    AngularDamping, AngularVelocity, CoefficientCombine, Collider, ColliderAabb, ColliderDensity, ColliderDisabled,
     CollisionEventsEnabled, CollisionStarted, Collisions, ContactPair, ComputeMassProperties3d, ComputedMass, ExternalImpulse,
     Friction, GravityScale, LinearDamping, LinearVelocity, LockedAxes, Physics, PhysicsPlugins, PhysicsSet,
-    PhysicsTime, Position, Restitution, RigidBody, Rotation, SweptCcd, TransformInterpolation, TrimeshFlags,
+    PhysicsTime, Position, Restitution, RigidBody, Rotation, Sleeping, SweptCcd, TransformInterpolation, TrimeshFlags, WakeUpBody,
 };
 use bevy::{
     asset::UntypedAssetId,
@@ -35,6 +35,7 @@ use crate::{
     level::{LevelObject, NoCollision, ObjectKind, Shape},
     shadows::Effect,
     sound::{self, SoundPlace, SoundSource},
+    teleport::ObjectHeld,
     EngineMode,
 };
 
@@ -47,14 +48,18 @@ impl Plugin for PhysicsPlugin {
             .init_resource::<NotSimulatingWarned>()
             .init_resource::<StartedContacts>()
             .init_resource::<ToldContacts>()
+            .init_resource::<MovedColliders>()
             .init_resource::<CharacterHitsFromPhysics>()
             .add_event::<SolidHit>()
             .add_systems(OnEnter(EngineMode::Playing), start_physics)
             .add_systems(
                 FixedPostUpdate,
                 (
-                    remember_velocities.before(PhysicsSet::StepSimulation),
+                    (keep_held_still, remember_velocities).chain().before(PhysicsSet::StepSimulation),
                     hear_contacts.after(PhysicsSet::StepSimulation),
+                    wake_beside_moved
+                        .after(PhysicsSet::StepSimulation)
+                        .run_if(|moved: Res<MovedColliders>| !moved.0.is_empty()),
                 )
                     .run_if(in_state(EngineMode::Playing)),
             )
@@ -90,7 +95,8 @@ pub struct ColliderOwner(pub Entity);
 #[derive(Component, Clone, Copy, Debug)]
 pub struct NotSolid;
 
-/// Falling this far below its start puts an object (or the player) back there.
+/// Falling this far below its start, or where it was put since ([`crate::teleport`]),
+/// puts an object (or the player) back at its start.
 pub const FALL_LIMIT: f32 = 50.0;
 
 /// Makes a level object move physically while playing: it falls, tumbles and
@@ -419,6 +425,103 @@ pub struct PropBody {
     pub source: Entity,
     /// Where the object was when play started.
     pub start: Transform,
+    /// How high it was then, or where it was put since ([`crate::teleport`]):
+    /// [`FALL_LIMIT`] below it, it's out of the level.
+    pub(crate) falls_from: f32,
+    /// The object's scale its shape was made with.
+    pub(crate) scale: Vec3,
+}
+
+/// On an object whose body is still to be made: again, as it was given another
+/// size, or at first, as it was put somewhere standing still ([`crate::teleport`]).
+/// What the body goes on with.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct NewBody {
+    start: Transform,
+    falls_from: f32,
+    /// It still hangs until something touches it ([`PhysicsProp::waits`]).
+    waits: bool,
+    velocity: Vec3,
+    spin: Vec3,
+}
+
+/// Has the body of `object` made again, for the size the object has now, if its
+/// shape was made for another. Not for a size of nothing, which has no shape.
+pub(crate) fn fit_body(world: &mut World, object: Entity) {
+    let Ok(of) = world.get_entity(object) else { return };
+    let (Some(&PropState::Simulated(body)), Some(scale), true) =
+        (of.get::<PropState>(), of.get::<Transform>().map(|t| t.scale), of.contains::<PhysicsProp>() && !of.contains::<ChildOf>())
+    else {
+        return;
+    };
+    let Ok(old) = world.get_entity(body) else { return };
+    let Some(prop) = old.get::<PropBody>().copied() else { return };
+    let same = prop.scale.abs_diff_eq(scale, 1e-4 * scale.abs().max_element());
+    if same || scale.abs().min_element() < 1e-3 {
+        return;
+    }
+    let new = NewBody {
+        start: prop.start,
+        falls_from: prop.falls_from,
+        waits: old.contains::<Waiting>(),
+        velocity: old.get::<LinearVelocity>().map_or(Vec3::ZERO, |v| v.0),
+        spin: old.get::<AngularVelocity>().map_or(Vec3::ZERO, |v| v.0),
+    };
+    world.despawn(body);
+    world.entity_mut(object).remove::<PropState>().insert(new);
+}
+
+/// `object`, which was at `from`, was put somewhere while its body is still to be
+/// made (it got another size this frame, or its meshes are loading): what the body
+/// starts with. Nothing for one that has its body, or gets none.
+pub(crate) fn put_before_its_body(world: &mut World, object: Entity, from: Transform, keep_velocity: bool) {
+    let Ok(mut of) = world.get_entity_mut(object) else { return };
+    if !of.contains::<PhysicsProp>() || of.contains::<PropState>() || of.contains::<ChildOf>() {
+        return;
+    }
+    let (Some(at), Some(prop)) = (of.get::<Transform>(), of.get::<PhysicsProp>()) else { return };
+    let first = NewBody { start: from, falls_from: 0.0, waits: prop.waits, velocity: prop.start_speed.into(), spin: Vec3::ZERO };
+    let mut new = of.get::<NewBody>().copied().unwrap_or(first);
+    new.falls_from = at.translation.y;
+    if !keep_velocity {
+        (new.velocity, new.spin) = (Vec3::ZERO, Vec3::ZERO);
+        of.remove::<EarlyPushes>();
+    }
+    of.insert(new);
+}
+
+/// What a tool holds ([`crate::teleport`]) stands still, whatever game code gives it.
+fn keep_held_still(held: Query<&PropState, With<ObjectHeld>>, mut bodies: Query<(&mut LinearVelocity, &mut AngularVelocity)>) {
+    for state in &held {
+        let PropState::Simulated(body) = state else { continue };
+        if let Ok((mut velocity, mut spin)) = bodies.get_mut(*body) {
+            velocity.set_if_neq(LinearVelocity::ZERO);
+            spin.set_if_neq(AngularVelocity::ZERO);
+        }
+    }
+}
+
+/// The level's colliders that were moved since the last physics step: each once,
+/// as there's none for as long as the game is paused.
+#[derive(Resource, Default)]
+struct MovedColliders(std::collections::HashSet<Entity>);
+
+/// What sleeps where one of the level's colliders was moved to wakes up, to be
+/// pushed out of it: physics only looks at what's awake for new contacts. (What
+/// slept on it where it was wakes by itself, as their contact ends.) Not for one
+/// that's turned off.
+fn wake_beside_moved(
+    mut commands: Commands,
+    mut moved: ResMut<MovedColliders>,
+    places: Query<&ColliderAabb, Without<ColliderDisabled>>,
+    asleep: Query<(Entity, &ColliderAabb), With<Sleeping>>,
+) {
+    for collider in moved.0.drain() {
+        let Ok(now) = places.get(collider) else { continue };
+        for (body, _) in asleep.iter().filter(|(_, aabb)| aabb.intersects(now)) {
+            commands.queue(WakeUpBody(body));
+        }
+    }
 }
 
 /// Impulses and velocities game code gave a [`PhysicsProp`] object before its
@@ -491,13 +594,14 @@ fn stop_physics(
     colliders: Query<Entity, Or<(With<WorldCollider>, With<PropBody>)>>,
     props: Query<&PropBody>,
     mut transforms: Query<&mut Transform>,
-    built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>, With<EarlyPushes>)>>,
+    built: Query<Entity, Or<(With<ColliderBuilt>, With<PropState>, With<EarlyPushes>, With<NewBody>, With<ObjectHeld>)>>,
     not_solid: Query<Entity, With<NotSolid>>,
     mut contacts: ResMut<StartedContacts>,
     mut on_characters: ResMut<CharacterHitsFromPhysics>,
-    mut told: ResMut<ToldContacts>,
+    (mut told, mut moved): (ResMut<ToldContacts>, ResMut<MovedColliders>),
 ) {
     time.pause();
+    moved.0.clear();
     contacts.0.clear();
     told.0.clear();
     on_characters.0.clear();
@@ -513,7 +617,7 @@ fn stop_physics(
         commands.entity(e).despawn();
     }
     for e in &built {
-        commands.entity(e).remove::<(ColliderBuilt, PropState, EarlyPushes)>();
+        commands.entity(e).remove::<(ColliderBuilt, PropState, EarlyPushes, NewBody, ObjectHeld)>();
     }
 }
 
@@ -666,10 +770,15 @@ fn follow_sources(
     mut commands: Commands,
     mut colliders: Query<(Entity, &WorldCollider, &mut Transform)>,
     sources: Query<Ref<GlobalTransform>, With<Mesh3d>>,
+    mut moved: ResMut<MovedColliders>,
 ) {
     for (entity, collider, mut transform) in &mut colliders {
         match sources.get(collider.source) {
-            Ok(global) if global.is_changed() => *transform = global.compute_transform(),
+            Ok(global) if global.is_changed() => {
+                if transform.set_if_neq(global.compute_transform()) {
+                    moved.0.insert(entity);
+                }
+            }
             Ok(_) => {}
             Err(_) => commands.entity(entity).despawn(),
         }
@@ -683,7 +792,7 @@ fn build_props(
     ready: Res<CollisionReady>,
     meshes: Res<Assets<Mesh>>,
     new: Query<
-        (Entity, &PhysicsProp, &LevelObject, &Transform, &GlobalTransform, Option<&EarlyPushes>),
+        (Entity, &PhysicsProp, &LevelObject, &Transform, &GlobalTransform, Option<&EarlyPushes>, Option<&NewBody>, Has<ObjectHeld>),
         (Without<PropState>, Without<ChildOf>),
     >,
     parts: Query<(&Mesh3d, &GlobalTransform)>,
@@ -693,7 +802,7 @@ fn build_props(
     if !ready.loaded {
         return;
     }
-    for (source, prop, object, start, global, early) in &new {
+    for (source, prop, object, start, global, early, again, held) in &new {
         // The body has no scale; it's applied to the collider's points.
         let (scale, rotation, translation) = global.to_scale_rotation_translation();
         let body = Transform::from_translation(translation).with_rotation(rotation);
@@ -750,17 +859,21 @@ fn build_props(
         let volume = collider.as_ref().map_or(0.0, |c| c.mass(1.0));
         let Some(collider) = collider.filter(|_| volume > 0.0) else {
             warn!("No physics for {source}: its meshes have no volume, so it stays fixed");
-            commands.entity(source).insert(PropState::Solid).remove::<EarlyPushes>();
+            commands.entity(source).insert(PropState::Solid).remove::<(EarlyPushes, NewBody)>();
             continue;
         };
         let collider_center = collider.center_of_mass();
+        // It goes on as the body it had, if this one is for another size.
+        let velocity = again.map_or(prop.start_speed.into(), |a| a.velocity);
         let mut spawned = commands.spawn((
             PropBody {
                 source,
-                start: *start,
+                start: again.map_or(*start, |a| a.start),
+                falls_from: again.map_or(start.translation.y, |a| a.falls_from),
+                scale: start.scale,
             },
             ColliderOwner(source),
-            RigidBody::Dynamic,
+            if held { RigidBody::Kinematic } else { RigidBody::Dynamic },
             collider,
             ColliderDensity(prop.mass.max(0.01) / volume),
             ExternalImpulse::default().with_persistence(false),
@@ -776,12 +889,13 @@ fn build_props(
                 Restitution::new(prop.bounciness.clamp(0.0, 1.0)).with_combine_rule(CoefficientCombine::Max),
                 LinearDamping(prop.drag.max(0.0)),
                 AngularDamping(prop.spin_drag.max(0.0)),
-                LinearVelocity(prop.start_speed.into()),
+                LinearVelocity(velocity),
+                AngularVelocity(again.map_or(Vec3::ZERO, |a| a.spin)),
                 prop.locked_axes(),
             ),
         ));
         // Given a push before it started, something moved it already.
-        if prop.waits && early.is_none() {
+        if again.map_or(prop.waits, |a| a.waits) && early.is_none() {
             // Weightless, until something moves it.
             let waiting = Waiting { gravity: prop.gravity, start_speed: prop.start_speed.into() };
             spawned.insert((waiting, GravityScale(0.0), LinearVelocity::ZERO));
@@ -794,7 +908,7 @@ fn build_props(
         }
         if let Some(early) = early {
             // Given before it started: its speed from now, then the pushes.
-            let mut speed = early.velocity.unwrap_or(prop.start_speed.into()) + early.speed_change;
+            let mut speed = early.velocity.unwrap_or(velocity) + early.speed_change;
             for (axis, locked) in prop.lock_move.iter().enumerate() {
                 if *locked {
                     speed[axis] = 0.0;
@@ -808,7 +922,7 @@ fn build_props(
             spawned.insert((LinearVelocity(speed), impulse));
         }
         let body = spawned.id();
-        commands.entity(source).insert(PropState::Simulated(body)).remove::<EarlyPushes>();
+        commands.entity(source).insert(PropState::Simulated(body)).remove::<(EarlyPushes, NewBody)>();
     }
 }
 
@@ -816,16 +930,17 @@ fn build_props(
 fn move_props(
     mut commands: Commands,
     mut bodies: Query<
-        (Entity, &PropBody, &mut Transform, &mut LinearVelocity, &mut AngularVelocity),
+        (Entity, &mut PropBody, &mut Transform, &mut LinearVelocity, &mut AngularVelocity),
     >,
     mut sources: Query<&mut Transform, Without<PropBody>>,
 ) {
-    for (entity, prop, mut body, mut linear, mut angular) in &mut bodies {
+    for (entity, mut prop, mut body, mut linear, mut angular) in &mut bodies {
         let Ok(mut source) = sources.get_mut(prop.source) else {
             commands.entity(entity).despawn();
             continue;
         };
-        if body.translation.y < prop.start.translation.y - FALL_LIMIT {
+        if body.translation.y < prop.falls_from - FALL_LIMIT {
+            prop.falls_from = prop.start.translation.y;
             *body = prop.start.with_scale(Vec3::ONE);
             *linear = LinearVelocity::ZERO;
             *angular = AngularVelocity::ZERO;

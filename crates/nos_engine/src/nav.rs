@@ -14,6 +14,7 @@ use crate::{
     actor::{call_actor, Call, PlaySet, StopSet},
     character::{move_characters, Character, CharacterMotion, Pawn},
     physics::CollisionReady,
+    teleport::ObjectHeld,
     EngineMode,
 };
 
@@ -194,9 +195,10 @@ fn follow_moves(
             None => Some(MoveEnd::Stopped),
             Some(target) if reached(at, target, m.within, character.height) => Some(MoveEnd::Arrived),
             Some(target) => {
-                // Only while it can really move: not while the level loads.
+                // Only while it can really move: not while the level loads, or a
+                // tool holds it.
                 let mut blocked = false;
-                if ready && world.get::<CharacterMotion>(e).is_some() {
+                if ready && world.get::<CharacterMotion>(e).is_some() && world.get::<ObjectHeld>(e).is_none() {
                     m.trying_for += dt;
                     if m.trying_for >= BLOCKED_SECONDS {
                         blocked = at.distance(m.checked_at) < BLOCKED_DISTANCE;

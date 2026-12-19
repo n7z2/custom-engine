@@ -17,7 +17,7 @@ use nos_engine::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    history::EditorHistory,
+    history::{look_as_play_starts, EditorHistory},
     preferences::{AutosavePreferences, Preferences},
     theme,
     ui::EditorState,
@@ -34,8 +34,12 @@ impl Plugin for AutosavePlugin {
         let file = crate::ui::editor_dir().join("autosave.ron");
         app.insert_resource(Autosave::new(file))
             .add_systems(Update, (|world: &mut World| keep(world, false)).run_if(in_state(EngineMode::Editing)))
-            .add_systems(OnExit(EngineMode::Editing), |world: &mut World| keep(world, true));
+            .add_systems(OnExit(EngineMode::Editing), keep_before_play.after(look_as_play_starts));
     }
+}
+
+fn keep_before_play(world: &mut World) {
+    keep(world, true);
 }
 
 #[derive(Serialize, Deserialize)]
@@ -286,6 +290,25 @@ mod tests {
         keep(app.world_mut(), true);
         assert!(file.exists(), "the copy before playing is kept");
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// An edit the mouse still holds as Play starts is in the copy.
+    #[test]
+    fn the_copy_before_playing_has_an_edit_still_held() {
+        let file = std::env::temp_dir().join(format!("nos_autosave_held_{}.ron", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut app = crate::keep::tests::editor();
+        app.insert_resource(Autosave::new(file.clone()));
+        app.add_systems(OnExit(EngineMode::Editing), keep_before_play.after(look_as_play_starts));
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        crate::keep::tests::edit(&mut app, "Wall", |o| o.transform.translation[0] = 9.0);
+        app.update();
+        assert!(!app.world().resource::<EditorHistory>().unsaved(), "still held");
+        crate::keep::tests::play(&mut app);
+        let text = std::fs::read_to_string(&file).expect("the copy right before playing");
+        std::fs::remove_file(&file).unwrap();
+        assert!(text.contains("9.0"), "{text}");
     }
 
     #[test]

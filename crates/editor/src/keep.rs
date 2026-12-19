@@ -26,6 +26,7 @@ use crate::{
     colour_picker::{self, PickedNow},
     details::{is_playing, put_level_settings_back},
     history::{change_as_one_step, rebuild_object},
+    live_move,
     menu::MenuCommand,
     property_menu,
     shortcuts::{self, Command},
@@ -120,9 +121,8 @@ fn told(kept: &[String], same: &[String], made: &[String], parts: &[String]) -> 
 /// Play stops: edits still going on were of what played, not of the level it goes
 /// back to. The frame's panels, drawn after this, start with none.
 fn end_half_done_edits(world: &mut World) {
-    let mut contexts = world.query::<&mut EguiContext>();
-    let contexts: Vec<egui::Context> = contexts.iter_mut(world).map(|mut context| context.get_mut().clone()).collect();
-    for ctx in &contexts {
+    live_move::let_go(world);
+    for ctx in &contexts(world) {
         colour_picker::store(ctx, None);
         property_menu::forget_chosen(ctx);
         let_go(ctx);
@@ -135,17 +135,42 @@ fn end_half_done_edits(world: &mut World) {
     (state.placing, state.dragged_in, state.drop_to_floor) = (None, None, false);
 }
 
+fn contexts(world: &mut World) -> Vec<egui::Context> {
+    let mut contexts = world.query::<&mut EguiContext>();
+    contexts.iter_mut(world).map(|mut context| context.get_mut().clone()).collect()
+}
+
+/// [`let_go`] of every panel.
+pub fn let_go_of_panels(world: &mut World) {
+    contexts(world).iter().for_each(let_go);
+}
+
+/// Ends what the mouse's left button holds in the panels, if it's down; what's being
+/// typed stays. Gives whether it was.
+pub fn release_mouse(world: &mut World) -> bool {
+    let contexts = contexts(world);
+    let down = contexts.iter().any(|ctx| ctx.input(|i| i.pointer.primary_down()));
+    if down {
+        contexts.iter().for_each(let_go_of_mouse);
+    }
+    down
+}
+
 /// Ends what the mouse holds and what's being typed in `ctx`, without what was typed
 /// counting: the button is up as far as the panels know, until it's pressed again.
 fn let_go(ctx: &egui::Context) {
-    ctx.stop_dragging();
-    ctx.input_mut(|input| input.pointer = default());
-    egui::DragAndDrop::clear_payload(ctx);
+    let_go_of_mouse(ctx);
     if let Some(box_) = ctx.memory(|m| m.focused()) {
         // Where egui's number boxes, and ours, keep the text until it counts.
         ctx.data_mut(|d| d.remove::<String>(box_));
         ctx.memory_mut(|m| m.surrender_focus(box_));
     }
+}
+
+fn let_go_of_mouse(ctx: &egui::Context) {
+    ctx.stop_dragging();
+    ctx.input_mut(|input| input.pointer = default());
+    egui::DragAndDrop::clear_payload(ctx);
 }
 
 /// Play stopped and the level is as it was: what was kept goes into it.
@@ -184,7 +209,7 @@ pub fn note(ui: &mut egui::Ui, world: &World, object: Entity) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use bevy::{ecs::system::RunSystemOnce, window::PrimaryWindow};
     use bevy_egui::EguiUserTextures;
     use nos_engine::{
@@ -233,7 +258,7 @@ mod tests {
 
     /// What [`Busy`] is to destroy.
     #[derive(Resource)]
-    struct Destroy(Entity);
+    pub struct Destroy(pub Entity);
 
     fn cube(name: &str, at: Vec3) -> LevelObjectData {
         let mut data = solid(Shape::Cuboid { size: [1.0; 3] }, Transform::from_translation(at));
@@ -242,14 +267,14 @@ mod tests {
     }
 
     /// The editor with a level opened, editing.
-    fn editor() -> App {
+    pub fn editor() -> App {
         let mut app = test_app_with(60.0, |app: &mut App| {
             app.init_resource::<EditorState>()
                 .init_resource::<EguiUserTextures>()
                 .init_resource::<BakeCountdown>()
                 .init_resource::<Preferences>()
                 .init_resource::<ActiveSequence>();
-            app.add_plugins((LevelPlugin, HistoryPlugin, camera::play_in_editor_keys, crate::play_pause::build, crate::detach::build, crate::details::build, build));
+            app.add_plugins((LevelPlugin, HistoryPlugin, camera::play_in_editor_keys, crate::play_pause::build, crate::detach::build, crate::details::build, crate::live_move::build, build));
             app.add_systems(Update, crate::menu::menu_shortcuts.run_if(crate::detach::view_is_the_editors));
             app.add_actor::<Busy>();
         });
@@ -282,40 +307,40 @@ mod tests {
         app
     }
 
-    fn play(app: &mut App) {
+    pub fn play(app: &mut App) {
         app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
         run(app, 0.1);
     }
 
-    fn find(app: &mut App, name: &str) -> Entity {
+    pub fn find(app: &mut App, name: &str) -> Entity {
         let mut query = app.world_mut().query_filtered::<(Entity, &Name), With<LevelObject>>();
         query.iter(app.world()).find(|(_, n)| n.as_str() == name).unwrap_or_else(|| panic!("no {name}")).0
     }
 
-    fn data(app: &mut App, name: &str) -> LevelObjectData {
+    pub fn data(app: &mut App, name: &str) -> LevelObjectData {
         let object = find(app, name);
         object_data(app.world().entity(object)).unwrap()
     }
 
-    fn x(app: &mut App, name: &str) -> f32 {
+    pub fn x(app: &mut App, name: &str) -> f32 {
         data(app, name).transform.translation[0]
     }
 
     /// Changed in Properties.
-    fn edit(app: &mut App, name: &str, change: impl FnOnce(&mut LevelObjectData)) {
+    pub fn edit(app: &mut App, name: &str, change: impl FnOnce(&mut LevelObjectData)) {
         let object = find(app, name);
         let mut data = object_data(app.world().entity(object)).unwrap();
         change(&mut data);
         set_object(app.world_mut(), object, &data);
     }
 
-    fn select(app: &mut App, names: &[&str]) {
+    pub fn select(app: &mut App, names: &[&str]) {
         let objects: Vec<Entity> = names.iter().map(|name| find(app, name)).collect();
         app.world_mut().resource_mut::<EditorState>().selected.set(objects);
     }
 
     /// Keep Changes of these, and the toast it shows.
-    fn keep_these(app: &mut App, names: &[&str]) -> (String, String) {
+    pub fn keep_these(app: &mut App, names: &[&str]) -> (String, String) {
         select(app, names);
         crate::menu::run(app.world_mut(), MenuCommand::KeepChanges);
         let mut state = app.world_mut().resource_mut::<EditorState>();
@@ -323,16 +348,16 @@ mod tests {
         toasts.list().last().map(|t| (t.text.clone(), t.sub_text.clone())).unwrap_or_default()
     }
 
-    fn level(app: &mut App) -> Vec<LevelObjectData> {
+    pub fn level(app: &mut App) -> Vec<LevelObjectData> {
         collect_level(app.world_mut(), "").objects
     }
 
-    fn history(app: &App) -> (Option<String>, bool) {
+    pub fn history(app: &App) -> (Option<String>, bool) {
         let history = app.world().resource::<EditorHistory>();
         (history.next_label(crate::history::HistoryRequest::Undo).map(str::to_owned), history.unsaved())
     }
 
-    fn undo_or_redo(app: &mut App, command: MenuCommand) {
+    pub fn undo_or_redo(app: &mut App, command: MenuCommand) {
         crate::menu::run(app.world_mut(), command);
         app.update();
     }

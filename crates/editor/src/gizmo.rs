@@ -83,26 +83,62 @@ pub fn movable(
     selection.all().iter().copied().filter(moves).collect()
 }
 
-/// Draws the gizmo for `objects` inside `viewport` and applies any drag.
-/// Returns true if the gizmo is under the mouse / being dragged.
+/// The viewport's gizmo, and what's dragged by it.
+#[derive(Default)]
+pub struct GizmoTool {
+    gizmo: Gizmo,
+    dragged: Vec<Entity>,
+}
+
+impl GizmoTool {
+    /// Ends a drag, as the gizmo isn't drawn: it doesn't go on when it is again.
+    /// Gives whether there was one.
+    pub fn end_drag(&mut self) -> bool {
+        let dragging = !self.dragged.is_empty();
+        if dragging {
+            *self = default();
+        }
+        dragging
+    }
+}
+
+/// What the gizmo did this frame.
+#[derive(Default)]
+pub struct Dragged {
+    /// Where to put what's dragged (its `Transform`).
+    pub moves: Vec<(Entity, Transform)>,
+    /// A drag ended.
+    pub ended: bool,
+    /// The gizmo is under the mouse, or dragged.
+    pub over: bool,
+}
+
+/// Draws the gizmo for `objects` inside `viewport`, and says where a drag puts them.
 #[allow(clippy::too_many_arguments)]
 pub fn viewport_gizmo(
     ui: &egui::Ui,
-    gizmo: &mut Gizmo,
+    tool: &mut GizmoTool,
     settings: &GizmoSettings,
     snapping: &Snapping,
     viewport: egui::Rect,
     camera: (&Camera, &GlobalTransform),
     objects: &[Entity],
-    transforms: &mut Query<&mut Transform>,
     globals: &Query<&GlobalTransform>,
     parents: &Query<&ChildOf>,
-) -> bool {
+) -> Dragged {
     let placed = |e: &Entity| Some((*e, globals.get(*e).ok()?));
     let objects: Vec<(Entity, &GlobalTransform)> = objects.iter().filter_map(placed).collect();
-    if objects.is_empty() {
-        return false;
+    // One of them is gone (the game destroyed it), or others are selected, or it's
+    // another tool: the drag was of those, each from its own start.
+    let mut dragged = Dragged::default();
+    let same = tool.gizmo.config().modes == GizmoMode::all_from_kind(settings.kind);
+    if !(same && tool.dragged.iter().eq(objects.iter().map(|(e, _)| e))) {
+        dragged.ended = tool.end_drag();
     }
+    if objects.is_empty() {
+        return dragged;
+    }
+    let gizmo = &mut tool.gizmo;
     let (cam, cam_global) = camera;
     let moving = settings.kind == GizmoModeKind::Translate;
 
@@ -147,6 +183,7 @@ pub fn viewport_gizmo(
     }
 
     if let Some((_, moved)) = gizmo.interact(ui, &current) {
+        tool.dragged = objects.iter().map(|(e, _)| *e).collect();
         for ((entity, _), new) in objects.iter().zip(moved) {
             let t = DVec3::from(new.translation);
             let r = DQuat::from(new.rotation);
@@ -161,12 +198,14 @@ pub fn viewport_gizmo(
                 Some(parent) => GlobalTransform::from(world).reparented_to(parent),
                 None => world,
             };
-            if let Ok(mut tf) = transforms.get_mut(*entity) {
-                *tf = local;
-            }
+            dragged.moves.push((*entity, local));
         }
+    } else if !(tool.gizmo.is_focused() && ui.input(|i| i.pointer.primary_down())) {
+        // (Not where the mouse is off the plane it drags along, for a moment.)
+        dragged.ended |= !std::mem::take(&mut tool.dragged).is_empty();
     }
-    gizmo.is_focused()
+    dragged.over = tool.gizmo.is_focused();
+    dragged
 }
 
 /// Resolves a click queued by the viewport (`EditorState::pending_pick`): selects

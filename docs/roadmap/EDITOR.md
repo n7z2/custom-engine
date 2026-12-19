@@ -1220,6 +1220,7 @@ What there is: Play and Stop; the level goes back as it was on Stop.
 - [ ] Play From Here (right-click in the viewport): the player starts where you clicked
 - [x] Keep a change made while playing (Unreal's "Keep Simulation Changes", K;
       item 34 part 5a: Keep Changes)
+- [x] Move what's playing with the gizmo and in Properties (item 34 part 5b)
 - [x] Esc stops, Alt+P plays, as Unreal's (item 17 part 4: the toolbar's Play and
       Stop, from the command table)
 - [x] The editor's keys in Play come before the game's, as Unreal's PIE (item 18
@@ -1269,9 +1270,9 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
       mouse and keys as the game last asked (`crates/editor/src/detach.rs`,
       `nos_engine::detached_view`). Seen and heard from the editor's camera, so
       without the game's own camera effects and its widgets on the screen; a text
-      box of the game loses the keyboard. Until part 5: Properties edits while
-      playing show at once and go on Stop (Level Settings' too), a model's file
-      can't change, and there's no gizmo, Delete, Duplicate or Undo. The cursor
+      box of the game loses the keyboard. Properties edits while playing show at
+      once and go on Stop (Level Settings' too), a model's file can't change, and
+      there's no Delete, Duplicate or Undo. The cursor
       the game hides hides only over the viewport (the line above)
 - [x] **Part 4: Simulate (Alt+S).** Physics and classes run, no player is
       controlled, the editor's camera stays, in its own view: Play, detached
@@ -1283,7 +1284,7 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
       later in the same play doesn't move it. Where it differs: in Unreal no
       player is made; ours is an object of the level, so it's there and stands,
       is seen by the game's classes and sets off what it stands in
-- [ ] **Part 5: changes while playing**, in two:
+- [x] **Part 5: changes while playing**, in two:
   - [x] **5a: Keep Changes (K)**, and what Properties says of changes while
         playing. The selected objects, as they are now, are in the level after
         Stop: one undo step, "Keep Changes", the level unsaved, its baked light
@@ -1293,11 +1294,35 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
         the view is detached (Simulate too) or the editor holds the game, else the
         game's. Nothing of the level changes before Stop, and saving stays refused
         (`crates/editor/src/keep.rs`)
-  - [ ] **5b: moving things while detached or simulating**: the move, rotate and
-        scale tools on what's selected, into the level only by Keep Changes; what
-        physics moves held still during the drag (its body, for which the engine has
-        no function yet), and the same for Location and Rotation in Properties.
-        Delete, Duplicate and assets dropped in stay refused
+  - [x] **5b: moving things while detached or simulating**: the move, rotate and
+        scale tools (W / E / R) on what's selected, with the same snapping, World /
+        Local and middle as while editing, also while paused by the editor or the
+        game; not while the player has the mouse. The same for Location, Rotation
+        and Scale in Properties. All of it goes on Stop, unless kept (K). Delete,
+        Duplicate and assets dropped in stay refused (`crates/editor/src/live_move.rs`;
+        in the engine `teleport.rs`: `transform.teleport` for game code too, and the
+        hold, which only tools have)
+
+  What moving does while playing (Unreal's from memory, not checked in 5.8):
+  - What physics moves is held from the press until the button is up: no gravity, no
+    push moves it, but it pushes what it's moved into. Then it goes on from there
+    **at rest**: the speed and spin it had are gone, and it isn't thrown by the drag.
+    What sleeps wakes, also what rested on it, or sleeps where it's put
+  - What isn't simulated: its solid shape follows during the drag
+  - The player and the game's other characters: put there, upright, looking the way
+    they're turned, lifted out of what they're put into (up to 2 m) as where play
+    starts; held, they don't walk or fall
+  - Attached to another object: moved from what it's attached to, and stays attached
+  - Moved by the game or the Timeline every tick: the game goes on, so a place it sets
+    wins over the drag, and steps it takes add to it
+  - Animated: the object moves, its animation goes on
+  - Several selected: all held, moved and turned about their shared middle
+  - Another size: the solid shape of what physics moves follows once let go of
+  - Hangs until touched (Physics): hangs where it was put
+  - Stop, F8 back to the player, another tool or selection, the object destroyed, or
+    another program getting the keys (Alt+Tab; this while editing too, as one undo step)
+    ends the drag; the mouse, still down, moves nothing more. Pause and Step don't.
+    K during a drag keeps where it is then; the drag goes on and the rest of it goes
 
   What's kept, beside Unreal's (Unreal's from memory, not checked in 5.8):
   - The object's place and everything Properties shows of it, whoever changed it:
@@ -1327,7 +1352,6 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
   everything the Create menu has). All go back on Stop. They show at once, but:
   - From the next Play: a class's settings, and all of Physics but Footsteps. Both
     sections say so
-  - Location and Rotation of what physics moves: its body puts it back (5b)
   - Baked light on what's static stays where it was, as while editing: Build > Bake
     Lighting
   - Refused: a model's file, and (new) the name, as in Scene; Delete, Duplicate and
@@ -1575,6 +1599,10 @@ a game needs them:
       destroyed would be revived into the new one on Stop, and kept if K was pressed
       (`replace_level` doesn't see `Disabled` objects); nothing opens a level from game
       code today (found in roadmap item 34 part 5a)
+- [ ] An object physics moves that game code attaches to another keeps its body, whose
+      place in the world is then taken for its place from that other: it jumps
+      (`physics.rs` `move_props`; Unreal stops its physics on attaching). Seen in the
+      code, not tried (found in roadmap item 34 part 5b)
 - [ ] Level Settings changed while playing after the game opened another level:
       Stop puts them back only in the level Play started in. No game function
       opens a level yet (left out of roadmap item 34 part 3)

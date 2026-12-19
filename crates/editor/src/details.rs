@@ -10,7 +10,7 @@ use bevy_egui::egui;
 use nos_engine::{
     actor::{display_name, set_part_transform, FieldKind, StopSet},
     anim::SkeletonBakeJob,
-    level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
+    level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData, TransformData},
     look::{SwayProblem, TextureLayersProblem},
     prelude::*,
     project::{ProjectSettings, ProjectSound},
@@ -38,6 +38,7 @@ use crate::{
     content::ContentKind,
     details_view,
     history::rebuild_object,
+    live_move,
     outliner,
     thumbs::Thumbnails,
     sound_ui::{sound_picker, sound_settings},
@@ -362,7 +363,18 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
 /// undo steps and place in the Outliner kept) and stays selected. Not while
 /// playing: Stop puts back the object that was there, not one made anew.
 pub(crate) fn set_object(world: &mut World, entity: Entity, data: &LevelObjectData) {
-    if apply_object(world, entity, data) {
+    if is_playing(world) {
+        // Moved with what moves it, physics say, after the rest of what changed.
+        let to = Transform::from(&data.transform);
+        let moved = world.get::<Transform>(entity).copied().filter(|now| TransformData::from(now) != data.transform);
+        let rest = moved.map_or_else(|| data.clone(), |now| LevelObjectData { transform: (&now).into(), ..data.clone() });
+        if apply_object(world, entity, &rest) {
+            if moved.is_some() {
+                live_move::put(world, entity, to);
+            }
+            return;
+        }
+    } else if apply_object(world, entity, data) {
         return;
     }
     let models = matches!(

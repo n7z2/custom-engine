@@ -46,6 +46,7 @@ pub use nos_derive::ClassFields;
 pub use field_info::{display_name, AssetKind, FieldInfo, Fields, Unit};
 pub use looking::{Bounds, Hit};
 pub use object_ref::{AnyObject, ObjectRef};
+pub(crate) use attach::set_attached_place;
 pub(crate) use looking::{cast, world_transform};
 pub use routines::{ConditionFunction, Routine, RoutineHandle};
 pub use timers::{TimerFunction, TimerHandle};

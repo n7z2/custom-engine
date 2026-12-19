@@ -32,7 +32,7 @@ void Stalker::on_tick(float) {
     if (!asleep && distance < catch_distance) {
         if (auto at = transform.get_of(player)) {
             at->translation = *player_start;
-            transform.set_of(player, *at);
+            transform.teleport(player, *at); // standing still there
         }
         nav.stop();
         return;
@@ -84,14 +84,14 @@ bool Stalker::on_watched_screen(nos::Entity player) {
     if (!watched_on || !watched_by) {
         return false;
     }
-    auto screen = transform.location_of(watched_on);
+    auto monitor = transform.location_of(watched_on);
     auto lens = transform.location_of(watched_by);
-    if (!screen || !lens || !rendering.was_drawn_of(watched_on, 0.2f) || !in_view(*screen)) {
+    if (!monitor || !lens || !rendering.was_drawn_of(watched_on, 0.2f) || !in_view(*monitor)) {
         return false;
     }
     // Nothing between the player's view and the screen (the player's own body left out).
     nos::Transform view = camera.view_point();
-    if (physics.cast_ray(view.translation, *screen, {player, watched_on})) {
+    if (physics.cast_ray(view.translation, *monitor, {player, watched_on})) {
         return false;
     }
     return sight.has_line_from(*lens, self);

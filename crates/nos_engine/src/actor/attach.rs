@@ -145,6 +145,18 @@ impl TransformGroup<'_, '_> {
     }
 }
 
+/// An attached object was put at `offset` from what it's attached to
+/// ([`crate::teleport`]): its place from now on, also with a lag. Nothing for one
+/// that isn't attached.
+pub(crate) fn set_attached_place(world: &mut World, child: Entity, offset: Transform) {
+    let Some(mut attached) = world.get_mut::<AttachedInPlay>(child) else { return };
+    attached.offset = offset;
+    let place = world_transform(world, child);
+    if let Some(mut lag) = world.get_mut::<AttachLag>(child) {
+        lag.last = Some(place);
+    }
+}
+
 /// Before the level is put back as it was.
 fn detach_all(mut commands: Commands, attached: Query<Entity, Or<(With<AttachedInPlay>, With<AttachLag>)>>) {
     for entity in &attached {
