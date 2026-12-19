@@ -43,8 +43,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::level::LevelObject;
 
 /// Which of the Light groups 1, 2 and 3 something is in; group 1 unless set. In none
-/// of them a light lights nothing, and no light reaches an object but the level's
-/// own (its sun, and from all around). On an object: its groups, and those of all its
+/// of them a light lights nothing, and all that reaches an object is the level's own
+/// light (its sun, and from all around) and, lit per vertex, what surfaces near it
+/// give back, whatever lit them. On an object: its groups, and those of all its
 /// parts; not there: group 1. Written in a level as a list, `[1, 3]`.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Reflect)]
 pub struct LightGroups(u8);

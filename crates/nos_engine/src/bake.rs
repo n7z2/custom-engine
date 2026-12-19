@@ -566,7 +566,7 @@ struct BakeJob {
 impl BakeJob {
     fn start(input: BakeInput) -> Self {
         let total = input.vertices_to_do();
-        Self::run(total, move |progress| bake(&input, progress))
+        Self::run(total, move |progress| bake(input, progress))
     }
 
     /// Does `work` on a thread of its own, not one of Bevy's pools (the async
@@ -752,7 +752,10 @@ fn hash_of(values: impl Iterator<Item = u64>) -> u64 {
 
 /// Works out the light of everything in `input`, on the thread it's called on
 /// and the compute pool ([`per_vertex`]). `None` if the bake was dropped first.
-fn bake(input: &BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
+fn bake(mut input: BakeInput, progress: &BakeProgress) -> Option<BakeOutput> {
+    // Here and not as it's gathered: reading every corner would hold up the frame.
+    input.put_in_order();
+    let input = &input;
     let settings = &input.settings;
     let bias = settings.shadow_bias;
 
@@ -1026,7 +1029,7 @@ pub(crate) fn bake_vertex_lighting(
             .filter(|(l, _)| l.mode != LightMobility::Dynamic)
             .map(|(l, t)| Lamp::new(l, t))
             .collect();
-        let mut input = BakeInput {
+        let input = BakeInput {
             surfaces,
             shading,
             lamps,
@@ -1036,7 +1039,6 @@ pub(crate) fn bake_vertex_lighting(
             ambient: linear_rgb(env.ambient_color) * env.ambient_intensity,
             settings: settings.clone(),
         };
-        input.put_in_order();
         // The newest edit wins: a bake still running is dropped, its light never shown.
         build.job = None;
         if settings.in_background {
@@ -1044,7 +1046,7 @@ pub(crate) fn bake_vertex_lighting(
         } else {
             // A game: this frame waits for the light.
             let (started, progress) = (Instant::now(), BakeProgress { total: input.vertices_to_do(), ..default() });
-            let output = bake(&input, &progress).expect("not dropped");
+            let output = bake(input, &progress).expect("not dropped");
             ended = Some((BakeEnd::Baked(output), started));
         }
     }

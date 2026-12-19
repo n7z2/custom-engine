@@ -1871,9 +1871,10 @@ public:
     bool casts_shadows(Entity of) const { return api().rendering_casts_shadows(ctx(), of.bits()); }
     /// The Light groups an object is in, 1, 2 and 3, with all its parts, until
     /// play stops (Properties > Light groups): only lights that share one with it
-    /// light it (light.set_groups), in both lighting methods; in none only the
-    /// level's sun and the light from all around do. Every object and light is in
-    /// group 1 alone until set. What's attached to it has its own. It still stops
+    /// light it (light.set_groups), in both lighting methods. In none only the
+    /// level's sun and the light from all around do, and lit per vertex the light
+    /// that surfaces near it give back, whatever lit them. Every object and light
+    /// is in group 1 alone until set. What's attached to it has its own. It still stops
     /// the light of the others, leaving a shadow (set_cast_shadows). Lit per
     /// vertex, a static object's light changes with the next bake. False if it's
     /// gone. Unreal: UPrimitiveComponent::SetLightingChannels.

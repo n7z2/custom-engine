@@ -54,8 +54,12 @@ pub use group::LogLevel;
 
 use crate::{
     nav::MoveEnd,
-    level::{apply_object, object_data, LevelObject, LevelObjectData},
-    render::screen_effect::{ScreenEffects, ScreenEffectsFromPlay},
+    level::{apply_object, object_data, set_marker, LevelObject, LevelObjectData},
+    render::{
+        lighting::CastsNoShadow,
+        screen_effect::{ScreenEffects, ScreenEffectsFromPlay},
+        LightGroups,
+    },
     shadows::BlobShadow,
     EngineMode,
 };
@@ -499,6 +503,27 @@ pub(crate) fn send_event(world: &mut World, to: Entity, name: &str) {
 #[derive(Component)]
 struct BeforePlay(LevelObjectData);
 
+/// What a part of an object (a mesh of its model) had before game code changed it
+/// while playing, to put it back on Stop: its object's [`BeforePlay`] doesn't know it.
+#[derive(Component)]
+struct PartBeforePlay {
+    casts_shadow: bool,
+    light_groups: Option<LightGroups>,
+}
+
+/// Keeps what `entity` has now for Stop ([`PartBeforePlay`]), the first time it's
+/// about to be changed and if nothing else puts it back.
+fn remember_part(entity: &mut EntityWorldMut) {
+    if entity.contains::<BeforePlay>() || entity.contains::<PartBeforePlay>() || entity.contains::<SpawnedInPlay>() {
+        return;
+    }
+    let before = PartBeforePlay {
+        casts_shadow: !entity.contains::<CastsNoShadow>(),
+        light_groups: entity.get::<LightGroups>().copied(),
+    };
+    entity.insert(before);
+}
+
 /// Created by an actor while playing; gone on Stop.
 #[derive(Component)]
 struct SpawnedInPlay;
@@ -549,12 +574,24 @@ fn restore_level(
     world: &mut World,
     spawned: &mut QueryState<Entity, With<SpawnedInPlay>>,
     before: &mut QueryState<(Entity, &BeforePlay)>,
+    parts: &mut QueryState<Entity, With<PartBeforePlay>>,
 ) {
     let spawned: Vec<Entity> = spawned.iter(world).collect();
     for e in spawned {
         if let Ok(entity) = world.get_entity_mut(e) {
             entity.despawn();
         }
+    }
+    // Before the objects: one that's made anew has new parts.
+    let parts: Vec<Entity> = parts.iter(world).collect();
+    for e in parts {
+        let mut part = world.entity_mut(e);
+        let Some(before) = part.take::<PartBeforePlay>() else { continue };
+        set_marker(&mut part, CastsNoShadow, !before.casts_shadow);
+        match before.light_groups {
+            Some(groups) => part.insert(groups),
+            None => part.remove::<LightGroups>(),
+        };
     }
     let before: Vec<_> = before.iter(world).map(|(e, b)| (e, b.0.clone())).collect();
     for (e, data) in before {

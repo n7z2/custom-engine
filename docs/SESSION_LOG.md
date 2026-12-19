@@ -5,6 +5,64 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 135, the Apartment's lamps (item 33 part 5, item 33 done)
+
+**Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 5: each
+lamp's settings and why)
+- Warmth on the Bedside Lamp (2500 K) and the Ceiling Tube Light (4000 K), in the level
+  and their prefabs, as bright as before; the lamps coloured on purpose keep their colour
+- Bulb size 0.12 m on the Bedside Lamp; Shadows in fog off on the 7 lights of the living
+  room and kitchen
+- The flashlight stays as it was: the player has no hands, and a held tape is hardly lit
+  by it (3 of 255 on average)
+- From part 4's review: the texts on being in no Light group; Light groups and Cast
+  shadows that game code sets on a part of an object go back on Stop; the bake sorts in
+  its own thread (the Apartment before its new lamps: still `657e6a5634fa3b14`; now
+  `c04cf8d6387a18b1`)
+- README: the kitchen's and bedroom's side-by-side pictures retaken, as before
+
+**Tests run** (Windows `cargo.exe`, `CARGO_TARGET_DIR=target/s128/t`, final code):
+`cargo.exe build`: finished. `cargo.exe test --workspace --lib --bins --tests
+--no-fail-fast`: 30 test targets, 890 passed, **2 failed**, 1 ignored (the measurement).
+Both failed are `editor_speed.rs`'s, on frames of about 470 ms (one or more a run), in
+the time outside our own schedules: probably waiting for the graphics card. A run before
+it stopped at the first of them (445 ms). Run 3 more times at 02:10, still in standby:
+both fail each time, the two side by side stalling equally long (480, 456, 462 ms)
+- Not seen as this part's: the computer went into Modern Standby at 01:29 (Windows'
+  log), before the first run here. Since then the build before this part does it too: the
+  same drag of a Size, 10 runs each turn about, 11 such frames before, 4 now; none in
+  any of session 134's timings. Without that waiting no frame took over 56 ms (49
+  before). Not proven: to be run again with the computer awake
+
+**Measured** (per pixel, 2400 x 1350, vsync off, runs turn about, median frame, in
+standby; `target/s128/i33p5/times*`)
+- Living room, 4 runs each: 24.2 ms before; this code with the old lamps 25.5; with the
+  new 20.5 (19.3 to 21.1)
+- Bedroom, 3 runs each: 18.1 with the old lamps, 18.8 with the new (the soft shadow)
+- Per vertex, 3 runs each: 5.8 before, 5.3 now
+
+**Checked by eye** (`target/s128/i33p5/`)
+- `sheet-after.png`: rooms before and after, both methods, flicker off: same mood, the
+  lamp's shadow soft per pixel. Living room and neon sign at most 10 of 255 apart
+- This code with the old lamps, kitchen, both methods: the same to the last pixel but
+  for the TV's noise
+- `ui-lamp.png`: the lamp in Properties; `game.png`: the game; `sheet-held.png`: a tape
+  where Hands holds it, flashlight on and off
+
+**Unverified**
+- `editor_speed.rs` passing on this code; a held tape while walking about (it was placed
+  there in a copy of the level); speed on a weaker graphics card
+- README's larger pictures of the kitchen and bedroom (per vertex) are from before: the
+  difference is slight
+- Fog seen through an open bedroom or storage door: the neon sign's and the kitchen's
+  lights, with Shadows in fog off, now reach into it behind those walls (expected too
+  faint to see: fog 0.01, Fog glow 0.15)
+
+**Next**: run `cargo.exe test -p apartment_tests --test editor_speed` with the computer
+awake, then the next unticked roadmap item
+
+---
+
 ## 2026-12-19: Session 134, Light groups, and the same bake every run (item 33 part 4)
 
 **Done** ([Rendering](roadmap/RENDERING.md), "Roadmap item 33 in parts", part 4)

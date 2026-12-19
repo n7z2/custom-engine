@@ -783,7 +783,8 @@ struct NosApi {
     bool (*rendering_casts_shadows)(void*, NosEntity of);
     /* The Light groups the object is in with its parts, 1, 2 and 3 (only 1 until
        set), until play stops: only lights that share one with it light it
-       (light_set_groups); the sun and the light from all around always do.
+       (light_set_groups); the sun and the light from all around always do, and
+       lit per vertex the light surfaces near it give back, whatever lit them.
        What's attached to it has its own. False if it's gone. Unreal:
        UPrimitiveComponent::SetLightingChannels. */
     bool (*rendering_set_light_groups)(void*, NosEntity of, bool one, bool two, bool three);

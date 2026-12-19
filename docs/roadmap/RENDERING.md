@@ -623,11 +623,9 @@ and Flickers.
       light's shaft (part 3)
 - [x] Light groups 1 to 3 (Lighting Channels): a light lights only objects in its
       groups, set on objects too. No cost seen in either method (part 4)
-- [ ] Each in game code, Rust and C++, as the other light settings are; and
-      `set_tube_length` / `tube_length`, missing so far (those and Warmth's:
-      part 1)
-- [ ] The Apartment: warmths on its lamps; the flashlight in its own group if the
-      player's hands show
+- [x] Each in game code, Rust and C++, as the other light settings are; and
+      `set_tube_length` / `tube_length` (part 1)
+- [x] The Apartment: warmths on its lamps (part 5)
 
 ### Roadmap item 33 in parts (planned 2026-12-18)
 Each part: its settings in Properties > Light, saved in the level (written only
@@ -679,8 +677,21 @@ both lighting methods (pictures and the bake's fingerprint compared).
         order from the level, not from loading); the hints on fog and on slopes;
         a search no longer leaves the Advanced fold open
       - Later: groups for the sun too (Unreal's directional light has channels)
-- [ ] **Part 5: the Apartment.** Warmths on its lamps; the flashlight in its own
-      group if the player's hands show; pictures both ways
+- [x] **Part 5: the Apartment.** In the level and its lamps' prefabs, the mood kept:
+      - Warmth: the Bedside Lamp 2500 K and white (an old bulb behind its shade; as
+        bright as its orange was), the Ceiling Tube Light 4000 K and greenish (an old
+        tube). Neons, the TV, the standby lamp and the blue fill lights are
+        coloured on purpose: none
+      - Bulb size 0.12 m on the Bedside Lamp, whose hard shadow on the wall showed; on
+        the TV and the tube nothing showed, so none
+      - Shadows in fog off on the 7 lights of the living room and kitchen, whose shafts
+        nobody sees (the moon makes the one that shows): 4 to 5 ms a frame. Left on in
+        the bedroom and storage: their light would glow through the wall into the fog
+      - The flashlight stays in group 1: the player has no hands, and a held tape is
+        at the edge of its beam, hardly lit (3 of 255)
+      - From part 4's review: what light reaches something in no group, said in full;
+        what game code sets on a part of an object goes back on Stop; the bake's
+        sorting off the main thread
 
 Left out on purpose:
 - Intensity Units: lights are set by eye, and per-vertex light isn't physical, so

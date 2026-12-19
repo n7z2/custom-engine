@@ -16,9 +16,9 @@ use bevy::{
 
 use super::{
     group::{RenderingGroup, SightGroup},
-    looking, ActorContext, StopSet,
+    looking, remember_part, ActorContext, StopSet,
 };
-use crate::{character::Character, level::LevelObject, render::{lighting::CastsNoShadow, LightGroups}, EngineMode};
+use crate::{character::Character, level::{set_marker, LevelObject}, render::{lighting::CastsNoShadow, LightGroups}, EngineMode};
 
 pub(super) fn build(app: &mut App) {
     // Only while playing: the editor's view is the same camera, and what it
@@ -118,11 +118,8 @@ impl RenderingGroup<'_, '_> {
     /// `UPrimitiveComponent::SetCastShadow`.
     pub fn set_cast_shadows(self, of: Entity, on: bool) -> bool {
         let Ok(mut entity) = self.ctx.ecs.get_entity_mut(of) else { return false };
-        if on {
-            entity.remove::<CastsNoShadow>();
-        } else {
-            entity.insert(CastsNoShadow);
-        }
+        remember_part(&mut entity);
+        set_marker(&mut entity, CastsNoShadow, !on);
         true
     }
 
@@ -149,14 +146,16 @@ impl RenderingGroup<'_, '_> {
     /// The Light groups an object is in, 1, 2 and 3, with all its parts, until
     /// play stops (a placed object: its Light groups in Properties): only lights
     /// that share one with it light it (`light.set_groups`), in both lighting
-    /// methods; in none only the level's sun and the light from all around do.
-    /// Every object and light is in group 1 alone until set. What's attached
-    /// to it has its own. It still stops the light of the others, leaving a
+    /// methods. In none only the level's sun and the light from all around do,
+    /// and lit per vertex the light that surfaces near it give back, whatever
+    /// lit them. Every object and light is in group 1 alone until set. What's
+    /// attached to it has its own. It still stops the light of the others, leaving a
     /// shadow (`set_cast_shadows`). Lit per vertex, a static object's light
     /// changes with the next bake. False if `of` is gone. Unreal:
     /// `UPrimitiveComponent::SetLightingChannels`.
     pub fn set_light_groups(self, of: Entity, one: bool, two: bool, three: bool) -> bool {
         let Ok(mut entity) = self.ctx.ecs.get_entity_mut(of) else { return false };
+        remember_part(&mut entity);
         let groups = LightGroups::new(one, two, three);
         // A part's are its object's unless it has its own, so group 1 has to be
         // said there.
@@ -246,6 +245,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        actor::PartBeforePlay,
         level::{apply_object, object_data, spawn_object, LevelObjectData, ObjectKind, Shape},
         testing::{floor, player_camera, run, solid, stop, test_app},
     };
@@ -319,6 +319,29 @@ mod tests {
         assert!(apply_object(app.world_mut(), ahead, &saved));
         assert_eq!(groups(&mut app, ahead), [false, true, false, false, false]);
         assert!(app.world().get::<LightGroups>(ahead).is_none(), "nothing kept for the usual");
+    }
+
+    #[test]
+    fn stop_puts_back_what_was_set_on_a_part() {
+        let (mut app, _, ahead, behind) = scene();
+        let [plain, own] = [ahead, behind].map(|of| app.world().get::<Children>(of).unwrap()[0]);
+        // One with settings of its own before play changes it (a mesh's copies have).
+        let before = LightGroups::new(false, true, false);
+        app.world_mut().entity_mut(own).insert((CastsNoShadow, before));
+        for part in [plain, own] {
+            let casts = part == own;
+            for groups in [[false, false, true], [true, false, false]] {
+                assert!(ctx(&mut app, ahead).rendering().set_light_groups(part, groups[0], groups[1], groups[2]));
+            }
+            assert!(ctx(&mut app, ahead).rendering().set_cast_shadows(part, casts));
+            assert_eq!(app.world().entity(part).contains::<CastsNoShadow>(), !casts, "set");
+            assert_eq!(app.world().get::<LightGroups>(part), Some(&LightGroups::default()), "its own");
+        }
+        stop(&mut app);
+        let set = |app: &App, part: Entity| (app.world().entity(part).contains::<CastsNoShadow>(), app.world().get::<LightGroups>(part).copied());
+        assert_eq!(set(&app, plain), (false, None), "as its object's");
+        assert_eq!(set(&app, own), (true, Some(before)));
+        assert!(!app.world().entity(plain).contains::<PartBeforePlay>(), "forgotten, for the next play");
     }
 
     #[test]

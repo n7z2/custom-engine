@@ -1994,8 +1994,8 @@ impl Panel<'_, '_> {
                 }
                 if solid {
                     let hint = "Only lights that share one of these groups with it light it and its copies (their Light groups), in both \
-                                lighting methods. Every object and light is in group 1 unless set; in none only the sun and the \
-                                light from all around reach it. It still stops the light of the others (Blocks light). What's \
+                                lighting methods. Every object and light is in group 1 unless set. In none only the sun and the \
+                                light from all around reach it, and lit per vertex the light that surfaces near it give back. It still stops the light of the others (Blocks light). What's \
                                 attached to it has its own groups. Baked light (Mobility: Static) follows with the next bake";
                     field(ui, "Light groups", hint, &mut object.light_groups, &LightGroups::default(), light_groups);
                 }
