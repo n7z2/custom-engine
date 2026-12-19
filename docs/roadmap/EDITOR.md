@@ -1598,8 +1598,9 @@ by freezing the editor.
       40 + 51 to 23-27), screen effects checked once each, not again for each
       shader Bevy loads (84 ms to 32-50). What's left of opening is Bevy's (the
       window's surface 0.3 s, its pipelines waited for). G and Tube length
-      don't freeze in a shown window either (`--show-window`): they wait for
-      the user's word on how they freeze
+      don't freeze in a shown window either (`--show-window`): the user
+      says they don't in their own editor now either (2026-12-19: G very quick,
+      resizing a light's bulb without a freeze)
 - [ ] **Follow-up: walls blink out as the first bake lands** (found in item 33
       part 1; from the code and a picture, not yet seen by a person). Per
       vertex, a baked mesh needs another pipeline than the unlit one, and isn't
