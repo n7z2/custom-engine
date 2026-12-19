@@ -198,7 +198,7 @@ impl InputGroup<'_, '_> {
     /// `UInputComponent::BindKey(EKeys::AnyKey, ...)` with the key it gives.
     pub fn keys_just_pressed(self) -> Vec<InputKey> {
         let world = &*self.ctx.ecs;
-        if crate::widget::input::typing(world) {
+        if crate::widget::input::typing(world) || crate::detached_view::is_view_detached(world) {
             return Vec::new();
         }
         let mut keys: Vec<InputKey> = Vec::new();

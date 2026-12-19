@@ -17,7 +17,7 @@
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 use bevy::{
-    ecs::system::SystemState,
+    ecs::{entity_disabling::Disabled, system::SystemState},
     prelude::*,
 };
 use bevy_egui::{egui, EguiContexts};
@@ -585,9 +585,10 @@ pub fn window_menu(ui: &mut egui::Ui, layout: &mut EditorLayout) {
 /// Draws every open tab where the layout puts it.
 pub fn ui_dock(world: &mut World, contexts: &mut SystemState<EguiContexts>) {
     let Some(ctx) = contexts.get_mut(world).try_ctx_mut().cloned() else { return };
-    // Drop what was despawned from the selection, whichever panels are open.
+    // Drop what was despawned from the selection, whichever panels are open, and
+    // what the game destroyed (put aside for Stop to bring back).
     let all = world.resource::<EditorState>().selected.all().to_vec();
-    let alive: Vec<Entity> = all.iter().copied().filter(|e| world.get_entity(*e).is_ok()).collect();
+    let alive: Vec<Entity> = all.iter().copied().filter(|e| world.get_entity(*e).is_ok_and(|e| !e.contains::<Disabled>())).collect();
     let mut state = world.resource_mut::<EditorState>();
     if alive != all {
         state.selected.set(alive);

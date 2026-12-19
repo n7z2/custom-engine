@@ -344,7 +344,7 @@ fn simulate(
     time: Res<Time>,
     emitters: Query<(&LevelObject, &GlobalTransform, &InheritedVisibility)>,
     mut clouds: Query<(Entity, &mut Cloud, &Mesh3d, &mut Visibility)>,
-    cameras: Query<&GlobalTransform, With<NosCamera>>,
+    cameras: Query<(&GlobalTransform, &Camera), With<NosCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<NosMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -353,7 +353,7 @@ fn simulate(
     mut dot: Local<Option<Handle<Image>>>,
 ) {
     let shown = show.is_none_or(|s| s.particles);
-    let camera = cameras.iter().next().copied().unwrap_or_default();
+    let camera = cameras.iter().find(|(_, c)| c.is_active).map(|(at, _)| *at).unwrap_or_default();
     for (entity, mut cloud, mesh, mut visibility) in &mut clouds {
         let Ok((LevelObject(ObjectKind::Particles(settings)), at, visible)) = emitters.get(cloud.emitter)
         else {

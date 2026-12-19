@@ -5,20 +5,26 @@
 //! only the editor's, and the game isn't told of it.
 //!
 //! The mouse is the editor's while the game is held, to click Step with, and goes
-//! back to the game as it goes on. A sign in the viewport says it's paused, and
+//! back to the game as it goes on (while the view is detached from the player,
+//! `detach`, it's the editor's either way). A cursor the game hides is hidden only
+//! over the viewport ([`hide_cursor_over_viewport`]). A sign in the viewport says it's paused, and
 //! by whom ([`pause_sign`]).
 
 use bevy::{prelude::*, window::PrimaryWindow};
 use bevy_egui::egui;
 use nos_engine::{
     actor::PlaySet,
+    detached_view::{is_view_detached, view_detached},
     pause::{is_held, not_held, set_held, GamePause},
     player::{is_mouse_captured, set_mouse_captured, InputMode, PlayerInput, PlayerKeysSet},
     widget::WidgetSet,
     EngineMode,
 };
 
-use crate::theme::{self, icons};
+use crate::{
+    theme::{self, icons},
+    ui::EditorState,
+};
 
 /// Whether the mouse is the game's while the editor has it: the game sees it so
 /// in a frame let by, and gets it back as it goes on.
@@ -33,6 +39,7 @@ pub fn build(app: &mut App) {
                 .run_if(in_state(EngineMode::Playing))
                 .run_if(held)
                 .run_if(not_held)
+                .run_if(not(view_detached))
                 // How far the mouse moved is worked out before: the editor's, so
                 // the view doesn't turn by it.
                 .after(PlayerKeysSet)
@@ -44,7 +51,12 @@ pub fn build(app: &mut App) {
                 .chain()
                 .run_if(in_state(EngineMode::Playing))
                 .run_if(held)
+                .run_if(not(view_detached))
                 .after(PlaySet::Camera),
+        )
+        .add_systems(
+            PostUpdate,
+            hide_cursor_over_viewport.run_if(in_state(EngineMode::Playing)).run_if(not(held)).run_if(not(view_detached)),
         )
         .add_systems(OnExit(EngineMode::Playing), |mut mouse: ResMut<MouseToGiveBack>| mouse.0 = false);
 }
@@ -59,7 +71,7 @@ pub fn held(pause: Option<Res<GamePause>>) -> bool {
 pub fn pause_or_resume(world: &mut World) {
     let hold = !is_held(world);
     set_held(world, hold);
-    if !hold {
+    if !hold && !is_view_detached(world) {
         give_mouse_back(world);
     }
 }
@@ -79,6 +91,24 @@ fn note_mouse(world: &mut World) {
     world.resource_mut::<MouseToGiveBack>().0 = captured;
 }
 
+/// The cursor a game hides while its mouse is free (`input.set_mouse_cursor_visible`)
+/// is hidden over its picture only: over the editor's panels it shows, as in
+/// Unreal's Play In Editor.
+fn hide_cursor_over_viewport(
+    input: Res<PlayerInput>,
+    state: Option<Res<EditorState>>,
+    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+) {
+    let (Some(state), Ok(mut window)) = (state, windows.single_mut()) else { return };
+    if input.mode == InputMode::Game {
+        return; // taken, it can't leave the viewport; freed, it always shows
+    }
+    let visible = input.show_mouse_cursor || !state.viewport_hovered;
+    if window.cursor_options.visible != visible {
+        window.cursor_options.visible = visible;
+    }
+}
+
 fn set_cursor_visible(world: &mut World, visible: bool) {
     let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
     if let Ok(mut window) = windows.single_mut(world) {
@@ -90,7 +120,7 @@ fn set_cursor_visible(world: &mut World, visible: bool) {
 
 /// The mouse for the editor: not taken by the game (also not a frame later, as
 /// its input mode asked), its cursor shown whatever that mode says.
-fn free_mouse(world: &mut World) {
+pub fn free_mouse(world: &mut World) {
     if is_mouse_captured(world) {
         set_mouse_captured(world, false);
         world.get_resource_or_init::<MouseToGiveBack>().0 = true;
@@ -99,7 +129,7 @@ fn free_mouse(world: &mut World) {
 }
 
 /// The mouse as the game has it, as it goes on.
-fn give_mouse_back(world: &mut World) {
+pub fn give_mouse_back(world: &mut World) {
     if std::mem::take(&mut world.get_resource_or_init::<MouseToGiveBack>().0) {
         set_mouse_captured(world, true); // nothing in a mode that keeps it free
     }
@@ -121,25 +151,42 @@ pub fn paused_by(pause: &GamePause) -> Option<&'static str> {
 
 /// The sign at the top of the viewport while the game is paused: amber when the
 /// editor holds it, a line lower where it would cover `beside` (the FPS number).
-/// It's the editor's, so not in a screenshot of the game (F12).
-pub fn pause_sign(ui: &egui::Ui, picture: egui::Rect, beside: Option<egui::Rect>, pause: &GamePause) {
-    let Some(by) = paused_by(pause) else { return };
+/// It's the editor's, so not in a screenshot of the game (F12). Gives where it is.
+pub fn pause_sign(ui: &egui::Ui, picture: egui::Rect, beside: &[egui::Rect], pause: &GamePause) -> Option<egui::Rect> {
+    let by = paused_by(pause)?;
     let colour = if pause.is_held() { theme::ACCENT } else { theme::TEXT_DIM };
+    Some(sign(ui, picture, beside, (icons::PAUSE, "Paused", by), colour))
+}
+
+/// A sign at the top of the viewport while playing: an icon, what's on, and more
+/// of it in grey, outlined in `colour`; below each of `beside` it would cover.
+/// Gives where it is.
+pub fn sign(
+    ui: &egui::Ui,
+    picture: egui::Rect,
+    beside: &[egui::Rect],
+    (icon, what, more): (&str, &str, &str),
+    colour: egui::Color32,
+) -> egui::Rect {
     let format = |font_id, color| egui::TextFormat { font_id, color, valign: egui::Align::Center, ..Default::default() };
     let mut text = egui::text::LayoutJob::default();
-    text.append(icons::PAUSE, 0.0, format(egui::FontId::proportional(14.0), colour));
-    text.append("Paused", 6.0, format(theme::bold(13.0), theme::TEXT));
-    text.append(by, 5.0, format(egui::FontId::proportional(13.0), theme::TEXT_DIM));
+    text.append(icon, 0.0, format(egui::FontId::proportional(14.0), colour));
+    text.append(what, 6.0, format(theme::bold(13.0), theme::TEXT));
+    text.append(more, 5.0, format(egui::FontId::proportional(13.0), theme::TEXT_DIM));
     let words = ui.painter().layout_job(text);
     let room = egui::vec2(10.0, 5.0);
     let size = words.size() + room * 2.0;
     let mut sign = egui::Rect::from_min_size(egui::pos2(picture.center().x - size.x / 2.0, picture.top() + 10.0), size);
-    if let Some(beside) = beside.filter(|b| b.expand(8.0).intersects(sign)) {
+    for beside in beside {
+        if !beside.expand(4.0).intersects(sign) {
+            continue;
+        }
         sign = sign.translate(egui::vec2(0.0, beside.bottom() + 6.0 - sign.top()));
     }
     let painter = ui.painter().with_clip_rect(picture);
     painter.rect(sign, 6.0, theme::BG_BAR, egui::Stroke::new(1.0_f32, colour), egui::StrokeKind::Inside);
     painter.galley(sign.min + room, words, theme::TEXT);
+    sign
 }
 
 #[cfg(test)]
@@ -159,13 +206,37 @@ mod tests {
         let mut output = None;
         for _ in 0..2 {
             output = Some(ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| pause_sign(ui, picture, beside, pause));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    pause_sign(ui, picture, beside.as_slice(), pause);
+                });
             }));
         }
         output?.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_cursor_the_game_hides_shows_over_the_panels() {
+        use nos_engine::player::set_input_mode;
+        let mut app = nos_engine::testing::test_app_with(60.0, (nos_engine::widget::WidgetPlugin, build));
+        app.init_resource::<EditorState>();
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
+        app.update();
+        let shows = |app: &mut App, over_viewport: bool| {
+            app.world_mut().resource_mut::<EditorState>().viewport_hovered = over_viewport;
+            app.update();
+            app.update();
+            app.world().get::<Window>(window).unwrap().cursor_options.visible
+        };
+        assert!(!shows(&mut app, false), "taken by the game: nowhere");
+        set_input_mode(app.world_mut(), InputMode::GameAndWidgets);
+        assert!(!shows(&mut app, true) && shows(&mut app, false) && !shows(&mut app, true));
+        app.world_mut().resource_mut::<PlayerInput>().show_mouse_cursor = true;
+        assert!(shows(&mut app, true) && shows(&mut app, false));
+        set_input_mode(app.world_mut(), InputMode::Game);
+        assert!(!shows(&mut app, false), "taken again");
     }
 
     #[test]

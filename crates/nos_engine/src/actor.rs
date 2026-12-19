@@ -522,6 +522,8 @@ struct BeforePlay(LevelObjectData);
 struct PartBeforePlay {
     casts_shadow: bool,
     light_groups: Option<LightGroups>,
+    /// Only if it was moved by [`set_part_transform`].
+    transform: Option<Transform>,
 }
 
 /// Keeps what `entity` has now for Stop ([`PartBeforePlay`]), the first time it's
@@ -533,8 +535,25 @@ fn remember_part(entity: &mut EntityWorldMut) {
     let before = PartBeforePlay {
         casts_shadow: !entity.contains::<CastsNoShadow>(),
         light_groups: entity.get::<LightGroups>().copied(),
+        transform: None,
     };
     entity.insert(before);
+}
+
+/// Moves a part of an object (a mesh of its model), not the object itself, which
+/// has its own data to go back to: while playing, until play stops. For tools
+/// (Properties on a model's part).
+pub fn set_part_transform(world: &mut World, part: Entity, to: Transform) {
+    let playing = world.get_resource::<State<EngineMode>>().is_some_and(|s| *s.get() == EngineMode::Playing);
+    let Ok(mut part) = world.get_entity_mut(part) else { return };
+    if playing {
+        remember_part(&mut part);
+        let was = part.get::<Transform>().copied();
+        if let Some(mut before) = part.get_mut::<PartBeforePlay>() {
+            before.transform = before.transform.or(was);
+        }
+    }
+    part.insert(to);
 }
 
 /// Created by an actor while playing; gone on Stop.
@@ -610,6 +629,9 @@ fn restore_level(
             Some(groups) => part.insert(groups),
             None => part.remove::<LightGroups>(),
         };
+        if let Some(transform) = before.transform {
+            part.insert(transform);
+        }
     }
     let before: Vec<_> = before.iter(world).map(|(e, b)| (e, b.0.clone())).collect();
     for (e, data) in before {

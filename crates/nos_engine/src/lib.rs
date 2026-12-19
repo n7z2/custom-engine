@@ -13,6 +13,7 @@
 //! * [`character`] – pawns and walking characters, for players and AI.
 //! * [`nav`]     – sending characters to a place or an object.
 //! * [`pause`]   – pausing the game.
+//! * [`detached_view`] – a tool's own view of a playing game.
 //! * [`player`]  – first / third person controller.
 //! * [`input_actions`] – the game's input actions and mapping contexts (Unreal: Enhanced Input).
 //! * [`sound`]   – 3D sound, ambience and footsteps.
@@ -32,6 +33,7 @@ pub mod cctv;
 pub mod character;
 pub mod copies;
 pub mod demo;
+pub mod detached_view;
 pub mod frame_timing;
 pub mod input_actions;
 pub mod level;
@@ -95,7 +97,7 @@ impl Plugin for NosEnginePlugin {
             video::VideoTexturePlugin,
             anim::AnimPlugin,
             physics::PhysicsPlugin,
-            (actor::ActorPlugin, pause::PausePlugin),
+            (actor::ActorPlugin, pause::PausePlugin, detached_view::DetachedViewPlugin),
             character::CharacterPlugin,
             nav::NavPlugin,
             player::PlayerPlugin,

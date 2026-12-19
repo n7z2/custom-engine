@@ -26,6 +26,7 @@ use bevy_egui::{egui, EguiContexts};
 use bevy::window::{Monitor, PrimaryMonitor};
 use bevy::ecs::system::InMut;
 use nos_engine::{
+    detached_view::{view_detached, ViewDetached},
     prelude::*,
     project::ProjectSettings,
     render::lighting::lighting_method_in_use,
@@ -347,6 +348,7 @@ pub fn fit_picture(
     settings: Option<Res<UserSettings>>,
     monitors: Query<&Monitor, With<PrimaryMonitor>>,
     mode: Res<State<EngineMode>>,
+    detached: Option<Res<ViewDetached>>,
     mut target: ResMut<NosRenderTarget>,
 ) {
     let game = settings.map(|s| s.applied().clone()).unwrap_or_default();
@@ -358,7 +360,9 @@ pub fn fit_picture(
     if state.viewport_pixels.min_element() == 0 {
         return; // not drawn yet
     }
-    let (scale, _) = picture_scale(*mode.get(), game.render_scale, &viewport);
+    // Detached from the player it's the editor's view, as while editing.
+    let mode = if view_detached(detached) { EngineMode::Editing } else { *mode.get() };
+    let (scale, _) = picture_scale(mode, game.render_scale, &viewport);
     NosRenderTarget::show_at(&mut target, state.viewport_pixels, scale);
 }
 
@@ -442,25 +446,30 @@ fn perspective(fov: f32) -> Projection {
     Projection::from(PerspectiveProjection { fov: fov.to_radians(), near: 0.1, far: 500.0, ..default() })
 }
 
+/// The view type the editor's camera shows now, and where the perspective camera
+/// was, to go back to.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct ShownView {
+    pub view: ViewType,
+    pub perspective_pose: Option<Transform>,
+}
+
 /// Puts the editor's camera where the view type says, with its lens.
 pub fn apply_view(
     settings: Res<ViewportSettings>,
-    mut was: Local<ViewType>,
-    // Where the perspective camera was, to go back to.
-    mut perspective_pose: Local<Option<Transform>>,
+    mut shown: ResMut<ShownView>,
     mut cameras: Query<(&mut Transform, &mut Projection, &mut EditorCamera)>,
 ) {
     if !settings.is_changed() {
         return;
     }
-    let turned = *was != settings.view;
-    let before = *was;
-    *was = settings.view;
+    let before = std::mem::replace(&mut shown.view, settings.view);
+    let turned = before != settings.view;
     for (mut transform, mut projection, mut camera) in &mut cameras {
         let Some((dir, up)) = settings.view.looking() else {
             *projection = perspective(settings.fov);
             if turned {
-                if let Some(pose) = perspective_pose.take() {
+                if let Some(pose) = shown.perspective_pose.take() {
                     *transform = pose;
                     *camera = EditorCamera::from_transform(&pose);
                 }
@@ -472,7 +481,7 @@ pub fn apply_view(
             let pivot = if before.is_ortho() {
                 transform.translation + transform.forward() * ORTHO_BACK
             } else {
-                *perspective_pose = Some(*transform);
+                shown.perspective_pose = Some(*transform);
                 transform.translation + transform.forward() * 10.0
             };
             *transform = Transform::from_translation(pivot - dir * ORTHO_BACK).looking_to(dir, up);
@@ -907,12 +916,13 @@ pub fn ui_viewport_toolbar(
     mode: Res<State<EngineMode>>,
     user: Option<Res<UserSettings>>,
     monitors: Query<&Monitor, With<PrimaryMonitor>>,
-    (project, environment): (Option<Res<ProjectSettings>>, Option<Res<NosEnvironment>>),
+    (project, environment, detached): (Option<Res<ProjectSettings>>, Option<Res<NosEnvironment>>, Option<Res<ViewDetached>>),
     // `--viewport-menu`: a menu shown open until a click.
     mut forced: Local<Option<Option<String>>>,
 ) {
     let ctx = &ui.ctx().clone();
-    let playing = *mode.get() == EngineMode::Playing;
+    // Detached from the player, the view is the editor's, as while editing.
+    let playing = *mode.get() == EngineMode::Playing && !view_detached(detached);
     // Changed only when something is picked, so it's saved only then.
     let mut edited = settings.clone();
     let mut edited_gizmo = *gizmo;
@@ -1098,6 +1108,16 @@ mod tests {
         let target = app.world().resource::<NosRenderTarget>();
         assert_eq!((target.shown_at, target.scale), (UVec2::new(2400, 1300), 1.0), "sharp while editing");
         assert_eq!(app.world().resource::<EditorState>().picture_shape, None, "filling the viewport");
+        // Playing, the game's scale; sharp again while detached from the player.
+        app.add_plugins(nos_engine::detached_view::DetachedViewPlugin).insert_state(EngineMode::Playing);
+        app.world_mut().spawn((nos_engine::player::PlayerCamera, Camera::default(), GlobalTransform::default()));
+        app.update();
+        assert_eq!(app.world().resource::<NosRenderTarget>().scale, 0.5);
+        nos_engine::detached_view::detach_view(app.world_mut());
+        app.update();
+        assert_eq!(app.world().resource::<NosRenderTarget>().scale, 1.0);
+        nos_engine::detached_view::return_to_player(app.world_mut());
+        app.insert_state(EngineMode::Editing);
 
         // Preview Game Resolution: the game window's shape and render scale.
         app.world_mut().resource_mut::<ViewportSettings>().preview_game = true;
@@ -1290,7 +1310,7 @@ mod tests {
     #[test]
     fn views_and_lens_follow_the_settings() {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins).init_resource::<ViewportSettings>().add_systems(Update, apply_view);
+        app.add_plugins(MinimalPlugins).init_resource::<ViewportSettings>().init_resource::<ShownView>().add_systems(Update, apply_view);
         let start = Transform::from_xyz(0.0, 2.0, 10.0).looking_at(Vec3::new(0.0, 2.0, 0.0), Vec3::Y);
         let camera = app
             .world_mut()

@@ -4,11 +4,8 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{Attenuation, FalloffCurve, SoundShape};
-use crate::{
-    level::{LevelObject, ObjectKind},
-    player::PlayerCamera,
-};
+use super::{Attenuation, FalloffCurve, Listeners, SoundShape};
+use crate::level::{LevelObject, ObjectKind};
 
 /// Settings of a zone. Numbers go from 0 to 1 unless they say otherwise.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -114,10 +111,10 @@ impl Acoustics {
 
 pub(super) fn update_acoustics(
     zones: Query<(&LevelObject, &GlobalTransform)>,
-    listeners: Query<&GlobalTransform, With<PlayerCamera>>,
+    listeners: Listeners,
     mut acoustics: ResMut<Acoustics>,
 ) {
-    let ears = listeners.iter().next().copied().unwrap_or_default().translation();
+    let ears = listeners.ears().translation();
     let zones = zones.iter().filter_map(|(object, at)| match &object.0 {
         ObjectKind::SoundZone(zone) => Some((zone, at.to_isometry())),
         _ => None,

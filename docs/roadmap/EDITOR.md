@@ -1216,8 +1216,8 @@ What there is: Play and Stop; the level goes back as it was on Stop.
       also a button in the top bar's middle, beside Play (rule 15's layout; left
       out of item 21 part 3 until it exists)
 - [x] Pause and step one frame (item 34 part 2)
-- [ ] Eject (F8) to fly around freely while playing and
-      select things, F8 again to go back to the player
+- [x] Eject (F8) to fly around freely while playing and
+      select things, F8 again to go back to the player (item 34 part 3: Detach)
 - [ ] Play From Here (right-click in the viewport): the player starts where you clicked
 - [ ] Keep a change made while playing (Unreal's "Keep Simulation Changes", K)
 - [x] Esc stops, Alt+P plays, as Unreal's (item 17 part 4: the toolbar's Play and
@@ -1236,9 +1236,9 @@ What there is: Play and Stop; the level goes back as it was on Stop.
       Input, Default Viewport Mouse Capture Mode: "Capture Permanently
       Including Initial Mouse Down" passes it on, "Capture Permanently" doesn't;
       which one a new 5.8 project has wasn't checked)
-- [ ] A cursor game code hides (`input.set_mouse_cursor_visible(false)`, or
-      `InputMode::Game`) hides only over the viewport, as Unreal's PIE does; now it
-      hides over the whole editor window while playing
+- [x] A cursor game code hides (`input.set_mouse_cursor_visible(false)`) hides
+      only over the viewport, as Unreal's PIE does (item 34 part 3); in
+      `InputMode::Game` the taken mouse can't leave the viewport
 - [ ] Live changes: Details edits while playing show at once, and go on Stop
 
 ### Roadmap item 34 in parts (planned 2026-12-19)
@@ -1262,10 +1262,16 @@ Play / Simulate / Stop, with Pause, Step and Detach there only while playing.
       doesn't move in each. Also: the animations of widgets in the world stand
       still in the game's own pause; Tab while playing no longer gives the
       panels the keyboard
-- [ ] **Part 3: Detach (F8).** The editor's fly camera while the game goes on,
-      objects selected and looked at in Properties; F8 again back to the player.
-      With part 2's Pause (the camera must use real time then). The cursor the
-      game hides only over the viewport (the line above)
+- [x] **Part 3: Detach (F8)**, and Back to Player in its place. The editor's
+      fly camera while the game goes on (or is paused), with the editor's views,
+      shapes and picking; the player does nothing; F8 again gives them the view,
+      mouse and keys as the game last asked (`crates/editor/src/detach.rs`,
+      `nos_engine::detached_view`). Seen and heard from the editor's camera, so
+      without the game's own camera effects and its widgets on the screen; a text
+      box of the game loses the keyboard. Until part 5: Properties edits while
+      playing show at once and go on Stop (Level Settings' too), a model's file
+      can't change, and there's no gizmo, Delete, Duplicate or Undo. The cursor
+      the game hides hides only over the viewport (the line above)
 - [ ] **Part 4: Simulate (Alt+S).** Physics and classes run, no player is
       controlled, the editor's camera stays: Play, detached from the start.
       On the top bar beside Play
@@ -1504,6 +1510,11 @@ a game needs them:
 - [ ] Details' settings dropdown, its other entries: Show All Advanced, Show
       Hidden Properties while Playing, Collapse All Categories, Expand All
       Categories (left out of roadmap item 19 part 9a)
+- [ ] Detach: a warning in Preferences > Shortcuts where a Play key is also one
+      of the editor's that work while detached (left out of roadmap item 34 part 3)
+- [ ] Level Settings changed while playing after the game opened another level:
+      Stop puts them back only in the level Play started in. No game function
+      opens a level yet (left out of roadmap item 34 part 3)
 - [ ] Post Process Materials: Unreal's "Asset reference / Choose" dropdown in
       each element, and a material instance asset of its own to share settings
       between cameras (left out of roadmap item 20 part 2)

@@ -1083,6 +1083,10 @@ pub struct NosRenderTarget {
 #[derive(Component, Default, Clone, Copy, Debug)]
 pub struct NosScreenCamera;
 
+/// The 3D picture where the screen shows it, behind the game's widgets.
+#[derive(Component)]
+pub(crate) struct PictureOnScreen;
+
 /// Marker for cameras rendering the PS2 scene.
 #[derive(Component, Default, Clone, Copy)]
 pub struct NosCamera;
@@ -1181,6 +1185,7 @@ fn spawn_screen_camera(mut commands: Commands, target: Res<NosRenderTarget>) {
         .id();
     commands.spawn((
         Name::new("3D Picture"),
+        PictureOnScreen,
         ImageNode::new(target.image.clone()),
         Node {
             width: Val::Percent(100.0),

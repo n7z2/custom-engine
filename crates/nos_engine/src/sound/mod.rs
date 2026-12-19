@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::{
     asset::{io::Reader, AssetLoader, LoadContext},
+    ecs::system::SystemParam,
     prelude::*,
     transform::TransformSystem,
 };
@@ -30,6 +31,7 @@ use crate::{
     actor::{due_events, PlaySet, StopSet},
     asset_root,
     character::{Character, CharacterMotion},
+    detached_view::DetachedView,
     pause::not_paused,
     physics::ColliderOwner,
     player::PlayerCamera,
@@ -622,6 +624,20 @@ fn play_on_events(world: &mut World) {
     }
 }
 
+/// Where sounds are heard from: the view that's shown, the player's or the one a
+/// tool detached from them.
+#[derive(SystemParam)]
+struct Listeners<'w, 's> {
+    players: Query<'w, 's, &'static GlobalTransform, With<PlayerCamera>>,
+    detached: Query<'w, 's, &'static GlobalTransform, With<DetachedView>>,
+}
+
+impl Listeners<'_, '_> {
+    fn ears(&self) -> GlobalTransform {
+        self.detached.iter().next().or_else(|| self.players.iter().next()).copied().unwrap_or_default()
+    }
+}
+
 /// Moves towards a value, never past it.
 fn approach(value: f32, target: f32, step: f32) -> f32 {
     value + (target - value).clamp(-step, step)
@@ -637,14 +653,14 @@ fn update_voices(
     mut picker: ResMut<SoundPicker>,
     mut voices: Query<(Entity, &mut Voice)>,
     objects: Query<(&GlobalTransform, Option<&SoundSource>)>,
-    listeners: Query<&GlobalTransform, With<PlayerCamera>>,
+    listeners: Listeners,
     characters: Query<&CharacterMotion>,
     solid: SpatialQuery,
     acoustics: Res<Acoustics>,
     project: Option<Res<ProjectSettings>>,
 ) {
     let dt = time.delta_secs();
-    let ears = listeners.iter().next().copied().unwrap_or_default();
+    let ears = listeners.ears();
     let bodies = SpatialQueryFilter::from_excluded_entities(characters.iter().map(|c| c.body));
     for (entity, mut voice) in &mut voices {
         let voice = &mut *voice;

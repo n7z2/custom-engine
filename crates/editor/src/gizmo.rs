@@ -184,6 +184,7 @@ pub fn process_viewport_pick(
     names: Query<&Name>,
     keys: Res<ButtonInput<KeyCode>>,
     ignore: Query<(), Or<(With<Effect>, With<EditorHidden>)>>,
+    level: Query<(), With<LevelObject>>,
 ) {
     // Only while it waits for a click: a pick being handed over to Details
     // leaves clicks to select again.
@@ -220,11 +221,10 @@ pub fn process_viewport_pick(
             .with_visibility(RayCastVisibility::Visible);
         let mut entity = ray_cast.cast_ray(ray, &settings).first().map(|(e, _)| *e)?;
         if !exact {
-            while let Ok(parent) = parents.get(entity) {
-                entity = parent.parent();
-            }
+            entity = object_of(entity, &parents, &level);
         }
-        Some(entity)
+        // (While playing, something only the engine or the editor has.)
+        (!ignore.contains(entity)).then_some(entity)
     };
     if picking {
         let hovered = pointer.and_then(&mut object_at);
@@ -251,11 +251,19 @@ pub fn process_viewport_pick(
     };
     let hit = object_at(pixel);
     // A locked wall isn't selected, and neither is what's behind it.
-    let blocked = hit.map(|hit| parents.root_ancestor(hit)).and_then(|root| locked.get(root).ok());
+    let blocked = hit.map(|hit| object_of(hit, &parents, &level)).and_then(|root| locked.get(root).ok());
     if let Some(name) = blocked {
         state.toasts.fail(format!("{name} is locked"));
     }
     select(&mut state, hit.filter(|_| blocked.is_none()));
+}
+
+/// The level object `entity` is part of, a model's mesh say, or the topmost thing
+/// it's on if there's none. Not further up: while playing, an object can be
+/// attached to another, or to the player's view.
+fn object_of(entity: Entity, parents: &Query<&ChildOf>, level: &Query<(), With<LevelObject>>) -> Entity {
+    let mut up = std::iter::once(entity).chain(parents.iter_ancestors(entity));
+    up.find(|e| level.contains(*e)).unwrap_or_else(|| parents.root_ancestor(entity))
 }
 
 /// Selects what fits in the box that was dragged in the viewport and isn't
@@ -268,8 +276,9 @@ pub fn process_viewport_box(
     cameras: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
     objects: Query<
         (Entity, &GlobalTransform, Has<NosPointLight>, Has<SoundSource>),
-        (With<LevelObject>, Without<ChildOf>, Without<HiddenInEditor>, Without<Locked>),
+        (With<LevelObject>, Without<HiddenInEditor>, Without<Locked>),
     >,
+    level: Query<(), With<LevelObject>>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     bounds: Query<(&Aabb, &GlobalTransform, Option<&Sways>)>,
@@ -301,7 +310,7 @@ pub fn process_viewport_box(
         let hit = ray_cast.cast_ray(Ray3d::new(eye, direction), &settings).first();
         // A lamp is inside its shade, and a cup leans on the wall: allow a bit.
         let in_front = hit.is_some_and(|(mesh, hit)| {
-            hit.distance < distance - 0.3 && parents.root_ancestor(*mesh) != entity
+            hit.distance < distance - 0.3 && object_of(*mesh, &parents, &level) != entity
         });
         if !in_front {
             found.push(entity);
@@ -662,6 +671,26 @@ mod tests {
         let up = on_screen(view_projection, viewport, DVec3::new(0.0, 1.0, 0.0)).unwrap();
         assert!(up.y < middle.y, "up in the world is up on screen");
         assert_eq!(on_screen(view_projection, viewport, DVec3::new(0.0, 0.0, 10.0)), None, "behind the camera");
+    }
+
+    #[test]
+    fn what_an_object_is_attached_to_isnt_picked_for_it() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let level = |world: &mut World| world.spawn((LevelObject(ObjectKind::Empty), Transform::default())).id();
+        let (hand, torch) = (level(&mut world), level(&mut world));
+        let view = world.spawn((Transform::default(), EditorHidden)).id();
+        let mesh = world.spawn((Transform::default(), ChildOf(torch))).id();
+        let loose = world.spawn((Transform::default(), ChildOf(view))).id();
+        let picked = |world: &mut World, e: Entity| {
+            world.run_system_once(move |parents: Query<&ChildOf>, level: Query<(), With<LevelObject>>| object_of(e, &parents, &level)).unwrap()
+        };
+        assert_eq!(picked(&mut world, mesh), torch);
+        for on in [hand, view] {
+            world.entity_mut(torch).insert(ChildOf(on));
+            assert_eq!(picked(&mut world, mesh), torch);
+        }
+        assert_eq!(picked(&mut world, loose), view, "no object: the topmost, which is left out");
     }
 
     #[test]

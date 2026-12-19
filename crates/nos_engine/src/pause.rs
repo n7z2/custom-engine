@@ -56,6 +56,11 @@ impl GamePause {
         self.hold
     }
 
+    /// Whether this frame isn't held.
+    pub(crate) fn runs_this_frame(&self) -> bool {
+        !self.held_now
+    }
+
     /// Whether game code has paused the game, as [`set_paused`] last said.
     pub fn is_paused(&self) -> bool {
         self.asked

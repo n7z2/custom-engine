@@ -24,6 +24,7 @@ use bevy::{
 use crate::{
     actor::PlaySet,
     character::{Character, Pawn},
+    detached_view::{is_view_detached, view_detached, ViewDetached},
     shadows::Effect,
     widget::WidgetSet,
     EngineMode,
@@ -224,8 +225,17 @@ impl HeldKeys {
 /// Every key and mouse button held now counts as up until it's let go of and
 /// pressed again (not even the keyboard's repeat brings it back). Done when the
 /// input mode changes and when typing in a text box ends. Unreal:
-/// `APlayerController::FlushPressedKeys`.
+/// `APlayerController::FlushPressedKeys`. Nothing while the view is detached from
+/// the player ([`detach_view`](crate::detached_view::detach_view)): they're all up
+/// for the game then, and held for the tool that has the view.
 pub fn release_held_keys(world: &mut World) {
+    if !is_view_detached(world) {
+        release_every_key(world);
+    }
+}
+
+/// [`release_held_keys`], whoever the keys are for.
+pub(crate) fn release_every_key(world: &mut World) {
     release_keys(world, false);
 }
 
@@ -307,7 +317,7 @@ fn keep_released_keys_up(
 /// doesn't go on to the game (the W of a name doesn't walk).
 fn release_keys_when_typing_ends(world: &mut World, mut was: Local<bool>) {
     let typing = crate::widget::input::typing(world);
-    if *was && !typing {
+    if *was && !typing && !is_view_detached(world) {
         // What's pressed in this frame is already for the game.
         release_keys(world, true);
     }
@@ -321,10 +331,14 @@ fn use_input_mode(
     mut last: Local<Option<PlayerInput>>,
     mut captured: ResMut<MouseCaptured>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    detached: Option<Res<ViewDetached>>,
 ) {
     if *last == Some(*input) {
         return;
     }
+    // A tool has the mouse: what the game asks holds once it's given back
+    // (`use_games_mouse`).
+    let the_games = !view_detached(detached);
     let mode_changed = last.is_none_or(|l| l.mode != input.mode);
     *last = Some(*input);
     match input.mode {
@@ -332,12 +346,16 @@ fn use_input_mode(
         // alone leaves a mouse the game freed (`set_mouse_captured`) free.
         InputMode::Game if mode_changed => {
             captured.0 = true;
-            set_cursor(&mut windows, true, false);
+            if the_games {
+                set_cursor(&mut windows, true, false);
+            }
         }
         InputMode::Game => {}
         _ => {
             captured.0 = false;
-            set_cursor(&mut windows, false, input.show_mouse_cursor);
+            if the_games {
+                set_cursor(&mut windows, false, input.show_mouse_cursor);
+            }
         }
     }
 }
@@ -354,11 +372,12 @@ fn update_look_delta(
     mut look: ResMut<LookDelta>,
     captured: Res<MouseCaptured>,
     mode: Res<State<EngineMode>>,
+    detached: Option<Res<ViewDetached>>,
 ) {
     let from_cursor: Vec2 = cursor.read().filter_map(|e| e.delta).sum();
     let delta = if raw.delta != Vec2::ZERO { raw.delta } else { from_cursor };
     look.0 = sanitize_mouse_delta(delta);
-    if *mode.get() == EngineMode::Playing && !captured.0 {
+    if *mode.get() == EngineMode::Playing && !captured.0 && !view_detached(detached) {
         look.0 = Vec2::ZERO;
     }
 }
@@ -412,7 +431,8 @@ fn release_mouse(
 /// stay the game's), at once. Only while playing in [`InputMode::Game`]: the
 /// other modes always free it, and asking does nothing there. Taken again each
 /// time it's asked, also when it already is (the window may have lost it to
-/// another program). Unreal: `FViewport::CaptureMouse` (`UGameViewportClient`'s
+/// another program). While the view is detached from the player it's only kept, for
+/// when it returns. Unreal: `FViewport::CaptureMouse` (`UGameViewportClient`'s
 /// mouse capture mode); Unity: `Cursor.lockState`; Godot: `Input.mouse_mode`.
 pub fn set_mouse_captured(world: &mut World, captured: bool) {
     let playing = world.get_resource::<State<EngineMode>>().is_some_and(|s| *s.get() == EngineMode::Playing);
@@ -420,9 +440,31 @@ pub fn set_mouse_captured(world: &mut World, captured: bool) {
         return;
     }
     world.get_resource_or_init::<MouseCaptured>().0 = captured;
+    if is_view_detached(world) {
+        return;
+    }
     let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
     if let Ok(mut window) = windows.single_mut(world) {
         set_window_cursor(&mut window, captured, true);
+    }
+}
+
+/// The window's mouse as the game last asked for it, while playing; free and shown
+/// while a tool has the view.
+pub(crate) fn use_games_mouse(world: &mut World) {
+    let playing = world.get_resource::<State<EngineMode>>().is_some_and(|s| *s.get() == EngineMode::Playing);
+    if !playing {
+        return;
+    }
+    let input = world.get_resource::<PlayerInput>().copied().unwrap_or_default();
+    let (grab, visible) = match input.mode {
+        _ if is_view_detached(world) => (false, true),
+        InputMode::Game => (is_mouse_captured(world), true),
+        _ => (false, input.show_mouse_cursor),
+    };
+    let mut windows = world.query_filtered::<&mut Window, With<PrimaryWindow>>();
+    if let Ok(mut window) = windows.single_mut(world) {
+        set_window_cursor(&mut window, grab, visible);
     }
 }
 

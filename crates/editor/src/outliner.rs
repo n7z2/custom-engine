@@ -680,10 +680,11 @@ pub fn ui_outliner(
             Option<&ListOrder>,
             Has<ActorData>,
             Has<Children>,
-            (Has<HiddenInEditor>, Has<Locked>),
+            (Has<HiddenInEditor>, Has<Locked>, Option<&ChildOf>),
         ),
-        (Without<ChildOf>, Without<EditorHidden>, Without<Effect>),
+        (Without<EditorHidden>, Without<Effect>),
     >,
+    unlisted: Query<(), With<EditorHidden>>,
     names: Query<(Option<&Name>, Has<Children>)>,
     children: Query<&Children>,
     copies: Query<(), With<ModelCopy>>,
@@ -693,7 +694,10 @@ pub fn ui_outliner(
         .iter()
         // Helpers of the engine only get in the way while editing.
         .filter(|(_, _, object, ..)| object.is_some() || !editing)
-        .map(|(entity, name, object, folder, order, actor, has_parts, (hidden, locked))| {
+        // What's on something is listed as its part; not an object game code
+        // attached to the player's view, which isn't listed itself.
+        .filter(|(_, _, object, .., (_, _, on))| on.is_none_or(|on| object.is_some() && unlisted.contains(on.parent())))
+        .map(|(entity, name, object, folder, order, actor, has_parts, (hidden, locked, _))| {
             let (icon, color) = match object {
                 Some(object) => look_of(&object.0, actor),
                 None => (icons::CIRCLE_DASHED, theme::TEXT_DIM),
@@ -839,6 +843,11 @@ pub fn delete(world: &mut World, entities: &[Entity]) {
 }
 
 fn apply(world: &mut World, action: Action) {
+    // Asked in a menu or a name still open as Play started.
+    if crate::details::is_playing(world) {
+        world.resource_mut::<EditorState>().toasts.fail("Stop playing first");
+        return;
+    }
     match action {
         // What names it in the level follows (TV > Camera, class fields).
         Action::Rename(entity, name) => crate::references::rename_object(world, entity, &name),
@@ -944,6 +953,55 @@ mod tests {
 
     fn folder_of(world: &World, entity: Entity) -> &str {
         world.get::<Folder>(entity).map_or("", |f| &f.0)
+    }
+
+    /// While playing, an object game code attached to the player's view is listed,
+    /// though the view (the editor's camera) isn't; one on another object is its part.
+    #[test]
+    fn an_object_on_the_players_view_is_listed() {
+        let mut world = world();
+        let view = world.spawn((Name::new("Editor Camera"), EditorHidden, Transform::default())).id();
+        let (torch, box_, lid) = (add(&mut world, "Torch", ""), add(&mut world, "Crate", ""), add(&mut world, "Lid", ""));
+        world.entity_mut(torch).insert(ChildOf(view));
+        world.entity_mut(lid).insert(ChildOf(box_));
+        world.insert_resource(State::new(EngineMode::Playing));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(theme::fonts());
+        let mut shown = Vec::new();
+        for _ in 0..2 {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| world.run_system_cached_with(ui_outliner, ui).unwrap());
+            });
+            shown = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            }).collect();
+        }
+        let listed = |name: &str| shown.iter().any(|t| t == name);
+        assert!(listed("Torch") && listed("Crate"), "{shown:?}");
+        assert!(!listed("Editor Camera") && !listed("Lid"), "{shown:?}");
+    }
+
+    /// A menu or a name still open as Play started changes nothing in the level,
+    /// nor saves what's playing as an asset.
+    #[test]
+    fn nothing_is_done_while_playing() {
+        let mut world = world();
+        let lamp = add(&mut world, "Lamp", "");
+        world.insert_resource(State::new(EngineMode::Playing));
+        let actions = [
+            Action::Rename(lamp, "Torch".into()),
+            Action::NewFolder("Props".into()),
+            Action::MoveObjects(vec![lamp], "Props".into()),
+            Action::SaveAsset(vec![lamp], "nos_never_saved".into()),
+            Action::Delete(vec![lamp]),
+        ];
+        for action in actions {
+            apply(&mut world, action);
+            assert!(!std::mem::take(&mut world.resource_mut::<EditorState>().toasts).is_empty(), "said");
+        }
+        assert_eq!(world.get::<Name>(lamp).unwrap().as_str(), "Lamp");
+        assert!(folder_of(&world, lamp).is_empty() && world.resource::<LevelFolders>().0.is_empty());
     }
 
     #[test]

@@ -5,7 +5,13 @@ use std::path::PathBuf;
 
 use bevy::{ecs::system::InMut, prelude::*, window::WindowCloseRequested};
 use bevy_egui::{egui, EguiContexts};
-use nos_engine::{pause::GamePause, prelude::*, project::ProjectSettings, sound::SoundVolumes};
+use nos_engine::{
+    detached_view::{view_detached, ViewDetached},
+    pause::GamePause,
+    prelude::*,
+    project::ProjectSettings,
+    sound::SoundVolumes,
+};
 use transform_gizmo_egui::Gizmo;
 
 use crate::{
@@ -287,6 +293,11 @@ pub fn open_save_as(state: &mut EditorState, current: &CurrentLevel) {
     };
 }
 
+/// Save Level As closes as Play starts: it would save the level as it's playing.
+pub fn close_save_as(mut state: ResMut<EditorState>) {
+    state.show_save_as = false;
+}
+
 pub fn level_files() -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(assets_root().join("levels"))
         .map(|dir| {
@@ -328,12 +339,13 @@ pub fn ui_menu_bar(
     mut volumes: ResMut<SoundVolumes>,
     project: Option<Res<ProjectSettings>>,
     classes: Res<ActorRegistry>,
-    (mut layout, mut forced_menu, mut forced_tool, preferences, pause): (
+    (mut layout, mut forced_menu, mut forced_tool, preferences, pause, detached): (
         ResMut<EditorLayout>,
         Local<Option<Option<Menu>>>,
         Local<Option<Option<Tool>>>,
         Res<crate::preferences::Preferences>,
         Option<Res<GamePause>>,
+        Option<Res<ViewDetached>>,
     ),
 ) {
     let Some(ctx) = contexts.try_ctx_mut() else {
@@ -346,6 +358,7 @@ pub fn ui_menu_bar(
     // dropdowns, for screenshots.
     let mut now = MenuContext::new(playing, &state, &history, &preferences.shortcuts);
     now.held = pause.is_some_and(|p| p.is_held());
+    now.detached = view_detached(detached);
     let mut clicked = None;
     let mut buttons = Vec::new();
     let mut bar_id = None;
@@ -671,9 +684,10 @@ pub fn ui_viewport(
     // Where the mouse went down to drag a box.
     mut box_start: Local<Option<egui::Pos2>>,
     mut picture_cursor: ResMut<nos_engine::widget::PictureCursor>,
-    pause: Option<Res<GamePause>>,
+    (pause, detached, preferences): (Option<Res<GamePause>>, Option<Res<ViewDetached>>, Option<Res<crate::preferences::Preferences>>),
 ) {
     let editing = *mode.get() == EngineMode::Editing;
+    let detached = !editing && view_detached(detached);
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(theme::BG_DARKEST))
         .show_inside(ui, |ui| {
@@ -717,8 +731,14 @@ pub fn ui_viewport(
                     theme::GOOD,
                 )
             });
+            // Each below the one before, where it would cover it.
+            let mut signs: Vec<egui::Rect> = fps_at.into_iter().collect();
             if let Some(pause) = pause.as_deref().filter(|_| !editing) {
-                crate::play_pause::pause_sign(ui, image_rect, fps_at, pause);
+                signs.extend(crate::play_pause::pause_sign(ui, image_rect, &signs, pause));
+            }
+            if detached {
+                let keymap = preferences.map(|p| p.shortcuts.clone()).unwrap_or_default();
+                crate::detach::detached_sign(ui, image_rect, &signs, &keymap);
             }
             // Hover / click are read from raw pointer state rather than the
             // egui response: the gizmo places its own widget under the cursor,
@@ -743,14 +763,19 @@ pub fn ui_viewport(
                 Vec2::new(uv.x, uv.y) * screen
             };
             let on_picture = pointer.filter(|p| over_viewport && image_rect.contains(*p)).map(on_screen);
-            picture_cursor.set_if_neq(nos_engine::widget::PictureCursor::At(on_picture.filter(|_| !editing)));
+            picture_cursor.set_if_neq(nos_engine::widget::PictureCursor::At(on_picture.filter(|_| !editing && !detached)));
 
-            if !editing {
+            // Detached from the player, what's playing can be picked.
+            if !editing && !detached {
                 *box_start = None;
                 return;
             }
             // Something from the Content Browser.
             if egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(ui.ctx()) {
+                if detached {
+                    *box_start = None;
+                    return; // a playing level takes no new objects
+                }
                 if let Some(pos) = drop_point(ui, image_rect) {
                     theme::drop_mark(ui, image_rect);
                     if let Some(asset) = egui::DragAndDrop::payload::<DraggedAsset>(ui.ctx()) {
@@ -795,7 +820,7 @@ pub fn ui_viewport(
 
             // Transform gizmo for the selection.
             let mut over_gizmo = false;
-            if let Ok(camera) = cameras.single() {
+            if let Some(camera) = cameras.single().ok().filter(|_| editing) {
                 let objects = gizmo::movable(&state.selected, &locked, &parents);
                 let ui = ui.new_child(egui::UiBuilder::new().max_rect(image_rect));
                 over_gizmo = gizmo::viewport_gizmo(
@@ -842,6 +867,21 @@ pub fn ui_viewport(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_level_as_closes_as_play_starts() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(EngineMode::Editing)
+            .init_resource::<EditorState>()
+            .add_systems(OnEnter(EngineMode::Playing), close_save_as);
+        open_save_as(&mut app.world_mut().resource_mut::<EditorState>(), &CurrentLevel::default());
+        app.update();
+        assert!(app.world().resource::<EditorState>().show_save_as);
+        app.world_mut().resource_mut::<NextState<EngineMode>>().set(EngineMode::Playing);
+        app.update();
+        assert!(!app.world().resource::<EditorState>().show_save_as);
+    }
 
     /// A viewport filling the window, the Content Drawer over its bottom half
     /// with a folder tile that takes dropped assets; an asset dragged from it

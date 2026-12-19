@@ -25,6 +25,7 @@ mod colour_picker;
 mod content;
 mod cpp_classes;
 mod add;
+mod detach;
 mod details;
 mod details_view;
 mod gizmo;
@@ -120,6 +121,7 @@ pub fn run<M>(game: impl Plugins<M>) {
         .init_resource::<theme::ThemeReady>()
         .init_resource::<EditorCameraPose>()
         .init_resource::<SavedEditorCamera>()
+        .init_resource::<viewport::ShownView>()
         .init_resource::<gizmo::GizmoSettings>()
         .init_gizmo_group::<gizmo::LightShapes>()
         .init_gizmo_group::<viewport::GridLines>()
@@ -179,17 +181,17 @@ pub fn run<M>(game: impl Plugins<M>) {
                 viewport::draw_grid,
                 gizmo::process_viewport_pick,
                 gizmo::process_viewport_box,
-                gizmo::drop_to_floor,
-                content::place_assets,
                 gizmo::draw_selection_bounds,
                 (gizmo::draw_lights, gizmo::draw_markers, gizmo::draw_volumes),
                 sound_ui::draw_sounds,
                 menu::menu_shortcuts,
             )
-                .run_if(in_state(EngineMode::Editing)),
+                // While editing, and playing with the view detached from the player.
+                .run_if(detach::view_is_the_editors),
         )
-        .add_plugins((camera::play_in_editor_keys, play_pause::build))
-        .add_systems(OnEnter(EngineMode::Playing), (camera::save_editor_camera, viewport::game_projection))
+        .add_systems(Update, (gizmo::drop_to_floor, content::place_assets).run_if(in_state(EngineMode::Editing)))
+        .add_plugins((camera::play_in_editor_keys, play_pause::build, detach::build, details::build))
+        .add_systems(OnEnter(EngineMode::Playing), (camera::save_editor_camera, viewport::game_projection, ui::close_save_as))
         .add_systems(OnExit(EngineMode::Playing), (camera::restore_editor_camera, viewport::after_play))
         .run();
 }

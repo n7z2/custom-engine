@@ -1,7 +1,7 @@
 //! The editor's top bar, our own layout (rule 15): one bar where Unreal 5.8 has
 //! a menu row and a toolbar row. The menus on the left; in the middle the Play
-//! group (Play and its options while editing; Pause or Resume, Step, Stop and
-//! the options while playing); on the right Save, Build (the game's C++:
+//! group (Play and its options while editing; Pause or Resume, Step, Detach or
+//! Back to Player, Stop and the options while playing); on the right Save, Build (the game's C++:
 //! Unreal's Compile button), Create (Unreal's Quick Add) and Select (the mode
 //! selector). Only what this editor can do is on it: Simulate and Export come
 //! with their roadmap items (what Unreal has and we don't yet:
@@ -36,6 +36,8 @@ pub enum Tool {
     Pause,
     /// One frame of the held game.
     Step,
+    /// Detach, or Back to Player while detached.
+    Detach,
     /// Play's options: the play modes.
     PlayOptions,
 }
@@ -50,6 +52,7 @@ impl Tool {
             Self::Stop => Some(MenuCommand::Stop),
             Self::Pause => Some(MenuCommand::Pause),
             Self::Step => Some(MenuCommand::Step),
+            Self::Detach => Some(MenuCommand::Detach),
             Self::Mode | Self::Create | Self::PlayOptions => None,
         }
     }
@@ -65,11 +68,11 @@ impl Tool {
     }
 }
 
-/// The middle of the top bar: Play and its options; while playing Pause, Step
-/// and Stop in Play's place.
+/// The middle of the top bar: Play and its options; while playing Pause, Step,
+/// Detach and Stop in Play's place.
 pub fn play_group(playing: bool) -> &'static [Tool] {
     if playing {
-        &[Tool::Pause, Tool::Step, Tool::Stop, Tool::PlayOptions]
+        &[Tool::Pause, Tool::Step, Tool::Detach, Tool::Stop, Tool::PlayOptions]
     } else {
         &[Tool::Play, Tool::PlayOptions]
     }
@@ -155,7 +158,7 @@ pub fn dropdown(tool: Tool) -> Vec<Line> {
             lines
         }
         Tool::Create => vec![Line::CreateMenu],
-        Tool::Save | Tool::Build | Tool::Play | Tool::Stop | Tool::Pause | Tool::Step => Vec::new(),
+        Tool::Save | Tool::Build | Tool::Play | Tool::Stop | Tool::Pause | Tool::Step | Tool::Detach => Vec::new(),
     }
 }
 
@@ -303,7 +306,7 @@ fn draw_tool(
     if let Some(command) = tool.command() {
         let enabled = command.why_not(now).is_none();
         let painted = matches!(tool, Tool::Play | Tool::Stop | Tool::Pause | Tool::Step);
-        let icon = if painted { "" } else { command.icon() };
+        let icon = if painted { "" } else { command.shown(now).1 };
         let button = egui::Button::new(egui::RichText::new(icon).size(19.0).color(theme::TEXT)).min_size(BUTTON);
         let building = tool == Tool::Build && now.building;
         // While building: a spinner where the hammer was, greyed (a second
@@ -385,8 +388,8 @@ mod tests {
         assert_eq!(play_group(false), [Play, PlayOptions]);
         assert_eq!(RIGHT_GROUP, [Save, Build, Create, Mode]);
         assert_eq!(tools(false), [Play, PlayOptions, Save, Build, Create, Mode]);
-        // While playing, Pause, Step and Stop stand where Play was; Play isn't there.
-        assert_eq!(tools(true), [Pause, Step, Stop, PlayOptions, Save, Build, Create, Mode]);
+        // While playing, Pause, Step, Detach and Stop stand where Play was; Play isn't there.
+        assert_eq!(tools(true), [Pause, Step, Detach, Stop, PlayOptions, Save, Build, Create, Mode]);
         assert_eq!(Tool::named("create"), Some(Create));
         assert_eq!(Tool::named("play-options"), Some(PlayOptions));
         assert_eq!(Tool::named("select"), Some(Mode));
@@ -423,6 +426,8 @@ mod tests {
         assert_eq!(MenuCommand::Stop.tooltip(&playing), "Stop (Esc)");
         assert_eq!(MenuCommand::Pause.tooltip(&playing), "Pause (Pause)");
         assert_eq!(MenuCommand::Step.tooltip(&playing), "Step\nPause first: it then goes on a frame at a time");
+        assert_eq!(MenuCommand::Detach.tooltip(&playing), "Detach (F8)");
+        assert_eq!(MenuCommand::Detach.tooltip(&MenuContext { detached: true, ..playing.clone() }), "Back to Player (F8)");
         assert_eq!(MenuCommand::SaveLevel.tooltip(&playing), "Save Level (Ctrl+S)\nNot while playing");
         let building = MenuContext { building: true, can_build: true, ..default() };
         assert_eq!(MenuCommand::BuildCpp.tooltip(&building), "Build C++ (Ctrl+Alt+F11)\nAlready building: Build > Cancel Build stops it");

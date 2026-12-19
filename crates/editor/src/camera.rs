@@ -9,6 +9,7 @@ use bevy::{
 use bevy_egui::{egui, EguiContext, EguiContexts, EguiInput, EguiPreUpdateSet};
 use bevy::input::InputSystem;
 use nos_engine::{
+    detached_view::{is_view_detached, view_detached},
     pause::is_held,
     player::{is_mouse_captured, release_held_key, release_held_keys, set_mouse_captured, HeldKeys, LookDelta, PlayerKeysSet},
     prelude::*,
@@ -45,6 +46,9 @@ pub struct EditorCameraPose(pub Transform);
 #[derive(Resource, Default)]
 pub struct SavedEditorCamera(pub Option<Transform>);
 
+/// The camera flies on for no longer than this in one frame, however long it took.
+const LONGEST_FRAME: f32 = 0.25;
+
 #[allow(clippy::too_many_arguments)]
 pub fn editor_fly_camera(
     mut flying: Local<bool>,
@@ -54,7 +58,7 @@ pub fn editor_fly_camera(
     look: Res<LookDelta>,
     settings: Res<ViewportSettings>,
     preferences: Res<Preferences>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut cameras: Query<(&mut Transform, &mut EditorCamera)>,
     mut pose: ResMut<EditorCameraPose>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
@@ -62,7 +66,8 @@ pub fn editor_fly_camera(
     if mouse.just_pressed(MouseButton::Right) && state.viewport_hovered {
         *flying = true;
     }
-    if mouse.just_released(MouseButton::Right) {
+    // (Also let go of by code, as the view goes back to the player.)
+    if !mouse.pressed(MouseButton::Right) {
         *flying = false;
     }
     if let Ok(mut window) = windows.single_mut() {
@@ -97,8 +102,10 @@ pub fn editor_fly_camera(
         let (f, r) = (*transform.forward(), *transform.right());
         let ways = [(Fly::Forward, f), (Fly::Back, -f), (Fly::Right, r), (Fly::Left, -r), (Fly::Up, Vec3::Y), (Fly::Down, Vec3::NEG_Y)];
         let dir: Vec3 = ways.into_iter().filter(|(way, _)| preferences.shortcuts.held(Command::Fly(*way), &keys)).map(|(_, dir)| dir).sum();
+        // The person's own time: the game's stands still while it's paused.
+        let seconds = time.delta_secs().min(LONGEST_FRAME);
         let boost = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) { 3.0 } else { 1.0 };
-        transform.translation += dir.normalize_or_zero() * preferences.camera.fly_speed() * boost * time.delta_secs();
+        transform.translation += dir.normalize_or_zero() * preferences.camera.fly_speed() * boost * seconds;
     }
 
     // Seen from afar, things are put near what's looked at.
@@ -166,15 +173,19 @@ pub fn editor_shortcuts(
 ///   the person gives it one) lets a frame by ([`MenuCommand::Pause`],
 ///   [`MenuCommand::Step`]). As with Esc, a text box of the game that has the
 ///   keyboard keeps the key while the game runs; not while it's held.
+/// - F8 detaches the view from the player and gives it back
+///   ([`MenuCommand::Detach`]), by the same rules. While it's detached the other
+///   keys and the mouse are the editor's as when editing, and none the game's.
 /// - While the mouse is free, a click on the editor's panels is the editor's,
 ///   not the game's (Slate gives it to the panel, never to the game's viewport).
 /// - Tab is the game's, and doesn't move the focus into the editor's panels
 ///   ([`keep_tab_from_panels`]).
 pub fn play_in_editor_keys(app: &mut App) {
-    app.add_systems(OnEnter(EngineMode::Playing), leave_the_panels).add_systems(
+    app.init_resource::<FreedByEditor>().add_systems(OnEnter(EngineMode::Playing), leave_the_panels).add_systems(
         PreUpdate,
         keep_tab_from_panels
             .run_if(in_state(EngineMode::Playing))
+            .run_if(not(view_detached))
             .after(EguiPreUpdateSet::ProcessInput)
             .before(EguiPreUpdateSet::BeginPass),
     );
@@ -195,9 +206,10 @@ pub fn play_in_editor_keys(app: &mut App) {
 
 /// Play starts with the keyboard the game's, whatever field or button of the
 /// editor had it (Unreal's PIE gives its viewport the focus): Space would press
-/// that button.
-fn leave_the_panels(mut contexts: Query<&mut EguiContext>) {
-    for mut context in &mut contexts {
+/// that button. Also as the view goes back to the player.
+pub fn leave_the_panels(world: &mut World) {
+    let mut contexts = world.query::<&mut EguiContext>();
+    for mut context in contexts.iter_mut(world) {
         context.get_mut().memory_mut(|m| m.stop_text_input());
     }
 }
@@ -214,23 +226,32 @@ fn keep_tab_from_panels(mut contexts: Query<(&mut EguiContext, &mut EguiInput)>)
     }
 }
 
-fn editor_keys_in_play(world: &mut World, mut freed_by_editor: Local<bool>) {
+/// The mouse is free because the editor freed it (Shift+F1), not the game.
+#[derive(Resource, Default)]
+pub struct FreedByEditor(pub bool);
+
+fn editor_keys_in_play(world: &mut World) {
     let Some(state) = world.get_resource::<EditorState>() else { return };
     let (typing, menu_open, over_viewport) = (state.typing, state.menu_open, state.viewport_hovered);
     let keymap = world.get_resource::<Preferences>().map(|p| p.shortcuts.clone()).unwrap_or_default();
     let Some(keys) = world.get_resource::<ButtonInput<KeyCode>>() else { return };
     let free_mouse = keymap.chords(Command::FreeMouse).into_iter().find(|c| c.pressed(keys));
-    let now = MenuContext { playing: true, held: is_held(world), menu_open, keymap, ..default() };
-    match menu::shortcut_command(keys, &now).filter(|_| !typing) {
+    let detached = is_view_detached(world);
+    let now = MenuContext { playing: true, held: is_held(world), detached, menu_open, keymap, ..default() };
+    let command = menu::shortcut_command(keys, &now).filter(|_| !typing);
+    let chord = command.and_then(|command| now.keymap.chords(Command::Menu(command)).into_iter().find(|c| c.pressed(keys)));
+    match command {
         Some(MenuCommand::Stop) => {
             // Let go of for the game, so it's never seen; Play stops before the
             // game's next frame.
             release_held_keys(world);
+            if let Some(chord) = chord {
+                release_held_key(world, chord.key); // also while detached
+            }
             menu::run(world, MenuCommand::Stop);
             return;
         }
-        Some(command @ (MenuCommand::Pause | MenuCommand::Step)) => {
-            let chord = now.keymap.chords(Command::Menu(command)).into_iter().find(|c| c.pressed(keys));
+        Some(command @ (MenuCommand::Pause | MenuCommand::Step | MenuCommand::Detach)) => {
             let repeats = |key| world.get_resource::<HeldKeys>().is_some_and(|held| held.has(key));
             // Once a press, not at its repeat; the game never sees the key.
             if let Some(chord) = chord.filter(|c| !repeats(c.key)) {
@@ -240,26 +261,30 @@ fn editor_keys_in_play(world: &mut World, mut freed_by_editor: Local<bool>) {
         }
         _ => {}
     }
+    if is_view_detached(world) {
+        return; // the keys and the mouse are the editor's already
+    }
     if let Some(chord) = free_mouse.filter(|_| is_mouse_captured(world)) {
         if let Some(mut keys) = world.get_resource_mut::<ButtonInput<KeyCode>>() {
             keys.reset(chord.key);
         }
         set_mouse_captured(world, false);
-        *freed_by_editor = true;
+        world.resource_mut::<FreedByEditor>().0 = true;
     }
     if is_mouse_captured(world) {
-        *freed_by_editor = false;
+        world.resource_mut::<FreedByEditor>().0 = false;
         return;
     }
+    let freed_by_editor = world.resource::<FreedByEditor>().0;
     let Some(mut buttons) = world.get_resource_mut::<ButtonInput<MouseButton>>() else { return };
     if !over_viewport {
         let pressed: Vec<MouseButton> = buttons.get_just_pressed().copied().collect();
         for button in pressed {
             buttons.reset(button);
         }
-    } else if *freed_by_editor && !now.held && buttons.just_pressed(MouseButton::Left) {
+    } else if freed_by_editor && !now.held && buttons.just_pressed(MouseButton::Left) {
         set_mouse_captured(world, true);
-        *freed_by_editor = false;
+        world.resource_mut::<FreedByEditor>().0 = false;
     }
 }
 
@@ -617,7 +642,7 @@ mod tests {
         app.update();
         assert_eq!(app.world().get::<EguiInput>(panels).unwrap().events.len(), 1);
         // Play starting takes the keys from whatever had them.
-        app.world_mut().run_system_cached(leave_the_panels).unwrap();
+        leave_the_panels(app.world_mut());
         assert!(!ctx.wants_keyboard_input());
     }
 }

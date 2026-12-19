@@ -1003,6 +1003,7 @@ struct NextListOrder(u64);
 
 #[derive(Event, Clone, Debug)]
 pub enum LevelCommand {
+    /// Write the level to this file. Refused while playing, so a game never saves over its level.
     Save(PathBuf),
     Load(PathBuf),
     /// Replace the world with an in-memory level (e.g. `Level::empty`, the demo).
@@ -1585,8 +1586,14 @@ fn handle_level_commands(world: &mut World) {
         .drain()
         .collect();
 
+    let playing = world.get_resource::<State<EngineMode>>().is_some_and(|s| *s.get() == EngineMode::Playing);
     for command in commands {
         match command {
+            // It would save where things were pushed to, and what the game changed.
+            LevelCommand::Save(path) if playing => {
+                error!("Save failed: {} isn't saved while playing", path.display());
+                world.resource_mut::<CurrentLevel>().message = Some("Save failed: stop playing first".into());
+            }
             LevelCommand::Save(path) => {
                 let name = level_name_from_path(&path);
                 let level = collect_level(world, &name);
@@ -1648,6 +1655,26 @@ mod tests {
 
     use super::*;
     use crate::{demo::demo_level, render::screen_effect::ScreenEffect};
+
+    #[test]
+    fn a_playing_level_isnt_saved() {
+        let file = std::env::temp_dir().join(format!("nos_save_{}.level.ron", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let mut app = crate::testing::test_app_with(60.0, LevelPlugin);
+        spawn_object(app.world_mut(), &LevelObjectData::new("Lamp", Transform::IDENTITY, ObjectKind::Empty));
+        app.update();
+        app.world_mut().send_event(LevelCommand::Save(file.clone()));
+        app.update();
+        let current = app.world().resource::<CurrentLevel>();
+        assert!(!file.exists() && current.saves == 0 && current.path.is_none());
+        assert_eq!(current.message.as_deref(), Some("Save failed: stop playing first"));
+
+        crate::testing::stop(&mut app);
+        app.world_mut().send_event(LevelCommand::Save(file.clone()));
+        app.update();
+        assert!(file.exists() && app.world().resource::<CurrentLevel>().saves == 1);
+        let _ = std::fs::remove_file(&file);
+    }
 
     #[test]
     fn post_process_materials_shaders_are_asset_paths() {

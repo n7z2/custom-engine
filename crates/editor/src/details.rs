@@ -8,7 +8,7 @@
 use bevy::{ecs::world::CommandQueue, prelude::*};
 use bevy_egui::egui;
 use nos_engine::{
-    actor::{display_name, FieldKind},
+    actor::{display_name, set_part_transform, FieldKind, StopSet},
     anim::SkeletonBakeJob,
     level::{apply_object, clean_tag, object_data, BlobShadowData, EnvironmentData},
     look::{SwayProblem, TextureLayersProblem},
@@ -150,6 +150,33 @@ impl Files<'_> {
     }
 }
 
+pub fn build(app: &mut App) {
+    app.init_resource::<LevelSettingsBeforePlay>()
+        .add_systems(OnEnter(EngineMode::Playing), keep_level_settings)
+        .add_systems(OnExit(EngineMode::Playing), put_level_settings_back.after(StopSet::Restore));
+}
+
+/// The level's settings as Play started, and which level: what's changed in them
+/// while playing goes on Stop, as what's changed in objects does.
+#[derive(Resource, Default)]
+struct LevelSettingsBeforePlay(Option<(u32, NosEnvironment)>);
+
+fn keep_level_settings(mut before: ResMut<LevelSettingsBeforePlay>, level: Res<CurrentLevel>, now: Res<NosEnvironment>) {
+    before.0 = Some((level.generation, now.clone()));
+}
+
+fn put_level_settings_back(mut before: ResMut<LevelSettingsBeforePlay>, level: Res<CurrentLevel>, mut now: ResMut<NosEnvironment>) {
+    // Another level opened while playing keeps its own.
+    let Some((_, before)) = before.0.take().filter(|(of, _)| *of == level.generation) else { return };
+    if EnvironmentData::from(&*now) != EnvironmentData::from(&before) {
+        *now = before;
+    }
+}
+
+pub(crate) fn is_playing(world: &World) -> bool {
+    world.get_resource::<State<EngineMode>>().is_some_and(|mode| *mode.get() == EngineMode::Playing)
+}
+
 /// The World Settings tab: the level-wide settings, as Unreal's.
 pub fn world_settings_tab(ui: &mut egui::Ui, world: &mut World) {
     let environment = world.resource::<NosEnvironment>().clone();
@@ -226,6 +253,7 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
     let mut queue = CommandQueue::default();
     let mut commands = Commands::new(&mut queue, world);
     let mut in_proportion = false;
+    let playing = is_playing(world);
 
     // As one closure, so `return` leaves only the drawing.
     let mut draw = |ui: &mut egui::Ui| {
@@ -239,7 +267,10 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
             if theme::icon_button(ui, icons::X, "Deselect").clicked() {
                 commands.queue(|world: &mut World| world.resource_mut::<EditorState>().selected.clear());
             }
-            if theme::icon_button(ui, icons::TRASH, "Delete (Del)").clicked() {
+            // What's playing isn't deleted: it wouldn't come back on Stop.
+            let hint = if playing { "Delete (Del)\nNot while playing" } else { "Delete (Del)" };
+            let delete = ui.add_enabled_ui(!playing, |ui| theme::icon_button(ui, icons::TRASH, hint).on_disabled_hover_text(hint));
+            if delete.inner.clicked() {
                 let all = alive.clone();
                 commands.queue(move |world: &mut World| outliner::delete(world, &all));
             }
@@ -319,7 +350,8 @@ pub fn details_tab(ui: &mut egui::Ui, world: &mut World) {
 }
 
 /// Sets an object to `data`; a model given another file is built again (its
-/// undo steps and place in the Outliner kept) and stays selected.
+/// undo steps and place in the Outliner kept) and stays selected. Not while
+/// playing: Stop puts back the object that was there, not one made anew.
 pub(crate) fn set_object(world: &mut World, entity: Entity, data: &LevelObjectData) {
     if apply_object(world, entity, data) {
         return;
@@ -330,6 +362,10 @@ pub(crate) fn set_object(world: &mut World, entity: Entity, data: &LevelObjectDa
     );
     if !models {
         world.resource_mut::<EditorState>().toasts.fail(format!("{} can't change that way", data.name));
+        return;
+    }
+    if is_playing(world) {
+        world.resource_mut::<EditorState>().toasts.fail("A model's file can't change while playing");
         return;
     }
     let new = rebuild_object(world, entity, data);
@@ -382,7 +418,7 @@ fn part_of_model(ui: &mut egui::Ui, world: &World, entity: Entity, commands: &mu
         transform_rows(ui, &mut new, false, None);
     });
     if new != *old {
-        commands.entity(entity).insert(new);
+        commands.queue(move |world: &mut World| set_part_transform(world, entity, new));
     }
 }
 
@@ -4663,6 +4699,50 @@ mod tests {
         let (_, _, texts) = panel_frame_input(&ctx, "", input(), &files, sound);
         let name = texts.iter().find(|(t, _)| t.starts_with("a_long_recording")).unwrap_or_else(|| panic!("{texts:?}")).1;
         assert!(name.right() < 360.0 - 20.0, "{name:?}");
+    }
+
+    /// What Properties and Level Settings change while playing goes on Stop.
+    #[test]
+    fn whats_changed_while_playing_goes_on_stop() {
+        let mut app = nos_engine::testing::test_app_with(60.0, build);
+        app.init_resource::<EditorState>().init_resource::<CurrentLevel>();
+        let model = |path: &str| ObjectKind::Model { path: path.into(), animated: false, autoplay: None };
+        let world = app.world_mut();
+        let lamp = spawn_object(world, &LevelObjectData::new("Lamp", Transform::default(), ObjectKind::Empty));
+        let sofa = spawn_object(world, &LevelObjectData::new("Sofa", Transform::default(), model("Meshes/sofa.glb")));
+        app.update();
+        app.update();
+        // A part of the lamp, moved twice.
+        let shade = app.world_mut().spawn((Name::new("Shade"), Transform::from_xyz(0.0, 0.5, 0.0), ChildOf(lamp))).id();
+        for x in [1.0, 2.0] {
+            set_part_transform(app.world_mut(), shade, Transform::from_xyz(x, 0.0, 0.0));
+            assert_eq!(app.world().get::<Transform>(shade).unwrap().translation.x, x);
+        }
+        let data = |app: &App, e| object_data(app.world().entity(e)).unwrap();
+        let (lamp_before, sofa_before) = (data(&app, lamp), data(&app, sofa));
+        let fog = app.world().resource::<NosEnvironment>().fog_color;
+
+        let mut changed = lamp_before.clone();
+        changed.transform = (&Transform::from_xyz(1.0, 2.0, 3.0)).into();
+        changed.name = "Torch".into();
+        set_object(app.world_mut(), lamp, &changed);
+        assert_eq!(data(&app, lamp), changed, "shows at once");
+        // A model's file: refused, as the object would be made anew.
+        set_object(app.world_mut(), sofa, &LevelObjectData { kind: model("Meshes/chair.glb"), ..sofa_before.clone() });
+        assert!(app.world().get_entity(sofa).is_ok() && !app.world().resource::<EditorState>().toasts.is_empty());
+        app.world_mut().resource_mut::<NosEnvironment>().fog_color = Color::srgb(1.0, 0.0, 1.0);
+        app.update();
+
+        nos_engine::testing::stop(&mut app);
+        assert_eq!((data(&app, lamp), data(&app, sofa)), (lamp_before, sofa_before));
+        assert_eq!(app.world().resource::<NosEnvironment>().fog_color, fog);
+        assert_eq!(*app.world().get::<Transform>(shade).unwrap(), Transform::from_xyz(0.0, 0.5, 0.0));
+        // Changed while editing, they stay.
+        set_part_transform(app.world_mut(), shade, Transform::from_xyz(3.0, 0.0, 0.0));
+        app.world_mut().resource_mut::<NosEnvironment>().fog_color = Color::WHITE;
+        app.update();
+        assert_eq!(app.world().resource::<NosEnvironment>().fog_color, Color::WHITE);
+        assert_eq!(app.world().get::<Transform>(shade).unwrap().translation.x, 3.0);
     }
 
     #[test]

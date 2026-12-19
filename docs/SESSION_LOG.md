@@ -5,6 +5,55 @@ lines: what was done, what's broken or unverified, and the next step.
 
 ---
 
+## 2026-12-19: Session 138, Detach in the editor (item 34 part 3)
+
+**Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts")
+- Detach (F8) while playing, Back to Player in its place: top bar, Edit > Play, Preferences >
+  Shortcuts, a sign in the viewport (`crates/editor/src/detach.rs`)
+- The editor's camera flies from the player's eyes while the game goes on or is paused (in
+  real time), with its views, shapes, focus and picking; the player gets no keys or mouse
+- By `nos_engine::detached_view`: a camera of its own, the game's goes on moving but draws
+  nothing. The game's camera effects and screen widgets aren't shown; sounds are heard and
+  particles face from the detached camera; a text box of the game loses the keyboard (not
+  while the editor holds the game). For tools only, so no new C function (49)
+- The mouse and cursor go back as the game last asked, also when it asked while detached
+- What's playing is selected in the viewport, the Scene list (also what's attached to the
+  player's view) and by Select All; what the game destroys leaves the selection
+- Properties edits while playing still show at once and go on Stop. Three that didn't go:
+  Level Settings now go back, a model's file is refused, Delete's button is off
+- A cursor the game hides shows over the editor's panels
+- For hidden runs, `--pick` and `--hover` take a frame (`X,Y@260`)
+- From the review: the editor keeps its picture after Stop when the game destroyed the
+  player's camera; a playing level is never saved (Save Level As, open as Play started, wrote
+  it: it now closes, and the engine refuses), nor a menu's change to it done; a model part
+  moved in Properties while playing goes back on Stop
+
+**Tests**: 932 pass, 1 fails in the full run: `editor_speed.rs`'s static shape, on one frame of
+372 ms (number 98, before its drag). Run alone right after, both of its tests pass, 3 times of 3,
+the first time since the stalls of 400 to 490 ms while the computer was in standby. Windows' log
+has it awake from 05:49; run alone 4 more times after that, both pass every time
+
+**Checked by eye** (`target/s128/i34p3`)
+- The Apartment playing, detached (the same view, the sign, the editor's shapes and grid, no
+  game widgets), back, and stopped while detached (editing as before)
+- Detached with the options menu open and paused: the menu hidden, both signs; back again
+- The sofa picked from the Scene list and flown to with F, the Top view; Edit > Play;
+  Preferences > Shortcuts; the button's tooltip
+- A click in the viewport, simulated through the window's own mouse (`--drag` by 0,0), selects:
+  the sofa while editing, the coffee table while detached (first tried with `--pick`, which
+  skips the mouse code). The first simulated clicks selected nothing as they were in the wrong
+  place: `--drag` and `--hover` take Windows' logical pixels, the saved picture's divided by
+  the display scale (1.25 here), now said at the flags
+
+**Unverified**
+- By hand: a real click, flying with the real mouse, its going back and forth, the cursor
+  over the panels, how it sounds
+- What Unreal hides and where it listens from while ejected: from memory
+
+**Next**: item 34 part 4, Simulate
+
+---
+
 ## 2026-12-19: Session 137, Pause and Step in the editor (item 34 part 2)
 
 **Done** ([Editor](roadmap/EDITOR.md), "Roadmap item 34 in parts", now 8)

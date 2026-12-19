@@ -24,6 +24,7 @@ use super::{
     colour, ButtonLook, Rgba, SliderLook, TextBoxLook,
 };
 use crate::{
+    detached_view::{is_view_detached, view_detached, ViewDetached},
     pause::{not_held, GamePause},
     render::{NosRenderTarget, NosScreenCamera},
 };
@@ -143,7 +144,8 @@ struct FocusedElement(Option<Entity>);
 ///   an element goes when its node does);
 /// - hidden (the box, its widget, or the panel object it's on), it goes and the
 ///   box says `Committed(text, FocusLost)`, as Slate drops the focus of a
-///   collapsed widget.
+///   collapsed widget. So too when a tool takes the view from the player, unless
+///   the game is held: then nothing of it changes until it goes on.
 fn forget_lost_focus(world: &mut World) {
     world.resource_mut::<KeysTaken>().0 = false;
     let Some(mut node) = world.resource::<WidgetFocus>().0 else { return };
@@ -167,7 +169,9 @@ fn forget_lost_focus(world: &mut World) {
     world.resource_mut::<FocusedElement>().0 = part.element;
     let widget = world.get::<WidgetControl>(node).map(|c| c.widget).unwrap_or(node);
     let on = world.get::<super::element::PanelRoot>(widget).map(|p| p.0);
-    let hidden = super::world::is_hidden(world, node)
+    let held = world.get_resource::<GamePause>().is_some_and(|p| !p.runs_this_frame());
+    let hidden = (is_view_detached(world) && !held)
+        || super::world::is_hidden(world, node)
         || super::world::is_hidden(world, widget)
         || on.is_some_and(|object| super::world::is_hidden(world, object));
     if hidden {
@@ -270,9 +274,16 @@ fn read_mouse(
     windows: Query<&Window, With<PrimaryWindow>>,
     buttons: Option<Res<ButtonInput<MouseButton>>>,
     mut wheel: EventReader<MouseWheel>,
+    detached: Option<Res<ViewDetached>>,
 ) {
     // Nothing shows the screen: leave the pointer to whoever sets it.
     let Some(target) = target else { return };
+    if view_detached(detached) {
+        // The mouse is the tool's that has the view.
+        wheel.clear();
+        *pointer = WidgetPointer::default();
+        return;
+    }
     let screen = target.screen_size();
     let camera = cameras.iter().filter(|(_, c)| c.is_active).max_by_key(|(_, c)| c.order).map(|(e, _)| e);
     let window = windows.single().ok();

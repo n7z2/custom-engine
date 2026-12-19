@@ -310,6 +310,7 @@ impl Command {
             M::Play,
             M::Pause,
             M::Step,
+            M::Detach,
             M::Stop,
         ]));
         all.push(Self::FreeMouse);
@@ -326,6 +327,7 @@ impl Command {
             Self::Menu(M::ProjectSettings) => "Project Settings",
             Self::Menu(M::Preferences) => "Preferences",
             Self::Menu(M::Pause) => "Pause or Resume",
+            Self::Menu(M::Detach) => "Detach or Back to Player",
             Self::Menu(M::NewCppClass) => "New C++ Class",
             Self::Menu(command) => command.label(),
             Self::View(view) => match view {
@@ -362,7 +364,7 @@ impl Command {
             Self::Menu(M::NewLevel(_) | M::SaveLevel | M::SaveLevelAs | M::Exit) => Group::Level,
             Self::Menu(M::ProjectSettings | M::Preferences) | Self::AssetTray => Group::Windows,
             Self::Menu(M::BakeLighting | M::BuildCpp | M::CancelBuild | M::HotReload | M::NewCppClass | M::OpenCppProject) => Group::Build,
-            Self::Menu(M::Play | M::Pause | M::Step | M::Stop) | Self::FreeMouse => Group::Play,
+            Self::Menu(M::Play | M::Pause | M::Step | M::Detach | M::Stop) | Self::FreeMouse => Group::Play,
             Self::Menu(_) => Group::Edit,
             Self::View(_) => Group::Views,
             Self::DrawMode(_) => Group::DrawModes,
@@ -375,7 +377,9 @@ impl Command {
 
     pub fn when(self) -> When {
         match self {
-            Self::Menu(MenuCommand::Stop | MenuCommand::Pause | MenuCommand::Step) | Self::FreeMouse => When::Playing,
+            Self::Menu(MenuCommand::Stop | MenuCommand::Pause | MenuCommand::Step | MenuCommand::Detach) | Self::FreeMouse => {
+                When::Playing
+            }
             Self::Fly(_) => When::Flying,
             // While playing too: it waits for play to stop (a build runs at once).
             Self::Screenshot
@@ -425,6 +429,8 @@ impl Command {
             // Unreal's; it has none for its frame step either.
             Self::Menu(M::Pause) => vec![Chord::key(Pause)],
             Self::Menu(M::Step) => vec![],
+            // Unreal's, for Eject and Possess.
+            Self::Menu(M::Detach) => vec![Chord::key(F8)],
             Self::Menu(M::NewLevel(Template::Demo) | M::Exit | M::ProjectSettings | M::Preferences) => vec![],
             Self::View(ViewType::Perspective) => vec![alt(KeyG)],
             Self::View(ViewType::Top) => vec![alt(KeyJ)],
@@ -488,6 +494,7 @@ impl Command {
             Self::Menu(M::Stop) => "Stop",
             Self::Menu(M::Pause) => "Pause",
             Self::Menu(M::Step) => "Step",
+            Self::Menu(M::Detach) => "Detach",
             Self::Menu(M::ProjectSettings) => "ProjectSettings",
             Self::Menu(M::Preferences) => "Preferences",
             Self::View(ViewType::Perspective) => "View(Perspective)",

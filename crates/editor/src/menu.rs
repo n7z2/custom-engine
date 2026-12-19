@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
-use nos_engine::{actor::cpp::CppHotReload, prelude::*, sound::SoundVolumes};
+use nos_engine::{actor::cpp::CppHotReload, detached_view::{view_detached, ViewDetached}, prelude::*, sound::SoundVolumes};
 
 use crate::{
     history::{EditorHistory, HistoryRequest},
@@ -99,6 +99,10 @@ pub enum MenuCommand {
     Pause,
     /// Lets one frame of the held game go by.
     Step,
+    /// The view off the player while playing, the editor's own camera flying
+    /// through the game (Unreal: Eject), and Back to Player in its place while it
+    /// is (Unreal: Possess); F8.
+    Detach,
     /// Edit > Project Settings: opens its window.
     ProjectSettings,
     /// Edit > Preferences: opens the person's own settings for the editor.
@@ -122,7 +126,7 @@ pub enum MenuCommand {
 
 impl MenuCommand {
     /// Every command, for the shortcuts.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::NewLevel(Template::Empty),
         Self::NewLevel(Template::Demo),
         Self::SaveLevel,
@@ -144,6 +148,7 @@ impl MenuCommand {
         Self::Stop,
         Self::Pause,
         Self::Step,
+        Self::Detach,
         Self::ProjectSettings,
         Self::Preferences,
         Self::HotReload,
@@ -177,6 +182,7 @@ impl MenuCommand {
             Self::Stop => "Stop",
             Self::Pause => "Pause",
             Self::Step => "Step",
+            Self::Detach => "Detach",
             Self::ProjectSettings => "Project Settings...",
             Self::Preferences => "Preferences...",
             Self::HotReload => "Hot Reload",
@@ -209,6 +215,7 @@ impl MenuCommand {
             Self::Stop => icons::STOP,
             Self::Pause => icons::PAUSE,
             Self::Step => icons::SKIP_FORWARD,
+            Self::Detach => icons::DRONE,
             Self::ProjectSettings => icons::GEAR_SIX,
             Self::Preferences => icons::USER_GEAR,
             Self::HotReload => icons::ARROWS_CLOCKWISE,
@@ -220,10 +227,11 @@ impl MenuCommand {
     }
 
     /// Its words and icon as things are now: Pause is Resume while the game is
-    /// held, the others are as ever.
+    /// held, and Detach is Back to Player while detached; the others are as ever.
     pub fn shown(self, now: &MenuContext) -> (&'static str, &'static str) {
         match self {
             Self::Pause if now.held => ("Resume", icons::PLAY),
+            Self::Detach if now.detached => ("Back to Player", icons::PERSON_SIMPLE_WALK),
             _ => (self.label(), self.icon()),
         }
     }
@@ -261,7 +269,7 @@ impl MenuCommand {
         let editing = "Not while playing";
         match self {
             Play if now.playing => Some("Already playing"),
-            Stop | Pause | Step if !now.playing => Some("Not playing"),
+            Stop | Pause | Step | Detach if !now.playing => Some("Not playing"),
             Step if !now.held => Some("Pause first: it then goes on a frame at a time"),
             BuildCpp if now.building => Some("Already building: Build > Cancel Build stops it"),
             BuildCpp if !now.can_build => Some("The project has no C++ to build (no CMakeLists.txt in its folder)"),
@@ -271,8 +279,11 @@ impl MenuCommand {
             // Unreal; Hot Reload is asked then, and done when play stops; a
             // build runs while playing, as Unreal's, and reloads at Stop; so
             // a new class can be made then too.
-            NewLevel(_) | Exit | Play | Stop | Pause | Step | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild | NewCppClass
+            NewLevel(_) | Exit | Play | Stop | Pause | Step | Detach | ProjectSettings | Preferences | HotReload | BuildCpp | CancelBuild | NewCppClass
             | OpenCppProject => None,
+            // Looking at the game from outside it, what's playing can be selected.
+            SelectAll | InvertSelection if now.detached => None,
+            DeselectAll if now.detached && now.selected > 0 => None,
             _ if now.playing => Some(editing),
             Undo if now.undo.is_none() && !now.picking_colour => Some("Nothing to undo"),
             Redo if now.redo.is_none() => Some("Nothing to redo"),
@@ -291,6 +302,8 @@ pub struct MenuContext {
     pub playing: bool,
     /// While playing: the editor holds the game still (Pause).
     pub held: bool,
+    /// While playing: the view is detached from the player.
+    pub detached: bool,
     /// How many objects are selected.
     pub selected: usize,
     /// What Undo and Redo would do, e.g. "Move TV".
@@ -326,6 +339,7 @@ impl MenuContext {
             keymap: keymap.clone(),
             playing,
             held: false,
+            detached: false,
             selected: state.selected.all().len(),
             undo: history.next_label(HistoryRequest::Undo).map(str::to_owned),
             redo: history.next_label(HistoryRequest::Redo).map(str::to_owned),
@@ -391,6 +405,7 @@ pub fn entries(menu: Menu) -> Vec<Entry> {
             Command(C::Play),
             Command(C::Pause),
             Command(C::Step),
+            Command(C::Detach),
             Command(C::Stop),
             Separator,
             Heading("SETTINGS"),
@@ -466,6 +481,8 @@ pub fn shortcut_command(keys: &ButtonInput<KeyCode>, now: &MenuContext) -> Optio
     MenuCommand::ALL
         .into_iter()
         .filter(|c| c.why_not(now).is_none())
+        // Esc is Stop's while playing, also where Deselect All can run (detached).
+        .filter(|c| !(now.playing && *c == MenuCommand::DeselectAll))
         .filter(|c| !(now.content_keys && c.acts_on_selection()))
         .find(|c| now.keymap.pressed(Command::Menu(*c), keys))
 }
@@ -660,6 +677,7 @@ pub fn run(world: &mut World, command: MenuCommand) {
         }
         Pause => crate::play_pause::pause_or_resume(world),
         Step => nos_engine::pause::step_frame(world),
+        Detach => crate::detach::detach_or_return(world),
         ProjectSettings => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::ProjectSettings),
         Preferences => world.resource_mut::<EditorState>().open_tab = Some(EditorTab::Preferences),
         HotReload => match world.get_resource_mut::<CppHotReload>() {
@@ -691,7 +709,9 @@ pub fn note_open_menus(mut contexts: EguiContexts, mut state: ResMut<EditorState
     }
 }
 
-/// Runs the command whose shortcut was pressed, as the menu would.
+/// Runs the command whose shortcut was pressed, as the menu would: while editing,
+/// and while playing with the view detached from the player (the rest of the time
+/// the keys are the game's, but for `camera::play_in_editor_keys`).
 pub fn menu_shortcuts(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
@@ -700,6 +720,7 @@ pub fn menu_shortcuts(
     mode: Res<State<EngineMode>>,
     preferences: Res<Preferences>,
     mouse: Res<ButtonInput<MouseButton>>,
+    detached: Option<Res<ViewDetached>>,
     mut commands: Commands,
 ) {
     if contexts.try_ctx_mut().is_none_or(|c| c.wants_keyboard_input()) {
@@ -710,6 +731,7 @@ pub fn menu_shortcuts(
     }
     let mut now = MenuContext::new(*mode.get() == EngineMode::Playing, &state, &history, &preferences.shortcuts);
     now.flying = mouse.pressed(MouseButton::Right);
+    now.detached = view_detached(detached);
     let Some(command) = shortcut_command(&keys, &now) else { return };
     // Undo waits while something is being dragged, so a whole drag is one step.
     // (With the colour picker open, it ends the pick first: `run`.)
@@ -770,7 +792,7 @@ mod tests {
         use MenuCommand as C;
         let lines = |menu| commands_in(&entries(menu));
         assert_eq!(lines(Menu::File), [C::NewLevel(Template::Empty), C::NewLevel(Template::Demo), C::SaveLevel, C::SaveLevelAs, C::Exit]);
-        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::Pause, C::Step, C::Stop, C::Preferences, C::ProjectSettings]);
+        assert_eq!(lines(Menu::Edit), [C::Undo, C::Redo, C::Duplicate, C::Delete, C::Play, C::Pause, C::Step, C::Detach, C::Stop, C::Preferences, C::ProjectSettings]);
         assert_eq!(lines(Menu::Build), [C::BakeLighting, C::BuildCpp, C::CancelBuild, C::HotReload]);
         assert_eq!(lines(Menu::Select), [C::SelectAll, C::DeselectAll, C::InvertSelection]);
         assert_eq!(lines(Menu::Object), [C::Duplicate, C::Delete, C::Rename, C::HideSelected, C::ShowAll, C::DropToFloor]);
@@ -816,6 +838,7 @@ mod tests {
         assert_eq!(text(C::Play), "Alt+P");
         assert_eq!(text(C::Stop), "Esc");
         assert_eq!((text(C::Pause), text(C::Step)), ("Pause".into(), String::new()), "Step has none there either");
+        assert_eq!(text(C::Detach), "F8");
         assert_eq!(text(C::Exit), "");
         // No two commands that can run at the same time share a key (Esc is Unselect
         // All while editing, Stop while playing).
@@ -838,7 +861,7 @@ mod tests {
         let now = MenuContext { selected: 1, undo: Some("Move".into()), redo: Some("Move".into()), can_build: true, ..default() };
         let playing = MenuContext { playing: true, ..now.clone() };
         for command in MenuCommand::ALL {
-            let now = if matches!(command, MenuCommand::Stop | MenuCommand::Pause) { &playing } else { &now };
+            let now = if matches!(command, MenuCommand::Stop | MenuCommand::Pause | MenuCommand::Detach) { &playing } else { &now };
             for shortcut in Keymap::default().chords(Command::Menu(command)) {
                 let mut held = Vec::new();
                 for (on, key) in [(shortcut.ctrl, KeyCode::ControlLeft), (shortcut.shift, KeyCode::ShiftLeft), (shortcut.alt, KeyCode::AltLeft)] {
@@ -862,6 +885,16 @@ mod tests {
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &now), Some(MenuCommand::DeselectAll));
         assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &playing), Some(MenuCommand::Stop));
         assert_eq!(shortcut_command(&keys(&[KeyCode::AltLeft], KeyCode::KeyP), &playing), None);
+        // Detached from the player, what's playing can be selected but not
+        // deleted; Esc is still Stop.
+        let detached = MenuContext { detached: true, ..playing };
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::F8), &detached), Some(MenuCommand::Detach), "back");
+        assert_eq!(MenuCommand::Detach.shown(&detached).0, "Back to Player");
+        assert_eq!(shortcut_command(&keys(&[KeyCode::ControlLeft], KeyCode::KeyA), &detached), Some(MenuCommand::SelectAll));
+        assert_eq!(MenuCommand::DeselectAll.why_not(&detached), None);
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Escape), &detached), Some(MenuCommand::Stop));
+        assert_eq!(shortcut_command(&keys(&[], KeyCode::Delete), &detached), None);
+        assert_eq!(shortcut_command(&keys(&[KeyCode::ControlLeft], KeyCode::KeyZ), &detached), None);
     }
 
     #[test]

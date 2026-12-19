@@ -12,18 +12,19 @@
 //! * `--save-level FILE` saves the current level at frame 60 (testing; at
 //!   another with `FILE@frame`).
 //! * `--pick X,Y` simulates a viewport click at render-target pixel X,Y
-//!   (at frame 60), to test selection without a mouse.
+//!   (at frame 60; at another with `X,Y@frame`), to test selection without a mouse.
 //! * `--light-shapes` keeps the shapes of lights in the picture.
 //! * `--press "G@150,Ctrl+Z@200"` presses those keys at those frames (60
 //!   without an `@`), and `--drag "x,y,dx,dy@frame"` drags with the left
-//!   button from x,y by dx,dy (logical pixels) over a second, as a hand would
+//!   button from x,y by dx,dy (logical pixels: the saved picture's divided by
+//!   Windows' display scale, 1.25 at 125%) over a second, as a hand would
 //!   (`--drag "Tube length,200,0@250"`: from that Properties row's name, which
 //!   drags its number; `"Size/X,60,0@250"`: that row's X number):
 //!   through the window's own input. With the engine's `--frame-times FILE`,
 //!   a hidden run that times what they do (`frame_timing`).
-//! * `--hover X,Y` puts the mouse there in the window (logical pixels, from
-//!   frame 60), to see what hovering shows (a tooltip: take the picture at
-//!   `--frames 150`).
+//! * `--hover X,Y` puts the mouse there in the window (logical pixels as
+//!   `--drag`'s, from frame 60, or another with `X,Y@frame`), to see what
+//!   hovering shows (a tooltip: take the picture 90 frames later).
 //!
 //! The flags below act at frame 60 and are named after the editor's own names
 //! (rule 15). Menus and dropdowns they open stay open until a click.
@@ -258,7 +259,7 @@ struct AutoScreenshot {
     due: Option<std::time::Instant>,
     /// `--no-light-wait`: taken at its frame, baked or not.
     no_light_wait: bool,
-    pick: Option<Vec2>,
+    pick: Option<(Vec2, u32)>,
     /// `--save-level`: the file, and the frame.
     save_level: Option<(PathBuf, u32)>,
     folder: Option<String>,
@@ -301,7 +302,7 @@ struct AutoScreenshot {
     preferences_search: Option<String>,
     preferences_listen: Option<String>,
     preferences_press: Option<String>,
-    hover: Option<Vec2>,
+    hover: Option<(Vec2, u32)>,
     /// `--press`: keys, and the frame they're pressed at.
     presses: Vec<(crate::shortcuts::Chord, u32)>,
     /// `--drag`: from, by, and the frame it starts at.
@@ -356,20 +357,14 @@ impl AutoScreenshot {
             preferences_search: value_after("--preferences-search"),
             preferences_listen: value_after("--preferences-listen"),
             preferences_press: value_after("--preferences-press"),
-            hover: value_after("--hover").and_then(|v| {
-                let (x, y) = v.split_once(',')?;
-                Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
-            }),
+            hover: value_after("--hover").and_then(|v| point_at_frame(&v)),
             presses: value_after("--press").map_or_else(Vec::new, |v| presses(&v)),
             drag: value_after("--drag").and_then(|v| drag(&v)),
             asset_tray: args.iter().any(|a| a == "--asset-tray"),
             tray_size: value_after("--tray-size"),
             tray_auto_hide: args.iter().any(|a| a == "--tray-auto-hide"),
             save_level: value_after("--save-level").map(|v| file_at_frame(&v)),
-            pick: value_after("--pick").and_then(|v| {
-                let (x, y) = v.split_once(',')?;
-                Some(Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?))
-            }),
+            pick: value_after("--pick").and_then(|v| point_at_frame(&v)),
             frames: value_after("--frames")
                 .and_then(|f| f.parse().ok())
                 .unwrap_or(90),
@@ -384,6 +379,13 @@ fn at_frame(text: &str) -> (&str, Option<u32>) {
         Some((what, frame)) => (what.trim(), frame.trim().parse().ok()),
         None => (text.trim(), Some(60)),
     }
+}
+
+/// `--pick "300,200@260"`: a point, and its frame.
+fn point_at_frame(text: &str) -> Option<(Vec2, u32)> {
+    let (point, frame) = at_frame(text);
+    let (x, y) = point.split_once(',')?;
+    Some((Vec2::new(x.trim().parse().ok()?, y.trim().parse().ok()?), frame?))
 }
 
 /// `--save-level "out/a.level.ron@330"`: a file, saved at that frame (60
@@ -573,11 +575,15 @@ fn auto_screenshot(
         nos_engine::bake::BakeStatus,
     ),
 ) {
-    if let (Some(position), Ok(window), 60..=63) = (auto.hover, window.single(), auto.elapsed) {
+    if let (Some((position, _)), Ok(window)) = (auto.hover.filter(|(_, at)| (*at..at + 4).contains(&auto.elapsed)), window.single()) {
         cursor.write(bevy::window::CursorMoved { window, position, delta: None });
     }
     if let Some((path, _)) = auto.save_level.clone().filter(|(_, at)| *at == auto.elapsed) {
         levels.write(nos_engine::prelude::LevelCommand::Save(path));
+    }
+    if let Some((pick, _)) = auto.pick.filter(|(_, at)| *at == auto.elapsed) {
+        info!("Simulated viewport click at {pick}");
+        state.pending_pick = Some(pick);
     }
     // Before the others, so `--play` plays with the classes reloaded.
     if auto.hot_reload && auto.elapsed == 30 {
@@ -746,10 +752,6 @@ fn auto_screenshot(
             toasts.fail("Can't save the asset: the folder is read-only");
             toasts.pending("Baking Walk");
         }
-        if let Some(pick) = auto.pick {
-            info!("Simulated viewport click at {pick}");
-            state.pending_pick = Some(pick);
-        }
     }
     let Some(path) = auto.path.clone() else {
         auto.elapsed = auto.elapsed.saturating_add(1);
@@ -824,6 +826,8 @@ mod tests {
         assert_eq!(row_and_axis("Size / z"), ("Size", Some(2)));
         assert_eq!(row_and_axis("Tube length"), ("Tube length", None));
         assert_eq!(row_and_axis("Wind/Rain"), ("Wind/Rain", None), "a slash in a name");
+        assert_eq!(point_at_frame("300, 200"), Some((Vec2::new(300.0, 200.0), 60)));
+        assert_eq!(point_at_frame("300,200@260"), Some((Vec2::new(300.0, 200.0), 260)));
         assert_eq!(drag("1,2,3"), None);
         assert_eq!(drag("Tube length,200"), None);
         assert_eq!(file_at_frame("out/a.level.ron@330"), (PathBuf::from("out/a.level.ron"), 330));
